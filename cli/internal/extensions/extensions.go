@@ -26,8 +26,9 @@ type Extension interface {
 	Owns(target string) bool
 	// Register adds the extension's routes and loads its saved state.
 	Register(mux *http.ServeMux, h Host) error
-	// Send posts a message for people. replyTo is the sending agent's org ID, or empty when no agent
-	// sent it (a mod, or a person at a terminal); replies to an agent's message are routed back to it.
+	// Send posts a message for people. from is the name to post under: the sending agent's name, or
+	// who sent it. replyTo is the sending agent's org ID, or empty when no agent sent it (a mod, or a
+	// person at a terminal); replies to an agent's message are routed back to it.
 	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error)
 }
 

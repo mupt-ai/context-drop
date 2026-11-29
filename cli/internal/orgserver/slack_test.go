@@ -385,3 +385,31 @@ func TestAnyoneInTheWorkspaceReachesAgentsByDefault(t *testing.T) {
 		t.Fatalf("agent got %+v", got)
 	}
 }
+
+func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
+	o, fs, laptop, c := slackOrg(t)
+	ctx := context.Background()
+	named := agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T11:00:00Z")
+	named.Name = "release   checklist"
+	laptop.mu.Lock()
+	laptop.agents = append(laptop.agents, named)
+	laptop.mu.Unlock()
+	waitFor(t, "both agents", func() bool { return len(o.server.agents("acme")) == 2 })
+
+	for _, id := range []string{"cc-00000001", "cc-00000002"} {
+		if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "Deployed.", From: "avyay"}); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, p := range fs.called("chat.postMessage") {
+		names = append(names, fmt.Sprint(p["username"]))
+	}
+	want := []string{"claude cc-00000001", "release checklist", "avyay@laptop"}
+	if strings.Join(names, "|") != strings.Join(want, "|") {
+		t.Fatalf("posted as %q, want %q", names, want)
+	}
+}

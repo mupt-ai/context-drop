@@ -157,7 +157,7 @@ var Scopes = []string{
 	"groups:history", "groups:read",
 	"im:history", "im:read", "im:write",
 	"mpim:history", "mpim:read",
-	"chat:write", "chat:write.public",
+	"chat:write", "chat:write.public", "chat:write.customize",
 	"users:read", "users:read.email",
 	"reactions:read", "reactions:write",
 	"pins:read", "pins:write",
