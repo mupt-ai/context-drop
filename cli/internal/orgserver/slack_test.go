@@ -413,3 +413,33 @@ func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
 		t.Fatalf("posted as %q, want %q", names, want)
 	}
 }
+
+func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
+	o, fs, _, c := slackOrg(t)
+	ctx := context.Background()
+	o.server.PublicURL = "https://ctx.example.com" // Slack fetches icons only from a public server
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "Deployed.", From: "avyay"}); err != nil {
+		t.Fatal(err)
+	}
+	posted := fs.called("chat.postMessage")
+	icon, _ := posted[0]["icon_url"].(string)
+	if !strings.HasPrefix(icon, "https://ctx.example.com/v1/slack/icons/claude.png") {
+		t.Fatalf("agent posted with icon %q", icon)
+	}
+	if _, ok := posted[1]["icon_url"]; ok {
+		t.Fatalf("a person posted with icon %v; want the app's", posted[1]["icon_url"])
+	}
+	// Slack fetches the icon from the server.
+	resp, err := http.Get(o.srv.URL + strings.TrimPrefix(icon, "https://ctx.example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !bytes.HasPrefix(body, []byte("\x89PNG")) {
+		t.Fatalf("icon: %s %s, %d bytes", resp.Status, resp.Header.Get("Content-Type"), len(body))
+	}
+}

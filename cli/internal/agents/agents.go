@@ -29,6 +29,18 @@ var Kinds = []string{Claude, Codex, Pi, OpenCode}
 
 var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc"}
 
+// KindOf returns the kind of agent a session ID belongs to, from its prefix ("cc-…" is claude), or
+// "" when the prefix is not one of them.
+func KindOf(session string) string {
+	prefix, _, _ := strings.Cut(session, "-")
+	for kind, p := range idPrefix {
+		if p == prefix {
+			return kind
+		}
+	}
+	return ""
+}
+
 // Status values. Unknown means the agent's state could not be determined.
 const (
 	StatusIdle    = "idle"
