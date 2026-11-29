@@ -191,7 +191,7 @@ func waitForInstall(ctx context.Context, c pool.Client, appID string, since time
 	defer cancel()
 	for {
 		var st Status
-		if err := c.Post(ctx, "slack/status", struct{}{}, &st); err == nil && st.Installed && st.AppID == appID && st.InstalledAt.After(since) {
+		if err := c.Post(ctx, "slack/status", struct{}{}, &st); err == nil && st.Installed && st.InstalledAppID == appID && st.InstalledAt.After(since) {
 			return st, nil
 		}
 		select {

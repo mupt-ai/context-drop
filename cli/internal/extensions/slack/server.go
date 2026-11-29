@@ -208,6 +208,13 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := Workspace{Org: org, TeamID: got.TeamID, TeamName: got.TeamName, BotUserID: got.BotUserID, InstalledBy: machine}
+	if app.Own {
+		in.AppID = app.AppID
+		if in.SigningSealed, err = e.host.Seal(app.SigningSecret); err != nil {
+			page(http.StatusInternalServerError, "Not connected", err.Error())
+			return
+		}
+	}
 	if err := e.install(in, got.Token); err != nil {
 		page(http.StatusConflict, "Not connected", err.Error())
 		return
@@ -239,16 +246,18 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 type Status struct {
 	Configured bool `json:"configured"`
 	// AppID and AppName are set when the org has its own app (`slack setup`); otherwise it uses the
-	// server's shared app, if the server has one.
-	AppID       string    `json:"app_id,omitempty"`
-	AppName     string    `json:"app_name,omitempty"`
-	InstalledAt time.Time `json:"installed_at,omitzero"`
-	Installed   bool      `json:"installed"`
-	Team        string    `json:"team,omitempty"`
-	TeamID      string    `json:"team_id,omitempty"`
-	BotUserID   string    `json:"bot_user_id,omitempty"`
-	Restricted  bool      `json:"restricted"`
-	Members     []Member  `json:"members"`
+	// server's shared app, if the server has one. InstalledAppID is the own app the workspace has
+	// installed, empty for the shared app; it differs from AppID until a new app is installed.
+	AppID          string    `json:"app_id,omitempty"`
+	AppName        string    `json:"app_name,omitempty"`
+	InstalledAppID string    `json:"installed_app_id,omitempty"`
+	InstalledAt    time.Time `json:"installed_at,omitzero"`
+	Installed      bool      `json:"installed"`
+	Team           string    `json:"team,omitempty"`
+	TeamID         string    `json:"team_id,omitempty"`
+	BotUserID      string    `json:"bot_user_id,omitempty"`
+	Restricted     bool      `json:"restricted"`
+	Members        []Member  `json:"members"`
 }
 
 func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -266,7 +275,7 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 	}
 	if in, _, err := e.workspace(c.Org); err == nil {
 		out.Installed, out.Team, out.TeamID, out.BotUserID = true, in.TeamName, in.TeamID, in.BotUserID
-		out.InstalledAt = in.InstalledAt
+		out.InstalledAt, out.InstalledAppID = in.InstalledAt, in.AppID
 		out.Restricted = in.Restricted
 	}
 	extensions.WriteJSON(w, http.StatusOK, out)
@@ -785,31 +794,53 @@ func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 	e.events(w, r, "", e.SigningSecret)
 }
 
-// handleOrgEvents takes events from one org's own app, signed with that app's secret.
+// handleOrgEvents takes events from one org's own apps: the newest, which Slack checks the URL of before
+// it is installed, and the one installed in the workspace.
 func (e *Ext) handleOrgEvents(w http.ResponseWriter, r *http.Request) {
 	org := r.PathValue("org")
 	st, err := e.get(org)
-	if err != nil || st.App == nil {
-		extensions.WriteError(w, http.StatusNotFound, "not_found", "no Slack app for this org")
-		return
-	}
-	secret, err := e.host.Unseal(st.App.SigningSecretSealed)
 	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	e.events(w, r, org, secret)
+	var sealed []string
+	if st.App != nil {
+		sealed = append(sealed, st.App.SigningSecretSealed)
+	}
+	if len(st.Installs) > 0 && st.Installs[0].SigningSealed != "" {
+		sealed = append(sealed, st.Installs[0].SigningSealed)
+	}
+	if len(sealed) == 0 {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", "no Slack app for this org")
+		return
+	}
+	var secrets []string
+	for _, s := range sealed {
+		secret, err := e.host.Unseal(s)
+		if err != nil {
+			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			return
+		}
+		secrets = append(secrets, secret)
+	}
+	e.events(w, r, org, secrets...)
 }
 
-// events handles a request from Slack's Events API checked against an app's signing secret. org is
+// events handles a request from Slack's Events API signed with one of an app's signing secrets. org is
 // the org whose own app sent it, or empty for the shared app; an org's app speaks only for that org.
-func (e *Ext) events(w http.ResponseWriter, r *http.Request, org, secret string) {
+func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets ...string) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if err := Verify(secret, r.Header, body, time.Now()); err != nil {
+	err = errors.New("no signing secret is configured")
+	for _, secret := range secrets {
+		if err = Verify(secret, r.Header, body, time.Now()); err == nil {
+			break
+		}
+	}
+	if err != nil {
 		extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 		return
 	}
@@ -856,12 +887,10 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		return
 	}
 	org := inst.Org
-	if from == "" {
-		// The shared app may still be in a workspace whose org has since made its own app; only the
-		// org's own app speaks for it now, or each message would arrive twice.
-		if st, err := e.get(org); err != nil || st.App != nil {
-			return
-		}
+	if from == "" && inst.AppID != "" {
+		// The shared app may still be in a workspace that has since installed the org's own app; only
+		// the installed app speaks for it, or each message would arrive twice.
+		return
 	}
 	cl := Client{Token: tok, Base: e.API}
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS

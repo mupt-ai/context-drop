@@ -21,6 +21,11 @@ type Workspace struct {
 	TokenSealed string    `json:"token_sealed"`
 	InstalledBy string    `json:"installed_by"`
 	InstalledAt time.Time `json:"installed_at"`
+	// AppID is the org's own app this install is of, and SigningSealed that app's signing secret, so
+	// its events still check out while a newer app waits to be installed. Both are empty for the
+	// server's shared app.
+	AppID         string `json:"app_id,omitempty"`
+	SigningSealed string `json:"signing_secret_sealed,omitempty"`
 	// Restricted limits agents to linked members. Off by default: anyone in the workspace can reach agents.
 	Restricted bool `json:"restricted,omitempty"`
 }
@@ -68,7 +73,7 @@ type state struct {
 const routeTTL = 30 * 24 * time.Hour
 
 // ErrNotInstalled means the org has not connected a Slack workspace.
-var ErrNotInstalled = errors.New("this org has not connected Slack; run `context-drop slack setup`")
+var ErrNotInstalled = errors.New("this org has not connected Slack; run `context-drop slack install`, or `slack setup` if it has no Slack app yet")
 
 // ErrNoApp means the org has no Slack app of its own and the server offers none to share.
 var ErrNoApp = errors.New("this org has no Slack app yet; run `context-drop slack setup`")

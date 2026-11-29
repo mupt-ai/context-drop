@@ -30,7 +30,7 @@ func TestSetupMakesTheAppAndWaitsForItsInstall(t *testing.T) {
 			statusCalls++
 			st := Status{Configured: true}
 			if setup != nil && statusCalls > 2 { // installed a moment after the app is made
-				st = Status{Configured: true, AppID: "A1", AppName: setup["name"], Installed: true, Team: "Acme", InstalledAt: time.Now()}
+				st = Status{Configured: true, AppID: "A1", AppName: setup["name"], InstalledAppID: "A1", Installed: true, Team: "Acme", InstalledAt: time.Now()}
 			}
 			_ = json.NewEncoder(w).Encode(st)
 		default:

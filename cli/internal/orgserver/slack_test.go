@@ -558,20 +558,39 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	}
 }
 
-func TestTheSharedAppStopsSpeakingForAnOrgWithItsOwnApp(t *testing.T) {
+func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
 	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, nil); err != nil {
+	var made slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, &made); err != nil {
 		t.Fatal(err)
 	}
-	// Both apps sit in the workspace until someone removes the shared one; each would send the DM.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east1", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"})
+	dm := func(id string) map[string]any {
+		return map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east1", "channel": "D0000AVY", "channel_type": "im", "ts": "17000000" + id + ".000000"}
+	}
+	// Made but not yet installed: the workspace still runs the shared app, so its messages still arrive.
+	o.slackEvent(t, "E1", dm("21"))
+	waitFor(t, "the shared app's DM before the install", func() bool { return laptop.sentCount() == 1 })
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.AppID != "A0000001" || st.InstalledAppID != "" {
+		t.Fatalf("status %+v %v, want the new app made but not installed", st, err)
+	}
+
+	// Once the org's app is installed, the shared app, still sitting in the workspace, is ignored, or
+	// each message would arrive twice.
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install callback %d: %s", code, page)
+	}
+	o.slackEvent(t, "E2", dm("22"))
+	o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E3", dm("23"))
+	waitFor(t, "the own app's DM", func() bool { return laptop.sentCount() == 2 })
 	time.Sleep(200 * time.Millisecond)
-	if n := laptop.sentCount(); n != 0 {
-		t.Fatalf("the shared app delivered %d messages for an org with its own app", n)
+	if n := laptop.sentCount(); n != 2 {
+		t.Fatalf("agent got %d messages, want the shared app's ignored after the install", n)
 	}
 }
 

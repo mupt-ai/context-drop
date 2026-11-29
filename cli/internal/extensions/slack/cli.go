@@ -177,15 +177,16 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			var st struct {
-				Configured bool        `json:"configured"`
-				AppID      string      `json:"app_id,omitempty"`
-				AppName    string      `json:"app_name,omitempty"`
-				Installed  bool        `json:"installed"`
-				Team       string      `json:"team"`
-				TeamID     string      `json:"team_id"`
-				BotUserID  string      `json:"bot_user_id"`
-				Restricted bool        `json:"restricted"`
-				Members    []memberRow `json:"members"`
+				Configured     bool        `json:"configured"`
+				AppID          string      `json:"app_id,omitempty"`
+				AppName        string      `json:"app_name,omitempty"`
+				InstalledAppID string      `json:"installed_app_id,omitempty"`
+				Installed      bool        `json:"installed"`
+				Team           string      `json:"team"`
+				TeamID         string      `json:"team_id"`
+				BotUserID      string      `json:"bot_user_id"`
+				Restricted     bool        `json:"restricted"`
+				Members        []memberRow `json:"members"`
 			}
 			if err := c.Post(cmd.Context(), "slack/status", struct{}{}, &st); err != nil {
 				return err
@@ -203,7 +204,9 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 				return nil
 			}
 			fmt.Fprintf(out, "Org %s is connected to Slack workspace %s (%s).\n", m.Org, st.Team, st.TeamID)
-			if st.AppID != "" {
+			if st.AppID != "" && st.InstalledAppID != st.AppID {
+				fmt.Fprintf(out, "Its app %q (%s) is not installed yet; run `context-drop slack install`.\n", st.AppName, st.AppID)
+			} else if st.AppID != "" {
 				fmt.Fprintf(out, "Its app is %q (%s); give it a picture at https://api.slack.com/apps/%s/general.\n", st.AppName, st.AppID, st.AppID)
 			}
 			if st.Restricted {
