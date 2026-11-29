@@ -25,7 +25,19 @@ if [ -z "$image" ]; then
 fi
 
 secrets="CONTEXT_DROP_DATABASE_URL=context-drop-database-url:latest,CONTEXT_DROP_ADMIN_TOKEN=context-drop-admin-token:latest"
-has() { gcloud secrets describe "$1" --project "$PROJECT" >/dev/null 2>&1; }
+# has reports whether a secret exists. Any answer but "not found" stops the deploy, since leaving a
+# secret out of --set-secrets would remove it from the service.
+has() {
+	local err
+	if err=$(gcloud secrets describe "$1" --project "$PROJECT" --format='value(name)' 2>&1 >/dev/null); then
+		return 0
+	fi
+	if [[ $err == *NOT_FOUND* ]]; then
+		return 1
+	fi
+	echo "deploy: cannot tell whether secret $1 exists: $err" >&2
+	exit 1
+}
 # The token key seals each org's Slack app and tokens; orgs make their own apps with `slack setup`.
 if has context-drop-slack-key; then
 	secrets+=",CONTEXT_DROP_TOKEN_KEY=context-drop-slack-key:latest"
