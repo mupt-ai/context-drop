@@ -588,3 +588,11 @@ func TestSenderLineNamesWhoSentAMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestKindOfASessionIDComesFromItsPrefix(t *testing.T) {
+	for id, want := range map[string]string{"cc-1b09be6d": Claude, "cx-00000001": Codex, "pi-00000001": Pi, "oc-00000001": OpenCode, "zz-00000001": "", "": ""} {
+		if got := KindOf(id); got != want {
+			t.Errorf("KindOf(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

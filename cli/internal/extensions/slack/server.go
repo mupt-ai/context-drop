@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -65,6 +67,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("GET /v1/slack/oauth", e.handleOAuth)
 	mux.HandleFunc("GET /v1/slack/link", e.handleLink)
 	mux.HandleFunc("POST /v1/slack/events", e.handleEvents)
+	mux.HandleFunc("GET /v1/slack/icons/{name}", handleIcon)
 	mux.HandleFunc("POST /v1/{org}/slack/connect", h.Authed(e.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/slack/install", h.Authed(e.handleInstall))
 	mux.HandleFunc("POST /v1/{org}/slack/uninstall", h.Authed(e.handleUninstall))
@@ -504,6 +507,38 @@ func (e *Ext) resolve(ctx context.Context, cl Client, org, target string) (conve
 	}
 }
 
+// icons are the pictures agents post under, one per harness, named <kind>.png.
+//
+//go:embed icons/*.png
+var icons embed.FS
+
+// iconVersion changes when the icons do, since Slack caches a picture by its URL.
+const iconVersion = "1"
+
+// iconURL is where Slack fetches the picture for an agent kind, or "" when there is none or Slack
+// could not reach this server.
+func (e *Ext) iconURL(kind string) string {
+	base := strings.TrimRight(e.host.PublicURL(), "/")
+	if kind == "" || !strings.HasPrefix(base, "https://") {
+		return ""
+	}
+	if _, err := icons.Open("icons/" + kind + ".png"); err != nil {
+		return ""
+	}
+	return base + "/v1/slack/icons/" + kind + ".png?v=" + iconVersion
+}
+
+func handleIcon(w http.ResponseWriter, r *http.Request) {
+	b, err := icons.ReadFile("icons/" + r.PathValue("name"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(b)
+}
+
 func ref(channel, ts string) string {
 	if ts == "" {
 		return "slack:" + channel
@@ -532,6 +567,11 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 	// Each sender posts under its own name, so several agents in one DM or thread can be told apart.
 	// Without the chat:write.customize scope, Slack ignores it and the footer still names the sender.
 	args := map[string]any{"channel": conv.channel, "text": text, "username": from, "unfurl_links": false, "unfurl_media": false}
+	if _, session, ok := pool.SplitID(replyTo); ok {
+		if icon := e.iconURL(agents.KindOf(session)); icon != "" {
+			args["icon_url"] = icon
+		}
+	}
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
 	}
