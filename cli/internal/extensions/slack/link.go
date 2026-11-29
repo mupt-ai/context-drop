@@ -24,7 +24,11 @@ func (e *Ext) handleConnect(w http.ResponseWriter, r *http.Request, c extensions
 		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
-	state := e.state("connect", c.Org, c.Machine, time.Now().Add(connectTTL))
+	state, err := e.state("connect", c.Org, c.Machine, time.Now().Add(connectTTL))
+	if err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
 	base := strings.TrimRight(e.host.PublicURL(), "/")
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": base + "/v1/slack/link?state=" + url.QueryEscape(state)})
 }
@@ -38,7 +42,12 @@ func (e *Ext) handleLink(w http.ResponseWriter, r *http.Request) {
 		extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Run <code>context-drop slack connect</code> again for a fresh link.</p>")
 		return
 	}
-	signIn := UserAuthorizeURL(e.ClientID, e.redirect(), state)
+	app, err := e.appFor(org)
+	if err != nil {
+		extensions.Page(w, http.StatusNotFound, "Not linked", "<p>This org is no longer connected to Slack.</p>")
+		return
+	}
+	signIn := UserAuthorizeURL(app.ClientID, e.redirect(), state)
 	extensions.Page(w, http.StatusOK, "Link your Slack account",
 		fmt.Sprintf("<p>Sign in with Slack so the agents in <b>%s</b> can reach you on Slack and you can reply to them.</p>"+
 			"<p>This was started from the machine <b>%s</b>. Continue only if you started it.</p>"+
@@ -53,7 +62,12 @@ func (e *Ext) finishConnect(w http.ResponseWriter, r *http.Request, org, machine
 		extensions.Page(w, http.StatusNotFound, "Not linked", "<p>This org is no longer connected to Slack.</p>")
 		return
 	}
-	person, err := ExchangeUser(r.Context(), e.API, e.ClientID, e.ClientSecret, r.URL.Query().Get("code"), e.redirect())
+	app, err := e.appFor(org)
+	if err != nil {
+		extensions.Page(w, http.StatusNotFound, "Not linked", "<p>This org is no longer connected to Slack.</p>")
+		return
+	}
+	person, err := ExchangeUser(r.Context(), e.API, app.ClientID, app.ClientSecret, r.URL.Query().Get("code"), e.redirect())
 	if err != nil {
 		extensions.Page(w, http.StatusBadGateway, "Not linked", "<p>"+html.EscapeString(err.Error())+"</p>")
 		return

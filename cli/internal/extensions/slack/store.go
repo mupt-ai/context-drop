@@ -44,8 +44,21 @@ type Route struct {
 	At      time.Time `json:"at"`
 }
 
-// state is what the extension saves, under the keys installs, members, and routes.
+// OrgApp is a Slack app an org made for itself with `slack setup`, so it has its own name and picture.
+// Its secrets are stored sealed.
+type OrgApp struct {
+	AppID               string    `json:"app_id"`
+	Name                string    `json:"name"`
+	ClientID            string    `json:"client_id"`
+	ClientSecretSealed  string    `json:"client_secret_sealed"`
+	SigningSecretSealed string    `json:"signing_secret_sealed"`
+	CreatedBy           string    `json:"created_by"`
+	CreatedAt           time.Time `json:"created_at"`
+}
+
+// state is what the extension saves, under the keys app, installs, members, and routes.
 type state struct {
+	App      *OrgApp     `json:"app,omitempty"`
 	Installs []Workspace `json:"installs,omitempty"`
 	Members  []Member    `json:"members,omitempty"`
 	Routes   []Route     `json:"routes,omitempty"`
@@ -55,7 +68,57 @@ type state struct {
 const routeTTL = 30 * 24 * time.Hour
 
 // ErrNotInstalled means the org has not connected a Slack workspace.
-var ErrNotInstalled = errors.New("this org has not connected Slack; run `context-drop slack install`")
+var ErrNotInstalled = errors.New("this org has not connected Slack; run `context-drop slack setup`")
+
+// ErrNoApp means the org has no Slack app of its own and the server offers none to share.
+var ErrNoApp = errors.New("this org has no Slack app yet; run `context-drop slack setup`")
+
+// creds are what the server needs to install a Slack app and check its requests.
+type creds struct {
+	AppID, ClientID, ClientSecret, SigningSecret string
+	// Own is set for the org's own app, rather than the server's shared one.
+	Own bool
+}
+
+// appFor returns the app an org uses: its own, or else the server's shared app.
+func (e *Ext) appFor(org string) (creds, error) {
+	st, err := e.get(org)
+	if err != nil {
+		return creds{}, err
+	}
+	if a := st.App; a != nil {
+		secret, err := e.host.Unseal(a.ClientSecretSealed)
+		if err != nil {
+			return creds{}, err
+		}
+		signing, err := e.host.Unseal(a.SigningSecretSealed)
+		if err != nil {
+			return creds{}, err
+		}
+		return creds{AppID: a.AppID, ClientID: a.ClientID, ClientSecret: secret, SigningSecret: signing, Own: true}, nil
+	}
+	if e.ClientID != "" {
+		return creds{ClientID: e.ClientID, ClientSecret: e.ClientSecret, SigningSecret: e.SigningSecret}, nil
+	}
+	return creds{}, ErrNoApp
+}
+
+// saveApp makes a newly created app the org's own, replacing any earlier one.
+func (e *Ext) saveApp(org, machine, name string, app App) error {
+	secret, err := e.host.Seal(app.ClientSecret)
+	if err != nil {
+		return err
+	}
+	signing, err := e.host.Seal(app.SigningSecret)
+	if err != nil {
+		return err
+	}
+	return e.update(org, func(st *state) error {
+		st.App = &OrgApp{AppID: app.ID, Name: name, ClientID: app.ClientID, ClientSecretSealed: secret, SigningSecretSealed: signing,
+			CreatedBy: machine, CreatedAt: time.Now().UTC()}
+		return nil
+	})
+}
 
 // get reads an org's state.
 func (e *Ext) get(org string) (state, error) {
@@ -126,14 +189,15 @@ func (e *Ext) install(in Workspace, token string) error {
 	return nil
 }
 
-// uninstall forgets an org's workspace, its members, and its routes.
+// uninstall forgets an org's workspace, its members, and its routes. It keeps the org's own app, so
+// `slack install` can put it back.
 func (e *Ext) uninstall(org string) error {
 	var teams []string
 	err := e.update(org, func(st *state) error {
 		for _, i := range st.Installs {
 			teams = append(teams, i.TeamID)
 		}
-		*st = state{}
+		*st = state{App: st.App}
 		return nil
 	})
 	if err != nil {

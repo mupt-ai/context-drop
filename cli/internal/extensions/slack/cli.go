@@ -126,9 +126,9 @@ func Command(env extensions.CLI) *cobra.Command {
 		Long: "Once the org is connected, `send` reaches people as well as agents: `#channel`, `@person`, or a\n" +
 			"`slack:CHANNEL/TS` thread. A reply in a thread an agent started, or in a DM an agent opened, comes back\n" +
 			"to that agent as its next prompt. Other channel messages are never pushed; read them with `slack read`.\n" +
-			"Only people linked with `slack allow` can reach agents.",
+			"Start with `context-drop slack setup`, which makes the org its own Slack app and installs it.",
 	}
-	cmd.AddCommand(installCommand(env), connectCommand(env), statusCommand(env), allowCommand(env), disallowCommand(env),
+	cmd.AddCommand(setupCommand(env), installCommand(env), connectCommand(env), statusCommand(env), allowCommand(env), disallowCommand(env),
 		restrictCommand(env, true), restrictCommand(env, false),
 		readCommand(env), uninstallCommand(env), manifestCommand(env))
 	return cmd
@@ -137,7 +137,7 @@ func Command(env extensions.CLI) *cobra.Command {
 func installCommand(env extensions.CLI) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install",
-		Short: "Print a link that connects the org to a Slack workspace",
+		Short: "Install the org's Slack app (again) into its workspace",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client()
@@ -178,6 +178,8 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 			}
 			var st struct {
 				Configured bool        `json:"configured"`
+				AppID      string      `json:"app_id,omitempty"`
+				AppName    string      `json:"app_name,omitempty"`
 				Installed  bool        `json:"installed"`
 				Team       string      `json:"team"`
 				TeamID     string      `json:"team_id"`
@@ -194,13 +196,16 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 			out := cmd.OutOrStdout()
 			switch {
 			case !st.Configured:
-				fmt.Fprintf(out, "Slack is not configured on %s.\n", m.Server)
+				fmt.Fprintf(out, "Org %s has no Slack app yet. Run `context-drop slack setup`.\n", m.Org)
 				return nil
 			case !st.Installed:
 				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `context-drop slack install`.\n", m.Org)
 				return nil
 			}
 			fmt.Fprintf(out, "Org %s is connected to Slack workspace %s (%s).\n", m.Org, st.Team, st.TeamID)
+			if st.AppID != "" {
+				fmt.Fprintf(out, "Its app is %q (%s); give it a picture at https://api.slack.com/apps/%s/general.\n", st.AppName, st.AppID, st.AppID)
+			}
 			if st.Restricted {
 				fmt.Fprintln(out, "Only linked people can reach agents (`slack unrestrict` opens it to the whole workspace).")
 			} else {
@@ -351,19 +356,20 @@ func manifestCommand(env extensions.CLI) *cobra.Command {
 	var server, name string
 	cmd := &cobra.Command{
 		Use:   "manifest",
-		Short: "Print the Slack app manifest for a Context Drop server",
-		Long: "Create the app at https://api.slack.com/apps → Create New App → From a manifest, then give the server its\n" +
-			"client ID, client secret, and signing secret (see docs/server.md#slack).",
+		Short: "Print the manifest (JSON) of the shared Slack app a server operator offers every org",
+		Long: "Most orgs don't need this: `slack setup` makes the org its own app. A server operator who wants one app\n" +
+			"for every org creates it at https://api.slack.com/apps → Create New App → From a manifest, then gives the\n" +
+			"server its client ID, client secret, and signing secret (see docs/slack.md).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if server == "" {
 				server = env.Server()
 			}
-			fmt.Fprint(cmd.OutOrStdout(), Manifest(name, server))
-			return nil
+			server = strings.TrimRight(server, "/")
+			return env.JSON(cmd.OutOrStdout(), Manifest(name, server, server+"/v1/slack/events"))
 		},
 	}
 	cmd.Flags().StringVar(&server, "server", "", "the server's public URL (default: this machine's org server)")
-	cmd.Flags().StringVar(&name, "name", "Context Drop", "the app's name in Slack")
+	cmd.Flags().StringVar(&name, "name", DefaultAppName, "the app's name in Slack")
 	return cmd
 }

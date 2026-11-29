@@ -41,7 +41,6 @@ Your org's admin gives you a join token. Then:
 ```sh
 context-drop join --server https://contextdrop.dev <join token>
 context-drop daemon --share ~/code     # keep running; shares agents working under ~/code
-context-drop slack connect             # opens Slack; sign in to link yourself to Slack
 claude mcp add context-drop -- context-drop mcp
 ```
 
@@ -174,15 +173,14 @@ A mod is one TypeScript file that the server runs in its own Deno process for ea
 ### Talk to people on Slack and Linear
 
 ```sh
-context-drop slack install                 # once per org: connect a workspace in your browser
-context-drop slack connect                 # each person: sign in with Slack to link yourself
+context-drop slack setup --name 'Acme Agents'   # once per org: make your Slack app and install it
 context-drop send '#deploys' 'Ship v2 to prod?'
 context-drop send @avyay 'Which region for the bucket?'
 context-drop linear install                 # once per org: paste a Linear admin's API key
 context-drop send linear:ENG-123 'Fixed in #412. OK to close?'
 ```
 
-On contextdrop.dev, Slack is already set up for every org, so an admin only runs `context-drop slack install` once to connect a workspace. Self-hosted servers need their own Slack app; see the [Slack guide](docs/slack.md). An org can connect one Slack workspace, and `send` then reaches people too: a channel, a person's DM, or a thread. A linked person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt; other channel messages are never pushed, and agents read them on demand. Agents decide on their own when a person is needed. Mods with `slack` in their `can` list can post, read, and react with the org's bot token. A new comment on a Linear issue an agent commented on comes back to that agent the same way. See [extensions](docs/extensions.md), the [Slack guide](docs/slack.md), and the [Linear guide](docs/linear.md).
+`slack setup` asks for one token you generate at api.slack.com/apps, creates the org's own Slack app with your name for it, and installs it; there is nothing to configure on the server, contextdrop.dev or your own. An org can connect one Slack workspace, and `send` then reaches people too: a channel, a person's DM, or a thread. A linked person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt; other channel messages are never pushed, and agents read them on demand. Agents decide on their own when a person is needed. Mods with `slack` in their `can` list can post, read, and react with the org's bot token. A new comment on a Linear issue an agent commented on comes back to that agent the same way. See [extensions](docs/extensions.md), the [Slack guide](docs/slack.md), and the [Linear guide](docs/linear.md).
 
 ### Upload a file
 

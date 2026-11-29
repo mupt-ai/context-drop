@@ -21,8 +21,13 @@ gcloud builds submit --project "$PROJECT" --region "$REGION" --tag "$image" "$he
 
 secrets="CONTEXT_DROP_DATABASE_URL=context-drop-database-url:latest,CONTEXT_DROP_ADMIN_TOKEN=context-drop-admin-token:latest"
 has() { gcloud secrets describe "$1" --project "$PROJECT" >/dev/null 2>&1; }
+# The token key seals each org's Slack app and tokens; orgs make their own apps with `slack setup`.
+if has context-drop-slack-key; then
+	secrets+=",CONTEXT_DROP_TOKEN_KEY=context-drop-slack-key:latest"
+fi
+# A shared Slack app, for orgs that installed it before they could make their own.
 if has context-drop-slack-client-id; then
-	for s in client-id:CLIENT_ID client-secret:CLIENT_SECRET signing-secret:SIGNING_SECRET key:KEY; do
+	for s in client-id:CLIENT_ID client-secret:CLIENT_SECRET signing-secret:SIGNING_SECRET; do
 		secrets+=",CONTEXT_DROP_SLACK_${s#*:}=context-drop-slack-${s%%:*}:latest"
 	done
 fi

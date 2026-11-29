@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net"
@@ -67,6 +69,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_ORG_STATE             SQLite database of orgs, machines, and extensions (default <data dir>/orgs.db; a .json path is imported once). On GCS storage it is backed up to state/ in the bucket
   CONTEXT_DROP_DENO                  Deno executable for mods (default: deno on PATH; without it mods are off)
   CONTEXT_DROP_MODS_DIR              deployed mods, their data, and secrets (default <data dir>/mods)
+  CONTEXT_DROP_TOKEN_KEY             seals stored Slack and Linear tokens (default: made once, in token.key beside the SQLite database)
 `
 
 func wantsHelp(args []string) bool {
@@ -153,27 +156,55 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		s.Mods = mods.NewService(ms, rt, loopback(cfg.Addr), nil)
 	}
 	s.PublicURL = cfg.BaseURL
-	if cfg.TokenKey == "" {
+	key := cfg.TokenKey
+	if key == "" && cfg.Database == "" && backup == nil {
+		// One server on its own disk: keep the key beside the database, so Slack and Linear work with no setup.
+		if key, err = loadOrCreateKey(filepath.Join(filepath.Dir(path), "token.key")); err != nil {
+			return nil, err
+		}
+	}
+	if key == "" {
 		if cfg.SlackClientID != "" || cfg.LinearClientID != "" {
 			return nil, fmt.Errorf("the Slack and Linear apps need CONTEXT_DROP_TOKEN_KEY to store tokens")
 		}
 		slog.Info("slack and linear are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
 		return s, nil
 	}
-	st.SetSealKey(cfg.TokenKey)
+	st.SetSealKey(key)
 	if cfg.LinearClientID != "" && (cfg.LinearClientSecret == "" || cfg.LinearWebhookSecret == "") {
 		return nil, fmt.Errorf("a Linear app needs CONTEXT_DROP_LINEAR_CLIENT_SECRET and CONTEXT_DROP_LINEAR_WEBHOOK_SECRET with CONTEXT_DROP_LINEAR_CLIENT_ID")
 	}
 	s.Extensions = append(s.Extensions, &linear.Ext{ClientID: cfg.LinearClientID, ClientSecret: cfg.LinearClientSecret, WebhookSecret: cfg.LinearWebhookSecret})
-	switch {
-	case cfg.SlackClientID == "":
-		slog.Info("slack is off (set CONTEXT_DROP_SLACK_CLIENT_ID to turn it on)")
-	case cfg.SlackClientSecret == "" || cfg.SlackSigningSecret == "":
+	if cfg.SlackClientID != "" && (cfg.SlackClientSecret == "" || cfg.SlackSigningSecret == "") {
 		return nil, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
-	default:
-		s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret})
 	}
+	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
+	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret})
 	return s, nil
+}
+
+// loadOrCreateKey reads the token key at path, making a random one the first time.
+func loadOrCreateKey(path string) (string, error) {
+	if b, err := os.ReadFile(path); err == nil {
+		if key := strings.TrimSpace(string(b)); key != "" {
+			return key, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("read the token key: %w", err)
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	key := hex.EncodeToString(buf)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("save the token key: %w", err)
+	}
+	slog.Info("made a token key for Slack and Linear tokens; back it up with the database", "path", path)
+	return key, nil
 }
 
 // restoreState downloads the last backup when the server has no org state on disk, as on a new VM.

@@ -3,6 +3,7 @@ package orgserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +30,20 @@ type fakeSlack struct {
 type fakeCall struct {
 	Method string
 	Args   map[string]any
+	Auth   string // the Authorization header
+}
+
+// auths lists the Authorization header of each call to method.
+func (f *fakeSlack) auths(method string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if c.Method == method {
+			out = append(out, c.Auth)
+		}
+	}
+	return out
 }
 
 func (f *fakeSlack) called(method string) []map[string]any {
@@ -58,7 +73,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		args[k] = v[0]
 	}
 	f.mu.Lock()
-	f.calls = append(f.calls, fakeCall{method, args})
+	f.calls = append(f.calls, fakeCall{method, args, r.Header.Get("Authorization")})
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
 	f.mu.Unlock()
@@ -79,6 +94,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			team = "T-OTHER"
 		}
 		out = map[string]any{"sub": "U0000AVY", "name": "Avyay", "https://slack.com/team_id": team}
+	case "apps.manifest.create":
+		out = map[string]any{"app_id": "A0000OWN", "credentials": map[string]any{
+			"client_id": "own-cid", "client_secret": "own-csecret", "signing_secret": "own-signing", "verification_token": "v"}}
+	case "oauth.v2.access":
+		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000AVY"},
+			"team": map[string]any{"id": "T1", "name": "Acme"}}
 	case "conversations.list":
 		out = map[string]any{"channels": []any{map[string]any{"id": "C0000DEP", "name": "deploys"}}}
 	case "conversations.open":
@@ -121,9 +142,15 @@ func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *sl
 
 func (o *org) slackEvent(t *testing.T, id string, ev map[string]any) int {
 	t.Helper()
+	return o.slackEventTo(t, "/v1/slack/events", "signing", id, ev)
+}
+
+// slackEventTo sends an event as the app with this signing secret, to the events path it uses.
+func (o *org) slackEventTo(t *testing.T, path, secret, id string, ev map[string]any) int {
+	t.Helper()
 	body, _ := json.Marshal(map[string]any{"type": "event_callback", "team_id": "T1", "event_id": id, "event": ev})
-	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/slack/events", bytes.NewReader(body))
-	for k, v := range slack.Sign("signing", body, time.Now()) {
+	req, _ := http.NewRequest("POST", o.srv.URL+path, bytes.NewReader(body))
+	for k, v := range slack.Sign(secret, body, time.Now()) {
 		req.Header[k] = v
 	}
 	resp, err := http.DefaultClient.Do(req)
@@ -441,5 +468,105 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !bytes.HasPrefix(body, []byte("\x89PNG")) {
 		t.Fatalf("icon: %s %s, %d bytes", resp.Status, resp.Header.Get("Content-Type"), len(body))
+	}
+}
+
+func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
+	fs := &fakeSlack{}
+	api := httptest.NewServer(fs)
+	t.Cleanup(api.Close)
+	ext := &slack.Ext{API: api.URL} // the server offers no shared app
+	o := newOrg(t, ext)
+	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	c := o.join(laptop)
+	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
+	ctx := context.Background()
+
+	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
+		t.Fatalf("install with no app: %v, want a pointer to slack setup", err)
+	}
+	var made slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config", "name": "Dari Agents"}, &made); err != nil {
+		t.Fatal(err)
+	}
+	// The app is made without events, then pointed at the org's events URL once its secret is saved.
+	created, updated := fs.called("apps.manifest.create"), fs.called("apps.manifest.update")
+	if len(created) != 1 || len(updated) != 1 || fs.auths("apps.manifest.create")[0] != "Bearer xoxe.xoxp-config" {
+		t.Fatalf("create %v, update %v", created, updated)
+	}
+	if m := created[0]["manifest"].(string); !strings.Contains(m, `"name":"Dari Agents"`) || strings.Contains(m, "event_subscriptions") {
+		t.Fatalf("created with manifest %s", m)
+	}
+	if m := updated[0]["manifest"].(string); updated[0]["app_id"] != "A0000OWN" || !strings.Contains(m, o.srv.URL+"/v1/slack/events/acme") {
+		t.Fatalf("updated %v", updated[0])
+	}
+	if made.AppID != "A0000OWN" || made.Name != "Dari Agents" || !strings.Contains(made.InstallURL, "client_id=own-cid") ||
+		made.SettingsURL != "https://api.slack.com/apps/A0000OWN/general" {
+		t.Fatalf("setup returned %+v", made)
+	}
+
+	// Approving the install trades the code with the org's own app.
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install callback %d: %s", code, page)
+	}
+	if got := fs.auths("oauth.v2.access"); len(got) != 1 || got[0] != "Basic "+base64.StdEncoding.EncodeToString([]byte("own-cid:own-csecret")) {
+		t.Fatalf("oauth.v2.access auth %v, want the org's app", got)
+	}
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || st.AppName != "Dari Agents" || st.InstalledAt.IsZero() {
+		t.Fatalf("status %+v %v", st, err)
+	}
+
+	// Events come to the org's own URL, signed with its app's secret.
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	dm := map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east1", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"}
+	if code := o.slackEventTo(t, "/v1/slack/events/acme", "signing", "E1", dm); code != http.StatusUnauthorized {
+		t.Fatalf("event signed by another app: %d, want 401", code)
+	}
+	if code := o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E2", dm); code != http.StatusOK {
+		t.Fatalf("event: %d", code)
+	}
+	waitFor(t, "the DM to reach the agent", func() bool { return laptop.sentCount() == 1 })
+
+	// Its secrets are sealed at rest, and uninstalling keeps the app so it can be installed again.
+	var raw []byte
+	_ = o.server.store.EachExtension("slack", func(_ string, data json.RawMessage) error { raw = append(raw, data...); return nil })
+	if bytes.Contains(raw, []byte("own-csecret")) || bytes.Contains(raw, []byte("own-signing")) {
+		t.Fatal("the app's secrets are stored in the clear")
+	}
+	if err := c.Post(ctx, "slack/uninstall", struct{}{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var again struct{ URL string }
+	if err := c.Post(ctx, "slack/install", struct{}{}, &again); err != nil || !strings.Contains(again.URL, "client_id=own-cid") {
+		t.Fatalf("install after uninstall: %q %v", again.URL, err)
+	}
+}
+
+func TestTheSharedAppStopsSpeakingForAnOrgWithItsOwnApp(t *testing.T) {
+	o, _, laptop, c := slackOrg(t)
+	ctx := context.Background()
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Both apps sit in the workspace until someone removes the shared one; each would send the DM.
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east1", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"})
+	time.Sleep(200 * time.Millisecond)
+	if n := laptop.sentCount(); n != 0 {
+		t.Fatalf("the shared app delivered %d messages for an org with its own app", n)
+	}
+}
+
+func TestSetupRefusesWhatIsNotAConfigurationToken(t *testing.T) {
+	_, fs, _, c := slackOrg(t)
+	err := c.Post(context.Background(), "slack/setup", map[string]string{"config_token": "xoxb-bot-token"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "configuration token") || len(fs.called("apps.manifest.create")) != 0 {
+		t.Fatalf("setup with a bot token: %v", err)
 	}
 }

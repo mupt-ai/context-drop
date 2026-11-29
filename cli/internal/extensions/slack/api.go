@@ -264,42 +264,88 @@ func Sign(secret string, body []byte, now time.Time) http.Header {
 	return h
 }
 
-// Manifest is the Slack app manifest (YAML) for a Context Drop server at base.
-func Manifest(name, base string) string {
+// Manifest is the Slack app manifest for a Context Drop server at base. Slack sends events to
+// events; with events empty, the app subscribes to none yet (see CreateApp).
+func Manifest(name, base, events string) map[string]any {
 	base = strings.TrimRight(base, "/")
-	var scopes strings.Builder
-	for _, s := range Scopes {
-		fmt.Fprintf(&scopes, "      - %s\n", s)
+	settings := map[string]any{
+		"org_deploy_enabled":     false,
+		"socket_mode_enabled":    false,
+		"token_rotation_enabled": false,
 	}
-	return fmt.Sprintf(`display_information:
-  name: %s
-  description: Lets the org's coding agents message people, and people answer them.
-features:
-  app_home:
-    home_tab_enabled: false
-    messages_tab_enabled: true
-    messages_tab_read_only_enabled: false
-  bot_user:
-    display_name: %s
-    always_online: true
-oauth_config:
-  redirect_urls:
-    - %s/v1/slack/oauth
-  scopes:
-    bot:
-%s    user:
-      - openid
-      - profile
-settings:
-  event_subscriptions:
-    request_url: %s/v1/slack/events
-    bot_events:
-      - message.channels
-      - message.groups
-      - message.im
-      - message.mpim
-  org_deploy_enabled: false
-  socket_mode_enabled: false
-  token_rotation_enabled: false
-`, name, name, base, scopes.String(), base)
+	if events != "" {
+		settings["event_subscriptions"] = map[string]any{
+			"request_url": events,
+			"bot_events":  []string{"message.channels", "message.groups", "message.im", "message.mpim"},
+		}
+	}
+	return map[string]any{
+		"display_information": map[string]any{
+			"name":        name,
+			"description": "Lets the org's coding agents message people, and people answer them.",
+		},
+		"features": map[string]any{
+			"app_home": map[string]any{
+				"home_tab_enabled":               false,
+				"messages_tab_enabled":           true,
+				"messages_tab_read_only_enabled": false,
+			},
+			"bot_user": map[string]any{"display_name": name, "always_online": true},
+		},
+		"oauth_config": map[string]any{
+			"redirect_urls": []string{base + "/v1/slack/oauth"},
+			"scopes":        map[string]any{"bot": Scopes, "user": []string{"openid", "profile"}},
+		},
+		"settings": settings,
+	}
+}
+
+// MaxAppName is the longest app name Slack accepts.
+const MaxAppName = 35
+
+// App is a Slack app's ID and the credentials the server needs to install it and check its events.
+type App struct {
+	ID            string
+	ClientID      string
+	ClientSecret  string
+	SigningSecret string
+}
+
+// CreateApp creates a Slack app from a manifest with an app configuration token, which a person makes
+// at https://api.slack.com/apps for their workspace. The app can be installed only there.
+func CreateApp(ctx context.Context, base, configToken string, manifest map[string]any) (App, error) {
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		return App{}, err
+	}
+	resp, err := Client{Token: configToken, Base: base}.Call(ctx, "apps.manifest.create", map[string]any{"manifest": string(raw)})
+	if err != nil {
+		return App{}, err
+	}
+	var out struct {
+		AppID       string `json:"app_id"`
+		Credentials struct {
+			ClientID      string `json:"client_id"`
+			ClientSecret  string `json:"client_secret"`
+			SigningSecret string `json:"signing_secret"`
+		} `json:"credentials"`
+	}
+	if err := json.Unmarshal(resp, &out); err != nil {
+		return App{}, err
+	}
+	c := out.Credentials
+	if out.AppID == "" || c.ClientID == "" || c.ClientSecret == "" || c.SigningSecret == "" {
+		return App{}, errors.New("slack apps.manifest.create returned no app credentials")
+	}
+	return App{ID: out.AppID, ClientID: c.ClientID, ClientSecret: c.ClientSecret, SigningSecret: c.SigningSecret}, nil
+}
+
+// UpdateApp replaces an app's manifest.
+func UpdateApp(ctx context.Context, base, configToken, appID string, manifest map[string]any) error {
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	_, err = Client{Token: configToken, Base: base}.Call(ctx, "apps.manifest.update", map[string]any{"app_id": appID, "manifest": string(raw)})
+	return err
 }

@@ -2,11 +2,7 @@ package slack
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"embed"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +25,8 @@ import (
 // Name is the extension's name and the capability a mod needs to use it.
 const Name = "slack"
 
-// Ext is the server's Slack app. Each org installs it into its own workspace.
+// Ext is the server's Slack extension. Each org makes its own Slack app with `slack setup`; a server may
+// also offer a shared app (ClientID, ClientSecret, SigningSecret) that orgs without one install.
 type Ext struct {
 	ClientID      string
 	ClientSecret  string
@@ -67,8 +64,10 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("GET /v1/slack/oauth", e.handleOAuth)
 	mux.HandleFunc("GET /v1/slack/link", e.handleLink)
 	mux.HandleFunc("POST /v1/slack/events", e.handleEvents)
+	mux.HandleFunc("POST /v1/slack/events/{org}", e.handleOrgEvents)
 	mux.HandleFunc("GET /v1/slack/icons/{name}", handleIcon)
 	mux.HandleFunc("POST /v1/{org}/slack/connect", h.Authed(e.handleConnect))
+	mux.HandleFunc("POST /v1/{org}/slack/setup", h.Authed(e.handleSetup))
 	mux.HandleFunc("POST /v1/{org}/slack/install", h.Authed(e.handleInstall))
 	mux.HandleFunc("POST /v1/{org}/slack/uninstall", h.Authed(e.handleUninstall))
 	mux.HandleFunc("POST /v1/{org}/slack/status", h.Authed(e.handleStatus))
@@ -131,30 +130,18 @@ func asPoolError(err error) *pool.Error {
 
 // ── install ─────────────────────────────────────────────────────────────────
 
-// state signs what an OAuth round trip is for ("install" a workspace, or "connect" a person), the org
-// and machine that asked, and when the request expires.
-func (e *Ext) state(kind, org, machine string, exp time.Time) string {
-	payload := base64.RawURLEncoding.EncodeToString([]byte(kind + "\n" + org + "\n" + machine + "\n" + strconv.FormatInt(exp.Unix(), 10)))
-	mac := hmac.New(sha256.New, []byte(e.ClientSecret))
-	mac.Write([]byte(payload))
-	return payload + "." + hex.EncodeToString(mac.Sum(nil))
+// state seals what an OAuth round trip is for ("install" a workspace, or "connect" a person), the org
+// and machine that asked, and when the request expires, so Slack hands it back unchanged and unread.
+func (e *Ext) state(kind, org, machine string, exp time.Time) (string, error) {
+	return e.host.Seal(kind + "\n" + org + "\n" + machine + "\n" + strconv.FormatInt(exp.Unix(), 10))
 }
 
 func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
-	payload, sig, found := strings.Cut(state, ".")
-	if !found {
-		return "", "", "", false
-	}
-	mac := hmac.New(sha256.New, []byte(e.ClientSecret))
-	mac.Write([]byte(payload))
-	if !hmac.Equal([]byte(sig), []byte(hex.EncodeToString(mac.Sum(nil)))) {
-		return "", "", "", false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	raw, err := e.host.Unseal(state)
 	if err != nil {
 		return "", "", "", false
 	}
-	parts := strings.Split(string(raw), "\n")
+	parts := strings.Split(raw, "\n")
 	if len(parts) != 4 {
 		return "", "", "", false
 	}
@@ -165,12 +152,32 @@ func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
 	return parts[0], parts[1], parts[2], true
 }
 
+// installURL is where a person approves installing the org's app into its workspace.
+func (e *Ext) installURL(org, machine string) (string, *pool.Error) {
+	app, err := e.appFor(org)
+	if errors.Is(err, ErrNoApp) {
+		return "", pool.Errorf("not_found", "%v", err)
+	}
+	if err != nil {
+		return "", pool.Errorf("internal", "%v", err)
+	}
+	state, err := e.state("install", org, machine, time.Now().Add(30*time.Minute))
+	if err != nil {
+		return "", pool.Errorf("internal", "%v", err)
+	}
+	return AuthorizeURL(app.ClientID, e.redirect(), state), nil
+}
+
 func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
 	if !extensions.MachinesOnly(w, c) {
 		return
 	}
-	state := e.state("install", c.Org, c.Machine, time.Now().Add(30*time.Minute))
-	extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": AuthorizeURL(e.ClientID, e.redirect(), state)})
+	link, perr := e.installURL(c.Org, c.Machine)
+	if perr != nil {
+		extensions.Fail(w, perr)
+		return
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": link})
 }
 
 func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +197,12 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		e.finishConnect(w, r, org, machine)
 		return
 	}
-	got, err := Exchange(r.Context(), e.API, e.ClientID, e.ClientSecret, r.URL.Query().Get("code"), e.redirect())
+	app, err := e.appFor(org)
+	if err != nil {
+		page(http.StatusNotFound, "Not connected", err.Error())
+		return
+	}
+	got, err := Exchange(r.Context(), e.API, app.ClientID, app.ClientSecret, r.URL.Query().Get("code"), e.redirect())
 	if err != nil {
 		page(http.StatusBadGateway, "Not connected", err.Error())
 		return
@@ -209,7 +221,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 			linked = " You (" + name + ") are linked, so agents can reach you."
 		}
 	}
-	page(http.StatusOK, "Slack connected", fmt.Sprintf("Workspace %s is connected to org %s.%s Everyone else links themselves with `context-drop slack connect`.", got.TeamName, org, linked))
+	page(http.StatusOK, "Slack connected", fmt.Sprintf("Workspace %s is connected to org %s.%s Anyone in the workspace can now answer agents. You can close this tab.", got.TeamName, org, linked))
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -225,22 +237,36 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 
 // Status is what `slack status` returns.
 type Status struct {
-	Configured bool     `json:"configured"`
-	Installed  bool     `json:"installed"`
-	Team       string   `json:"team,omitempty"`
-	TeamID     string   `json:"team_id,omitempty"`
-	BotUserID  string   `json:"bot_user_id,omitempty"`
-	Restricted bool     `json:"restricted"`
-	Members    []Member `json:"members"`
+	Configured bool `json:"configured"`
+	// AppID and AppName are set when the org has its own app (`slack setup`); otherwise it uses the
+	// server's shared app, if the server has one.
+	AppID       string    `json:"app_id,omitempty"`
+	AppName     string    `json:"app_name,omitempty"`
+	InstalledAt time.Time `json:"installed_at,omitzero"`
+	Installed   bool      `json:"installed"`
+	Team        string    `json:"team,omitempty"`
+	TeamID      string    `json:"team_id,omitempty"`
+	BotUserID   string    `json:"bot_user_id,omitempty"`
+	Restricted  bool      `json:"restricted"`
+	Members     []Member  `json:"members"`
 }
 
 func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
 	if !extensions.MachinesOnly(w, c) {
 		return
 	}
-	out := Status{Configured: true, Members: e.members(c.Org)}
+	st, err := e.get(c.Org)
+	if err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	out := Status{Configured: st.App != nil || e.ClientID != "", Members: e.members(c.Org)}
+	if st.App != nil {
+		out.AppID, out.AppName = st.App.AppID, st.App.Name
+	}
 	if in, _, err := e.workspace(c.Org); err == nil {
 		out.Installed, out.Team, out.TeamID, out.BotUserID = true, in.TeamName, in.TeamID, in.BotUserID
+		out.InstalledAt = in.InstalledAt
 		out.Restricted = in.Restricted
 	}
 	extensions.WriteJSON(w, http.StatusOK, out)
@@ -754,13 +780,36 @@ type event struct {
 	ThreadTS    string `json:"thread_ts"`
 }
 
+// handleEvents takes events from the server's shared app, for every org that installed it.
 func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
+	e.events(w, r, "", e.SigningSecret)
+}
+
+// handleOrgEvents takes events from one org's own app, signed with that app's secret.
+func (e *Ext) handleOrgEvents(w http.ResponseWriter, r *http.Request) {
+	org := r.PathValue("org")
+	st, err := e.get(org)
+	if err != nil || st.App == nil {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", "no Slack app for this org")
+		return
+	}
+	secret, err := e.host.Unseal(st.App.SigningSecretSealed)
+	if err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	e.events(w, r, org, secret)
+}
+
+// events handles a request from Slack's Events API checked against an app's signing secret. org is
+// the org whose own app sent it, or empty for the shared app; an org's app speaks only for that org.
+func (e *Ext) events(w http.ResponseWriter, r *http.Request, org, secret string) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if err := Verify(e.SigningSecret, r.Header, body, time.Now()); err != nil {
+	if err := Verify(secret, r.Header, body, time.Now()); err != nil {
 		extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 		return
 	}
@@ -788,14 +837,14 @@ func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		e.deliver(ctx, env.TeamID, env.Event)
+		e.deliver(ctx, org, env.TeamID, env.Event)
 	}()
 }
 
 // deliver pushes a person's message to the agents waiting on it: a reply in a thread an agent posted
 // in goes to every agent in that thread, and a DM goes to the agent that last opened the DM. Anything
 // else in a channel stays there, for agents to pull with a read.
-func (e *Ext) deliver(ctx context.Context, team string, ev event) {
+func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
 		return
 	}
@@ -803,10 +852,17 @@ func (e *Ext) deliver(ctx context.Context, team string, ev event) {
 		return
 	}
 	inst, tok, err := e.byTeam(team)
-	if err != nil || ev.User == inst.BotUserID {
+	if err != nil || ev.User == inst.BotUserID || (from != "" && inst.Org != from) {
 		return
 	}
 	org := inst.Org
+	if from == "" {
+		// The shared app may still be in a workspace whose org has since made its own app; only the
+		// org's own app speaks for it now, or each message would arrive twice.
+		if st, err := e.get(org); err != nil || st.App != nil {
+			return
+		}
+	}
 	cl := Client{Token: tok, Base: e.API}
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 	dm := ev.ChannelType == "im"
