@@ -113,11 +113,11 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_ORG_STATE` | no | `<data dir>/orgs.db` | SQLite database of orgs, joined machines (credentials stored as hashes), and extensions' state. An `orgs.json` beside it from an older server is imported once. With GCS storage it is copied to `state/` in the bucket every 5 minutes when it changed, and restored from there when the disk has none. |
 | `CONTEXT_DROP_DENO` | for mods | `deno` on PATH | Deno executable that runs [mods](mods.md); without it, mods are off. |
 | `CONTEXT_DROP_MODS_DIR` | no | `<data dir>/mods` | Deployed mods and their key-value data. |
-| `CONTEXT_DROP_TOKEN_KEY` | for Slack or Linear | unset | Seals the tokens [extensions](extensions.md) store; unset turns Slack and Linear off, and changing it disconnects every org. `CONTEXT_DROP_SLACK_KEY` is its older name. |
+| `CONTEXT_DROP_TOKEN_KEY` | with Postgres or GCS | `token.key` beside the SQLite database | Seals the apps and tokens [extensions](extensions.md) store; changing it disconnects every org. A server on its own disk makes one on first start (back it up with the database); with Postgres or GCS backups, unset turns Slack and Linear off. `CONTEXT_DROP_SLACK_KEY` is its older name. |
 | `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | for the Linear app | unset | The [Linear](linear.md) OAuth app; without it, orgs connect Linear with an API key. |
-| `CONTEXT_DROP_SLACK_CLIENT_ID` | for Slack | unset | The Slack app's client ID; unset turns [Slack](slack.md) off. |
-| `CONTEXT_DROP_SLACK_CLIENT_SECRET` | for Slack | — | The Slack app's client secret. |
-| `CONTEXT_DROP_SLACK_SIGNING_SECRET` | for Slack | — | Verifies events Slack sends to `/v1/slack/events`. |
+| `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](slack.md#a-shared-app) for every org. Without it, orgs make their own with `slack setup`. |
+| `CONTEXT_DROP_SLACK_CLIENT_SECRET` | with the client ID | — | The shared app's client secret. |
+| `CONTEXT_DROP_SLACK_SIGNING_SECRET` | with the client ID | — | Verifies events the shared app sends to `/v1/slack/events`. |
 
 ## Orgs
 
@@ -136,6 +136,6 @@ Machines hold a WebSocket to `GET /v1/{org}/connect`; `POST /v1/{org}/list`, `/r
 
 `https://contextdrop.dev` runs on Cloud Run (service `context-drop` in GCP project `context-drop`, us-central1, 1–2 servers) with its state in Cloud SQL Postgres (`context-drop:us-central1:context-drop`, daily backups and point-in-time recovery). Servers share everything through the database, including which machine is connected to which server; a call for a machine on another server is relayed through Postgres. Drops are stored in the `context-drop-prod` bucket. Deploy with `deploy/cloudrun/deploy.sh`. DNS for contextdrop.dev points at the service's domain mapping.
 
-`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the Slack secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`, `-key`) and Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`) when their client ID exists, which turns on [Slack](slack.md) and [Linear](linear.md). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read context-drop --project context-drop --region us-central1`.
+`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), and Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`) when they exist. The token key turns on [Slack](slack.md) (orgs make their own apps) and [Linear](linear.md). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read context-drop --project context-drop --region us-central1`.
 
 The `dari` org's join token is in Secret Manager as `context-drop-join-dari`.

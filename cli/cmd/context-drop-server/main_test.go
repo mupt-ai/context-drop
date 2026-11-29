@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +161,37 @@ func TestServeShutsDownOnContextCancel(t *testing.T) {
 	server := &http.Server{Addr: "127.0.0.1:0", Handler: http.NewServeMux()}
 	if err := serve(ctx, server, config.ServerConfig{Addr: server.Addr, Storage: "local"}); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		t.Fatalf("serve() error = %v", err)
+	}
+}
+
+func TestASelfHostedServerTurnsSlackOnWithNoSecrets(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.ServerConfig{Storage: "local", DataDir: dir}
+	keys := make([]string, 2)
+	for i := range keys {
+		drops, err := newStore(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := newOrgServer(context.Background(), cfg, drops)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range s.Extensions {
+			names = append(names, e.Name())
+		}
+		if !slices.Contains(names, "slack") || !slices.Contains(names, "linear") {
+			t.Fatalf("extensions %v, want slack and linear on", names)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "token.key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = string(b)
+	}
+	// A restart keeps the key, or every stored token would stop opening.
+	if keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("token keys %q then %q, want one kept key", keys[0], keys[1])
 	}
 }

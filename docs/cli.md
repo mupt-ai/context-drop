@@ -48,7 +48,7 @@ Run an MCP server on standard input and output that gives an agent `list`, `read
 
 ### Slack
 
-`context-drop slack install | connect | status | allow @PERSON... | disallow @PERSON... | read TARGET | uninstall | manifest` connects the org to a Slack workspace and manages who may answer agents. `install` and `connect` open the browser: `install` connects the workspace once per org, and `connect` links your own Slack account by signing in with Slack. `send '#channel' MESSAGE`, `send @person MESSAGE`, and `send slack:CHANNEL/TS MESSAGE` post to people; `--wait` prints their first replies. See the [Slack guide](slack.md).
+`context-drop slack setup | install | connect | status | allow @PERSON... | disallow @PERSON... | restrict | unrestrict | read TARGET | uninstall | manifest` connects the org to a Slack workspace and manages who may answer agents. `setup` makes the org its own Slack app (`--name` sets its name) from an app configuration token and installs it, once per org; `install` installs it again; `connect` links your own Slack account by signing in with Slack. `send '#channel' MESSAGE`, `send @person MESSAGE`, and `send slack:CHANNEL/TS MESSAGE` post to people; `--wait` prints their first replies. See the [Slack guide](slack.md).
 
 ### `context-drop leave [--force]`
 
