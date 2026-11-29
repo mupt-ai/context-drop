@@ -3,6 +3,9 @@
 #
 #   deploy/cloudrun/deploy.sh
 #
+# Publishing a release deploys it too (.github/workflows/deploy.yml), which builds the image itself and
+# passes it in IMAGE; without IMAGE, this builds it with Cloud Build.
+#
 # State lives in Cloud SQL (Postgres), so servers come and go freely: a deploy starts new ones, and
 # daemons reconnect within seconds. Secrets come from Secret Manager; Slack and Linear are on only
 # when their client ID secrets exist.
@@ -15,9 +18,11 @@ SQL=${SQL:-context-drop:us-central1:context-drop}
 MAX=${MAX:-2} # each server holds up to 6 database connections; db-f1-micro allows 25, and a deploy runs old and new servers at once
 here=$(cd "$(dirname "$0")" && pwd)
 tag=$(git -C "$here" rev-parse --short HEAD)
-image="$REGION-docker.pkg.dev/$PROJECT/context-drop/server:$tag"
-
-gcloud builds submit --project "$PROJECT" --region "$REGION" --tag "$image" "$here/../../cli"
+image=${IMAGE:-}
+if [ -z "$image" ]; then
+	image="$REGION-docker.pkg.dev/$PROJECT/context-drop/server:$tag"
+	gcloud builds submit --project "$PROJECT" --region "$REGION" --tag "$image" "$here/../../cli"
+fi
 
 secrets="CONTEXT_DROP_DATABASE_URL=context-drop-database-url:latest,CONTEXT_DROP_ADMIN_TOKEN=context-drop-admin-token:latest"
 has() { gcloud secrets describe "$1" --project "$PROJECT" >/dev/null 2>&1; }

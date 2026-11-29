@@ -59,3 +59,10 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME"
           fi
+
+  deploy:
+    needs: release
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      id-token: write
