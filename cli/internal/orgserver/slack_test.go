@@ -25,6 +25,8 @@ type fakeSlack struct {
 	mu    sync.Mutex
 	calls []fakeCall
 	ts    int
+	apps  int  // apps made with apps.manifest.create
+	stuck bool // apps.manifest.update fails
 }
 
 type fakeCall struct {
@@ -76,6 +78,10 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, fakeCall{method, args, r.Header.Get("Authorization")})
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
+	if method == "apps.manifest.create" {
+		f.apps++
+	}
+	appID, stuck := fmt.Sprintf("A%07d", f.apps), f.stuck
 	f.mu.Unlock()
 	user := map[string]any{"id": "U0000AVY", "name": "avyay", "profile": map[string]any{"display_name": "Avyay"}}
 	var out map[string]any
@@ -95,8 +101,14 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out = map[string]any{"sub": "U0000AVY", "name": "Avyay", "https://slack.com/team_id": team}
 	case "apps.manifest.create":
-		out = map[string]any{"app_id": "A0000OWN", "credentials": map[string]any{
+		out = map[string]any{"app_id": appID, "credentials": map[string]any{
 			"client_id": "own-cid", "client_secret": "own-csecret", "signing_secret": "own-signing", "verification_token": "v"}}
+	case "apps.manifest.update":
+		if stuck {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_manifest"})
+			return
+		}
+		out = map[string]any{}
 	case "oauth.v2.access":
 		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000AVY"},
 			"team": map[string]any{"id": "T1", "name": "Acme"}}
@@ -497,11 +509,11 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	if m := created[0]["manifest"].(string); !strings.Contains(m, `"name":"Dari Agents"`) || strings.Contains(m, "event_subscriptions") {
 		t.Fatalf("created with manifest %s", m)
 	}
-	if m := updated[0]["manifest"].(string); updated[0]["app_id"] != "A0000OWN" || !strings.Contains(m, o.srv.URL+"/v1/slack/events/acme") {
+	if m := updated[0]["manifest"].(string); updated[0]["app_id"] != "A0000001" || !strings.Contains(m, o.srv.URL+"/v1/slack/events/acme") {
 		t.Fatalf("updated %v", updated[0])
 	}
-	if made.AppID != "A0000OWN" || made.Name != "Dari Agents" || !strings.Contains(made.InstallURL, "client_id=own-cid") ||
-		made.SettingsURL != "https://api.slack.com/apps/A0000OWN/general" {
+	if made.AppID != "A0000001" || made.Name != "Dari Agents" || !strings.Contains(made.InstallURL, "client_id=own-cid") ||
+		made.SettingsURL != "https://api.slack.com/apps/A0000001/general" {
 		t.Fatalf("setup returned %+v", made)
 	}
 
@@ -568,5 +580,23 @@ func TestSetupRefusesWhatIsNotAConfigurationToken(t *testing.T) {
 	err := c.Post(context.Background(), "slack/setup", map[string]string{"config_token": "xoxb-bot-token"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "configuration token") || len(fs.called("apps.manifest.create")) != 0 {
 		t.Fatalf("setup with a bot token: %v", err)
+	}
+}
+
+func TestASetupSlackCannotFinishLeavesTheOrgOnItsApp(t *testing.T) {
+	_, fs, _, c := slackOrg(t)
+	ctx := context.Background()
+	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fs.mu.Lock()
+	fs.stuck = true
+	fs.mu.Unlock()
+	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, nil); err == nil || !strings.Contains(err.Error(), "A0000002") {
+		t.Fatalf("setup whose app could not be finished: %v", err)
+	}
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.AppID != "A0000001" {
+		t.Fatalf("status %+v %v, want the org still on its first app", st, err)
 	}
 }

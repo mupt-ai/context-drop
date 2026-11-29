@@ -70,14 +70,20 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 		extensions.WriteError(w, http.StatusBadGateway, "slack", setupHint(err, base))
 		return
 	}
-	if err := e.saveApp(c.Org, c.Machine, name, app); err != nil {
+	prev, err := e.saveApp(c.Org, c.Machine, name, app)
+	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	events := base + "/v1/slack/events/" + url.PathEscape(c.Org)
 	if err := UpdateApp(ctx, e.API, token, app.ID, Manifest(name, base, events)); err != nil {
+		// An app whose events never arrive is no use; keep the org on the app it had.
+		if rerr := e.restoreApp(c.Org, app.ID, prev); rerr != nil && !errors.Is(rerr, errNoChange) {
+			e.host.Log().Warn("slack app not restored", "org", c.Org, "err", rerr)
+		}
 		extensions.WriteError(w, http.StatusBadGateway, "slack",
-			fmt.Sprintf("made the Slack app %s, but could not send its events to this server: %s", app.ID, setupHint(err, base)))
+			fmt.Sprintf("made the Slack app %s, but could not send its events to this server (%s); delete it at %s and run setup again",
+				app.ID, setupHint(err, base), configTokensPage))
 		return
 	}
 	link, perr := e.installURL(c.Org, c.Machine)

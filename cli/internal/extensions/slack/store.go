@@ -103,19 +103,33 @@ func (e *Ext) appFor(org string) (creds, error) {
 	return creds{}, ErrNoApp
 }
 
-// saveApp makes a newly created app the org's own, replacing any earlier one.
-func (e *Ext) saveApp(org, machine, name string, app App) error {
+// saveApp makes a newly created app the org's own, replacing any earlier one, which it returns.
+func (e *Ext) saveApp(org, machine, name string, app App) (*OrgApp, error) {
 	secret, err := e.host.Seal(app.ClientSecret)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	signing, err := e.host.Seal(app.SigningSecret)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return e.update(org, func(st *state) error {
+	var prev *OrgApp
+	err = e.update(org, func(st *state) error {
+		prev = st.App
 		st.App = &OrgApp{AppID: app.ID, Name: name, ClientID: app.ClientID, ClientSecretSealed: secret, SigningSecretSealed: signing,
 			CreatedBy: machine, CreatedAt: time.Now().UTC()}
+		return nil
+	})
+	return prev, err
+}
+
+// restoreApp puts back the org's earlier app in place of appID, when appID could not be finished.
+func (e *Ext) restoreApp(org, appID string, prev *OrgApp) error {
+	return e.update(org, func(st *state) error {
+		if st.App == nil || st.App.AppID != appID {
+			return errNoChange
+		}
+		st.App = prev
 		return nil
 	})
 }
