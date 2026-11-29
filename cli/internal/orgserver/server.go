@@ -656,6 +656,30 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	_, _ = w.Write(out)
 }
 
+// agentName is what people see an agent called: its session's name, or else its harness and session ID.
+func (s *Server) agentName(org, id string) string {
+	_, session, _ := pool.SplitID(id)
+	list, err := s.store.Agents(org)
+	if err != nil {
+		s.log.Warn("presence", "err", err)
+	}
+	for _, a := range list {
+		if a.ID != id {
+			continue
+		}
+		if name := strings.Join(strings.Fields(a.Name), " "); name != "" {
+			if r := []rune(name); len(r) > 64 {
+				name = string(r[:64])
+			}
+			return name
+		}
+		if a.Kind != "" {
+			return a.Kind + " " + session
+		}
+	}
+	return session
+}
+
 // sender is the name a message is delivered under. The machine comes from the
 // caller's credential, so no machine can speak as another; a name the caller
 // gives is only a label in front of it.
@@ -707,6 +731,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	if ext != nil {
+		if replyTo != "" {
+			from = s.agentName(c.org, replyTo)
+		}
 		if !in.Target.IsZero() {
 			writeError(w, http.StatusBadRequest, "bad_request", "send to agents or to people, not both at once")
 			return

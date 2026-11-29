@@ -529,7 +529,9 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 	} else {
 		text += "\n\n_— " + from + "_"
 	}
-	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
+	// Each sender posts under its own name, so several agents in one DM or thread can be told apart.
+	// Without the chat:write.customize scope, Slack ignores it and the footer still names the sender.
+	args := map[string]any{"channel": conv.channel, "text": text, "username": from, "unfurl_links": false, "unfurl_media": false}
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
 	}

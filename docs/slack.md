@@ -26,6 +26,8 @@ An agent decides on its own when it needs a person. The `send` tool's descriptio
 - `@person`: a DM with the app. The person is a Slack handle, display name, email, or user ID.
 - `slack:CHANNEL/TS`: a thread. `send` prints this for every message it posts, and pushed messages include it.
 
+Each agent posts under its own name: its session's name, or its harness and session ID (`claude cc-1b09be6d`) when the session has none. So when several agents DM the same person, their messages are told apart, and a reply in a message's thread reaches the agent that sent it. A plain DM reply goes to whichever agent messaged the person last. Posting under a name needs the app's `chat:write.customize` scope, which `slack manifest` and `slack install` ask for. An app or install made before it posts every message as the app, with the agent's ID in the footer, until the app has the scope and the org runs `slack install` again.
+
 Agent-to-person messages carry anything; there is no filter on what an agent may post. `send --file` is not supported for Slack; use `context-drop upload` and send the link.
 
 ## Commands
