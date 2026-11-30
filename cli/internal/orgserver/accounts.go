@@ -212,6 +212,11 @@ func (s *Store) AddPerson(org, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		// Holding the org's row keeps two servers from each seeing an org with nobody in it.
+		var id string
+		if err := tx.QueryRow(`SELECT id FROM orgs WHERE id = ?`+tx.ForUpdate(), org).Scan(&id); err != nil {
+			return err
+		}
 		var n int
 		if err := tx.QueryRow(`SELECT count(*) FROM org_members WHERE org = ?`, org).Scan(&n); err != nil {
 			return err
@@ -244,20 +249,41 @@ func (s *Store) RemovePerson(org, userID string) error {
 	return nil
 }
 
-// PeopleInvite makes a link code that lets anyone who signs in join org, until ttl passes.
-func (s *Store) PeopleInvite(org, by string, ttl time.Duration) (string, time.Time, error) {
-	return s.invite("cdv_", org, by, ttl)
+// The two kinds of link that bring a person into an org: one for any number of people, which someone
+// in the org shares, and one for a single person, which `context-drop web` opens.
+const (
+	peopleLink = "cdv_"
+	personLink = "cdo_"
+)
+
+// PeopleInvite makes a link code of a kind that lets people who sign in join org, until ttl passes.
+func (s *Store) PeopleInvite(kind, org, by string, ttl time.Duration) (string, time.Time, error) {
+	return s.invite(kind, org, by, ttl)
 }
 
-// orgForPeopleInvite finds the org a live people invite is for.
+var errNoInvite = fmt.Errorf("invite %w or expired; ask someone in the org for a new link", ErrNotFound)
+
+// orgForPeopleInvite finds the org a live link for people is for.
 func (s *Store) orgForPeopleInvite(code string) (string, error) {
 	var org string
 	err := db.ErrNoRows
-	if strings.HasPrefix(code, "cdv_") {
+	if strings.HasPrefix(code, peopleLink) || strings.HasPrefix(code, personLink) {
 		err = s.db.QueryRow(`SELECT org FROM invites WHERE hash = ? AND expires > ?`, hash(code), time.Now().UnixMilli()).Scan(&org)
 	}
 	if db.NoRows(err) {
-		return "", fmt.Errorf("invite %w or expired; ask someone in the org for a new link", ErrNotFound)
+		return "", errNoInvite
 	}
 	return org, err
+}
+
+// spendPersonLink uses up a link for a single person; it fails when someone else already did.
+func (s *Store) spendPersonLink(code string) error {
+	res, err := s.db.Exec(`DELETE FROM invites WHERE hash = ?`, hash(code))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNoInvite
+	}
+	return nil
 }

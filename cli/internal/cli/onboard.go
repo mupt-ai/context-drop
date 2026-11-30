@@ -226,7 +226,7 @@ func newWebCommand() *cobra.Command {
 		Long: "Open the org's dashboard: every machine and agent, agents' latest messages, the people in the org,\n" +
 			"and Slack and Linear. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
 			"you are not in it yet. On a server with no sign-in, the dashboard opens as this machine for 12 hours.\n" +
-			"Either way the link is short-lived.",
+			"Either way the link works once, and only for a few minutes.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := membership()

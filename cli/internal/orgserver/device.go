@@ -80,8 +80,10 @@ func (s *Store) ApproveDevice(code, org, userID string) (machine string, err err
 	} else if taken {
 		return "", fmt.Errorf("a machine named %s %w in %s; run `context-drop join --name ANOTHER-NAME` on the new one", machine, ErrExists, org)
 	}
-	res, err := s.db.Exec(`UPDATE device_codes SET org = ?, user_id = ? WHERE code_hash = ? AND org = '' AND expires > ?`,
-		org, userID, hash(plainCode(code)), time.Now().UnixMilli())
+	// The machine gets a fresh ten minutes to collect: an approval in the request's last seconds
+	// must not expire before the next poll.
+	res, err := s.db.Exec(`UPDATE device_codes SET org = ?, user_id = ?, expires = ? WHERE code_hash = ? AND org = '' AND expires > ?`,
+		org, userID, time.Now().Add(deviceTTL).UnixMilli(), hash(plainCode(code)), time.Now().UnixMilli())
 	if err != nil {
 		return "", err
 	}

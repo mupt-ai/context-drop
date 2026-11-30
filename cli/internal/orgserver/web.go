@@ -247,8 +247,9 @@ func (s *Server) webOrg(w http.ResponseWriter, r *http.Request, c webCaller) (or
 }
 
 // handleWebLogin answers `context-drop web` with a link to the machine's org. Where people sign in,
-// the link is a short-lived invite: whoever opens it signs in, joins the org if they are not in it,
-// and lands on its dashboard. That is also how an org started from a machine gets its first person.
+// the link is a short-lived invite for one person: whoever opens it signs in, joins the org if they
+// are not in it, and lands on its dashboard. That is also how an org started from a machine gets its
+// first person.
 // Elsewhere it is a one-time sign-in token for the machine, opened as /web/#login=TOKEN so the token
 // stays out of request logs.
 func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller) {
@@ -256,7 +257,7 @@ func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	if len(s.Logins) > 0 {
-		code, _, err := s.store.PeopleInvite(c.org, c.machine, webJoinTTL)
+		code, _, err := s.store.PeopleInvite(personLink, c.org, c.machine, webJoinTTL)
 		if err != nil {
 			storeError(w, err)
 			return
@@ -376,7 +377,7 @@ func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c
 	if !ok {
 		return
 	}
-	code, expires, err := s.store.PeopleInvite(org, c.user.ID, peopleInviteTTL)
+	code, expires, err := s.store.PeopleInvite(peopleLink, org, c.user.ID, peopleInviteTTL)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -385,20 +386,32 @@ func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c
 }
 
 // handleWebJoin shows the person which org an invite link is for (GET), or joins them to it (POST).
+// A link for one person is used up by the person who joins with it, or by someone already in the org
+// who opens it: either way it has brought its person to the dashboard.
 func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, err := s.store.orgForPeopleInvite(r.PathValue("code"))
+	code := r.PathValue("code")
+	org, err := s.store.orgForPeopleInvite(code)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost {
+	once := strings.HasPrefix(code, personLink)
+	member := s.store.Role(org, c.user.ID) != ""
+	if once && (member || r.Method == http.MethodPost) {
+		if err := s.store.spendPersonLink(code); err != nil && !member {
+			storeError(w, err)
+			return
+		}
+	}
+	if r.Method == http.MethodPost && !member {
 		if err := s.store.AddPerson(org, c.user.ID); err != nil {
 			storeError(w, err)
 			return
 		}
+		member = true
 		s.log.Info("person joined", "org", org, "user", c.user.ID)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": s.store.Role(org, c.user.ID) != ""})
+	writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": member})
 }
 
 // handleWebRemovePerson takes a member out of the org; only an owner may.

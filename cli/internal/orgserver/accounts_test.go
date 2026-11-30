@@ -307,6 +307,22 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 		t.Fatalf("poll after a cancel: %v", err)
 	}
 
+	// An approval in a request's last moments still reaches the machine.
+	tight, err := pool.StartDevice(ctx, nil, o.srv.URL, "close-call")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.server.store.db.Exec(`UPDATE device_codes SET expires = ?`, time.Now().Add(time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if code := decide(a, tight.Code, "lab", true); code != http.StatusOK {
+		t.Fatalf("approving just in time: %d", code)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, tight.Poll); !ok || err != nil {
+		t.Fatalf("poll after an approval just in time: %v %v", ok, err)
+	}
+
 	late, err := pool.StartDevice(ctx, nil, o.srv.URL, "late")
 	if err != nil {
 		t.Fatal(err)
@@ -341,8 +357,31 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 		if orgs := b.me().Orgs; len(orgs) != 1 || orgs[0] != want {
 			t.Fatalf("%s's orgs = %+v, want %+v", who.Name, orgs, want)
 		}
+		// The link is printed in a terminal, so it brings in one person and no more.
+		mallory, _ := signInAs(t, o, p, logintest.Person{ID: "666", Email: "mallory@example.com", Name: "Mallory", Verified: true})
+		if code := mallory.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusNotFound || len(mallory.me().Orgs) != 0 {
+			t.Fatalf("the link %s used worked again: %d, orgs %+v", who.Name, code, mallory.me().Orgs)
+		}
 	}
-	// The link is printed in a terminal, so it does not last.
+	// Opened by someone already in the org, it is used up just the same.
+	link, err := laptop.WebLogin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := signInAs(t, o, p, bob)
+	var seen struct {
+		Member bool `json:"member"`
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || !seen.Member {
+		t.Fatalf("a member opening the link: %d %+v", code, seen)
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("the link after a member opened it: %d", code)
+	}
+	// And it does not wait around: ten minutes.
+	if link, err = laptop.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
 	var expires int64
 	if err := o.server.store.db.QueryRow(`SELECT max(expires) FROM invites`).Scan(&expires); err != nil || time.Until(time.UnixMilli(expires)) > webJoinTTL {
 		t.Fatalf("the link lasts until %v: %v", time.UnixMilli(expires), err)
