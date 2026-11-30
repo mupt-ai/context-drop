@@ -20,7 +20,7 @@ func newStartCommand() *cobra.Command {
 	var timeout, waitTimeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "start AGENT [-- AGENT_ARGS...]",
-		Short: "Start a new agent in a tmux window, herdr tab, or rex block",
+		Short: "Start an agent in a tmux window, herdr tab, or rex block",
 		Long: "Start claude, codex, pi, or opencode in a new tmux window (session \"context-drop\"), herdr tab, or rex\n" +
 			"block, wait until it appears in `context-drop list`, and print its ID.\n\n" +
 			"--in picks the multiplexer; the default is launch_in in ~/.context-drop/config.toml, then the one you are\n" +

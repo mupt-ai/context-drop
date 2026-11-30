@@ -45,7 +45,7 @@ func newListCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List live agent sessions and subagents with their IDs",
+		Short:   "List live agents and their subagents",
 		Long: "List every live Claude Code, Codex, Pi, and OpenCode session on this machine, including subagents.\n" +
 			"IDs are deterministic: the same session always gets the same ID.\n\n" +
 			"Sessions are found from their processes, wherever they run. WHERE shows the tmux, herdr, or rex pane a\n" +
@@ -135,7 +135,7 @@ func newReadCommand() *cobra.Command {
 	var after string
 	cmd := &cobra.Command{
 		Use:   "read TARGET",
-		Short: "Print the recent transcript of a session",
+		Short: "Print an agent's recent transcript",
 		Long: "Print the last messages of a session's transcript. --screen prints the last lines of the tmux, herdr,\n" +
 			"or rex pane the session runs in instead (-n lines, default 40), which shows prompts and dialogs that\n" +
 			"never reach the transcript.\n\n" +
@@ -254,7 +254,7 @@ func newSendCommand() *cobra.Command {
 	var org orgFlags
 	cmd := &cobra.Command{
 		Use:   "send TARGET MESSAGE... | send --all [filters] MESSAGE... | send --ask TARGET QUESTION...",
-		Short: "Send a message to a live session or subagent, or to a group of sessions",
+		Short: "Send a message to an agent or a group of agents",
 		Long: "Deliver MESSAGE into a live session as if it were the next prompt. Use - as MESSAGE to read it from stdin.\n\n" +
 			"--all sends it to every live top-level session that matches --agent, --in, --session, --window, and --pane,\n" +
 			"except the session running this command. With --wait, it waits for every reply and prints them in turn.\n\n" +
@@ -488,7 +488,7 @@ func newSetupCommand() *cobra.Command {
 	var printOnly bool
 	pi := &cobra.Command{
 		Use:   "pi",
-		Short: "Install the Pi extension that lets context-drop list and message live Pi sessions",
+		Short: "Install the Pi extension that lists and messages Pi sessions",
 		Long: "Writes the Context Drop extension to ~/.pi/agent/extensions/context-drop.ts. Pi sessions started after\n" +
 			"this publish themselves to ~/.context-drop/pi and accept messages from `context-drop send`.",
 		Args: cobra.NoArgs,

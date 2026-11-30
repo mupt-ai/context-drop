@@ -16,7 +16,7 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 	var version string
 	cmd := &cobra.Command{
 		Use:   "update",
-		Short: "Update context-drop to the latest release (or a chosen one) in place",
+		Short: "Update context-drop to the latest release",
 		Long: "Download the latest published release, check its checksum, and replace this binary with it.\n" +
 			"--check only reports whether an update is available. --version installs a specific release,\n" +
 			"including an older one. Binaries built from source report version dev and need --version.",

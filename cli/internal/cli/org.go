@@ -117,7 +117,8 @@ func newLeaveCommand() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "leave",
-		Short: "Remove this machine from its org and revoke its credential",
+		Short: "Remove this machine from the org",
+		Long:  "Remove this machine from its org and revoke its credential.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := membership()
@@ -219,7 +220,7 @@ func newDaemonCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
 		Use:   "daemon (--share DIR... | --share-all) [--read-only]",
-		Short: "Keep this machine connected to its org",
+		Short: "Keep this machine connected to the org",
 		Long: "Connect to the org's server, report this machine's shared agents every few seconds, and answer read and\n" +
 			"send for them. Runs until interrupted, reconnecting when the connection drops. `daemon install` runs it\n" +
 			"in the background instead, starting at login.\n\n" +

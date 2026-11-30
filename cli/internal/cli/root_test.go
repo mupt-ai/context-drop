@@ -52,8 +52,12 @@ func TestRootShowsHelpAndUploadIsExplicit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout, "Available Commands") || !strings.Contains(stdout, "upload") {
+	if !strings.Contains(stdout, "Agents:") || !strings.Contains(stdout, "upload") {
 		t.Fatalf("root help = %q", stdout)
+	}
+	// A command without a section lands under cobra's "Additional Commands", out of place.
+	if strings.Contains(stdout, "Additional Commands") {
+		t.Fatalf("a command has no help section:\n%s", stdout)
 	}
 	file := filepath.Join(t.TempDir(), "hello.txt")
 	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {

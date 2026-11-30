@@ -19,7 +19,7 @@ import (
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "linear",
-		Short: "Connect the org to Linear, so agents can comment on issues and people can answer",
+		Short: "Connect the org to Linear so agents can comment on issues",
 		Long: "Once the org is connected, `send linear:ENG-123 \"...\"` comments on an issue. A later comment on that\n" +
 			"issue comes back to the agent as its next prompt. Read an issue's comments with `linear read`.",
 	}
@@ -31,7 +31,7 @@ func installCommand(env extensions.CLI) *cobra.Command {
 	var key string
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Connect the org to Linear: approve the app in your browser",
+		Short: "Connect the org to Linear",
 		Long: "Opens Linear so a workspace admin can approve Context Drop; agents' comments then appear as the app.\n" +
 			"On a server without a Linear app, paste a workspace admin's personal API key instead (Settings →\n" +
 			"Security & access → Personal API keys), or pass it with --key or $LINEAR_API_KEY.",

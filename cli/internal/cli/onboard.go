@@ -190,7 +190,7 @@ func newInviteCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "invite",
-		Short: "Print a command that adds another machine to your org",
+		Short: "Print a command that adds another machine to the org",
 		Long: "Make an invite to this machine's org and print the command a new machine runs. It works for any\n" +
 			"number of machines for 7 days. Anyone who has it can join the org, so send it privately.",
 		Args: cobra.NoArgs,

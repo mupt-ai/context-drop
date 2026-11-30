@@ -385,7 +385,7 @@ func newSetupAgentsCommand() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "agents [--yes]",
-		Short: "Give every installed agent harness the org's MCP server and permission to answer people",
+		Short: "Connect every agent harness installed here to the org",
 		Long: "For each harness installed here: Claude Code gets the context-drop MCP server (user scope) and\n" +
 			"`" + replyRule + "` in its settings' permissions.allow; Codex gets the MCP server and\n" +
 			"~/.codex/rules/context-drop.rules allowing `context-drop reply`; OpenCode gets the MCP server (it runs\n" +

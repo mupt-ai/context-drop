@@ -17,7 +17,7 @@ import (
 func newMCPCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "mcp",
-		Short: "Serve the org's commands and mods to an agent as MCP tools (stdio)",
+		Short: "Serve the org's commands and mods to agents as MCP tools",
 		Long: "Run an MCP server on standard input and output. Agents get list, read, send, and ask, plus every mod the\n" +
 			"org has deployed, as tools; when a mod is deployed or removed, the agent is told the list changed.\n\n" +
 			"Add it to Claude Code with: claude mcp add context-drop -- context-drop mcp",
