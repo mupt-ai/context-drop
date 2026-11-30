@@ -49,7 +49,7 @@ context-drop init acme --server https://ctx.example.com   # start an org with th
 context-drop invite                                       # prints `context-drop join … cdi_…` for the next machine
 ```
 
-`init` and `join` set the machine up completely: they ask which agents the org can reach (`--share ~/code`, or `--share-all`), run the daemon in the background from login on, and give each agent harness you have (Claude Code, Codex, OpenCode, Pi) the MCP server and permission to answer people with `context-drop reply`. They show the harness changes and ask first.
+`init` and `join` set the machine up completely: they ask which agents the org can reach (`--share ~/code`, or `--share-all`), run the daemon in the background from login on, and then ask two things about the agent harnesses you have (Claude Code, Codex, OpenCode, Pi): whether to add Context Drop's tools (an MCP server), and whether agents may answer people with `context-drop reply` without asking. Each question lists what it changes first.
 
 ## Quick start
 
@@ -169,7 +169,7 @@ export default mod({
 ```sh
 context-drop deploy stuck.ts       # live for the whole org at once
 context-drop stuck --machine devbox
-claude mcp add context-drop -- context-drop mcp   # agents get list, read, send, ask, and every mod as tools
+context-drop setup agents          # say yes to the tools: agents get list, read, send, ask, and every mod
 ```
 
 A mod is one TypeScript file that the server runs in its own Deno process for each call, with only the capabilities its `can` list names: the org's `list`, `read`, and `send`, calling other mods, and its own key-value store. It has no other network, file, or environment access. Deploying a file with the same name replaces the mod. The [mods guide](docs/mods.md) has the full API; [`mods/`](mods) has two reference mods, `stuck` and `lock` (an org-wide lock on a path).

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"github.com/spf13/cobra"
@@ -30,9 +31,9 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 	t.Helper()
 	f := &fakeMachine{home: t.TempDir()}
 	t.Setenv("CONTEXT_DROP_HOME", filepath.Join(f.home, ".context-drop"))
-	oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry := goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry
+	oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry, oldEnv := goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry, newEnv
 	t.Cleanup(func() {
-		goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry = oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry
+		goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry, newEnv = oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry, oldEnv
 	})
 	goos = os_
 	userHome = func() (string, error) { return f.home, nil }
@@ -55,13 +56,15 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 		}
 		return "", errors.New("not found")
 	}
-	env := map[string]string{"PATH": "/opt/bin:/usr/bin", "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "XDG_CONFIG_HOME": "", "CONTEXT_DROP_CONFIG": ""}
+	env := map[string]string{"PATH": "/opt/bin:/usr/bin", "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "XDG_CONFIG_HOME": "", "CONTEXT_DROP_CONFIG": "", "PI_CODING_AGENT_DIR": ""}
 	getenv = func(k string) string {
 		if v, ok := env[k]; ok {
 			return v
 		}
 		return os.Getenv(k)
 	}
+	// Pi's extension lands under the fake home too, never the developer's own ~/.pi.
+	newEnv = func() (*agents.Env, error) { return &agents.Env{Home: f.home, Getenv: getenv}, nil }
 	return f
 }
 
@@ -100,7 +103,7 @@ func orgToJoin(t *testing.T) (server, token string) {
 }
 
 func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "claude", "codex")
+	f := newFakeMachine(t, "darwin", "claude", "codex", "pi")
 	code := f.path("code")
 	os.MkdirAll(code, 0o755)
 	// A person's own settings, which must come through untouched apart from the one rule.
@@ -159,6 +162,10 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 		t.Errorf("codex rules:\n%s", rules)
 	}
 
+	if ext := f.read(t, ".pi/agent/extensions/context-drop.ts"); ext != string(agents.PiExtension) {
+		t.Errorf("Pi did not get the extension")
+	}
+
 	// Again: nothing it already did is done twice.
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatal(err)
@@ -182,15 +189,15 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	}
 }
 
-func TestJoinAtATerminalAsksWhatToShareAndBeforeTouchingHarnesses(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "claude")
+func TestJoinAtATerminalAsksWhatToShareAndAboutToolsAndRepliesSeparately(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex", "pi")
 	os.MkdirAll(f.path("code"), 0o755)
 	isInteractive = func(*cobra.Command) bool { return true }
 	server, token := orgToJoin(t)
 
 	root := NewRootCommand(BuildInfo{})
 	root.SetArgs([]string{"join", "--server", server, "--name", "laptop", "--read-only", token})
-	root.SetIn(strings.NewReader("1\n\nn\n")) // one folder, the default (~/code), and no to harness changes
+	root.SetIn(strings.NewReader("1\n\nn\ny\n")) // one folder, the default (~/code), no to the tools, yes to reply
 	var out strings.Builder
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -201,14 +208,51 @@ func TestJoinAtATerminalAsksWhatToShareAndBeforeTouchingHarnesses(t *testing.T) 
 	if !strings.Contains(plist, "<string>"+f.path("code")+"</string>") || !strings.Contains(plist, "<string>--read-only</string>") {
 		t.Errorf("plist does not share ~/code read-only:\n%s", plist)
 	}
-	if !strings.Contains(out.String(), "allow `context-drop reply`") {
-		t.Errorf("did not show the harness changes before asking:\n%s", out.String())
+	// Each question lists its own changes, before anything is changed.
+	asked := out.String()
+	tools, reply := strings.Index(asked, "Add Context Drop's tools (MCP)"), strings.Index(asked, "Let agents answer people")
+	if tools < 0 || reply < tools {
+		t.Fatalf("did not ask about the tools and then about reply:\n%s", asked)
 	}
-	if strings.Contains(f.commands(), "claude mcp add") {
-		t.Errorf("changed Claude Code after a no:\n%s", f.commands())
+	for _, change := range []string{"Codex: MCP server", "Pi: extension in"} {
+		if at := strings.Index(asked, change); at < 0 || at > tools {
+			t.Errorf("the tools question does not list %q:\n%s", change, asked)
+		}
 	}
-	if _, err := os.Stat(f.path(".claude/settings.json")); !os.IsNotExist(err) {
-		t.Errorf("wrote settings after a no: %v", err)
+	if allow := strings.Index(asked, "Codex: allow `context-drop reply`"); allow < tools || allow > reply {
+		t.Errorf("the reply question does not list its changes:\n%s", asked)
+	}
+	if strings.Contains(f.commands(), "mcp add") {
+		t.Errorf("added the MCP server after a no:\n%s", f.commands())
+	}
+	if _, err := os.Stat(f.path(".pi")); !os.IsNotExist(err) {
+		t.Errorf("added Pi's extension after a no: %v", err)
+	}
+	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+		t.Errorf("Claude Code does not allow reply after a yes")
+	}
+	if !strings.Contains(f.read(t, ".codex/rules/context-drop.rules"), `"context-drop", "reply"`) {
+		t.Errorf("Codex does not allow reply after a yes")
+	}
+}
+
+func TestNoMCPLeavesTheToolsOutEvenWithYes(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "opencode", "pi")
+	server, token := orgToJoin(t)
+	if out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--no-daemon", "--yes", "--no-mcp", token); err != nil {
+		t.Fatalf("join: %v\n%s%s", err, out, stderr)
+	}
+	if strings.Contains(f.commands(), "mcp add") {
+		t.Errorf("added the MCP server to Claude Code:\n%s", f.commands())
+	}
+	if _, err := os.Stat(f.path(".config/opencode/opencode.json")); !os.IsNotExist(err) {
+		t.Errorf("added the MCP server to OpenCode: %v", err)
+	}
+	if _, err := os.Stat(f.path(".pi")); !os.IsNotExist(err) {
+		t.Errorf("added Pi's extension: %v", err)
+	}
+	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+		t.Errorf("Claude Code does not allow reply")
 	}
 }
 

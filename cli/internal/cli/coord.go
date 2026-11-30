@@ -15,7 +15,7 @@ func newStopCommand() *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "stop [TARGET...]",
-		Short: "Stop live agent sessions",
+		Short: "Stop agents",
 		Long: "Stop the named sessions, or with --all every live top-level session that matches the filters (never the\n" +
 			"session running this command).\n\n" +
 			"A session in a pane that `context-drop start` opened for it has that pane closed. Any other session gets\n" +

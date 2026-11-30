@@ -31,7 +31,7 @@ func orgMembership() (pool.Membership, error) {
 func newDeployCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "deploy FILE",
-		Short: "Deploy a mod (a TypeScript file) to the org, or replace it",
+		Short: "Deploy a mod to the org",
 		Long: "Upload a mod and make it live for the whole org at once, replacing any mod of the same name. A mod is\n" +
 			"one TypeScript file that exports `mod({ name, description, input, can, run })` from \"@contextdrop/mod\";\n" +
 			"see docs/mods.md.",
@@ -61,7 +61,8 @@ func newModsCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "mods",
-		Short: "List the org's mods with their capabilities and author",
+		Short: "List the org's mods",
+		Long:  "List the org's mods with their capabilities and author.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := orgMembership()
@@ -95,7 +96,7 @@ func newModsCommand() *cobra.Command {
 func newCallCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "call MOD [--FIELD VALUE]... [--json INPUT]",
-		Short: "Call a mod; `context-drop MOD ...` does the same",
+		Short: "Call a mod; `context-drop MOD` does the same",
 		Long: "Run a mod and print what it returns: text as is, a list of objects as a table, anything else as\n" +
 			"JSON. Input comes from flags named after the mod's input fields (coerced to their types), or whole\n" +
 			"from --json. One positional argument fills the mod's only required field. --print-json prints raw JSON.",

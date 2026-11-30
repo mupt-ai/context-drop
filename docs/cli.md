@@ -12,7 +12,7 @@ An org is a pool of agents across many machines. Each machine joins once; from t
 
 ### `context-drop join [INVITE]` and `context-drop init ORG [--admin-token T]`
 
-Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--read-only] [--yes] [--no-daemon] [--no-agents]`.
+Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--read-only] [--yes] [--no-mcp] [--no-daemon] [--no-agents]`.
 
 `join` with no argument adds this machine to an org you choose in the browser. It prints a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. `join` waits up to 10 minutes for that, then carries on. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
 
@@ -21,7 +21,7 @@ Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--read-o
 Then each sets up the machine, so nothing else is needed:
 
 1. **The daemon**, installed as a background service (`daemon install`) that shares what `--share` or `--share-all` names. At a terminal without either flag, `join` asks, offering `~/code` when it exists.
-2. **Every agent harness installed here** (`setup agents`): the MCP server, and permission for agents to run `context-drop reply`. `join` lists the changes and asks first; `--yes` makes them without asking.
+2. **Every agent harness installed here** (`setup agents`), in two questions: whether to add Context Drop's tools (an MCP server), and whether agents may run `context-drop reply` without asking. Each lists its changes first. `--yes` makes them all without asking, and `--no-mcp` leaves the tools out.
 
 Run outside a terminal without `--share`/`--share-all` and `--yes`, they only join and print the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
 
@@ -63,9 +63,11 @@ List the org's mods with their capabilities and author.
 
 Run a mod. Flags fill its input and are converted to the input's types (a repeated flag fills a list); a single positional argument fills the mod's only required field. `--json` passes the whole input as JSON. Text output prints as is, a list of objects as a table, and anything else as JSON; `--print-json` always prints JSON. `context-drop NAME ...` is the same as `context-drop call NAME ...` when `NAME` is not a built-in command, and `context-drop NAME --help` shows the mod's input.
 
-#### `context-drop mcp`
+#### Tools for agents
 
-Run an MCP server on standard input and output that gives an agent `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools, and tells it when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue. Add it to Claude Code with `claude mcp add context-drop -- context-drop mcp`.
+Say yes to Context Drop's tools in `init`, `join`, or `setup agents`, and agents get `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools. They are told when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue.
+
+The tools come from `context-drop mcp`, an MCP server on standard input and output that harnesses run. It is not listed in `--help`; to wire a harness by hand, give it that command.
 
 ### Linear
 
@@ -174,18 +176,18 @@ Interactive setup in the terminal. It covers:
 
 It writes `~/.context-drop/config.toml` at the end. Cancelling saves nothing. Bare `context-drop` offers it at a terminal when nothing is configured.
 
-### `context-drop setup agents [--yes]`
+### `context-drop setup agents [--yes] [--no-mcp]`
 
-Set up every agent harness installed here to use the org, changing only what is missing:
+Ask two things about the agent harnesses installed here, changing only what is missing:
 
-| Harness | Changes |
-| --- | --- |
-| Claude Code | `claude mcp add --scope user context-drop -- context-drop mcp`, and `Bash(context-drop reply:*)` in `permissions.allow` of `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`). The rest of the file is left as it was. |
-| Codex | `codex mcp add context-drop -- context-drop mcp`, and `~/.codex/rules/context-drop.rules` allowing `context-drop reply`. |
-| OpenCode | The MCP server in `~/.config/opencode/opencode.json`. OpenCode runs commands without asking unless you set `permission.bash`; if you have, allow `context-drop reply *` there. |
-| Pi | The Context Drop extension (as `setup pi`). Pi does not ask before running commands. |
+| Harness | Add Context Drop's tools (MCP)? | Let agents run `context-drop reply` without asking? |
+| --- | --- | --- |
+| Claude Code | `claude mcp add --scope user context-drop -- context-drop mcp` | `Bash(context-drop reply:*)` in `permissions.allow` of `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`). The rest of the file is left as it was. |
+| Codex | `codex mcp add context-drop -- context-drop mcp` | `~/.codex/rules/context-drop.rules` allowing `context-drop reply`. |
+| OpenCode | The MCP server in `~/.config/opencode/opencode.json`. | Nothing: OpenCode runs commands without asking unless you set `permission.bash`; if you have, allow `context-drop reply *` there. |
+| Pi | The Context Drop extension (as `setup pi`), which is how Pi gets Context Drop. | Nothing: Pi does not ask before running commands. |
 
-The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. It lists the changes and asks first; outside a terminal it needs `--yes`. Restart running agents to pick the changes up.
+The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. Each question lists its changes first. `--yes` makes every change without asking, and outside a terminal it is required; `--no-mcp` leaves the tools out, Pi's extension included. Restart running agents to pick the changes up.
 
 ### `context-drop setup pi [--print]`
 

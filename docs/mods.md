@@ -62,10 +62,10 @@ context-drop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 
 ## Agents
 
-`context-drop mcp` is an MCP server that gives an agent `list`, `read`, `send`, `ask`, and every deployed mod as tools, and tells the agent when the list changes, so a new mod reaches it without a restart:
+Agents that have Context Drop's tools get `list`, `read`, `send`, `ask`, and every deployed mod as tools, and are told when the list changes, so a new mod reaches them without a restart. `init`, `join`, and `setup agents` ask whether to add the tools:
 
 ```bash
-claude mcp add context-drop -- context-drop mcp
+context-drop setup agents
 ```
 
 ## How it runs

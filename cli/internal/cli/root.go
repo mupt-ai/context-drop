@@ -51,27 +51,24 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		}
 		return cmd.Help()
 	}
-	cmd.AddCommand(newInitCommand())
-	cmd.AddCommand(newJoinCommand())
-	cmd.AddCommand(newInviteCommand())
-	cmd.AddCommand(newWebCommand())
-	cmd.AddCommand(newLeaveCommand())
-	cmd.AddCommand(newDaemonCommand())
-	cmd.AddCommand(newListCommand())
-	cmd.AddCommand(newReadCommand())
-	cmd.AddCommand(newSendCommand())
-	cmd.AddCommand(newReplyCommand())
-	cmd.AddCommand(newStartCommand())
-	cmd.AddCommand(newStopCommand())
-	cmd.AddCommand(newUpdateCommand(build))
-	cmd.AddCommand(newSetupCommand())
-	cmd.AddCommand(newUploadCommand())
-	cmd.AddCommand(newVersionCommand(build))
-	cmd.AddCommand(newDeployCommand())
-	cmd.AddCommand(newModsCommand())
-	cmd.AddCommand(newCallCommand())
-	cmd.AddCommand(newMCPCommand())
-	cmd.AddCommand(extensionCommands()...)
+	// The sections of `context-drop --help`, most used first. Every command people run belongs to one.
+	section := func(title string, commands ...*cobra.Command) {
+		id := strings.ToLower(title)
+		cmd.AddGroup(&cobra.Group{ID: id, Title: title + ":"})
+		for _, c := range commands {
+			c.GroupID = id
+		}
+		cmd.AddCommand(commands...)
+	}
+	section("Agents", newListCommand(), newReadCommand(), newSendCommand(), newStartCommand(), newStopCommand())
+	section("People", newReplyCommand(), newUploadCommand())
+	section("Org", newInitCommand(), newJoinCommand(), newInviteCommand(), newWebCommand(),
+		newDaemonCommand(), newLeaveCommand())
+	section("Integrations", extensionCommands()...)
+	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
+	section("Setup", newSetupCommand(), newUpdateCommand(build), newVersionCommand(build))
+	cmd.SetHelpCommandGroupID("setup")
+	cmd.AddCommand(newMCPCommand()) // hidden: harnesses run it, people don't
 	return cmd
 }
 
@@ -88,7 +85,8 @@ func newUploadCommand() *cobra.Command {
 	opts := &options{}
 	cmd := &cobra.Command{
 		Use:   "upload [path]",
-		Short: "Upload a file or, with --clipboard, the current clipboard image",
+		Short: "Upload a file and print an expiring link",
+		Long:  "Upload the file at path, or with --clipboard and no path, the image on the clipboard, and print its link.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUpload(cmd.Context(), cmd, opts, args)
@@ -233,7 +231,7 @@ func mimeTypeByExt(filename string) string {
 
 func newVersionCommand(build BuildInfo) *cobra.Command {
 	return &cobra.Command{
-		Use: "version", Short: "Print version information", Args: cobra.NoArgs,
+		Use: "version", Short: "Print the version", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "context-drop %s (%s, %s)\n", build.Version, build.Commit, build.Date)
 			return err

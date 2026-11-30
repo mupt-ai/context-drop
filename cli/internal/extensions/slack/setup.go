@@ -118,7 +118,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 	var again, noOpen bool
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Make the org its own Slack app, with its own name and picture, and install it",
+		Short: "Make the org its own Slack app and install it",
 		Long: "Creates a Slack app for this org from an app configuration token you generate at\n" +
 			"https://api.slack.com/apps, then opens Slack to install it. The token is used once and not kept.\n" +
 			"The app is your workspace's own, so you choose its name (--name) and picture.",

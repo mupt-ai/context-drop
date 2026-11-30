@@ -21,7 +21,7 @@ func connectCommand(env extensions.CLI) *cobra.Command {
 	var noOpen bool
 	cmd := &cobra.Command{
 		Use:   "connect",
-		Short: "Link your own Slack account to this org, so agents can reach you on Slack",
+		Short: "Link your Slack account to the org so agents can reach you",
 		Long: "Opens Slack in your browser. Sign in, and your Slack account is linked to the org: agents can message you,\n" +
 			"and your DMs and thread replies reach them. Only you can link yourself this way; `slack allow` links someone else.",
 		Args: cobra.NoArgs,

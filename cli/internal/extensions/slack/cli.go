@@ -122,7 +122,7 @@ func printMessages(cmd *cobra.Command, msgs []pool.SlackMessage) {
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "slack",
-		Short: "Connect the org to Slack, so agents can message people and people can answer",
+		Short: "Connect the org to Slack so agents can message people",
 		Long: "Once the org is connected, `send` reaches people as well as agents: `#channel`, `@person`, or a\n" +
 			"`slack:CHANNEL/TS` thread. A reply in a thread an agent started, or in a DM an agent opened, comes back\n" +
 			"to that agent as its next prompt. Other channel messages are never pushed; read them with `slack read`.\n" +
@@ -137,7 +137,7 @@ func Command(env extensions.CLI) *cobra.Command {
 func installCommand(env extensions.CLI) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install",
-		Short: "Install the org's Slack app (again) into its workspace",
+		Short: "Install the org's Slack app in its workspace",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client()
@@ -244,9 +244,10 @@ func members(cmd *cobra.Command, env extensions.CLI, op, user string) (memberRow
 func allowCommand(env extensions.CLI) *cobra.Command {
 	return &cobra.Command{
 		Use:   "allow @PERSON...",
-		Short: "Let people answer agents: their DMs and thread replies reach the agents waiting on them",
-		Long:  "PERSON is a Slack handle, display name, email, or user ID. Messages from people who are not linked never reach an agent.",
-		Args:  cobra.MinimumNArgs(1),
+		Short: "Let a person's Slack messages reach agents",
+		Long: "Link people so they can answer agents: their DMs and thread replies reach the agents waiting on them.\n" +
+			"PERSON is a Slack handle, display name, email, or user ID. Messages from people who are not linked never reach an agent.",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			for _, who := range args {
 				p, err := members(cmd, env, "add", who)
@@ -263,7 +264,7 @@ func allowCommand(env extensions.CLI) *cobra.Command {
 func restrictCommand(env extensions.CLI, on bool) *cobra.Command {
 	use, short := "unrestrict", "Let anyone in the Slack workspace reach agents (the default)"
 	if on {
-		use, short = "restrict", "Only people linked with `slack allow` can reach agents"
+		use, short = "restrict", "Let only people linked with `slack allow` reach agents"
 	}
 	return &cobra.Command{
 		Use:   use,
@@ -290,7 +291,7 @@ func restrictCommand(env extensions.CLI, on bool) *cobra.Command {
 func disallowCommand(env extensions.CLI) *cobra.Command {
 	return &cobra.Command{
 		Use:   "disallow @PERSON...",
-		Short: "Stop people's messages from reaching agents",
+		Short: "Stop a person's Slack messages from reaching agents",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			for _, who := range args {
@@ -311,7 +312,7 @@ func readCommand(env extensions.CLI) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "read TARGET",
-		Short: "Read a Slack channel, a DM with the app, or a thread, oldest first",
+		Short: "Read a channel, DM, or thread, oldest first",
 		Long:  "TARGET is #channel, @person (their DM with the app), or slack:CHANNEL/TS for a thread.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -359,7 +360,7 @@ func manifestCommand(env extensions.CLI) *cobra.Command {
 	var server, name string
 	cmd := &cobra.Command{
 		Use:   "manifest",
-		Short: "Print the manifest (JSON) of the shared Slack app a server operator offers every org",
+		Short: "Print the manifest of a Slack app shared by every org on a server",
 		Long: "Most orgs don't need this: `slack setup` makes the org its own app. A server operator who wants one app\n" +
 			"for every org creates it at https://api.slack.com/apps → Create New App → From a manifest, then gives the\n" +
 			"server its client ID, client secret, and signing secret (see docs/slack.md).",
