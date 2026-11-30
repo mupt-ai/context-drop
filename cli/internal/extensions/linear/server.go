@@ -259,13 +259,16 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		return
 	}
 	in.Key = strings.TrimSpace(in.Key)
-	if in.Key == "" && e.oauth() {
-		state := e.state(c.Org, c.Machine, time.Now().Add(30*time.Minute))
-		extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": AuthorizeURL(e.ClientID, e.redirect(), state)})
+	if in.Key == "" && !e.oauth() {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "give a Linear API key (this server has no Linear app)")
+		return
+	}
+	if !e.host.Approved(w, r, c, Name+".connect", in.Key) { // with this key, or with the server's app
 		return
 	}
 	if in.Key == "" {
-		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "give a Linear API key (this server has no Linear app)")
+		state := e.state(c.Org, c.Machine, time.Now().Add(30*time.Minute))
+		extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": AuthorizeURL(e.ClientID, e.redirect(), state)})
 		return
 	}
 	cl := Client{Auth: in.Key, URL: e.API}
@@ -333,23 +336,28 @@ func (e *Ext) deleteWebhook(ctx context.Context, in Install) {
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) {
+	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect", "") {
 		return
 	}
-	in, ok := e.install(c.Org)
-	if ok {
-		e.deleteWebhook(r.Context(), in)
-	}
-	err := e.update(r.Context(), c.Org, func(st *state) error { *st = state{}; return nil })
-	if ok && err == nil {
-		_ = e.host.Release(Name, in.LinearOrg, c.Org)
-	}
-	if err != nil {
+	if _, err := e.Disconnect(r.Context(), c.Org); err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.host.Connection(r, c.Org, c.Machine, "Linear", "", false)
 	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// Disconnect takes the org's workspace away, with the webhook an API key made for it.
+func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
+	in, ok := e.install(org)
+	if ok {
+		e.deleteWebhook(ctx, in)
+	}
+	err := e.update(ctx, org, func(st *state) error { *st = state{}; return nil })
+	if ok && err == nil {
+		_ = e.host.Release(Name, in.LinearOrg, org)
+	}
+	return ok, err
 }
 
 // Status is what `linear status` returns.

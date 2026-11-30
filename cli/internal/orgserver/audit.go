@@ -37,11 +37,15 @@ const (
 	evOrgCreated      = "org.created"      // actor made the org; detail is how (init, console, admin)
 	evMachineJoined   = "machine.joined"   // target joined; detail is how, actor who let it in
 	evMachineLeft     = "machine.left"     // actor left by itself
-	evMachineRemoved  = "machine.removed"  // actor removed target
+	evMachineRemoved  = "machine.removed"  // actor removed target; for a machine, detail is the person who added it
 	evInviteCreated   = "invite.created"   // detail is the kind
 	evInviteRevoked   = "invite.revoked"   // target made it; detail is the kind
 	evPersonJoined    = "person.joined"    // actor joined; target made the link they used
 	evPersonRemoved   = "person.removed"   // actor removed target
+	evPersonLeft      = "person.left"      // actor left by themself
+	evRoleChanged     = "person.role"      // actor made target an owner or a member; detail is the role
+	evChangeApproved  = "change.approved"  // actor approved what machine target asked to do; detail is the action and its subject
+	evChangeDenied    = "change.denied"    // actor turned it down
 	evSignIn          = "console.signin"   // actor opened the console
 	evConnected       = "connection.added" // target is Slack or Linear; detail its workspace
 	evDisconnected    = "connection.removed"

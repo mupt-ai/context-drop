@@ -22,17 +22,23 @@ func withMods(t *testing.T) *org {
 		t.Skip("deno is not installed")
 	}
 	o := newOrg(t)
+	o.runMods()
+	return o
+}
+
+// runMods turns mods on for a server that has Deno.
+func (o *org) runMods() {
+	o.t.Helper()
 	rt, err := mods.NewRuntime("")
 	if err != nil {
-		t.Fatal(err)
+		o.t.Fatal(err)
 	}
 	ms, err := mods.OpenStore(o.server.store.DB())
 	if err != nil {
-		t.Fatal(err)
+		o.t.Fatal(err)
 	}
 	o.server.Mods = mods.NewService(ms, rt, o.srv.URL, nil)
 	o.server.Mods.Timeout = 20 * time.Second
-	return o
 }
 
 func deploy(t *testing.T, c pool.Client, source string) (mods.Summary, error) {

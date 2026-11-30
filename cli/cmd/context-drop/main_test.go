@@ -10,6 +10,7 @@ import (
 
 func TestRunReturnsCommandError(t *testing.T) {
 	t.Setenv("CONTEXT_DROP_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	t.Setenv("CONTEXT_DROP_HOME", t.TempDir()) // not this computer's org, whose mods an unknown command would ask for
 	var stdout, stderr bytes.Buffer
 	err := run([]string{"token", "create"}, &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), "unknown command") {
@@ -30,6 +31,7 @@ func TestRunVersion(t *testing.T) {
 
 func TestMainErrorExits(t *testing.T) {
 	t.Setenv("CONTEXT_DROP_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	t.Setenv("CONTEXT_DROP_HOME", t.TempDir()) // not this computer's org, whose mods an unknown command would ask for
 	oldExit := exit
 	defer func() { exit = oldExit }()
 	code := -1

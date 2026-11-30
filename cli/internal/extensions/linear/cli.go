@@ -37,7 +37,7 @@ func installCommand(env extensions.CLI) *cobra.Command {
 			"Security & access → Personal API keys), or pass it with --key or $LINEAR_API_KEY.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -88,7 +88,7 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 		Short: "Show the org's Linear workspace",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -115,7 +115,7 @@ func readCommand(env extensions.CLI) *cobra.Command {
 		Long:  "ISSUE is an identifier like ENG-123, with or without linear:.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client()
+			c, _, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -153,7 +153,7 @@ func uninstallCommand(env extensions.CLI) *cobra.Command {
 		Short: "Disconnect the org from Linear and remove its webhook",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}

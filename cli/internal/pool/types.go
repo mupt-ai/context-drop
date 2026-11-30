@@ -200,6 +200,8 @@ type SendResponse struct {
 type Error struct {
 	Code    string `json:"code"` // offline, not_found, ended, unsupported, timeout, ...
 	Message string `json:"message"`
+	// Approval comes with approval_required, when the caller asked for one (ApprovalAsk).
+	Approval *Approval `json:"approval,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }

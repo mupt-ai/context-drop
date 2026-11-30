@@ -13,15 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // newAccounts serves an org server where people sign in, at a stand-in for GitHub and Google. Org
 // acme is on it already, started the old way: no people in it.
-func newAccounts(t *testing.T) (*org, *logintest.Provider) {
+func newAccounts(t *testing.T, exts ...extensions.Extension) (*org, *logintest.Provider) {
 	t.Helper()
-	o := newOrg(t)
+	o := newOrg(t, exts...)
 	p := logintest.New()
 	t.Cleanup(p.Close)
 	google := GoogleLogin(p.ClientID, p.ClientSecret)
@@ -88,6 +89,10 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 	me := b.me()
 	if me.User == nil || me.User.Email != "ada@example.com" || me.User.Name != "Ada Lovelace" || len(me.Orgs) != 0 {
 		t.Fatalf("after GitHub: %+v", me)
+	}
+	// An owner who opens a machine's request signed out lands on it once signed in.
+	if at := newBrowser(t, o.srv.URL).signIn("github", "/approve?code=ABCD-EFGH"); at.String() != o.srv.URL+"/approve?code=ABCD-EFGH" {
+		t.Errorf("came back to %s", at)
 	}
 	for _, next := range []string{"//evil.example/new", "https://evil.example/new", "/d/some-drop"} {
 		if at := newBrowser(t, o.srv.URL).signIn("github", next); at.String() != o.srv.URL+"/" {

@@ -53,7 +53,7 @@ Two reference mods are in [`mods/`](../mods): `stuck` and `lock` (an org-wide lo
 ## Managing mods
 
 ```bash
-context-drop deploy FILE    # add the mod, or replace the one with the same name
+context-drop deploy FILE    # add the mod, or replace the one with the same name; an owner of the org, if it has one, approves it in the browser
 context-drop mods           # every mod with its capabilities and author
 context-drop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 ```

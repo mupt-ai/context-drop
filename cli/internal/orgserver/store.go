@@ -111,12 +111,13 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
 var addedColumns = []struct{ table, column, def string }{
 	{"machines", "accept", "TEXT NOT NULL DEFAULT ''"},
+	{"machines", "added_by", "TEXT NOT NULL DEFAULT ''"},
 	{"invites", "kind", "TEXT NOT NULL DEFAULT ''"},
 	{"invites", "created", "BIGINT NOT NULL DEFAULT 0"},
 	{"invites", "used_at", "BIGINT NOT NULL DEFAULT 0"},
@@ -512,7 +513,9 @@ func (s *Store) Join(token, machine string) (org, credential, invitedBy string, 
 		} else if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at) VALUES (?, ?, ?, ?)`, org, machine, hash(credential), now()); err != nil {
+		// added_by is who let it in: the person or machine that made its invite, or nobody for the
+		// org's own join token.
+		if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at, added_by) VALUES (?, ?, ?, ?, ?)`, org, machine, hash(credential), now(), invitedBy); err != nil {
 			return err
 		}
 		if owner != "" {
@@ -563,8 +566,9 @@ func (s *Store) Orgs() []string {
 	return out
 }
 
-// Leave removes a machine and revokes its credential, with every dashboard session it opened and every
-// invite it made that nobody has used: whoever holds one got it from a machine the org no longer trusts.
+// Leave removes a machine and revokes its credential, with every dashboard session it opened, every
+// invite it made that nobody has used, and what it was waiting for an owner to approve: whoever holds
+// one got it from a machine the org no longer trusts.
 func (s *Store) Leave(org, machine string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -576,7 +580,7 @@ func (s *Store) Leave(org, machine string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("machine %s %w in org %s", machine, ErrNotFound, org)
 		}
-		for _, table := range []string{"web_tokens", "machine_owners", "presence"} {
+		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
 				return err
 			}
@@ -594,13 +598,6 @@ func (s *Store) Leave(org, machine string) error {
 func (s *Store) SetAccept(org, machine, accept string) error {
 	_, err := s.db.Exec(`UPDATE machines SET accept = ? WHERE org = ? AND name = ? AND accept <> ?`, accept, org, machine, accept)
 	return err
-}
-
-// Owns reports whether a person added a machine.
-func (s *Store) Owns(org, machine, userID string) bool {
-	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners WHERE org = ? AND machine = ? AND user_id = ?`, org, machine, userID).Scan(&n)
-	return err == nil && n > 0
 }
 
 // SameOwner reports whether one person added both machines.

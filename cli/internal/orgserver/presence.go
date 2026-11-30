@@ -144,7 +144,8 @@ func (s *Store) Agents(org string) ([]pool.Agent, error) {
 }
 
 // Sweep forgets servers silent for a day, old relay rows and webhook IDs, invites a week past expiry,
-// activity older than 90 days, and expired dashboard sign-ins and machine approvals.
+// activity older than 90 days, and expired dashboard sign-ins, machine approvals, and requests for an
+// owner's approval.
 func (s *Store) Sweep() error {
 	now := time.Now()
 	if _, err := s.db.Exec(`DELETE FROM servers WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
@@ -153,7 +154,7 @@ func (s *Store) Sweep() error {
 	if _, err := s.db.Exec(`DELETE FROM relay WHERE created < ?`, now.Add(-time.Hour).UnixMilli()); err != nil {
 		return err
 	}
-	for _, table := range []string{"web_tokens", "user_sessions", "device_codes"} {
+	for _, table := range []string{"web_tokens", "user_sessions", "device_codes", "approvals"} {
 		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE expires < ?`, now.UnixMilli()); err != nil {
 			return err
 		}

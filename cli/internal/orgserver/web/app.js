@@ -129,7 +129,7 @@ const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 function solo(id) {
   show("app", false);
   show("solo", true);
-  for (const v of ["signin", "create", "join", "device", "message"]) show(v, v === id);
+  for (const v of ["signin", "create", "join", "device", "approve", "message"]) show(v, v === id);
   show("solo-error", false);
   show("solo-who", !!(me && me.user) && id !== "signin");
   if (me && me.user) $("solo-name").textContent = me.user.email;
@@ -396,10 +396,13 @@ function renderMachines() {
   show("machines-panel", !none);
   show("machines-empty", none);
   if (none) noMachines("machines-empty");
-  show("th-added-by", !!me.user);
-  // An owner removes any machine; a member, the ones they added.
-  const removable = (m) => !!me.user && (state.role === "owner" || m.added_by_id === me.user.id);
-  const anyRemovable = state.machines.some(removable);
+  // Who added a machine is a person, or else the machine whose invite it joined with.
+  const addedBy = (m) => m.added_by || m.added_by_machine;
+  const anyAddedBy = !!me.user || state.machines.some(addedBy);
+  show("th-added-by", anyAddedBy);
+  // The server says which machines this session may remove: an owner any, a member the ones they added,
+  // and a machine's session the ones that take messages from the whole org or share its owner.
+  const anyRemovable = state.machines.some((m) => m.removable);
   show("th-machine-actions", anyRemovable);
   $("machines-rows").replaceChildren(...state.machines.map((m) =>
     el("tr", {},
@@ -409,8 +412,8 @@ function renderMachines() {
       m.accept ? el("td", { class: "muted" }, ACCEPTS[m.accept] || m.accept)
         : el("td", { class: "faint", title: "Its daemon hasn't said. One from before this choice takes messages from anyone in the org." }, "–"),
       el("td", { class: "muted wide" }, day(m.joined_at)),
-      me.user ? el("td", { class: "muted wide" }, m.added_by || "–") : null,
-      anyRemovable ? el("td", { class: "num" }, removable(m)
+      anyAddedBy ? el("td", { class: "muted wide" }, addedBy(m) || "–") : null,
+      anyRemovable ? el("td", { class: "num" }, m.removable
         ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMachine(m) }, "Remove") : null) : null,
     )));
   renderInvites("machine-invites", "machine-invite-rows", (i) => i.kind !== "person");
@@ -450,10 +453,24 @@ function renderPeople() {
           el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
           el("div", { class: "person-email clip", title: p.email }, p.email)))),
       el("td", { class: "muted" }, p.role === "owner" ? "Owner" : "Member"),
-      el("td", { class: "num" }, state.role === "owner" && p.role !== "owner"
-        ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemove(p) }, "Remove") : null),
+      el("td", { class: "num acts" }, personActions(p)),
     )));
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
+  show("delete-org", state.role === "owner");
+  $("delete-org-btn").textContent = "Delete " + state.org;
+}
+
+// personActions are what the person looking can do about someone: an owner changes roles and removes
+// members, and everyone can leave. The only owner stays an owner.
+function personActions(p) {
+  const act = (label, fn) => el("button", { type: "button", class: "btn ghost sm", onclick: fn }, label);
+  const owners = state.people.filter((x) => x.role === "owner").length;
+  const acts = [];
+  if (state.role === "owner" && p.role !== "owner") acts.push(act("Make Owner", () => confirmRole(p, "owner")));
+  if (state.role === "owner" && p.role === "owner" && owners > 1) acts.push(act("Make Member", () => confirmRole(p, "member")));
+  if (p.id === me.user.id) acts.push(act("Leave", () => confirmLeave(owners)));
+  else if (state.role === "owner" && p.role !== "owner") acts.push(act("Remove", () => confirmRemove(p)));
+  return acts;
 }
 
 // ———— Activity ————
@@ -497,6 +514,20 @@ $("activity-more").addEventListener("click", (e) => working(e.currentTarget, () 
 // who shows an agent's ID in mono, and anyone else's name as written.
 const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : name);
 
+// CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
+const CHANGES = {
+  "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
+  "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
+  "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
+};
+
+// change says what a machine asked to do, as the parts of a sentence; with an org, where.
+function change(action, subject, where) {
+  const [words, to] = CHANGES[action] || [action + " ", " in "];
+  const what = action === "mod.deploy" ? el("code", {}, subject) : subject;
+  return [words, subject ? what : null, where ? to + where : null];
+}
+
 // describe says what an event was, as the parts of a sentence.
 function describe(e) {
   const a = who(e.actor || "");
@@ -510,11 +541,18 @@ function describe(e) {
       if (e.detail === "init") return [t, " joined as the org's first machine"];
       return [t, " joined with the org's join token"];
     case "machine.left": return [a, " left the org"];
-    case "machine.removed": return [a, " removed ", t];
+    case "machine.removed": return e.detail ? [a, " (", e.detail, "'s machine) removed ", t] : [a, " removed ", t];
     case "invite.created": return [a, " made an invite for " + kind];
     case "invite.revoked": return [a, " revoked an invite for " + kind + " from ", t];
     case "person.joined": return [a, " joined with an invite from ", t];
     case "person.removed": return [a, " removed ", t];
+    case "person.left": return [a, " left the org"];
+    case "person.role": return [a, " made ", t, e.detail === "owner" ? " an owner" : " a member"];
+    case "change.approved":
+    case "change.denied": {
+      const [action, subject] = e.detail.split(" ");
+      return [a, e.event === "change.approved" ? " approved " : " turned down ", t, "'s request to ", ...change(action, subject || "")];
+    }
     case "console.signin": return [a, " signed in to the console"];
     case "connection.added": return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
     case "connection.removed": return [a, " disconnected ", t];
@@ -535,7 +573,7 @@ function renderIntegrations() {
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
   const box = $("integrations");
   // Redrawn only when something changed, so a copy in progress keeps its state.
-  const key = JSON.stringify(list);
+  const key = JSON.stringify([list, state.role]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.replaceChildren(...list.map((i) => {
@@ -544,7 +582,8 @@ function renderIntegrations() {
       el("div", { class: "conn-head" },
         el("h2", {}, i.title),
         i.connected ? status("online", "Connected") : status("offline", "Not Connected"),
-        known.docs ? el("a", { class: "docs", href: known.docs, target: "_blank", rel: "noopener noreferrer" }, i.title + " Guide", icon("out")) : null),
+        known.docs ? el("a", { class: "docs", href: known.docs, target: "_blank", rel: "noopener noreferrer" }, i.title + " Guide", icon("out")) : null,
+        i.connected && state.role === "owner" ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnect(i) }, "Disconnect") : null),
       known.about ? el("p", { class: "conn-about" }, known.about) : null,
       i.detail ? el("p", { class: "conn-detail" }, i.detail) : null,
       i.setup ? copyRow(i.setup, i.connected ? "Finish Setup" : "Set Up From Any Machine") : null,
@@ -812,6 +851,59 @@ async function deviceView(code) {
   solo("device");
 }
 
+// approveView asks an owner to approve what a machine wants to change in its org. A member sees the
+// request, and who can approve it.
+async function approveView(code) {
+  const gone = () => message("Request Expired", "This request expired or was already answered. Run the command on the machine again.");
+  let req;
+  try {
+    req = await api("GET", "approval?code=" + encodeURIComponent(code));
+  } catch (e) {
+    if (e.status === 410) return gone();
+    solo("message");
+    $("message-title").textContent = "Can't Find That Code";
+    return fail(sentence(e.message) + ".");
+  }
+  const owner = req.role === "owner";
+  $("approve-text").replaceChildren(req.machine, " wants to ", ...change(req.action, req.subject || "", req.org).filter(Boolean), ".");
+  $("approve-code").textContent = code.toUpperCase();
+  $("approve-machine").textContent = req.machine;
+  $("approve-org").textContent = req.org;
+  $("approve-ip").textContent = req.ip || "Unknown";
+  $("approve-when").textContent = since(req.requested);
+  // Someone else may have started it, hoping an owner approves without checking.
+  show("approve-warning", owner && !!req.other_network);
+  show("approve-owners", !owner);
+  $("approve-owners").textContent = "Only an owner of " + req.org + " can approve this: " + list(req.owners, "or") + ".";
+  show("approve-yes", owner);
+  show("approve-no", owner);
+  document.title = "Approve a Change · Context Drop";
+
+  const decide = (button, approve) => working(button, async () => {
+    try {
+      await api("POST", "approval", { code, approve });
+      if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
+      else message("Request Turned Down", "Nothing was changed.", "Open " + req.org, dashboard(req.org));
+    } catch (e) {
+      if (e.status === 410) return gone();
+      $("approve-error").textContent = sentence(e.message) + ".";
+      show("approve-error", true);
+    }
+  });
+  $("approve-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    decide($("approve-yes"), true);
+  });
+  $("approve-no").addEventListener("click", () => decide($("approve-no"), false));
+  solo("approve");
+}
+
+// list joins names as prose: "a", "a or b", "a, b, or c".
+function list(names, conj) {
+  if (names.length < 3) return names.join(" " + conj + " ");
+  return names.slice(0, -1).join(", ") + ", " + conj + " " + names[names.length - 1];
+}
+
 // pickOrg chooses the org to show: the one in the address, else the one last open here, else the first.
 function pickOrg() {
   const ids = me.orgs.map((o) => o.id);
@@ -853,6 +945,7 @@ async function start() {
   const invite = /^\/join\/([^/]+)$/.exec(path);
   if (me.user && invite) return joinView(invite[1]);
   if (me.user && path === "/device") return deviceView(new URLSearchParams(location.search).get("code") || "");
+  if (me.user && path === "/approve") return approveView(new URLSearchParams(location.search).get("code") || "");
   if (me.user && (path === "/new" || !me.orgs.length)) return createView();
   pickOrg();
   await refresh();
@@ -988,7 +1081,8 @@ function confirmRemoveMachine(m) {
     refresh();
   }) }, "Remove");
   openDialog("Remove " + m.name + "?", "",
-    el("p", { class: "dialog-text" }, m.name + "'s credential stops working and its daemon disconnects now, so the org can no longer reach its agents. To add it back, run context-drop join on it."),
+    el("p", { class: "dialog-text" }, m.name + "'s credential stops working and its daemon disconnects now, so the org can no longer reach its agents. To add it back, run ",
+      el("code", {}, "context-drop leave --force"), " and then ", el("code", {}, "context-drop join"), " on it."),
     el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
 
@@ -1006,6 +1100,69 @@ function confirmRemove(p) {
     el("p", { class: "dialog-text" }, p.name + " will no longer see " + state.org + ". Machines they added stay in it."),
     el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
+
+// confirmDo asks before a change to the org, and makes it on a yes. after runs once it is made; by
+// default the page is redrawn.
+function confirmDo(title, text, label, kind, does, after) {
+  const go = el("button", { type: "button", class: "btn " + kind, onclick: () => working(go, async () => {
+    try {
+      await does();
+    } catch (e) {
+      $("dialog").close();
+      return fail(sentence(e.message) + ".");
+    }
+    $("dialog").close();
+    (after || refresh)();
+  }) }, label);
+  openDialog(title, "",
+    el("p", { class: "dialog-text" }, text),
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), go));
+  return go;
+}
+
+function confirmRole(p, role) {
+  const who = p.id === me.user.id ? "you" : p.name;
+  const setRole = () => api("POST", inOrg("people/" + encodeURIComponent(p.id) + "/role"), { role });
+  if (role === "owner") {
+    return confirmDo("Make " + p.name + " an Owner?", "Owners approve what machines ask to change in " + state.org + ", choose who is an owner, remove people and machines, and can delete the org.",
+      "Make Owner", "primary", setRole);
+  }
+  confirmDo(p.id === me.user.id ? "Make Yourself a Member?" : "Make " + p.name + " a Member?",
+    sentence(who) + " will no longer approve changes, choose owners, or remove people in " + state.org + ".", "Make Member", "primary", setRole);
+}
+
+function confirmLeave(owners) {
+  const home = () => location.replace("/");
+  const leave = () => api("POST", inOrg("leave"));
+  if (state.role === "owner" && owners === 1 && state.people.length > 1) {
+    return openDialog("Make Someone an Owner First", "",
+      el("p", { class: "dialog-text" }, "You are the only owner of " + state.org + ". Make someone else an owner, then leave."),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
+  }
+  const alone = state.people.length === 1
+    ? " You are the only person in it: its machines keep running, and whoever next opens its console from one of them becomes its owner."
+    : "";
+  confirmDo("Leave " + state.org + "?", "You will no longer see " + state.org + ". Machines you added stay in it." + alone, "Leave", "destructive", leave, home);
+}
+
+function confirmDisconnect(i) {
+  confirmDo("Disconnect " + i.title + "?", "Agents in " + state.org + " can no longer reach people on " + i.title + ", and replies there stop reaching agents. Set it up again from any machine.",
+    "Disconnect", "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
+}
+
+// Deleting an org takes typing its name: nothing brings it back.
+$("delete-org-btn").addEventListener("click", () => {
+  const name = state.org;
+  const n = state.machines.length;
+  const go = confirmDo("Delete " + name + "?",
+    "This removes " + name + " for everyone. " + (n === 1 ? "Its machine stops working and its daemon disconnects" : "Its " + n + " machines stop working and their daemons disconnect")
+      + ". Its people, invites, mods, connections, and activity are deleted. This can't be undone.",
+    "Delete Org", "destructive", () => api("DELETE", inOrg("org"), { name }), () => location.replace("/"));
+  const typed = el("input", { class: "input", id: "delete-org-name", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
+  typed.addEventListener("input", () => { go.disabled = typed.value !== name; });
+  go.disabled = true;
+  go.closest(".actions").before(el("label", { class: "field" }, el("span", {}, "Type " + name + " to Confirm"), typed));
+});
 
 async function signOut() {
   await api("DELETE", "session").catch(() => {});

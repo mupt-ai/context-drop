@@ -177,6 +177,10 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		extensions.Fail(w, perr)
 		return
 	}
+	// The link is what connects a workspace, so an owner approves before the machine gets it.
+	if !e.host.Approved(w, r, c, Name+".connect", "install") {
+		return
+	}
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": link})
 }
 
@@ -233,7 +237,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) {
+	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect", "") {
 		return
 	}
 	if err := e.uninstall(c.Org); err != nil {
@@ -242,6 +246,15 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	e.host.Connection(r, c.Org, c.Machine, "Slack", "", false)
 	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// Disconnect takes the org's workspace away, as `slack uninstall` does.
+func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
+	_, _, err := e.workspace(org)
+	if errors.Is(err, ErrNotInstalled) {
+		return false, nil
+	}
+	return true, e.uninstall(org)
 }
 
 // Status is what `slack status` returns.

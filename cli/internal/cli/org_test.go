@@ -16,6 +16,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
+	"github.com/spf13/cobra"
 )
 
 // Every test starts on a machine that has not joined an org, whatever the
@@ -183,5 +184,124 @@ func TestShareDirsExpandsHome(t *testing.T) {
 	got, err := shareDirs([]string{"~/work"})
 	if err != nil || len(got) == 0 || got[0] != filepath.Join(home, "work") {
 		t.Fatalf("shareDirs(~/work) = %v, %v; want %s first", got, err, filepath.Join(home, "work"))
+	}
+}
+
+func TestMachinesListsTheOrgAndRemovesOtherMachines(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := orgserver.New(store, "", nil)
+	s.OpenSignup = true
+	mux := http.NewServeMux()
+	s.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	// run is the command at a terminal, with what the person types.
+	isInteractive = func(*cobra.Command) bool { return true }
+	run := func(typed string, args ...string) (string, error) {
+		t.Helper()
+		var out bytes.Buffer
+		cmd := NewRootCommand(BuildInfo{})
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetIn(strings.NewReader(typed))
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// laptop starts the org and invites devbox, whose daemon runs, and mini, whose daemon never has.
+	if out, err := run("", "init", "acme", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents"); err != nil {
+		t.Fatalf("init: %q, %v", out, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, name := range []string{"devbox", "mini"} {
+		inv, _, err := executeRoot(t, "invite")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := strings.Fields(inv)
+		m, err := pool.Join(ctx, nil, srv.URL, fields[len(fields)-1], name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "devbox" {
+			go pool.Daemon{Membership: m, Local: &remoteMachine{}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		}
+	}
+	var list []pool.MachineInfo
+	names := func() string {
+		t.Helper()
+		out, err := run("", "machines", "--json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = nil
+		if err := json.Unmarshal([]byte(out), &list); err != nil {
+			t.Fatalf("machines --json: %v\n%s", err, out)
+		}
+		var names []string
+		for _, m := range list {
+			names = append(names, m.Name)
+		}
+		return strings.Join(names, " ")
+	}
+	for deadline := time.Now().Add(5 * time.Second); names() != "devbox laptop mini" || list[0].Agents != 1; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("machines --json = %+v", list)
+		}
+	}
+
+	out, err := run("", "machines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		rows = append(rows, strings.Join(strings.Fields(line), " "))
+	}
+	today := time.Now().Format("Jan 2")
+	want := []string{
+		"MACHINE STATUS AGENTS ACCEPTS ADDED BY JOINED LAST SEEN",
+		"devbox online 1 org laptop " + today + " now",
+		"laptop (this machine) offline 0 - - " + today + " -",
+		"mini offline 0 - laptop " + today + " -",
+	}
+	if strings.Join(rows, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("machines:\n%s\nwant:\n%s", out, strings.Join(want, "\n"))
+	}
+
+	// Nothing is removed without a yes, typed or passed.
+	if _, err := run("", "machines", "rm", "laptop"); err == nil || !strings.Contains(err.Error(), "laptop is this machine; run `context-drop leave`") {
+		t.Fatalf("removing this machine: %v", err)
+	}
+	if _, err := run("", "machines", "rm", "mini", "nope", "--yes"); err == nil || !strings.Contains(err.Error(), "no machine named nope in org acme") {
+		t.Fatalf("removing a machine the org does not have: %v", err)
+	}
+	out, err = run("n\n", "machines", "rm", "devbox")
+	if err != nil || !strings.Contains(out, "Remove devbox from acme? Its daemon disconnects and it has to join again. [y/N]") || !strings.Contains(out, "Nothing was removed.") {
+		t.Fatalf("answering no: %q, %v", out, err)
+	}
+	isInteractive = func(*cobra.Command) bool { return false }
+	if _, err := run("y\n", "machines", "rm", "devbox"); err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Fatalf("removing with nobody to ask: %v", err)
+	}
+	if got := names(); got != "devbox laptop mini" {
+		t.Fatalf("machines after refusals: %s", got)
+	}
+
+	isInteractive = func(*cobra.Command) bool { return true }
+	if out, err := run("y\n", "machines", "rm", "devbox"); err != nil || !strings.Contains(out, "Removed devbox from acme.") {
+		t.Fatalf("answering yes: %q, %v", out, err)
+	}
+	if out, err := run("", "machines", "remove", "mini", "--yes"); err != nil || strings.Contains(out, "[y/N]") || !strings.Contains(out, "Removed mini from acme.") {
+		t.Fatalf("--yes: %q, %v", out, err)
+	}
+	if got := names(); got != "laptop" {
+		t.Fatalf("machines after removing the others: %s", got)
 	}
 }

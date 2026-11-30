@@ -11,6 +11,7 @@ import (
 	"time"
 
 	contextdrop "contextdrop.dev/context-drop"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -87,48 +88,6 @@ func (s *Store) endWebSession(tok string) error {
 	return nil
 }
 
-// MachineInfo is a machine in an org, as the dashboard shows it.
-type MachineInfo struct {
-	Name     string `json:"name"`
-	Online   bool   `json:"online"`
-	JoinedAt string `json:"joined_at"`
-	// LastSeen is when the machine last reported its agents, in Unix milliseconds; 0 if it never has.
-	LastSeen int64 `json:"last_seen,omitempty"`
-	Agents   int   `json:"agents"`
-	// AddedBy is the name of the person the machine belongs to, if one does, and AddedByID their ID.
-	AddedBy   string `json:"added_by,omitempty"`
-	AddedByID string `json:"added_by_id,omitempty"`
-	// Accept is whose messages its daemon accepts (org, mine, or none); empty when it has not said.
-	Accept string `json:"accept,omitempty"`
-}
-
-// Machines lists an org's machines, whether each is connected now, and when each last reported.
-func (s *Store) Machines(org string) ([]MachineInfo, error) {
-	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END,
-			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept
-		FROM machines m
-		LEFT JOIN presence p ON p.org = m.org AND p.machine = m.name
-		LEFT JOIN servers v ON v.id = p.server
-		LEFT JOIN machine_owners o ON o.org = m.org AND o.machine = m.name
-		LEFT JOIN users u ON u.id = o.user_id
-		WHERE m.org = ? ORDER BY m.name`, time.Now().Add(-serverTTL).UnixMilli(), org)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []MachineInfo{}
-	for rows.Next() {
-		var m MachineInfo
-		var live int
-		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept); err != nil {
-			return nil, err
-		}
-		m.Online = live == 1
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
 func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/web/login", s.authed(s.handleWebLogin))
 	// The front page is the dashboard, except on the base host of a server whose dashboard has a host
@@ -160,10 +119,14 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/orgs", s.webAPI(person, s.handleWebCreateOrg))
 	mux.HandleFunc("POST /api/people/invite", s.webAPI(person, s.handleWebInvitePeople))
 	mux.HandleFunc("DELETE /api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
+	mux.HandleFunc("POST /api/people/{id}/role", s.webAPI(person, s.handleWebSetRole))
+	mux.HandleFunc("POST /api/leave", s.webAPI(person, s.handleWebLeave))
+	mux.HandleFunc("DELETE /api/org", s.webAPI(person, s.handleWebDeleteOrg))
+	mux.HandleFunc("DELETE /api/connections/{name}", s.webAPI(person, s.handleWebDisconnect))
 	mux.HandleFunc("GET /api/join/{code}", s.webAPI(person, s.handleWebJoin))
 	mux.HandleFunc("POST /api/join/{code}", s.webAPI(person, s.handleWebJoin))
 	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
-	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(person, s.handleWebRemoveMachine))
+	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(signedIn, s.handleWebRemoveMachine))
 	mux.HandleFunc("GET /api/activity", s.webAPI(signedIn, s.handleWebActivity))
 }
 
@@ -510,12 +473,8 @@ func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCall
 
 // handleWebRemovePerson takes a member out of the org; only an owner may.
 func (s *Server) handleWebRemovePerson(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, role, ok := s.webOrg(w, r, c)
+	org, ok := s.owner(w, r, c, "removes people")
 	if !ok {
-		return
-	}
-	if role != roleOwner {
-		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" removes people")
 		return
 	}
 	id := r.PathValue("id")
@@ -527,14 +486,130 @@ func (s *Server) handleWebRemovePerson(w http.ResponseWriter, r *http.Request, c
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleWebRevokeInvite stops an invite nobody has used; only an owner may.
-func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c webCaller) {
+// owner admits a call only an owner of the org it is about may make, and returns the org.
+func (s *Server) owner(w http.ResponseWriter, r *http.Request, c webCaller, does string) (org string, ok bool) {
 	org, role, ok := s.webOrg(w, r, c)
+	if ok && role != roleOwner {
+		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" "+does)
+		return "", false
+	}
+	return org, ok
+}
+
+// handleWebSetRole makes someone in the org an owner or a member; only an owner may. Owners hand an
+// org over by making someone else one, then themselves a member.
+func (s *Server) handleWebSetRole(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "changes roles")
 	if !ok {
 		return
 	}
-	if role != roleOwner {
-		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" revokes invites")
+	var in struct {
+		Role string `json:"role"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	changed, err := s.store.SetRole(org, id, in.Role)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if changed {
+		s.record(r, org, Event{Event: evRoleChanged, Actor: c.user.Name, Target: s.store.nameOf(id), Detail: in.Role})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebLeave takes the person signed in out of the org.
+func (s *Server) handleWebLeave(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	if err := s.store.LeaveOrg(org, c.user.ID); err != nil {
+		storeError(w, err)
+		return
+	}
+	s.record(r, org, Event{Event: evPersonLeft, Actor: c.user.Name})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebDeleteOrg deletes the org, for an owner who typed its name: its machines stop working and
+// their daemons are told why, Slack and Linear are disconnected, and its people, invites, mods, and
+// activity go with it. The server's own log keeps who deleted it.
+func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "deletes it")
+	if !ok {
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Name != org {
+		writeError(w, http.StatusBadRequest, "bad_request", "type the org's name, "+org+", to delete it")
+		return
+	}
+	// The extensions go first: they need their saved tokens to take back what they set up elsewhere.
+	for _, e := range s.Extensions {
+		if d, ok := e.(extensions.Disconnecter); ok {
+			if _, err := d.Disconnect(r.Context(), org); err != nil {
+				s.log.Warn("org deletion: not disconnected", "org", org, "extension", e.Name(), "err", err)
+			}
+		}
+	}
+	var also []func(tx *db.Tx, org string) error
+	if s.Mods != nil {
+		also = append(also, s.Mods.DeleteOrg)
+	}
+	machines, err := s.store.DeleteOrg(org, also...)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	for _, name := range machines {
+		s.disconnect(org, name, c.user.Name+" deleted the org")
+	}
+	s.log.Info("org deleted", "org", org, "user", c.user.ID, "name", c.user.Name, "ip", s.client(r), "machines", len(machines))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebDisconnect disconnects the org from Slack or Linear; only an owner may.
+func (s *Server) handleWebDisconnect(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "disconnects it")
+	if !ok {
+		return
+	}
+	for _, e := range s.Extensions {
+		d, can := e.(extensions.Disconnecter)
+		sum, shown := e.(extensions.Summarizer)
+		if e.Name() != r.PathValue("name") || !can || !shown {
+			continue
+		}
+		title := sum.Summary(r.Context(), org).Title
+		was, err := d.Disconnect(r.Context(), org)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed", err.Error())
+			return
+		}
+		if !was {
+			writeError(w, http.StatusNotFound, "not_found", title+" is not connected to "+org)
+			return
+		}
+		s.record(r, org, Event{Event: evDisconnected, Actor: c.user.Name, Target: title})
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+r.PathValue("name"))
+}
+
+// handleWebRevokeInvite stops an invite nobody has used; only an owner may.
+func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "revokes invites")
+	if !ok {
 		return
 	}
 	inv, err := s.store.RevokeInvite(org, r.PathValue("id"))
@@ -543,29 +618,6 @@ func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c
 		return
 	}
 	s.record(r, org, Event{Event: evInviteRevoked, Actor: c.user.Name, Target: inv.By, Detail: inv.Kind})
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// handleWebRemoveMachine takes a machine out of the org: its credential stops working, its dashboard
-// sessions end, and its daemon is disconnected and told why. An owner may remove any machine; a member,
-// the machines they added.
-func (s *Server) handleWebRemoveMachine(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, role, ok := s.webOrg(w, r, c)
-	if !ok {
-		return
-	}
-	name := r.PathValue("name")
-	if role != roleOwner && !s.store.Owns(org, name, c.user.ID) {
-		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+", or whoever added "+name+", removes it")
-		return
-	}
-	if err := s.store.Leave(org, name); err != nil {
-		storeError(w, err)
-		return
-	}
-	s.disconnect(org, name, c.user.Name+" removed it")
-	s.log.Info("machine removed", "org", org, "machine", name, "user", c.user.ID)
-	s.record(r, org, Event{Event: evMachineRemoved, Actor: c.user.Name, Target: name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -582,7 +634,7 @@ type webState struct {
 	JoinCommand    string `json:"join_command"`
 	// Invites are the invites nobody has used yet, for an owner.
 	Invites      []PendingInvite      `json:"invites,omitempty"`
-	Machines     []MachineInfo        `json:"machines"`
+	Machines     []pool.MachineInfo   `json:"machines"`
 	Agents       []pool.Agent         `json:"agents"`
 	Integrations []extensions.Summary `json:"integrations"`
 	ModsOn       bool                 `json:"mods_on"`
@@ -593,7 +645,11 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	if !ok {
 		return
 	}
-	machines, err := s.store.Machines(org)
+	agents := s.agents(org)
+	if agents == nil {
+		agents = []pool.Agent{}
+	}
+	machines, err := s.machinesFor(org, remover{user: c.user, role: role, machine: c.machine}, agents)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -602,19 +658,6 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	if err != nil {
 		storeError(w, err)
 		return
-	}
-	agents := s.agents(org)
-	if agents == nil {
-		agents = []pool.Agent{}
-	}
-	count := map[string]int{}
-	for _, a := range agents {
-		if a.Role == pool.RoleMain {
-			count[a.Machine]++
-		}
-	}
-	for i := range machines {
-		machines[i].Agents = count[machines[i].Name]
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}
@@ -625,8 +668,10 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		}
 	}
 	for _, e := range s.Extensions {
-		if sum, ok := e.(extensions.Summarizer); ok {
-			out.Integrations = append(out.Integrations, sum.Summary(r.Context(), org))
+		if x, ok := e.(extensions.Summarizer); ok {
+			sum := x.Summary(r.Context(), org)
+			sum.Name = e.Name()
+			out.Integrations = append(out.Integrations, sum)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

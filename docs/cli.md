@@ -33,7 +33,7 @@ Print the command another machine runs to join this machine's org: `context-drop
 
 Open the org's dashboard: machines, agents and their latest messages, the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
 
-Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first person to join an org that was started from a machine becomes its owner. On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes.
+Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first person to join an org that was started from a machine becomes its owner, and from then on [some changes need an owner's approval](#changes-an-owner-approves). On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes.
 
 ### `context-drop daemon (--share DIR... | --share-all) [--accept org|mine|none]`
 
@@ -51,7 +51,7 @@ A message becomes the agent's next prompt, which it may act on with its own perm
 
 The daemon decides, on this machine, from the sending machine the server takes from its credential, so nobody else in the org can change the choice, and a refused sender gets an error such as `devbox only accepts messages from its owner's machines`. The same choice governs `ask`, since its answerer runs on this machine and can read files there; `read` and `list` stay open to the whole org. The console shows each machine's choice.
 
-When the machine is removed from the org (in the console) or leaves, the daemon says so once in its log and stays idle instead of reconnecting, so the service manager does not restart it in a loop; run `context-drop leave --force`, then `join`, to add the machine again.
+When the machine is removed from the org (in the console, or by `machines rm` on another machine), leaves, or its org is deleted, the daemon says so once in its log, with who removed it, and stays idle instead of reconnecting, so the service manager does not restart it in a loop; run `context-drop leave --force`, then `join`, to add the machine again.
 
 ### `context-drop daemon install (--share DIR... | --share-all) [--accept org|mine|none]`, `daemon uninstall`, `daemon status`
 
@@ -59,13 +59,55 @@ When the machine is removed from the org (in the console) or leaves, the daemon 
 
 Once joined, `upload` defaults to the org's server when no endpoint is configured.
 
+### `context-drop machines [--json]`
+
+List the org's machines: whether each is online, how many agents it shares, whose messages it accepts (its daemon's `--accept`; `-` when it has not said), who added it (the person it belongs to, or else the machine whose invite it joined with), when it joined, and when it last reported. This machine is marked. `--json` prints `name`, `online`, `agents`, `accept`, `added_by`, `added_by_id`, `added_by_machine`, `joined_at`, `last_seen` (Unix milliseconds), and `removable` (whether this machine may remove it without asking anyone).
+
+```
+MACHINE                          STATUS   AGENTS  ACCEPTS  ADDED BY  JOINED  LAST SEEN
+avyays-mac-mini (this machine)   online   3       org      Avyay     Nov 12  now
+mac                              offline  0       mine     Avyay     Nov 20  3d
+```
+
+### `context-drop machines rm NAME... [--yes]`
+
+Take other machines out of the org, from any machine in it. It asks first (`Remove mac from dari? Its daemon disconnects and it has to join again. [y/N]`); `--yes` skips the question, and is needed where there is no terminal. A removed machine's credential stops working and its daemon disconnects, told which machine removed it; the org's Activity records the removal, the machine that asked, and the person who added that machine. To add the machine back, run `leave --force` and then `join` on it. To remove this machine, run `leave` on it.
+
+Who may:
+
+| The machine to remove | Who removes it |
+|---|---|
+| accepts the whole org's messages (`--accept org`, or a daemon that has not said) | Any machine in the org: it could already prompt that machine's agents. |
+| `--accept mine` or `none` | A machine added by the same person. From any other machine, [an owner approves it](#changes-an-owner-approves). An org with no owner refuses, and says what does remove it: `leave` on that machine, or, where people sign in, opening the console with `web`, which makes the first person in the org's owner. |
+
+In the console, an owner removes any machine and a member the ones they added.
+
+### Changes an owner approves
+
+An org started with `init` has no people in it, and its machines change it freely. Once the org has an owner (the first person to open its console with `context-drop web`, or whoever created it there), these changes from a machine need an owner's approval:
+
+- connecting or disconnecting Slack or Linear (`slack setup`, `slack install`, `slack uninstall`, `linear install`, `linear uninstall`);
+- deploying a mod (`deploy`);
+- removing a machine that chose whose messages it takes (`machines rm` of an `--accept mine` or `none` machine that is not its owner's).
+
+The command prints what it is waiting for and a link, as `join` does, and opens the link:
+
+```
+Deploying the mod standup needs approval from an owner of dari.
+Approve on the console: https://console.contextdrop.dev/approve?code=ABCD-EFGH (code ABCD-EFGH)
+```
+
+The page shows the machine that asks, what it asks to do, the address it asked from, and the code to check against the terminal. Only an owner can approve or turn it down; a member sees who the owners are. The command goes ahead as soon as an owner approves, and fails if they turn it down or ten minutes pass. One approval covers that one change, by that machine: a deploy is approved by its source, so different code under the same name asks again, and `linear install` by its key. It stands only while whoever gave it is still an owner. Activity records who asked and who answered.
+
+Owners make these changes without asking anyone: in the console they disconnect Slack or Linear (Connections), remove machines (Machines), make someone an owner or a member, and delete the org (People). A server with no sign-in has no owners, so nothing there waits for approval.
+
 ### Mods
 
 An org adds its own commands as mods: one TypeScript file each, run on the org's server. The [mods guide](mods.md) covers writing one; these commands manage and call them.
 
 #### `context-drop deploy FILE`
 
-Upload a mod and make it live for the whole org at once. Deploying a file whose mod has the same name replaces it; its key-value data is kept.
+Upload a mod and make it live for the whole org at once. Deploying a file whose mod has the same name replaces it; its key-value data is kept. In an org with an owner, [an owner approves each deploy](#changes-an-owner-approves).
 
 #### `context-drop mods [--json]`
 
