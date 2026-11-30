@@ -111,6 +111,8 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema
+
 // pgSchema changes tables made by earlier versions; Postgres only, where servers share the relay.
 const pgSchema = `ALTER TABLE relay ADD COLUMN IF NOT EXISTS taken BOOLEAN NOT NULL DEFAULT FALSE`
 
@@ -123,7 +125,7 @@ func OpenStore(addr string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := d.Migrate(schema + ";" + webSchema + ";" + inviteSchema + ";" + pgSchema); err != nil {
+		if err := d.Migrate(allSchema + ";" + pgSchema); err != nil {
 			d.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
@@ -137,7 +139,7 @@ func OpenStore(addr string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := d.Migrate(schema + ";" + webSchema + ";" + inviteSchema); err != nil {
+	if err := d.Migrate(allSchema); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -505,8 +507,10 @@ func (s *Store) Orgs() []string {
 
 // Leave removes a machine and revokes its credential.
 func (s *Store) Leave(org, machine string) error {
-	if err := s.exec(`DELETE FROM web_tokens WHERE org = ? AND machine = ?`, org, machine); err != nil {
-		return err
+	for _, table := range []string{"web_tokens", "machine_owners"} {
+		if err := s.exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
+			return err
+		}
 	}
 	return s.exec(`DELETE FROM machines WHERE org = ? AND name = ?`, org, machine)
 }

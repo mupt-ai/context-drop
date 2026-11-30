@@ -233,6 +233,14 @@ type ServerConfig struct {
 	SlackClientID      string
 	SlackClientSecret  string
 	SlackSigningSecret string
+	// GitHub and Google OAuth apps people sign in to the dashboard with; with neither, the server has
+	// no accounts. GitHubURL and GitHubAPIURL point at a GitHub Enterprise Server instead of github.com.
+	GitHubClientID     string
+	GitHubClientSecret string
+	GitHubURL          string
+	GitHubAPIURL       string
+	GoogleClientID     string
+	GoogleClientSecret string
 }
 
 func LoadServerConfig() (ServerConfig, error) {
@@ -258,6 +266,12 @@ func LoadServerConfig() (ServerConfig, error) {
 		SlackClientID:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_ID")),
 		SlackClientSecret:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_SECRET")),
 		SlackSigningSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SIGNING_SECRET")),
+		GitHubClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_ID")),
+		GitHubClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_SECRET")),
+		GitHubURL:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_URL")),
+		GitHubAPIURL:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_API_URL")),
+		GoogleClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_SECRET")),
 		// CONTEXT_DROP_SLACK_KEY is the token key's older name.
 		TokenKey: strings.TrimSpace(firstEnv("CONTEXT_DROP_TOKEN_KEY", "CONTEXT_DROP_SLACK_KEY")),
 

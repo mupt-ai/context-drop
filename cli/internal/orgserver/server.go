@@ -43,9 +43,13 @@ type Server struct {
 	// OpenSignup lets anyone make an org (a few an hour from each address); otherwise it takes the
 	// admin token.
 	OpenSignup bool
-	// ClientIP names the address a request came from, for limiting sign-ups; nil uses RemoteAddr.
+	// ClientIP names the address a request came from, for rate limits; nil uses RemoteAddr.
 	ClientIP func(*http.Request) string
-	signups  signupLimiter
+	// Logins are the ways people sign in to the dashboard. With none, the server has no accounts: a
+	// machine opens the dashboard with `context-drop web` and joins with an invite.
+	Logins  []*Login
+	signups limiter
+	devices limiter
 
 	mu       sync.Mutex
 	machines map[key]*machine // the connections this server holds
@@ -177,6 +181,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
 	mux.HandleFunc("POST /v1/{org}/kv", s.authed(s.handleKV))
 	s.registerWeb(mux)
+	s.registerLogin(mux)
+	s.registerDevice(mux)
 	if s == nil {
 		return
 	}

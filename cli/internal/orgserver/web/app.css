@@ -33,7 +33,7 @@ body {
   text-rendering: optimizeLegibility;
 }
 ::selection { background: hsl(var(--brand)); color: hsl(var(--background)); }
-h1, h2, p, pre, dl, dd { margin: 0; }
+h1, h2, p, pre, dl, dd, form { margin: 0; }
 h1 { font-size: 20px; font-weight: 550; letter-spacing: -0.02em; }
 h2 { font-size: 16px; font-weight: 550; letter-spacing: -0.02em; }
 code, pre { font-family: var(--mono); }
@@ -46,16 +46,18 @@ code, pre { font-family: var(--mono); }
 .topbar { border-bottom: 1px solid hsl(var(--border)); }
 .topbar-in, main { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
 .topbar-in { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 52px; }
-.brand { font-weight: 550; letter-spacing: -0.01em; }
-.who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.brand { font-weight: 550; letter-spacing: -0.01em; color: inherit; text-decoration: none; white-space: nowrap; }
+.who { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .me { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: hsl(var(--muted-foreground)); }
 main { padding-top: 24px; padding-bottom: 48px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .page-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-actions { display: flex; flex-shrink: 0; gap: 8px; }
 .section { min-width: 0; margin-bottom: 32px; }
 .section > .heading { margin-bottom: 12px; }
 .heading { position: relative; display: flex; align-items: center; gap: 6px; }
-.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+.split .full { grid-column: 1 / -1; }
 
 /* Controls */
 .btn {
@@ -71,6 +73,9 @@ main { padding-top: 24px; padding-bottom: 48px; }
 .btn.outline:hover { border-color: hsl(var(--foreground) / 0.4); background: hsl(var(--accent)); }
 .btn.ghost { background: transparent; color: hsl(var(--foreground)); }
 .btn.ghost:hover { background: hsl(var(--accent)); }
+.btn.destructive { border-color: hsl(var(--destructive)); background: hsl(var(--destructive)); color: hsl(0 0% 98%); }
+.btn.destructive:hover { background: hsl(var(--destructive) / 0.9); }
+a.btn { text-decoration: none; }
 .btn:disabled { opacity: .5; pointer-events: none; }
 .btn .icon { width: 14px; height: 14px; color: hsl(var(--muted-foreground)); }
 .btn.copied .icon { color: hsl(var(--brand)); }
@@ -81,7 +86,52 @@ main { padding-top: 24px; padding-bottom: 48px; }
 }
 .icon-btn:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
 .icon-btn.sm { width: 24px; height: 24px; border-radius: 4px; color: hsl(var(--faint)); }
-.btn:focus-visible, .icon-btn:focus-visible, .help button:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.btn:focus-visible, .icon-btn:focus-visible, .help button:focus-visible, .person-btn:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.logo { width: 16px; height: 16px; flex-shrink: 0; }
+.logo.mono { fill: currentColor; }
+
+/* Fields */
+.input, .select select {
+  height: 36px; border: 1px solid hsl(var(--input)); border-radius: 6px; background: hsl(var(--background));
+  color: inherit; font: 450 14px var(--sans); transition: border-color .15s;
+}
+.input { width: 100%; padding: 0 12px; }
+.input::placeholder { color: hsl(var(--faint)); }
+.input:focus-visible, .select select:focus-visible { outline: none; border-color: hsl(var(--brand)); box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.select { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.select select { appearance: none; max-width: 100%; padding: 0 30px 0 12px; text-overflow: ellipsis; cursor: pointer; }
+.select .icon { position: absolute; right: 9px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
+.topbar .select select { height: 32px; max-width: 200px; font-size: 13px; }
+.field { display: grid; gap: 6px; }
+.field > span { font-size: 13px; font-weight: 550; }
+.form { display: grid; gap: 16px; }
+.stack { display: grid; gap: 8px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* The person's menu */
+.menu-wrap { position: relative; }
+.person-btn {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 220px; height: 32px; padding: 0 8px 0 4px;
+  border: 0; border-radius: 6px; background: transparent; color: inherit; font: 450 13px var(--sans); cursor: pointer; transition: background-color .15s;
+}
+.person-btn:hover, .person-btn[aria-expanded="true"] { background: hsl(var(--accent)); }
+.person-btn .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
+.person-name, .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px;
+  border-radius: 50%; background: hsl(var(--foreground) / 0.1); font-size: 11px; font-weight: 550; color: hsl(var(--muted-foreground));
+}
+.menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 208px; max-width: min(320px, 90vw); padding: 4px;
+  border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--popover)); box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4);
+}
+.menu-who { margin: 0 -4px 4px; padding: 6px 12px 10px; border-bottom: 1px solid hsl(var(--border)); overflow-wrap: anywhere; }
+.menu-email { font-size: 12px; color: hsl(var(--faint)); }
+.menu-item {
+  display: flex; align-items: center; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none;
+  color: inherit; font: 450 14px/20px var(--sans); text-align: left; text-decoration: none; cursor: pointer;
+}
+.menu-item:hover, .menu-item:focus-visible { outline: none; background: hsl(var(--foreground) / 0.1); }
 
 /* Help: the heading's helper text, in a tooltip that opens under the heading, from its left edge. */
 .help { display: inline-flex; }
@@ -115,6 +165,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .chip { display: inline-flex; align-items: center; flex-shrink: 0; height: 20px; padding: 0 6px; border-radius: 4px; background: hsl(var(--foreground) / 0.07); font-size: 12px; color: hsl(var(--muted-foreground)); }
 td .chip { margin-left: 8px; }
+/* The name cell takes the width the other columns leave, and clips what does not fit. */
+.person-td { width: 100%; max-width: 0; }
+.person-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.person-text { min-width: 0; }
+.person-line { display: flex; align-items: center; gap: 8px; }
+.person-line .chip { margin: 0; }
+.person-email { font-size: 12px; color: hsl(var(--faint)); }
+td .btn.sm { height: 28px; margin: -4px 0; }
 
 /* The messages row spans all five columns, so the widths of the columns shown must add up to 100%:
    a fixed-layout table hands any remainder to the hidden ones. The last column takes what is left. */
@@ -168,7 +226,15 @@ tr.transcript td { padding: 0; background: hsl(var(--background)); white-space: 
 .notice { padding: 12px; border: 1px solid; border-radius: 6px; }
 .notice.error { margin-bottom: 16px; border-color: hsl(var(--destructive) / 0.5); background: hsl(var(--destructive) / 0.1); }
 .notice.warning { border-color: hsl(var(--warning) / 0.4); background: hsl(var(--warning) / 0.1); color: hsl(var(--warning)); }
-.signin { display: grid; gap: 12px; max-width: 440px; margin: 64px auto 0; padding: 24px; }
+
+/* A screen that is one card: sign in, create an org, join one, approve a machine. */
+.center { display: grid; gap: 16px; max-width: 400px; margin: 64px auto 0; padding: 24px; }
+.center .stack .btn { width: 100%; }
+.sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.sentence strong { font-weight: 550; overflow-wrap: anywhere; }
+/* The code a machine shows: big and spaced, to check against the terminal at a glance. */
+.otp { padding: 14px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); text-align: center; font: 550 24px/32px var(--mono); letter-spacing: 0.14em; }
+.center .note { margin-top: 8px; }
 
 /* Dialog */
 dialog { width: calc(100% - 32px); max-width: 560px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); color: inherit; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
@@ -178,6 +244,10 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .dialog-head .icon-btn { margin: -4px -8px -4px 0; }
 .code-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 16px; }
+.label { margin: 16px 0 6px; font-size: 12px; color: hsl(var(--faint)); }
+.label + .code-row { margin-top: 0; }
+.dialog-text { margin-top: 12px; color: hsl(var(--muted-foreground)); }
+.dialog-in > div > .actions { margin-top: 20px; }
 .code-row .code { flex: 1; min-width: 0; padding: 5px 12px; }
 .note { margin-top: 12px; font-size: 12px; color: hsl(var(--faint)); }
 
@@ -187,6 +257,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
 }
 @media (max-width: 720px) {
   .topbar-in, main { padding-left: 16px; padding-right: 16px; }
+  /* Under 16px, phones zoom the page when a field takes focus. */
+  .input, .select select { font-size: 16px; }
+  .center { margin-top: 32px; }
   .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(5), .agents td:nth-child(5), .agent-id .chip { display: none; }
   .agents th:nth-child(1) { width: 46%; }
   .agents th:nth-child(2) { width: 22%; }
@@ -198,4 +271,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
   .agents th:nth-child(1) { width: 70%; }
   .agents th:nth-child(2) { width: 30%; }
   .code-row { flex-direction: column; align-items: stretch; }
+  .wide, .person-name { display: none; }
+  .topbar .select select { max-width: 132px; }
+  .page-head { flex-wrap: wrap; }
 }

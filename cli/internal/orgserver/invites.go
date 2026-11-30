@@ -29,8 +29,13 @@ CREATE TABLE IF NOT EXISTS invites (
 
 // Invite makes an invite to org and returns its token and when it expires.
 func (s *Store) Invite(org, by string) (string, time.Time, error) {
-	tok := "cdi_" + secret()
-	expires := time.Now().Add(inviteTTL)
+	return s.invite("cdi_", org, by, inviteTTL)
+}
+
+// invite makes an invite of the kind its prefix names: cdi_ admits machines, cdv_ people.
+func (s *Store) invite(prefix, org, by string, ttl time.Duration) (string, time.Time, error) {
+	tok := prefix + secret()
+	expires := time.Now().Add(ttl)
 	if err := s.exec(`INSERT INTO invites VALUES (?, ?, ?, ?)`, hash(tok), org, by, expires.UnixMilli()); err != nil {
 		return "", time.Time{}, err
 	}
@@ -81,15 +86,17 @@ func (s *Store) CreateOrgWith(org, machine string) (string, error) {
 	return cred, nil
 }
 
-// signupLimit caps how many orgs one address can make an hour when anyone may make one.
+// signupLimit caps how many orgs one address, or one person, can make an hour.
 const signupLimit = 5
 
-type signupLimiter struct {
+// limiter caps how often each client does something in an hour.
+type limiter struct {
 	mu   sync.Mutex
 	seen map[string][]time.Time
 }
 
-func (l *signupLimiter) allow(client string) bool {
+// allow counts one more for client, unless that would pass limit an hour.
+func (l *limiter) allow(client string, limit int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.seen == nil {
@@ -102,12 +109,21 @@ func (l *signupLimiter) allow(client string) bool {
 			kept = append(kept, t)
 		}
 	}
-	if len(kept) >= signupLimit {
+	if len(kept) >= limit {
 		l.seen[client] = kept
 		return false
 	}
 	l.seen[client] = append(kept, time.Now())
 	return true
+}
+
+// undo takes back client's latest count, for an attempt that made nothing.
+func (l *limiter) undo(client string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n := len(l.seen[client]); n > 0 {
+		l.seen[client] = l.seen[client][:n-1]
+	}
 }
 
 // handleSignup makes an org with the calling machine as its first member. Anyone may when the server
@@ -118,11 +134,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !isAdmin {
-		client := r.RemoteAddr
-		if s.ClientIP != nil {
-			client = s.ClientIP(r)
-		}
-		if !s.signups.allow(client) {
+		if !s.signups.allow(s.client(r), signupLimit) {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many new orgs from here; try again in an hour")
 			return
 		}
@@ -160,10 +172,22 @@ func (s *Server) writeInvite(w http.ResponseWriter, r *http.Request, org, by str
 	writeJSON(w, http.StatusCreated, pool.Invite{Token: tok, Command: joinCommand(s.origin(r), tok), Expires: expires.UTC()})
 }
 
-// joinCommand is what a new machine runs to join with tok.
-func joinCommand(origin, tok string) string {
-	if origin == pool.DefaultServer {
-		return "context-drop join " + tok
+// client names where a request came from, for rate limits.
+func (s *Server) client(r *http.Request) string {
+	if s.ClientIP != nil {
+		return s.ClientIP(r)
 	}
-	return "context-drop join --server " + origin + " " + tok
+	return r.RemoteAddr
+}
+
+// joinCommand is what a new machine runs to join: with an invite, or with none, by approval in the browser.
+func joinCommand(origin, invite string) string {
+	cmd := "context-drop join"
+	if origin != pool.DefaultServer {
+		cmd += " --server " + origin
+	}
+	if invite != "" {
+		cmd += " " + invite
+	}
+	return cmd
 }

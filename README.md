@@ -37,9 +37,16 @@ curl -fsSL https://raw.githubusercontent.com/mupt-ai/context-drop/main/cli/insta
 ### Get your team on it
 
 ```sh
-context-drop init acme        # start an org with this machine in it
-context-drop invite           # prints `context-drop join cdi_…` for each teammate's machine
-context-drop web              # open the org's dashboard
+context-drop join             # on each machine: approve it in your browser
+```
+
+`join` opens [contextdrop.dev](https://contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and approve the machine. From the org's dashboard (`context-drop web`), **Invite People** gives a link for teammates, who then run `context-drop join` on their own machines.
+
+On a server you host with no sign-in, start the org from the first machine instead and hand out invites:
+
+```sh
+context-drop init acme --server https://ctx.example.com   # start an org with this machine in it
+context-drop invite                                       # prints `context-drop join … cdi_…` for the next machine
 ```
 
 `init` and `join` set the machine up completely: they ask which agents the org can reach (`--share ~/code`, or `--share-all`), run the daemon in the background from login on, and give each agent harness you have (Claude Code, Codex, OpenCode, Pi) the MCP server and permission to answer people with `context-drop reply`. They show the harness changes and ask first.
@@ -133,7 +140,7 @@ context-drop stop cc-6a79295a                          # --all with filters to s
 ### Work across machines
 
 ```sh
-context-drop join cdi_…            # once per machine, with an invite from `context-drop invite`
+context-drop join                  # once per machine: approve it in your browser
 context-drop list                  # agents on every machine, with IDs like laptop/cc-6a79295a
 context-drop send devbox/cx-739b53b2 'Your migration broke the API tests' --wait
 ```

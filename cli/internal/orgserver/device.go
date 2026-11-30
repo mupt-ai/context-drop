@@ -1,0 +1,251 @@
+package orgserver
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// A machine joins without an invite by asking a person: `context-drop join` starts a request and
+// shows a short code, the person signed in to the dashboard picks the org and approves it, and the
+// machine, which has been polling with a secret only it holds, gets its credential. The server keeps
+// only hashes of the code and the secret.
+
+const (
+	deviceTTL = 10 * time.Minute
+	// deviceStarts caps the requests one address can start an hour, and deviceLooks the codes one
+	// person can look up: a code has 40 bits, so guessing a live one is hopeless at that pace.
+	deviceStarts = 30
+	deviceLooks  = 60
+	// deviceAlphabet has no 0, O, 1, or I, which read alike.
+	deviceAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+)
+
+// errDeviceGone means a request to add a machine expired, was cancelled, or was already used.
+var errDeviceGone = errors.New("this request expired or was cancelled; run `context-drop join` again")
+
+// deviceCode makes a code like ABCD-EFGH.
+func deviceCode() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	for i := range b {
+		b[i] = deviceAlphabet[int(b[i])%len(deviceAlphabet)] // 256 is a multiple of 32, so every letter is as likely
+	}
+	return string(b[:4]) + "-" + string(b[4:])
+}
+
+// plainCode is a code as people type it, without the dash, spaces, or lowercase.
+func plainCode(code string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(code))
+}
+
+// StartDevice opens a request to add a machine, and returns the code a person approves it by and the
+// secret the machine polls with.
+func (s *Store) StartDevice(machine string) (code, poll string, err error) {
+	if !pool.ValidMachineName(machine) {
+		return "", "", ErrBadName
+	}
+	code, poll = deviceCode(), "cdd_"+secret()
+	_, err = s.db.Exec(`INSERT INTO device_codes (code_hash, poll_hash, machine, expires) VALUES (?, ?, ?, ?)`,
+		hash(plainCode(code)), hash(poll), machine, time.Now().Add(deviceTTL).UnixMilli())
+	return code, poll, err
+}
+
+// Device returns the machine a code asks to add, while nobody has decided on it.
+func (s *Store) Device(code string) (machine string, err error) {
+	err = s.db.QueryRow(`SELECT machine FROM device_codes WHERE code_hash = ? AND org = '' AND expires > ?`,
+		hash(plainCode(code)), time.Now().UnixMilli()).Scan(&machine)
+	if db.NoRows(err) {
+		return "", errDeviceGone
+	}
+	return machine, err
+}
+
+// ApproveDevice lets the machine a code is for into org, on a person's say.
+func (s *Store) ApproveDevice(code, org, userID string) (machine string, err error) {
+	if machine, err = s.Device(code); err != nil {
+		return "", err
+	}
+	if taken, err := s.Member(org, machine); err != nil {
+		return "", err
+	} else if taken {
+		return "", fmt.Errorf("a machine named %s %w in %s; run `context-drop join --name ANOTHER-NAME` on the new one", machine, ErrExists, org)
+	}
+	res, err := s.db.Exec(`UPDATE device_codes SET org = ?, user_id = ? WHERE code_hash = ? AND org = '' AND expires > ?`,
+		org, userID, hash(plainCode(code)), time.Now().UnixMilli())
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", errDeviceGone
+	}
+	return machine, nil
+}
+
+// CancelDevice turns a request down.
+func (s *Store) CancelDevice(code string) error {
+	_, err := s.db.Exec(`DELETE FROM device_codes WHERE code_hash = ? AND org = ''`, hash(plainCode(code)))
+	return err
+}
+
+// PollDevice answers the machine that started a request: approved is false while it waits, and once
+// a person approved it the machine is in the org and gets its credential, once.
+func (s *Store) PollDevice(poll string) (m pool.JoinResponse, approved bool, err error) {
+	var userID string
+	err = s.db.QueryRow(`SELECT machine, org, user_id FROM device_codes WHERE poll_hash = ? AND expires > ?`,
+		hash(poll), time.Now().UnixMilli()).Scan(&m.Machine, &m.Org, &userID)
+	if db.NoRows(err) {
+		return m, false, errDeviceGone
+	}
+	if err != nil || m.Org == "" {
+		return m, false, err
+	}
+	m.Credential = "cdm_" + secret()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		res, err := tx.Exec(`DELETE FROM device_codes WHERE poll_hash = ?`, hash(poll))
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 { // another poll took it first
+			return errDeviceGone
+		}
+		if _, err := tx.Exec(`INSERT INTO machines VALUES (?, ?, ?, ?)`, m.Org, m.Machine, hash(m.Credential), now()); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO machine_owners VALUES (?, ?, ?)`, m.Org, m.Machine, userID)
+		return err
+	})
+	if db.Duplicate(err) { // the name was taken after the approval
+		_, _ = s.db.Exec(`DELETE FROM device_codes WHERE poll_hash = ?`, hash(poll))
+		return m, false, fmt.Errorf("machine %s %w in %s; choose another name with --name", m.Machine, ErrExists, m.Org)
+	}
+	if err != nil {
+		return m, false, err
+	}
+	s.changed.Store(true)
+	return m, true, nil
+}
+
+func (s *Server) registerDevice(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/device/start", s.handleDeviceStart)
+	mux.HandleFunc("POST /v1/device/poll", s.handleDevicePoll)
+	mux.HandleFunc("GET /web/api/device", s.webAPI(person, s.handleWebDevice))
+	mux.HandleFunc("POST /web/api/device", s.webAPI(person, s.handleWebDeviceDecide))
+}
+
+func deviceError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errDeviceGone) {
+		writeError(w, http.StatusGone, "expired", err.Error())
+		return
+	}
+	storeError(w, err)
+}
+
+// handleDeviceStart opens a request for the machine running `context-drop join`.
+func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
+	if len(s.Logins) == 0 {
+		writeError(w, http.StatusBadRequest, "unsupported", "this server has no sign-in, so nobody can approve a machine in the browser")
+		return
+	}
+	if !s.devices.allow(s.client(r), deviceStarts) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many machines from here; try again in an hour")
+		return
+	}
+	var in struct {
+		Machine string `json:"machine"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	code, poll, err := s.store.StartDevice(in.Machine)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, pool.DeviceStart{Code: code, URL: s.origin(r) + "/web/device?code=" + code, Poll: poll})
+}
+
+func (s *Server) handleDevicePoll(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Poll string `json:"poll"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	m, approved, err := s.store.PollDevice(in.Poll)
+	if err != nil {
+		deviceError(w, err)
+		return
+	}
+	if !approved {
+		writeJSON(w, http.StatusOK, pool.DevicePoll{})
+		return
+	}
+	s.log.Info("machine joined", "org", m.Org, "machine", m.Machine, "by", "browser approval")
+	writeJSON(w, http.StatusOK, pool.DevicePoll{Approved: true, JoinResponse: m})
+}
+
+// looked counts a person's lookups of codes, so nobody can go through them hunting for a live one.
+func (s *Server) looked(w http.ResponseWriter, c webCaller) bool {
+	if !s.devices.allow("user:"+c.user.ID, deviceLooks) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many codes tried; try again in an hour")
+		return false
+	}
+	return true
+}
+
+// handleWebDevice shows the signed-in person which machine a code asks to add.
+func (s *Server) handleWebDevice(w http.ResponseWriter, r *http.Request, c webCaller) {
+	if !s.looked(w, c) {
+		return
+	}
+	code := r.URL.Query().Get("code")
+	machine, err := s.store.Device(code)
+	if err != nil {
+		deviceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"machine": machine})
+}
+
+// handleWebDeviceDecide approves a machine into one of the person's orgs, or turns it down.
+func (s *Server) handleWebDeviceDecide(w http.ResponseWriter, r *http.Request, c webCaller) {
+	var in struct {
+		Code    string `json:"code"`
+		Org     string `json:"org"`
+		Approve bool   `json:"approve"`
+	}
+	if !decode(w, r, &in) || !s.looked(w, c) {
+		return
+	}
+	if !in.Approve {
+		if err := s.store.CancelDevice(in.Code); err != nil {
+			storeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if s.store.Role(in.Org, c.user.ID) == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "you are not in org "+in.Org)
+		return
+	}
+	machine, err := s.store.ApproveDevice(in.Code, in.Org, c.user.ID)
+	if err != nil {
+		deviceError(w, err)
+		return
+	}
+	s.log.Info("machine approved", "org", in.Org, "machine", machine, "user", c.user.ID)
+	writeJSON(w, http.StatusOK, map[string]string{"org": in.Org, "machine": machine})
+}

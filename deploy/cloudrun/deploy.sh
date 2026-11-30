@@ -7,8 +7,8 @@
 # passes it in IMAGE; without IMAGE, this builds it with Cloud Build.
 #
 # State lives in Cloud SQL (Postgres), so servers come and go freely: a deploy starts new ones, and
-# daemons reconnect within seconds. Secrets come from Secret Manager; Slack and Linear are on only
-# when their client ID secrets exist.
+# daemons reconnect within seconds. Secrets come from Secret Manager; Slack, Linear, and sign-in with
+# GitHub or Google are on only when their client ID secrets exist.
 set -euo pipefail
 
 PROJECT=${PROJECT:-context-drop}
@@ -53,6 +53,14 @@ if has context-drop-linear-client-id; then
 		secrets+=",CONTEXT_DROP_LINEAR_${s#*:}=context-drop-linear-${s%%:*}:latest"
 	done
 fi
+# The OAuth apps people sign in to the dashboard with. With neither, machines join with invites.
+for login in github google; do
+	if has "context-drop-$login-client-id"; then
+		for s in client-id:CLIENT_ID client-secret:CLIENT_SECRET; do
+			secrets+=",CONTEXT_DROP_$(echo "$login" | tr a-z A-Z)_${s#*:}=context-drop-$login-${s%%:*}:latest"
+		done
+	fi
+done
 
 gcloud run deploy "$SERVICE" --project "$PROJECT" --region "$REGION" --image "$image" \
 	--service-account "context-drop-server@$PROJECT.iam.gserviceaccount.com" \

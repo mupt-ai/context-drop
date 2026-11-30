@@ -1,0 +1,263 @@
+package orgserver
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/db"
+)
+
+// On a server with sign-in turned on, people have accounts: they sign in with GitHub or Google and
+// belong to orgs as owners or members, beside the machines. A server without it has machines only.
+
+const accountsSchema = `
+CREATE TABLE IF NOT EXISTS users (
+	id TEXT PRIMARY KEY,
+	email TEXT NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS identities (
+	provider TEXT NOT NULL,
+	subject TEXT NOT NULL,
+	user_id TEXT NOT NULL,
+	PRIMARY KEY (provider, subject)
+);
+CREATE TABLE IF NOT EXISTS org_members (
+	org TEXT NOT NULL,
+	user_id TEXT NOT NULL,
+	role TEXT NOT NULL,
+	added_at TEXT NOT NULL,
+	PRIMARY KEY (org, user_id)
+);
+CREATE INDEX IF NOT EXISTS org_members_user ON org_members(user_id);
+CREATE TABLE IF NOT EXISTS user_sessions (
+	hash TEXT PRIMARY KEY,
+	user_id TEXT NOT NULL,
+	expires BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS machine_owners (
+	org TEXT NOT NULL,
+	machine TEXT NOT NULL,
+	user_id TEXT NOT NULL,
+	PRIMARY KEY (org, machine)
+);
+CREATE TABLE IF NOT EXISTS device_codes (
+	code_hash TEXT PRIMARY KEY,
+	poll_hash TEXT NOT NULL UNIQUE,
+	machine TEXT NOT NULL,
+	org TEXT NOT NULL DEFAULT '',
+	user_id TEXT NOT NULL DEFAULT '',
+	expires BIGINT NOT NULL
+)`
+
+const (
+	roleOwner  = "owner"
+	roleMember = "member"
+
+	userSessionTTL = 30 * 24 * time.Hour
+	// peopleInviteTTL is how long a link that invites people to an org works.
+	peopleInviteTTL = 7 * 24 * time.Hour
+)
+
+// User is a person with an account.
+type User struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name"`
+}
+
+// SignIn returns the person a provider's account belongs to, making them the first time. The email
+// must be one the provider verified: an account at another provider with the same email is the same
+// person.
+func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if name = strings.TrimSpace(name); name == "" {
+		name, _, _ = strings.Cut(email, "@")
+	}
+	var u User
+	find := func(tx *db.Tx) error {
+		err := tx.QueryRow(`SELECT u.id, u.email, u.name FROM identities i JOIN users u ON u.id = i.user_id
+			WHERE i.provider = ? AND i.subject = ?`, provider, subject).Scan(&u.ID, &u.Email, &u.Name)
+		if !db.NoRows(err) {
+			return err
+		}
+		err = tx.QueryRow(`SELECT id, email, name FROM users WHERE email = ?`, email).Scan(&u.ID, &u.Email, &u.Name)
+		if db.NoRows(err) {
+			u = User{ID: "u_" + newID(), Email: email, Name: name}
+			_, err = tx.Exec(`INSERT INTO users VALUES (?, ?, ?, ?)`, u.ID, u.Email, u.Name, now())
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO identities VALUES (?, ?, ?)`, provider, subject, u.ID)
+		return err
+	}
+	err := s.db.InTx(context.Background(), find)
+	if db.Duplicate(err) { // another server signed the same person in at the same moment
+		err = s.db.InTx(context.Background(), find)
+	}
+	if err != nil {
+		return User{}, err
+	}
+	s.changed.Store(true)
+	return u, nil
+}
+
+// userSessionFor starts a dashboard session for a person.
+func (s *Store) userSessionFor(userID string) (string, error) {
+	tok := "cdu_" + secret()
+	_, err := s.db.Exec(`INSERT INTO user_sessions VALUES (?, ?, ?)`, hash(tok), userID, time.Now().Add(userSessionTTL).UnixMilli())
+	return tok, err
+}
+
+// userSession returns the person a session speaks for.
+func (s *Store) userSession(tok string) (User, bool) {
+	if !strings.HasPrefix(tok, "cdu_") {
+		return User{}, false
+	}
+	var u User
+	err := s.db.QueryRow(`SELECT u.id, u.email, u.name FROM user_sessions t JOIN users u ON u.id = t.user_id
+		WHERE t.hash = ? AND t.expires > ?`, hash(tok), time.Now().UnixMilli()).Scan(&u.ID, &u.Email, &u.Name)
+	return u, err == nil
+}
+
+// OrgRole is an org a person belongs to, and their role in it.
+type OrgRole struct {
+	ID   string `json:"id"`
+	Role string `json:"role"`
+}
+
+// OrgsOf lists the orgs a person belongs to.
+func (s *Store) OrgsOf(userID string) ([]OrgRole, error) {
+	rows, err := s.db.Query(`SELECT org, role FROM org_members WHERE user_id = ? ORDER BY org`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []OrgRole{}
+	for rows.Next() {
+		var o OrgRole
+		if err := rows.Scan(&o.ID, &o.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// Role is a person's role in an org, or empty when they are not in it.
+func (s *Store) Role(org, userID string) string {
+	var role string
+	_ = s.db.QueryRow(`SELECT role FROM org_members WHERE org = ? AND user_id = ?`, org, userID).Scan(&role)
+	return role
+}
+
+// CreateOrgFor makes an org owned by a person.
+func (s *Store) CreateOrgFor(org, userID string) error {
+	if !orgID.MatchString(org) || org == "orgs" {
+		return ErrBadName
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		// Nobody needs the org's own join token: machines are approved in the browser.
+		if _, err := tx.Exec(`INSERT INTO orgs VALUES (?, ?, ?)`, org, hash("cdj_"+secret()), now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO org_members VALUES (?, ?, ?, ?)`, org, userID, roleOwner, now())
+		return err
+	})
+	if db.Duplicate(err) {
+		return fmt.Errorf("org %s %w; pick another name", org, ErrExists)
+	}
+	if err != nil {
+		return err
+	}
+	s.changed.Store(true)
+	return nil
+}
+
+// Person is someone in an org.
+type Person struct {
+	User
+	Role    string `json:"role"`
+	AddedAt string `json:"added_at"`
+}
+
+// People lists an org's people, owners first.
+func (s *Store) People(org string) ([]Person, error) {
+	rows, err := s.db.Query(`SELECT u.id, u.email, u.name, m.role, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id
+		WHERE m.org = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.added_at`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Person{}
+	for rows.Next() {
+		var p Person
+		if err := rows.Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.AddedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// AddPerson adds a person to an org as a member. The first person in an org that has none, one
+// started from a machine, becomes its owner. Adding someone already in it changes nothing.
+func (s *Store) AddPerson(org, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT count(*) FROM org_members WHERE org = ?`, org).Scan(&n); err != nil {
+			return err
+		}
+		role := roleMember
+		if n == 0 {
+			role = roleOwner
+		}
+		_, err := tx.Exec(`INSERT INTO org_members VALUES (?, ?, ?, ?) ON CONFLICT (org, user_id) DO NOTHING`, org, userID, role, now())
+		return err
+	})
+	if err == nil {
+		s.changed.Store(true)
+	}
+	return err
+}
+
+// RemovePerson takes a member out of an org. Owners stay: an org always has one.
+func (s *Store) RemovePerson(org, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ? AND role = ?`, org, userID, roleMember)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("member %w in org %s", ErrNotFound, org)
+	}
+	s.changed.Store(true)
+	return nil
+}
+
+// PeopleInvite makes a link code that lets anyone who signs in join org, until ttl passes.
+func (s *Store) PeopleInvite(org, by string, ttl time.Duration) (string, time.Time, error) {
+	return s.invite("cdv_", org, by, ttl)
+}
+
+// orgForPeopleInvite finds the org a live people invite is for.
+func (s *Store) orgForPeopleInvite(code string) (string, error) {
+	var org string
+	err := db.ErrNoRows
+	if strings.HasPrefix(code, "cdv_") {
+		err = s.db.QueryRow(`SELECT org FROM invites WHERE hash = ? AND expires > ?`, hash(code), time.Now().UnixMilli()).Scan(&org)
+	}
+	if db.NoRows(err) {
+		return "", fmt.Errorf("invite %w or expired; ask someone in the org for a new link", ErrNotFound)
+	}
+	return org, err
+}

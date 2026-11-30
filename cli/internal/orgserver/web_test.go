@@ -197,6 +197,12 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 		return resp, string(body)
 	}
 	page, html := get("/web/")
+	// Every screen is the same page.
+	for _, screen := range []string{"/web/new", "/web/device?code=ABCD-EFGH", "/web/join/cdv_x"} {
+		if _, same := get(screen); same != html {
+			t.Errorf("%s is not the dashboard's page", screen)
+		}
+	}
 	_, css := get("/web/app.css")
 	refs := regexp.MustCompile(`/web/[a-z0-9./-]+\.[a-z0-9]+`).FindAllString(html+css, -1)
 	fonts := 0

@@ -23,7 +23,7 @@ func orgMembership() (pool.Membership, error) {
 		return m, err
 	}
 	if !isJoined {
-		return m, errors.New("this machine has not joined an org; run `context-drop join TOKEN` first")
+		return m, errors.New("this machine has not joined an org; run `context-drop join` first")
 	}
 	return m, nil
 }
