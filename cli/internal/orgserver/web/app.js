@@ -13,6 +13,7 @@ async function api(method, path, body) {
   if (!res.ok) {
     const err = new Error((data.error && data.error.message) || res.statusText);
     err.status = res.status;
+    err.code = data.error && data.error.code;
     throw err;
   }
   return data;
@@ -49,6 +50,15 @@ const $ = (id) => document.getElementById(id);
 const show = (id, on) => { $(id).hidden = !on; };
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const day = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
+const dayTime = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+// since says how long ago something happened, in words.
+function since(ms) {
+  const m = Math.floor(Math.max(0, Date.now() - ms) / 60000);
+  if (m < 1) return "Just now";
+  if (m < 60) return m + (m === 1 ? " minute ago" : " minutes ago");
+  return dayTime(ms);
+}
 const when = (iso) => (iso ? Date.parse(iso) : 0);
 
 function ago(ms) {
@@ -100,7 +110,10 @@ const CONNECTIONS = {
   Linear: { about: "Agents comment on issues. A new comment on an issue an agent commented on comes back to that agent as its next prompt.", docs: DOCS + "linear.md" },
 };
 
-const PAGES = { agents: "Agents", machines: "Machines", people: "People", connections: "Connections" };
+const PAGES = { agents: "Agents", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
+
+// Whose messages a machine's agents take, as its daemon chose.
+const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
 
 const open = new Map(); // open agent ID → its messages row, kept across refreshes
 let me = null; // who is looking: a person or a machine's session, their orgs, and how people sign in
@@ -138,6 +151,7 @@ function showPage() {
     else a.removeAttribute("aria-current");
   }
   if (state) document.title = PAGES[p] + " · " + state.org + " · Context Drop";
+  if (p === "activity" && state) loadActivity();
 }
 
 function fail(message) {
@@ -347,14 +361,46 @@ function renderMachines() {
   show("machines-empty", none);
   if (none) noMachines("machines-empty");
   show("th-added-by", !!me.user);
+  // An owner removes any machine; a member, the ones they added.
+  const removable = (m) => !!me.user && (state.role === "owner" || m.added_by_id === me.user.id);
+  const anyRemovable = state.machines.some(removable);
+  show("th-machine-actions", anyRemovable);
   $("machines-rows").replaceChildren(...state.machines.map((m) =>
     el("tr", {},
       el("td", { class: "name-cell" }, m.name, m.name === state.machine ? el("span", { class: "chip" }, "This Session") : null),
       el("td", {}, status(m.online ? "online" : "offline")),
-      el("td", { class: "num" }, String(m.agents)),
+      el("td", { class: "num wide" }, String(m.agents)),
+      m.accept ? el("td", { class: "muted" }, ACCEPTS[m.accept] || m.accept)
+        : el("td", { class: "faint", title: "Its daemon hasn't said. One from before this choice takes messages from anyone in the org." }, "–"),
       el("td", { class: "muted wide" }, day(m.joined_at)),
       me.user ? el("td", { class: "muted wide" }, m.added_by || "–") : null,
+      anyRemovable ? el("td", { class: "num" }, removable(m)
+        ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMachine(m) }, "Remove") : null) : null,
     )));
+  renderInvites("machine-invites", "machine-invite-rows", (i) => i.kind !== "person");
+}
+
+// renderInvites lists, for an owner, the invites of one kind nobody has used, each with a way to revoke it.
+function renderInvites(section, rows, kind) {
+  const list = (state.invites || []).filter(kind);
+  show(section, list.length > 0);
+  $(rows).replaceChildren(...list.map((i) =>
+    el("tr", {},
+      el("td", {}, i.by),
+      el("td", { class: "muted" }, dayTime(i.expires)),
+      el("td", { class: "num" }, el("button", { type: "button", class: "btn ghost sm", onclick: (e) => revokeInvite(i, e.currentTarget) }, "Revoke")),
+    )));
+}
+
+async function revokeInvite(invite, button) {
+  await working(button, async () => {
+    try {
+      await api("DELETE", inOrg("invites/" + encodeURIComponent(invite.id)));
+    } catch (e) {
+      fail("Couldn't revoke the invite: " + e.message);
+    }
+  });
+  refresh();
 }
 
 function renderPeople() {
@@ -371,6 +417,79 @@ function renderPeople() {
       el("td", { class: "num" }, state.role === "owner" && p.role !== "owner"
         ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemove(p) }, "Remove") : null),
     )));
+  renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
+}
+
+// ———— Activity ————
+
+// The log's first page reloads with the rest of the org, until the reader asks for older events.
+let activity = { events: [], next: "", older: false };
+
+async function loadActivity(before) {
+  if (!before && activity.older) return;
+  let page;
+  try {
+    const after = before ? (me.user ? "&" : "?") + "before=" + encodeURIComponent(before) : "";
+    page = await api("GET", inOrg("activity") + after);
+  } catch (e) {
+    return fail("Couldn't load the activity: " + e.message);
+  }
+  activity = before
+    ? { events: activity.events.concat(page.events), next: page.next, older: true }
+    : { events: page.events, next: page.next, older: false };
+  renderActivity();
+}
+
+function renderActivity() {
+  const none = activity.events.length === 0;
+  show("activity-panel", !none);
+  show("activity-empty", none);
+  show("activity-more-wrap", !!activity.next);
+  const key = JSON.stringify(activity.events.map((e) => e.id));
+  if ($("activity-rows").dataset.key === key) return;
+  $("activity-rows").dataset.key = key;
+  $("activity-rows").replaceChildren(...activity.events.map((e) =>
+    el("tr", {},
+      el("td", { title: new Date(e.at).toLocaleString() }, dayTime(e.at)),
+      el("td", {}, el("div", { class: "event" }, ...describe(e))),
+      el("td", { class: "wide" }, e.ip || "–"),
+    )));
+}
+
+$("activity-more").addEventListener("click", (e) => working(e.currentTarget, () => loadActivity(activity.next)));
+
+// who shows an agent's ID in mono, and anyone else's name as written.
+const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : name);
+
+// describe says what an event was, as the parts of a sentence.
+function describe(e) {
+  const a = who(e.actor || "");
+  const t = who(e.target || "");
+  const kind = e.detail === "machine" ? "a machine" : "a person";
+  switch (e.event) {
+    case "org.created": return [a, " created the org"];
+    case "machine.joined":
+      if (e.detail === "invite") return [t, " joined with an invite from ", a];
+      if (e.detail === "approval") return [a, " approved ", t];
+      if (e.detail === "init") return [t, " joined as the org's first machine"];
+      return [t, " joined with the org's join token"];
+    case "machine.left": return [a, " left the org"];
+    case "machine.removed": return [a, " removed ", t];
+    case "invite.created": return [a, " made an invite for " + kind];
+    case "invite.revoked": return [a, " revoked an invite for " + kind + " from ", t];
+    case "person.joined": return [a, " joined with an invite from ", t];
+    case "person.removed": return [a, " removed ", t];
+    case "console.signin": return [a, " signed in to the console"];
+    case "connection.added": return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
+    case "connection.removed": return [a, " disconnected ", t];
+    case "message": {
+      const [how, failed] = e.detail.split(": ");
+      const label = { send: "Message", ask: "Question", reply: "Reply" }[how] || sentence(how);
+      return [a, " → ", t, el("span", { class: "chip" }, label),
+        failed === "forbidden" ? el("span", { class: "chip refused" }, "Refused") : failed ? el("span", { class: "chip" }, "Not Delivered") : null];
+    }
+  }
+  return [a, " ", e.event, " ", t];
 }
 
 function renderIntegrations() {
@@ -557,12 +676,13 @@ async function joinView(code) {
   try {
     invite = await api("GET", path);
   } catch (e) {
-    if (e.status !== 404) {
+    if (e.status !== 404 && e.status !== 410) {
       solo("message");
       $("message-title").textContent = "Can't Reach the Server";
       return fail("Couldn't reach the server: " + e.message);
     }
-    return message("Invite Expired", "Ask someone in the org for a new link.", "Open the Console", me.orgs.length ? "/" : "");
+    const title = { used: "Invite Already Used", expired: "Invite Expired", revoked: "Invite Revoked" }[e.code] || "Invite Not Found";
+    return message(title, "Each link adds one person. Ask someone in the org for a new one.", "Open the Console", me.orgs.length ? "/" : "");
   }
   if (invite.member) return location.replace(dashboard(invite.org));
   $("join-title").textContent = "Join " + invite.org;
@@ -584,9 +704,9 @@ async function joinView(code) {
 // deviceView asks the person to approve the machine a `context-drop join` code is for.
 async function deviceView(code) {
   const gone = () => message("Code Expired", "This request expired or was already answered. Run context-drop join on the machine again.");
-  let machine;
+  let req;
   try {
-    machine = (await api("GET", "device?code=" + encodeURIComponent(code))).machine;
+    req = await api("GET", "device?code=" + encodeURIComponent(code));
   } catch (e) {
     if (e.status === 410) return gone();
     solo("message");
@@ -610,8 +730,16 @@ async function deviceView(code) {
     drawPick(pick.value);
     if (pick.value === NEW_ORG) $("device-new").focus();
   });
+  const machine = req.machine;
   $("device-code").textContent = code.toUpperCase();
   $("device-machine").textContent = machine;
+  $("device-ip").textContent = req.ip || "Unknown";
+  const runs = [req.os, req.version].filter(Boolean).join(" · ");
+  show("device-runs-row", !!runs);
+  $("device-runs").textContent = runs;
+  $("device-when").textContent = since(req.requested);
+  // Someone else may have started it, hoping the person approves without checking.
+  show("device-warning", !!req.other_network);
   document.title = "Add " + machine + " · Context Drop";
 
   const refused = (e) => {
@@ -763,14 +891,15 @@ matchMedia("(min-width: 861px)").addEventListener("change", (e) => { if (e.match
 // The dialog is a native <dialog>: it traps focus and Esc closes it. Focus goes back where it was.
 let opener = null;
 function openDialog(title, tip, ...body) {
-  opener = document.activeElement;
+  const already = $("dialog").open; // a dialog replaced by another keeps its opener
+  if (!already) opener = document.activeElement;
   $("dialog-title").textContent = title;
   $("dialog-tip").textContent = tip;
   $("dialog-help-btn").setAttribute("aria-label", "About " + title);
   show("dialog-help", !!tip);
   $("dialog-body").replaceChildren(...body);
   getSelection().removeAllRanges(); // a double-click that opened it would otherwise select the title
-  $("dialog").showModal();
+  if (!already) $("dialog").showModal();
   $("dialog").focus();
 }
 $("dialog-close").addEventListener("click", () => $("dialog").close());
@@ -782,7 +911,7 @@ $("dialog").addEventListener("click", (e) => { if (pressedBackdrop && e.target =
 $("dialog").addEventListener("close", () => { if (opener && opener.isConnected) opener.focus(); });
 
 // Add a Machine: where people sign in, the machine asks and the person approves it in the browser,
-// so there is nothing secret to hand over. Elsewhere it joins with an invite.
+// so there is nothing secret to hand over. Elsewhere it joins with an invite, which adds one machine.
 async function addMachine(button) {
   if (me.user) {
     return openDialog("Add a Machine", "Run these on the new machine. Joining sets it up: the daemon, and Context Drop's tools in its agents.",
@@ -790,29 +919,42 @@ async function addMachine(button) {
         el("li", {}, step(1, "Install Context Drop", INSTALL)),
         el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command))));
   }
-  await working(button, async () => {
-    try {
-      const inv = await api("POST", "invite");
-      openDialog("Invite a Machine", "Run this on the new machine. It joins the org and sets the machine up.",
-        copyRow(inv.command), note("Works for any number of machines until " + day(inv.expires) + ". Send it privately."));
-    } catch (e) {
-      fail("Couldn't make an invite: " + e.message);
-    }
-  });
+  await working(button, () => inviteDialog("Invite a Machine", "Run this on the new machine. It joins the org and sets the machine up.",
+    "invite", (inv) => [copyRow(inv.command), note("This adds one machine to " + state.org + ", once, until " + dayTime(inv.expires) + ". Send it privately.")]));
 }
 const addMachineButton = () => el("button", { type: "button", class: "btn primary sm", onclick: (e) => addMachine(e.currentTarget) },
   icon("plus"), me.user ? "Add a Machine" : "Invite a Machine");
 for (const b of document.querySelectorAll(".add-machine")) b.addEventListener("click", () => addMachine(b));
 
-$("invite-people").addEventListener("click", () => working($("invite-people"), async () => {
+// inviteDialog makes an invite and shows it, with a button that makes another: each one is used once.
+async function inviteDialog(title, tip, path, body) {
+  let inv;
   try {
-    const inv = await api("POST", inOrg("people/invite"));
-    openDialog("Invite People", "", copyRow(inv.url),
-      note("Anyone with this link can join " + state.org + " until " + day(inv.expires) + ". Send it privately."));
+    inv = await api("POST", inOrg(path));
   } catch (e) {
-    fail("Couldn't make an invite: " + e.message);
+    return fail("Couldn't make an invite: " + e.message);
   }
-}));
+  const again = el("button", { type: "button", class: "btn outline", onclick: () => working(again, () => inviteDialog(title, tip, path, body)) }, "New Invite");
+  openDialog(title, tip, ...body(inv), el("div", { class: "actions" }, again));
+}
+
+$("invite-people").addEventListener("click", () => working($("invite-people"), () => inviteDialog("Invite a Person", "", "people/invite",
+  (inv) => [copyRow(inv.url), note("This link adds one person to " + state.org + ", once, until " + day(inv.expires) + ". Send it privately.")])));
+
+function confirmRemoveMachine(m) {
+  const remove = el("button", { type: "button", class: "btn destructive", onclick: () => working(remove, async () => {
+    try {
+      await api("DELETE", inOrg("machines/" + encodeURIComponent(m.name)));
+    } catch (e) {
+      fail("Couldn't remove " + m.name + ": " + e.message);
+    }
+    $("dialog").close();
+    refresh();
+  }) }, "Remove");
+  openDialog("Remove " + m.name + "?", "",
+    el("p", { class: "dialog-text" }, m.name + "'s credential stops working and its daemon disconnects now, so the org can no longer reach its agents. To add it back, run context-drop join on it."),
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
+}
 
 function confirmRemove(p) {
   const remove = el("button", { type: "button", class: "btn destructive", onclick: () => working(remove, async () => {

@@ -103,6 +103,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		e.deleteWebhook(r.Context(), old) // an earlier API key install's webhook would deliver twice
 	}
 	e.host.Log().Info("linear connected", "org", org, "workspace", who.OrgID, "by", machine)
+	e.host.Connection(r, org, machine, "Linear", who.OrgName, true)
 	extensions.Page(w, http.StatusOK, "Linear connected", fmt.Sprintf("<p>Linear workspace <b>%s</b> is connected to org <b>%s</b>. Agents can comment on issues now, and replies come back to them.</p><p>You can close this tab.</p>",
 		html.EscapeString(who.OrgName), html.EscapeString(org)))
 }

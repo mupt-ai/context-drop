@@ -161,7 +161,11 @@ func (s *Server) dropStale() {
 			continue // recorded since Holding was read
 		}
 		s.log.Info("dropping a stale connection", "org", c.k.org, "machine", c.k.name)
-		go c.conn.Close(websocket.StatusPolicyViolation, "connected elsewhere or left the org")
+		if !found { // it is no longer in the org
+			go c.conn.Close(pool.CloseRemoved, "it was removed from the org")
+			continue
+		}
+		go c.conn.Close(websocket.StatusPolicyViolation, "connected elsewhere")
 	}
 }
 
@@ -207,7 +211,12 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 }
 
 func storeError(w http.ResponseWriter, err error) {
+	var gone *goneError
 	switch {
+	case errors.As(err, &gone):
+		writeError(w, http.StatusGone, gone.Code, gone.Msg)
+	case errors.Is(err, errBadRequest):
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, ErrExists):
 		writeError(w, http.StatusConflict, "exists", err.Error())
 	case errors.Is(err, ErrNotFound):
@@ -254,6 +263,7 @@ func (s *Server) handleCreateOrg(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
+	s.record(r, in.Name, Event{Event: evOrgCreated, Actor: "the server's admin", Detail: "admin"})
 	writeJSON(w, http.StatusCreated, map[string]string{"org": in.Name, "join_token": token})
 }
 
@@ -277,12 +287,17 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	org, cred, err := s.store.Join(in.Token, in.Machine)
+	org, cred, invitedBy, err := s.store.Join(in.Token, in.Machine)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
 	s.log.Info("machine joined", "org", org, "machine", in.Machine)
+	if invitedBy != "" {
+		s.record(r, org, Event{Event: evMachineJoined, Actor: s.store.nameOf(invitedBy), Target: in.Machine, Detail: joinedByInvite})
+	} else {
+		s.record(r, org, Event{Event: evMachineJoined, Actor: in.Machine, Target: in.Machine, Detail: joinedByJoinToken})
+	}
 	writeJSON(w, http.StatusCreated, pool.JoinResponse{Org: org, Machine: in.Machine, Credential: cred})
 }
 
@@ -312,6 +327,27 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 	}
 }
 
+// actor is who the activity log says sent a message: the sending agent, else the machine or mod.
+func (c caller) actor(agent string) string {
+	switch {
+	case c.mod != nil:
+		return "mod " + c.mod.Mod
+	case agent != "":
+		return agent
+	}
+	return c.machine
+}
+
+// recordMessage logs a message by who sent it, to whom, and how (send, ask, or reply), and whether it
+// was refused or failed; never what it said.
+func (s *Server) recordMessage(r *http.Request, org, from, to, kind string, perr *pool.Error) {
+	detail := kind
+	if perr != nil {
+		detail += ": " + perr.Code
+	}
+	s.record(r, org, Event{Event: evMessage, Actor: from, Target: to, Detail: detail})
+}
+
 // machinesOnly refuses mods, for endpoints only a machine may use.
 func machinesOnly(w http.ResponseWriter, c caller) bool {
 	if c.mod != nil {
@@ -338,16 +374,23 @@ func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request, c caller) {
 		storeError(w, err)
 		return
 	}
-	_ = s.store.Forget(c.org, c.machine)
+	s.disconnect(c.org, c.machine, "it left the org")
+	s.log.Info("machine left", "org", c.org, "machine", c.machine)
+	s.record(r, c.org, Event{Event: evMachineLeft, Actor: c.machine, Target: c.machine})
+	writeJSON(w, http.StatusOK, map[string]bool{"left": true})
+}
+
+// disconnect closes the connection this server holds for a machine that is no longer in its org,
+// telling its daemon why, so it stops instead of reconnecting. A server that holds it instead closes it
+// within a heartbeat (dropStale).
+func (s *Server) disconnect(org, name, reason string) {
 	s.mu.Lock()
-	m := s.machines[key{c.org, c.machine}]
-	delete(s.machines, key{c.org, c.machine})
+	m := s.machines[key{org, name}]
+	delete(s.machines, key{org, name})
 	s.mu.Unlock()
 	if m != nil && m.conn != nil {
-		m.conn.Close(websocket.StatusPolicyViolation, "left the org")
+		go m.conn.Close(pool.CloseRemoved, reason) // closing waits on the daemon
 	}
-	s.log.Info("machine left", "org", c.org, "machine", c.machine)
-	writeJSON(w, http.StatusOK, map[string]bool{"left": true})
 }
 
 // handleConnect holds a daemon's connection: it takes agent reports and
@@ -381,6 +424,13 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	connID := newID()
 	m.conn, m.id, m.since, m.pending = conn, connID, time.Now(), map[string]chan pool.Frame{}
 	s.mu.Unlock()
+	accept := r.Header.Get(pool.AcceptHeader)
+	if !pool.ValidAccept(accept) {
+		accept = "" // a daemon from before machines chose
+	}
+	if err := s.store.SetAccept(c.org, c.machine, accept); err != nil {
+		s.log.Warn("accept", "err", err)
+	}
 	if err := s.store.Connected(c.org, c.machine, s.ID, connID); err != nil {
 		s.log.Warn("presence", "err", err)
 	}
@@ -666,6 +716,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
 	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: from, ReplyTo: replyTo})
+	s.recordMessage(r, c.org, c.actor(replyTo), in.ID, "ask", perr)
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
@@ -757,6 +808,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		res, perr := ext.Send(r.Context(), c.ext(), to, in.Text, from, replyTo)
+		s.recordMessage(r, c.org, c.actor(replyTo), to, "send", perr)
 		if perr != nil {
 			writeError(w, statusFor(perr), perr.Code, perr.Message)
 			return
@@ -795,7 +847,12 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		go func() {
 			defer wg.Done()
 			machine, session, _ := pool.SplitID(id)
-			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo})
+			origin := &pool.Origin{}
+			if c.mod == nil {
+				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+			}
+			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo, Origin: origin})
+			s.recordMessage(r, c.org, c.actor(replyTo), id, "send", perr)
 			res := pool.SendResult{ID: id, Error: perr}
 			if perr == nil {
 				if err := json.Unmarshal(raw, &res); err != nil {

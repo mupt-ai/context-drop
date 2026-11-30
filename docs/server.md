@@ -132,9 +132,16 @@ context-drop init acme --server https://ctx.example.com --admin-token "$CONTEXT_
 context-drop invite    # prints the join command for the next machine
 ```
 
-With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start an org without the admin token, up to 5 an hour from each address. Without it and without an admin token, nobody can start one. Members make invites (`context-drop invite`, or the dashboard): each works for any number of machines for 7 days, and making one never stops another. `POST /v1/orgs` with the admin token still makes an org with an org-wide join token (`POST /v1/orgs/acme/join-token` replaces it), for scripts.
+With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start an org without the admin token, up to 5 an hour from each address. Without it and without an admin token, nobody can start one. Members make invites (`context-drop invite`, or the dashboard): each adds one machine, within 24 hours. An owner sees the invites nobody has used and can revoke them. `POST /v1/orgs` with the admin token still makes an org with an org-wide join token (`POST /v1/orgs/acme/join-token` replaces it), for scripts.
 
-Each org has a dashboard at the root of the server (`/`), which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages, invites, and Slack and Linear.
+Each org has a dashboard at the root of the server (`/`), which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages, invites, Slack and Linear, and the org's activity.
+
+Getting a machine into an org is close to running commands on every machine in it, since a message becomes an agent's next prompt. So:
+
+- **Invites are single-use**: one machine (24 hours) or one person (7 days) each.
+- **Each machine chooses whose messages it takes** (`--accept`, see the [CLI reference](cli.md#orgs)), and its daemon enforces it.
+- **Machines can be removed** from the console: an owner removes any, a member the ones they added. The credential stops working, its dashboard sessions end, and the daemon is disconnected at once and told why. On several servers sharing Postgres, a daemon held by another server is disconnected within its heartbeat (10 seconds).
+- **The Activity page** lists, for anyone in the org: the org's creation, machines joining (and how: invite, approval and by whom, `init`, or the join token), leaving, and being removed, invites made and revoked, people joining and being removed, console sign-ins, Slack and Linear connected or disconnected, and every message between agents by time, sender, recipient, and kind (send, ask, or a person's reply), with whether it was refused. Never what a message said. Each row keeps the address the request came from, where there was one. Rows are kept 90 days. An invite that was used is recorded as the join it made.
 
 ### Sign-in
 
@@ -149,9 +156,9 @@ A server needs no accounts: everything above works with none. Give it a GitHub O
 
 With sign-in on:
 
-- **People belong to orgs**, as an owner (whoever created it) or a member. Anyone in an org sees its dashboard, invites people with a link (`/join/…`, 7 days, any number of people), and adds machines; an owner can remove members. Each person can create 5 orgs an hour.
-- **Machines join by approval.** `context-drop join` with no invite calls `POST /v1/device/start` and gets a code like `ABCD-EFGH`, a link to `/device?code=…`, and a secret to poll `POST /v1/device/poll` with. A signed-in person opens the link, picks one of their orgs or names a new one, and approves; the next poll returns the machine's credential, once. A request lasts 10 minutes, and the server stores only hashes of the code and the secret. The dashboard shows who added each machine.
-- **Invites still work**: `context-drop invite` and `join cdi_…` are unchanged, as is `init`.
+- **People belong to orgs**, as an owner (whoever created it) or a member. Anyone in an org sees its dashboard, invites a person with a link (`/join/…`, 7 days, one person), and adds machines; an owner can remove members and revoke invites. Each person can create 5 orgs an hour.
+- **Machines join by approval.** `context-drop join` with no invite calls `POST /v1/device/start` and gets a code like `ABCD-EFGH`, a link to `/device?code=…`, and a secret to poll `POST /v1/device/poll` with. A signed-in person opens the link, picks one of their orgs or names a new one, and approves; the next poll returns the machine's credential, once. A request lasts 10 minutes, and the server stores only hashes of the code and the secret. The approval page shows the address the request came from (by the same rule as rate limits: behind `CONTEXT_DROP_PROXY_HOPS` proxies, never a header the client wrote), the OS and version the machine sent, and how long ago it asked, and warns when that address is not the approver's own. The dashboard shows who added each machine.
+- **Invites still work**: `context-drop invite` and `join cdi_…`, one machine each, as does `init`. A machine that joins with an invite a person made, or that a machine they added made, is theirs, as is the machine that ran `context-drop web` when nobody added it yet.
 - **`context-drop web`** opens a link that asks the person to sign in and adds them to the machine's org. It brings in one person, within 10 minutes. That is how an org started with `init` gets its people: the first to join becomes its owner.
 
 ### A host for the dashboard

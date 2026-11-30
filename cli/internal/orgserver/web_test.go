@@ -47,7 +47,7 @@ func TestAnyoneStartsAnOrgWhenSignupIsOpen(t *testing.T) {
 	}
 }
 
-func TestMembersInviteMachinesWithoutTheAdmin(t *testing.T) {
+func TestAMachineInviteAdmitsOneMachineForADay(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
 	laptop := o.join(&fakeMachine{name: "laptop"})
@@ -60,24 +60,52 @@ func TestMembersInviteMachinesWithoutTheAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Command != "context-drop join --server "+o.srv.URL+" "+first.Token || time.Until(first.Expires) < 6*24*time.Hour {
+	if first.Command != "context-drop join --server "+o.srv.URL+" "+first.Token || time.Until(first.Expires) > 24*time.Hour || time.Until(first.Expires) < 23*time.Hour {
 		t.Fatalf("invite = %+v", first)
 	}
-	// Each invite works for several machines, and a newer one doesn't stop an older one.
-	for _, j := range []struct{ tok, name string }{{first.Token, "devbox"}, {first.Token, "ci"}, {second.Token, "server"}} {
-		if _, err := pool.Join(ctx, nil, o.srv.URL, j.tok, j.name); err != nil {
-			t.Fatalf("join %s: %v", j.name, err)
-		}
+	if _, err := pool.Join(ctx, nil, o.srv.URL, first.Token, "devbox"); err != nil {
+		t.Fatalf("join with the first invite: %v", err)
+	}
+	// Used once, it is spent; a newer invite still works.
+	if _, err := pool.Join(ctx, nil, o.srv.URL, first.Token, "ci"); err == nil || !strings.Contains(err.Error(), "this invite was already used") {
+		t.Fatalf("a second machine with the same invite: %v", err)
+	}
+	// A join that fails, such as under a taken name, does not spend it.
+	if _, err := pool.Join(ctx, nil, o.srv.URL, second.Token, "devbox"); code(err) != "exists" {
+		t.Fatalf("join under a taken name: %v", err)
+	}
+	if _, err := pool.Join(ctx, nil, o.srv.URL, second.Token, "server"); err != nil {
+		t.Fatalf("join with the second invite after a failed try: %v", err)
 	}
 	// The org's own join token still works too.
 	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "old-way"); err != nil {
 		t.Fatalf("join with the org token: %v", err)
 	}
+	late, err := laptop.Invite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := o.server.store.db.Exec(`UPDATE invites SET expires = ?`, time.Now().Add(-time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, first.Token, "late"); err == nil || !strings.Contains(err.Error(), "expired") {
+	if _, err := pool.Join(ctx, nil, o.srv.URL, late.Token, "late"); err == nil || !strings.Contains(err.Error(), "this invite expired; ask") {
 		t.Fatalf("join with an expired invite: %v", err)
+	}
+	// The sweep keeps it a week, so it can say so; after that it is unknown.
+	if err := o.server.store.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Join(ctx, nil, o.srv.URL, late.Token, "late"); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("join with an expired invite after a sweep: %v", err)
+	}
+	if _, err := o.server.store.db.Exec(`UPDATE invites SET expires = ?`, time.Now().Add(-inviteKept-time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.server.store.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Join(ctx, nil, o.srv.URL, late.Token, "late"); code(err) != "not_found" {
+		t.Fatalf("join with an invite past the sweep: %v", err)
 	}
 }
 

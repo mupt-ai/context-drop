@@ -69,12 +69,6 @@ func (s *Store) Report(org, machine, conn string, agents []pool.Agent) error {
 	return err
 }
 
-// Forget drops a machine's presence, when it leaves the org.
-func (s *Store) Forget(org, machine string) error {
-	_, err := s.db.Exec(`DELETE FROM presence WHERE org = ? AND machine = ?`, org, machine)
-	return err
-}
-
 // Where returns the live server holding a machine's connection; found is false when none does.
 func (s *Store) Where(org, machine string) (server string, found bool, err error) {
 	err = s.db.QueryRow(`SELECT p.server FROM presence p JOIN servers v ON v.id = p.server
@@ -149,8 +143,8 @@ func (s *Store) Agents(org string) ([]pool.Agent, error) {
 	return out, rows.Err()
 }
 
-// Sweep forgets servers silent for a day, old relay rows and webhook IDs, and expired invites,
-// dashboard sign-ins, and machine approvals.
+// Sweep forgets servers silent for a day, old relay rows and webhook IDs, invites a week past expiry,
+// activity older than 90 days, and expired dashboard sign-ins and machine approvals.
 func (s *Store) Sweep() error {
 	now := time.Now()
 	if _, err := s.db.Exec(`DELETE FROM servers WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
@@ -159,10 +153,17 @@ func (s *Store) Sweep() error {
 	if _, err := s.db.Exec(`DELETE FROM relay WHERE created < ?`, now.Add(-time.Hour).UnixMilli()); err != nil {
 		return err
 	}
-	for _, table := range []string{"web_tokens", "invites", "user_sessions", "device_codes"} {
+	for _, table := range []string{"web_tokens", "user_sessions", "device_codes"} {
 		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE expires < ?`, now.UnixMilli()); err != nil {
 			return err
 		}
+	}
+	// An invite is kept a while after it can no longer be used, so whoever tries it hears why.
+	if _, err := s.db.Exec(`DELETE FROM invites WHERE expires < ?`, now.Add(-inviteKept).UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM audit WHERE at < ?`, now.Add(-auditKept).UnixMilli()); err != nil {
+		return err
 	}
 	_, err := s.db.Exec(`DELETE FROM extension_once WHERE at < ?`, now.Add(-onceTTL).UnixMilli())
 	return err

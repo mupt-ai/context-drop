@@ -33,7 +33,11 @@ type options struct {
 	json        bool
 }
 
+// version is this build's version, which a machine asking to join tells the person approving it.
+var version string
+
 func NewRootCommand(build BuildInfo) *cobra.Command {
+	version = build.Version
 	cmd := &cobra.Command{
 		Use:   "context-drop",
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",

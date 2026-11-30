@@ -12,22 +12,22 @@ An org is a pool of agents across many machines. Each machine joins once; from t
 
 ### `context-drop join [INVITE]` and `context-drop init ORG [--admin-token T]`
 
-Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--read-only] [--yes] [--no-mcp] [--no-daemon] [--no-agents]`.
+Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--accept org|mine|none] [--yes] [--no-mcp] [--no-daemon] [--no-agents]`.
 
-`join` with no argument adds this machine to an org you choose in the browser. It prints a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. `join` waits up to 10 minutes for that, then carries on. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
+`join` with no argument adds this machine to an org you choose in the browser. It prints a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. `join` waits up to 10 minutes for that, then carries on. The page shows the address the request came from, the machine's OS and Context Drop version, and how long ago it asked, and warns when the request came from another network than the browser's: approve only a machine you just ran `join` on yourself. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
 
 `join INVITE` adds this machine to the org an invite (from `context-drop invite`) is for, with no browser; it is the only way to join on a server that has no sign-in. `init` starts org ORG with this machine as its first member; a server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`). Each saves the machine's credential with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
 
 Then each sets up the machine, so nothing else is needed:
 
-1. **The daemon**, installed as a background service (`daemon install`) that shares what `--share` or `--share-all` names. At a terminal without either flag, `join` asks, offering `~/code` when it exists.
+1. **The daemon**, installed as a background service (`daemon install`) that shares what `--share` or `--share-all` names and takes messages from whom `--accept` says. At a terminal without `--share` or `--share-all`, `join` asks, offering `~/code` when it exists, and then asks who may message those agents unless `--accept` was given.
 2. **Every agent harness installed here** (`setup agents`), in two questions: whether to add Context Drop's tools (an MCP server), and whether agents may run `context-drop reply` without asking. Each lists its changes first. `--yes` makes them all without asking, and `--no-mcp` leaves the tools out.
 
 Run outside a terminal without `--share`/`--share-all` and `--yes`, they only join and print the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
 
 ### `context-drop invite [--json]`
 
-Print the command another machine runs to join this machine's org: `context-drop join cdi_…` (with `--server` when it isn't contextdrop.dev). It works for any number of machines for 7 days, and making another never stops it. Anyone who has it can join, so send it privately.
+Print the command another machine runs to join this machine's org: `context-drop join cdi_…` (with `--server` when it isn't contextdrop.dev). It adds one machine, within 24 hours; run `invite` again for the next. An invite already used, revoked, or expired says so. Anyone who has it can join, so send it privately. An owner sees the invites nobody has used in the console (Machines), and can revoke them.
 
 ### `context-drop web [--print]`
 
@@ -35,13 +35,25 @@ Open the org's dashboard: machines, agents and their latest messages, the people
 
 Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first person to join an org that was started from a machine becomes its owner. On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes.
 
-### `context-drop daemon (--share DIR... | --share-all) [--read-only]`
+### `context-drop daemon (--share DIR... | --share-all) [--accept org|mine|none]`
 
 Keep this machine connected to its org: report its shared agents every 2 seconds (whenever the list changes, and at least every 30 seconds) and answer `read` and `send` for them. It holds one outbound WebSocket, so the machine needs no open port, and reconnects with backoff when the connection drops. While it is not running, the machine's agents show as `offline` to the rest of the org. It runs in the foreground; `daemon install` runs it in the background instead.
 
-A shared agent can be read by anyone in the org and, unless `--read-only`, sent instructions it may act on with its own permissions, so the daemon makes you choose what to share: `--share DIR` (repeatable; `~` is expanded) shares agents working in that directory or below it, and `--share-all` shares every agent on the machine. To the org, an agent that is not shared looks like one that does not exist. `--read-only` refuses every message from the org.
+A shared agent can be read by anyone in the org, so the daemon makes you choose what to share: `--share DIR` (repeatable; `~` is expanded) shares agents working in that directory or below it, and `--share-all` shares every agent on the machine. To the org, an agent that is not shared looks like one that does not exist.
 
-### `context-drop daemon install (--share DIR... | --share-all) [--read-only]`, `daemon uninstall`, `daemon status`
+A message becomes the agent's next prompt, which it may act on with its own permissions, so `--accept` chooses who may send one:
+
+| `--accept` | Takes messages from |
+|---|---|
+| `org` (default) | Anyone in the org: every machine, mods, and people replying on Slack or Linear |
+| `mine` | This machine, and the machines added by the person who added it (approved it in the browser, or made the invite it joined with). A machine nobody added (one started with `init` before anyone opened its console, or joined with the org's join token) takes only its own. Slack, Linear, and mods are refused. |
+| `none` | Nobody. `--read-only` is the older name for it. |
+
+The daemon decides, on this machine, from the sending machine the server takes from its credential, so nobody else in the org can change the choice, and a refused sender gets an error such as `devbox only accepts messages from its owner's machines`. `read` and `ask` stay open to the whole org whatever it accepts: they never reach the agent. The console shows each machine's choice.
+
+When the machine is removed from the org (in the console) or leaves, the daemon says so once in its log and stays idle instead of reconnecting, so the service manager does not restart it in a loop; run `context-drop leave --force`, then `join`, to add the machine again.
+
+### `context-drop daemon install (--share DIR... | --share-all) [--accept org|mine|none]`, `daemon uninstall`, `daemon status`
 
 `install` runs the daemon with those flags as a launchd agent on macOS (`~/Library/LaunchAgents/dev.contextdrop.daemon.plist`, logging to `~/.context-drop/daemon.log`) or a systemd user service on Linux (`~/.config/systemd/user/context-drop.service`; logs with `journalctl --user -u context-drop`). It starts at login and restarts when it exits. The service runs this binary with the current shell's `PATH`, so it finds tmux, codex, and the rest. Installing again replaces it, `update` restarts it onto the new binary, and `leave` removes it. On a Linux server you don't stay logged in to, run `loginctl enable-linger` so it keeps running. `uninstall` stops and removes it; `status` says whether it is running.
 
@@ -117,7 +129,7 @@ Print the agent's status and directory, then its last `N` messages (default 20, 
 
 ### `context-drop send --ask TARGET QUESTION...`
 
-Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts, its replies, and its tool calls summarized as `read` shows them, each with its time, up to about 100k tokens), with the current time, the agent's status, and its directory and git branch, goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers; machines shared `--read-only` answer too, since nothing changes.
+Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts, its replies, and its tool calls summarized as `read` shows them, each with its time, up to about 100k tokens), with the current time, the agent's status, and its directory and git branch, goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers; machines that accept no messages (`--accept none`) answer too, since nothing changes.
 
 ### `context-drop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME]`
 ### `context-drop send --all [--agent KIND] [--in MUX] [--session S] [--window W] [--pane P] MESSAGE...`

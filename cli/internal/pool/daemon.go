@@ -19,17 +19,20 @@ import (
 type Daemon struct {
 	Membership
 	Local Local
-	Log   *slog.Logger
+	// Accept is whose messages Local accepts (see AcceptOrg), told to the server for the console.
+	Accept string
+	Log    *slog.Logger
 	// ScanEvery is how often agents are rediscovered (default 2s); a changed
 	// list is sent at once, an unchanged one every Heartbeat (default 30s).
 	ScanEvery time.Duration
 	Heartbeat time.Duration
 }
 
-// ErrRevoked means the server no longer accepts this machine's credential.
-var ErrRevoked = errors.New("the org no longer accepts this machine; run `context-drop join` again")
+// ErrRevoked means the server no longer accepts this machine's credential: it left or was removed.
+// The error Run returns for it is a *RemovedError.
+var ErrRevoked = errors.New("the org no longer accepts this machine")
 
-// Run connects and reconnects until ctx ends or the credential is revoked.
+// Run connects and reconnects until ctx ends or the machine is no longer in the org.
 func (d Daemon) Run(ctx context.Context) error {
 	backoff := time.Second
 	for {
@@ -64,12 +67,14 @@ func (d Daemon) log() *slog.Logger {
 // connecting, so a long session resets the reconnect backoff.
 func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	url := "ws" + strings.TrimPrefix(d.Server, "http") + "/v1/" + d.Org + "/connect"
-	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + d.Credential}},
-	})
+	header := http.Header{"Authorization": {"Bearer " + d.Credential}}
+	if d.Accept != "" {
+		header.Set(AcceptHeader, d.Accept)
+	}
+	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			return false, ErrRevoked
+			return false, &RemovedError{Org: d.Org}
 		}
 		return false, err
 	}
@@ -83,6 +88,10 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	for {
 		var f Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {
+			var closed websocket.CloseError
+			if errors.As(err, &closed) && closed.Code == CloseRemoved {
+				return true, &RemovedError{Org: d.Org, Reason: closed.Reason}
+			}
 			return true, err
 		}
 		if f.Type == "call" {

@@ -313,6 +313,7 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		e.deleteWebhook(r.Context(), old)
 	}
 	e.host.Log().Info("linear connected", "org", c.Org, "workspace", who.OrgID, "by", c.Machine)
+	e.host.Connection(r, c.Org, c.Machine, "Linear", who.OrgName, true)
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"workspace": who.OrgName, "user": who.UserName})
 }
 
@@ -347,6 +348,7 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	e.host.Connection(r, c.Org, c.Machine, "Linear", "", false)
 	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -7,13 +7,16 @@ import (
 
 // Shared limits what the org can see and do on this machine. Only agents
 // working in one of Dirs (or below it) are reported and answered for, unless
-// All is set; ReadOnly refuses every send. An agent that is not shared looks
-// the same to the org as one that does not exist.
+// All is set; Accept chooses whose messages they get. An agent that is not
+// shared looks the same to the org as one that does not exist.
 type Shared struct {
-	Local    Local
-	All      bool
-	Dirs     []string // absolute paths
-	ReadOnly bool
+	Local Local
+	All   bool
+	Dirs  []string // absolute paths
+	// Machine is this machine's name in the org.
+	Machine string
+	// Accept is AcceptOrg (the default when empty), AcceptMine, or AcceptNone.
+	Accept string
 }
 
 func (s Shared) shares(a Agent) bool {
@@ -69,7 +72,8 @@ func (s Shared) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
 	return s.Local.Read(ctx, in)
 }
 
-// Ask answers a question about a shared agent from its transcript. It changes nothing, so read-only sharing allows it.
+// Ask answers a question about a shared agent from its transcript. It changes nothing and never reaches
+// the agent, so like a read it is open to the whole org, whatever the machine accepts.
 func (s Shared) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 	if err := s.admit(ctx, in.ID); err != nil {
 		return AskResult{}, err
@@ -77,10 +81,10 @@ func (s Shared) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 	return s.Local.Ask(ctx, in)
 }
 
-// Send delivers to a shared agent, unless the machine is read-only.
+// Send delivers to a shared agent, if the machine accepts messages from the sender.
 func (s Shared) Send(ctx context.Context, in LocalSend) (SendResult, error) {
-	if s.ReadOnly {
-		return SendResult{}, Errorf("forbidden", "this machine shares its agents read-only; it does not accept messages from the org")
+	if err := admits(s.Accept, s.Machine, in.Origin); err != nil {
+		return SendResult{}, err
 	}
 	if err := s.admit(ctx, in.ID); err != nil {
 		return SendResult{}, err

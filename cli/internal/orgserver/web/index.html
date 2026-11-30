@@ -26,6 +26,7 @@
   <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
@@ -92,6 +93,9 @@
       <form id="device-form" class="form">
         <div class="rows">
           <div class="row"><span class="faint">Machine</span><strong id="device-machine"></strong></div>
+          <div class="row"><span class="faint">Requested From</span><strong id="device-ip"></strong></div>
+          <div class="row" id="device-runs-row"><span class="faint">Runs</span><strong id="device-runs"></strong></div>
+          <div class="row"><span class="faint">Requested</span><strong id="device-when"></strong></div>
           <div class="row"><span class="faint" id="device-org-label">Org</span>
             <label class="select" id="device-pick">
               <span class="sr-only">Org</span>
@@ -101,6 +105,7 @@
             <strong id="device-only-new" hidden>A New Org</strong>
           </div>
         </div>
+        <div id="device-warning" class="notice warning" role="alert" hidden>This request came from a different network than you. Only approve a machine you just ran <code>context-drop join</code> on yourself.</div>
         <label class="field left" id="device-new-field" hidden><span>New Org Name</span>
           <input id="device-new" class="input" name="org" placeholder="acme" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false">
         </label>
@@ -157,6 +162,7 @@
           <li><a class="nav-item" href="#machines" data-view="machines"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Machines</span><span class="count" id="n-machines"></span></a></li>
           <li id="nav-people"><a class="nav-item" href="#people" data-view="people"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>People</span><span class="count" id="n-people"></span></a></li>
           <li><a class="nav-item" href="#connections" data-view="connections"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connections</span><span class="count" id="n-conn"></span></a></li>
+          <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
         </ul>
       </div>
       <div class="sb-group">
@@ -216,18 +222,31 @@
           <h1>Machines</h1>
           <span class="help">
             <button type="button" aria-label="About Machines" aria-describedby="tip-machines"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-machines">A machine is online while its daemon is connected.</span>
+            <span class="tip" role="tooltip" id="tip-machines">A machine is online while its daemon is connected. Each machine chooses who may message its agents: anyone in the org, only the machines of whoever added it, or nobody.</span>
           </span>
         </div>
         <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label"></span></button></div>
       </div>
-      <div class="panel" id="machines-panel">
+      <div class="panel scroll" id="machines-panel">
         <table>
-          <thead><tr><th>Machine</th><th>Status</th><th class="num">Agents</th><th class="wide">Joined</th><th id="th-added-by" class="wide" hidden>Added By</th></tr></thead>
+          <thead><tr><th>Machine</th><th>Status</th><th class="num wide">Agents</th><th>Accepts Messages From</th><th class="wide">Joined</th><th id="th-added-by" class="wide" hidden>Added By</th><th id="th-machine-actions" hidden><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="machines-rows"></tbody>
         </table>
       </div>
       <div id="machines-empty" class="empty" hidden></div>
+      <section class="section" id="machine-invites" hidden>
+        <div class="heading">
+          <h2>Pending Invites</h2>
+          <span class="help">
+            <button type="button" aria-label="About Pending Invites" aria-describedby="tip-machine-invites"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-machine-invites">Invites from context-drop invite that no machine has used. Each adds one machine within a day. Revoke one you didn't mean to send.</span>
+          </span>
+        </div>
+        <div class="panel"><table>
+          <thead><tr><th>Made By</th><th>Expires</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="machine-invite-rows"></tbody>
+        </table></div>
+      </section>
     </section>
 
     <section id="v-people" class="page" hidden>
@@ -236,10 +255,10 @@
           <h1>People</h1>
           <span class="help">
             <button type="button" aria-label="About People" aria-describedby="tip-people"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-people">Everyone here reads every agent in the org and approves machines. An owner can remove members.</span>
+            <span class="tip" role="tooltip" id="tip-people">Everyone here reads every agent in the org and approves machines. An owner can remove members, and sees invites nobody has used.</span>
           </span>
         </div>
-        <div class="page-actions"><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite People</button></div>
+        <div class="page-actions"><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite a Person</button></div>
       </div>
       <div class="panel">
         <table>
@@ -247,6 +266,19 @@
           <tbody id="people-rows"></tbody>
         </table>
       </div>
+      <section class="section" id="person-invites" hidden>
+        <div class="heading">
+          <h2>Pending Invites</h2>
+          <span class="help">
+            <button type="button" aria-label="About Pending Invites" aria-describedby="tip-person-invites"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-person-invites">Links nobody has used. Each adds one person. Revoke one you didn't mean to send.</span>
+          </span>
+        </div>
+        <div class="panel"><table>
+          <thead><tr><th>Made By</th><th>Expires</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="person-invite-rows"></tbody>
+        </table></div>
+      </section>
     </section>
 
     <section id="v-connections" class="page" hidden>
@@ -264,6 +296,29 @@
         <h3>Slack and Linear Are Off</h3>
         <p>This server has no key to store their tokens. Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on.</p>
       </div>
+    </section>
+
+    <section id="v-activity" class="page" hidden>
+      <div class="page-head">
+        <div class="heading">
+          <h1>Activity</h1>
+          <span class="help">
+            <button type="button" aria-label="About Activity" aria-describedby="tip-activity"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-activity">Who got into the org and every message between its agents: who sent it, to whom, and how, never what it said. Kept for 90 days.</span>
+          </span>
+        </div>
+      </div>
+      <div class="panel" id="activity-panel" hidden>
+        <table class="activity">
+          <thead><tr><th>When</th><th>Event</th><th class="wide">Address</th></tr></thead>
+          <tbody id="activity-rows"></tbody>
+        </table>
+      </div>
+      <div id="activity-empty" class="empty" hidden>
+        <h3>Nothing Yet</h3>
+        <p>Machines joining, people signing in, and messages between agents show here.</p>
+      </div>
+      <div class="more" id="activity-more-wrap" hidden><button type="button" class="btn outline sm" id="activity-more">Show Older</button></div>
     </section>
   </main>
 </div>

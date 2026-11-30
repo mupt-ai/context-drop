@@ -205,7 +205,8 @@ func TestJoinAtATerminalAsksWhatToShareAndAboutToolsAndRepliesSeparately(t *test
 		t.Fatalf("join: %v\n%s", err, out.String())
 	}
 	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
-	if !strings.Contains(plist, "<string>"+f.path("code")+"</string>") || !strings.Contains(plist, "<string>--read-only</string>") {
+	// --read-only is the older name for --accept none, and asks nothing more.
+	if !strings.Contains(plist, "<string>"+f.path("code")+"</string>") || !strings.Contains(plist, "<string>--accept</string>\n\t\t<string>none</string>") {
 		t.Errorf("plist does not share ~/code read-only:\n%s", plist)
 	}
 	// Each question lists its own changes, before anything is changed.
@@ -262,11 +263,11 @@ func TestDaemonInstallOnLinuxIsASystemdUserService(t *testing.T) {
 	if _, _, err := executeRoot(t, "join", "--server", server, "--name", "box", "--no-daemon", "--no-agents", token); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := executeRoot(t, "daemon", "install", "--share-all", "--read-only"); err != nil {
+	if _, _, err := executeRoot(t, "daemon", "install", "--share-all", "--accept", "mine"); err != nil {
 		t.Fatal(err)
 	}
 	unit := f.read(t, ".config/systemd/user/context-drop.service")
-	for _, want := range []string{`ExecStart="/opt/bin/context-drop" "daemon" "--share-all" "--read-only"`, `Environment="PATH=/opt/bin:/usr/bin"`, "Restart=always", "WantedBy=default.target"} {
+	for _, want := range []string{`ExecStart="/opt/bin/context-drop" "daemon" "--share-all" "--accept" "mine"`, `Environment="PATH=/opt/bin:/usr/bin"`, "Restart=always", "WantedBy=default.target"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit lacks %s:\n%s", want, unit)
 		}

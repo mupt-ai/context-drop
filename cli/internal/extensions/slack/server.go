@@ -220,6 +220,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.host.Log().Info("slack connected", "org", org, "team", got.TeamID, "by", machine)
+	e.host.Connection(r, org, machine, "Slack", got.TeamName, true)
 	// Whoever approved the install is linked too, so they can answer agents right away.
 	linked := ""
 	if got.InstallerID != "" {
@@ -239,6 +240,7 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	e.host.Connection(r, c.Org, c.Machine, "Slack", "", false)
 	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

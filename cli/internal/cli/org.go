@@ -57,11 +57,11 @@ func joinDaemon(cmd *cobra.Command, ui setupUI, share shareFlags) error {
 	out := cmd.OutOrStdout()
 	if !share.set() {
 		if ui == nil {
-			readOnly := ""
-			if share.readOnly {
-				readOnly = " --read-only"
+			accept := ""
+			if a := share.acceptance(); a != pool.AcceptOrg {
+				accept = " --accept " + a
 			}
-			fmt.Fprintf(out, "To keep this machine connected, run `context-drop daemon install --share DIR%s` (or --share-all).\n", readOnly)
+			fmt.Fprintf(out, "To keep this machine connected, run `context-drop daemon install --share DIR%s` (or --share-all).\n", accept)
 			return nil
 		}
 		asked, err := askShare(ui)
@@ -69,6 +69,11 @@ func joinDaemon(cmd *cobra.Command, ui setupUI, share shareFlags) error {
 			return err
 		}
 		share.dirs, share.all = asked.dirs, asked.all
+		if !cmd.Flags().Changed("accept") && !cmd.Flags().Changed("read-only") {
+			if share.accept, err = askAccept(ui); err != nil {
+				return err
+			}
+		}
 	}
 	args, err := share.daemonArgs()
 	if err != nil {
@@ -113,6 +118,18 @@ func askShare(ui setupUI) (shareFlags, error) {
 	return share, err
 }
 
+// askAccept asks who may message the shared agents.
+func askAccept(ui setupUI) (string, error) {
+	choices := []string{pool.AcceptOrg, pool.AcceptMine, pool.AcceptNone}
+	i, err := ui.choose("Who can message them?",
+		"A message becomes the agent's next prompt, which it may act on with its permissions.",
+		[]string{"Anyone in the org", "Only machines added by whoever added this one", "Nobody; the org only reads them"}, 0)
+	if err != nil {
+		return "", err
+	}
+	return choices[i], nil
+}
+
 func newLeaveCommand() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
@@ -151,24 +168,41 @@ func newLeaveCommand() *cobra.Command {
 	return cmd
 }
 
-// shareFlags choose which of this machine's agents the org can reach.
+// shareFlags choose which of this machine's agents the org can reach, and whose messages they take.
 type shareFlags struct {
 	dirs     []string
 	all      bool
-	readOnly bool
+	accept   string
+	readOnly bool // the older name for --accept none
 }
 
 func (f *shareFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&f.dirs, "share", nil, "share agents working in this directory or below it (repeatable)")
 	cmd.Flags().BoolVar(&f.all, "share-all", false, "share every agent on this machine")
-	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "let the org read shared agents but not send to them")
+	cmd.Flags().StringVar(&f.accept, "accept", pool.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
+	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "the same as --accept none")
+	_ = cmd.Flags().MarkHidden("read-only")
 }
 
 func (f shareFlags) set() bool { return len(f.dirs) > 0 || f.all }
 
+// acceptance is whose messages the shared agents take.
+func (f shareFlags) acceptance() string {
+	if f.readOnly {
+		return pool.AcceptNone
+	}
+	return f.accept
+}
+
 func (f shareFlags) check() error {
 	if len(f.dirs) > 0 && f.all {
 		return fmt.Errorf("use --share or --share-all, not both")
+	}
+	if !pool.ValidAccept(f.acceptance()) {
+		return fmt.Errorf("--accept %q: use org, mine, or none", f.accept)
+	}
+	if f.readOnly && f.accept != pool.AcceptOrg && f.accept != pool.AcceptNone {
+		return fmt.Errorf("--read-only is --accept none; use one of them")
 	}
 	return nil
 }
@@ -192,10 +226,17 @@ func (f shareFlags) daemonArgs() ([]string, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("choose what the org can reach: --share DIR (repeatable) or --share-all")
 	}
-	if f.readOnly {
-		args = append(args, "--read-only")
+	if a := f.acceptance(); a != pool.AcceptOrg {
+		args = append(args, "--accept", a)
 	}
 	return args, nil
+}
+
+// acceptPhrases say whose messages each choice takes.
+var acceptPhrases = map[string]string{
+	pool.AcceptOrg:  "messages from anyone in the org",
+	pool.AcceptMine: "messages only from its owner's machines",
+	pool.AcceptNone: "no messages",
 }
 
 func (f shareFlags) describe() string {
@@ -210,23 +251,23 @@ func (f shareFlags) describe() string {
 		}
 		what = "sharing agents in " + strings.Join(dirs, ", ")
 	}
-	if f.readOnly {
-		what += ", read-only"
-	}
-	return what
+	return what + ", taking " + acceptPhrases[f.acceptance()]
 }
 
 func newDaemonCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
-		Use:   "daemon (--share DIR... | --share-all) [--read-only]",
+		Use:   "daemon (--share DIR... | --share-all) [--accept org|mine|none]",
 		Short: "Keep this machine connected to the org",
 		Long: "Connect to the org's server, report this machine's shared agents every few seconds, and answer read and\n" +
 			"send for them. Runs until interrupted, reconnecting when the connection drops. `daemon install` runs it\n" +
 			"in the background instead, starting at login.\n\n" +
-			"Anyone in the org can read a shared agent's transcript and, unless --read-only, send it instructions it\n" +
-			"may act on with its permissions. Share only what the org should reach: --share DIR (repeatable) shares\n" +
-			"agents working in DIR or below it, --share-all shares every agent on this machine.",
+			"Anyone in the org can read a shared agent's transcript. Share only what the org should reach: --share DIR\n" +
+			"(repeatable) shares agents working in DIR or below it, --share-all shares every agent on this machine.\n\n" +
+			"A message becomes the agent's next prompt, which it may act on with its permissions, so --accept chooses\n" +
+			"who may send one: org (the default) takes messages from anyone in the org, including people replying on\n" +
+			"Slack or Linear and mods; mine takes them only from this machine and the machines added by whoever added\n" +
+			"it; none takes none. This machine decides, so nobody else in the org can change it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !share.set() {
@@ -246,13 +287,22 @@ func newDaemonCommand() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
+			accept := share.acceptance()
 			if share.all {
-				log.Info("sharing every agent on this machine", "read_only", share.readOnly)
+				log.Info("sharing every agent on this machine", "accept", accept)
 			} else {
-				log.Info("sharing agents working in", "dirs", dirs, "read_only", share.readOnly)
+				log.Info("sharing agents working in", "dirs", dirs, "accept", accept)
 			}
-			local := pool.Shared{Local: pool.Machine{Name: m.Machine}, All: share.all, Dirs: dirs, ReadOnly: share.readOnly}
-			return pool.Daemon{Membership: m, Local: local, Log: log}.Run(ctx)
+			local := pool.Shared{Local: pool.Machine{Name: m.Machine}, All: share.all, Dirs: dirs, Machine: m.Machine, Accept: accept}
+			err = pool.Daemon{Membership: m, Local: local, Accept: accept, Log: log}.Run(ctx)
+			if !errors.Is(err, pool.ErrRevoked) {
+				return err
+			}
+			// The service manager restarts a daemon that exits, which would only be refused again: say so
+			// once, and wait to be stopped.
+			log.Error(err.Error())
+			<-ctx.Done()
+			return nil
 		},
 	}
 	share.register(cmd)
@@ -263,7 +313,7 @@ func newDaemonCommand() *cobra.Command {
 func newDaemonInstallCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
-		Use:   "install (--share DIR... | --share-all) [--read-only]",
+		Use:   "install (--share DIR... | --share-all) [--accept org|mine|none]",
 		Short: "Run the daemon in the background, starting at login",
 		Long: "Install the daemon as a launchd agent (macOS, ~/Library/LaunchAgents/" + launchdLabel + ".plist) or a\n" +
 			"systemd user service (Linux, " + systemdUnit + "), with these flags, and start it. Installing again replaces\n" +
