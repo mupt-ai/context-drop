@@ -10,6 +10,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/config"
+	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -235,7 +236,7 @@ func waitForPrompt(cmd *cobra.Command, s agents.Session, prompt string, since ti
 		return s, err
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "%s is %s\n", final.ID, final.Status)
-	printMessages(cmd.ErrOrStderr(), msgs)
+	printEntries(cmd.ErrOrStderr(), pool.FromMessages(msgs))
 	return final, nil
 }
 

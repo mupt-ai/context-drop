@@ -80,12 +80,33 @@ type Session struct {
 	socket string
 }
 
-// Message is one transcript entry.
+// Message is one transcript entry: a prompt, a reply, or (role "tool") one tool call.
 type Message struct {
 	Role string    `json:"role"`
 	Text string    `json:"text"`
 	Time time.Time `json:"time,omitempty"`
+	Tool *Tool     `json:"tool,omitempty"`
 }
+
+// KeepLast keeps the last n items that counts reports true for, with every item among and after them,
+// so the last n messages of a transcript keep the tool calls between them and the ones in progress.
+// n <= 0 keeps everything.
+func KeepLast[T any](items []T, n int, counts func(T) bool) []T {
+	if n <= 0 {
+		return items
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		if counts(items[i]) {
+			if n--; n == 0 {
+				return items[i:]
+			}
+		}
+	}
+	return items
+}
+
+// IsMessage reports whether m is a prompt or reply rather than a tool call.
+func IsMessage(m Message) bool { return m.Role != "tool" }
 
 // SendOptions control message delivery.
 type SendOptions struct {

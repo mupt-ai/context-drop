@@ -184,6 +184,7 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 		return nil, err
 	}
 	var msgs []Message
+	pending := map[string]int{}
 	for _, row := range rows {
 		typ := str(row, "type")
 		if typ != "user" && typ != "assistant" {
@@ -196,6 +197,13 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 		t := parseTime(str(row, "timestamp"))
 		content := obj(row, "message")["content"]
 		if typ == "user" {
+			if blocks, ok := content.([]any); ok {
+				for _, item := range blocks {
+					if b, _ := item.(map[string]any); str(b, "type") == "tool_result" {
+						attachResult(msgs, pending, str(b, "tool_use_id"), blockText(b["content"], "text"), b["is_error"] == true)
+					}
+				}
+			}
 			text := blockText(content, "text")
 			if strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<command-") {
 				continue
@@ -205,7 +213,7 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 			}
 			msgs = appendMessage(msgs, "user", text, t)
 		} else {
-			msgs = appendMessage(msgs, "assistant", blockText(content, "text"), t)
+			msgs = contentMessages(msgs, pending, "assistant", content, t)
 		}
 	}
 	return msgs, nil

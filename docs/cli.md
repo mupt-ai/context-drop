@@ -65,7 +65,7 @@ Run a mod. Flags fill its input and are converted to the input's types (a repeat
 
 #### Tools for agents
 
-Say yes to Context Drop's tools in `init`, `join`, or `setup agents`, and agents get `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools. They are told when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue.
+Say yes to Context Drop's tools in `init`, `join`, or `setup agents`, and agents get `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools (`read` returns the text `context-drop read` prints, then its cursor). They are told when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue.
 
 The tools come from `context-drop mcp`, an MCP server on standard input and output that harnesses run. It is not listed in `--help`; to wire a harness by hand, give it that command.
 
@@ -84,7 +84,7 @@ Remove this machine from the org and revoke its credential. `--force` forgets th
 ### Across the org
 
 - `list` shows every agent in the org, most recently active first, each main agent followed by its subagents. `--machine M` and `--cwd PATH` (that directory or below) narrow it, as does `--agent KIND`; `--local` shows only this machine with local IDs, as before joining. `--in`, `--session`, `--window`, and `--pane` need `--local` for now. `--json` prints `Agent` objects: `id`, `machine`, `kind`, `role` (`main`, `subagent`), `parent`, `root`, `agent_type`, `status` (including `offline`), `cwd`, `name`, `location`, `location_label`, `started_at`, `last_active`.
-- `read MACHINE/SESSION` reads that agent wherever it runs. It shows the current context run, from the last compaction on; `--all` shows every run, `-n` the last N entries, and `--after CURSOR` only entries newer than the `cursor` a previous `read --json` returned. `--json` prints `{agent, run, runs, entries, cursor}`. `--screen` works for this machine's agents only.
+- `read MACHINE/SESSION` reads that agent wherever it runs. It shows the current context run, from the last compaction on; `--all` shows every run, `-n` the last N messages with the tool calls among them, and `--after CURSOR` only entries newer than the `cursor` a previous `read --json` returned. `--json` prints `{agent, run, runs, entries, cursor}`; a tool call is an entry `{type: "tool", name, input, result, failed}`. `--screen` works for this machine's agents only.
 - `send MACHINE/SESSION MESSAGE` delivers through the owning machine's daemon; the server sets the sender to this machine's name, so no machine can speak as another; `--from NAME` only adds a label in front (`NAME@machine`). When an agent sends, the recipient is told its org ID (`laptop/cc-1a2b3c4d`) to reply to. `--wait` works for one agent on another machine: it reads that agent until it has answered and settled. `send --all` goes to every connected main agent in the org, narrowed by `--machine`, `--cwd`, and `--agent`; `--local` keeps it to this machine. `--file` works only for this machine's agents; use `upload` for a link. An org ID for one of this machine's own agents is delivered locally, without the server.
 
 ### `context-drop list [--json] [--agent KIND] [--top-level] [--in MUX] [--session S] [--window W] [--pane P]`
@@ -105,7 +105,9 @@ Finding Rex blocks runs `rex` with `--autostart=false`, so `list` never starts a
 
 ### `context-drop read TARGET [-n N] [--json] [--screen]`
 
-Print the last `N` transcript messages (default 20, `0` for all). Tool calls appear as `[tool: name]`.
+Print the agent's status and directory, then its last `N` messages (default 20, `0` for all): prompts and replies in full, and between them the tool calls it made, one line each with the command, path, or query and the start of the output (`✗` marks a failure). A run of tool calls shows its last four and counts the rest, and the calls after the agent's last reply (what it is doing now) are always shown, so `read TARGET -n 3` on a busy agent shows its last prompt, its current work, and its latest words. Tool output is cut to a line or two; a file tool's output is shown only when it fails, and output that looks like an environment dump or a key is dropped.
+
+`--json` prints the messages; a tool call is `{"role": "tool", "tool": {"name", "input", "result", "failed"}}`.
 
 `--screen` prints the last `N` lines (default 40) of the tmux, herdr, or Rex pane the session runs in instead. Use it to see prompts and dialogs that never reach the transcript.
 
@@ -115,7 +117,7 @@ Print the last `N` transcript messages (default 20, `0` for all). Tool calls app
 
 ### `context-drop send --ask TARGET QUESTION...`
 
-Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts and its replies, up to about 100k tokens) goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers; machines shared `--read-only` answer too, since nothing changes.
+Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts, its replies, and its tool calls summarized as `read` shows them, each with its time, up to about 100k tokens), with the current time, the agent's status, and its directory and git branch, goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers; machines shared `--read-only` answer too, since nothing changes.
 
 ### `context-drop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME]`
 ### `context-drop send --all [--agent KIND] [--in MUX] [--session S] [--window W] [--pane P] MESSAGE...`

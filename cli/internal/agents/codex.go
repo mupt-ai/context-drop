@@ -233,6 +233,7 @@ func (codexProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message
 		return nil, err
 	}
 	var msgs []Message
+	pending := map[string]int{}
 	for _, row := range rows {
 		if str(row, "type") != "response_item" {
 			continue
@@ -249,11 +250,45 @@ func (codexProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message
 			if role == "user" || role == "assistant" {
 				msgs = appendMessage(msgs, role, text, t)
 			}
-		case "function_call", "custom_tool_call":
-			msgs = appendMessage(msgs, "assistant", "[tool: "+str(payload, "name")+"]", t)
+		case "function_call":
+			msgs = appendTool(msgs, pending, str(payload, "call_id"), newTool(str(payload, "name"), payload["arguments"]), t)
+		case "custom_tool_call":
+			msgs = appendTool(msgs, pending, str(payload, "call_id"), newTool(str(payload, "name"), payload["input"]), t)
+		case "web_search_call":
+			msgs = appendTool(msgs, pending, "", newTool("web_search", obj(payload, "action")), t)
+		case "function_call_output", "custom_tool_call_output":
+			output, failed := codexOutput(payload["output"])
+			attachResult(msgs, pending, str(payload, "call_id"), output, failed)
 		}
 	}
 	return msgs, nil
+}
+
+// codexOutput reads a tool's output. A command's output opens with a header ("Process exited with
+// code 1", "Exit code: 0") before "Output:".
+func codexOutput(v any) (string, bool) {
+	out, ok := v.(string)
+	if !ok {
+		return blockText(v, "input_text", "output_text", "text"), false
+	}
+	head, body, ok := strings.Cut(out, "Output:\n")
+	if !ok {
+		return out, false
+	}
+	failed := false
+	for _, line := range strings.Split(head, "\n") {
+		code, exited := strings.CutPrefix(line, "Process exited with code ")
+		if !exited {
+			code, exited = strings.CutPrefix(line, "Exit code: ")
+		}
+		if exited && strings.TrimSpace(code) != "0" {
+			failed = true
+		}
+		if strings.HasPrefix(line, "Process running with session ID") {
+			body = "(still running) " + body
+		}
+	}
+	return body, failed
 }
 
 // codexInjected reports context Codex adds as user messages.

@@ -136,7 +136,8 @@ func newReadCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "read TARGET",
 		Short: "Print an agent's recent transcript",
-		Long: "Print the last messages of a session's transcript. --screen prints the last lines of the tmux, herdr,\n" +
+		Long: "Print the agent's status and the last messages of its transcript, with the tool calls between them one\n" +
+			"line each and the calls it is making now. --screen prints the last lines of the tmux, herdr,\n" +
 			"or rex pane the session runs in instead (-n lines, default 40), which shows prompts and dialogs that\n" +
 			"never reach the transcript.\n\n" +
 			"An org agent ID (<machine>/<session>) reads that agent wherever it runs. It shows the current context\n" +
@@ -162,6 +163,7 @@ func newReadCommand() *cobra.Command {
 				if asJSON {
 					return writeJSON(cmd.OutOrStdout(), res)
 				}
+				printReadHeader(cmd.OutOrStdout(), res.Agent.ID, res.Agent.Kind, res.Agent.Status, res.Agent.Cwd)
 				printEntries(cmd.OutOrStdout(), res.Entries)
 				return nil
 			case allRuns || after != "":
@@ -194,14 +196,15 @@ func newReadCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			msgs = lastMessages(msgs, count)
+			msgs = agents.KeepLast(msgs, count, agents.IsMessage)
 			if asJSON {
 				if msgs == nil {
 					msgs = []agents.Message{}
 				}
 				return writeJSON(cmd.OutOrStdout(), msgs)
 			}
-			printMessages(cmd.OutOrStdout(), msgs)
+			printReadHeader(cmd.OutOrStdout(), s.ID, s.Agent, s.Status, s.Cwd)
+			printEntries(cmd.OutOrStdout(), pool.FromMessages(msgs))
 			return nil
 		},
 	}
@@ -431,7 +434,7 @@ func newSendCommand() *cobra.Command {
 					if all {
 						fmt.Fprintf(cmd.OutOrStdout(), "== %s\n", r.final.ID)
 					}
-					printMessages(cmd.OutOrStdout(), r.msgs)
+					printEntries(cmd.OutOrStdout(), pool.FromMessages(r.msgs))
 				}
 			}
 			if failed > 0 {
@@ -515,30 +518,6 @@ func newSetupCommand() *cobra.Command {
 	pi.Flags().BoolVar(&printOnly, "print", false, "print the extension instead of installing it")
 	cmd.AddCommand(pi, newSetupAgentsCommand())
 	return cmd
-}
-
-func lastMessages(msgs []agents.Message, n int) []agents.Message {
-	if n > 0 && len(msgs) > n {
-		return msgs[len(msgs)-n:]
-	}
-	return msgs
-}
-
-func printMessages(w io.Writer, msgs []agents.Message) {
-	if len(msgs) == 0 {
-		fmt.Fprintln(w, "(no messages)")
-		return
-	}
-	for i, m := range msgs {
-		if i > 0 {
-			fmt.Fprintln(w)
-		}
-		stamp := ""
-		if !m.Time.IsZero() {
-			stamp = " · " + m.Time.Local().Format("Jan 2 15:04")
-		}
-		fmt.Fprintf(w, "── %s%s\n%s\n", m.Role, stamp, m.Text)
-	}
 }
 
 func writeJSON(w io.Writer, v any) error {

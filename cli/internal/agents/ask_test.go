@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeClaude is a claude CLI that prints where it ran, its arguments, and its input.
@@ -36,18 +37,21 @@ func (f fakeTranscript) Transcript(context.Context, *Env, Session) ([]Message, e
 func TestAskAnswersFromTheTranscriptWithReadOnlyTools(t *testing.T) {
 	env := fakeClaude(t, `pwd; for a in "$@"; do printf '%s\n' "$a"; done; cat`)
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
-	s := Session{ID: "cx-1a2b3c4d", Agent: Codex, Cwd: dir}
+	s := Session{ID: "cx-1a2b3c4d", Agent: Codex, Cwd: dir, Status: StatusWorking}
+	at := time.Date(2026, 11, 30, 9, 55, 0, 0, time.Local)
 	providers := []Provider{fakeTranscript{msgs: []Message{
-		{Role: "user", Text: "make parse() keep the SQL text"},
-		{Role: "assistant", Text: "Done: parse() now sets stmt.sql_text."},
+		{Role: "user", Text: "make parse() keep the SQL text", Time: at},
+		{Role: "assistant", Text: "Done: parse() now sets stmt.sql_text.", Time: at.Add(time.Minute)},
+		{Role: "tool", Time: at.Add(2 * time.Minute), Tool: &Tool{Name: "exec_command", Input: "go test ./parse", Result: "FAIL TestSQL", Failed: true}},
 	}}}
 	got, err := Ask(context.Background(), env, providers, s, "does parse() set stmt.sql_text?", SendOptions{ReplyTo: "laptop/cc-99999999"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{dir, "--tools\nRead,Grep,Glob", `{"disableAllHooks":true}`, "--strict-mcp-config", "--no-session-persistence",
-		"Agent laptop/cc-99999999 has a question for agent cx-1a2b3c4d", "[user]\nmake parse() keep the SQL text",
-		"[assistant]\nDone: parse() now sets stmt.sql_text.", "Question: does parse() set stmt.sql_text?"} {
+		"Agent laptop/cc-99999999 has a question for agent cx-1a2b3c4d", "The time now is ", "The agent is working", "It works in " + dir,
+		"[user 2026-11-30 09:55]\nmake parse() keep the SQL text", "[assistant 2026-11-30 09:56]\nDone: parse() now sets stmt.sql_text.",
+		"[tool 2026-11-30 09:57] exec_command: go test ./parse -> failed -> FAIL TestSQL", "Question: does parse() set stmt.sql_text?"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("answer lacks %q:\n%s", want, got)
 		}
@@ -60,7 +64,7 @@ func TestAskAnswersFromTheTranscriptWithReadOnlyTools(t *testing.T) {
 func TestAskKeepsTheEndOfALongTranscript(t *testing.T) {
 	old := Message{Role: "user", Text: "OLDEST " + strings.Repeat("x", askBudget)}
 	recent := Message{Role: "assistant", Text: "RECENT"}
-	got := askPrompt(Session{ID: "cc-1"}, []Message{old, old, recent}, "q", SendOptions{})
+	got := askPrompt(Session{ID: "cc-1"}, "", time.Now(), []Message{old, old, recent}, "q", SendOptions{})
 	if !strings.Contains(got, "RECENT") || strings.Count(got, "OLDEST") != 1 || !strings.Contains(got, "earlier parts are cut") {
 		t.Fatalf("prompt did not keep just the end (%d bytes)", len(got))
 	}

@@ -21,7 +21,7 @@ Context Drop is how you talk to other agents and to people you work with, whatev
 
 ```bash
 context-drop list                  # every agent you can see; --json for IDs, locations, status
-context-drop read TARGET           # recent transcript; -n 50 for more
+context-drop read TARGET -n 3      # status, last prompt, current tool calls, latest reply; -n 50 for more
 ```
 
 TARGET is an ID, a unique prefix, or a session name. If several agents could match, ask which one. `working` means mid-turn, `idle` ready, `blocked` waiting for an approval or answer.

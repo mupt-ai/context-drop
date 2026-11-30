@@ -193,22 +193,26 @@ func (p openCodeProvider) Transcript(ctx context.Context, env *Env, s Session) (
 		case "user":
 			msgs = appendMessage(msgs, "user", str(row, "text"), t)
 		case "assistant":
-			var parts []string
 			if blocks, ok := row["content"].([]any); ok {
-				for _, item := range blocks {
-					b, _ := item.(map[string]any)
-					switch typ := str(b, "type"); {
-					case typ == "text":
-						parts = append(parts, str(b, "text"))
-					case strings.Contains(typ, "tool"):
-						parts = append(parts, "[tool: "+firstNonEmpty(str(b, "name"), str(b, "tool"), typ)+"]")
-					}
-				}
+				msgs = contentMessages(msgs, nil, "assistant", blocks, t)
 			}
-			msgs = appendMessage(msgs, "assistant", strings.Join(parts, "\n"), t)
 		}
 	}
 	return msgs, nil
+}
+
+// openCodeTool summarizes an OpenCode tool block, which holds the call's input and, once it has run,
+// its output or error.
+func openCodeTool(b map[string]any) *Tool {
+	state := obj(b, "state")
+	tool := newTool(str(b, "name"), state["input"])
+	switch str(state, "status") {
+	case "completed":
+		tool.setResult(blockText(state["content"], "text"), false)
+	case "error":
+		tool.setResult(str(state, "error", "message"), true)
+	}
+	return tool
 }
 
 func (p openCodeProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {

@@ -461,28 +461,93 @@ func orgRead(ctx context.Context, m pool.Membership, machine, session string, op
 	return (pool.Client{Membership: m}).Read(ctx, machine+"/"+session, opts)
 }
 
+// shownTools is how many of a run of tool calls read prints; the rest are counted.
+const shownTools = 4
+
+// printEntries prints a transcript: each prompt and reply in full, and each run of tool calls between them
+// as its last few calls, one line each.
 func printEntries(w io.Writer, entries []pool.Entry) {
 	if len(entries) == 0 {
-		fmt.Fprintln(w, "(no entries)")
+		fmt.Fprintln(w, "(no messages)")
 		return
 	}
-	for i, e := range entries {
+	for i := 0; i < len(entries); {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		stamp := ""
-		if t, err := time.Parse(time.RFC3339Nano, e.Time); err == nil {
-			stamp = " · " + t.Local().Format("Jan 2 15:04")
+		e := entries[i]
+		if e.Type == "tool" {
+			j := i
+			for j < len(entries) && entries[j].Type == "tool" {
+				j++
+			}
+			printTools(w, entries[i:j])
+			i = j
+			continue
 		}
 		switch e.Type {
 		case "compacted":
-			fmt.Fprintf(w, "── compacted (%s)%s\nThe conversation was compacted; what came before was summarized.\n", e.Trigger, stamp)
-		case "tool":
-			fmt.Fprintf(w, "── tool%s\n%s %s\n", stamp, e.Name, e.Input)
+			fmt.Fprintf(w, "── compacted (%s)%s\nThe conversation was compacted; what came before was summarized.\n", e.Trigger, entryStamp(e))
 		default:
-			fmt.Fprintf(w, "── %s%s\n%s\n", e.Type, stamp, e.Text)
+			fmt.Fprintf(w, "── %s%s\n%s\n", e.Type, entryStamp(e), e.Text)
 		}
+		i++
 	}
+}
+
+func printTools(w io.Writer, tools []pool.Entry) {
+	calls := "1 tool call"
+	if len(tools) > 1 {
+		calls = fmt.Sprintf("%d tool calls", len(tools))
+	}
+	fmt.Fprintf(w, "── %s%s\n", calls, entryStamp(tools[0]))
+	if hidden := len(tools) - shownTools; hidden > 0 {
+		fmt.Fprintf(w, "  … %d earlier\n", hidden)
+		tools = tools[hidden:]
+	}
+	for _, e := range tools {
+		line := "  " + e.Name
+		if t, ok := entryTime(e); ok {
+			line = "  " + t.Format("15:04") + " " + e.Name
+		}
+		if e.Input != "" {
+			line += ": " + e.Input
+		}
+		switch {
+		case e.Failed && e.Result != "":
+			line += "  ✗ " + e.Result
+		case e.Failed:
+			line += "  ✗ failed"
+		case e.Result != "":
+			line += "  → " + e.Result
+		}
+		fmt.Fprintln(w, line)
+	}
+}
+
+// entryStamp is " · " and the entry's local date and time, or "" when it has none.
+func entryStamp(e pool.Entry) string {
+	if t, ok := entryTime(e); ok {
+		return " · " + t.Format("Jan 2 15:04")
+	}
+	return ""
+}
+
+func entryTime(e pool.Entry) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, e.Time)
+	return t.Local(), err == nil
+}
+
+// printReadHeader names the agent being read and what it is doing.
+func printReadHeader(w io.Writer, id, kind, status, cwd string) {
+	parts := []string{id, kind}
+	if status != "" && status != agents.StatusUnknown {
+		parts = append(parts, status)
+	}
+	if cwd != "" {
+		parts = append(parts, shortPath(cwd))
+	}
+	fmt.Fprintf(w, "%s\n\n", strings.Join(parts, " · "))
 }
 
 // orgSend sends to the selected org agents and reports each result.

@@ -27,13 +27,17 @@ func TestNarrowStartsAtTheLastCompaction(t *testing.T) {
 		{Role: "user", Text: "fix the tests", Time: at(1)},
 		{Role: "system", Text: "Conversation compacted (manual); the messages before this were summarized.", Time: at(2)},
 		{Role: "assistant", Text: "on it", Time: at(3)},
+		{Role: "tool", Time: at(3), Tool: &agents.Tool{Name: "Bash", Input: "go test ./...", Result: "FAIL", Failed: true}},
 		{Role: "error", Text: "API Error: 529", Time: at(4)},
 	})
 	res := Narrow(Agent{ID: "laptop/cc-00000001"}, entries, ReadOptions{})
-	if res.Runs != 2 || res.Run != 2 || len(res.Entries) != 3 || res.Entries[0].Trigger != "manual" || res.Entries[2].Type != "error" {
+	if res.Runs != 2 || res.Run != 2 || len(res.Entries) != 4 || res.Entries[0].Trigger != "manual" || res.Entries[3].Type != "error" {
 		t.Fatalf("current run = %+v", res)
 	}
-	if all := Narrow(Agent{}, entries, ReadOptions{All: true, Last: 2}); all.Run != 1 || len(all.Entries) != 2 {
+	// The last 2 are messages; the tool call between them comes along.
+	all := Narrow(Agent{}, entries, ReadOptions{All: true, Last: 2})
+	if tool := all.Entries[1]; all.Run != 1 || len(all.Entries) != 3 || all.Entries[0].Text != "on it" ||
+		tool != (Entry{Type: "tool", Time: stamp(at(3)), Name: "Bash", Input: "go test ./...", Result: "FAIL", Failed: true}) {
 		t.Fatalf("all, last 2 = %+v", all)
 	}
 	if newer := Narrow(Agent{}, entries, ReadOptions{After: res.Entries[1].Time}); len(newer.Entries) != 1 || newer.Entries[0].Type != "error" {

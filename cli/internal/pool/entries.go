@@ -72,6 +72,11 @@ func FromMessages(msgs []agents.Message) []Entry {
 		switch m.Role {
 		case "user", "assistant", "recap", "error":
 			e.Type = m.Role
+		case "tool":
+			if m.Tool == nil {
+				continue
+			}
+			e = Entry{Type: "tool", Time: e.Time, Name: m.Tool.Name, Input: m.Tool.Input, Result: m.Tool.Result, Failed: m.Tool.Failed}
 		case "system":
 			if !strings.HasPrefix(m.Text, "Conversation compacted") {
 				continue
@@ -93,7 +98,8 @@ func compactTrigger(text string) string {
 }
 
 // Narrow applies read options to a whole transcript: the current context run
-// unless All, then only entries after the cursor, then the last N.
+// unless All, then only entries after the cursor, then the last N messages
+// with the tool calls among and after them.
 func Narrow(agent Agent, entries []Entry, opts ReadOptions) ReadResult {
 	starts := []int{0}
 	for i, e := range entries {
@@ -121,9 +127,7 @@ func Narrow(agent Agent, entries []Entry, opts ReadOptions) ReadResult {
 		}
 		entries = kept
 	}
-	if opts.Last > 0 && len(entries) > opts.Last {
-		entries = entries[len(entries)-opts.Last:]
-	}
+	entries = agents.KeepLast(entries, opts.Last, func(e Entry) bool { return e.Type != "tool" })
 	if entries == nil {
 		entries = []Entry{}
 	}

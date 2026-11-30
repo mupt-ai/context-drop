@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +15,9 @@ import (
 )
 
 // fakePiHost stages one Pi session without the Context Drop extension, running
-// in herdr pane w9N:p2, and records every command the CLI runs.
-func fakePiHost(t *testing.T) *[]string {
+// in herdr pane w9N:p2, and records every command the CLI runs. messages are
+// its transcript's message rows, a short exchange when none are given.
+func fakePiHost(t *testing.T, messages ...string) *[]string {
 	t.Helper()
 	home := t.TempDir()
 	sessionDir := filepath.Join(home, ".pi", "agent", "sessions", "--work-m--")
@@ -23,11 +25,13 @@ func fakePiHost(t *testing.T) *[]string {
 		t.Fatal(err)
 	}
 	file := filepath.Join(sessionDir, "2026-11-03T05-00-00-pi-m.jsonl")
-	rows := []string{
-		`{"type":"session","id":"pi-m-1","cwd":"/work/m"}`,
-		`{"type":"message","timestamp":"2026-11-03T05:00:01Z","message":{"role":"user","content":"hello there"}}`,
-		`{"type":"message","timestamp":"2026-11-03T05:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"hi!"}]}}`,
+	if len(messages) == 0 {
+		messages = []string{
+			`{"type":"message","timestamp":"2026-11-03T05:00:01Z","message":{"role":"user","content":"hello there"}}`,
+			`{"type":"message","timestamp":"2026-11-03T05:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"hi!"}]}}`,
+		}
 	}
+	rows := append([]string{`{"type":"session","id":"pi-m-1","cwd":"/work/m"}`}, messages...)
 	if err := os.WriteFile(file, []byte(strings.Join(rows, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +106,52 @@ func TestListReadAndSend(t *testing.T) {
 
 	if _, _, err := executeRoot(t, "send", "pi-nope", "hi"); err == nil {
 		t.Fatal("unknown target accepted")
+	}
+}
+
+func TestReadShowsWhatABusyAgentIsDoing(t *testing.T) {
+	msg := func(minute int, role, content string) string {
+		return fmt.Sprintf(`{"type":"message","timestamp":"2026-11-03T05:%02d:00Z","message":{"role":%q,"content":%s}}`, minute, role, content)
+	}
+	call := func(minute int, id, command string) string {
+		return msg(minute, "assistant", fmt.Sprintf(`[{"type":"toolCall","id":%q,"name":"bash","arguments":{"command":%q}}]`, id, command))
+	}
+	rows := []string{
+		msg(1, "user", `"fix the lint"`),
+		call(2, "c1", "make lint"),
+		msg(3, "assistant", `[{"type":"text","text":"Lint is clean."}]`),
+		msg(4, "user", `"now run the tests"`),
+	}
+	for i := 1; i <= 6; i++ {
+		rows = append(rows, call(4+i, fmt.Sprintf("t%d", i), fmt.Sprintf("go test ./pkg%d", i)))
+		if i < 6 { // the last call is still running
+			rows = append(rows, fmt.Sprintf(`{"type":"message","message":{"role":"toolResult","toolCallId":"t%d","isError":%t,"content":[{"type":"text","text":"result %d"}]}}`, i, i == 5, i))
+		}
+	}
+	fakePiHost(t, rows...)
+	id := agents.MakeID(agents.Pi, "pi-m-1")
+
+	stdout, _, err := executeRoot(t, "read", id, "-n", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{id + " · pi", "Lint is clean.", "now run the tests", "6 tool calls", "… 2 earlier",
+		"bash: go test ./pkg3  → result 3", "bash: go test ./pkg5  ✗ result 5", "bash: go test ./pkg6\n"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("read -n 2 lacks %q:\n%s", want, stdout)
+		}
+	}
+	for _, gone := range []string{"fix the lint", "make lint", "pkg2"} {
+		if strings.Contains(stdout, gone) {
+			t.Errorf("read -n 2 shows %q:\n%s", gone, stdout)
+		}
+	}
+
+	stdout, _, err = executeRoot(t, "read", id, "-n", "1", "--json")
+	var msgs []agents.Message
+	if err != nil || json.Unmarshal([]byte(stdout), &msgs) != nil || len(msgs) != 7 || msgs[6].Tool == nil ||
+		msgs[6].Tool.Name != "bash" || msgs[6].Tool.Input != "go test ./pkg6" {
+		t.Fatalf("read --json = %s (%v)", stdout, err)
 	}
 }
 
