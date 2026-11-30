@@ -355,11 +355,15 @@ func (s *Store) LeaveOrg(org, userID string) error {
 }
 
 // HasOwner reports whether people run an org: one started from a machine has none until someone opens
-// its console, and a server without sign-in never has any.
-func (s *Store) HasOwner(org string) bool {
+// its console, and a server without sign-in never has any. An org that is gone, or a database that
+// cannot say, is an error: what asks must not take it for an org nobody owns.
+func (s *Store) HasOwner(org string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM org_members WHERE org = ? AND role = ?`, org, roleOwner).Scan(&n)
-	return err == nil && n > 0
+	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM org_members m WHERE m.org = o.id AND m.role = ?) FROM orgs o WHERE o.id = ?`, roleOwner, org).Scan(&n)
+	if db.NoRows(err) {
+		return false, fmt.Errorf("org %s %w", org, ErrNotFound)
+	}
+	return n > 0, err
 }
 
 // Owners are the names of an org's owners.

@@ -132,11 +132,15 @@ func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name
 		return false
 	}
 	if perr, askOwner := refusal(org, by, list, *target); perr != nil {
+		owned, err := s.store.HasOwner(org)
 		switch {
 		case !askOwner:
 			writeError(w, statusFor(perr), perr.Code, perr.Message)
 			return false
-		case s.store.HasOwner(org):
+		case err != nil:
+			storeError(w, err)
+			return false
+		case owned:
 			if !s.approved(w, r, org, by.machine, change{action: actMachineRemove, subject: name}) {
 				return false
 			}
