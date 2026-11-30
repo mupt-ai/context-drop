@@ -70,7 +70,7 @@ var builtinTools = []map[string]any{
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"machine": map[string]any{"type": "string", "description": "only agents on this machine"},
 			"cwd":     map[string]any{"type": "string", "description": "only agents working in this directory or below"},
-			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, or opencode"}}}},
+			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"}}}},
 	{"name": "read", "description": "Read an agent's transcript (its current context run by default): its prompts and replies in full, and the tool calls between them a line each. Use after= the cursor of a previous read to get only newer entries.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
 			"id":    map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d"},

@@ -41,7 +41,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "context-drop",
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
-		Long: "Context Drop finds every live Claude Code, Codex, Pi, and OpenCode session on this machine,\n" +
+		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.",
 		SilenceUsage:      true,
 		SilenceErrors:     true,

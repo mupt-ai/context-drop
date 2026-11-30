@@ -15,7 +15,7 @@ import (
 type Agent struct {
 	ID      string `json:"id"` // "<machine>/<session>", e.g. "avyay-mbp/cc-49901f7f"
 	Machine string `json:"machine"`
-	Kind    string `json:"kind"` // claude, codex, pi, opencode
+	Kind    string `json:"kind"` // claude, codex, pi, opencode, muse, agy
 	Role    string `json:"role"` // main, subagent, workflow
 	// Parent is who started a subagent; Root is the main session it runs in.
 	Parent        string    `json:"parent,omitempty"`

@@ -28,7 +28,7 @@ const (
 
 // toolInputKeys are the arguments that say what a call is about, most telling first. A search's pattern
 // comes before its path, so a search scoped to a path still shows its matches.
-var toolInputKeys = []string{"command", "cmd", "pattern", "query", "file_path", "filePath", "path", "url", "skill", "description", "prompt", "message"}
+var toolInputKeys = []string{"command", "cmd", "CommandLine", "pattern", "query", "file_path", "filePath", "path", "url", "skill", "description", "prompt", "message"}
 
 var fileInputKeys = map[string]bool{"file_path": true, "filePath": true, "path": true}
 

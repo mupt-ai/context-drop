@@ -306,7 +306,7 @@ func setupLauncher(ui setupUI, curIn, curCmd string) (string, string, error) {
 	}
 	in := values[i]
 
-	labels := []string{"Run the agent directly (claude, codex, pi, opencode)"}
+	labels := []string{"Run the agent directly (claude, codex, pi, opencode, muse, agy)"}
 	cmds := []string{""}
 	if _, err := lookPath("dari"); err == nil {
 		labels = append(labels, "Through dari (dari claude, dari codex, …)")
@@ -324,7 +324,7 @@ func setupLauncher(ui setupUI, curIn, curCmd string) (string, string, error) {
 	}
 	command := cmds[j]
 	if command == "custom" {
-		command, err = ui.ask("Command", "{agent} becomes claude, codex, pi, or opencode.", curCmd, func(v string) error {
+		command, err = ui.ask("Command", "{agent} becomes claude, codex, pi, opencode, muse, or agy.", curCmd, func(v string) error {
 			if strings.TrimSpace(v) == "" {
 				return errors.New("a command is required")
 			}

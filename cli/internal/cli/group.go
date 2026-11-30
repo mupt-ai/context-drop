@@ -22,7 +22,7 @@ type sessionFilter struct {
 }
 
 func (f *sessionFilter) register(cmd *cobra.Command, verb string) {
-	cmd.Flags().StringVar(&f.agent, "agent", "", verb+" one agent kind (claude, codex, pi, opencode)")
+	cmd.Flags().StringVar(&f.agent, "agent", "", verb+" one agent kind (claude, codex, pi, opencode, muse, agy)")
 	cmd.Flags().StringVar(&f.in, "in", "", verb+" sessions running in this multiplexer (tmux, herdr, rex) or in a desktop app (desktop)")
 	cmd.Flags().StringVar(&f.at.Session, "session", "", verb+" sessions in this multiplexer session (herdr: workspace)")
 	cmd.Flags().StringVar(&f.at.Window, "window", "", verb+" sessions in this window (herdr: tab)")

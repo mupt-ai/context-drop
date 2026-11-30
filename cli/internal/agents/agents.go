@@ -1,5 +1,5 @@
 // Package agents discovers live coding-agent sessions (Claude Code, Codex, Pi,
-// and OpenCode) on this machine, gives each a deterministic ID, reads
+// OpenCode, Muse Code, and Antigravity CLI) on this machine, gives each a deterministic ID, reads
 // their transcripts, and delivers messages to them through each agent's own
 // channel.
 package agents
@@ -22,12 +22,15 @@ const (
 	Codex    = "codex"
 	Pi       = "pi"
 	OpenCode = "opencode"
+	Muse     = "muse"
+	// Antigravity is Antigravity CLI, named for the `agy` command it runs as.
+	Antigravity = "agy"
 )
 
 // Kinds lists every supported agent kind in display order.
-var Kinds = []string{Claude, Codex, Pi, OpenCode}
+var Kinds = []string{Claude, Codex, Pi, OpenCode, Muse, Antigravity}
 
-var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc"}
+var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc", Muse: "mu", Antigravity: "ag"}
 
 // KindOf returns the kind of agent a session ID belongs to, from its prefix ("cc-…" is claude), or
 // "" when the prefix is not one of them.
@@ -161,7 +164,7 @@ type Index struct {
 
 // Providers returns every built-in provider.
 func Providers() []Provider {
-	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}}
+	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}, museProvider{}, antigravityProvider{}}
 }
 
 // Discover runs every provider and returns live sessions in a deterministic order.
