@@ -10,18 +10,20 @@ name: Review Gate
 # checked out or run:
 # - pull_request_target: a PR is opened or pushed to, from a fork too.
 # - check_run: Cursor Bugbot finished.
-# - schedule: picks up approvals. Reviews only trigger workflows that run the
-#   PR's own copy of a file, which the PR could edit to post success, so they
-#   are not a trigger. An approval counts within a few minutes.
+# - workflow_call from review-gate-sweep.yml, on a schedule: picks up
+#   approvals. Reviews only trigger workflows that run the PR's own copy of a
+#   file, which the PR could edit to post success, so they are not a trigger.
+#   An approval counts within a few minutes. The schedule lives in its own file
+#   because GitHub disables a scheduled workflow after 60 quiet days on a
+#   public repo, and that must not take the gate down with it.
+# There is no workflow_dispatch: it runs the chosen branch's copy.
 
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
   check_run:
     types: [completed]
-  schedule:
-    - cron: "*/5 * * * *"
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -49,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           prs="$PRS"
-          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
+          if [ "$EVENT" = schedule ]; then
             prs=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[].number')
           elif [ -z "$prs" ] && [ -n "$SHA" ]; then
             # check_run lists no PRs for one from a fork; find it by its head commit.
@@ -80,7 +82,7 @@ jobs:
               state=failure; description="Cursor Bugbot is $bugbot: fix it or get another person's approval"
             fi
 
-            # The schedule revisits every open PR; post only a change, since a commit keeps every status posted to it.
+            # The sweep revisits every open PR; post only a change, since a commit keeps every status posted to it.
             current=$(gh api "repos/$REPO/commits/$sha/status" --jq '.statuses[] | select(.context == "review-gate") | "\(.state) \(.description)"')
             if [ "$current" = "$state $description" ]; then
               continue
