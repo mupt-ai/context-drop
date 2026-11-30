@@ -95,12 +95,17 @@ func jsonl(rows ...any) string {
 	return b.String()
 }
 
-// renderMessages writes each message as role:text, or a tool call as tool:name|input|result|failed.
+// renderMessages writes each message as role:text, a compaction as compacted(trigger):summary, or a tool
+// call as tool:name|input|result|failed.
 func renderMessages(msgs []Message) []string {
 	var out []string
 	for _, m := range msgs {
 		if m.Tool != nil {
 			out = append(out, fmt.Sprintf("tool:%s|%s|%s|%t", m.Tool.Name, m.Tool.Input, m.Tool.Result, m.Tool.Failed))
+			continue
+		}
+		if m.Role == "compacted" {
+			out = append(out, "compacted("+m.Trigger+"):"+m.Text)
 			continue
 		}
 		out = append(out, m.Role+":"+m.Text)
@@ -221,6 +226,11 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	// A registry entry whose process is gone must not be listed.
 	h.write(".claude/sessions/999.json", `{"pid":999,"sessionId":"dead","cwd":"/work/old"}`)
 	h.write(".claude/projects/-work-app/sess-1.jsonl", jsonl(
+		map[string]any{"type": "user", "timestamp": "2026-11-03T05:20:00Z", "message": map[string]any{"content": "start the parser"}},
+		map[string]any{"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "timestamp": "2026-11-03T05:23:00Z",
+			"compactMetadata": map[string]any{"trigger": "manual", "preTokens": 230802}},
+		map[string]any{"type": "user", "isCompactSummary": true, "isVisibleInTranscriptOnly": true, "timestamp": "2026-11-03T05:22:59Z",
+			"message": map[string]any{"role": "user", "content": "This session is being continued from a previous conversation.\nSummary: the parser is started."}},
 		map[string]any{"type": "user", "timestamp": "2026-11-03T05:24:00Z", "message": map[string]any{"content": "fix the tests"}},
 		map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"content": "<system-reminder>ignored</system-reminder>"}},
 		map[string]any{"type": "user", "isMeta": true, "origin": map[string]any{"kind": "peer", "from": "context-drop"},
@@ -272,7 +282,9 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Secrets stay out: a token in a command, a file tool's content, and an environment dump.
-	want := []string{"user:fix the tests", "user:[from context-drop] ship it", "assistant:Running them now.",
+	// The compaction summary is a compaction, not a prompt.
+	want := []string{"user:start the parser", "compacted(manual):This session is being continued from a previous conversation.\nSummary: the parser is started.",
+		"user:fix the tests", "user:[from context-drop] ship it", "assistant:Running them now.",
 		"tool:Bash|GH_TOKEN=… go test ./...|Exit code 1 ⏎ --- FAIL: TestParse|true",
 		"tool:Read|/work/app/.env||false",
 		"tool:Bash|env||false",

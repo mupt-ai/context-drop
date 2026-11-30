@@ -105,7 +105,7 @@ Finding Rex blocks runs `rex` with `--autostart=false`, so `list` never starts a
 
 ### `context-drop read TARGET [-n N] [--json] [--screen]`
 
-Print the agent's status and directory, then its last `N` messages (default 20, `0` for all): prompts and replies in full, and between them the tool calls it made, one line each with the command, path, or query and the start of the output (`✗` marks a failure). A run of tool calls shows its last four and counts the rest, and the calls after the agent's last reply (what it is doing now) are always shown, so `read TARGET -n 3` on a busy agent shows its last prompt, its current work, and its latest words. Tool output is cut to a line or two; a file tool's output is shown only when it fails, and output that looks like an environment dump or a key is dropped.
+Print the agent's status and directory, then its last `N` messages (default 20, `0` for all): prompts and replies in full, and between them the tool calls it made, one line each with the command, path, or query and the start of the output (`✗` marks a failure). A run of tool calls shows its last four and counts the rest, and the calls after the agent's last reply (what it is doing now) are always shown, so `read TARGET -n 3` on a busy agent shows its last prompt, its current work, and its latest words. A compaction shows as a marker and is not counted; its summary is in `--json` and goes to `send --ask`. Tool output is cut to a line or two; a file tool's output is shown only when it fails, and output that looks like an environment dump or a key is dropped.
 
 `--json` prints the messages; a tool call is `{"role": "tool", "tool": {"name", "input", "result", "failed"}}`.
 

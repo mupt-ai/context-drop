@@ -187,7 +187,22 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 	pending := map[string]int{}
 	for _, row := range rows {
 		typ := str(row, "type")
+		if typ == "system" && str(row, "subtype") == "compact_boundary" {
+			trigger := firstNonEmpty(str(row, "compactMetadata", "trigger"), "auto")
+			msgs = append(msgs, Message{Role: "compacted", Trigger: trigger, Time: parseTime(str(row, "timestamp"))})
+			continue
+		}
 		if typ != "user" && typ != "assistant" {
+			continue
+		}
+		if row["isCompactSummary"] == true {
+			// The summary follows its boundary; it is the start of the new context, not a prompt.
+			summary := strings.TrimSpace(blockText(obj(row, "message")["content"], "text"))
+			if n := len(msgs); n > 0 && msgs[n-1].Role == "compacted" && msgs[n-1].Text == "" {
+				msgs[n-1].Text = summary
+			} else {
+				msgs = append(msgs, Message{Role: "compacted", Trigger: "auto", Text: summary, Time: parseTime(str(row, "timestamp"))})
+			}
 			continue
 		}
 		peer := str(row, "origin", "kind") == "peer"

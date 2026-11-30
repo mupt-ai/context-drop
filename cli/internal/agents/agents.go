@@ -80,12 +80,15 @@ type Session struct {
 	socket string
 }
 
-// Message is one transcript entry: a prompt, a reply, or (role "tool") one tool call.
+// Message is one transcript entry: a prompt, a reply, (role "tool") one tool call, or (role "compacted")
+// the point where the conversation was compacted, with the summary that replaced what came before as Text.
 type Message struct {
 	Role string    `json:"role"`
 	Text string    `json:"text"`
 	Time time.Time `json:"time,omitempty"`
 	Tool *Tool     `json:"tool,omitempty"`
+	// Trigger is what compacted the conversation: "auto" or "manual".
+	Trigger string `json:"trigger,omitempty"`
 }
 
 // KeepLast keeps the last n items that counts reports true for, with every item among and after them,
@@ -105,8 +108,8 @@ func KeepLast[T any](items []T, n int, counts func(T) bool) []T {
 	return items
 }
 
-// IsMessage reports whether m is a prompt or reply rather than a tool call.
-func IsMessage(m Message) bool { return m.Role != "tool" }
+// IsMessage reports whether m is a prompt or reply rather than a tool call or a compaction.
+func IsMessage(m Message) bool { return m.Role != "tool" && m.Role != "compacted" }
 
 // SendOptions control message delivery.
 type SendOptions struct {

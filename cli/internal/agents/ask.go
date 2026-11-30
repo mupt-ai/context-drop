@@ -131,7 +131,10 @@ func askBlock(m Message) string {
 	if !m.Time.IsZero() {
 		stamp = " " + m.Time.Local().Format(askTime)
 	}
-	if m.Tool == nil {
+	switch {
+	case m.Role == "compacted":
+		return "[compacted" + stamp + "] The conversation was compacted here; this summary replaced what came before:\n" + m.Text + "\n"
+	case m.Tool == nil:
 		return "[" + m.Role + stamp + "]\n" + m.Text + "\n"
 	}
 	line := "[tool" + stamp + "] " + m.Tool.Name

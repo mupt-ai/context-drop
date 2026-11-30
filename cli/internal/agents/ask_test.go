@@ -40,6 +40,7 @@ func TestAskAnswersFromTheTranscriptWithReadOnlyTools(t *testing.T) {
 	s := Session{ID: "cx-1a2b3c4d", Agent: Codex, Cwd: dir, Status: StatusWorking}
 	at := time.Date(2026, 11, 30, 9, 55, 0, 0, time.Local)
 	providers := []Provider{fakeTranscript{msgs: []Message{
+		{Role: "compacted", Trigger: "auto", Text: "Summary: parse() drops the SQL text.", Time: at.Add(-time.Minute)},
 		{Role: "user", Text: "make parse() keep the SQL text", Time: at},
 		{Role: "assistant", Text: "Done: parse() now sets stmt.sql_text.", Time: at.Add(time.Minute)},
 		{Role: "tool", Time: at.Add(2 * time.Minute), Tool: &Tool{Name: "exec_command", Input: "go test ./parse", Result: "FAIL TestSQL", Failed: true}},
@@ -50,6 +51,7 @@ func TestAskAnswersFromTheTranscriptWithReadOnlyTools(t *testing.T) {
 	}
 	for _, want := range []string{dir, "--tools\nRead,Grep,Glob", `{"disableAllHooks":true}`, "--strict-mcp-config", "--no-session-persistence",
 		"Agent laptop/cc-99999999 has a question for agent cx-1a2b3c4d", "The time now is ", "The agent is working", "It works in " + dir,
+		"[compacted 2026-11-30 09:54] The conversation was compacted here; this summary replaced what came before:\nSummary: parse() drops the SQL text.",
 		"[user 2026-11-30 09:55]\nmake parse() keep the SQL text", "[assistant 2026-11-30 09:56]\nDone: parse() now sets stmt.sql_text.",
 		"[tool 2026-11-30 09:57] exec_command: go test ./parse -> failed -> FAIL TestSQL", "Question: does parse() set stmt.sql_text?"} {
 		if !strings.Contains(got, want) {
