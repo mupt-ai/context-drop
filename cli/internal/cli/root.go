@@ -51,7 +51,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		}
 		return cmd.Help()
 	}
-	// The sections of `context-drop --help`, most used first. Every command belongs to one.
+	// The sections of `context-drop --help`, most used first. Every command people run belongs to one.
 	section := func(title string, commands ...*cobra.Command) {
 		id := strings.ToLower(title)
 		cmd.AddGroup(&cobra.Group{ID: id, Title: title + ":"})
@@ -60,14 +60,15 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		}
 		cmd.AddCommand(commands...)
 	}
-	section("Agents", newListCommand(), newReadCommand(), newSendCommand(), newReplyCommand(),
-		newStartCommand(), newStopCommand(), newUploadCommand())
+	section("Agents", newListCommand(), newReadCommand(), newSendCommand(), newStartCommand(), newStopCommand())
+	section("People", newReplyCommand(), newUploadCommand())
 	section("Org", newInitCommand(), newJoinCommand(), newInviteCommand(), newWebCommand(),
 		newDaemonCommand(), newLeaveCommand())
 	section("Integrations", extensionCommands()...)
-	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand(), newMCPCommand())
+	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
 	section("Setup", newSetupCommand(), newUpdateCommand(build), newVersionCommand(build))
 	cmd.SetHelpCommandGroupID("setup")
+	cmd.AddCommand(newMCPCommand()) // hidden: harnesses run it, people don't
 	return cmd
 }
 

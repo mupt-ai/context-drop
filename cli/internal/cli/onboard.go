@@ -19,7 +19,7 @@ type machineFlags struct {
 	server, name       string
 	share              shareFlags
 	noDaemon, noAgents bool
-	yes                bool
+	agents             agentChoices
 }
 
 func (f *machineFlags) register(cmd *cobra.Command) {
@@ -28,7 +28,7 @@ func (f *machineFlags) register(cmd *cobra.Command) {
 	f.share.register(cmd)
 	cmd.Flags().BoolVar(&f.noDaemon, "no-daemon", false, "don't install the daemon service")
 	cmd.Flags().BoolVar(&f.noAgents, "no-agents", false, "don't set up agent harnesses")
-	cmd.Flags().BoolVarP(&f.yes, "yes", "y", false, "set up agent harnesses without asking")
+	f.agents.register(cmd)
 }
 
 // machineName checks this machine can join an org and returns its name there.
@@ -76,7 +76,7 @@ func (f *machineFlags) settle(cmd *cobra.Command, m pool.Membership) error {
 		}
 	}
 	if !f.noAgents {
-		if err := setupAgents(cmd, ui, f.yes); err != nil {
+		if err := setupAgents(cmd, ui, f.agents); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Agents are not set up: %v\n", err)
 			failed = append(failed, "agents")
 		}
@@ -88,9 +88,10 @@ func (f *machineFlags) settle(cmd *cobra.Command, m pool.Membership) error {
 }
 
 const setsUpMachine = "Then it sets up this machine: the daemon runs in the background and starts at login, sharing the\n" +
-	"agents --share or --share-all names (asked at a terminal), and each installed harness (Claude Code,\n" +
-	"Codex, OpenCode, Pi) gets the context-drop MCP server and permission to run `context-drop reply`.\n" +
-	"It shows the harness changes and asks first, unless --yes."
+	"agents --share or --share-all names (asked at a terminal). Then it asks two things about the harnesses\n" +
+	"installed here (Claude Code, Codex, OpenCode, Pi): whether to add Context Drop's tools (MCP), and whether\n" +
+	"agents may run `context-drop reply` without asking. It lists each one's changes first. --yes makes them\n" +
+	"all without asking, and --no-mcp leaves the tools out."
 
 func newInitCommand() *cobra.Command {
 	var f machineFlags

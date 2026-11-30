@@ -20,16 +20,42 @@ const codexRules = `# Written by context-drop: agents may answer people on Slack
 prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")
 `
 
+// harnessPart is one thing a person decides about their agents; each is asked about on its own.
+type harnessPart int
+
+const (
+	partMCP   harnessPart = iota // Context Drop's tools, as an MCP server
+	partReply                    // permission to run `context-drop reply` without asking
+	partPi                       // Pi's extension, which lists and messages Pi sessions
+)
+
+// harnessParts are the questions setupAgents asks, in order.
+var harnessParts = []struct {
+	id                      harnessPart
+	question, why, declined string
+}{
+	{partMCP, "Add Context Drop's tools (MCP) to your agents?",
+		"So agents can list, read, and message the org's agents and people, and run its mods",
+		"Left Context Drop's tools out; `context-drop setup agents` adds them later."},
+	{partReply, "Let agents answer people with context-drop reply without asking?",
+		"So agents can answer people on Slack and Linear without stopping to ask",
+		"Agents will ask before they run `context-drop reply`; `context-drop setup agents` changes that later."},
+	{partPi, "Add the Context Drop extension to Pi?",
+		"So Pi sessions can be listed and messaged",
+		"Left Pi as it is; `context-drop setup pi` adds the extension later."},
+}
+
 // harnessStep is one change to an agent harness's config.
 type harnessStep struct {
 	Harness string
+	Part    harnessPart
 	What    string
 	Done    bool // already in place
 	apply   func() error
 }
 
-// harnessSteps lists what each installed harness needs so its agents can use the org: the MCP server
-// and, where the harness asks before running commands, permission to run `context-drop reply`.
+// harnessSteps lists what each installed harness can be given: the MCP server, permission to run
+// `context-drop reply` where the harness asks before running commands, and Pi's extension.
 func harnessSteps(exe string) ([]harnessStep, error) {
 	home, err := userHome()
 	if err != nil {
@@ -44,12 +70,12 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}
 		settings := filepath.Join(dir, "settings.json")
 		steps = append(steps, harnessStep{
-			Harness: "Claude Code", What: "MCP server (user scope)", Done: hasKey(state, "mcpServers", "context-drop"),
+			Harness: "Claude Code", Part: partMCP, What: "MCP server (user scope)", Done: hasKey(state, "mcpServers", "context-drop"),
 			apply: func() error {
 				return runTool(claude, "mcp", "add", "--scope", "user", "context-drop", "--", exe, "mcp")
 			},
 		}, harnessStep{
-			Harness: "Claude Code", What: "allow `context-drop reply` in " + shortPath(settings), Done: claudeAllows(settings),
+			Harness: "Claude Code", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: claudeAllows(settings),
 			apply: func() error { return allowInClaude(settings) },
 		})
 	}
@@ -57,10 +83,10 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		dir := firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
 		rules := filepath.Join(dir, "rules", "context-drop.rules")
 		steps = append(steps, harnessStep{
-			Harness: "Codex", What: "MCP server", Done: codexHasMCP(filepath.Join(dir, "config.toml")),
+			Harness: "Codex", Part: partMCP, What: "MCP server", Done: codexHasMCP(filepath.Join(dir, "config.toml")),
 			apply: func() error { return runTool(codex, "mcp", "add", "context-drop", "--", exe, "mcp") },
 		}, harnessStep{
-			Harness: "Codex", What: "allow `context-drop reply` in " + shortPath(rules), Done: fileHas(rules, codexRules),
+			Harness: "Codex", Part: partReply, What: "allow `context-drop reply` in " + shortPath(rules), Done: fileHas(rules, codexRules),
 			apply: func() error { return writeFile(rules, []byte(codexRules), 0o644) },
 		})
 	}
@@ -68,7 +94,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		dir := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
 		cfg := filepath.Join(dir, "opencode", "opencode.json")
 		steps = append(steps, harnessStep{
-			Harness: "OpenCode", What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcp", "context-drop"),
+			Harness: "OpenCode", Part: partMCP, What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcp", "context-drop"),
 			apply: func() error { return addOpenCodeMCP(cfg, exe) },
 		})
 	}
@@ -76,7 +102,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		if env, err := newEnv(); err == nil {
 			path := env.PiExtensionPath()
 			steps = append(steps, harnessStep{
-				Harness: "Pi", What: "extension in " + shortPath(path), Done: fileHas(path, string(agents.PiExtension)),
+				Harness: "Pi", Part: partPi, What: "extension in " + shortPath(path), Done: fileHas(path, string(agents.PiExtension)),
 				apply: func() error { return writeFile(path, agents.PiExtension, 0o644) },
 			})
 		}
@@ -321,11 +347,17 @@ func mustJSON(v any) json.RawMessage {
 	return enc
 }
 
-// setupAgents makes the changes harnessSteps lists. It shows them and asks first unless yes, and with no
-// one to ask, says how to make them later.
-func setupAgents(cmd *cobra.Command, ui setupUI, yes bool) error {
+// agentChoices are the answers init, join, and `setup agents` take as flags instead of at a terminal.
+type agentChoices struct {
+	yes   bool // make every change without asking
+	noMCP bool // leave Context Drop's tools (MCP) out
+}
+
+// setupAgents makes the changes harnessSteps lists, one part at a time. For each part it shows the
+// changes and asks first unless choices.yes, and with no one to ask, says how to make them later.
+func setupAgents(cmd *cobra.Command, ui setupUI, choices agentChoices) error {
 	out := cmd.OutOrStdout()
-	if !yes && ui == nil {
+	if !choices.yes && ui == nil {
 		fmt.Fprintln(out, "To let this machine's agents use the org, run `context-drop setup agents`.")
 		return nil
 	}
@@ -337,33 +369,43 @@ func setupAgents(cmd *cobra.Command, ui setupUI, yes bool) error {
 	if err != nil {
 		return err
 	}
-	var todo []harnessStep
-	for _, s := range steps {
-		if !s.Done {
-			todo = append(todo, s)
-		}
-	}
-	switch {
-	case len(steps) == 0:
+	if len(steps) == 0 {
 		fmt.Fprintln(out, "No agent harness (Claude Code, Codex, OpenCode, Pi) is installed here.")
 		return nil
-	case len(todo) == 0:
-		fmt.Fprintln(out, "✓ Every agent harness here is already set up for Context Drop.")
-		return nil
 	}
-	if !yes {
+	var todo []harnessStep
+	offered := false
+	for _, part := range harnessParts {
+		if part.id == partMCP && choices.noMCP {
+			continue
+		}
+		var missing []harnessStep
 		var lines []string
-		for _, s := range todo {
-			lines = append(lines, "  - "+s.Harness+": "+s.What)
+		for _, s := range steps {
+			if s.Part == part.id && !s.Done {
+				missing = append(missing, s)
+				lines = append(lines, "  - "+s.Harness+": "+s.What)
+			}
 		}
-		ok, err := ui.confirm("Set up your agents?", "So agents can use the org and answer people on Slack and Linear without asking, this changes:\n"+strings.Join(lines, "\n"), true)
-		if err != nil {
-			return err
+		if len(missing) == 0 {
+			continue
 		}
-		if !ok {
-			fmt.Fprintln(out, "Left agents as they are; `context-drop setup agents` sets them up later.")
-			return nil
+		offered = true
+		if !choices.yes {
+			ok, err := ui.confirm(part.question, part.why+", this changes:\n"+strings.Join(lines, "\n"), true)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				fmt.Fprintln(out, part.declined)
+				continue
+			}
 		}
+		todo = append(todo, missing...)
+	}
+	if !offered {
+		fmt.Fprintln(out, "✓ Nothing to change in the agent harnesses here.")
+		return nil
 	}
 	var failed int
 	for _, s := range todo {
@@ -377,31 +419,41 @@ func setupAgents(cmd *cobra.Command, ui setupUI, yes bool) error {
 	if failed > 0 {
 		return fmt.Errorf("%d of %d changes failed", failed, len(todo))
 	}
-	fmt.Fprintln(out, "Restart running agents to pick these up.")
+	if len(todo) > 0 {
+		fmt.Fprintln(out, "Restart running agents to pick these up.")
+	}
 	return nil
 }
 
 func newSetupAgentsCommand() *cobra.Command {
-	var yes bool
+	var choices agentChoices
 	cmd := &cobra.Command{
-		Use:   "agents [--yes]",
-		Short: "Connect every agent harness installed here to the org",
-		Long: "For each harness installed here: Claude Code gets the context-drop MCP server (user scope) and\n" +
-			"`" + replyRule + "` in its settings' permissions.allow; Codex gets the MCP server and\n" +
-			"~/.codex/rules/context-drop.rules allowing `context-drop reply`; OpenCode gets the MCP server (it runs\n" +
-			"commands without asking by default); Pi gets the Context Drop extension. It lists what it will change and\n" +
-			"asks first, unless --yes. Running it again changes only what is missing.",
+		Use:   "agents [--yes] [--no-mcp]",
+		Short: "Add Context Drop's tools to agents and let them answer people",
+		Long: "Asks two things about the agent harnesses installed here, and lists what each changes first:\n\n" +
+			"Add Context Drop's tools (MCP)? Claude Code, Codex, and OpenCode get the context-drop MCP server, which\n" +
+			"gives agents list, read, send, ask, and every mod the org has deployed.\n\n" +
+			"Let agents answer people with `context-drop reply` without asking? Claude Code gets\n" +
+			"`" + replyRule + "` in its settings' permissions.allow, and Codex gets\n" +
+			"~/.codex/rules/context-drop.rules. OpenCode runs commands without asking by default.\n\n" +
+			"Where Pi is installed it also offers the Context Drop extension. --yes makes every change without\n" +
+			"asking, and --no-mcp leaves the tools out. Running it again changes only what is missing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var ui setupUI
 			if isInteractive(cmd) {
 				ui = newPrompter(cmd)
-			} else if !yes {
+			} else if !choices.yes {
 				return fmt.Errorf("setup agents asks before changing harness config; run it in a terminal or pass --yes")
 			}
-			return setupAgents(cmd, ui, yes)
+			return setupAgents(cmd, ui, choices)
 		},
 	}
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "make the changes without asking")
+	choices.register(cmd)
 	return cmd
+}
+
+func (c *agentChoices) register(cmd *cobra.Command) {
+	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "change agent harnesses without asking")
+	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP) to agent harnesses")
 }

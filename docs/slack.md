@@ -28,7 +28,7 @@ context-drop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 
 Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `context-drop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `context-drop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
-An agent decides on its own when it needs a person. The `send` tool's description (through `context-drop mcp`) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
+An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
 ## Targets
 
@@ -99,7 +99,7 @@ An org that later runs `slack setup` moves to its own app; the shared app no lon
 ## Linking yourself
 
 `slack connect` asks the server for a link tied to your machine, opens it, and waits until you have signed in (up to 10 minutes). The page first says which org and machine started it, so a forwarded link is easy to spot. It uses Sign in with Slack (OpenID Connect, scopes `openid profile`), which asks only for your identity; the server reads who you are, checks you're in the org's workspace, links you, and keeps no token. A link expires after 10 minutes. Use `--no-open` to print it without opening a browser.
-Agents reach Slack through the MCP server (`claude mcp add context-drop -- context-drop mcp`) or `context-drop send`.
+Agents reach Slack through Context Drop's tools (`context-drop setup agents` adds them) or `context-drop send`.
 
 ## Limits
 
