@@ -147,7 +147,7 @@ context-drop send devbox/cx-739b53b2 'Your migration broke the API tests' --wait
 
 An org is a pool of agents across machines. Each machine joins once, and its daemon holds one outbound connection to the server (no open port) and answers `read` and `send` for the agents it shares. The daemon makes you choose what to share: `--share DIR` (repeatable) or `--share-all`, and whose messages its agents take: `--accept org` (anyone in the org, the default), `mine` (only the machines of whoever added this one), or `none`. An agent that isn't shared looks like one that doesn't exist.
 
-The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. Start an org with `init` (see the [server guide](docs/server.md#orgs) for who may). The [CLI reference](docs/cli.md#orgs) covers `init`, `join`, `invite`, `web`, `machines`, `daemon`, `leave`, what an org's owners approve, and how each command behaves across the org.
+The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. Start an org with `init` (see the [server guide](docs/server.md#orgs) for who may). The [CLI reference](docs/cli.md#orgs) covers `init`, `join`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
 
 ### Add org commands (mods)
 

@@ -553,6 +553,17 @@ func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c we
 		writeError(w, http.StatusBadRequest, "bad_request", "type the org's name, "+org+", to delete it")
 		return
 	}
+	if s.deleteOrg(w, r, org, c.user.Name, "user", c.user.ID) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// deleteOrg deletes an org for actor, and reports whether it did; when not, it has answered the
+// request. Slack and Linear are disconnected first, then the org and everything kept under its name
+// go in one transaction, and its machines' daemons are disconnected and told who deleted it. The
+// activity log goes with the org, so the server's own log keeps who deleted it: actor, and who's more
+// key-value pairs saying who that is.
+func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor string, who ...any) bool {
 	// The extensions go first: they need their saved tokens to take back what they set up elsewhere.
 	for _, e := range s.Extensions {
 		if d, ok := e.(extensions.Disconnecter); ok {
@@ -568,13 +579,13 @@ func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c we
 	machines, err := s.store.DeleteOrg(org, also...)
 	if err != nil {
 		storeError(w, err)
-		return
+		return false
 	}
 	for _, name := range machines {
-		s.disconnect(org, name, c.user.Name+" deleted the org")
+		s.disconnect(org, name, actor+" deleted the org")
 	}
-	s.log.Info("org deleted", "org", org, "user", c.user.ID, "name", c.user.Name, "ip", s.client(r), "machines", len(machines))
-	w.WriteHeader(http.StatusNoContent)
+	s.log.Info("org deleted", append([]any{"org", org, "name", actor, "ip", s.client(r), "machines", len(machines)}, who...)...)
+	return true
 }
 
 // handleWebDisconnect disconnects the org from Slack or Linear; only an owner may.
