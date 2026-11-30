@@ -37,8 +37,16 @@ type Summarizer interface {
 	Summary(ctx context.Context, org string) Summary
 }
 
+// Disconnecter is an extension the server can disconnect an org from on its own say: for an owner in
+// the console, or when the org is deleted. It reports whether the org was connected.
+type Disconnecter interface {
+	Disconnect(ctx context.Context, org string) (bool, error)
+}
+
 // Summary is one extension's connection, as the dashboard shows it.
 type Summary struct {
+	// Name is the extension's name, which the server fills in.
+	Name      string `json:"name"`
 	Title     string `json:"title"`
 	Connected bool   `json:"connected"`
 	Detail    string `json:"detail,omitempty"`
@@ -72,6 +80,9 @@ var ErrTaken = errors.New("held by another org")
 type Host interface {
 	// Authed admits requests carrying a credential for the org in the path, a machine's or a mod's.
 	Authed(func(http.ResponseWriter, *http.Request, Caller)) http.HandlerFunc
+	// Approved reports whether a machine may make a change that the org's owners approve once it has
+	// any, such as "slack.connect"; when not, it has answered the request.
+	Approved(w http.ResponseWriter, r *http.Request, c Caller, action string) bool
 	// Deliver pushes text into one agent's session, as its next prompt.
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
 	// Connection adds to an org's activity log that by connected the extension (name, such as

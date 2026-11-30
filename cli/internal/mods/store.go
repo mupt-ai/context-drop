@@ -125,6 +125,16 @@ func (s *Store) Put(org string, meta Meta, source, author string) (Mod, error) {
 // kvLimit bounds one mod's key-value data.
 const kvLimit = 10 << 20
 
+// DeleteOrg removes every mod an org has, and their key-value data.
+func (s *Store) DeleteOrg(org string) error {
+	for _, table := range []string{"mods", "mod_kv"} {
+		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // KV runs one key-value operation on a mod's own store. For cas, expected nil means "absent".
 func (s *Store) KV(org, name, op, key string, value, expected json.RawMessage) (json.RawMessage, bool, error) {
 	if key == "" || len(key) > 512 {

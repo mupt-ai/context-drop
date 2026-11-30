@@ -100,14 +100,12 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 		t.Fatalf("bobbox's list of machines:\n%v\nwant:\n%v", got, want)
 	}
 
-	// A machine that chose whose messages it takes is removed only by its owner's machines.
-	if err := bobbox.RemoveMachine(ctx, "devbox"); code(err) != "forbidden" ||
-		err.Error() != "devbox only accepts messages from its owner's machines, so only they can remove it, or an owner of lab in the console" {
-		t.Fatalf("Bob's machine removing Ada's devbox: %v", err)
-	}
-	if err := ci.RemoveMachine(ctx, "quiet"); code(err) != "forbidden" ||
-		err.Error() != "quiet does not accept messages, so only a machine added by the same person can remove it, or an owner of lab in the console" {
-		t.Fatalf("a machine nobody added removing quiet: %v", err)
+	// A machine that chose whose messages it takes is removed by its owner's machines. Any other needs
+	// an owner of the org to approve it.
+	for name, from := range map[string]daemon{"devbox": bobbox, "quiet": ci} {
+		if err := from.RemoveMachine(ctx, name); code(err) != "approval_required" {
+			t.Fatalf("another owner's machine removing %s, with nobody asked: %v", name, err)
+		}
 	}
 	if err := bobbox.RemoveMachine(ctx, "bobbox"); code(err) != "bad_request" || !strings.Contains(err.Error(), "run `context-drop leave` on it") {
 		t.Fatalf("a machine removing itself: %v", err)
@@ -119,8 +117,18 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 		t.Fatalf("refused removals removed something: %+v", left)
 	}
 
-	if err := laptop.RemoveMachine(ctx, "devbox"); err != nil {
-		t.Fatalf("Ada's laptop removing her devbox: %v", err)
+	ask, done := asking(t, bobbox.Client, func(c pool.Client) error { return c.RemoveMachine(ctx, "devbox") })
+	if ask.why != "removing devbox, which chose whose messages it takes, needs approval from an owner of lab" {
+		t.Fatalf("Bob's machine asking to remove Ada's devbox shows %q", ask.why)
+	}
+	if code := decide(l.bob, ask, true); code != http.StatusForbidden {
+		t.Fatalf("a member approving his own machine's request: %d", code)
+	}
+	if code := decide(l.ada, ask, true); code != http.StatusNoContent {
+		t.Fatalf("an owner approving it: %d", code)
+	}
+	if err := finished(t, "removing devbox", done); err != nil {
+		t.Fatalf("removing devbox once approved: %v", err)
 	}
 	if err := mini.RemoveMachine(ctx, "quiet"); err != nil {
 		t.Fatalf("a machine Ada's laptop invited removing her quiet: %v", err)
@@ -129,7 +137,7 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 	if err := ci.RemoveMachine(ctx, "laptop"); err != nil {
 		t.Fatalf("ci removing laptop: %v", err)
 	}
-	for name, by := range map[string]string{"devbox": "laptop", "quiet": "mini", "laptop": "ci"} {
+	for name, by := range map[string]string{"devbox": "bobbox", "quiet": "mini", "laptop": "ci"} {
 		d := map[string]daemon{"devbox": devbox, "quiet": quiet, "laptop": laptop}[name]
 		if reason := removedBy(t, name, d, 5*time.Second); reason != by+" removed it" {
 			t.Errorf("%s's daemon was told %q", name, reason)
@@ -138,9 +146,13 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 			t.Errorf("%s's credential after removal: %v", name, err)
 		}
 	}
-	// Activity names the machine that removed each, and the person who added that machine.
+	// Activity names the machine that removed each, the person who added that machine, and the owner
+	// who let a removal through.
+	if got := logged(t, l.ada, "lab", evChangeApproved); len(got) != 1 || got[0] != "change.approved | Ada Lovelace | bobbox | machine.remove devbox" {
+		t.Fatalf("approvals in the log: %q", got)
+	}
 	lines, ips := removals(t, l.ada, "?org=lab")
-	if want := []string{"laptop | devbox | Ada Lovelace", "mini | quiet | Ada Lovelace", "ci | laptop | "}; strings.Join(lines, "\n") != strings.Join(want, "\n") {
+	if want := []string{"bobbox | devbox | Bob", "mini | quiet | Ada Lovelace", "ci | laptop | "}; strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("removals in the log:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 	for i, ip := range ips {
@@ -156,6 +168,7 @@ func TestAMachinesConsoleSessionRemovesWhatItsMachineMay(t *testing.T) {
 	ctx := context.Background()
 	laptop := o.join(&fakeMachine{name: "laptop"})
 	o.add(o.token, &fakeMachine{name: "devbox"}, pool.AcceptMine)
+	o.add(o.token, &fakeMachine{name: "quiet"}, pool.AcceptNone)
 	joined, err := pool.Join(ctx, nil, o.srv.URL, o.token, "old")
 	if err != nil {
 		t.Fatal(err)
@@ -169,13 +182,22 @@ func TestAMachinesConsoleSessionRemovesWhatItsMachineMay(t *testing.T) {
 		t.Fatalf("sign-in: %d", code)
 	}
 	var st webState
-	waitFor(t, "devbox's daemon to say what it accepts", func() bool {
+	waitFor(t, "the daemons to say what they accept", func() bool {
 		b.call("GET", "state", true, nil, &st)
-		return len(st.Machines) == 3 && st.Machines[0].Accept == pool.AcceptMine
+		return len(st.Machines) == 4 && st.Machines[0].Accept == pool.AcceptMine && st.Machines[3].Accept == pool.AcceptNone
 	})
-	for i, removable := range []bool{false, false, true} { // devbox, laptop, old
+	for i, removable := range []bool{false, false, true, false} { // devbox, laptop, old, quiet
 		if st.Machines[i].Removable != removable {
 			t.Errorf("the console offers to remove %s: %t", st.Machines[i].Name, st.Machines[i].Removable)
+		}
+	}
+	// The org has no owner to ask, so a machine that chose whose messages it takes stays.
+	for name, why := range map[string]string{
+		"devbox": "devbox only accepts messages from its owner's machines, so only they can remove it; run `context-drop leave` on devbox instead",
+		"quiet":  "quiet does not accept messages, so only a machine added by the same person can remove it; run `context-drop leave` on quiet instead",
+	} {
+		if err := laptop.RemoveMachine(ctx, name); code(err) != "forbidden" || err.Error() != why {
+			t.Errorf("laptop removing %s: %v", name, err)
 		}
 	}
 	for name, want := range map[string]int{"devbox": http.StatusForbidden, "laptop": http.StatusBadRequest, "old": http.StatusNoContent} {

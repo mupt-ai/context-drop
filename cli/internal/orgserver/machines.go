@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -16,8 +15,9 @@ import (
 // session `context-drop web` opened for it: machines already hold full power over a machine that takes
 // messages from the whole org, since a message becomes its agents' next prompt, so any of them may
 // remove it. One that chose `--accept mine` or `none` is removed only by the machines added by the
-// person who added it. A machine never removes itself this way: `context-drop leave` also forgets the
-// org on the machine and stops its daemon's service.
+// person who added it; any other machine needs an owner's approval (see approvals.go), and in an org
+// with no owner to ask is refused. A machine never removes itself this way: `context-drop leave` also
+// forgets the org on the machine and stops its daemon's service.
 
 // Machines lists an org's machines, whether each is connected now, and when each last reported.
 func (s *Store) Machines(org string) ([]pool.MachineInfo, error) {
@@ -58,29 +58,30 @@ type remover struct {
 	machine string
 }
 
-// refusal is why by may not remove m, one of the org's machines, or nil when it may.
-func refusal(org string, by remover, machines []pool.MachineInfo, m pool.MachineInfo) *pool.Error {
+// refusal is why by may not remove m, one of the org's machines, or nil when it may. askOwner is set
+// when a machine is refused only because m chose whose messages it takes, which an owner can overrule.
+func refusal(org string, by remover, machines []pool.MachineInfo, m pool.MachineInfo) (perr *pool.Error, askOwner bool) {
 	if by.user != nil {
 		if by.role == roleOwner || m.AddedByID == by.user.ID {
-			return nil
+			return nil, false
 		}
-		return pool.Errorf("forbidden", "only an owner of %s, or whoever added %s, removes it", org, m.Name)
+		return pool.Errorf("forbidden", "only an owner of %s, or whoever added %s, removes it", org, m.Name), false
 	}
 	if m.Name == by.machine {
-		return pool.Errorf("bad_request", "%s is this machine; run `context-drop leave` on it instead", m.Name)
+		return pool.Errorf("bad_request", "%s is this machine; run `context-drop leave` on it instead", m.Name), false
 	}
 	if m.Accept == "" || m.Accept == pool.AcceptOrg {
-		return nil
+		return nil, false
 	}
 	for _, mine := range machines {
 		if mine.Name == by.machine && mine.AddedByID != "" && mine.AddedByID == m.AddedByID {
-			return nil
+			return nil, false
 		}
 	}
 	if m.Accept == pool.AcceptMine {
-		return pool.Errorf("forbidden", "%s only accepts messages from its owner's machines, so only they can remove it, or an owner of %s in the console", m.Name, org)
+		return pool.Errorf("forbidden", "%s only accepts messages from its owner's machines, so only they can remove it", m.Name), true
 	}
-	return pool.Errorf("forbidden", "%s does not accept messages, so only a machine added by the same person can remove it, or an owner of %s in the console", m.Name, org)
+	return pool.Errorf("forbidden", "%s does not accept messages, so only a machine added by the same person can remove it", m.Name), true
 }
 
 // machinesFor lists an org's machines for by, with how many of the org's main agents each runs and
@@ -98,17 +99,20 @@ func (s *Server) machinesFor(org string, by remover, agents []pool.Agent) ([]poo
 	}
 	for i := range list {
 		list[i].Agents = count[list[i].Name]
-		list[i].Removable = refusal(org, by, list, list[i]) == nil
+		perr, _ := refusal(org, by, list, list[i])
+		list[i].Removable = perr == nil
 	}
 	return list, nil
 }
 
-// removeMachine takes a machine out of the org for by: its credential stops working, its dashboard
-// sessions end, and its daemon is disconnected and told who removed it.
-func (s *Server) removeMachine(r *http.Request, org, name string, by remover) error {
+// removeMachine takes a machine out of the org for by, and reports whether it did; when not, it has
+// answered the request. The machine's credential stops working, its dashboard sessions end, and its
+// daemon is disconnected and told who removed it.
+func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name string, by remover) bool {
 	list, err := s.store.Machines(org)
 	if err != nil {
-		return err
+		storeError(w, err)
+		return false
 	}
 	var target *pool.MachineInfo
 	actor, vouching := by.machine, ""
@@ -124,28 +128,35 @@ func (s *Server) removeMachine(r *http.Request, org, name string, by remover) er
 		actor = by.user.Name
 	}
 	if target == nil {
-		return pool.Errorf("not_found", "no machine named %s in org %s", name, org)
+		writeError(w, http.StatusNotFound, "not_found", "no machine named "+name+" in org "+org)
+		return false
 	}
-	if perr := refusal(org, by, list, *target); perr != nil {
-		return perr
+	if perr, askOwner := refusal(org, by, list, *target); perr != nil {
+		switch {
+		case !askOwner:
+			writeError(w, statusFor(perr), perr.Code, perr.Message)
+			return false
+		case s.store.HasOwner(org):
+			if !s.approved(w, r, org, by.machine, change{action: actMachineRemove, subject: name}) {
+				return false
+			}
+		default: // nobody to ask: say what does remove it
+			how := "; run `context-drop leave` on " + name + " instead"
+			if len(s.Logins) > 0 {
+				how += ", or open the console (`context-drop web`): the first person in becomes the org's owner, and can remove it there"
+			}
+			writeError(w, statusFor(perr), perr.Code, perr.Message+how)
+			return false
+		}
 	}
 	if err := s.store.Leave(org, name); err != nil {
-		return err
+		storeError(w, err)
+		return false
 	}
 	s.disconnect(org, name, actor+" removed it")
 	s.log.Info("machine removed", "org", org, "machine", name, "by", actor)
 	s.record(r, org, Event{Event: evMachineRemoved, Actor: actor, Target: name, Detail: vouching})
-	return nil
-}
-
-// removalError answers a removal that did not happen.
-func removalError(w http.ResponseWriter, err error) {
-	var perr *pool.Error
-	if errors.As(err, &perr) {
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
-		return
-	}
-	storeError(w, err)
+	return true
 }
 
 // handleMachines lists the org's machines for `context-drop machines`.
@@ -172,11 +183,9 @@ func (s *Server) handleRemoveMachine(w http.ResponseWriter, r *http.Request, c c
 	if !decode(w, r, &in) {
 		return
 	}
-	if err := s.removeMachine(r, c.org, in.Name, remover{machine: c.machine}); err != nil {
-		removalError(w, err)
-		return
+	if s.removeMachine(w, r, c.org, in.Name, remover{machine: c.machine}) {
+		writeJSON(w, http.StatusOK, map[string]string{"removed": in.Name})
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"removed": in.Name})
 }
 
 // handleWebRemoveMachine removes a machine from the console, for a person or for the machine a session
@@ -186,16 +195,17 @@ func (s *Server) handleWebRemoveMachine(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	if err := s.removeMachine(r, org, r.PathValue("name"), remover{user: c.user, role: role, machine: c.machine}); err != nil {
-		removalError(w, err)
-		return
+	if s.removeMachine(w, r, org, r.PathValue("name"), remover{user: c.user, role: role, machine: c.machine}) {
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // goneReason is what a daemon is told when this server finds its machine is no longer in the org but
 // did not handle the removal itself: who removed it, from the activity log.
 func (s *Server) goneReason(org, name string) string {
+	if !s.store.HasOrg(org) {
+		return "the org was deleted"
+	}
 	var event, actor string
 	err := s.store.db.QueryRow(`SELECT event, actor FROM audit WHERE org = ? AND target = ? AND event IN (?, ?)
 		ORDER BY at DESC, id DESC LIMIT 1`, org, name, evMachineRemoved, evMachineLeft).Scan(&event, &actor)

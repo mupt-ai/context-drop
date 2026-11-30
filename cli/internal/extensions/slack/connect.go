@@ -26,7 +26,7 @@ func connectCommand(env extensions.CLI) *cobra.Command {
 			"and your DMs and thread replies reach them. Only you can link yourself this way; `slack allow` links someone else.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}

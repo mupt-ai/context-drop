@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -22,8 +23,26 @@ func extensionCLI() extensions.CLI {
 			}
 			return pool.DefaultServer
 		},
-		Agent: callerAgent,
-		JSON:  writeJSON,
+		Agent:    callerAgent,
+		JSON:     writeJSON,
+		AskOwner: askOwner,
+	}
+}
+
+// orgClient is the org client for a command: a change that needs an owner's approval asks for it.
+func orgClient(cmd *cobra.Command, m pool.Membership) pool.Client {
+	return pool.Client{Membership: m, AskOwner: askOwner(cmd)}
+}
+
+// askOwner says that a change waits for an owner, and opens the page where one approves it. The link
+// is printed too: on a machine with no browser, or for an owner elsewhere, open it there.
+func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
+	return func(why string, a pool.Approval) {
+		if why != "" { // the server's reason starts a sentence here
+			why = strings.ToUpper(why[:1]) + why[1:] + ".\n"
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "%sApprove on the console: %s (code %s)\n", why, a.URL, a.Code)
+		_ = openBrowser(a.URL)
 	}
 }
 
@@ -42,7 +61,7 @@ func sendToPeople(cmd *cobra.Command, target, text, from string, wait bool, time
 	if wait {
 		return fmt.Errorf("--wait works for Slack only; a reply on %s comes back to the sending agent as its next prompt", target)
 	}
-	c, _, err := env.Client()
+	c, _, err := env.Client(cmd)
 	if err != nil {
 		return err
 	}

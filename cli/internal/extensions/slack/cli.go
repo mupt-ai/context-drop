@@ -17,7 +17,7 @@ import (
 // Send posts a message to people on the org's Slack from the CLI. When an agent sends it, replies in
 // the thread (or DM) come back to that agent as prompts; wait also prints the first replies here.
 func Send(cmd *cobra.Command, env extensions.CLI, target, text, from string, wait bool, timeout time.Duration) error {
-	c, _, err := env.Client()
+	c, _, err := env.Client(cmd)
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func installCommand(env extensions.CLI) *cobra.Command {
 		Short: "Install the org's Slack app in its workspace",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -172,7 +172,7 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 		Short: "Show the org's Slack workspace and the people linked to it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -234,7 +234,7 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 
 func members(cmd *cobra.Command, env extensions.CLI, op, user string) (memberRow, error) {
 	var out memberRow
-	c, _, err := env.Client()
+	c, _, err := env.Client(cmd)
 	if err != nil {
 		return out, err
 	}
@@ -271,7 +271,7 @@ func restrictCommand(env extensions.CLI, on bool) *cobra.Command {
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -316,7 +316,7 @@ func readCommand(env extensions.CLI) *cobra.Command {
 		Long:  "TARGET is #channel, @person (their DM with the app), or slack:CHANNEL/TS for a thread.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client()
+			c, _, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -343,7 +343,7 @@ func uninstallCommand(env extensions.CLI) *cobra.Command {
 		Short: "Disconnect the org from Slack and forget its linked people",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}

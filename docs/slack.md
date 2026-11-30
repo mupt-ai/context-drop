@@ -57,6 +57,8 @@ context-drop slack uninstall         # disconnect the workspace; the app is kept
 context-drop slack manifest --server https://ctx.example.com   # a server-wide shared app (below)
 ```
 
+Once the org has an owner, `setup`, `install`, and `uninstall` wait for [an owner's approval](cli.md#changes-an-owner-approves) in the browser; an owner can also disconnect the workspace in the console (Connections).
+
 `send --wait` to a Slack target prints the first replies from people. Agents do not need it; their replies are pushed.
 
 ## Mods

@@ -248,13 +248,11 @@ func addPerson(tx *db.Tx, org, userID string) error {
 	return err
 }
 
-// RemovePerson takes a member out of an org. Owners stay: an org always has one. The machines they
+// RemovePerson takes a member out of an org. An owner is made a member first. The machines they
 // added stay, but are no longer theirs: they vouch for nothing in the org now, so those machines stop
 // counting as one owner's (see pool.AcceptMine), and the invites they made that nobody used stop working.
 func (s *Store) RemovePerson(org, userID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+	return s.inOrg(org, func(tx *db.Tx) error {
 		res, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ? AND role = ?`, org, userID, roleMember)
 		if err != nil {
 			return err
@@ -262,15 +260,156 @@ func (s *Store) RemovePerson(org, userID string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("member %w in org %s", ErrNotFound, org)
 		}
-		if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+		return disown(tx, org, userID)
+	})
+}
+
+// disown ends what a person who is no longer in an org vouched for there.
+func disown(tx *db.Tx, org, userID string) error {
+	if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+		return err
+	}
+	return revokeInvitesBy(tx, org, userID)
+}
+
+// inOrg runs a change to an org's people while holding the org's row, so two servers never each see
+// an owner the other is taking away.
+func (s *Store) inOrg(org string, fn func(tx *db.Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		var id string
+		if err := tx.QueryRow(`SELECT id FROM orgs WHERE id = ?`+tx.ForUpdate(), org).Scan(&id); db.NoRows(err) {
+			return fmt.Errorf("org %s %w", org, ErrNotFound)
+		} else if err != nil {
 			return err
 		}
-		return revokeInvitesBy(tx, org, userID)
+		return fn(tx)
 	})
 	if err == nil {
 		s.changed.Store(true)
 	}
 	return err
+}
+
+// refusedError is a change an org's state does not allow.
+type refusedError struct{ Msg string }
+
+func (e *refusedError) Error() string { return e.Msg }
+
+// roleIn is a person's role in an org and how many owners the org has, read inside a change to its people.
+func roleIn(tx *db.Tx, org, userID string) (role string, owners int, err error) {
+	if err := tx.QueryRow(`SELECT role FROM org_members WHERE org = ? AND user_id = ?`, org, userID).Scan(&role); db.NoRows(err) {
+		return "", 0, fmt.Errorf("person %w in org %s", ErrNotFound, org)
+	} else if err != nil {
+		return "", 0, err
+	}
+	err = tx.QueryRow(`SELECT count(*) FROM org_members WHERE org = ? AND role = ?`, org, roleOwner).Scan(&owners)
+	return role, owners, err
+}
+
+// SetRole makes a person in an org an owner or a member, and reports whether that changed anything.
+// The only owner stays one: an org with people in it always has an owner.
+func (s *Store) SetRole(org, userID, role string) (changed bool, err error) {
+	if role != roleOwner && role != roleMember {
+		return false, fmt.Errorf("%w: a role is owner or member", errBadRequest)
+	}
+	err = s.inOrg(org, func(tx *db.Tx) error {
+		was, owners, err := roleIn(tx, org, userID)
+		if err != nil || was == role {
+			return err
+		}
+		if was == roleOwner && owners == 1 {
+			return &refusedError{"this is the only owner of " + org + "; make someone else an owner first"}
+		}
+		changed = true
+		_, err = tx.Exec(`UPDATE org_members SET role = ? WHERE org = ? AND user_id = ?`, role, org, userID)
+		return err
+	})
+	return changed && err == nil, err
+}
+
+// LeaveOrg takes a person out of an org on their own say, as RemovePerson does on an owner's. The
+// only owner cannot leave other people behind with nobody to run the org; alone, they can, and the org
+// goes back to having machines only.
+func (s *Store) LeaveOrg(org, userID string) error {
+	return s.inOrg(org, func(tx *db.Tx) error {
+		role, owners, err := roleIn(tx, org, userID)
+		if err != nil {
+			return err
+		}
+		if role == roleOwner && owners == 1 {
+			var people int
+			if err := tx.QueryRow(`SELECT count(*) FROM org_members WHERE org = ?`, org).Scan(&people); err != nil {
+				return err
+			}
+			if people > 1 {
+				return &refusedError{"you are the only owner of " + org + "; make someone else an owner before you leave"}
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+			return err
+		}
+		return disown(tx, org, userID)
+	})
+}
+
+// HasOwner reports whether people run an org: one started from a machine has none until someone opens
+// its console, and a server without sign-in never has any.
+func (s *Store) HasOwner(org string) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM org_members WHERE org = ? AND role = ?`, org, roleOwner).Scan(&n)
+	return err == nil && n > 0
+}
+
+// Owners are the names of an org's owners.
+func (s *Store) Owners(org string) ([]string, error) {
+	people, err := s.People(org)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, p := range people {
+		if p.Role == roleOwner {
+			names = append(names, p.Name)
+		}
+	}
+	return names, nil
+}
+
+// orgTables are the tables that keep an org's state under its name, the org's own row aside.
+var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
+	"presence", "relay", "extension_state", "extension_keys", "audit"}
+
+// DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
+// free again, and whoever takes it next starts from nothing. It returns the machines that were in it.
+func (s *Store) DeleteOrg(org string) (machines []string, err error) {
+	err = s.inOrg(org, func(tx *db.Tx) error {
+		rows, err := tx.Query(`SELECT name FROM machines WHERE org = ? ORDER BY name`, org)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				rows.Close()
+				return err
+			}
+			machines = append(machines, name)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, table := range orgTables {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`DELETE FROM orgs WHERE id = ?`, org)
+		return err
+	})
+	return machines, err
 }
 
 // PeopleInvite makes a link code of a kind that lets one person who signs in join org, until ttl passes.

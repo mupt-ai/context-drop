@@ -118,6 +118,10 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/orgs", s.webAPI(person, s.handleWebCreateOrg))
 	mux.HandleFunc("POST /api/people/invite", s.webAPI(person, s.handleWebInvitePeople))
 	mux.HandleFunc("DELETE /api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
+	mux.HandleFunc("POST /api/people/{id}/role", s.webAPI(person, s.handleWebSetRole))
+	mux.HandleFunc("POST /api/leave", s.webAPI(person, s.handleWebLeave))
+	mux.HandleFunc("DELETE /api/org", s.webAPI(person, s.handleWebDeleteOrg))
+	mux.HandleFunc("DELETE /api/connections/{name}", s.webAPI(person, s.handleWebDisconnect))
 	mux.HandleFunc("GET /api/join/{code}", s.webAPI(person, s.handleWebJoin))
 	mux.HandleFunc("POST /api/join/{code}", s.webAPI(person, s.handleWebJoin))
 	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
@@ -468,12 +472,8 @@ func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCall
 
 // handleWebRemovePerson takes a member out of the org; only an owner may.
 func (s *Server) handleWebRemovePerson(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, role, ok := s.webOrg(w, r, c)
+	org, ok := s.owner(w, r, c, "removes people")
 	if !ok {
-		return
-	}
-	if role != roleOwner {
-		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" removes people")
 		return
 	}
 	id := r.PathValue("id")
@@ -485,14 +485,131 @@ func (s *Server) handleWebRemovePerson(w http.ResponseWriter, r *http.Request, c
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleWebRevokeInvite stops an invite nobody has used; only an owner may.
-func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c webCaller) {
+// owner admits a call only an owner of the org it is about may make, and returns the org.
+func (s *Server) owner(w http.ResponseWriter, r *http.Request, c webCaller, does string) (org string, ok bool) {
 	org, role, ok := s.webOrg(w, r, c)
+	if ok && role != roleOwner {
+		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" "+does)
+		return "", false
+	}
+	return org, ok
+}
+
+// handleWebSetRole makes someone in the org an owner or a member; only an owner may. Owners hand an
+// org over by making someone else one, then themselves a member.
+func (s *Server) handleWebSetRole(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "changes roles")
 	if !ok {
 		return
 	}
-	if role != roleOwner {
-		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" revokes invites")
+	var in struct {
+		Role string `json:"role"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	changed, err := s.store.SetRole(org, id, in.Role)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if changed {
+		s.record(r, org, Event{Event: evRoleChanged, Actor: c.user.Name, Target: s.store.nameOf(id), Detail: in.Role})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebLeave takes the person signed in out of the org.
+func (s *Server) handleWebLeave(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	if err := s.store.LeaveOrg(org, c.user.ID); err != nil {
+		storeError(w, err)
+		return
+	}
+	s.record(r, org, Event{Event: evPersonLeft, Actor: c.user.Name})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebDeleteOrg deletes the org, for an owner who typed its name: its machines stop working and
+// their daemons are told why, Slack and Linear are disconnected, and its people, invites, mods, and
+// activity go with it. The server's own log keeps who deleted it.
+func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "deletes it")
+	if !ok {
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Name != org {
+		writeError(w, http.StatusBadRequest, "bad_request", "type the org's name, "+org+", to delete it")
+		return
+	}
+	// The extensions go first: they need their saved tokens to take back what they set up elsewhere.
+	for _, e := range s.Extensions {
+		if d, ok := e.(extensions.Disconnecter); ok {
+			if _, err := d.Disconnect(r.Context(), org); err != nil {
+				s.log.Warn("org deletion: not disconnected", "org", org, "extension", e.Name(), "err", err)
+			}
+		}
+	}
+	machines, err := s.store.DeleteOrg(org)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if s.Mods != nil {
+		if err := s.Mods.DeleteOrg(org); err != nil {
+			s.log.Warn("org deletion: mods not deleted", "org", org, "err", err)
+		}
+	}
+	for _, name := range machines {
+		s.disconnect(org, name, c.user.Name+" deleted the org")
+	}
+	s.log.Info("org deleted", "org", org, "user", c.user.ID, "name", c.user.Name, "ip", s.client(r), "machines", len(machines))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebDisconnect disconnects the org from Slack or Linear; only an owner may.
+func (s *Server) handleWebDisconnect(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "disconnects it")
+	if !ok {
+		return
+	}
+	for _, e := range s.Extensions {
+		d, can := e.(extensions.Disconnecter)
+		sum, shown := e.(extensions.Summarizer)
+		if e.Name() != r.PathValue("name") || !can || !shown {
+			continue
+		}
+		title := sum.Summary(r.Context(), org).Title
+		was, err := d.Disconnect(r.Context(), org)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed", err.Error())
+			return
+		}
+		if !was {
+			writeError(w, http.StatusNotFound, "not_found", title+" is not connected to "+org)
+			return
+		}
+		s.record(r, org, Event{Event: evDisconnected, Actor: c.user.Name, Target: title})
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+r.PathValue("name"))
+}
+
+// handleWebRevokeInvite stops an invite nobody has used; only an owner may.
+func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "revokes invites")
+	if !ok {
 		return
 	}
 	inv, err := s.store.RevokeInvite(org, r.PathValue("id"))
@@ -551,8 +668,10 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		}
 	}
 	for _, e := range s.Extensions {
-		if sum, ok := e.(extensions.Summarizer); ok {
-			out.Integrations = append(out.Integrations, sum.Summary(r.Context(), org))
+		if x, ok := e.(extensions.Summarizer); ok {
+			sum := x.Summary(r.Context(), org)
+			sum.Name = e.Name()
+			out.Integrations = append(out.Integrations, sum)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

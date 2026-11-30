@@ -86,18 +86,20 @@ func check(m Meta) error {
 	return nil
 }
 
-// Deploy checks source and makes it the org's mod of that name, replacing any earlier one.
-func (s *Service) Deploy(ctx context.Context, org, author, source string) (Summary, error) {
+// Describe checks a mod's source and returns what it says about itself.
+func (s *Service) Describe(ctx context.Context, source string) (Meta, error) {
 	if len(source) > 1<<20 {
-		return Summary{}, errf("bad_request", "a mod is one file of at most 1 MB")
+		return Meta{}, errf("bad_request", "a mod is one file of at most 1 MB")
 	}
 	meta, err := s.rt.Describe(ctx, source)
 	if err != nil {
-		return Summary{}, errf("bad_request", "%v", err)
+		return Meta{}, errf("bad_request", "%v", err)
 	}
-	if err := check(meta); err != nil {
-		return Summary{}, err
-	}
+	return meta, check(meta)
+}
+
+// Deploy makes source, which Describe said is meta, the org's mod of that name, replacing any earlier one.
+func (s *Service) Deploy(org, author, source string, meta Meta) (Summary, error) {
 	m, err := s.store.Put(org, meta, source, author)
 	if err != nil {
 		return Summary{}, err
@@ -119,6 +121,9 @@ type Summary struct {
 func summaryOf(m *Mod) Summary {
 	return Summary{Name: m.Name, Description: m.Description, Can: m.Can, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
 }
+
+// DeleteOrg removes an org's mods and what they stored.
+func (s *Service) DeleteOrg(org string) error { return s.store.DeleteOrg(org) }
 
 // List returns the org's mods.
 func (s *Service) List(org string) ([]Summary, error) {

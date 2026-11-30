@@ -83,9 +83,9 @@ func newMachinesRemoveCommand() *cobra.Command {
 			"its daemon disconnects, told who removed it; to add it back, run `context-drop leave --force` and then\n" +
 			"`context-drop join` on it. To remove this machine, run `context-drop leave` on it instead.\n\n" +
 			"Any machine may remove one that accepts messages from the whole org (--accept org), since it could\n" +
-			"already prompt that machine's agents. A machine set to --accept mine or none is removed only by a\n" +
-			"machine the same person added, or by an owner of the org in the console. The org's Activity records\n" +
-			"which machine removed it.\n\n" +
+			"already prompt that machine's agents. A machine set to --accept mine or none is removed by a machine\n" +
+			"the same person added; from any other, an owner of the org has to approve it in the browser, and an\n" +
+			"org with no owner refuses. The org's Activity records which machine removed it.\n\n" +
 			"It asks first; --yes skips the question, and is needed where there is no terminal to ask at.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -102,7 +102,7 @@ func newMachinesRemoveCommand() *cobra.Command {
 					names = append(names, name)
 				}
 			}
-			c := pool.Client{Membership: m}
+			c := orgClient(cmd, m)
 			list, err := c.Machines(cmd.Context())
 			if err != nil {
 				return err

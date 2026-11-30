@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,10 +13,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
+	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -317,6 +320,25 @@ func TestInitThenInviteAnotherMachine(t *testing.T) {
 // to the dashboard approves the machine into one of their orgs.
 func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 	newFakeMachine(t, "darwin")
+	srv, _, opened := labWithItsOwnersBrowser(t)
+	out, _, err := executeRoot(t, "join", "--server", srv, "--name", "laptop", "--no-daemon", "--no-agents")
+	if err != nil {
+		t.Fatalf("join: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Approve this machine in your browser: "+*opened+" (code ") || !strings.Contains(out, "Joined org lab as laptop.") {
+		t.Fatalf("join said:\n%s", out)
+	}
+	// The machine is in the org: its saved credential makes an invite.
+	if out, _, err := executeRoot(t, "invite"); err != nil || !strings.Contains(out, " cdi_") {
+		t.Fatalf("invite from the approved machine: %q, %v", out, err)
+	}
+}
+
+// labWithItsOwnersBrowser is a server where people sign in, with Ada signed in to the console and owner
+// of org lab. Whatever link a command opens in the browser opens in hers, and she approves what it
+// asks: a machine into lab, or a change to it. opened is the last link.
+func labWithItsOwnersBrowser(t *testing.T) (srvURL string, store *orgserver.Store, opened *string) {
+	t.Helper()
 	github := logintest.New()
 	t.Cleanup(github.Close)
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
@@ -330,7 +352,6 @@ func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	// The person: signed in to the dashboard, with an org of their own.
 	jar, _ := cookiejar.New(nil)
 	person := &http.Client{Jar: jar}
 	dashboard := func(path string, in any) int {
@@ -353,28 +374,75 @@ func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 		t.Fatalf("create org: %d", code)
 	}
 
-	// The browser join opens is that person's: they approve the code in the link.
 	oldOpen := openBrowser
 	t.Cleanup(func() { openBrowser = oldOpen })
-	var opened string
+	opened = new(string)
 	openBrowser = func(link string) error {
-		opened = link
-		code := strings.TrimPrefix(link, srv.URL+"/device?code=")
-		if status := dashboard("device", map[string]any{"code": code, "org": "lab", "approve": true}); status != http.StatusOK {
+		*opened = link
+		page, code, _ := strings.Cut(strings.TrimPrefix(link, srv.URL+"/"), "?code=")
+		var status int
+		switch page {
+		case "device":
+			status = dashboard("device", map[string]any{"code": code, "org": "lab", "approve": true})
+		case "approve":
+			status = dashboard("approval", map[string]any{"code": code, "approve": true})
+		}
+		if status != http.StatusOK && status != http.StatusNoContent {
 			t.Errorf("approve %s: %d", link, status)
 		}
 		return nil
 	}
-	out, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents")
-	if err != nil {
+	return srv.URL, store, opened
+}
+
+// In an org with an owner, a change that needs one prints a link and a code, as join does, and goes
+// ahead once the owner approves it in the console.
+func TestAChangeThatNeedsAnOwnerWaitsForApprovalInTheBrowser(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	srv, store, opened := labWithItsOwnersBrowser(t)
+	if out, _, err := executeRoot(t, "join", "--server", srv, "--name", "laptop", "--no-daemon", "--no-agents"); err != nil {
 		t.Fatalf("join: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "Approve this machine in your browser: "+opened+" (code ") || !strings.Contains(out, "Joined org lab as laptop.") {
-		t.Fatalf("join said:\n%s", out)
+	// ci is nobody's machine, and takes messages only from its owner's: laptop cannot remove it alone.
+	token, err := store.RotateJoinToken("lab")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The machine is in the org: its saved credential makes an invite.
-	if out, _, err := executeRoot(t, "invite"); err != nil || !strings.Contains(out, " cdi_") {
-		t.Fatalf("invite from the approved machine: %q, %v", out, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ci, err := pool.Join(ctx, nil, srv, token, "ci")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- pool.Daemon{Membership: ci, Local: &remoteMachine{}, Accept: pool.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		out, _, err := executeRoot(t, "machines")
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("machines: %v\n%s", err, out)
+		}
+		if strings.Contains(strings.Join(strings.Fields(out), " "), "ci online 0 mine") {
+			break
+		}
+	}
+
+	out, said, err := executeRoot(t, "machines", "rm", "ci", "--yes")
+	if err != nil || out != "Removed ci from lab.\n" {
+		t.Fatalf("machines rm: %q, %v", out, err)
+	}
+	code := strings.TrimPrefix(*opened, srv+"/approve?code=")
+	if said != "Removing ci, which chose whose messages it takes, needs approval from an owner of lab.\nApprove on the console: "+*opened+" (code "+code+")\n" {
+		t.Fatalf("machines rm said:\n%s", said)
+	}
+	select {
+	case err := <-stopped:
+		if !strings.Contains(err.Error(), "laptop removed it") {
+			t.Errorf("ci's daemon stopped with: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("ci's daemon kept running")
 	}
 }
 

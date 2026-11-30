@@ -42,7 +42,7 @@
   <symbol id="i-pi" viewBox="165 165 470 470"><path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/><path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/><path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/></symbol>
 </svg>
 
-<!-- One-off screens: sign in, create an org, join one, approve a machine, and what happened. -->
+<!-- One-off screens: sign in, create an org, join one, approve a machine or a change, and what happened. -->
 <div id="solo" class="solo" hidden>
   <div class="solo-in">
     <svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg>
@@ -113,6 +113,30 @@
         <button id="device-approve" type="submit" class="btn primary lg block">Approve</button>
       </form>
       <div class="after"><button id="device-cancel" type="button" class="text-btn">Cancel the Request</button></div>
+    </section>
+
+    <section id="approve" class="screen" hidden>
+      <div class="screen-head">
+        <h1>Approve a Change</h1>
+        <p id="approve-text"></p>
+      </div>
+      <div>
+        <div class="otp" id="approve-code"></div>
+        <p class="note">Check that this matches the code in the terminal.</p>
+      </div>
+      <form id="approve-form" class="form">
+        <div class="rows">
+          <div class="row"><span class="faint">Machine</span><strong id="approve-machine"></strong></div>
+          <div class="row"><span class="faint">Org</span><strong id="approve-org"></strong></div>
+          <div class="row"><span class="faint">Requested From</span><strong id="approve-ip"></strong></div>
+          <div class="row"><span class="faint">Requested</span><strong id="approve-when"></strong></div>
+        </div>
+        <div id="approve-warning" class="notice warning" role="alert" hidden>This request came from a different network than you. Only approve a change you asked for, or that someone you trust says they did.</div>
+        <div id="approve-owners" class="notice quiet" hidden></div>
+        <div id="approve-error" class="notice error" role="alert" hidden></div>
+        <button id="approve-yes" type="submit" class="btn primary lg block">Approve</button>
+      </form>
+      <div class="after"><button id="approve-no" type="button" class="text-btn">Turn It Down</button></div>
     </section>
 
     <section id="message" class="screen" hidden>
@@ -255,13 +279,13 @@
           <h1>People</h1>
           <span class="help">
             <button type="button" aria-label="About People" aria-describedby="tip-people"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-people">Everyone here reads every agent in the org and approves machines. An owner can remove members, and sees invites nobody has used.</span>
+            <span class="tip" role="tooltip" id="tip-people">Everyone here reads every agent in the org and approves machines. Owners also approve what machines ask to change, choose who is an owner, remove members, and see invites nobody has used.</span>
           </span>
         </div>
         <div class="page-actions"><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite a Person</button></div>
       </div>
       <div class="panel">
-        <table>
+        <table class="people">
           <thead><tr><th>Name</th><th>Role</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="people-rows"></tbody>
         </table>
@@ -279,6 +303,16 @@
           <tbody id="person-invite-rows"></tbody>
         </table></div>
       </section>
+      <section class="section" id="delete-org" hidden>
+        <div class="heading">
+          <h2>Delete Org</h2>
+          <span class="help">
+            <button type="button" aria-label="About Delete Org" aria-describedby="tip-delete-org"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-delete-org">Removes the org for everyone. Its machines stop working, and its people, invites, mods, connections, and activity are deleted. This can't be undone.</span>
+          </span>
+        </div>
+        <button type="button" class="btn outline sm" id="delete-org-btn"></button>
+      </section>
     </section>
 
     <section id="v-connections" class="page" hidden>
@@ -287,7 +321,7 @@
           <h1>Connections</h1>
           <span class="help">
             <button type="button" aria-label="About Connections" aria-describedby="tip-conn"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-conn">Where agents reach people. Each connects once for the whole org, from any machine in it.</span>
+            <span class="tip" role="tooltip" id="tip-conn">Where agents reach people. Each connects once for the whole org, from any machine in it. Once the org has an owner, an owner approves connecting or disconnecting one.</span>
           </span>
         </div>
       </div>

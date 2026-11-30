@@ -14,6 +14,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -25,9 +26,9 @@ type lab struct {
 	ada, bob *browser
 }
 
-func newLab(t *testing.T) lab {
+func newLab(t *testing.T, exts ...extensions.Extension) lab {
 	t.Helper()
-	o, p := newAccounts(t)
+	o, p := newAccounts(t, exts...)
 	a, _ := signInAs(t, o, p, ada)
 	if code := a.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusCreated {
 		t.Fatalf("create lab: %d", code)

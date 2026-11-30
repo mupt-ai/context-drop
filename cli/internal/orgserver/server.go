@@ -192,6 +192,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerWeb(mux)
 	s.registerLogin(mux)
 	s.registerDevice(mux)
+	s.registerApprovals(mux)
 	if s == nil {
 		return
 	}
@@ -214,9 +215,12 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 
 func storeError(w http.ResponseWriter, err error) {
 	var gone *goneError
+	var refused *refusedError
 	switch {
 	case errors.As(err, &gone):
 		writeError(w, http.StatusGone, gone.Code, gone.Msg)
+	case errors.As(err, &refused):
+		writeError(w, http.StatusConflict, "refused", refused.Msg)
 	case errors.Is(err, errBadRequest):
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, ErrExists):
@@ -926,11 +930,20 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
+	meta, err := s.Mods.Describe(r.Context(), in.Source)
+	if err != nil {
+		modError(w, err)
+		return
+	}
+	// An owner approves this mod by name, and this source: another file under the same name asks again.
+	if !s.approved(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}) {
+		return
+	}
 	author := c.machine
 	if in.Agent != "" {
 		author = c.machine + "/" + in.Agent
 	}
-	res, err := s.Mods.Deploy(r.Context(), c.org, author, in.Source)
+	res, err := s.Mods.Deploy(c.org, author, in.Source, meta)
 	if err != nil {
 		modError(w, err)
 		return

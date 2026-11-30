@@ -78,7 +78,7 @@ type JoinResponse struct {
 func Join(ctx context.Context, client *http.Client, server, token, machine string) (Membership, error) {
 	server = strings.TrimRight(server, "/")
 	var out JoinResponse
-	err := do(ctx, client, server+"/v1/join", "", map[string]string{"token": token, "machine": machine}, &out)
+	err := do(ctx, client, server+"/v1/join", "", "", map[string]string{"token": token, "machine": machine}, &out)
 	if err != nil {
 		return Membership{}, err
 	}
@@ -90,7 +90,7 @@ func Join(ctx context.Context, client *http.Client, server, token, machine strin
 func Signup(ctx context.Context, client *http.Client, server, org, machine, adminToken string) (Membership, error) {
 	server = strings.TrimRight(server, "/")
 	var out JoinResponse
-	err := do(ctx, client, server+"/v1/signup", adminToken, map[string]string{"org": org, "machine": machine}, &out)
+	err := do(ctx, client, server+"/v1/signup", adminToken, "", map[string]string{"org": org, "machine": machine}, &out)
 	if err != nil {
 		return Membership{}, err
 	}
@@ -123,7 +123,7 @@ type DeviceAsk struct {
 // StartDevice asks the server to add this machine once a person approves it in the browser.
 func StartDevice(ctx context.Context, client *http.Client, server string, ask DeviceAsk) (DeviceStart, error) {
 	var out DeviceStart
-	return out, do(ctx, client, strings.TrimRight(server, "/")+"/v1/device/start", "", ask, &out)
+	return out, do(ctx, client, strings.TrimRight(server, "/")+"/v1/device/start", "", "", ask, &out)
 }
 
 // PollDevice asks whether a request was approved yet; ok is false while it waits. A request that
@@ -131,7 +131,7 @@ func StartDevice(ctx context.Context, client *http.Client, server string, ask De
 func PollDevice(ctx context.Context, client *http.Client, server, poll string) (m Membership, ok bool, err error) {
 	server = strings.TrimRight(server, "/")
 	var out DevicePoll
-	if err := do(ctx, client, server+"/v1/device/poll", "", map[string]string{"poll": poll}, &out); err != nil || !out.Approved {
+	if err := do(ctx, client, server+"/v1/device/poll", "", "", map[string]string{"poll": poll}, &out); err != nil || !out.Approved {
 		return m, false, err
 	}
 	return Membership{Server: server, Org: out.Org, Machine: out.Machine, Credential: out.Credential}, true, nil
@@ -166,10 +166,69 @@ func (c Client) WebLogin(ctx context.Context) (string, error) {
 type Client struct {
 	Membership
 	HTTP *http.Client
+	// AskOwner shows whoever runs the command that a change needs an owner's approval: why, and the
+	// page and code to approve it with. The client then waits for the owner and makes the change.
+	// Without AskOwner, such a change is refused.
+	AskOwner func(why string, a Approval)
 }
 
 func (c Client) call(ctx context.Context, name string, in, out any) error {
-	return do(ctx, c.HTTP, c.Server+"/v1/"+c.Org+"/"+name, c.Credential, in, out)
+	return c.do(ctx, c.HTTP, name, in, out)
+}
+
+// ApprovalHeader carries a machine's side of asking an owner to approve a change to the org: ApprovalAsk
+// to ask for a request when the change needs one, then the request's Poll secret once it is approved.
+const (
+	ApprovalHeader = "X-Context-Drop-Approval"
+	ApprovalAsk    = "ask"
+)
+
+// Approval is a request for an owner to approve one change, in the browser.
+type Approval struct {
+	// Code is what the owner checks against the terminal, like ABCD-EFGH, and URL the page they approve on.
+	Code string `json:"code"`
+	URL  string `json:"url"`
+	// Poll is the secret the machine waits with, and then sends the change again with.
+	Poll string `json:"poll"`
+}
+
+// approvalWait is how long the server lets a request for approval stand.
+const approvalWait = 10 * time.Minute
+
+// do calls an org endpoint. A change an owner has to approve is asked for, waited on, and then made.
+func (c Client) do(ctx context.Context, client *http.Client, path string, in, out any) error {
+	url := c.Server + "/v1/" + c.Org + "/"
+	if c.AskOwner == nil {
+		return do(ctx, client, url+path, c.Credential, "", in, out)
+	}
+	err := do(ctx, client, url+path, c.Credential, ApprovalAsk, in, out)
+	var perr *Error
+	if !errors.As(err, &perr) || perr.Code != "approval_required" || perr.Approval == nil {
+		return err
+	}
+	c.AskOwner(perr.Message, *perr.Approval)
+	// An owner who was waiting for the request answers in a moment; one who has to be found takes a
+	// while, up to the 10 minutes the server lets a request stand.
+	asked := time.Now()
+	for wait := 250 * time.Millisecond; ; wait = min(wait*3/2, 2*time.Second) {
+		var answer struct {
+			Approved bool `json:"approved"`
+		}
+		err := do(ctx, c.HTTP, url+"approvals/poll", c.Credential, "", map[string]string{"poll": perr.Approval.Poll}, &answer)
+		// Only the server's answer ends the wait: a connection that drops, as when the server restarts,
+		// is tried again while the request could still stand.
+		if gone := new(Error); err != nil && (errors.As(err, &gone) || ctx.Err() != nil || time.Since(asked) > approvalWait) {
+			return err
+		}
+		if answer.Approved {
+			return do(ctx, client, url+path, c.Credential, perr.Approval.Poll, in, out)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
 }
 
 // List returns the org's agents that match sel.
@@ -213,7 +272,7 @@ func (c Client) Post(ctx context.Context, path string, in, out any) error {
 	if client == nil {
 		client = &http.Client{Timeout: 16 * time.Minute}
 	}
-	return do(ctx, client, c.Server+"/v1/"+c.Org+"/"+path, c.Credential, in, out)
+	return c.do(ctx, client, path, in, out)
 }
 
 // Leave removes this machine from the org.
@@ -252,7 +311,9 @@ func (c Client) RemoveMachine(ctx context.Context, name string) error {
 	return c.call(ctx, "machines/remove", map[string]string{"name": name}, nil)
 }
 
-func do(ctx context.Context, client *http.Client, url, credential string, in, out any) error {
+// do posts in to url as JSON and reads the answer into out. approval is the caller's side of an owner's
+// approval (ApprovalHeader), or empty.
+func do(ctx context.Context, client *http.Client, url, credential, approval string, in, out any) error {
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Minute}
 	}
@@ -267,6 +328,9 @@ func do(ctx context.Context, client *http.Client, url, credential string, in, ou
 	req.Header.Set("Content-Type", "application/json")
 	if credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
+	}
+	if approval != "" {
+		req.Header.Set(ApprovalHeader, approval)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -566,8 +566,9 @@ func (s *Store) Orgs() []string {
 	return out
 }
 
-// Leave removes a machine and revokes its credential, with every dashboard session it opened and every
-// invite it made that nobody has used: whoever holds one got it from a machine the org no longer trusts.
+// Leave removes a machine and revokes its credential, with every dashboard session it opened, every
+// invite it made that nobody has used, and what it was waiting for an owner to approve: whoever holds
+// one got it from a machine the org no longer trusts.
 func (s *Store) Leave(org, machine string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -579,7 +580,7 @@ func (s *Store) Leave(org, machine string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("machine %s %w in org %s", machine, ErrNotFound, org)
 		}
-		for _, table := range []string{"web_tokens", "machine_owners", "presence"} {
+		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
 				return err
 			}

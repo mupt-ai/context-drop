@@ -21,12 +21,18 @@ type CLI struct {
 	Agent func(context.Context) string
 	// JSON writes v as indented JSON.
 	JSON func(io.Writer, any) error
+	// AskOwner tells whoever runs cmd that an owner has to approve a change, and where.
+	AskOwner func(cmd *cobra.Command) func(why string, a pool.Approval)
 }
 
-// Client is the org client for this machine.
-func (c CLI) Client() (pool.Client, pool.Membership, error) {
+// Client is the org client for this machine, for a command.
+func (c CLI) Client(cmd *cobra.Command) (pool.Client, pool.Membership, error) {
 	m, err := c.Org()
-	return pool.Client{Membership: m}, m, err
+	client := pool.Client{Membership: m}
+	if c.AskOwner != nil {
+		client.AskOwner = c.AskOwner(cmd)
+	}
+	return client, m, err
 }
 
 // Command is an extension's `context-drop NAME` command.

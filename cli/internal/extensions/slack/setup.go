@@ -63,6 +63,9 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "that is not an app configuration token; copy the access token (xoxe.xoxp-…) from "+configTokensPage)
 		return
 	}
+	if !e.host.Approved(w, r, c, Name+".connect") {
+		return
+	}
 	base := strings.TrimRight(e.host.PublicURL(), "/")
 	ctx := r.Context()
 	app, err := CreateApp(ctx, e.API, token, Manifest(name, base, ""))
@@ -124,7 +127,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 			"The app is your workspace's own, so you choose its name (--name) and picture.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, m, err := env.Client()
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}

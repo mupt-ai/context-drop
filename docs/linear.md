@@ -13,6 +13,7 @@ context-drop linear read ENG-123                     # the issue's latest commen
 - **Who can reach agents:** anyone who can comment on the issue in your Linear workspace.
 - **Mods:** with `"linear"` in `can`, `cd.send("linear:ENG-123", text)` comments and `cd.linear.read("linear:ENG-123")` reads.
 - **Off:** `context-drop linear uninstall` deletes the webhook and forgets the key. Revoke the key in Linear too.
+- **Owners:** once the org has an owner, `install` and `uninstall` wait for [an owner's approval](cli.md#changes-an-owner-approves) in the browser; an owner can also disconnect Linear in the console (Connections).
 
 Routes from issues to agents last 30 days after their last use. `send --wait` is Slack-only; on Linear the reply arrives as the agent's next prompt.
 
