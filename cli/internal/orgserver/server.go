@@ -162,7 +162,7 @@ func (s *Server) dropStale() {
 		}
 		s.log.Info("dropping a stale connection", "org", c.k.org, "machine", c.k.name)
 		if !found { // it is no longer in the org
-			go c.conn.Close(pool.CloseRemoved, "it was removed from the org")
+			go c.conn.Close(pool.CloseRemoved, closeReason(s.goneReason(c.k.org, c.k.name)))
 			continue
 		}
 		go c.conn.Close(websocket.StatusPolicyViolation, "connected elsewhere")
@@ -179,6 +179,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/invite", s.authed(s.handleInvite))
 	mux.HandleFunc("GET /v1/{org}/connect", s.authed(s.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/leave", s.authed(s.handleLeave))
+	mux.HandleFunc("POST /v1/{org}/machines", s.authed(s.handleMachines))
+	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
@@ -389,7 +391,7 @@ func (s *Server) disconnect(org, name, reason string) {
 	delete(s.machines, key{org, name})
 	s.mu.Unlock()
 	if m != nil && m.conn != nil {
-		go m.conn.Close(pool.CloseRemoved, reason) // closing waits on the daemon
+		go m.conn.Close(pool.CloseRemoved, closeReason(reason)) // closing waits on the daemon
 	}
 }
 
@@ -437,7 +439,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	// A removal that committed between authenticating this request and registering it found nothing
 	// to close: check again now that it is registered.
 	if member, err := s.store.Member(c.org, c.machine); err == nil && !member {
-		s.disconnect(c.org, c.machine, "it was removed from the org")
+		s.disconnect(c.org, c.machine, s.goneReason(c.org, c.machine))
 	}
 	s.log.Info("machine connected", "org", c.org, "machine", c.machine)
 

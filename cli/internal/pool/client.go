@@ -221,6 +221,37 @@ func (c Client) Leave(ctx context.Context) error {
 	return c.call(ctx, "leave", struct{}{}, nil)
 }
 
+// MachineInfo is a machine in an org, as `machines` and the console show it.
+type MachineInfo struct {
+	Name     string `json:"name"`
+	Online   bool   `json:"online"`
+	JoinedAt string `json:"joined_at"`
+	// LastSeen is when the machine last reported its agents, in Unix milliseconds; 0 if it never has.
+	LastSeen int64 `json:"last_seen,omitempty"`
+	Agents   int   `json:"agents"`
+	// AddedBy is the name of the person the machine belongs to, if one does, and AddedByID their ID:
+	// whoever approved it, made the invite it joined with, or added the machine that made that invite.
+	AddedBy   string `json:"added_by,omitempty"`
+	AddedByID string `json:"added_by_id,omitempty"`
+	// AddedByMachine is the machine whose invite it joined with, if it joined with one.
+	AddedByMachine string `json:"added_by_machine,omitempty"`
+	// Accept is whose messages its daemon accepts (org, mine, or none); empty when it has not said.
+	Accept string `json:"accept,omitempty"`
+	// Removable is set when whoever asked for the list may remove the machine.
+	Removable bool `json:"removable,omitempty"`
+}
+
+// Machines lists the org's machines.
+func (c Client) Machines(ctx context.Context) ([]MachineInfo, error) {
+	var out []MachineInfo
+	return out, c.call(ctx, "machines", struct{}{}, &out)
+}
+
+// RemoveMachine takes another machine out of the org, as Leave does for this one.
+func (c Client) RemoveMachine(ctx context.Context, name string) error {
+	return c.call(ctx, "machines/remove", map[string]string{"name": name}, nil)
+}
+
 func do(ctx context.Context, client *http.Client, url, credential string, in, out any) error {
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Minute}

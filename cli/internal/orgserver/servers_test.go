@@ -182,3 +182,18 @@ func TestACallFollowsAMachineThatReconnectedToAnotherServer(t *testing.T) {
 		t.Fatalf("live connection got %d, stale one %d", now.sentCount(), old.sentCount())
 	}
 }
+
+// The server a removal reaches may not be the one holding the machine's connection; that one finds out
+// within a heartbeat or two, and still tells the daemon who removed it.
+func TestAMachineRemovedThroughAnotherServerHearsWhoRemovedIt(t *testing.T) {
+	a, b := twoServers(t)
+	laptop := a.add(a.token, &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	devbox := b.join(&fakeMachine{name: "devbox"})
+	waitFor(t, "A to hold the laptop", func() bool { s, ok, _ := a.server.store.Where("acme", "laptop"); return ok && s == a.server.ID })
+	if err := devbox.RemoveMachine(context.Background(), "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if reason := removedBy(t, "laptop", laptop, 3*heartbeat); reason != "devbox removed it" {
+		t.Fatalf("laptop's daemon was told %q", reason)
+	}
+}

@@ -87,48 +87,6 @@ func (s *Store) endWebSession(tok string) error {
 	return nil
 }
 
-// MachineInfo is a machine in an org, as the dashboard shows it.
-type MachineInfo struct {
-	Name     string `json:"name"`
-	Online   bool   `json:"online"`
-	JoinedAt string `json:"joined_at"`
-	// LastSeen is when the machine last reported its agents, in Unix milliseconds; 0 if it never has.
-	LastSeen int64 `json:"last_seen,omitempty"`
-	Agents   int   `json:"agents"`
-	// AddedBy is the name of the person the machine belongs to, if one does, and AddedByID their ID.
-	AddedBy   string `json:"added_by,omitempty"`
-	AddedByID string `json:"added_by_id,omitempty"`
-	// Accept is whose messages its daemon accepts (org, mine, or none); empty when it has not said.
-	Accept string `json:"accept,omitempty"`
-}
-
-// Machines lists an org's machines, whether each is connected now, and when each last reported.
-func (s *Store) Machines(org string) ([]MachineInfo, error) {
-	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END,
-			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept
-		FROM machines m
-		LEFT JOIN presence p ON p.org = m.org AND p.machine = m.name
-		LEFT JOIN servers v ON v.id = p.server
-		LEFT JOIN machine_owners o ON o.org = m.org AND o.machine = m.name
-		LEFT JOIN users u ON u.id = o.user_id
-		WHERE m.org = ? ORDER BY m.name`, time.Now().Add(-serverTTL).UnixMilli(), org)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []MachineInfo{}
-	for rows.Next() {
-		var m MachineInfo
-		var live int
-		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept); err != nil {
-			return nil, err
-		}
-		m.Online = live == 1
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
 func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/web/login", s.authed(s.handleWebLogin))
 	// The front page is the dashboard, except on the base host of a server whose dashboard has a host
@@ -163,7 +121,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/join/{code}", s.webAPI(person, s.handleWebJoin))
 	mux.HandleFunc("POST /api/join/{code}", s.webAPI(person, s.handleWebJoin))
 	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
-	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(person, s.handleWebRemoveMachine))
+	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(signedIn, s.handleWebRemoveMachine))
 	mux.HandleFunc("GET /api/activity", s.webAPI(signedIn, s.handleWebActivity))
 }
 
@@ -546,29 +504,6 @@ func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleWebRemoveMachine takes a machine out of the org: its credential stops working, its dashboard
-// sessions end, and its daemon is disconnected and told why. An owner may remove any machine; a member,
-// the machines they added.
-func (s *Server) handleWebRemoveMachine(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, role, ok := s.webOrg(w, r, c)
-	if !ok {
-		return
-	}
-	name := r.PathValue("name")
-	if role != roleOwner && !s.store.Owns(org, name, c.user.ID) {
-		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+", or whoever added "+name+", removes it")
-		return
-	}
-	if err := s.store.Leave(org, name); err != nil {
-		storeError(w, err)
-		return
-	}
-	s.disconnect(org, name, c.user.Name+" removed it")
-	s.log.Info("machine removed", "org", org, "machine", name, "user", c.user.ID)
-	s.record(r, org, Event{Event: evMachineRemoved, Actor: c.user.Name, Target: name})
-	w.WriteHeader(http.StatusNoContent)
-}
-
 type webState struct {
 	Org string `json:"org"`
 	// Machine is the machine the session speaks for; empty for a person.
@@ -582,7 +517,7 @@ type webState struct {
 	JoinCommand    string `json:"join_command"`
 	// Invites are the invites nobody has used yet, for an owner.
 	Invites      []PendingInvite      `json:"invites,omitempty"`
-	Machines     []MachineInfo        `json:"machines"`
+	Machines     []pool.MachineInfo   `json:"machines"`
 	Agents       []pool.Agent         `json:"agents"`
 	Integrations []extensions.Summary `json:"integrations"`
 	ModsOn       bool                 `json:"mods_on"`
@@ -593,7 +528,11 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	if !ok {
 		return
 	}
-	machines, err := s.store.Machines(org)
+	agents := s.agents(org)
+	if agents == nil {
+		agents = []pool.Agent{}
+	}
+	machines, err := s.machinesFor(org, remover{user: c.user, role: role, machine: c.machine}, agents)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -602,19 +541,6 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	if err != nil {
 		storeError(w, err)
 		return
-	}
-	agents := s.agents(org)
-	if agents == nil {
-		agents = []pool.Agent{}
-	}
-	count := map[string]int{}
-	for _, a := range agents {
-		if a.Role == pool.RoleMain {
-			count[a.Machine]++
-		}
-	}
-	for i := range machines {
-		machines[i].Agents = count[machines[i].Name]
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}

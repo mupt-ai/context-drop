@@ -148,7 +148,7 @@ func (s *Store) PollDevice(poll string) (m pool.JoinResponse, userID string, app
 		if n, _ := res.RowsAffected(); n == 0 { // another poll took it first
 			return errDeviceGone
 		}
-		if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at) VALUES (?, ?, ?, ?)`, m.Org, m.Machine, hash(m.Credential), now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at, added_by) VALUES (?, ?, ?, ?, ?)`, m.Org, m.Machine, hash(m.Credential), now(), userID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, m.Org, m.Machine, userID)

@@ -396,10 +396,13 @@ function renderMachines() {
   show("machines-panel", !none);
   show("machines-empty", none);
   if (none) noMachines("machines-empty");
-  show("th-added-by", !!me.user);
-  // An owner removes any machine; a member, the ones they added.
-  const removable = (m) => !!me.user && (state.role === "owner" || m.added_by_id === me.user.id);
-  const anyRemovable = state.machines.some(removable);
+  // Who added a machine is a person, or else the machine whose invite it joined with.
+  const addedBy = (m) => m.added_by || m.added_by_machine;
+  const anyAddedBy = !!me.user || state.machines.some(addedBy);
+  show("th-added-by", anyAddedBy);
+  // The server says which machines this session may remove: an owner any, a member the ones they added,
+  // and a machine's session the ones that take messages from the whole org or share its owner.
+  const anyRemovable = state.machines.some((m) => m.removable);
   show("th-machine-actions", anyRemovable);
   $("machines-rows").replaceChildren(...state.machines.map((m) =>
     el("tr", {},
@@ -409,8 +412,8 @@ function renderMachines() {
       m.accept ? el("td", { class: "muted" }, ACCEPTS[m.accept] || m.accept)
         : el("td", { class: "faint", title: "Its daemon hasn't said. One from before this choice takes messages from anyone in the org." }, "–"),
       el("td", { class: "muted wide" }, day(m.joined_at)),
-      me.user ? el("td", { class: "muted wide" }, m.added_by || "–") : null,
-      anyRemovable ? el("td", { class: "num" }, removable(m)
+      anyAddedBy ? el("td", { class: "muted wide" }, addedBy(m) || "–") : null,
+      anyRemovable ? el("td", { class: "num" }, m.removable
         ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMachine(m) }, "Remove") : null) : null,
     )));
   renderInvites("machine-invites", "machine-invite-rows", (i) => i.kind !== "person");
@@ -510,7 +513,7 @@ function describe(e) {
       if (e.detail === "init") return [t, " joined as the org's first machine"];
       return [t, " joined with the org's join token"];
     case "machine.left": return [a, " left the org"];
-    case "machine.removed": return [a, " removed ", t];
+    case "machine.removed": return e.detail ? [a, " (", e.detail, "'s machine) removed ", t] : [a, " removed ", t];
     case "invite.created": return [a, " made an invite for " + kind];
     case "invite.revoked": return [a, " revoked an invite for " + kind + " from ", t];
     case "person.joined": return [a, " joined with an invite from ", t];
@@ -988,7 +991,8 @@ function confirmRemoveMachine(m) {
     refresh();
   }) }, "Remove");
   openDialog("Remove " + m.name + "?", "",
-    el("p", { class: "dialog-text" }, m.name + "'s credential stops working and its daemon disconnects now, so the org can no longer reach its agents. To add it back, run context-drop join on it."),
+    el("p", { class: "dialog-text" }, m.name + "'s credential stops working and its daemon disconnects now, so the org can no longer reach its agents. To add it back, run ",
+      el("code", {}, "context-drop leave --force"), " and then ", el("code", {}, "context-drop join"), " on it."),
     el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
 
