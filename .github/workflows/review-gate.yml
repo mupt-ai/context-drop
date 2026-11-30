@@ -5,15 +5,22 @@ name: Review Gate
 # found something) and skipped do not pass.
 #
 # The result is posted as the `review-gate` commit status on the PR's head
-# commit, because runs triggered by check_run execute on the default branch
-# and their own check would never attach to the PR.
+# commit. Every trigger here runs this file as it is on the default branch, so
+# a PR cannot change the rule it is judged by (a `pull_request` run would use
+# the PR's own copy, which could post success). Nothing from the PR is checked
+# out or run. The triggers:
+# - pull_request_target: a PR is opened or pushed to, from a fork too.
+# - check_run: Cursor Bugbot finished.
+# - workflow_run of Review Event: a review was submitted or dismissed. GitHub
+#   has no default-branch trigger for reviews, so review-event.yml relays them.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
   check_run:
+    types: [completed]
+  workflow_run:
+    workflows: [Review Event]
     types: [completed]
 
 permissions:
@@ -35,11 +42,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PRS: ${{ github.event_name == 'check_run' && join(github.event.check_run.pull_requests.*.number, ' ') || github.event.pull_request.number }}
+          PRS: ${{ github.event.pull_request.number || join(github.event.check_run.pull_requests.*.number, ' ') || join(github.event.workflow_run.pull_requests.*.number, ' ') }}
+          SHA: ${{ github.event.check_run.head_sha || github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          for pr in $PRS; do
+          prs="$PRS"
+          # check_run and workflow_run leave pull_requests empty for a PR from a fork;
+          # find it by its head commit instead.
+          if [ -z "$prs" ] && [ -n "$SHA" ]; then
+            prs=$(gh api -X GET search/issues -f q="repo:$REPO is:pr is:open $SHA" --jq '.items[].number')
+          fi
+          for pr in $prs; do
             read -r sha author < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.head.sha) \(.user.login)"')
 
             # Latest decisive review per person, counted only on the head commit.
