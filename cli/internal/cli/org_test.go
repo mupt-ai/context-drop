@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,10 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("CONTEXT_DROP_HOME", home)
+	// No test may reach this computer's own service manager or home: `leave` alone would remove the
+	// developer's real daemon service.
+	userHome = func() (string, error) { return home, nil }
+	runCombined = func(name string, _ ...string) ([]byte, error) { return nil, errors.New("tests do not run " + name) }
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
@@ -169,7 +174,9 @@ func TestOrgIDsAreNeverLocalIDs(t *testing.T) {
 
 func TestShareDirsExpandsHome(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	old := userHome
+	t.Cleanup(func() { userHome = old })
+	userHome = func() (string, error) { return home, nil }
 	if err := os.Mkdir(filepath.Join(home, "work"), 0o755); err != nil {
 		t.Fatal(err)
 	}
