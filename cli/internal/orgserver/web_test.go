@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -145,7 +146,8 @@ func (b *browser) call(method, path string, header bool, in, out any) int {
 func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
-	laptop := o.join(&fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}})
+	machine := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop := o.join(machine)
 	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "devbox"); err != nil {
 		t.Fatal(err)
 	}
@@ -174,9 +176,30 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	if st.Org != "acme" || st.Machine != "laptop" || len(st.Machines) != 2 || !st.Machines[1].Online || st.Machines[1].Agents != 1 || st.Machines[0].Online {
 		t.Fatalf("state = %+v", st)
 	}
-	var read pool.ReadResult
-	if code := b.call("POST", "read", true, map[string]any{"id": "laptop/cc-00000001"}, &read); code != http.StatusOK || len(read.Entries) == 0 {
-		t.Fatalf("read: %d %+v", code, read)
+	// A busy agent's transcript reaches the dashboard as `read` prints it: the last few tool calls of a
+	// run, counting the rest, and a compaction without its long summary. A machine from before the
+	// dashboard asked it to cut tool calls is cut by the server instead.
+	busy := []pool.Entry{
+		{Type: "compacted", Trigger: "auto", Summary: strings.Repeat("summary ", 4000), Time: "2026-11-17T10:00:00Z"},
+		{Type: "user", Text: "run the tests", Time: "2026-11-17T10:01:00Z"},
+	}
+	for i := range 10 {
+		busy = append(busy, pool.Entry{Type: "tool", Name: "Bash", Input: fmt.Sprintf("go test ./pkg%d", i), Time: fmt.Sprintf("2026-11-17T10:%02d:00Z", 2+i)})
+	}
+	for _, old := range []bool{false, true} {
+		machine.mu.Lock()
+		machine.withoutTools, machine.entries = old, busy
+		machine.mu.Unlock()
+		var read pool.ReadResult
+		if code := b.call("POST", "read", true, map[string]any{"id": "laptop/cc-00000001"}, &read); code != http.StatusOK {
+			t.Fatalf("read: %d", code)
+		}
+		got := read.Entries
+		if len(got) != 2+pool.ToolsShown || got[0].Type != "compacted" || got[0].Summary != "" || got[2].Earlier != 10-pool.ToolsShown || got[2].Since != "2026-11-17T10:02:00Z" ||
+			got[2].Input != fmt.Sprintf("go test ./pkg%d", 10-pool.ToolsShown) || got[3].Earlier != 0 ||
+			machine.reads[len(machine.reads)-1].Tools != pool.ToolsShown {
+			t.Fatalf("read from a machine without tool cuts=%t: %+v", old, got)
+		}
 	}
 	var inv pool.Invite
 	if code := b.call("POST", "invite", true, nil, &inv); code != http.StatusCreated || !strings.HasPrefix(inv.Token, "cdi_") {

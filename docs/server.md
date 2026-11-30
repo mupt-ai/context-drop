@@ -134,7 +134,7 @@ context-drop invite    # prints the join command for the next machine
 
 With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start an org without the admin token, up to 5 an hour from each address. Without it and without an admin token, nobody can start one. Members make invites (`context-drop invite`, or the dashboard): each adds one machine, within 24 hours. An owner sees the invites nobody has used and can revoke them. `POST /v1/orgs` with the admin token still makes an org with an org-wide join token (`POST /v1/orgs/acme/join-token` replaces it), for scripts.
 
-Each org has a dashboard at the root of the server (`/`), which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages, invites, Slack and Linear, and the org's activity.
+Each org has a dashboard at the root of the server (`/`), which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages (as `context-drop read` prints them: each run of tool calls cut to its last four, counting the rest, so a busy agent's transcript stays small), invites, Slack and Linear, and the org's activity.
 
 Getting a machine into an org is close to running commands on every machine in it, since a message becomes an agent's next prompt. So:
 

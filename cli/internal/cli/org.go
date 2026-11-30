@@ -511,9 +511,6 @@ func orgRead(ctx context.Context, m pool.Membership, machine, session string, op
 	return (pool.Client{Membership: m}).Read(ctx, machine+"/"+session, opts)
 }
 
-// shownTools is how many of a run of tool calls read prints; the rest are counted.
-const shownTools = 4
-
 // printEntries prints a transcript: each prompt and reply in full, and each run of tool calls between them
 // as its last few calls, one line each.
 func printEntries(w io.Writer, entries []pool.Entry) {
@@ -521,6 +518,7 @@ func printEntries(w io.Writer, entries []pool.Entry) {
 		fmt.Fprintln(w, "(no messages)")
 		return
 	}
+	entries = pool.CollapseTools(entries, pool.ToolsShown)
 	for i := 0; i < len(entries); {
 		if i > 0 {
 			fmt.Fprintln(w)
@@ -545,15 +543,19 @@ func printEntries(w io.Writer, entries []pool.Entry) {
 	}
 }
 
+// printTools prints a collapsed run of tool calls: how many there were, then the last few.
 func printTools(w io.Writer, tools []pool.Entry) {
 	calls := "1 tool call"
-	if len(tools) > 1 {
-		calls = fmt.Sprintf("%d tool calls", len(tools))
+	if n := len(tools) + tools[0].Earlier; n > 1 {
+		calls = fmt.Sprintf("%d tool calls", n)
 	}
-	fmt.Fprintf(w, "── %s%s\n", calls, entryStamp(tools[0]))
-	if hidden := len(tools) - shownTools; hidden > 0 {
-		fmt.Fprintf(w, "  … %d earlier\n", hidden)
-		tools = tools[hidden:]
+	start := tools[0]
+	if start.Since != "" {
+		start.Time = start.Since
+	}
+	fmt.Fprintf(w, "── %s%s\n", calls, entryStamp(start))
+	if tools[0].Earlier > 0 {
+		fmt.Fprintf(w, "  … %d earlier\n", tools[0].Earlier)
 	}
 	for _, e := range tools {
 		line := "  " + e.Name

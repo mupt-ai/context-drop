@@ -135,7 +135,9 @@ func TestReadShowsWhatABusyAgentIsDoing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{id + " · pi", "Lint is clean.", "now run the tests", "6 tool calls", "… 2 earlier",
+	// The run is stamped with its first call, though only the last four are listed.
+	started := "6 tool calls · " + time.Date(2026, 11, 3, 5, 5, 0, 0, time.UTC).Local().Format("Jan 2 15:04")
+	for _, want := range []string{id + " · pi", "Lint is clean.", "now run the tests", started, "… 2 earlier",
 		"bash: go test ./pkg3  → result 3", "bash: go test ./pkg5  ✗ result 5", "bash: go test ./pkg6\n"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("read -n 2 lacks %q:\n%s", want, stdout)
