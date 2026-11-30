@@ -31,7 +31,7 @@ It finds sessions from each agent's own on-disk state and running processes, so 
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mupt-ai/context-drop/main/cli/install.sh | bash
+curl -fsSL https://contextdrop.dev/install.sh | bash
 ```
 
 ### Get your team on it

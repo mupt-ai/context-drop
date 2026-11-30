@@ -18,6 +18,7 @@ Only when one server is not enough, set `CONTEXT_DROP_DATABASE_URL` to a Postgre
 ## API
 
 - `GET /health` and `GET /healthz` return `ok`.
+- `GET /install.sh` returns the CLI installer, so people install from your server as they do from contextdrop.dev: `curl -fsSL https://your-server/install.sh | bash`. Your home page and dashboard show that command.
 - `POST /v1/drops` uploads a non-empty body. It accepts anonymous uploads when `CONTEXT_DROP_UPLOAD_TOKEN` is unset; otherwise it requires `Authorization: Bearer <CONTEXT_DROP_UPLOAD_TOKEN>` and accepts `X-Filename`, `Content-Type`, and `X-TTL` headers.
 - `GET /d/<opaque-id>` downloads a file until its TTL expires. Anyone with the unguessable URL can open it; expired links return `410 Gone`.
 

@@ -100,7 +100,6 @@ function agentLogo(kind) {
 const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).map((k) =>
   el("li", { class: "chip" }, icon(k, "agent-logo"), KINDS[k])));
 
-const INSTALL = "curl -fsSL https://raw.githubusercontent.com/mupt-ai/context-drop/main/cli/install.sh | bash";
 const DOCS = "https://github.com/mupt-ai/context-drop/blob/main/docs/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
@@ -275,7 +274,7 @@ function fillEmpty(id, key, ...nodes) {
 function joinSteps() {
   if (me.user) {
     return [el("ol", { class: "steps-list copies" },
-      el("li", {}, step(1, "Install Context Drop", INSTALL)),
+      el("li", {}, step(1, "Install Context Drop", state.install_command)),
       el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command)))];
   }
   return [addMachineButton()];
@@ -953,7 +952,7 @@ async function addMachine(button) {
   if (me.user) {
     return openDialog("Add a Machine", "Run these on the new machine. Joining sets it up: the daemon, and Context Drop's tools in its agents.",
       el("ol", { class: "steps-list" },
-        el("li", {}, step(1, "Install Context Drop", INSTALL)),
+        el("li", {}, step(1, "Install Context Drop", state.install_command)),
         el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command))));
   }
   await working(button, () => inviteDialog("Invite a Machine", "Run this on the new machine. It joins the org and sets the machine up.",

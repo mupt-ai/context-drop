@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	contextdrop "contextdrop.dev/context-drop"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -149,6 +150,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /mark.svg", handleWebAsset("web/mark.svg", "image/svg+xml"))
 	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
+	mux.HandleFunc("GET /install.sh", handleInstallScript)
 	mux.HandleFunc("GET /api/me", s.webAPI(anyone, s.handleWebMe))
 	mux.HandleFunc("POST /api/session", s.webAPI(anyone, s.handleWebSession))
 	mux.HandleFunc("DELETE /api/session", s.webAPI(signedIn, s.handleWebSignOut))
@@ -194,7 +196,8 @@ func (s *Server) consoleOrigin(r *http.Request) string {
 	return s.origin(r)
 }
 
-// handleHome serves the home page, with its links to this server's dashboard and its join command.
+// handleHome serves the home page, with its links to this server's dashboard, its install command,
+// and its join command.
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	page, err := webFiles.ReadFile("web/home.html")
 	if err != nil {
@@ -203,8 +206,25 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	webHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL), "{{join}}", html.EscapeString(joinCommand(s.origin(r), ""))).
+	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
+		"{{install}}", html.EscapeString(installCommand(s.origin(r))),
+		"{{join}}", html.EscapeString(joinCommand(s.origin(r), ""))).
 		WriteString(w, string(page))
+}
+
+// installCommand installs the CLI from a server's own copy of the installer.
+func installCommand(origin string) string {
+	return "curl -fsSL " + origin + "/install.sh | bash"
+}
+
+// handleInstallScript serves the installer itself, not a redirect to it, so curl without -L works. It
+// is cached briefly: a fix to it should reach people soon after a deploy.
+func handleInstallScript(w http.ResponseWriter, _ *http.Request) {
+	h := w.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Cache-Control", "public, max-age=300")
+	h.Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(contextdrop.InstallScript)
 }
 
 // webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
@@ -556,8 +576,10 @@ type webState struct {
 	// Role is the person's role in the org, and People who else is in it.
 	Role   string   `json:"role,omitempty"`
 	People []Person `json:"people"`
-	// JoinCommand is what a new machine runs to ask for approval in the browser.
-	JoinCommand string `json:"join_command"`
+	// InstallCommand installs the CLI on a new machine, and JoinCommand is what it then runs to ask for
+	// approval in the browser.
+	InstallCommand string `json:"install_command"`
+	JoinCommand    string `json:"join_command"`
 	// Invites are the invites nobody has used yet, for an owner.
 	Invites      []PendingInvite      `json:"invites,omitempty"`
 	Machines     []MachineInfo        `json:"machines"`
@@ -594,8 +616,8 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	for i := range machines {
 		machines[i].Agents = count[machines[i].Name]
 	}
-	out := webState{Org: org, Machine: c.machine, Role: role, People: people, JoinCommand: joinCommand(s.origin(r), ""),
-		Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}
+	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
+		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}
 	if role == roleOwner {
 		if out.Invites, err = s.store.PendingInvites(org); err != nil {
 			storeError(w, err)
