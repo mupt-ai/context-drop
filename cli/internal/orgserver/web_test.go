@@ -184,7 +184,7 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 		{Type: "user", Text: "run the tests", Time: "2026-11-17T10:01:00Z"},
 	}
 	for i := range 10 {
-		busy = append(busy, pool.Entry{Type: "tool", Name: "Bash", Input: fmt.Sprintf("go test ./pkg%d", i), Time: "2026-11-17T10:02:00Z"})
+		busy = append(busy, pool.Entry{Type: "tool", Name: "Bash", Input: fmt.Sprintf("go test ./pkg%d", i), Time: fmt.Sprintf("2026-11-17T10:%02d:00Z", 2+i)})
 	}
 	for _, old := range []bool{false, true} {
 		machine.mu.Lock()
@@ -195,7 +195,7 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 			t.Fatalf("read: %d", code)
 		}
 		got := read.Entries
-		if len(got) != 2+pool.ToolsShown || got[0].Type != "compacted" || got[0].Summary != "" || got[2].Earlier != 10-pool.ToolsShown ||
+		if len(got) != 2+pool.ToolsShown || got[0].Type != "compacted" || got[0].Summary != "" || got[2].Earlier != 10-pool.ToolsShown || got[2].Since != "2026-11-17T10:02:00Z" ||
 			got[2].Input != fmt.Sprintf("go test ./pkg%d", 10-pool.ToolsShown) || got[3].Earlier != 0 ||
 			machine.reads[len(machine.reads)-1].Tools != pool.ToolsShown {
 			t.Fatalf("read from a machine without tool cuts=%t: %+v", old, got)

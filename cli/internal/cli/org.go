@@ -549,7 +549,11 @@ func printTools(w io.Writer, tools []pool.Entry) {
 	if n := len(tools) + tools[0].Earlier; n > 1 {
 		calls = fmt.Sprintf("%d tool calls", n)
 	}
-	fmt.Fprintf(w, "── %s%s\n", calls, entryStamp(tools[0]))
+	start := tools[0]
+	if start.Since != "" {
+		start.Time = start.Since
+	}
+	fmt.Fprintf(w, "── %s%s\n", calls, entryStamp(start))
 	if tools[0].Earlier > 0 {
 		fmt.Fprintf(w, "  … %d earlier\n", tools[0].Earlier)
 	}

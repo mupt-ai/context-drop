@@ -69,8 +69,10 @@ type Entry struct {
 	Failed  bool   `json:"failed,omitempty"` // the tool call failed
 	Trigger string `json:"trigger,omitempty"`
 	Summary string `json:"summary,omitempty"`
-	// Earlier counts the tool calls just before this one that a read left out (ReadOptions.Tools).
-	Earlier int `json:"earlier,omitempty"`
+	// Earlier counts the tool calls just before this one that a read left out (ReadOptions.Tools), and
+	// Since is when the first of them was made: when the run of calls began.
+	Earlier int    `json:"earlier,omitempty"`
+	Since   string `json:"since,omitempty"`
 }
 
 // ReadOptions narrow a read.

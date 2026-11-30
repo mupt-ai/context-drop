@@ -367,7 +367,7 @@ function toolRun(tools) {
       result && el("span", { class: t.failed ? "tool-text tool-result failed" : "tool-text tool-result" }, result));
   });
   return el("div", { class: "entry tool" },
-    el("div", { class: "entry-meta" }, [total === 1 ? "1 tool call" : total + " tool calls", stamp(tools[0].time)].filter(Boolean).join(" · ")),
+    el("div", { class: "entry-meta" }, [total === 1 ? "1 tool call" : total + " tool calls", stamp(tools[0].since || tools[0].time)].filter(Boolean).join(" · ")),
     el("div", { class: "entry-body" }, earlier ? el("div", { class: "tool-more" }, "… " + earlier + " earlier") : null, lines));
 }
 

@@ -138,7 +138,7 @@ func Narrow(agent Agent, entries []Entry, opts ReadOptions) ReadResult {
 const ToolsShown = 4
 
 // CollapseTools keeps the last keep calls of each run of tool calls and counts the rest in the first kept
-// call's Earlier. Collapsing an already collapsed list changes nothing.
+// call's Earlier, with the run's start in its Since. Collapsing an already collapsed list changes nothing.
 func CollapseTools(entries []Entry, keep int) []Entry {
 	out := make([]Entry, 0, len(entries))
 	for i := 0; i < len(entries); {
@@ -153,9 +153,9 @@ func CollapseTools(entries []Entry, keep int) []Entry {
 		}
 		run := entries[i:j]
 		if hidden := len(run) - keep; hidden > 0 {
-			earlier := hidden + run[0].Earlier
+			earlier, since := hidden+run[0].Earlier, firstNonEmpty(run[0].Since, run[0].Time)
 			run = append([]Entry(nil), run[hidden:]...)
-			run[0].Earlier += earlier
+			run[0].Earlier, run[0].Since = run[0].Earlier+earlier, since
 		}
 		out = append(out, run...)
 		i = j
