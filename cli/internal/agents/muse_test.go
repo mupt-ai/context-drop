@@ -116,8 +116,14 @@ func TestMuseDiscoverListsLiveSessions(t *testing.T) {
 	id := "01a22e8f-655a-7ec2-82f2-ed216124f95e"
 	museTranscriptFile(t, home, id, museRows())
 	env := &Env{
-		Home:      home,
-		Getenv:    func(string) string { return "" },
+		Home: home,
+		// A fake binary, so the test does not depend on Muse being installed.
+		Getenv: func(k string) string {
+			if k == "CONTEXT_DROP_MUSE_BIN" {
+				return "/fake/bin/muse"
+			}
+			return ""
+		},
 		Processes: func(context.Context) (map[int]Process, error) { return map[int]Process{}, nil },
 		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 			if !strings.HasSuffix(name, "muse") {
