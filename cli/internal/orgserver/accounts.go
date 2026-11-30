@@ -382,8 +382,9 @@ var orgTables = []string{"machines", "machine_owners", "org_members", "invites",
 	"presence", "relay", "extension_state", "extension_keys", "audit"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
-// free again, and whoever takes it next starts from nothing. It returns the machines that were in it.
-func (s *Store) DeleteOrg(org string) (machines []string, err error) {
+// free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what
+// others keep for the org in this database. It returns the machines that were in it.
+func (s *Store) DeleteOrg(org string, also ...func(tx *db.Tx, org string) error) (machines []string, err error) {
 	err = s.inOrg(org, func(tx *db.Tx) error {
 		rows, err := tx.Query(`SELECT name FROM machines WHERE org = ? ORDER BY name`, org)
 		if err != nil {
@@ -403,6 +404,11 @@ func (s *Store) DeleteOrg(org string) (machines []string, err error) {
 		}
 		for _, table := range orgTables {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
+				return err
+			}
+		}
+		for _, fn := range also {
+			if err := fn(tx, org); err != nil {
 				return err
 			}
 		}

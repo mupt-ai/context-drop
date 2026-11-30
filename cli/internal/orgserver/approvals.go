@@ -138,10 +138,12 @@ func (s *Store) Approved(poll, org, machine string) (bool, error) {
 	return by != "", err
 }
 
-// TakeApproval spends an approval for the change it was given for, and no other: once.
+// TakeApproval spends an approval for the change it was given for, and no other: once, and only while
+// whoever gave it is still an owner.
 func (s *Store) TakeApproval(poll, org, machine string, c change) error {
 	return s.decide(`DELETE FROM approvals WHERE poll_hash = ? AND org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ?
-		AND approved_by <> '' AND expires > ?`, hash(poll), org, machine, c.action, c.subject, c.binding, time.Now().UnixMilli())
+		AND expires > ? AND approved_by IN (SELECT user_id FROM org_members WHERE org = ? AND role = ?)`,
+		hash(poll), org, machine, c.action, c.subject, c.binding, time.Now().UnixMilli(), org, roleOwner)
 }
 
 // approved reports whether a machine may make a change to its org now, and answers the request when

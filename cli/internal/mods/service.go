@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"contextdrop.dev/context-drop/internal/db"
 )
 
 // Capabilities a mod may list in `can`.
@@ -122,8 +124,8 @@ func summaryOf(m *Mod) Summary {
 	return Summary{Name: m.Name, Description: m.Description, Can: m.Can, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
 }
 
-// DeleteOrg removes an org's mods and what they stored.
-func (s *Service) DeleteOrg(org string) error { return s.store.DeleteOrg(org) }
+// DeleteOrg removes an org's mods and what they stored, in the transaction that deletes the org.
+func (s *Service) DeleteOrg(tx *db.Tx, org string) error { return s.store.DeleteOrg(tx, org) }
 
 // List returns the org's mods.
 func (s *Service) List(org string) ([]Summary, error) {

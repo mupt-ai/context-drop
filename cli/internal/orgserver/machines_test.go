@@ -183,6 +183,7 @@ func TestAMachinesConsoleSessionRemovesWhatItsMachineMay(t *testing.T) {
 	}
 	var st webState
 	waitFor(t, "the daemons to say what they accept", func() bool {
+		st = webState{} // decoding into the last answer would keep what this one leaves out
 		b.call("GET", "state", true, nil, &st)
 		return len(st.Machines) == 4 && st.Machines[0].Accept == pool.AcceptMine && st.Machines[3].Accept == pool.AcceptNone
 	})

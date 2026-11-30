@@ -381,6 +381,30 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 		t.Fatalf("using an approval twice: %d", status)
 	}
 
+	// An approval stands only while whoever gave it is an owner. An approval to connect is for the
+	// request that asked: here, to install the org's Slack app, not to make it another.
+	status, e = post(t, laptop, "slack/install", pool.ApprovalAsk, nil)
+	if status != http.StatusForbidden || e.Approval == nil {
+		t.Fatalf("asking to install the Slack app: %d %+v", status, e)
+	}
+	var bobID string
+	for _, p := range l.state(l.ada).People {
+		if p.Name == "Bob" {
+			bobID = p.ID
+		}
+	}
+	l.ada.call("POST", "people/"+bobID+"/role?org=lab", true, map[string]string{"role": "owner"}, nil)
+	if code := decide(l.bob, shown{Approval: *e.Approval}, true); code != http.StatusNoContent {
+		t.Fatalf("a new owner approving: %d", code)
+	}
+	if status, _ := post(t, laptop, "slack/setup", e.Approval.Poll, map[string]string{"config_token": "xoxe.xoxp-config", "name": "Another"}); status != http.StatusGone || len(fs.called("apps.manifest.create")) != 1 {
+		t.Fatalf("an approval to install, used to make another app: %d, %d apps made", status, len(fs.called("apps.manifest.create")))
+	}
+	l.ada.call("POST", "people/"+bobID+"/role?org=lab", true, map[string]string{"role": "member"}, nil)
+	if status, _ := post(t, laptop, "slack/install", e.Approval.Poll, nil); status != http.StatusGone {
+		t.Fatalf("using the approval of someone who is no longer an owner: %d", status)
+	}
+
 	// An owner disconnects in the console, with nobody to ask.
 	if code := l.bob.call("DELETE", "connections/linear?org=lab", true, nil, nil); code != http.StatusForbidden {
 		t.Fatalf("a member disconnecting Linear: %d", code)
@@ -400,6 +424,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 		"connection.added | laptop | Linear | Acme",
 		"change.approved | Ada Lovelace | laptop | slack.disconnect",
 		"connection.removed | laptop | Slack | ",
+		"change.approved | Bob | laptop | slack.connect",
 		"connection.removed | Ada Lovelace | Linear | ",
 	}
 	if got := logged(t, l.ada, "lab", evChangeApproved, evChangeDenied, evConnected, evDisconnected); strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -446,5 +471,17 @@ func TestAModDeploysOnceAnOwnerApprovesItsSource(t *testing.T) {
 	}
 	if status, e := post(t, laptop, "mods/deploy", e.Approval.Poll, map[string]string{"source": stuckMod}); status != http.StatusOK {
 		t.Fatalf("deploying the approved source: %d %+v", status, e)
+	}
+
+	// A deleted org's mods go with it: the next org of that name has none.
+	if code := l.ada.call("DELETE", "org?org=lab", true, map[string]string{"name": "lab"}, nil); code != http.StatusNoContent {
+		t.Fatalf("deleting the org: %d", code)
+	}
+	if code := l.ada.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusCreated {
+		t.Fatalf("making lab again: %d", code)
+	}
+	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg).Client
+	if n := mods(); n != 0 {
+		t.Fatalf("the new lab has %d mods", n)
 	}
 }

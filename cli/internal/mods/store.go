@@ -125,10 +125,10 @@ func (s *Store) Put(org string, meta Meta, source, author string) (Mod, error) {
 // kvLimit bounds one mod's key-value data.
 const kvLimit = 10 << 20
 
-// DeleteOrg removes every mod an org has, and their key-value data.
-func (s *Store) DeleteOrg(org string) error {
+// DeleteOrg removes every mod an org has, and their key-value data, as part of deleting the org.
+func (s *Store) DeleteOrg(tx *db.Tx, org string) error {
 	for _, table := range []string{"mods", "mod_kv"} {
-		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
 			return err
 		}
 	}

@@ -263,7 +263,7 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "give a Linear API key (this server has no Linear app)")
 		return
 	}
-	if !e.host.Approved(w, r, c, Name+".connect") {
+	if !e.host.Approved(w, r, c, Name+".connect", in.Key) { // with this key, or with the server's app
 		return
 	}
 	if in.Key == "" {
@@ -336,7 +336,7 @@ func (e *Ext) deleteWebhook(ctx context.Context, in Install) {
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect") {
+	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect", "") {
 		return
 	}
 	if _, err := e.Disconnect(r.Context(), c.Org); err != nil {

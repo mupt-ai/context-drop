@@ -63,7 +63,7 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "that is not an app configuration token; copy the access token (xoxe.xoxp-…) from "+configTokensPage)
 		return
 	}
-	if !e.host.Approved(w, r, c, Name+".connect") {
+	if !e.host.Approved(w, r, c, Name+".connect", "setup "+name) {
 		return
 	}
 	base := strings.TrimRight(e.host.PublicURL(), "/")

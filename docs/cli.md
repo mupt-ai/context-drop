@@ -97,7 +97,7 @@ Deploying the mod standup needs approval from an owner of dari.
 Approve on the console: https://console.contextdrop.dev/approve?code=ABCD-EFGH (code ABCD-EFGH)
 ```
 
-The page shows the machine that asks, what it asks to do, the address it asked from, and the code to check against the terminal. Only an owner can approve or turn it down; a member sees who the owners are. The command goes ahead as soon as an owner approves, and fails if they turn it down or ten minutes pass. One approval covers that one change: a deploy is approved by its source, so different code under the same name asks again. Activity records who asked and who answered.
+The page shows the machine that asks, what it asks to do, the address it asked from, and the code to check against the terminal. Only an owner can approve or turn it down; a member sees who the owners are. The command goes ahead as soon as an owner approves, and fails if they turn it down or ten minutes pass. One approval covers that one change, by that machine: a deploy is approved by its source, so different code under the same name asks again, and `linear install` by its key. It stands only while whoever gave it is still an owner. Activity records who asked and who answered.
 
 Owners make these changes without asking anyone: in the console they disconnect Slack or Linear (Connections), remove machines (Machines), make someone an owner or a member, and delete the org (People). A server with no sign-in has no owners, so nothing there waits for approval.
 

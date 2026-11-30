@@ -178,7 +178,7 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		return
 	}
 	// The link is what connects a workspace, so an owner approves before the machine gets it.
-	if !e.host.Approved(w, r, c, Name+".connect") {
+	if !e.host.Approved(w, r, c, Name+".connect", "install") {
 		return
 	}
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": link})
@@ -237,7 +237,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect") {
+	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect", "") {
 		return
 	}
 	if err := e.uninstall(c.Org); err != nil {

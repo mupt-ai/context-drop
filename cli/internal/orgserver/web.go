@@ -11,6 +11,7 @@ import (
 	"time"
 
 	contextdrop "contextdrop.dev/context-drop"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -560,15 +561,14 @@ func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c we
 			}
 		}
 	}
-	machines, err := s.store.DeleteOrg(org)
+	var also []func(tx *db.Tx, org string) error
+	if s.Mods != nil {
+		also = append(also, s.Mods.DeleteOrg)
+	}
+	machines, err := s.store.DeleteOrg(org, also...)
 	if err != nil {
 		storeError(w, err)
 		return
-	}
-	if s.Mods != nil {
-		if err := s.Mods.DeleteOrg(org); err != nil {
-			s.log.Warn("org deletion: mods not deleted", "org", org, "err", err)
-		}
 	}
 	for _, name := range machines {
 		s.disconnect(org, name, c.user.Name+" deleted the org")

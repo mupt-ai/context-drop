@@ -81,8 +81,10 @@ type Host interface {
 	// Authed admits requests carrying a credential for the org in the path, a machine's or a mod's.
 	Authed(func(http.ResponseWriter, *http.Request, Caller)) http.HandlerFunc
 	// Approved reports whether a machine may make a change that the org's owners approve once it has
-	// any, such as "slack.connect"; when not, it has answered the request.
-	Approved(w http.ResponseWriter, r *http.Request, c Caller, action string) bool
+	// any, such as "slack.connect"; when not, it has answered the request. An approval is for the
+	// request that asked for it: the same action and the same what, which says which of the ways to
+	// make the change this is, and may be a secret, since only a hash of it is kept.
+	Approved(w http.ResponseWriter, r *http.Request, c Caller, action, what string) bool
 	// Deliver pushes text into one agent's session, as its next prompt.
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
 	// Connection adds to an org's activity log that by connected the extension (name, such as

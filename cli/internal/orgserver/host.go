@@ -83,8 +83,8 @@ func (h host) Authed(fn func(http.ResponseWriter, *http.Request, extensions.Call
 	return h.s.authed(func(w http.ResponseWriter, r *http.Request, c caller) { fn(w, r, c.ext()) })
 }
 
-func (h host) Approved(w http.ResponseWriter, r *http.Request, c extensions.Caller, action string) bool {
-	return h.s.approved(w, r, c.Org, c.Machine, change{action: action})
+func (h host) Approved(w http.ResponseWriter, r *http.Request, c extensions.Caller, action, what string) bool {
+	return h.s.approved(w, r, c.Org, c.Machine, change{action: action, binding: hash(what)})
 }
 
 func (h host) Deliver(ctx context.Context, org, agent, text, from string) *pool.Error {
