@@ -88,8 +88,12 @@ function status(kind, label) {
 }
 
 // agentLogo is an agent's own mark, named for screen readers.
+// AGENT_MARKS are the kinds with their own mark; the rest show the generic bot.
+const AGENT_MARKS = ["claude", "codex", "pi", "opencode"];
+
 function agentLogo(kind) {
-  const svg = icon(KINDS[kind] ? kind : "bot", KINDS[kind] ? "agent-logo" : "icon agent-logo");
+  const marked = AGENT_MARKS.includes(kind);
+  const svg = icon(marked ? kind : "bot", marked ? "agent-logo" : "icon agent-logo");
   svg.removeAttribute("aria-hidden");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", KINDS[kind] || kind);

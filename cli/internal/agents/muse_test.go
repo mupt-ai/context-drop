@@ -115,6 +115,7 @@ func TestMuseDiscoverListsLiveSessions(t *testing.T) {
 	home := t.TempDir()
 	id := "01a22e8f-655a-7ec2-82f2-ed216124f95e"
 	museTranscriptFile(t, home, id, museRows())
+	procs := map[int]Process{}
 	env := &Env{
 		Home: home,
 		// A fake binary, so the test does not depend on Muse being installed.
@@ -124,7 +125,7 @@ func TestMuseDiscoverListsLiveSessions(t *testing.T) {
 			}
 			return ""
 		},
-		Processes: func(context.Context) (map[int]Process, error) { return map[int]Process{}, nil },
+		Processes: func(context.Context) (map[int]Process, error) { return procs, nil },
 		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 			if !strings.HasSuffix(name, "muse") {
 				return nil, errors.New("no multiplexer in tests")
@@ -132,12 +133,30 @@ func TestMuseDiscoverListsLiveSessions(t *testing.T) {
 			return []byte(`{"sessions":[{"sessionId":"` + id + `","name":"indigo-nova","workspaceLabel":"repo"}]}`), nil
 		},
 	}
+	// The registry's PID now belongs to an unrelated process: it must not be used.
+	if err := os.MkdirAll(filepath.Join(home, ".local", "share", "muse", "runtime", "muse", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg := filepath.Join(home, ".local", "share", "muse", "runtime", "muse", "sessions", id+".json")
+	if err := os.WriteFile(reg, []byte(`{"process_generation_hint":"pid=4242"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	procs[4242] = Process{PID: 4242, Command: "/usr/bin/some-other-tool"}
 	sessions, err := museProvider{}.Discover(context.Background(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(sessions) != 1 {
 		t.Fatalf("sessions = %+v", sessions)
+	}
+	if sessions[0].PID != 0 {
+		t.Fatalf("reused PID accepted: %+v", sessions[0])
+	}
+	// And once the PID belongs to Muse, it is used.
+	procs[4242] = Process{PID: 4242, Command: "/Users/x/.local/bin/muse-bin-1.4.25 --provider meta"}
+	sessions, err = museProvider{}.Discover(context.Background(), env)
+	if err != nil || len(sessions) != 1 || sessions[0].PID != 4242 {
+		t.Fatalf("live muse PID not used: %+v, %v", sessions, err)
 	}
 	s := sessions[0]
 	if s.Agent != Muse || s.NativeID != id || s.Name != "indigo-nova" || s.Cwd != "/work/repo" || s.Status != StatusIdle {

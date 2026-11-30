@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -65,6 +66,13 @@ func (e *Env) museRegistryPID(id string) int {
 	return pid
 }
 
+// isMuseProcess reports whether a command line runs Muse Code: the launcher
+// `muse` or its binary `muse-bin-<version>`.
+func isMuseProcess(command string) bool {
+	base := commandBase(command)
+	return base == "muse" || strings.HasPrefix(base, "muse-bin")
+}
+
 func (museProvider) Discover(ctx context.Context, env *Env) ([]Session, error) {
 	bin := env.Bin("muse")
 	if _, err := exec.LookPath(bin); err != nil && bin == "muse" {
@@ -104,9 +112,11 @@ func (museProvider) Discover(ctx context.Context, env *Env) ([]Session, error) {
 				s.StartedAt = info.started
 			}
 		}
+		// The registry's PID is only a hint: a PID is reused once its process
+		// exits, so it counts only while a Muse process still holds it.
 		if pid := env.museRegistryPID(l.SessionID); pid > 0 {
-			s.PID = pid
-			if p, ok := procs[pid]; ok {
+			if p, ok := procs[pid]; ok && isMuseProcess(p.Command) {
+				s.PID = pid
 				s.TTY = p.TTY
 				if s.StartedAt.IsZero() {
 					s.StartedAt = p.Start
