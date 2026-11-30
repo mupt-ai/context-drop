@@ -69,6 +69,8 @@ type Entry struct {
 	Failed  bool   `json:"failed,omitempty"` // the tool call failed
 	Trigger string `json:"trigger,omitempty"`
 	Summary string `json:"summary,omitempty"`
+	// Earlier counts the tool calls just before this one that a read left out (ReadOptions.Tools).
+	Earlier int `json:"earlier,omitempty"`
 }
 
 // ReadOptions narrow a read.
@@ -76,6 +78,7 @@ type ReadOptions struct {
 	Last  int    `json:"last,omitempty"`  // only the last N messages, with the tool calls among and after them
 	All   bool   `json:"all,omitempty"`   // every context run, not just the current one
 	After string `json:"after,omitempty"` // only entries newer than this cursor
+	Tools int    `json:"tools,omitempty"` // only the last N of each run of tool calls; see Entry.Earlier
 }
 
 // ReadResult is what `read` returns.

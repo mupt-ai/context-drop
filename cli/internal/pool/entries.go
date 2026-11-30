@@ -120,6 +120,9 @@ func Narrow(agent Agent, entries []Entry, opts ReadOptions) ReadResult {
 		entries = kept
 	}
 	entries = agents.KeepLast(entries, opts.Last, func(e Entry) bool { return e.Type != "tool" && e.Type != "compacted" })
+	if opts.Tools > 0 {
+		entries = CollapseTools(entries, opts.Tools)
+	}
 	if entries == nil {
 		entries = []Entry{}
 	}
@@ -128,4 +131,34 @@ func Narrow(agent Agent, entries []Entry, opts ReadOptions) ReadResult {
 		res.Cursor = opts.After
 	}
 	return res
+}
+
+// ToolsShown is how many of a run of tool calls a reader is shown: what the agent is doing now, without
+// the hundreds of calls a busy agent makes between two messages.
+const ToolsShown = 4
+
+// CollapseTools keeps the last keep calls of each run of tool calls and counts the rest in the first kept
+// call's Earlier. Collapsing an already collapsed list changes nothing.
+func CollapseTools(entries []Entry, keep int) []Entry {
+	out := make([]Entry, 0, len(entries))
+	for i := 0; i < len(entries); {
+		if entries[i].Type != "tool" {
+			out = append(out, entries[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(entries) && entries[j].Type == "tool" {
+			j++
+		}
+		run := entries[i:j]
+		if hidden := len(run) - keep; hidden > 0 {
+			earlier := hidden + run[0].Earlier
+			run = append([]Entry(nil), run[hidden:]...)
+			run[0].Earlier += earlier
+		}
+		out = append(out, run...)
+		i = j
+	}
+	return out
 }

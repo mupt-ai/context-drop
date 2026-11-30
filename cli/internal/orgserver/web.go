@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -642,13 +643,26 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	if in.Last <= 0 || in.Last > 100 {
 		in.Last = 30
 	}
-	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: pool.ReadOptions{Last: in.Last}})
+	// A busy agent makes hundreds of tool calls between two messages; the console shows the last few of
+	// each run, like `read`, and so does the machine that answers.
+	opts := pool.ReadOptions{Last: in.Last, Tools: pool.ToolsShown}
+	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts})
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(out)
+	var res pool.ReadResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
+		return
+	}
+	// A machine that predates ReadOptions.Tools sends every call. The console shows a compaction as a
+	// marker, so its summary, often tens of kilobytes, stays on the machine.
+	res.Entries = pool.CollapseTools(res.Entries, pool.ToolsShown)
+	for i := range res.Entries {
+		res.Entries[i].Summary = ""
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // handleWebInvite makes an invite for machines, as `context-drop invite` does.

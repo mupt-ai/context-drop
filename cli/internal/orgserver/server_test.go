@@ -26,6 +26,11 @@ type fakeMachine struct {
 	agents []pool.Agent
 	sent   []pool.LocalSend
 	asked  []pool.LocalAsk
+	// entries replaces the default transcript; withoutTools reads like a machine that predates
+	// ReadOptions.Tools.
+	entries      []pool.Entry
+	withoutTools bool
+	reads        []pool.ReadOptions
 }
 
 func (f *fakeMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
@@ -42,12 +47,21 @@ func (f *fakeMachine) Agents(context.Context) ([]pool.Agent, error) {
 }
 
 func (f *fakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads = append(f.reads, in.ReadOptions)
 	for _, a := range f.agents {
 		if a.ID == f.name+"/"+in.ID {
 			entries := []pool.Entry{
 				{Type: "user", Text: "fix the tests", Time: "2026-11-17T10:00:00Z"},
 				{Type: "compacted", Trigger: "auto", Time: "2026-11-17T11:00:00Z"},
 				{Type: "assistant", Text: "tests pass", Time: "2026-11-17T12:00:00Z"},
+			}
+			if f.entries != nil {
+				entries = f.entries
+			}
+			if f.withoutTools {
+				in.Tools = 0
 			}
 			return pool.Narrow(a, entries, in.ReadOptions), nil
 		}

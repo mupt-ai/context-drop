@@ -326,16 +326,53 @@ async function loadMessages(id) {
   // Stay on the newest message unless the reader scrolled up.
   const follow = row.seen === undefined || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
   row.seen = seen;
-  box.replaceChildren(...(note ? [el("p", { class: "muted" }, note)] : entries.map(entry)));
+  box.replaceChildren(...(note ? [el("p", { class: "muted" }, note)] : transcript(entries)));
   if (follow) box.scrollTop = box.scrollHeight;
 }
 
+// transcript draws an agent's entries as `context-drop read` prints them: each message in full, and each
+// run of tool calls as one block of its last few calls, a line each. The server sends only those few and
+// counts the rest in the first one's `earlier`.
+function transcript(entries) {
+  const nodes = [];
+  for (let i = 0; i < entries.length; ) {
+    let j = i;
+    while (j < entries.length && entries[j].type === "tool") j++;
+    if (j > i) {
+      nodes.push(toolRun(entries.slice(i, j)));
+      i = j;
+    } else nodes.push(entry(entries[i++]));
+  }
+  return nodes;
+}
+
 function entry(e) {
-  const label = { user: "Prompt", assistant: "Agent", tool: "Tool", compacted: "Compacted", recap: "Recap", error: "Error" }[e.type] || e.type;
-  const text = e.type === "tool" ? (e.name || "") + " " + (e.input || "") : e.text || e.summary || "";
-  const time = e.time ? new Date(e.time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-  const kind = ["tool", "error"].includes(e.type) ? " " + e.type : "";
-  return el("div", { class: "entry" + kind }, el("div", { class: "entry-meta" }, [label, e.from, time].filter(Boolean).join(" · ")), el("div", { class: "entry-body" }, text));
+  const label = { user: "Prompt", assistant: "Agent", compacted: "Compacted", recap: "Recap", error: "Error" }[e.type] || e.type;
+  const text = e.type === "compacted" ? "The conversation was compacted; what came before was summarized." : e.text || "";
+  const kind = e.type === "error" ? " error" : "";
+  return el("div", { class: "entry" + kind }, el("div", { class: "entry-meta" }, [label, e.from, stamp(e.time)].filter(Boolean).join(" · ")), el("div", { class: "entry-body" }, text));
+}
+
+function toolRun(tools) {
+  const earlier = tools[0].earlier || 0;
+  const total = tools.length + earlier;
+  const lines = tools.map((t) => {
+    const what = (t.name || "") + (t.input ? ": " + t.input : "");
+    const result = t.failed ? "✗ " + (t.result || "failed") : t.result ? "→ " + t.result : "";
+    const clock = t.time ? new Date(t.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+    // The result gets its own line, so a long command never hides what came back.
+    return el("div", { class: "tool-line", title: [what, result].filter(Boolean).join("\n") },
+      el("span", { class: "tool-time" }, clock),
+      el("span", { class: "tool-text" }, what),
+      result && el("span", { class: t.failed ? "tool-text tool-result failed" : "tool-text tool-result" }, result));
+  });
+  return el("div", { class: "entry tool" },
+    el("div", { class: "entry-meta" }, [total === 1 ? "1 tool call" : total + " tool calls", stamp(tools[0].time)].filter(Boolean).join(" · ")),
+    el("div", { class: "entry-body" }, earlier ? el("div", { class: "tool-more" }, "… " + earlier + " earlier") : null, lines));
+}
+
+function stamp(time) {
+  return time ? new Date(time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 }
 
 function renderTiles() {
