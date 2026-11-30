@@ -496,7 +496,7 @@ func TestOpenCodeLiveRuleAndSend(t *testing.T) {
 				{"type":"assistant","time":{"created":3},"content":[
 					{"type":"text","text":"Looking."},
 					{"type":"tool","name":"read","state":{"status":"error","input":{"path":"app/v1.py"},"error":{"message":"File not found: app/v1.py"}}},
-					{"type":"tool","name":"glob","state":{"status":"completed","input":{"pattern":"**/Dockerfile*"},"content":[{"type":"text","text":"/w/Dockerfile"}]}},
+					{"type":"tool","name":"glob","state":{"status":"completed","input":{"pattern":"**/Dockerfile*","path":"/w"},"content":[{"type":"text","text":"/w/Dockerfile"}]}},
 					{"type":"tool","name":"bash","state":{"status":"running","input":{"command":"make build"}}},
 					{"type":"reasoning","text":"thinking"}]},
 				{"type":"idle","time":{"created":2}},
