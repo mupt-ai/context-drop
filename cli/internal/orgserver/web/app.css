@@ -171,11 +171,27 @@ a { color: inherit; }
 .notice.warning { border-color: hsl(var(--warning) / 0.4); background: hsl(var(--warning) / 0.1); color: hsl(var(--warning)); }
 .note { font-size: 12px; line-height: 18px; color: hsl(var(--faint)); }
 
-/* A command with a button that copies it, under a label if it has one. */
+/* A command or link you click to copy. */
 .copy + .copy { margin-top: 12px; }
 .copy .label { margin-bottom: 6px; font-size: 12px; color: hsl(var(--faint)); }
-.code-row { display: flex; align-items: flex-start; gap: 8px; }
-.code-row .code { flex: 1; min-width: 0; padding: 5px 12px; }
+.command {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 12px 9px 14px;
+  border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.025);
+  color: hsl(var(--foreground)); font: 12.5px/20px var(--mono); text-align: left; cursor: pointer;
+  transition: border-color .2s ease, background-color .2s ease;
+}
+.command:hover { border-color: hsl(var(--brand) / 0.45); background: hsl(var(--foreground) / 0.05); }
+.command .prompt { flex-shrink: 0; color: hsl(var(--faint)); user-select: none; }
+.command .text { flex: 1; min-width: 0; overflow-wrap: break-word; }
+.command .piece { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.command .icon { flex-shrink: 0; width: 14px; height: 14px; margin-top: 3px; color: hsl(var(--faint)); transition: color .15s; }
+.command:hover .icon { color: hsl(var(--foreground)); }
+.command.copied { border-color: hsl(var(--brand) / 0.45); }
+.command.copied .icon { color: hsl(var(--brand)); }
+/* Numbered steps, each over its command. */
+.steps-list { display: grid; gap: 16px; padding: 0; margin: 0; list-style: none; }
+.step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.step-n { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 20px; height: 20px; border: 1px solid hsl(var(--input)); border-radius: 50%; font-size: 11px; font-weight: 550; color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
 
 /* The wordmark: the round mark beside the name. */
 .wordmark { display: inline-flex; align-items: center; gap: 10px; min-width: 0; border-radius: 6px; color: hsl(var(--foreground)); font-size: 15px; font-weight: 550; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
@@ -333,11 +349,11 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 .conn .link { justify-self: start; margin-top: 4px; font-size: 13px; }
 
 /* Dialog */
-dialog { width: calc(100% - 32px); max-width: 560px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); color: inherit; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
+dialog { width: calc(100% - 32px); max-width: 520px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); color: inherit; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
 dialog:focus { outline: none; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
 .dialog-in { padding: 24px; }
-.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .dialog-head .icon-btn { margin: -4px -8px -4px 0; }
 .dialog-text { color: hsl(var(--muted-foreground)); }
 #dialog-body > .note { margin-top: 12px; }
@@ -377,7 +393,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
   .agents th:nth-child(4), .agents td:nth-child(4) { display: none; }
   .agents th:nth-child(1) { width: 68%; }
   .agents th:nth-child(2) { width: 32%; }
-  .code-row { flex-direction: column; align-items: stretch; }
   .wide { display: none; }
   .page-head { flex-wrap: wrap; }
   .solo { padding-top: 32px; }
@@ -399,19 +414,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
 .hero-actions .btn { height: 40px; padding: 0 18px; }
 .steps { display: grid; gap: 16px; min-width: 0; }
 .step-label { margin-bottom: 8px; font-size: 12px; color: hsl(var(--faint)); }
-/* A command you click to copy. */
-.command {
-  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 11px 12px 11px 14px;
-  border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.025);
-  color: hsl(var(--foreground)); font: 13px/1.6 var(--mono); text-align: left; cursor: pointer;
-  transition: border-color .3s ease, background-color .3s ease;
-}
-.command:hover { border-color: hsl(var(--brand) / 0.45); background: hsl(var(--foreground) / 0.05); }
-.command .prompt { flex-shrink: 0; color: hsl(var(--faint)); user-select: none; }
-.command .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.command .icon { flex-shrink: 0; width: 14px; height: 14px; margin-top: 3px; color: hsl(var(--faint)); }
-.command:hover .icon { color: hsl(var(--foreground)); }
-.command.copied .icon { color: hsl(var(--brand)); }
 .steps .note { font-size: 13px; line-height: 20px; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 72px var(--gutter) 0; border: 1px solid hsl(var(--border)); }
 .facts > div { padding: 28px 28px 32px; }

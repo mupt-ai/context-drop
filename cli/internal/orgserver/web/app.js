@@ -184,18 +184,25 @@ async function copyText(text, node, done) {
   }, 2000));
 }
 
-// copyRow is a command or link with a button that copies it, under a label if it has one.
+// copyRow is a command or link in a box that copies it when clicked, under a label if it has one. A
+// long one wraps at a space or after a slash, never inside a word or a host name, unless one piece
+// is wider than the box; a command starts with a $ prompt.
 function copyRow(text, label) {
-  const code = el("code", {}, text);
+  const pieces = text.split(/( )/).flatMap((w) => (w === " " ? [w] : w.split(/(?<=\/)(?!\/)/).map((p) => el("span", { class: "piece" }, p))));
+  const body = el("span", { class: "text" }, pieces);
   const mark = icon("copy");
-  const word = el("span", {}, "Copy");
-  const button = el("button", { type: "button", class: "btn outline sm", onclick: () => copyText(text, code, (on) => {
-    button.classList.toggle("copied", on);
+  const command = /^(context-drop|curl) /.test(text);
+  const box = el("button", { type: "button", class: "command", title: "Copy", "aria-label": "Copy " + (command ? "the command " : "") + text, onclick: () => copyText(text, body, (on) => {
+    box.classList.toggle("copied", on);
     mark.firstChild.setAttribute("href", on ? "#i-check" : "#i-copy");
-    word.textContent = on ? "Copied" : "Copy";
-  }) }, mark, word);
-  return el("div", { class: "copy" }, label ? el("div", { class: "label" }, label) : null, el("div", { class: "code-row" }, el("pre", { class: "code" }, code), button));
+  }) }, command ? el("span", { class: "prompt", "aria-hidden": "true" }, "$") : null, body, mark);
+  return el("div", { class: "copy" }, label ? el("div", { class: "label" }, label) : null, box);
 }
+
+// step is a numbered instruction over the command it needs.
+const step = (n, text, command) => el("div", { class: "step" },
+  el("div", { class: "step-head" }, el("span", { class: "step-n", "aria-hidden": "true" }, String(n)), el("span", {}, text)),
+  copyRow(command));
 
 const note = (text) => el("p", { class: "note" }, text);
 
@@ -253,7 +260,9 @@ function fillEmpty(id, key, ...nodes) {
 // hands out an invite instead.
 function joinSteps() {
   if (me.user) {
-    return [el("div", { class: "copies" }, copyRow(INSTALL, "Install"), copyRow(state.join_command, "Join"))];
+    return [el("ol", { class: "steps-list copies" },
+      el("li", {}, step(1, "Install Context Drop", INSTALL)),
+      el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command)))];
   }
   return [addMachineButton()];
 }
@@ -760,6 +769,7 @@ function openDialog(title, tip, ...body) {
   $("dialog-help-btn").setAttribute("aria-label", "About " + title);
   show("dialog-help", !!tip);
   $("dialog-body").replaceChildren(...body);
+  getSelection().removeAllRanges(); // a double-click that opened it would otherwise select the title
   $("dialog").showModal();
   $("dialog").focus();
 }
@@ -775,9 +785,10 @@ $("dialog").addEventListener("close", () => { if (opener && opener.isConnected) 
 // so there is nothing secret to hand over. Elsewhere it joins with an invite.
 async function addMachine(button) {
   if (me.user) {
-    return openDialog("Add a Machine", "",
-      copyRow(INSTALL, "Install"), copyRow(state.join_command, "Join"),
-      note("Run these on the new machine. Your browser will ask you to approve it."));
+    return openDialog("Add a Machine", "Run these on the new machine. Joining sets it up: the daemon, and Context Drop's tools in its agents.",
+      el("ol", { class: "steps-list" },
+        el("li", {}, step(1, "Install Context Drop", INSTALL)),
+        el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command))));
   }
   await working(button, async () => {
     try {
