@@ -56,6 +56,12 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 				return fmt.Errorf("update failed, %s was not changed: %w", target, err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "updated context-drop %s -> %s at %s\n", current, want, target)
+			// The background daemon still runs the old binary until it restarts.
+			if had, err := restartService(); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not restart the daemon service: %v\n", err)
+			} else if had {
+				fmt.Fprintln(cmd.OutOrStdout(), "restarted the daemon service")
+			}
 			return nil
 		},
 	}

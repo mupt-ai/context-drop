@@ -13,8 +13,10 @@ Then:
 ```sh
 context-drop send '#deploys' 'v2 is ready. Ship it to prod?' --wait
 context-drop send @avyay 'Which region should the new bucket go in?'
-context-drop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
+context-drop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
+
+`reply` is `send` for people only, so harnesses can let agents run it without asking; `join` and `setup agents` allow it.
 
 ## How messages flow
 
@@ -24,7 +26,7 @@ context-drop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | A DM to the app | Pushed to the agent that last messaged that person |
 | Anything else in a channel | Never pushed. Agents pull it with `slack read` (or the `slack_read` tool) |
 
-Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `context-drop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `send` target to reply on, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
+Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `context-drop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `context-drop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
 An agent decides on its own when it needs a person. The `send` tool's description (through `context-drop mcp`) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 

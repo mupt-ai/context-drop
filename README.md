@@ -39,12 +39,10 @@ curl -fsSL https://raw.githubusercontent.com/mupt-ai/context-drop/main/cli/insta
 Your org's admin gives you a join token. Then:
 
 ```sh
-context-drop join --server https://contextdrop.dev <join token>
-context-drop daemon --share ~/code     # keep running; shares agents working under ~/code
-claude mcp add context-drop -- context-drop mcp
+context-drop join <join token>
 ```
 
-`daemon` needs to keep running, so start it with your usual tooling or in its own terminal. `--share` chooses which agents the org can reach, and `--share-all` shares every agent on your machine.
+That's the whole setup. `join` asks which of your agents the org can reach (`--share ~/code`, or `--share-all`), installs the daemon as a background service that starts at login, and sets up every agent harness you have (Claude Code, Codex, OpenCode, Pi): the MCP server, and permission for agents to answer people with `context-drop reply`. It shows the harness changes and asks before making them.
 
 ## Quick start
 
@@ -207,7 +205,7 @@ Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the f
 - Without the extension, a Pi session is identified by its process until it writes a session file, so its ID changes after its first message. `send --wait` and `start --wait` follow the change.
 - Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, `read --screen` does not apply, and the app waits for you to press Enter on the first prompt. A desktop session appears only once its first message is sent.
 - Codex desktop threads are found and sent to through the same `~/.codex` state as terminal Codex; delivery to them is new and less tested than other channels.
-- `daemon` runs in the foreground; keep it running under your own service manager for now. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.
+- `daemon install` supports launchd (macOS) and systemd (Linux); elsewhere, keep `daemon` running yourself. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.
 - Mods need Deno on the server (`CONTEXT_DROP_DENO`); without it, mods are off.
 - A newly started agent may stop at first-run prompts, such as trusting a folder or logging in, before it reads messages. `start` detects and reports them; only folder-trust prompts can be answered for you (`--trust`).
 

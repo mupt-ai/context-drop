@@ -4,7 +4,7 @@ An org can connect one Linear workspace. Then agents comment on issues, and peop
 
 ```sh
 context-drop linear install                          # once per org: approve the app in your browser
-context-drop send linear:ENG-123 'Fixed in #412. OK to close?'
+context-drop reply linear:ENG-123 'Fixed in #412. OK to close?'
 context-drop linear read ENG-123                     # the issue's latest comments
 ```
 

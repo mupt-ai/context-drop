@@ -53,18 +53,29 @@ func orgID(target string) (m pool.Membership, machine, session string, ok bool, 
 
 func newJoinCommand() *cobra.Command {
 	var server, name string
+	var share shareFlags
+	var noDaemon, noAgents, yes bool
 	cmd := &cobra.Command{
-		Use:   "join TOKEN",
-		Short: "Add this machine to an org, so its agents join the org's pool",
-		Long: "Exchange an org's join token for a credential for this machine, saved in ~/.context-drop/org.json.\n" +
-			"Then run `context-drop daemon` so the org can see and reach this machine's agents. Once joined, list,\n" +
-			"read, and send work across the org, with agent IDs like <machine>/<session>.",
+		Use:   "join TOKEN [--share DIR... | --share-all] [--yes]",
+		Short: "Add this machine to an org and set it up: the daemon, and every agent harness",
+		Long: "Exchange an org's join token for a credential for this machine, saved in ~/.context-drop/org.json. Once\n" +
+			"joined, list, read, and send work across the org, with agent IDs like <machine>/<session>.\n\n" +
+			"Then join sets up the machine:\n" +
+			"  - the daemon, as a launchd agent (macOS) or systemd user service (Linux) that starts at login, sharing\n" +
+			"    the agents --share or --share-all names (asked at a terminal); see `context-drop daemon install`.\n" +
+			"  - each installed harness (Claude Code, Codex, OpenCode, Pi): the context-drop MCP server, and\n" +
+			"    permission to run `context-drop reply` so agents answer people without asking; see\n" +
+			"    `context-drop setup agents`. It shows the changes and asks first, unless --yes.\n" +
+			"--no-daemon and --no-agents skip either part.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if m, isJoined, err := joined(); err != nil {
 				return err
 			} else if isJoined {
 				return fmt.Errorf("this machine already joined org %s as %s; run `context-drop leave` first", m.Org, m.Machine)
+			}
+			if err := share.check(); err != nil {
+				return err
 			}
 			if name == "" {
 				host, err := os.Hostname()
@@ -87,13 +98,101 @@ func newJoinCommand() *cobra.Command {
 			if err := pool.SaveMembership(root, m); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Joined org %s as %s.\nRun `context-drop daemon` (and keep it running) so the org can see and reach this machine's agents.\n", m.Org, m.Machine)
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Joined org %s as %s.\n", m.Org, m.Machine)
+			interactive := isInteractive(cmd)
+			var ui setupUI
+			if interactive {
+				ui = newPrompter(cmd)
+			}
+			var failed []string
+			if !noDaemon {
+				if err := joinDaemon(cmd, ui, share); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "The daemon is not set up: %v\n", err)
+					failed = append(failed, "the daemon")
+				}
+			}
+			if !noAgents {
+				if err := setupAgents(cmd, ui, yes); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Agents are not set up: %v\n", err)
+					failed = append(failed, "agents")
+				}
+			}
+			if len(failed) > 0 {
+				return fmt.Errorf("joined org %s, but %s failed to set up (see above)", m.Org, strings.Join(failed, " and "))
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&server, "server", pool.DefaultServer, "the Context Drop server")
 	cmd.Flags().StringVar(&name, "name", "", "this machine's name in the org (default: from the hostname)")
+	share.register(cmd)
+	cmd.Flags().BoolVar(&noDaemon, "no-daemon", false, "don't install the daemon service")
+	cmd.Flags().BoolVar(&noAgents, "no-agents", false, "don't set up agent harnesses")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "set up agent harnesses without asking")
 	return cmd
+}
+
+// joinDaemon installs the daemon service after a join. Without --share or --share-all it asks at a
+// terminal, and elsewhere says how to install it later.
+func joinDaemon(cmd *cobra.Command, ui setupUI, share shareFlags) error {
+	out := cmd.OutOrStdout()
+	if !share.set() {
+		if ui == nil {
+			readOnly := ""
+			if share.readOnly {
+				readOnly = " --read-only"
+			}
+			fmt.Fprintf(out, "To keep this machine connected, run `context-drop daemon install --share DIR%s` (or --share-all).\n", readOnly)
+			return nil
+		}
+		asked, err := askShare(ui)
+		if err != nil {
+			return err
+		}
+		share.dirs, share.all = asked.dirs, asked.all
+	}
+	args, err := share.daemonArgs()
+	if err != nil {
+		return err
+	}
+	logs, err := installService(args)
+	if errors.Is(err, errNoServiceManager) {
+		fmt.Fprintf(out, "There is no launchd or systemd here; keep `context-drop daemon %s` running yourself.\n", strings.Join(args, " "))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "✓ The daemon runs in the background and starts at login (%s). Logs: %s\n", share.describe(), logs)
+	return nil
+}
+
+// askShare asks which agents the org may reach.
+func askShare(ui setupUI) (shareFlags, error) {
+	var share shareFlags
+	i, err := ui.choose("Which of this machine's agents can the org reach?",
+		"Anyone in the org can read a shared agent and send it instructions.",
+		[]string{"Agents working in one folder", "Every agent on this machine"}, 0)
+	if err != nil {
+		return share, err
+	}
+	if i == 1 {
+		share.all = true
+		return share, nil
+	}
+	def := "."
+	if home, err := userHome(); err == nil {
+		if info, err := os.Stat(filepath.Join(home, "code")); err == nil && info.IsDir() {
+			def = "~/code"
+		}
+	}
+	dir, err := ui.ask("Folder", "Agents working in it or below it are shared.", def, func(d string) error {
+		_, err := shareDirs([]string{d})
+		return err
+	})
+	share.dirs = []string{dir}
+	return share, err
 }
 
 func newLeaveCommand() *cobra.Command {
@@ -121,6 +220,11 @@ func newLeaveCommand() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Left org %s.\n", m.Org)
+			if had, err := uninstallService(); err != nil && !errors.Is(err, errNoServiceManager) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not remove the daemon service: %v\n", err)
+			} else if had {
+				fmt.Fprintln(cmd.OutOrStdout(), "Stopped and removed the daemon service.")
+			}
 			return nil
 		},
 	}
@@ -128,26 +232,91 @@ func newLeaveCommand() *cobra.Command {
 	return cmd
 }
 
+// shareFlags choose which of this machine's agents the org can reach.
+type shareFlags struct {
+	dirs     []string
+	all      bool
+	readOnly bool
+}
+
+func (f *shareFlags) register(cmd *cobra.Command) {
+	cmd.Flags().StringArrayVar(&f.dirs, "share", nil, "share agents working in this directory or below it (repeatable)")
+	cmd.Flags().BoolVar(&f.all, "share-all", false, "share every agent on this machine")
+	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "let the org read shared agents but not send to them")
+}
+
+func (f shareFlags) set() bool { return len(f.dirs) > 0 || f.all }
+
+func (f shareFlags) check() error {
+	if len(f.dirs) > 0 && f.all {
+		return fmt.Errorf("use --share or --share-all, not both")
+	}
+	return nil
+}
+
+// daemonArgs are the daemon's flags for these choices, with each directory made absolute.
+func (f shareFlags) daemonArgs() ([]string, error) {
+	if err := f.check(); err != nil {
+		return nil, err
+	}
+	var args []string
+	if f.all {
+		args = append(args, "--share-all")
+	}
+	for _, d := range f.dirs {
+		abs, err := expandDir(d)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--share", abs)
+	}
+	if len(args) == 0 {
+		return nil, fmt.Errorf("choose what the org can reach: --share DIR (repeatable) or --share-all")
+	}
+	if f.readOnly {
+		args = append(args, "--read-only")
+	}
+	return args, nil
+}
+
+func (f shareFlags) describe() string {
+	what := "sharing every agent"
+	if !f.all {
+		var dirs []string
+		for _, d := range f.dirs {
+			if abs, err := expandDir(d); err == nil {
+				d = shortPath(abs)
+			}
+			dirs = append(dirs, d)
+		}
+		what = "sharing agents in " + strings.Join(dirs, ", ")
+	}
+	if f.readOnly {
+		what += ", read-only"
+	}
+	return what
+}
+
 func newDaemonCommand() *cobra.Command {
-	var share []string
-	var shareAll, readOnly bool
+	var share shareFlags
 	cmd := &cobra.Command{
 		Use:   "daemon (--share DIR... | --share-all) [--read-only]",
 		Short: "Keep this machine connected to its org",
 		Long: "Connect to the org's server, report this machine's shared agents every few seconds, and answer read and\n" +
-			"send for them. Runs until interrupted, reconnecting when the connection drops.\n\n" +
+			"send for them. Runs until interrupted, reconnecting when the connection drops. `daemon install` runs it\n" +
+			"in the background instead, starting at login.\n\n" +
 			"Anyone in the org can read a shared agent's transcript and, unless --read-only, send it instructions it\n" +
 			"may act on with its permissions. Share only what the org should reach: --share DIR (repeatable) shares\n" +
 			"agents working in DIR or below it, --share-all shares every agent on this machine.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if len(share) == 0 && !shareAll {
+			if !share.set() {
 				return fmt.Errorf("choose what the org can reach: --share DIR (repeatable) or --share-all")
 			}
-			if len(share) > 0 && shareAll {
-				return fmt.Errorf("use --share or --share-all, not both")
+			if err := share.check(); err != nil {
+				return err
 			}
-			dirs, err := shareDirs(share)
+			dirs, err := shareDirs(share.dirs)
 			if err != nil {
 				return err
 			}
@@ -158,19 +327,98 @@ func newDaemonCommand() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
-			if shareAll {
-				log.Info("sharing every agent on this machine", "read_only", readOnly)
+			if share.all {
+				log.Info("sharing every agent on this machine", "read_only", share.readOnly)
 			} else {
-				log.Info("sharing agents working in", "dirs", dirs, "read_only", readOnly)
+				log.Info("sharing agents working in", "dirs", dirs, "read_only", share.readOnly)
 			}
-			local := pool.Shared{Local: pool.Machine{Name: m.Machine}, All: shareAll, Dirs: dirs, ReadOnly: readOnly}
+			local := pool.Shared{Local: pool.Machine{Name: m.Machine}, All: share.all, Dirs: dirs, ReadOnly: share.readOnly}
 			return pool.Daemon{Membership: m, Local: local, Log: log}.Run(ctx)
 		},
 	}
-	cmd.Flags().StringArrayVar(&share, "share", nil, "share agents working in this directory or below it (repeatable)")
-	cmd.Flags().BoolVar(&shareAll, "share-all", false, "share every agent on this machine")
-	cmd.Flags().BoolVar(&readOnly, "read-only", false, "let the org read shared agents but not send to them")
+	share.register(cmd)
+	cmd.AddCommand(newDaemonInstallCommand(), newDaemonUninstallCommand(), newDaemonStatusCommand())
 	return cmd
+}
+
+func newDaemonInstallCommand() *cobra.Command {
+	var share shareFlags
+	cmd := &cobra.Command{
+		Use:   "install (--share DIR... | --share-all) [--read-only]",
+		Short: "Run the daemon in the background, starting at login",
+		Long: "Install the daemon as a launchd agent (macOS, ~/Library/LaunchAgents/" + launchdLabel + ".plist) or a\n" +
+			"systemd user service (Linux, " + systemdUnit + "), with these flags, and start it. Installing again replaces\n" +
+			"it. The service runs this binary with this shell's PATH.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if _, err := membership(); err != nil {
+				return err
+			}
+			args, err := share.daemonArgs()
+			if err != nil {
+				return err
+			}
+			logs, err := installService(args)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "The daemon runs in the background and starts at login (%s).\nLogs: %s\n", share.describe(), logs)
+			if goos == "linux" {
+				fmt.Fprintln(cmd.OutOrStdout(), "On a server you don't stay logged in to, run `loginctl enable-linger` so it keeps running.")
+			}
+			return nil
+		},
+	}
+	share.register(cmd)
+	return cmd
+}
+
+func newDaemonUninstallCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "uninstall",
+		Short: "Stop the background daemon and remove its service",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			had, err := uninstallService()
+			if err != nil {
+				return err
+			}
+			if !had {
+				fmt.Fprintln(cmd.OutOrStdout(), "The daemon is not installed as a service.")
+				return nil
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "Stopped the daemon and removed its service.")
+			return nil
+		},
+	}
+}
+
+func newDaemonStatusCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show whether the background daemon is installed and running",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			st, ok, err := readService()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if !ok {
+				fmt.Fprintln(out, "The daemon is not installed as a service; run `context-drop daemon install --share DIR`.")
+				return nil
+			}
+			state := "installed but not running"
+			if st.Running {
+				state = "running"
+				if st.PID > 0 {
+					state += fmt.Sprintf(" (pid %d)", st.PID)
+				}
+			}
+			fmt.Fprintf(out, "The daemon is %s, from %s.\n", state, shortPath(st.Path))
+			return nil
+		},
+	}
 }
 
 // shareDirs resolves the shared directories, keeping both the path as given
@@ -178,24 +426,9 @@ func newDaemonCommand() *cobra.Command {
 func shareDirs(in []string) ([]string, error) {
 	var out []string
 	for _, d := range in {
-		path := d
-		if path == "~" || strings.HasPrefix(path, "~/") {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return nil, err
-			}
-			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
-		}
-		abs, err := filepath.Abs(path)
+		abs, err := expandDir(d)
 		if err != nil {
 			return nil, err
-		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			return nil, fmt.Errorf("--share %s: %w", d, err)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("--share %s: not a directory", d)
 		}
 		out = append(out, abs)
 		if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
@@ -203,6 +436,30 @@ func shareDirs(in []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// expandDir makes a shared directory absolute, expanding ~, and checks that it is one.
+func expandDir(d string) (string, error) {
+	path := d
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := userHome()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(home, strings.TrimPrefix(path, "~"))
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("--share %s: %w", d, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("--share %s: not a directory", d)
+	}
+	return abs, nil
 }
 
 // orgFlags are the selector flags list and send take once a machine has joined an org.

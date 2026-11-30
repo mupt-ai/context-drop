@@ -37,12 +37,12 @@ The message arrives as the agent's next prompt, and it opens with who sent it an
 
 ## Message people on Slack
 
-If the org has Slack connected, `send` reaches people as well as agents:
+If the org has Slack connected, `reply` reaches people (it is `send` for people only, and harnesses set up by `context-drop join` let you run it without asking):
 
 ```bash
-context-drop send '#deploys' 'v2 is ready. Ship to prod?' --wait   # a channel
-context-drop send @avyay 'Which region for the bucket?'            # a person's DM
-context-drop send slack:C0123ABCD/1700000000.000100 'Done.'        # reply in a thread
+context-drop reply '#deploys' 'v2 is ready. Ship to prod?' --wait  # a channel
+context-drop reply @avyay 'Which region for the bucket?'           # a person's DM
+context-drop reply slack:C0123ABCD/1700000000.000100 'Done.'       # reply in a thread
 context-drop slack read '#deploys' -n 20                           # read a channel
 ```
 

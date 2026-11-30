@@ -1,0 +1,237 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"contextdrop.dev/context-drop/internal/orgserver"
+	"github.com/spf13/cobra"
+)
+
+// fakeMachine stands in for the OS and the harness CLIs: a temp home, the service manager and harness
+// commands recorded instead of run.
+type fakeMachine struct {
+	home string
+	mu   sync.Mutex
+	ran  []string
+}
+
+func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine {
+	t.Helper()
+	f := &fakeMachine{home: t.TempDir()}
+	t.Setenv("CONTEXT_DROP_HOME", filepath.Join(f.home, ".context-drop"))
+	oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry := goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry
+	t.Cleanup(func() {
+		goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry = oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry
+	})
+	goos = os_
+	userHome = func() (string, error) { return f.home, nil }
+	selfExe = func() (string, error) { return "/opt/bin/context-drop", nil }
+	serviceRetry = 0
+	runCombined = func(name string, args ...string) ([]byte, error) {
+		f.mu.Lock()
+		f.ran = append(f.ran, strings.Join(append([]string{filepath.Base(name)}, args...), " "))
+		f.mu.Unlock()
+		if name == "launchctl" && args[0] == "print" {
+			return []byte("\tstate = running\n\tpid = 4242\n\tendpoints = {\n\t\tstate = active\n\t}\n"), nil
+		}
+		return nil, nil
+	}
+	lookPath = func(name string) (string, error) {
+		for _, h := range harnesses {
+			if h == name {
+				return "/opt/bin/" + name, nil
+			}
+		}
+		return "", errors.New("not found")
+	}
+	env := map[string]string{"PATH": "/opt/bin:/usr/bin", "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "XDG_CONFIG_HOME": "", "CONTEXT_DROP_CONFIG": ""}
+	getenv = func(k string) string {
+		if v, ok := env[k]; ok {
+			return v
+		}
+		return os.Getenv(k)
+	}
+	return f
+}
+
+func (f *fakeMachine) path(rel string) string { return filepath.Join(f.home, rel) }
+
+func (f *fakeMachine) read(t *testing.T, rel string) string {
+	t.Helper()
+	data, err := os.ReadFile(f.path(rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (f *fakeMachine) commands() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.ran, "\n")
+}
+
+func orgToJoin(t *testing.T) (server, token string) {
+	t.Helper()
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err = store.CreateOrg("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	orgserver.New(store, "", nil).Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL, token
+}
+
+func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	// A person's own settings, which must come through untouched apart from the one rule.
+	// kept in a dotfiles checkout and linked in, as dotfile managers do.
+	os.MkdirAll(f.path(".claude"), 0o755)
+	os.MkdirAll(f.path("dotfiles"), 0o755)
+	before := `{"model": "opus", "permissions": {"allow": ["Read"], "deny": ["Bash(rm:*)"]}, "theme": "dark"}`
+	os.WriteFile(f.path("dotfiles/settings.json"), []byte(before), 0o600)
+	os.Symlink(f.path("dotfiles/settings.json"), f.path(".claude/settings.json"))
+
+	server, token := orgToJoin(t)
+	out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--share", code, "--yes", token)
+	if err != nil {
+		t.Fatalf("join: %v\n%s%s", err, out, stderr)
+	}
+
+	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
+	for _, want := range []string{"<string>/opt/bin/context-drop</string>", "<string>daemon</string>", "<string>--share</string>", "<string>" + code + "</string>", "<string>/opt/bin:/usr/bin</string>", "<key>KeepAlive</key>"} {
+		if !strings.Contains(plist, want) {
+			t.Errorf("plist lacks %s:\n%s", want, plist)
+		}
+	}
+	ran := f.commands()
+	for _, want := range []string{
+		"launchctl bootstrap gui/",
+		"claude mcp add --scope user context-drop -- /opt/bin/context-drop mcp",
+		"codex mcp add context-drop -- /opt/bin/context-drop mcp",
+	} {
+		if !strings.Contains(ran, want) {
+			t.Errorf("did not run %q; ran:\n%s", want, ran)
+		}
+	}
+
+	var settings map[string]any
+	raw := f.read(t, ".claude/settings.json")
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		t.Fatal(err)
+	}
+	perms := settings["permissions"].(map[string]any)
+	if got := perms["allow"]; len(got.([]any)) != 2 || got.([]any)[1] != replyRule {
+		t.Errorf("allow = %v", got)
+	}
+	if settings["model"] != "opus" || settings["theme"] != "dark" || len(perms["deny"].([]any)) != 1 {
+		t.Errorf("other settings changed: %s", raw)
+	}
+	if strings.Index(raw, `"model"`) > strings.Index(raw, `"permissions"`) || strings.Index(raw, `"permissions"`) > strings.Index(raw, `"theme"`) {
+		t.Errorf("keys reordered: %s", raw)
+	}
+	if info, _ := os.Stat(f.path(".claude/settings.json")); info.Mode().Perm() != 0o600 {
+		t.Errorf("settings mode = %v", info.Mode().Perm())
+	}
+	if info, err := os.Lstat(f.path(".claude/settings.json")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the settings link was replaced by a file: %v", err)
+	}
+	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")`) {
+		t.Errorf("codex rules:\n%s", rules)
+	}
+
+	// Again: nothing it already did is done twice.
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if again := f.read(t, ".claude/settings.json"); strings.Count(again, replyRule) != 1 {
+		t.Errorf("rule added twice:\n%s", again)
+	}
+
+	out, _, err = executeRoot(t, "daemon", "status")
+	if err != nil || !strings.Contains(out, "running (pid 4242)") {
+		t.Errorf("status: %q, %v", out, err)
+	}
+	if _, _, err := executeRoot(t, "leave"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(f.path("Library/LaunchAgents/dev.contextdrop.daemon.plist")); !os.IsNotExist(err) {
+		t.Errorf("leave kept the service: %v", err)
+	}
+	if !strings.Contains(f.commands(), "launchctl bootout gui/") {
+		t.Errorf("leave did not stop the daemon:\n%s", f.commands())
+	}
+}
+
+func TestJoinAtATerminalAsksWhatToShareAndBeforeTouchingHarnesses(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	os.MkdirAll(f.path("code"), 0o755)
+	isInteractive = func(*cobra.Command) bool { return true }
+	server, token := orgToJoin(t)
+
+	root := NewRootCommand(BuildInfo{})
+	root.SetArgs([]string{"join", "--server", server, "--name", "laptop", "--read-only", token})
+	root.SetIn(strings.NewReader("1\n\nn\n")) // one folder, the default (~/code), and no to harness changes
+	var out strings.Builder
+	root.SetOut(&out)
+	root.SetErr(&out)
+	if err := root.Execute(); err != nil {
+		t.Fatalf("join: %v\n%s", err, out.String())
+	}
+	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
+	if !strings.Contains(plist, "<string>"+f.path("code")+"</string>") || !strings.Contains(plist, "<string>--read-only</string>") {
+		t.Errorf("plist does not share ~/code read-only:\n%s", plist)
+	}
+	if !strings.Contains(out.String(), "allow `context-drop reply`") {
+		t.Errorf("did not show the harness changes before asking:\n%s", out.String())
+	}
+	if strings.Contains(f.commands(), "claude mcp add") {
+		t.Errorf("changed Claude Code after a no:\n%s", f.commands())
+	}
+	if _, err := os.Stat(f.path(".claude/settings.json")); !os.IsNotExist(err) {
+		t.Errorf("wrote settings after a no: %v", err)
+	}
+}
+
+func TestDaemonInstallOnLinuxIsASystemdUserService(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "join", "--server", server, "--name", "box", "--no-daemon", "--no-agents", token); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "daemon", "install", "--share-all", "--read-only"); err != nil {
+		t.Fatal(err)
+	}
+	unit := f.read(t, ".config/systemd/user/context-drop.service")
+	for _, want := range []string{`ExecStart="/opt/bin/context-drop" "daemon" "--share-all" "--read-only"`, `Environment="PATH=/opt/bin:/usr/bin"`, "Restart=always", "WantedBy=default.target"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %s:\n%s", want, unit)
+		}
+	}
+	if ran := f.commands(); !strings.Contains(ran, "systemctl --user enable context-drop.service") || !strings.Contains(ran, "systemctl --user restart context-drop.service") {
+		t.Errorf("ran:\n%s", ran)
+	}
+}
+
+func TestReplyIsOnlyForPeople(t *testing.T) {
+	_, _, err := executeRoot(t, "reply", "devbox/cc-1234", "hi")
+	if err == nil || !strings.Contains(err.Error(), "reply is for people") {
+		t.Fatalf("reply to an agent: %v", err)
+	}
+}
