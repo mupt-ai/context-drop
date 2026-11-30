@@ -535,7 +535,10 @@ func entryStamp(e pool.Entry) string {
 
 func entryTime(e pool.Entry) (time.Time, bool) {
 	t, err := time.Parse(time.RFC3339Nano, e.Time)
-	return t.Local(), err == nil
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.Local(), true
 }
 
 // printReadHeader names the agent being read and what it is doing.

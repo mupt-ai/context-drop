@@ -205,7 +205,7 @@ func (p openCodeProvider) Transcript(ctx context.Context, env *Env, s Session) (
 // its output or error.
 func openCodeTool(b map[string]any) *Tool {
 	state := obj(b, "state")
-	tool := newTool(str(b, "name"), state["input"])
+	tool := newTool(firstNonEmpty(str(b, "name"), str(b, "tool")), state["input"])
 	switch str(state, "status") {
 	case "completed":
 		tool.setResult(blockText(state["content"], "text"), false)

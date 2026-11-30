@@ -244,6 +244,12 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 		map[string]any{"type": "user", "message": map[string]any{"content": []any{
 			map[string]any{"type": "tool_result", "tool_use_id": "toolu_3", "content": "HOME=/home/x\nPATH=/bin\nOPENAI_API_KEY=sk-live"},
 		}}},
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_4", "name": "Bash", "input": map[string]any{"command": "grep DATABASE .env"}},
+		}}},
+		map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_4", "content": "DATABASE_URL=postgres://admin:hunter2@db/prod"},
+		}}},
 	))
 	h.write(".claude/projects/-work-app/sess-1/subagents/agent-a17.meta.json", `{"agentType":"Explore","description":"scan repo","finished":true}`)
 	h.write(".claude/projects/-work-app/sess-1/subagents/agent-a17.jsonl", jsonl(map[string]any{"type": "user", "message": map[string]any{"content": "scan"}}))
@@ -269,7 +275,8 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	want := []string{"user:fix the tests", "user:[from context-drop] ship it", "assistant:Running them now.",
 		"tool:Bash|GH_TOKEN=… go test ./...|Exit code 1 ⏎ --- FAIL: TestParse|true",
 		"tool:Read|/work/app/.env||false",
-		"tool:Bash|env||false"}
+		"tool:Bash|env||false",
+		"tool:Bash|grep DATABASE .env|DATABASE_URL=postgres://…@db/prod|false"}
 	if got := renderMessages(msgs); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("transcript =\n%s", strings.Join(got, "\n"))
 	}

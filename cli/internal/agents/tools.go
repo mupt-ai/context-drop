@@ -158,6 +158,7 @@ var (
 	bearer     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	keyPrefix  = regexp.MustCompile(`\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,})`)
 	blob       = regexp.MustCompile(`[A-Za-z0-9+=_-]{48,}`)
+	urlLogin   = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
 )
 
 // secretDump reports output that is mostly secrets: an environment dump or a private key.
@@ -171,10 +172,11 @@ func summary(s string, max int) string {
 	return oneLine(redact(oneLine(s, 1000)), max)
 }
 
-// redact blanks values that look like credentials and long opaque strings.
+// redact blanks values that look like credentials, logins in URLs, and long opaque strings.
 func redact(s string) string {
 	s = secretPair.ReplaceAllString(s, "${1}…")
 	s = bearer.ReplaceAllString(s, "${1} …")
 	s = keyPrefix.ReplaceAllString(s, "…")
+	s = urlLogin.ReplaceAllString(s, "://…@")
 	return blob.ReplaceAllString(s, "…")
 }
