@@ -458,6 +458,8 @@ td.acts .btn + .btn { margin-left: 4px; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 72px var(--gutter) 0; border: 1px solid hsl(var(--border)); }
 .facts > div { padding: 28px 28px 32px; }
 .facts > div + div { border-left: 1px solid hsl(var(--border)); }
+.facts > div:nth-child(3n+1) { border-left: 0; }
+.facts > div:nth-child(n+4) { border-top: 1px solid hsl(var(--border)); }
 .facts h2 { margin-bottom: 8px; font-size: 18px; line-height: 26px; font-weight: 500; letter-spacing: -0.015em; color: hsl(var(--sage)); }
 .facts p { font-size: 15px; line-height: 1.6; color: hsl(var(--foreground)); text-wrap: pretty; }
 .demo { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 48px; align-items: center; padding: 72px var(--gutter); }
