@@ -132,7 +132,8 @@ function renderAgents() {
   sync($("agents"), rows);
   if (focused) {
     const again = [...$("agents").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === focused);
-    if (again) again.focus();
+    // Without scrolling: the reader may have moved on down the page.
+    if (again) again.focus({ preventScroll: true });
   }
   for (const id of open.keys()) loadMessages(id);
 }
