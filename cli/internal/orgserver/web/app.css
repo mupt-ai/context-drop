@@ -252,11 +252,12 @@ a { color: inherit; }
 .topbar { display: none; }
 .scrim { display: none; }
 .content { min-width: 0; }
-.page { max-width: 1160px; padding: 28px 32px 64px; }
+.page { max-width: 1160px; margin: 0 auto; padding: 28px 32px 64px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; margin-bottom: 24px; }
 .page-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-actions { display: flex; flex-shrink: 0; gap: 8px; }
-.content > .notice { margin: 24px 32px 0; max-width: 1096px; }
+/* Lined up with the page under it: 1096px wide, centred, never closer than 32px to the edges. */
+.content > .notice { margin: 24px max(32px, calc((100% - 1096px) / 2)) 0; }
 
 /* Stat tiles: one outer rule, hairlines between cells. */
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin-bottom: 24px; border: 1px solid hsl(var(--border)); background: hsl(var(--border)); }
