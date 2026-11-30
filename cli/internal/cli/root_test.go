@@ -40,7 +40,7 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"call", "daemon", "deploy", "join", "leave", "linear", "list", "mcp", "mods", "read", "reply", "send", "setup", "slack", "start", "stop", "update", "upload", "version"}
+	want := []string{"call", "daemon", "deploy", "init", "invite", "join", "leave", "linear", "list", "mcp", "mods", "read", "reply", "send", "setup", "slack", "start", "stop", "update", "upload", "version", "web"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
 	}

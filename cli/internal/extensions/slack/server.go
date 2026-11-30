@@ -949,3 +949,49 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": "eyes"})
 	}
 }
+
+// Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
+func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
+	out := extensions.Summary{Title: "Slack"}
+	st, err := e.get(org)
+	if err != nil {
+		out.Detail = "Could not read the org's Slack state."
+		return out
+	}
+	in, _, werr := e.workspace(org)
+	if st.App != nil {
+		out.Link, out.LinkText = "https://api.slack.com/apps/"+st.App.AppID+"/general", "Change its name and picture"
+	}
+	switch {
+	case werr == nil && in.AppID == "":
+		out.Connected = true
+		out.Detail = "Workspace " + in.TeamName + " · through the server's shared app"
+		out.Setup = "context-drop slack setup --name 'Your Agents'"
+		if st.App != nil {
+			out.Setup = "context-drop slack install"
+		}
+	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
+		out.Connected = true
+		out.Detail = fmt.Sprintf("Workspace %s · the org's new app “%s” is not installed yet", in.TeamName, st.App.Name)
+		out.Setup = "context-drop slack install"
+	case werr == nil:
+		out.Connected = true
+		out.Detail = "Workspace " + in.TeamName
+		if st.App != nil {
+			out.Detail += fmt.Sprintf(" · app “%s”", st.App.Name)
+		}
+	case st.App != nil:
+		out.Detail = fmt.Sprintf("App “%s” is made but not installed.", st.App.Name)
+		out.Setup = "context-drop slack install"
+	default:
+		out.Setup = "context-drop slack setup --name 'Your Agents'"
+	}
+	if out.Connected {
+		if in.Restricted {
+			out.Detail += " · only linked people reach agents"
+		} else {
+			out.Detail += " · anyone in the workspace can reach agents"
+		}
+	}
+	return out
+}

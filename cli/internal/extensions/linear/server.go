@@ -545,3 +545,16 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 		}
 	}
 }
+
+// Summary says whether the org is connected to Linear, for the dashboard.
+func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
+	in, ok := e.install(org)
+	if !ok {
+		return extensions.Summary{Title: "Linear", Setup: "context-drop linear install"}
+	}
+	detail := "Workspace " + in.Name
+	if in.UserName != "" {
+		detail += " · agents comment as " + in.UserName
+	}
+	return extensions.Summary{Title: "Linear", Connected: true, Detail: detail}
+}

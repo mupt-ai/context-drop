@@ -94,7 +94,7 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Joined org acme as laptop") {
 		t.Fatalf("join: %q, %v", out, err)
 	}
-	if _, _, err := executeRoot(t, "join", "--server", srv.URL, token); err == nil || !strings.Contains(err.Error(), "already joined") {
+	if _, _, err := executeRoot(t, "join", "--server", srv.URL, token); err == nil || !strings.Contains(err.Error(), "already in org") {
 		t.Fatalf("second join: %v", err)
 	}
 

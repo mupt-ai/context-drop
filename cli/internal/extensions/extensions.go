@@ -32,6 +32,22 @@ type Extension interface {
 	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error)
 }
 
+// Summarizer is an extension that can say how an org is connected to it, for the dashboard.
+type Summarizer interface {
+	Summary(ctx context.Context, org string) Summary
+}
+
+// Summary is one extension's connection, as the dashboard shows it.
+type Summary struct {
+	Title     string `json:"title"`
+	Connected bool   `json:"connected"`
+	Detail    string `json:"detail,omitempty"`
+	// Setup is the command that finishes connecting it, when something is left to do.
+	Setup    string `json:"setup,omitempty"`
+	Link     string `json:"link,omitempty"`
+	LinkText string `json:"link_text,omitempty"`
+}
+
 // Caller is who made a request: a machine in an org, or a running mod.
 type Caller struct {
 	Org     string

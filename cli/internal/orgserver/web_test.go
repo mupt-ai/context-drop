@@ -1,0 +1,167 @@
+package orgserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/cookiejar"
+	"strings"
+	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+func TestAnyoneStartsAnOrgWhenSignupIsOpen(t *testing.T) {
+	o := newOrg(t)
+	ctx := context.Background()
+	if _, err := pool.Signup(ctx, nil, o.srv.URL, "beta", "laptop", ""); err == nil || !strings.Contains(err.Error(), "admin token") {
+		t.Fatalf("closed sign-up without the admin token: %v", err)
+	}
+	if _, err := pool.Signup(ctx, nil, o.srv.URL, "beta", "laptop", "admin-secret"); err != nil {
+		t.Fatalf("sign-up with the admin token: %v", err)
+	}
+
+	o.server.OpenSignup = true
+	m, err := pool.Signup(ctx, nil, o.srv.URL, "gamma", "laptop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first machine is a member at once.
+	if _, err := (pool.Client{Membership: m}).List(ctx, pool.Selector{}); err != nil {
+		t.Fatalf("the founding machine is not a member: %v", err)
+	}
+	if _, err := pool.Signup(ctx, nil, o.srv.URL, "gamma", "other", ""); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("taking a used name: %v", err)
+	}
+	// Each address gets a few an hour.
+	var last error
+	for i := 0; i < signupLimit && last == nil; i++ {
+		_, last = pool.Signup(ctx, nil, o.srv.URL, "org-"+string(rune('a'+i)), "laptop", "")
+	}
+	if last == nil || !strings.Contains(last.Error(), "too many new orgs") {
+		t.Fatalf("sign-ups were not limited: %v", last)
+	}
+}
+
+func TestMembersInviteMachinesWithoutTheAdmin(t *testing.T) {
+	o := newOrg(t)
+	ctx := context.Background()
+	laptop := o.join(&fakeMachine{name: "laptop"})
+
+	first, err := laptop.Invite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := laptop.Invite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Command != "context-drop join --server "+o.srv.URL+" "+first.Token || time.Until(first.Expires) < 6*24*time.Hour {
+		t.Fatalf("invite = %+v", first)
+	}
+	// Each invite works for several machines, and a newer one doesn't stop an older one.
+	for _, j := range []struct{ tok, name string }{{first.Token, "devbox"}, {first.Token, "ci"}, {second.Token, "server"}} {
+		if _, err := pool.Join(ctx, nil, o.srv.URL, j.tok, j.name); err != nil {
+			t.Fatalf("join %s: %v", j.name, err)
+		}
+	}
+	// The org's own join token still works too.
+	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "old-way"); err != nil {
+		t.Fatalf("join with the org token: %v", err)
+	}
+	if _, err := o.server.store.db.Exec(`UPDATE invites SET expires = ?`, time.Now().Add(-time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Join(ctx, nil, o.srv.URL, first.Token, "late"); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("join with an expired invite: %v", err)
+	}
+}
+
+// browser is a dashboard visitor: a cookie jar, and the header the page sends.
+type browser struct {
+	t    *testing.T
+	base string
+	c    *http.Client
+}
+
+func newBrowser(t *testing.T, base string) *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{t: t, base: base, c: &http.Client{Jar: jar}}
+}
+
+func (b *browser) call(method, path string, header bool, in, out any) int {
+	b.t.Helper()
+	var body bytes.Buffer
+	if in != nil {
+		json.NewEncoder(&body).Encode(in)
+	}
+	req, _ := http.NewRequest(method, b.base+"/web/api/"+path, &body)
+	if header {
+		req.Header.Set("X-Context-Drop", "web")
+	}
+	resp, err := b.c.Do(req)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode
+}
+
+func TestTheDashboardSignsInFromAMachine(t *testing.T) {
+	o := newOrg(t)
+	ctx := context.Background()
+	laptop := o.join(&fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}})
+	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "devbox"); err != nil {
+		t.Fatal(err)
+	}
+
+	link, err := laptop.WebLogin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimPrefix(link, o.srv.URL+"/web/#login=")
+	b := newBrowser(t, o.srv.URL)
+	if code := b.call("POST", "session", false, map[string]string{"token": tok}, nil); code != http.StatusForbidden {
+		t.Fatalf("sign-in without the dashboard header: %d", code)
+	}
+	if code := b.call("POST", "session", true, map[string]string{"token": tok}, nil); code != http.StatusOK {
+		t.Fatalf("sign-in: %d", code)
+	}
+	if code := newBrowser(t, o.srv.URL).call("POST", "session", true, map[string]string{"token": tok}, nil); code != http.StatusUnauthorized {
+		t.Fatalf("the sign-in link worked twice: %d", code)
+	}
+
+	var st webState
+	waitFor(t, "the dashboard to show laptop's agent", func() bool {
+		b.call("GET", "state", true, nil, &st)
+		return len(st.Agents) == 1
+	})
+	if st.Org != "acme" || st.Machine != "laptop" || len(st.Machines) != 2 || !st.Machines[1].Online || st.Machines[1].Agents != 1 || st.Machines[0].Online {
+		t.Fatalf("state = %+v", st)
+	}
+	var read pool.ReadResult
+	if code := b.call("POST", "read", true, map[string]any{"id": "laptop/cc-00000001"}, &read); code != http.StatusOK || len(read.Entries) == 0 {
+		t.Fatalf("read: %d %+v", code, read)
+	}
+	var inv pool.Invite
+	if code := b.call("POST", "invite", true, nil, &inv); code != http.StatusCreated || !strings.HasPrefix(inv.Token, "cdi_") {
+		t.Fatalf("invite: %d %+v", code, inv)
+	}
+	// Without the header the cookie alone does nothing, so another site can't act through it.
+	if code := b.call("POST", "invite", false, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("invite without the header: %d", code)
+	}
+
+	// The session speaks for laptop only while laptop is in the org.
+	if err := laptop.Leave(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("GET", "state", true, nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("state after the machine left: %d", code)
+	}
+}

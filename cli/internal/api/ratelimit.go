@@ -90,11 +90,11 @@ func (l *uploadLimiter) record(client string, size int64) (bool, time.Duration) 
 	return true, 0
 }
 
-// clientIP identifies the uploader. Behind proxyHops trusted proxies it takes
+// ClientIP identifies who sent a request. Behind proxyHops trusted proxies it takes
 // the X-Forwarded-For entry that many places from the right: each proxy appends
 // one entry, and anything further left is client-supplied. IPv6 clients are
 // keyed by their /64, since one host can hold many addresses in it.
-func clientIP(r *http.Request, proxyHops int) string {
+func ClientIP(r *http.Request, proxyHops int) string {
 	ip := ""
 	if proxyHops > 0 {
 		entries := strings.Split(r.Header.Get("X-Forwarded-For"), ",")

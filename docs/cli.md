@@ -10,16 +10,26 @@ A `TARGET` is an ID, a native session ID, a unique prefix of either, or a sessio
 
 An org is a pool of agents across many machines. Each machine joins once; from then on `list`, `read`, and `send` work across the whole org, and agents have org IDs like `avyay-mbp/cc-49901f7f` (`<machine>/<session>`).
 
-### `context-drop join TOKEN [--server URL] [--name NAME] [--share DIR... | --share-all] [--read-only] [--yes] [--no-daemon] [--no-agents]`
+### `context-drop init ORG [--admin-token T]` and `context-drop join INVITE`
 
-Exchange an org's join token for a credential for this machine, saved with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
+Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--read-only] [--yes] [--no-daemon] [--no-agents]`.
 
-Then `join` sets up the machine, so nothing else is needed:
+`init` starts org ORG with this machine as its first member; a server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`). `join` adds this machine to the org an invite is for. Either saves the machine's credential with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
+
+Then each sets up the machine, so nothing else is needed:
 
 1. **The daemon**, installed as a background service (`daemon install`) that shares what `--share` or `--share-all` names. At a terminal without either flag, `join` asks, offering `~/code` when it exists.
 2. **Every agent harness installed here** (`setup agents`): the MCP server, and permission for agents to run `context-drop reply`. `join` lists the changes and asks first; `--yes` makes them without asking.
 
-Run outside a terminal without `--share`/`--share-all` and `--yes`, `join` only joins and prints the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
+Run outside a terminal without `--share`/`--share-all` and `--yes`, they only join and prints the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
+
+### `context-drop invite [--json]`
+
+Print the command another machine runs to join this machine's org: `context-drop join cdi_…` (with `--server` when it isn't contextdrop.dev). It works for any number of machines for 7 days, and making another never stops it. Anyone who has it can join, so send it privately.
+
+### `context-drop web [--print]`
+
+Open the org's dashboard, signed in as this machine for 12 hours: machines, agents and their latest messages, invites, and Slack and Linear. The link works once, within 2 minutes; `--print` prints it instead of opening it.
 
 ### `context-drop daemon (--share DIR... | --share-all) [--read-only]`
 

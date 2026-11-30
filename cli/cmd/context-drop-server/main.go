@@ -65,6 +65,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR anonymous upload bytes per client IP per hour (default 262144000, 0 = off)
   CONTEXT_DROP_PROXY_HOPS            trusted proxies in front appending X-Forwarded-For (Cloud Run: 1; GCP HTTPS LB: 2)
   CONTEXT_DROP_ADMIN_TOKEN           bearer token for creating orgs (unset disables org creation)
+  CONTEXT_DROP_OPEN_SIGNUP           true lets anyone create an org with context-drop init (5 an hour per address)
   CONTEXT_DROP_DATABASE_URL          Postgres URL or DSN; servers sharing one database act as one (unset uses SQLite)
   CONTEXT_DROP_ORG_STATE             SQLite database of orgs, machines, and extensions (default <data dir>/orgs.db; a .json path is imported once). On GCS storage it is backed up to state/ in the bucket
   CONTEXT_DROP_DENO                  Deno executable for mods (default: deno on PATH; without it mods are off)
@@ -137,6 +138,9 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		go backUpState(ctx, backup, st)
 	}
 	s := orgserver.New(st, cfg.AdminToken, nil)
+	s.OpenSignup = cfg.OpenSignup
+	hops := cfg.ProxyHops
+	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, hops) }
 	if rt, err := mods.NewRuntime(cfg.Deno); err != nil {
 		slog.Warn("mods are off", "err", err)
 	} else {

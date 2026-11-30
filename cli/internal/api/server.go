@@ -107,7 +107,7 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 		limiter = nil // authenticated uploaders are trusted
 	}
 	if limiter != nil {
-		client = clientIP(r, s.proxyHops)
+		client = ClientIP(r, s.proxyHops)
 	}
 	if ok, retry := limiter.allow(client); !ok {
 		tooMany(w, retry)

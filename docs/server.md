@@ -109,6 +109,7 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR` | no | `262144000` | Anonymous upload bytes per client IP per hour; `0` disables. |
 | `CONTEXT_DROP_PROXY_HOPS` | behind a proxy | `0` | Trusted proxies appending to `X-Forwarded-For`; the client is the entry that many from the right. |
 | `CONTEXT_DROP_ADMIN_TOKEN` | to create orgs | unset | Bearer token for `POST /v1/orgs` and `POST /v1/orgs/{org}/join-token`; unset disables both. |
+| `CONTEXT_DROP_OPEN_SIGNUP` | no | unset | `true` lets anyone start an org with `context-drop init`, 5 an hour from each address. |
 | `CONTEXT_DROP_DATABASE_URL` | no | unset | Postgres URL or DSN. Servers sharing one database act as one server; unset uses SQLite (`CONTEXT_DROP_ORG_STATE`). `context-drop-server import ORGS_JSON [MODS_DIR]` copies an older server's state in. |
 | `CONTEXT_DROP_ORG_STATE` | no | `<data dir>/orgs.db` | SQLite database of orgs, joined machines (credentials stored as hashes), and extensions' state. An `orgs.json` beside it from an older server is imported once. With GCS storage it is copied to `state/` in the bucket every 5 minutes when it changed, and restored from there when the disk has none. |
 | `CONTEXT_DROP_DENO` | for mods | `deno` on PATH | Deno executable that runs [mods](mods.md); without it, mods are off. |
@@ -121,14 +122,16 @@ docker run --rm -p 8080:8080 \
 
 ## Orgs
 
-The server also hosts orgs: pools of agents across machines. Create one with the admin token; the response holds the join token, which is shown only once:
+The server also hosts orgs: pools of agents across machines. Start one from the first machine:
 
 ```sh
-curl -X POST -H "Authorization: Bearer $CONTEXT_DROP_ADMIN_TOKEN" -d '{"name":"acme"}' https://ctx.example.com/v1/orgs
-# {"org":"acme","join_token":"cdj_…"}
+context-drop init acme --server https://ctx.example.com --admin-token "$CONTEXT_DROP_ADMIN_TOKEN"
+context-drop invite    # prints the join command for the next machine
 ```
 
-On each machine, `context-drop join --server https://ctx.example.com cdj_…`, then `context-drop daemon`. `POST /v1/orgs/acme/join-token` replaces the join token; machines that already joined keep working.
+With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start an org without the admin token, up to 5 an hour from each address. Without it and without an admin token, nobody can start one. Members make invites (`context-drop invite`, or the dashboard): each works for any number of machines for 7 days, and making one never stops another. `POST /v1/orgs` with the admin token still makes an org with an org-wide join token (`POST /v1/orgs/acme/join-token` replaces it), for scripts.
+
+Each org has a dashboard at `/web/`, which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages, invites, and Slack and Linear.
 
 Machines hold a WebSocket to `GET /v1/{org}/connect`; `POST /v1/{org}/list`, `/read`, `/send`, and `/leave` take the machine's credential as a bearer token. One server needs nothing more. To run several behind a load balancer, give them all the same `CONTEXT_DROP_DATABASE_URL`: they share which machine is connected to which server, and relay calls between them through Postgres. Keep at least one server always on; on Cloud Run, a daemon's connection ends at the request timeout (at most an hour) and it reconnects on its own.
 

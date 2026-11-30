@@ -51,7 +51,10 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		}
 		return cmd.Help()
 	}
+	cmd.AddCommand(newInitCommand())
 	cmd.AddCommand(newJoinCommand())
+	cmd.AddCommand(newInviteCommand())
+	cmd.AddCommand(newWebCommand())
 	cmd.AddCommand(newLeaveCommand())
 	cmd.AddCommand(newDaemonCommand())
 	cmd.AddCommand(newListCommand())
