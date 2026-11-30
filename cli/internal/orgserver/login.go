@@ -274,5 +274,11 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setSession(w, r, session, userSessionTTL)
 	s.log.Info("dashboard sign-in", "user", u.ID, "provider", l.Name)
+	// A person signs in to every org they are in at once, so each org's log has it.
+	if orgs, err := s.store.OrgsOf(u.ID); err == nil {
+		for _, o := range orgs {
+			s.record(r, o.ID, Event{Event: evSignIn, Actor: u.Name, Detail: l.Name})
+		}
+	}
 	http.Redirect(w, r, next, http.StatusFound)
 }

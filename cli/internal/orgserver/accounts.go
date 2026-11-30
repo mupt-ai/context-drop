@@ -223,22 +223,49 @@ func (s *Store) People(org string) ([]Person, error) {
 func (s *Store) AddPerson(org, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		// Holding the org's row keeps two servers from each seeing an org with nobody in it.
-		var id string
-		if err := tx.QueryRow(`SELECT id FROM orgs WHERE id = ?`+tx.ForUpdate(), org).Scan(&id); err != nil {
-			return err
-		}
-		var n int
-		if err := tx.QueryRow(`SELECT count(*) FROM org_members WHERE org = ?`, org).Scan(&n); err != nil {
-			return err
-		}
-		role := roleMember
-		if n == 0 {
-			role = roleOwner
-		}
-		_, err := tx.Exec(`INSERT INTO org_members VALUES (?, ?, ?, ?) ON CONFLICT (org, user_id) DO NOTHING`, org, userID, role, now())
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error { return addPerson(tx, org, userID) })
+	if err == nil {
+		s.changed.Store(true)
+	}
+	return err
+}
+
+func addPerson(tx *db.Tx, org, userID string) error {
+	// Holding the org's row keeps two servers from each seeing an org with nobody in it.
+	var id string
+	if err := tx.QueryRow(`SELECT id FROM orgs WHERE id = ?`+tx.ForUpdate(), org).Scan(&id); err != nil {
 		return err
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM org_members WHERE org = ?`, org).Scan(&n); err != nil {
+		return err
+	}
+	role := roleMember
+	if n == 0 {
+		role = roleOwner
+	}
+	_, err := tx.Exec(`INSERT INTO org_members VALUES (?, ?, ?, ?) ON CONFLICT (org, user_id) DO NOTHING`, org, userID, role, now())
+	return err
+}
+
+// RemovePerson takes a member out of an org. Owners stay: an org always has one. The machines they
+// added stay, but are no longer theirs: they vouch for nothing in the org now, so those machines stop
+// counting as one owner's (see pool.AcceptMine), and the invites they made that nobody used stop working.
+func (s *Store) RemovePerson(org, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		res, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ? AND role = ?`, org, userID, roleMember)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("member %w in org %s", ErrNotFound, org)
+		}
+		if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+			return err
+		}
+		return revokeInvitesBy(tx, org, userID)
 	})
 	if err == nil {
 		s.changed.Store(true)
@@ -246,56 +273,74 @@ func (s *Store) AddPerson(org, userID string) error {
 	return err
 }
 
-// RemovePerson takes a member out of an org. Owners stay: an org always has one.
-func (s *Store) RemovePerson(org, userID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ? AND role = ?`, org, userID, roleMember)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("member %w in org %s", ErrNotFound, org)
-	}
-	s.changed.Store(true)
-	return nil
-}
-
-// The two kinds of link that bring a person into an org: one for any number of people, which someone
-// in the org shares, and one for a single person, which `context-drop web` opens.
-const (
-	peopleLink = "cdv_"
-	personLink = "cdo_"
-)
-
-// PeopleInvite makes a link code of a kind that lets people who sign in join org, until ttl passes.
+// PeopleInvite makes a link code of a kind that lets one person who signs in join org, until ttl passes.
 func (s *Store) PeopleInvite(kind, org, by string, ttl time.Duration) (string, time.Time, error) {
 	return s.invite(kind, org, by, ttl)
 }
 
-var errNoInvite = fmt.Errorf("invite %w or expired; ask someone in the org for a new link", ErrNotFound)
+var errNoInvite = fmt.Errorf("invite %w; ask someone in the org for a new link", ErrNotFound)
 
-// orgForPeopleInvite finds the org a live link for people is for.
-func (s *Store) orgForPeopleInvite(code string) (string, error) {
-	var org string
-	err := db.ErrNoRows
-	if strings.HasPrefix(code, peopleLink) || strings.HasPrefix(code, personLink) {
-		err = s.db.QueryRow(`SELECT org FROM invites WHERE hash = ? AND expires > ?`, hash(code), time.Now().UnixMilli()).Scan(&org)
-	}
-	if db.NoRows(err) {
-		return "", errNoInvite
-	}
-	return org, err
+// isPeopleLink reports whether a code is a link for a person, rather than anything else.
+func isPeopleLink(code string) bool {
+	return strings.HasPrefix(code, peopleLink) || strings.HasPrefix(code, personLink)
 }
 
-// spendPersonLink uses up a link for a single person; it fails when someone else already did.
-func (s *Store) spendPersonLink(code string) error {
-	res, err := s.db.Exec(`DELETE FROM invites WHERE hash = ?`, hash(code))
-	if err != nil {
+// PeopleInviteFor finds the org a link for a person is for, or says why it can't be used.
+func (s *Store) PeopleInviteFor(code string) (string, error) {
+	if !isPeopleLink(code) {
+		return "", errNoInvite
+	}
+	inv, err := liveInvite(s.db.QueryRow(inviteQuery, hash(code)), code)
+	return inv.org, err
+}
+
+// JoinWithLink spends a link for one person and adds them to its org. A link that `context-drop web`
+// opened on a machine nobody added also makes that machine the person's: they ran it there, and it is
+// how an org started with `init` gets its first person and that person their first machine.
+func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
+	if !isPeopleLink(code) {
+		return "", "", errNoInvite
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		inv, err := takeInvite(tx, code, userID)
+		if err != nil {
+			return err
+		}
+		org, by = inv.org, inv.createdBy
+		if err := addPerson(tx, org, userID); err != nil {
+			return err
+		}
+		return claimMachine(tx, code, org, inv.createdBy, userID)
+	})
+	if err == nil {
+		s.changed.Store(true)
+	}
+	return org, by, err
+}
+
+// SpendPersonLink uses up the link `context-drop web` opened, for a person already in its org. It
+// claims no machine: someone already in the org who got hold of the link did not necessarily run it.
+func (s *Store) SpendPersonLink(code, userID string) error {
+	if !strings.HasPrefix(code, personLink) {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		_, err := takeInvite(tx, code, userID)
 		return err
+	})
+}
+
+// claimMachine gives the machine that opened a `context-drop web` link to the person who used it, if
+// nobody added that machine.
+func claimMachine(tx *db.Tx, code, org, machine, userID string) error {
+	if !strings.HasPrefix(code, personLink) {
+		return nil
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNoInvite
-	}
-	return nil
+	_, err := tx.Exec(`INSERT INTO machine_owners (org, machine, user_id) SELECT org, name, ? FROM machines WHERE org = ? AND name = ?
+		ON CONFLICT (org, machine) DO NOTHING`, userID, org, machine)
+	return err
 }

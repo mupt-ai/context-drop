@@ -208,6 +208,7 @@ a { color: inherit; }
 .screen .after { display: flex; justify-content: center; margin-top: -16px; }
 .screen .why { margin-top: -16px; font-size: 13px; line-height: 20px; color: hsl(var(--foreground)); }
 .screen .notice { text-align: left; }
+.screen .notice code { font-size: 12px; }
 /* The code a machine shows: big and spaced, to check against the terminal at a glance. */
 .otp { padding: 18px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font: 500 24px/32px var(--mono); letter-spacing: 0.16em; text-indent: 0.16em; }
 .otp + .note { margin-top: 10px; }
@@ -334,6 +335,23 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 .empty > .copies, .empty > .btn { margin-top: 16px; }
 .empty > .agent-chips { margin-top: 14px; }
 .empty .copies { max-width: 720px; }
+
+/* A section under a page's main table, such as invites nobody has used. */
+.section { margin-top: 32px; }
+.section > .heading { margin-bottom: 12px; }
+.more { display: flex; justify-content: center; margin-top: 16px; }
+
+/* The activity log: when, what, and from where. */
+.activity td { font-size: 13px; }
+.activity td:first-child { width: 1%; white-space: nowrap; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.activity td:last-child { width: 1%; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: hsl(var(--faint)); }
+.event { line-height: 20px; overflow-wrap: anywhere; }
+.event .id { font-size: 12px; }
+.event .chip { margin: 0 0 0 8px; }
+.chip.refused { background: hsl(var(--warning) / 0.12); color: hsl(var(--warning)); }
+/* A table too wide for a phone scrolls inside its panel, not the page. */
+.panel.scroll { overflow-x: auto; }
+.panel.scroll td, .panel.scroll th { white-space: nowrap; }
 
 /* Connections: a row each. */
 .conn { display: grid; gap: 4px; padding: 16px; border-bottom: 1px solid hsl(var(--border)); }

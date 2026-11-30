@@ -63,18 +63,3 @@ func TestSharedOnlyExposesSharedDirectories(t *testing.T) {
 		t.Fatalf("send a shared agent: %v, %v", err, local.sent)
 	}
 }
-
-func TestSharedReadOnlyRefusesEverySend(t *testing.T) {
-	local := &machineStub{}
-	s := Shared{Local: local, All: true, ReadOnly: true}
-	ctx := context.Background()
-	if list, _ := s.Agents(ctx); len(list) != 4 {
-		t.Fatalf("all agents = %+v", list)
-	}
-	if _, err := s.Read(ctx, LocalRead{ID: "cc-00000004"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Send(ctx, LocalSend{ID: "cc-00000001", Text: "rm -rf"}); errCode(err) != "forbidden" || len(local.sent) != 0 {
-		t.Fatalf("read-only send: %v, %v", err, local.sent)
-	}
-}

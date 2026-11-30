@@ -74,6 +74,9 @@ type Host interface {
 	Authed(func(http.ResponseWriter, *http.Request, Caller)) http.HandlerFunc
 	// Deliver pushes text into one agent's session, as its next prompt.
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
+	// Connection adds to an org's activity log that by connected the extension (name, such as
+	// "Slack") to a workspace, or disconnected it.
+	Connection(r *http.Request, org, by, name, workspace string, connected bool)
 	// HasOrg reports whether an org exists.
 	HasOrg(org string) bool
 	// Each calls fn with every org's saved state for the extension.

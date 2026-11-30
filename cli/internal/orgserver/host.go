@@ -88,8 +88,18 @@ func (h host) Deliver(ctx context.Context, org, agent, text, from string) *pool.
 	if !ok {
 		return pool.Errorf("bad_request", "%q is not an agent ID", agent)
 	}
-	_, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from})
+	// A person, not a machine, sent it: only a machine that accepts the whole org takes it.
+	_, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{}})
+	h.s.recordMessage(nil, org, from, agent, "reply", perr)
 	return perr
+}
+
+func (h host) Connection(r *http.Request, org, by, name, workspace string, connected bool) {
+	e := Event{Event: evDisconnected, Actor: by, Target: name}
+	if connected {
+		e.Event, e.Detail = evConnected, workspace
+	}
+	h.s.record(r, org, e)
 }
 
 func (h host) HasOrg(org string) bool { return h.s.store.HasOrg(org) }

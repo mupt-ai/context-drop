@@ -113,10 +113,17 @@ type DevicePoll struct {
 	JoinResponse
 }
 
+// DeviceAsk is a machine asking to join: its name, and what it runs, which the person approving it sees.
+type DeviceAsk struct {
+	Machine string `json:"machine"`
+	OS      string `json:"os,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
 // StartDevice asks the server to add this machine once a person approves it in the browser.
-func StartDevice(ctx context.Context, client *http.Client, server, machine string) (DeviceStart, error) {
+func StartDevice(ctx context.Context, client *http.Client, server string, ask DeviceAsk) (DeviceStart, error) {
 	var out DeviceStart
-	return out, do(ctx, client, strings.TrimRight(server, "/")+"/v1/device/start", "", map[string]string{"machine": machine}, &out)
+	return out, do(ctx, client, strings.TrimRight(server, "/")+"/v1/device/start", "", ask, &out)
 }
 
 // PollDevice asks whether a request was approved yet; ok is false while it waits. A request that

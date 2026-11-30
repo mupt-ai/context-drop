@@ -67,8 +67,9 @@ func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person)
 }
 
 var (
-	ada = logintest.Person{ID: "1001", Email: "Ada@Example.com", Name: "Ada Lovelace", Verified: true}
-	bob = logintest.Person{ID: "1002", Email: "bob@example.com", Name: "Bob", Verified: true}
+	ada     = logintest.Person{ID: "1001", Email: "Ada@Example.com", Name: "Ada Lovelace", Verified: true}
+	bob     = logintest.Person{ID: "1002", Email: "bob@example.com", Name: "Bob", Verified: true}
+	mallory = logintest.Person{ID: "666", Email: "mallory@example.com", Name: "Mallory", Verified: true}
 )
 
 func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
@@ -204,6 +205,11 @@ func TestAPersonStartsAnOrgAndInvitesPeople(t *testing.T) {
 	if code := b.call("POST", "join/"+link, true, nil, &joined); code != http.StatusOK || !joined.Member {
 		t.Fatalf("joining: %d %+v", code, joined)
 	}
+	// It brings in one person: Bob used it.
+	m, _ := signInAs(t, o, p, mallory)
+	if code := m.call("POST", "join/"+link, true, nil, nil); code != http.StatusGone || len(m.me().Orgs) != 0 {
+		t.Fatalf("a second person joining with the link: %d", code)
+	}
 	var st webState
 	if code := b.call("GET", "state?org=lab", true, nil, &st); code != http.StatusOK || st.Role != "member" || len(st.People) != 2 || st.People[0].ID != adaUser.ID || st.People[0].Role != "owner" {
 		t.Fatalf("Bob's view of lab: %d %+v", code, st)
@@ -227,11 +233,18 @@ func TestAPersonStartsAnOrgAndInvitesPeople(t *testing.T) {
 		t.Fatalf("Bob still reads lab after removal: %d", code)
 	}
 
+	var late struct {
+		URL string `json:"url"`
+	}
+	a.call("POST", "people/invite?org=lab", true, nil, &late)
 	if _, err := o.server.store.db.Exec(`UPDATE invites SET expires = ?`, time.Now().Add(-time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if code := b.call("POST", "join/"+link, true, nil, nil); code != http.StatusNotFound {
-		t.Fatalf("joining with an expired link: %d", code)
+	var refused struct {
+		Error pool.Error `json:"error"`
+	}
+	if code := b.call("POST", "join/"+path.Base(late.URL), true, nil, &refused); code != http.StatusGone || refused.Error.Code != "expired" {
+		t.Fatalf("joining with an expired link: %d %+v", code, refused)
 	}
 
 	// A person makes a few orgs an hour; names that made nothing did not count.
@@ -259,7 +272,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 		return errors.As(err, &perr) && perr.Code == "expired"
 	}
 
-	req, err := pool.StartDevice(ctx, nil, o.srv.URL, "mini")
+	req, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "mini"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +321,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	}
 
 	// A name already in the org is refused while the person can still pick another org or cancel.
-	again, err := pool.StartDevice(ctx, nil, o.srv.URL, "mini")
+	again, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "mini"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,11 +336,11 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	}
 	// So is a name another machine was just approved under, before either has collected. And once a
 	// request is approved, cancelling it says it is too late rather than that it worked.
-	first, err := pool.StartDevice(ctx, nil, o.srv.URL, "twin")
+	first, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "twin"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := pool.StartDevice(ctx, nil, o.srv.URL, "twin")
+	second, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "twin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +358,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	}
 
 	// An approval in a request's last moments still reaches the machine.
-	tight, err := pool.StartDevice(ctx, nil, o.srv.URL, "close-call")
+	tight, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "close-call"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +373,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 		t.Fatalf("poll after an approval just in time: %v %v", ok, err)
 	}
 
-	late, err := pool.StartDevice(ctx, nil, o.srv.URL, "late")
+	late, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "late"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,9 +408,9 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 			t.Fatalf("%s's orgs = %+v, want %+v", who.Name, orgs, want)
 		}
 		// The link is printed in a terminal, so it brings in one person and no more.
-		mallory, _ := signInAs(t, o, p, logintest.Person{ID: "666", Email: "mallory@example.com", Name: "Mallory", Verified: true})
-		if code := mallory.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusNotFound || len(mallory.me().Orgs) != 0 {
-			t.Fatalf("the link %s used worked again: %d, orgs %+v", who.Name, code, mallory.me().Orgs)
+		m, _ := signInAs(t, o, p, mallory)
+		if code := m.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone || len(m.me().Orgs) != 0 {
+			t.Fatalf("the link %s used worked again: %d, orgs %+v", who.Name, code, m.me().Orgs)
 		}
 	}
 	// Opened by someone already in the org, it is used up just the same.
@@ -412,7 +425,7 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || !seen.Member {
 		t.Fatalf("a member opening the link: %d %+v", code, seen)
 	}
-	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusNotFound {
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone {
 		t.Fatalf("the link after a member opened it: %d", code)
 	}
 	// And it does not wait around: ten minutes.
@@ -436,7 +449,7 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 		t.Fatalf("GitHub sign-in led to %s", at)
 	}
 	var perr *pool.Error
-	if _, err := pool.StartDevice(ctx, nil, o.srv.URL, "mini"); !errors.As(err, &perr) || perr.Code != "unsupported" {
+	if _, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "mini"}); !errors.As(err, &perr) || perr.Code != "unsupported" {
 		t.Fatalf("asking for approval in the browser: %v", err)
 	}
 	// A machine's session opens its org's dashboard, and is no person.
@@ -514,7 +527,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	if b.call("POST", "people/invite?org=lab", true, nil, &inv); !strings.HasPrefix(inv.URL, console+"/join/") {
 		t.Errorf("people invite: %s", inv.URL)
 	}
-	if req, err := pool.StartDevice(ctx, nil, base, "mini"); err != nil || req.URL != console+"/device?code="+req.Code {
+	if req, err := pool.StartDevice(ctx, nil, base, pool.DeviceAsk{Machine: "mini"}); err != nil || req.URL != console+"/device?code="+req.Code {
 		t.Errorf("device approval link: %+v %v", req, err)
 	}
 	if link, err := o.join(&fakeMachine{name: "laptop"}).WebLogin(ctx); err != nil || !strings.HasPrefix(link, console+"/join/") {

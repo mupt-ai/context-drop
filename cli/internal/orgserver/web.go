@@ -93,13 +93,17 @@ type MachineInfo struct {
 	// LastSeen is when the machine last reported its agents, in Unix milliseconds; 0 if it never has.
 	LastSeen int64 `json:"last_seen,omitempty"`
 	Agents   int   `json:"agents"`
-	// AddedBy is the name of the person who approved the machine in the browser, if one did.
-	AddedBy string `json:"added_by,omitempty"`
+	// AddedBy is the name of the person the machine belongs to, if one does, and AddedByID their ID.
+	AddedBy   string `json:"added_by,omitempty"`
+	AddedByID string `json:"added_by_id,omitempty"`
+	// Accept is whose messages its daemon accepts (org, mine, or none); empty when it has not said.
+	Accept string `json:"accept,omitempty"`
 }
 
 // Machines lists an org's machines, whether each is connected now, and when each last reported.
 func (s *Store) Machines(org string) ([]MachineInfo, error) {
-	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END, COALESCE(u.name, '')
+	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END,
+			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept
 		FROM machines m
 		LEFT JOIN presence p ON p.org = m.org AND p.machine = m.name
 		LEFT JOIN servers v ON v.id = p.server
@@ -114,7 +118,7 @@ func (s *Store) Machines(org string) ([]MachineInfo, error) {
 	for rows.Next() {
 		var m MachineInfo
 		var live int
-		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy); err != nil {
+		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept); err != nil {
 			return nil, err
 		}
 		m.Online = live == 1
@@ -155,6 +159,9 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
 	mux.HandleFunc("GET /api/join/{code}", s.webAPI(person, s.handleWebJoin))
 	mux.HandleFunc("POST /api/join/{code}", s.webAPI(person, s.handleWebJoin))
+	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
+	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(person, s.handleWebRemoveMachine))
+	mux.HandleFunc("GET /api/activity", s.webAPI(signedIn, s.handleWebActivity))
 }
 
 // onConsole reports whether a request is for the dashboard's host: its own host when it has one, else
@@ -324,6 +331,7 @@ func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller
 			storeError(w, err)
 			return
 		}
+		s.record(r, c.org, Event{Event: evInviteCreated, Actor: c.machine, Detail: "person"})
 		writeJSON(w, http.StatusOK, map[string]string{"url": s.consoleOrigin(r) + "/join/" + code})
 		return
 	}
@@ -354,6 +362,7 @@ func (s *Server) handleWebSession(w http.ResponseWriter, r *http.Request, _ webC
 	}
 	s.setSession(w, r, tok, webSessionTTL)
 	s.log.Info("dashboard sign-in", "org", org, "machine", machine)
+	s.record(r, org, Event{Event: evSignIn, Actor: machine})
 	writeJSON(w, http.StatusOK, map[string]string{"org": org, "machine": machine})
 }
 
@@ -430,10 +439,11 @@ func (s *Server) handleWebCreateOrg(w http.ResponseWriter, r *http.Request, c we
 		return
 	}
 	s.log.Info("org created", "org", in.Name, "user", c.user.ID)
+	s.record(r, in.Name, Event{Event: evOrgCreated, Actor: c.user.Name, Detail: "console"})
 	writeJSON(w, http.StatusCreated, map[string]string{"org": in.Name})
 }
 
-// handleWebInvitePeople makes a link that lets anyone who signs in join the org.
+// handleWebInvitePeople makes a link that lets one person who signs in join the org.
 func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, _, ok := s.webOrg(w, r, c)
 	if !ok {
@@ -444,36 +454,37 @@ func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c
 		storeError(w, err)
 		return
 	}
+	s.record(r, org, Event{Event: evInviteCreated, Actor: c.user.Name, Detail: "person"})
 	writeJSON(w, http.StatusCreated, map[string]any{"url": s.consoleOrigin(r) + "/join/" + code, "expires": expires.UTC()})
 }
 
 // handleWebJoin shows the person which org an invite link is for (GET), or joins them to it (POST).
-// A link for one person is used up by the person who joins with it, or by someone already in the org
-// who opens it: either way it has brought its person to the dashboard.
+// A link brings one person in. The link `context-drop web` opens is also used up by someone already in
+// the org who opens it: either way it has brought its person to the dashboard.
 func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCaller) {
 	code := r.PathValue("code")
-	org, err := s.store.orgForPeopleInvite(code)
+	org, err := s.store.PeopleInviteFor(code)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	once := strings.HasPrefix(code, personLink)
-	member := s.store.Role(org, c.user.ID) != ""
-	if once && (member || r.Method == http.MethodPost) {
-		if err := s.store.spendPersonLink(code); err != nil && !member {
-			storeError(w, err)
-			return
-		}
+	if s.store.Role(org, c.user.ID) != "" {
+		_ = s.store.SpendPersonLink(code, c.user.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": true})
+		return
 	}
-	if r.Method == http.MethodPost && !member {
-		if err := s.store.AddPerson(org, c.user.ID); err != nil {
-			storeError(w, err)
-			return
-		}
-		member = true
-		s.log.Info("person joined", "org", org, "user", c.user.ID)
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": false})
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": member})
+	org, by, err := s.store.JoinWithLink(code, c.user.ID)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	s.log.Info("person joined", "org", org, "user", c.user.ID)
+	s.record(r, org, Event{Event: evPersonJoined, Actor: c.user.Name, Target: s.store.nameOf(by), Detail: joinedByInvite})
+	writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": true})
 }
 
 // handleWebRemovePerson takes a member out of the org; only an owner may.
@@ -486,10 +497,54 @@ func (s *Server) handleWebRemovePerson(w http.ResponseWriter, r *http.Request, c
 		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" removes people")
 		return
 	}
-	if err := s.store.RemovePerson(org, r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := s.store.RemovePerson(org, id); err != nil {
 		storeError(w, err)
 		return
 	}
+	s.record(r, org, Event{Event: evPersonRemoved, Actor: c.user.Name, Target: s.store.nameOf(id)})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebRevokeInvite stops an invite nobody has used; only an owner may.
+func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, role, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	if role != roleOwner {
+		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+" revokes invites")
+		return
+	}
+	inv, err := s.store.RevokeInvite(org, r.PathValue("id"))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	s.record(r, org, Event{Event: evInviteRevoked, Actor: c.user.Name, Target: inv.By, Detail: inv.Kind})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWebRemoveMachine takes a machine out of the org: its credential stops working, its dashboard
+// sessions end, and its daemon is disconnected and told why. An owner may remove any machine; a member,
+// the machines they added.
+func (s *Server) handleWebRemoveMachine(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, role, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	if role != roleOwner && !s.store.Owns(org, name, c.user.ID) {
+		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+org+", or whoever added "+name+", removes it")
+		return
+	}
+	if err := s.store.Leave(org, name); err != nil {
+		storeError(w, err)
+		return
+	}
+	s.disconnect(org, name, c.user.Name+" removed it")
+	s.log.Info("machine removed", "org", org, "machine", name, "user", c.user.ID)
+	s.record(r, org, Event{Event: evMachineRemoved, Actor: c.user.Name, Target: name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -501,7 +556,9 @@ type webState struct {
 	Role   string   `json:"role,omitempty"`
 	People []Person `json:"people"`
 	// JoinCommand is what a new machine runs to ask for approval in the browser.
-	JoinCommand  string               `json:"join_command"`
+	JoinCommand string `json:"join_command"`
+	// Invites are the invites nobody has used yet, for an owner.
+	Invites      []PendingInvite      `json:"invites,omitempty"`
 	Machines     []MachineInfo        `json:"machines"`
 	Agents       []pool.Agent         `json:"agents"`
 	Integrations []extensions.Summary `json:"integrations"`
@@ -538,6 +595,12 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people, JoinCommand: joinCommand(s.origin(r), ""),
 		Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}
+	if role == roleOwner {
+		if out.Invites, err = s.store.PendingInvites(org); err != nil {
+			storeError(w, err)
+			return
+		}
+	}
 	for _, e := range s.Extensions {
 		if sum, ok := e.(extensions.Summarizer); ok {
 			out.Integrations = append(out.Integrations, sum.Summary(r.Context(), org))

@@ -48,33 +48,46 @@ func plainCode(code string) string {
 	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(code))
 }
 
+// DeviceRequest is a machine asking to join, as the person who approves it sees it.
+type DeviceRequest struct {
+	Machine string `json:"machine"`
+	// IP is the address the request came from; OS and Version are what the machine says it runs.
+	IP      string `json:"ip,omitempty"`
+	OS      string `json:"os,omitempty"`
+	Version string `json:"version,omitempty"`
+	// Requested is when the machine asked, in Unix milliseconds.
+	Requested int64 `json:"requested"`
+}
+
 // StartDevice opens a request to add a machine, and returns the code a person approves it by and the
 // secret the machine polls with.
-func (s *Store) StartDevice(machine string) (code, poll string, err error) {
-	if !pool.ValidMachineName(machine) {
+func (s *Store) StartDevice(req DeviceRequest) (code, poll string, err error) {
+	if !pool.ValidMachineName(req.Machine) {
 		return "", "", ErrBadName
 	}
 	code, poll = deviceCode(), "cdd_"+secret()
-	_, err = s.db.Exec(`INSERT INTO device_codes (code_hash, poll_hash, machine, expires) VALUES (?, ?, ?, ?)`,
-		hash(plainCode(code)), hash(poll), machine, time.Now().Add(deviceTTL).UnixMilli())
+	_, err = s.db.Exec(`INSERT INTO device_codes (code_hash, poll_hash, machine, expires, ip, os, version, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		hash(plainCode(code)), hash(poll), req.Machine, time.Now().Add(deviceTTL).UnixMilli(), req.IP, req.OS, req.Version, time.Now().UnixMilli())
 	return code, poll, err
 }
 
-// Device returns the machine a code asks to add, while nobody has decided on it.
-func (s *Store) Device(code string) (machine string, err error) {
-	err = s.db.QueryRow(`SELECT machine FROM device_codes WHERE code_hash = ? AND org = '' AND expires > ?`,
-		hash(plainCode(code)), time.Now().UnixMilli()).Scan(&machine)
+// Device returns the request a code is for, while nobody has decided on it.
+func (s *Store) Device(code string) (req DeviceRequest, err error) {
+	err = s.db.QueryRow(`SELECT machine, ip, os, version, created FROM device_codes WHERE code_hash = ? AND org = '' AND expires > ?`,
+		hash(plainCode(code)), time.Now().UnixMilli()).Scan(&req.Machine, &req.IP, &req.OS, &req.Version, &req.Requested)
 	if db.NoRows(err) {
-		return "", errDeviceGone
+		return req, errDeviceGone
 	}
-	return machine, err
+	return req, err
 }
 
 // ApproveDevice lets the machine a code is for into org, on a person's say.
 func (s *Store) ApproveDevice(code, org, userID string) (machine string, err error) {
-	if machine, err = s.Device(code); err != nil {
+	req, err := s.Device(code)
+	if err != nil {
 		return "", err
 	}
+	machine = req.Machine
 	// The name must be free in the org, among its machines and those approved but not yet in.
 	taken, err := s.Member(org, machine)
 	if err == nil && !taken {
@@ -114,16 +127,15 @@ func (s *Store) CancelDevice(code string) error {
 }
 
 // PollDevice answers the machine that started a request: approved is false while it waits, and once
-// a person approved it the machine is in the org and gets its credential, once.
-func (s *Store) PollDevice(poll string) (m pool.JoinResponse, approved bool, err error) {
-	var userID string
+// a person approved it the machine is in the org and gets its credential, once, with who approved it.
+func (s *Store) PollDevice(poll string) (m pool.JoinResponse, userID string, approved bool, err error) {
 	err = s.db.QueryRow(`SELECT machine, org, user_id FROM device_codes WHERE poll_hash = ? AND expires > ?`,
 		hash(poll), time.Now().UnixMilli()).Scan(&m.Machine, &m.Org, &userID)
 	if db.NoRows(err) {
-		return m, false, errDeviceGone
+		return m, "", false, errDeviceGone
 	}
 	if err != nil || m.Org == "" {
-		return m, false, err
+		return m, "", false, err
 	}
 	m.Credential = "cdm_" + secret()
 	s.mu.Lock()
@@ -136,21 +148,21 @@ func (s *Store) PollDevice(poll string) (m pool.JoinResponse, approved bool, err
 		if n, _ := res.RowsAffected(); n == 0 { // another poll took it first
 			return errDeviceGone
 		}
-		if _, err := tx.Exec(`INSERT INTO machines VALUES (?, ?, ?, ?)`, m.Org, m.Machine, hash(m.Credential), now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at) VALUES (?, ?, ?, ?)`, m.Org, m.Machine, hash(m.Credential), now()); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO machine_owners VALUES (?, ?, ?)`, m.Org, m.Machine, userID)
+		_, err = tx.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, m.Org, m.Machine, userID)
 		return err
 	})
 	if db.Duplicate(err) { // the name was taken after the approval
 		_, _ = s.db.Exec(`DELETE FROM device_codes WHERE poll_hash = ?`, hash(poll))
-		return m, false, fmt.Errorf("machine %s %w in %s; choose another name with --name", m.Machine, ErrExists, m.Org)
+		return m, "", false, fmt.Errorf("machine %s %w in %s; choose another name with --name", m.Machine, ErrExists, m.Org)
 	}
 	if err != nil {
-		return m, false, err
+		return m, "", false, err
 	}
 	s.changed.Store(true)
-	return m, true, nil
+	return m, userID, true, nil
 }
 
 func (s *Server) registerDevice(mux *http.ServeMux) {
@@ -180,11 +192,13 @@ func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Machine string `json:"machine"`
+		OS      string `json:"os"`
+		Version string `json:"version"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	code, poll, err := s.store.StartDevice(in.Machine)
+	code, poll, err := s.store.StartDevice(DeviceRequest{Machine: in.Machine, IP: s.client(r), OS: label(in.OS), Version: label(in.Version)})
 	if err != nil {
 		storeError(w, err)
 		return
@@ -199,7 +213,7 @@ func (s *Server) handleDevicePoll(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	m, approved, err := s.store.PollDevice(in.Poll)
+	m, userID, approved, err := s.store.PollDevice(in.Poll)
 	if err != nil {
 		deviceError(w, err)
 		return
@@ -209,6 +223,7 @@ func (s *Server) handleDevicePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("machine joined", "org", m.Org, "machine", m.Machine, "by", "browser approval")
+	s.record(r, m.Org, Event{Event: evMachineJoined, Actor: s.store.nameOf(userID), Target: m.Machine, Detail: joinedByApproval})
 	writeJSON(w, http.StatusOK, pool.DevicePoll{Approved: true, JoinResponse: m})
 }
 
@@ -221,18 +236,39 @@ func (s *Server) looked(w http.ResponseWriter, c webCaller) bool {
 	return true
 }
 
-// handleWebDevice shows the signed-in person which machine a code asks to add.
+// webDevice is a request to add a machine, as the approval page shows it.
+type webDevice struct {
+	DeviceRequest
+	// OtherNetwork is set when the request came from another address than the person looking at it:
+	// someone else may have started it, hoping they approve it without checking.
+	OtherNetwork bool `json:"other_network"`
+}
+
+// handleWebDevice shows the signed-in person which machine a code asks to add, and where it asked from.
 func (s *Server) handleWebDevice(w http.ResponseWriter, r *http.Request, c webCaller) {
 	if !s.looked(w, c) {
 		return
 	}
-	code := r.URL.Query().Get("code")
-	machine, err := s.store.Device(code)
+	req, err := s.store.Device(r.URL.Query().Get("code"))
 	if err != nil {
 		deviceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"machine": machine})
+	writeJSON(w, http.StatusOK, webDevice{DeviceRequest: req, OtherNetwork: req.IP != "" && req.IP != s.client(r)})
+}
+
+// label keeps what a machine says about itself short and printable.
+func label(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if r := []rune(s); len(r) > 40 {
+		s = string(r[:40])
+	}
+	return s
 }
 
 // handleWebDeviceDecide approves a machine into one of the person's orgs, or turns it down.

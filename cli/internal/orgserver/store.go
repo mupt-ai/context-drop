@@ -111,7 +111,35 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema
+
+// addedColumns are the columns later versions added to tables earlier ones made. Every insert into
+// these tables names its columns, so a database from either version takes it.
+var addedColumns = []struct{ table, column, def string }{
+	{"machines", "accept", "TEXT NOT NULL DEFAULT ''"},
+	{"invites", "kind", "TEXT NOT NULL DEFAULT ''"},
+	{"invites", "created", "BIGINT NOT NULL DEFAULT 0"},
+	{"invites", "used_at", "BIGINT NOT NULL DEFAULT 0"},
+	{"invites", "used_by", "TEXT NOT NULL DEFAULT ''"},
+	{"invites", "revoked_at", "BIGINT NOT NULL DEFAULT 0"},
+	{"device_codes", "ip", "TEXT NOT NULL DEFAULT ''"},
+	{"device_codes", "os", "TEXT NOT NULL DEFAULT ''"},
+	{"device_codes", "version", "TEXT NOT NULL DEFAULT ''"},
+	{"device_codes", "created", "BIGINT NOT NULL DEFAULT 0"},
+}
+
+// migrate makes the tables and adds the columns they lack.
+func migrate(d *db.DB, schema string) error {
+	if err := d.Migrate(schema); err != nil {
+		return err
+	}
+	for _, c := range addedColumns {
+		if err := d.AddColumn(c.table, c.column, c.def); err != nil {
+			return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	return nil
+}
 
 // pgSchema changes tables made by earlier versions; Postgres only, where servers share the relay.
 const pgSchema = `ALTER TABLE relay ADD COLUMN IF NOT EXISTS taken BOOLEAN NOT NULL DEFAULT FALSE`
@@ -125,7 +153,7 @@ func OpenStore(addr string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := d.Migrate(allSchema + ";" + pgSchema); err != nil {
+		if err := migrate(d, allSchema+";"+pgSchema); err != nil {
 			d.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
@@ -139,7 +167,7 @@ func OpenStore(addr string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := d.Migrate(allSchema); err != nil {
+	if err := migrate(d, allSchema); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -208,7 +236,7 @@ func (s *Store) ImportJSON(path string) error {
 			}
 		}
 		for _, m := range st.Machines {
-			if _, err := tx.Exec(`INSERT INTO machines VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, m.Org, m.Name, m.CredHash, m.JoinedAt.UTC().Format(time.RFC3339Nano)); err != nil {
+			if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, m.Org, m.Name, m.CredHash, m.JoinedAt.UTC().Format(time.RFC3339Nano)); err != nil {
 				return err
 			}
 		}
@@ -419,6 +447,8 @@ var (
 	ErrExists   = errors.New("already exists")
 	ErrNotFound = errors.New("not found")
 	ErrBadName  = errors.New("names use lowercase letters, digits, and dashes, up to 63 characters")
+	// errBadRequest is a request the store can't make sense of.
+	errBadRequest = errors.New("bad request")
 )
 
 // CreateOrg makes an org and returns its join token, which is shown only once.
@@ -455,22 +485,50 @@ func (s *Store) RotateJoinToken(id string) (string, error) {
 	return token, nil
 }
 
-// Join adds a machine to the org a join token or invite admits to, and returns the machine's credential.
-func (s *Store) Join(token, machine string) (org, credential string, err error) {
+// Join adds a machine to the org a join token or invite admits to, and returns the machine's credential
+// and, for an invite, who made it. An invite admits one machine: using it spends it.
+func (s *Store) Join(token, machine string) (org, credential, invitedBy string, err error) {
 	if !pool.ValidMachineName(machine) {
-		return "", "", ErrBadName
-	}
-	if org, err = s.orgForToken(token); err != nil {
-		return "", "", err
+		return "", "", "", ErrBadName
 	}
 	credential = "cdm_" + secret()
-	if err := s.exec(`INSERT INTO machines VALUES (?, ?, ?, ?)`, org, machine, hash(credential), now()); err != nil {
-		if db.Duplicate(err) {
-			return "", "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `context-drop leave` on it first", machine, ErrExists, org)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		owner := ""
+		if strings.HasPrefix(token, machineInvite) {
+			inv, err := takeInvite(tx, token, machine)
+			if err != nil {
+				return err
+			}
+			org, invitedBy = inv.org, inv.createdBy
+			// The machine belongs to whoever made the invite: the person, or the person who added
+			// the machine that made it.
+			if owner, err = ownerOf(tx, org, inv.createdBy); err != nil {
+				return err
+			}
+		} else if err := tx.QueryRow(`SELECT id FROM orgs WHERE join_token_hash = ?`, hash(token)).Scan(&org); db.NoRows(err) {
+			return errNoMachineInvite
+		} else if err != nil {
+			return err
 		}
-		return "", "", err
+		if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at) VALUES (?, ?, ?, ?)`, org, machine, hash(credential), now()); err != nil {
+			return err
+		}
+		if owner != "" {
+			_, err := tx.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, machine, owner)
+			return err
+		}
+		return nil
+	})
+	if db.Duplicate(err) {
+		return "", "", "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `context-drop leave` on it first", machine, ErrExists, org)
 	}
-	return org, credential, nil
+	if err != nil {
+		return "", "", "", err
+	}
+	s.changed.Store(true)
+	return org, credential, invitedBy, nil
 }
 
 // Authenticate returns the machine a credential belongs to.
@@ -505,14 +563,52 @@ func (s *Store) Orgs() []string {
 	return out
 }
 
-// Leave removes a machine and revokes its credential.
+// Leave removes a machine and revokes its credential, with every dashboard session it opened and every
+// invite it made that nobody has used: whoever holds one got it from a machine the org no longer trusts.
 func (s *Store) Leave(org, machine string) error {
-	for _, table := range []string{"web_tokens", "machine_owners"} {
-		if err := s.exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		res, err := tx.Exec(`DELETE FROM machines WHERE org = ? AND name = ?`, org, machine)
+		if err != nil {
 			return err
 		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("machine %s %w in org %s", machine, ErrNotFound, org)
+		}
+		for _, table := range []string{"web_tokens", "machine_owners", "presence"} {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
+				return err
+			}
+		}
+		return revokeInvitesBy(tx, org, machine)
+	})
+	if err == nil {
+		s.changed.Store(true)
 	}
-	return s.exec(`DELETE FROM machines WHERE org = ? AND name = ?`, org, machine)
+	return err
+}
+
+// SetAccept records whose messages a machine's daemon says it accepts, for the console; empty is
+// unknown, from a daemon that predates the choice.
+func (s *Store) SetAccept(org, machine, accept string) error {
+	_, err := s.db.Exec(`UPDATE machines SET accept = ? WHERE org = ? AND name = ? AND accept <> ?`, accept, org, machine, accept)
+	return err
+}
+
+// Owns reports whether a person added a machine.
+func (s *Store) Owns(org, machine, userID string) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners WHERE org = ? AND machine = ? AND user_id = ?`, org, machine, userID).Scan(&n)
+	return err == nil && n > 0
+}
+
+// SameOwner reports whether one person added both machines.
+func (s *Store) SameOwner(org, a, b string) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners x JOIN machine_owners y ON y.org = x.org AND y.user_id = x.user_id
+		WHERE x.org = ? AND x.machine = ? AND y.machine = ?`, org, a, b).Scan(&n)
+	return err == nil && n > 0
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }

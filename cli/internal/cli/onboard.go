@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -164,7 +165,7 @@ const approvalPoll = 2 * time.Second
 // waits for their answer.
 func joinInBrowser(cmd *cobra.Command, server, name string) (pool.Membership, error) {
 	ctx := cmd.Context()
-	req, err := pool.StartDevice(ctx, nil, server, name)
+	req, err := pool.StartDevice(ctx, nil, server, pool.DeviceAsk{Machine: name, OS: osName(), Version: version})
 	if err != nil {
 		var perr *pool.Error
 		if (errors.As(err, &perr) && perr.Code == "unsupported") || strings.HasPrefix(err.Error(), "404") {
@@ -192,8 +193,9 @@ func newInviteCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "invite",
 		Short: "Print a command that adds another machine to the org",
-		Long: "Make an invite to this machine's org and print the command a new machine runs. It works for any\n" +
-			"number of machines for 7 days. Anyone who has it can join the org, so send it privately.",
+		Long: "Make an invite to this machine's org and print the command a new machine runs. It adds one machine,\n" +
+			"within 24 hours; make another for the next. Anyone who has it can join the org, so send it privately.\n" +
+			"An owner sees the invites nobody has used in the console, and can revoke them.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := membership()
@@ -207,13 +209,22 @@ func newInviteCommand() *cobra.Command {
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), inv)
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "On the new machine, install context-drop and run this (works until %s):\n", inv.Expires.Local().Format("Jan 2"))
+			fmt.Fprintf(cmd.ErrOrStderr(), "On the new machine, install context-drop and run this (works once, until %s):\n", inv.Expires.Local().Format("Jan 2 15:04"))
 			fmt.Fprintln(cmd.OutOrStdout(), inv.Command)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the invite as JSON")
 	return cmd
+}
+
+// osName is what the person approving this machine is told it runs, like "macOS arm64".
+func osName() string {
+	name := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[runtime.GOOS]
+	if name == "" {
+		name = runtime.GOOS
+	}
+	return name + " " + runtime.GOARCH
 }
 
 // openBrowser is a seam for tests.

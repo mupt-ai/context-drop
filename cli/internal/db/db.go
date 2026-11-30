@@ -143,6 +143,25 @@ var ErrNoRows = sql.ErrNoRows
 // NoRows reports whether err is sql.ErrNoRows.
 func NoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
+// AddColumn adds a column to a table an earlier version made, unless it has it already. def must
+// give a NOT NULL column a default, which existing rows take.
+func (d *DB) AddColumn(table, column, def string) error {
+	if d.PG {
+		_, err := d.DB.Exec("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS " + column + " " + def)
+		return err
+	}
+	// SQLite has no ADD COLUMN IF NOT EXISTS.
+	var n int
+	if err := d.DB.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := d.DB.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + def)
+	return err
+}
+
 // Migrate runs each statement of a schema; every statement must be safe to run again.
 func (d *DB) Migrate(schema string) error {
 	for _, stmt := range strings.Split(schema, ";") {
