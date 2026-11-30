@@ -184,9 +184,25 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 		return nil, err
 	}
 	var msgs []Message
+	pending := map[string]int{}
 	for _, row := range rows {
 		typ := str(row, "type")
+		if typ == "system" && str(row, "subtype") == "compact_boundary" {
+			trigger := firstNonEmpty(str(row, "compactMetadata", "trigger"), "auto")
+			msgs = append(msgs, Message{Role: "compacted", Trigger: trigger, Time: parseTime(str(row, "timestamp"))})
+			continue
+		}
 		if typ != "user" && typ != "assistant" {
+			continue
+		}
+		if row["isCompactSummary"] == true {
+			// The summary follows its boundary; it is the start of the new context, not a prompt.
+			summary := strings.TrimSpace(blockText(obj(row, "message")["content"], "text"))
+			if n := len(msgs); n > 0 && msgs[n-1].Role == "compacted" && msgs[n-1].Text == "" {
+				msgs[n-1].Text = summary
+			} else {
+				msgs = append(msgs, Message{Role: "compacted", Trigger: "auto", Text: summary, Time: parseTime(str(row, "timestamp"))})
+			}
 			continue
 		}
 		peer := str(row, "origin", "kind") == "peer"
@@ -196,6 +212,13 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 		t := parseTime(str(row, "timestamp"))
 		content := obj(row, "message")["content"]
 		if typ == "user" {
+			if blocks, ok := content.([]any); ok {
+				for _, item := range blocks {
+					if b, _ := item.(map[string]any); str(b, "type") == "tool_result" {
+						attachResult(msgs, pending, str(b, "tool_use_id"), blockText(b["content"], "text"), b["is_error"] == true)
+					}
+				}
+			}
 			text := blockText(content, "text")
 			if strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<command-") {
 				continue
@@ -205,7 +228,7 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 			}
 			msgs = appendMessage(msgs, "user", text, t)
 		} else {
-			msgs = appendMessage(msgs, "assistant", blockText(content, "text"), t)
+			msgs = contentMessages(msgs, pending, "assistant", content, t)
 		}
 	}
 	return msgs, nil

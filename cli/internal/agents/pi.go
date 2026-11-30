@@ -214,16 +214,18 @@ func (piProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message, e
 		return nil, err
 	}
 	var msgs []Message
+	pending := map[string]int{}
 	for _, row := range rows {
 		if str(row, "type") != "message" {
 			continue
 		}
 		msg := obj(row, "message")
-		role := str(msg, "role")
-		if role != "user" && role != "assistant" {
-			continue
+		switch role := str(msg, "role"); role {
+		case "user", "assistant":
+			msgs = contentMessages(msgs, pending, role, msg["content"], parseTime(str(row, "timestamp")))
+		case "toolResult":
+			attachResult(msgs, pending, str(msg, "toolCallId"), blockText(msg["content"], "text"), msg["isError"] == true)
 		}
-		msgs = appendMessage(msgs, role, blockText(msg["content"], "text"), parseTime(str(row, "timestamp")))
 	}
 	return msgs, nil
 }

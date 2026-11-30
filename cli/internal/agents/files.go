@@ -131,7 +131,7 @@ func millis(v float64) time.Time {
 }
 
 // blockText joins the text blocks of a content value that is either a string
-// or a list of {type, text} blocks. Tool calls are summarized in one line.
+// or a list of {type, text} blocks.
 func blockText(content any, textTypes ...string) string {
 	switch c := content.(type) {
 	case string:
@@ -147,15 +147,10 @@ func blockText(content any, textTypes ...string) string {
 			if !ok {
 				continue
 			}
-			typ, _ := b["type"].(string)
-			switch {
-			case allowed[typ]:
+			if typ, _ := b["type"].(string); allowed[typ] {
 				if t, _ := b["text"].(string); t != "" {
 					parts = append(parts, t)
 				}
-			case typ == "tool_use" || typ == "toolCall":
-				name, _ := b["name"].(string)
-				parts = append(parts, "[tool: "+name+"]")
 			}
 		}
 		return strings.Join(parts, "\n")

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,10 +71,10 @@ var builtinTools = []map[string]any{
 			"machine": map[string]any{"type": "string", "description": "only agents on this machine"},
 			"cwd":     map[string]any{"type": "string", "description": "only agents working in this directory or below"},
 			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, or opencode"}}}},
-	{"name": "read", "description": "Read an agent's transcript (its current context run by default). Use after= the cursor of a previous read to get only newer entries.",
+	{"name": "read", "description": "Read an agent's transcript (its current context run by default): its prompts and replies in full, and the tool calls between them a line each. Use after= the cursor of a previous read to get only newer entries.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
 			"id":    map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d"},
-			"last":  map[string]any{"type": "number", "description": "only the last N entries"},
+			"last":  map[string]any{"type": "number", "description": "only the last N messages, with the tool calls among and after them"},
 			"all":   map[string]any{"type": "boolean", "description": "every run, not just the current one"},
 			"after": map[string]any{"type": "string", "description": "only entries newer than this cursor"}}}},
 	{"name": "send", "description": "Send a message to an agent, or to people on the org's Slack or Linear. To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user.\n\n" +
@@ -140,7 +141,12 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		if err != nil {
 			return "", err
 		}
-		out = res
+		// The text `read` prints, which keeps a busy agent's tool calls to a line each.
+		var b strings.Builder
+		printReadHeader(&b, res.Agent.ID, res.Agent.Kind, res.Agent.Status, res.Agent.Cwd)
+		printEntries(&b, res.Entries)
+		fmt.Fprintf(&b, "\n(cursor: %s; pass it as after= to read only newer entries)\n", res.Cursor)
+		return b.String(), nil
 	case "send":
 		var in struct{ ID, Text string }
 		_ = json.Unmarshal(args, &in)

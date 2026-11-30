@@ -63,15 +63,17 @@ type Entry struct {
 	Text    string `json:"text,omitempty"`
 	Time    string `json:"time,omitempty"`
 	From    string `json:"from,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Input   string `json:"input,omitempty"`
+	Name    string `json:"name,omitempty"`   // a tool entry's tool
+	Input   string `json:"input,omitempty"`  // what the tool ran on, in one line
+	Result  string `json:"result,omitempty"` // the start of the tool's output
+	Failed  bool   `json:"failed,omitempty"` // the tool call failed
 	Trigger string `json:"trigger,omitempty"`
 	Summary string `json:"summary,omitempty"`
 }
 
 // ReadOptions narrow a read.
 type ReadOptions struct {
-	Last  int    `json:"last,omitempty"`  // only the last N entries
+	Last  int    `json:"last,omitempty"`  // only the last N messages, with the tool calls among and after them
 	All   bool   `json:"all,omitempty"`   // every context run, not just the current one
 	After string `json:"after,omitempty"` // only entries newer than this cursor
 }

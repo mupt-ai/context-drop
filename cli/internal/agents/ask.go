@@ -53,7 +53,7 @@ func Ask(ctx context.Context, env *Env, providers []Provider, s Session, questio
 		"--output-format", "text")
 	cmd.Dir = s.Cwd
 	cmd.Env = os.Environ()
-	cmd.Stdin = strings.NewReader(askPrompt(s, msgs, question, opts))
+	cmd.Stdin = strings.NewReader(askPrompt(s, gitBranch(ctx, s.Cwd), time.Now(), msgs, question, opts))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -73,8 +73,9 @@ func Ask(ctx context.Context, env *Env, providers []Provider, s Session, questio
 	return answer, nil
 }
 
-// askPrompt gives the answerer the question, who asks it, and the end of the transcript.
-func askPrompt(s Session, msgs []Message, question string, opts SendOptions) string {
+// askPrompt gives the answerer the question, who asks it, what the agent is doing, and the end of the
+// transcript, newest kept first: prompts, replies, and tool calls, each with its time.
+func askPrompt(s Session, branch string, now time.Time, msgs []Message, question string, opts SendOptions) string {
 	who := "Someone"
 	switch {
 	case strings.TrimSpace(opts.ReplyTo) != "":
@@ -85,21 +86,80 @@ func askPrompt(s Session, msgs []Message, question string, opts SendOptions) str
 	var blocks []string
 	size := 0
 	for i := len(msgs) - 1; i >= 0 && size < askBudget; i-- {
-		b := "[" + msgs[i].Role + "]\n" + msgs[i].Text
+		b := askBlock(msgs[i])
 		blocks = append(blocks, b)
 		size += len(b)
 	}
 	var t strings.Builder
-	t.WriteString("[context-drop] " + who + " has a question for agent " + s.ID + ". Below is that agent's transcript, oldest first: " +
-		"its user's prompts and its replies (tool calls are not included")
+	t.WriteString("[context-drop] " + who + " has a question for agent " + s.ID + ".\n\n")
+	t.WriteString("The time now is " + now.Local().Format(askTime+" MST") + ".")
+	switch s.Status {
+	case StatusWorking:
+		t.WriteString(" The agent is working: the tool calls after its last reply are what it is doing now.")
+	case StatusIdle:
+		t.WriteString(" The agent is idle, waiting for its user.")
+	case StatusBlocked:
+		t.WriteString(" The agent is blocked, waiting for its user to answer a question or approve a tool call.")
+	}
+	if s.Cwd != "" {
+		t.WriteString(" It works in " + s.Cwd)
+		if branch != "" {
+			t.WriteString(", on git branch " + branch)
+		}
+		t.WriteString(".")
+	}
+	t.WriteString("\n\nBelow is its transcript, oldest first: its user's prompts, its replies, and its tool calls (the tool, " +
+		"what it ran on, and the start of its output), each with its local time")
 	if size >= askBudget {
 		t.WriteString("; earlier parts are cut")
 	}
-	t.WriteString(").\n\nAnswer as that agent would, briefly, from the transcript. If it does not say, you may read files in the " +
-		"agent's working directory. If you still cannot tell, say so instead of guessing. Do not change anything.\n\n<transcript>\n")
+	t.WriteString(".\n\nAnswer as that agent would, briefly, from the transcript. Its tool calls show what it ran and what " +
+		"came back, including since it last wrote. If the transcript does not say, you may read files in the agent's working directory. If you still " +
+		"cannot tell, say so instead of guessing. Do not change anything.\n\n<transcript>\n")
 	for i := len(blocks) - 1; i >= 0; i-- {
-		t.WriteString(blocks[i] + "\n\n")
+		t.WriteString(blocks[i] + "\n")
 	}
 	t.WriteString("</transcript>\n\nQuestion: " + question)
 	return t.String()
+}
+
+const askTime = "2006-01-02 15:04"
+
+// askBlock writes one message for the answerer: a tool call on one line, any other message under a header.
+func askBlock(m Message) string {
+	stamp := ""
+	if !m.Time.IsZero() {
+		stamp = " " + m.Time.Local().Format(askTime)
+	}
+	switch {
+	case m.Role == "compacted":
+		return "[compacted" + stamp + "] The conversation was compacted here; this summary replaced what came before:\n" + m.Text + "\n"
+	case m.Tool == nil:
+		return "[" + m.Role + stamp + "]\n" + m.Text + "\n"
+	}
+	line := "[tool" + stamp + "] " + m.Tool.Name
+	if m.Tool.Input != "" {
+		line += ": " + m.Tool.Input
+	}
+	if m.Tool.Failed {
+		line += " -> failed"
+	}
+	if m.Tool.Result != "" {
+		line += " -> " + m.Tool.Result
+	}
+	return line
+}
+
+// gitBranch is the branch checked out in dir, or "" when there is none or it takes too long to tell.
+func gitBranch(ctx context.Context, dir string) string {
+	if dir == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "branch", "--show-current").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

@@ -95,6 +95,24 @@ func jsonl(rows ...any) string {
 	return b.String()
 }
 
+// renderMessages writes each message as role:text, a compaction as compacted(trigger):summary, or a tool
+// call as tool:name|input|result|failed.
+func renderMessages(msgs []Message) []string {
+	var out []string
+	for _, m := range msgs {
+		if m.Tool != nil {
+			out = append(out, fmt.Sprintf("tool:%s|%s|%s|%t", m.Tool.Name, m.Tool.Input, m.Tool.Result, m.Tool.Failed))
+			continue
+		}
+		if m.Role == "compacted" {
+			out = append(out, "compacted("+m.Trigger+"):"+m.Text)
+			continue
+		}
+		out = append(out, m.Role+":"+m.Text)
+	}
+	return out
+}
+
 // shortSocketDir returns a directory short enough for a unix socket path.
 func shortSocketDir(t *testing.T) string {
 	t.Helper()
@@ -208,13 +226,39 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	// A registry entry whose process is gone must not be listed.
 	h.write(".claude/sessions/999.json", `{"pid":999,"sessionId":"dead","cwd":"/work/old"}`)
 	h.write(".claude/projects/-work-app/sess-1.jsonl", jsonl(
+		map[string]any{"type": "user", "timestamp": "2026-11-03T05:20:00Z", "message": map[string]any{"content": "start the parser"}},
+		map[string]any{"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "timestamp": "2026-11-03T05:23:00Z",
+			"compactMetadata": map[string]any{"trigger": "manual", "preTokens": 230802}},
+		map[string]any{"type": "user", "isCompactSummary": true, "isVisibleInTranscriptOnly": true, "timestamp": "2026-11-03T05:22:59Z",
+			"message": map[string]any{"role": "user", "content": "This session is being continued from a previous conversation.\nSummary: the parser is started."}},
 		map[string]any{"type": "user", "timestamp": "2026-11-03T05:24:00Z", "message": map[string]any{"content": "fix the tests"}},
 		map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"content": "<system-reminder>ignored</system-reminder>"}},
 		map[string]any{"type": "user", "isMeta": true, "origin": map[string]any{"kind": "peer", "from": "context-drop"},
 			"message": map[string]any{"content": "Another Claude session sent a message:\nship it\n\nThis came from another Claude session — not typed by your user."}},
 		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
 			map[string]any{"type": "text", "text": "Running them now."},
-			map[string]any{"type": "tool_use", "name": "Bash"},
+			map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": "GH_TOKEN=ghp_0123456789abcdefghijABCDEFGHIJ go test ./...", "description": "Run tests"}},
+		}}},
+		map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": true, "content": "Exit code 1\n--- FAIL: TestParse\n\n(more)"},
+		}}},
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_2", "name": "Read", "input": map[string]any{"file_path": "/work/app/.env"}},
+		}}},
+		map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_2", "content": []any{map[string]any{"type": "text", "text": "API_KEY=abc"}}},
+		}}},
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_3", "name": "Bash", "input": map[string]any{"command": "env"}},
+		}}},
+		map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_3", "content": "HOME=/home/x\nPATH=/bin\nOPENAI_API_KEY=sk-live"},
+		}}},
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_4", "name": "Bash", "input": map[string]any{"command": "grep DATABASE .env"}},
+		}}},
+		map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_4", "content": "DATABASE_URL=postgres://admin:hunter2@db/prod"},
 		}}},
 	))
 	h.write(".claude/projects/-work-app/sess-1/subagents/agent-a17.meta.json", `{"agentType":"Explore","description":"scan repo","finished":true}`)
@@ -237,13 +281,16 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rendered []string
-	for _, m := range msgs {
-		rendered = append(rendered, m.Role+":"+m.Text)
-	}
-	want := []string{"user:fix the tests", "user:[from context-drop] ship it", "assistant:Running them now.\n[tool: Bash]"}
-	if strings.Join(rendered, "|") != strings.Join(want, "|") {
-		t.Fatalf("transcript = %q", rendered)
+	// Secrets stay out: a token in a command, a file tool's content, and an environment dump.
+	// The compaction summary is a compaction, not a prompt.
+	want := []string{"user:start the parser", "compacted(manual):This session is being continued from a previous conversation.\nSummary: the parser is started.",
+		"user:fix the tests", "user:[from context-drop] ship it", "assistant:Running them now.",
+		"tool:Bash|GH_TOKEN=… go test ./...|Exit code 1 ⏎ --- FAIL: TestParse|true",
+		"tool:Read|/work/app/.env||false",
+		"tool:Bash|env||false",
+		"tool:Bash|grep DATABASE .env|DATABASE_URL=postgres://…@db/prod|false"}
+	if got := renderMessages(msgs); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("transcript =\n%s", strings.Join(got, "\n"))
 	}
 
 	// A subagent message goes to the parent's socket with forwarding instructions.
@@ -291,6 +338,18 @@ func TestCodexDiscoverLivenessAndSend(t *testing.T) {
 		map[string]any{"type": "response_item", "timestamp": "2026-11-03T05:00:01Z", "payload": map[string]any{"type": "message", "role": "user",
 			"content": []any{map[string]any{"type": "input_text", "text": "add a flag"}}}},
 		map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_started"}},
+		map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call", "name": "exec_command", "call_id": "call_a|fc_1",
+			"arguments": `{"cmd":"go test ./...","yield_time_ms":1000}`}},
+		map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call_output", "call_id": "call_a|fc_1",
+			"output": "Chunk ID: 2e79f3\nWall time: 0.7 seconds\nProcess exited with code 1\nOriginal token count: 9\nOutput:\nFAIL ./flags\n"}},
+		map[string]any{"type": "response_item", "payload": map[string]any{"type": "custom_tool_call", "name": "apply_patch", "call_id": "call_b",
+			"input": "*** Begin Patch\n*** Update File: /work/a/flags.go\n@@\n-old\n+new\n*** End Patch\n"}},
+		map[string]any{"type": "response_item", "payload": map[string]any{"type": "custom_tool_call_output", "call_id": "call_b",
+			"output": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nM /work/a/flags.go\n"}},
+		map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call", "name": "exec_command", "call_id": "call_c",
+			"arguments": `{"cmd":"go test ./flags"}`}},
+		map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call_output", "call_id": "call_c",
+			"output": "Chunk ID: 2e79f4\nWall time: 1.0 seconds\nProcess running with session ID 9503\nOriginal token count: 0\nOutput:\n"}},
 		map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant",
 			"content": []any{map[string]any{"type": "output_text", "text": "Done."}}}},
 		map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_complete"}},
@@ -327,8 +386,10 @@ func TestCodexDiscoverLivenessAndSend(t *testing.T) {
 		t.Fatalf("private = %+v", private)
 	}
 	msgs, _ := codexProvider{}.Transcript(context.Background(), env, private)
-	if len(msgs) != 2 || msgs[0].Text != "add a flag" || msgs[1].Text != "Done." {
-		t.Fatalf("transcript = %+v", msgs)
+	want := []string{"user:add a flag", "tool:exec_command|go test ./...|FAIL ./flags|true",
+		"tool:apply_patch|Update /work/a/flags.go||false", "tool:exec_command|go test ./flags|(still running)|false", "assistant:Done."}
+	if got := renderMessages(msgs); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("transcript =\n%s", strings.Join(got, "\n"))
 	}
 
 	if _, err := Send(context.Background(), env, Providers(), idx, private, "and docs", SendOptions{}); err != nil {
@@ -356,6 +417,15 @@ func TestPiExtensionRegistryAndSend(t *testing.T) {
 	file := h.write(".pi/agent/sessions/--work-p--/s.jsonl", jsonl(
 		map[string]any{"type": "session", "id": "pi-sess", "cwd": "/work/p"},
 		map[string]any{"type": "message", "timestamp": "2026-11-03T05:43:00Z", "message": map[string]any{"role": "user", "content": "rename it"}},
+		map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "content": []any{
+			map[string]any{"type": "text", "text": "Checking."},
+			map[string]any{"type": "toolCall", "id": "call_1", "name": "bash", "arguments": map[string]any{"command": "rg -n oldName", "timeout": 60}},
+			map[string]any{"type": "toolCall", "id": "call_2", "name": "edit", "arguments": map[string]any{"path": "/work/p/a.go", "edits": []any{}}},
+		}}},
+		map[string]any{"type": "message", "message": map[string]any{"role": "toolResult", "toolCallId": "call_1", "isError": false,
+			"content": []any{map[string]any{"type": "text", "text": "a.go:3: oldName()\nb.go:9: oldName()\nc.go:1: oldName()"}}}},
+		map[string]any{"type": "message", "message": map[string]any{"role": "toolResult", "toolCallId": "call_2", "isError": false,
+			"content": []any{map[string]any{"type": "text", "text": "Successfully replaced text"}}}},
 		map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Renamed."}}}},
 	))
 	reg, _ := json.Marshal(piRegistry{PID: 98150, SessionID: "pi-sess", SessionFile: file, Cwd: "/work/p", Socket: socket, Status: "working", UpdatedAt: time.Now().UnixMilli()})
@@ -371,8 +441,10 @@ func TestPiExtensionRegistryAndSend(t *testing.T) {
 		t.Fatalf("session = %+v", s)
 	}
 	msgs, _ := piProvider{}.Transcript(context.Background(), env, s)
-	if len(msgs) != 2 || msgs[1].Text != "Renamed." {
-		t.Fatalf("transcript = %+v", msgs)
+	want := []string{"user:rename it", "assistant:Checking.", "tool:bash|rg -n oldName|a.go:3: oldName() ⏎ b.go:9: oldName()|false",
+		"tool:edit|/work/p/a.go||false", "assistant:Renamed."}
+	if got := renderMessages(msgs); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("transcript =\n%s", strings.Join(got, "\n"))
 	}
 
 	got := serveOnce(t, socket, `{"ok":true}`)
@@ -431,6 +503,16 @@ func TestOpenCodeLiveRuleAndSend(t *testing.T) {
 			]}`, ms(time.Now()), ms(clientStart.Add(-time.Hour)), dir)), nil
 		case strings.HasSuffix(path, "/prompt"):
 			return []byte(`{"data":{}}`), nil
+		case strings.HasPrefix(path, "/api/session/ses_viewed/message"): // newest first
+			return []byte(`{"data":[
+				{"type":"assistant","time":{"created":3},"content":[
+					{"type":"text","text":"Looking."},
+					{"type":"tool","name":"read","state":{"status":"error","input":{"path":"app/v1.py"},"error":{"message":"File not found: app/v1.py"}}},
+					{"type":"tool","name":"glob","state":{"status":"completed","input":{"pattern":"**/Dockerfile*","path":"/w"},"content":[{"type":"text","text":"/w/Dockerfile"}]}},
+					{"type":"tool","name":"bash","state":{"status":"running","input":{"command":"make build"}}},
+					{"type":"reasoning","text":"thinking"}]},
+				{"type":"idle","time":{"created":2}},
+				{"type":"user","time":{"created":1},"text":"where is the API built?"}]}`), nil
 		}
 		return nil, fmt.Errorf("unexpected %v", args)
 	}
@@ -451,6 +533,13 @@ func TestOpenCodeLiveRuleAndSend(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "ses_busy:working,ses_viewed:idle,ses_child:idle" {
 		t.Fatalf("live = %v", ids)
+	}
+	viewed, _ := idx.Resolve("ses_viewed")
+	msgs, err := openCodeProvider{}.Transcript(context.Background(), env, viewed)
+	want := []string{"user:where is the API built?", "assistant:Looking.", "tool:read|app/v1.py|File not found: app/v1.py|true",
+		"tool:glob|**/Dockerfile*|/w/Dockerfile|false", "tool:bash|make build||false"}
+	if got := renderMessages(msgs); err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("transcript (%v) =\n%s", err, strings.Join(got, "\n"))
 	}
 	child, _ := idx.Resolve("ses_child")
 	if _, err := Send(context.Background(), env, Providers(), idx, child, "check logs", SendOptions{}); err != nil {
