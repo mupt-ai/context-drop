@@ -75,9 +75,17 @@ func (s *Store) ApproveDevice(code, org, userID string) (machine string, err err
 	if machine, err = s.Device(code); err != nil {
 		return "", err
 	}
-	if taken, err := s.Member(org, machine); err != nil {
+	// The name must be free in the org, among its machines and those approved but not yet in.
+	taken, err := s.Member(org, machine)
+	if err == nil && !taken {
+		var n int
+		err = s.db.QueryRow(`SELECT count(*) FROM device_codes WHERE org = ? AND machine = ? AND expires > ?`, org, machine, time.Now().UnixMilli()).Scan(&n)
+		taken = n > 0
+	}
+	if err != nil {
 		return "", err
-	} else if taken {
+	}
+	if taken {
 		return "", fmt.Errorf("a machine named %s %w in %s; run `context-drop join --name ANOTHER-NAME` on the new one", machine, ErrExists, org)
 	}
 	// The machine gets a fresh ten minutes to collect: an approval in the request's last seconds
@@ -93,10 +101,16 @@ func (s *Store) ApproveDevice(code, org, userID string) (machine string, err err
 	return machine, nil
 }
 
-// CancelDevice turns a request down.
+// CancelDevice turns a request down, while nobody has approved it.
 func (s *Store) CancelDevice(code string) error {
-	_, err := s.db.Exec(`DELETE FROM device_codes WHERE code_hash = ? AND org = ''`, hash(plainCode(code)))
-	return err
+	res, err := s.db.Exec(`DELETE FROM device_codes WHERE code_hash = ? AND org = '' AND expires > ?`, hash(plainCode(code)), time.Now().UnixMilli())
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errDeviceGone
+	}
+	return nil
 }
 
 // PollDevice answers the machine that started a request: approved is false while it waits, and once
@@ -233,7 +247,7 @@ func (s *Server) handleWebDeviceDecide(w http.ResponseWriter, r *http.Request, c
 	}
 	if !in.Approve {
 		if err := s.store.CancelDevice(in.Code); err != nil {
-			storeError(w, err)
+			deviceError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

@@ -103,6 +103,20 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 		t.Fatal("Bob is Ada")
 	}
 
+	// A person's email follows their account. Once Bob moves his GitHub account to a new address,
+	// whoever holds the old one is not Bob.
+	bb, bobUser := signInAs(t, o, p, bob)
+	moved := bob
+	moved.Email = "bob@new.example.com"
+	if _, got := signInAs(t, o, p, moved); got.ID != bobUser.ID || got.Email != "bob@new.example.com" || bb.me().User.Email != got.Email {
+		t.Fatalf("Bob after changing his email: %+v, was %+v", got, bobUser)
+	}
+	p.Seat(logintest.Person{ID: "google-9", Email: "bob@example.com", Name: "New Bob", Verified: true})
+	g.signIn("google", "/web/")
+	if got := g.me().User; got == nil || got.ID == bobUser.ID {
+		t.Fatalf("the new holder of Bob's old email is %+v", got)
+	}
+
 	// An email the provider has not verified is nobody's: no session, and no way into Ada's account.
 	for _, provider := range []string{"github", "google"} {
 		x := newBrowser(t, o.srv.URL)
@@ -305,6 +319,28 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	}
 	if _, _, err := pool.PollDevice(ctx, nil, o.srv.URL, again.Poll); !expired(err) {
 		t.Fatalf("poll after a cancel: %v", err)
+	}
+	// So is a name another machine was just approved under, before either has collected. And once a
+	// request is approved, cancelling it says it is too late rather than that it worked.
+	first, err := pool.StartDevice(ctx, nil, o.srv.URL, "twin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := pool.StartDevice(ctx, nil, o.srv.URL, "twin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := decide(a, first.Code, "lab", true); code != http.StatusOK {
+		t.Fatalf("approving the first twin: %d", code)
+	}
+	if code := decide(a, second.Code, "lab", true); code != http.StatusConflict {
+		t.Fatalf("approving the second twin: %d", code)
+	}
+	if code := decide(a, first.Code, "", false); code != http.StatusGone {
+		t.Fatalf("cancelling an approved request: %d", code)
+	}
+	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, first.Poll); !ok || err != nil {
+		t.Fatalf("the first twin collecting: %v %v", ok, err)
 	}
 
 	// An approval in a request's last moments still reaches the machine.

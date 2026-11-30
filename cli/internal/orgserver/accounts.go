@@ -71,7 +71,8 @@ type User struct {
 
 // SignIn returns the person a provider's account belongs to, making them the first time. The email
 // must be one the provider verified: an account at another provider with the same email is the same
-// person.
+// person. A person's email follows the account they sign in with, so an address they gave up, which
+// someone else may hold by now, stops leading to them.
 func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if name = strings.TrimSpace(name); name == "" {
@@ -81,6 +82,17 @@ func (s *Store) SignIn(provider, subject, email, name string) (User, error) {
 	find := func(tx *db.Tx) error {
 		err := tx.QueryRow(`SELECT u.id, u.email, u.name FROM identities i JOIN users u ON u.id = i.user_id
 			WHERE i.provider = ? AND i.subject = ?`, provider, subject).Scan(&u.ID, &u.Email, &u.Name)
+		if err == nil && u.Email != email {
+			// Unless the new address is another person's already: then each keeps their own.
+			res, err := tx.Exec(`UPDATE users SET email = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE email = ?)`, email, u.ID, email)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 1 {
+				u.Email = email
+			}
+			return nil
+		}
 		if !db.NoRows(err) {
 			return err
 		}
