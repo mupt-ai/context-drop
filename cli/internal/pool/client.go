@@ -29,7 +29,7 @@ type Membership struct {
 func MembershipPath(home string) string { return filepath.Join(home, "org.json") }
 
 // ErrNotJoined means this machine has not joined an org.
-var ErrNotJoined = errors.New("this machine has not joined an org; run `context-drop join <token>`")
+var ErrNotJoined = errors.New("this machine has not joined an org; run `context-drop join`")
 
 // LoadMembership reads the saved membership.
 func LoadMembership(home string) (Membership, error) {
@@ -45,7 +45,7 @@ func LoadMembership(home string) (Membership, error) {
 		return m, fmt.Errorf("read %s: %w", MembershipPath(home), err)
 	}
 	if m.Server == "" || m.Org == "" || m.Machine == "" || m.Credential == "" {
-		return m, fmt.Errorf("%s is incomplete; run `context-drop join <token>` again", MembershipPath(home))
+		return m, fmt.Errorf("%s is incomplete; run `context-drop join` again", MembershipPath(home))
 	}
 	return m, nil
 }
@@ -97,6 +97,39 @@ func Signup(ctx context.Context, client *http.Client, server, org, machine, admi
 	return Membership{Server: server, Org: out.Org, Machine: out.Machine, Credential: out.Credential}, nil
 }
 
+// DeviceStart is a request to add this machine to an org, for a person to approve in the browser.
+type DeviceStart struct {
+	// Code is what the person checks against the terminal, like ABCD-EFGH.
+	Code string `json:"code"`
+	// URL is the page where they approve it.
+	URL string `json:"url"`
+	// Poll is the secret this machine asks for the answer with.
+	Poll string `json:"poll"`
+}
+
+// DevicePoll is the answer so far: not approved yet, or the membership.
+type DevicePoll struct {
+	Approved bool `json:"approved"`
+	JoinResponse
+}
+
+// StartDevice asks the server to add this machine once a person approves it in the browser.
+func StartDevice(ctx context.Context, client *http.Client, server, machine string) (DeviceStart, error) {
+	var out DeviceStart
+	return out, do(ctx, client, strings.TrimRight(server, "/")+"/v1/device/start", "", map[string]string{"machine": machine}, &out)
+}
+
+// PollDevice asks whether a request was approved yet; ok is false while it waits. A request that
+// expired or was turned down is an error with code "expired".
+func PollDevice(ctx context.Context, client *http.Client, server, poll string) (m Membership, ok bool, err error) {
+	server = strings.TrimRight(server, "/")
+	var out DevicePoll
+	if err := do(ctx, client, server+"/v1/device/poll", "", map[string]string{"poll": poll}, &out); err != nil || !out.Approved {
+		return m, false, err
+	}
+	return Membership{Server: server, Org: out.Org, Machine: out.Machine, Credential: out.Credential}, true, nil
+}
+
 // Invite is a join token any member made, and the command a new machine runs with it.
 type Invite struct {
 	Token   string    `json:"token"`
@@ -110,7 +143,8 @@ func (c Client) Invite(ctx context.Context) (Invite, error) {
 	return out, c.call(ctx, "invite", struct{}{}, &out)
 }
 
-// WebLogin mints a one-time link that opens the org's dashboard signed in as this machine.
+// WebLogin mints a short-lived link that opens the org's dashboard: signed in as this machine, or on
+// a server where people sign in, as the person, joining them to the org first if they are not in it.
 func (c Client) WebLogin(ctx context.Context) (string, error) {
 	var out struct {
 		Path string `json:"path"`

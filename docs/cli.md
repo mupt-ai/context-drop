@@ -10,18 +10,20 @@ A `TARGET` is an ID, a native session ID, a unique prefix of either, or a sessio
 
 An org is a pool of agents across many machines. Each machine joins once; from then on `list`, `read`, and `send` work across the whole org, and agents have org IDs like `avyay-mbp/cc-49901f7f` (`<machine>/<session>`).
 
-### `context-drop init ORG [--admin-token T]` and `context-drop join INVITE`
+### `context-drop join [INVITE]` and `context-drop init ORG [--admin-token T]`
 
 Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--read-only] [--yes] [--no-daemon] [--no-agents]`.
 
-`init` starts org ORG with this machine as its first member; a server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`). `join` adds this machine to the org an invite is for. Either saves the machine's credential with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
+`join` with no argument adds this machine to an org you choose in the browser. It prints a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. `join` waits up to 10 minutes for that, then carries on. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
+
+`join INVITE` adds this machine to the org an invite (from `context-drop invite`) is for, with no browser; it is the only way to join on a server that has no sign-in. `init` starts org ORG with this machine as its first member; a server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`). Each saves the machine's credential with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
 
 Then each sets up the machine, so nothing else is needed:
 
 1. **The daemon**, installed as a background service (`daemon install`) that shares what `--share` or `--share-all` names. At a terminal without either flag, `join` asks, offering `~/code` when it exists.
 2. **Every agent harness installed here** (`setup agents`): the MCP server, and permission for agents to run `context-drop reply`. `join` lists the changes and asks first; `--yes` makes them without asking.
 
-Run outside a terminal without `--share`/`--share-all` and `--yes`, they only join and prints the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
+Run outside a terminal without `--share`/`--share-all` and `--yes`, they only join and print the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
 
 ### `context-drop invite [--json]`
 
@@ -29,7 +31,9 @@ Print the command another machine runs to join this machine's org: `context-drop
 
 ### `context-drop web [--print]`
 
-Open the org's dashboard, signed in as this machine for 12 hours: machines, agents and their latest messages, invites, and Slack and Linear. The link works once, within 2 minutes; `--print` prints it instead of opening it.
+Open the org's dashboard: machines, agents and their latest messages, the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
+
+Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first person to join an org that was started from a machine becomes its owner. On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes.
 
 ### `context-drop daemon (--share DIR... | --share-all) [--read-only]`
 

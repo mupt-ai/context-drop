@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"github.com/spf13/cobra"
 )
 
@@ -262,5 +265,79 @@ func TestInitThenInviteAnotherMachine(t *testing.T) {
 	out, _, err = executeRoot(t, append([]string{"join", "--name", "devbox", "--no-daemon", "--no-agents"}, args...)...)
 	if err != nil || !strings.Contains(out, "Joined org acme as devbox") {
 		t.Fatalf("join: %q, %v", out, err)
+	}
+}
+
+// With no invite, join asks a person: it prints a link and a code, and waits until someone signed in
+// to the dashboard approves the machine into one of their orgs.
+func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	github := logintest.New()
+	t.Cleanup(github.Close)
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := orgserver.New(store, "", nil)
+	s.Logins = []*orgserver.Login{orgserver.GitHubLogin(github.ClientID, github.ClientSecret, github.URL, github.URL+"/api")}
+	mux := http.NewServeMux()
+	s.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	// The person: signed in to the dashboard, with an org of their own.
+	jar, _ := cookiejar.New(nil)
+	person := &http.Client{Jar: jar}
+	dashboard := func(path string, in any) int {
+		t.Helper()
+		body, _ := json.Marshal(in)
+		req, _ := http.NewRequest("POST", srv.URL+"/web/api/"+path, bytes.NewReader(body))
+		req.Header.Set("X-Context-Drop", "web")
+		resp, err := person.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	github.Seat(logintest.Person{ID: "1001", Email: "ada@example.com", Name: "Ada", Verified: true})
+	if resp, err := person.Get(srv.URL + "/web/auth/github/start"); err != nil || resp.Request.URL.String() != srv.URL+"/web/" {
+		t.Fatalf("sign-in: %v %v", resp, err)
+	}
+	if code := dashboard("orgs", map[string]string{"name": "lab"}); code != http.StatusCreated {
+		t.Fatalf("create org: %d", code)
+	}
+
+	// The browser join opens is that person's: they approve the code in the link.
+	oldOpen := openBrowser
+	t.Cleanup(func() { openBrowser = oldOpen })
+	var opened string
+	openBrowser = func(link string) error {
+		opened = link
+		code := strings.TrimPrefix(link, srv.URL+"/web/device?code=")
+		if status := dashboard("device", map[string]any{"code": code, "org": "lab", "approve": true}); status != http.StatusOK {
+			t.Errorf("approve %s: %d", link, status)
+		}
+		return nil
+	}
+	out, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents")
+	if err != nil {
+		t.Fatalf("join: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Approve this machine in your browser: "+opened+" (code ") || !strings.Contains(out, "Joined org lab as laptop.") {
+		t.Fatalf("join said:\n%s", out)
+	}
+	// The machine is in the org: its saved credential makes an invite.
+	if out, _, err := executeRoot(t, "invite"); err != nil || !strings.Contains(out, " cdi_") {
+		t.Fatalf("invite from the approved machine: %q, %v", out, err)
+	}
+}
+
+func TestJoinWithNoInviteOnAServerWithoutSignInSaysHowToJoin(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	server, _ := orgToJoin(t)
+	_, _, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--no-daemon", "--no-agents")
+	if err == nil || !strings.Contains(err.Error(), "context-drop invite") {
+		t.Fatalf("join with no invite: %v", err)
 	}
 }

@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,6 +163,61 @@ func TestServeShutsDownOnContextCancel(t *testing.T) {
 	server := &http.Server{Addr: "127.0.0.1:0", Handler: http.NewServeMux()}
 	if err := serve(ctx, server, config.ServerConfig{Addr: server.Addr, Storage: "local"}); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		t.Fatalf("serve() error = %v", err)
+	}
+}
+
+// People sign in with the OAuth apps the environment names. A server with none has no accounts, and
+// half an app stops it from starting rather than leaving a sign-in button that cannot work.
+func TestSignInIsOnForTheConfiguredApps(t *testing.T) {
+	vars := []string{"CONTEXT_DROP_GITHUB_CLIENT_ID", "CONTEXT_DROP_GITHUB_CLIENT_SECRET", "CONTEXT_DROP_GOOGLE_CLIENT_ID", "CONTEXT_DROP_GOOGLE_CLIENT_SECRET"}
+	offered := func(set ...string) (string, error) {
+		t.Helper()
+		for _, v := range vars {
+			value := ""
+			if slices.Contains(set, v) {
+				value = "x"
+			}
+			t.Setenv(v, value)
+		}
+		t.Setenv("CONTEXT_DROP_DATA_DIR", t.TempDir())
+		cfg, err := config.LoadServerConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		drops, err := newStore(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := newOrgServer(context.Background(), cfg, drops)
+		if err != nil {
+			return "", err
+		}
+		mux := http.NewServeMux()
+		s.Register(mux)
+		req := httptest.NewRequest("GET", "/web/api/me", nil)
+		req.Header.Set("X-Context-Drop", "web")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var me struct {
+			Logins []string `json:"logins"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(me.Logins, " "), nil
+	}
+	for _, c := range []struct {
+		want string
+		set  []string
+	}{{"", nil}, {"github", vars[:2]}, {"google", vars[2:]}, {"github google", vars}} {
+		if got, err := offered(c.set...); err != nil || got != c.want {
+			t.Errorf("sign-in with %v: %q, %v; want %q", c.set, got, err, c.want)
+		}
+	}
+	for _, half := range vars {
+		if _, err := offered(half); err == nil {
+			t.Errorf("a server started with only %s", half)
+		}
 	}
 }
 

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +176,52 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	}
 	if code := b.call("GET", "state", true, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("state after another machine took the name: %d", code)
+	}
+}
+
+// The page is static files behind a policy that allows only its own origin, so every file it names
+// must be one the server serves and the policy lets load.
+func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
+	o := newOrg(t)
+	get := func(path string) (*http.Response, string) {
+		t.Helper()
+		resp, err := http.Get(o.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, resp.StatusCode)
+		}
+		return resp, string(body)
+	}
+	page, html := get("/web/")
+	// Every screen is the same page.
+	for _, screen := range []string{"/web/new", "/web/device?code=ABCD-EFGH", "/web/join/cdv_x"} {
+		if _, same := get(screen); same != html {
+			t.Errorf("%s is not the dashboard's page", screen)
+		}
+	}
+	_, css := get("/web/app.css")
+	refs := regexp.MustCompile(`/web/[a-z0-9./-]+\.[a-z0-9]+`).FindAllString(html+css, -1)
+	fonts := 0
+	for _, ref := range refs {
+		resp, _ := get(ref)
+		if strings.HasSuffix(ref, ".woff2") {
+			fonts++
+			if got := resp.Header.Get("Content-Type"); got != "font/woff2" {
+				t.Errorf("%s is served as %q", ref, got)
+			}
+		}
+	}
+	if fonts == 0 {
+		t.Fatalf("the page names no fonts among %v", refs)
+	}
+	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "font-src 'self'") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("the page's policy does not allow just its own fonts: %s", csp)
+	}
+	if resp, err := http.Get(o.srv.URL + "/web/fonts/..%2Fapp.js"); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a path out of the fonts folder: %v %v", resp, err)
 	}
 }

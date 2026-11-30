@@ -71,6 +71,11 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_DENO                  Deno executable for mods (default: deno on PATH; without it mods are off)
   CONTEXT_DROP_MODS_DIR              deployed mods, their data, and secrets (default <data dir>/mods)
   CONTEXT_DROP_TOKEN_KEY             seals stored Slack and Linear tokens (default: made once, in token.key beside the SQLite database)
+  CONTEXT_DROP_GITHUB_CLIENT_ID      GitHub OAuth app people sign in to the dashboard with, and its
+  CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <base URL>/web/auth/github/callback)
+  CONTEXT_DROP_GOOGLE_CLIENT_ID      Google OAuth client for the same, and its
+  CONTEXT_DROP_GOOGLE_CLIENT_SECRET    secret (callback: <base URL>/web/auth/google/callback)
+                                     With neither, there are no accounts: machines join with invites
 `
 
 func wantsHelp(args []string) bool {
@@ -160,6 +165,9 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		s.Mods = mods.NewService(ms, rt, loopback(cfg.Addr), nil)
 	}
 	s.PublicURL = cfg.BaseURL
+	if s.Logins, err = logins(cfg); err != nil {
+		return nil, err
+	}
 	key := cfg.TokenKey
 	if key == "" && cfg.Database == "" && backup == nil {
 		// One server on its own disk: keep the key beside the database, so Slack and Linear work with no setup.
@@ -185,6 +193,24 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
 	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret})
 	return s, nil
+}
+
+// logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.
+func logins(cfg config.ServerConfig) ([]*orgserver.Login, error) {
+	var out []*orgserver.Login
+	if (cfg.GitHubClientID == "") != (cfg.GitHubClientSecret == "") {
+		return nil, fmt.Errorf("GitHub sign-in needs both CONTEXT_DROP_GITHUB_CLIENT_ID and CONTEXT_DROP_GITHUB_CLIENT_SECRET")
+	}
+	if (cfg.GoogleClientID == "") != (cfg.GoogleClientSecret == "") {
+		return nil, fmt.Errorf("Google sign-in needs both CONTEXT_DROP_GOOGLE_CLIENT_ID and CONTEXT_DROP_GOOGLE_CLIENT_SECRET")
+	}
+	if cfg.GitHubClientID != "" {
+		out = append(out, orgserver.GitHubLogin(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubURL, cfg.GitHubAPIURL))
+	}
+	if cfg.GoogleClientID != "" {
+		out = append(out, orgserver.GoogleLogin(cfg.GoogleClientID, cfg.GoogleClientSecret))
+	}
+	return out, nil
 }
 
 // loadOrCreateKey reads the token key at path, making a random one the first time.

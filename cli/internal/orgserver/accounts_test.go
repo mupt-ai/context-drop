@@ -1,0 +1,455 @@
+package orgserver
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/orgserver/logintest"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// newAccounts serves an org server where people sign in, at a stand-in for GitHub and Google. Org
+// acme is on it already, started the old way: no people in it.
+func newAccounts(t *testing.T) (*org, *logintest.Provider) {
+	t.Helper()
+	o := newOrg(t)
+	p := logintest.New()
+	t.Cleanup(p.Close)
+	google := GoogleLogin(p.ClientID, p.ClientSecret)
+	google.AuthURL, google.TokenURL, google.UserURL = p.URL+"/google/auth", p.URL+"/google/token", p.URL+"/google/userinfo"
+	o.server.Logins = []*Login{GitHubLogin(p.ClientID, p.ClientSecret, p.URL, p.URL+"/api"), google}
+	return o, p
+}
+
+// signIn clicks a provider's button and follows the browser through the provider and back. It
+// returns where the browser ends up.
+func (b *browser) signIn(provider, next string) *url.URL {
+	b.t.Helper()
+	resp, err := b.c.Get(b.base + "/web/auth/" + provider + "/start?next=" + url.QueryEscape(next))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.Request.URL
+}
+
+// me asks who the browser is signed in as.
+func (b *browser) me() webMe {
+	b.t.Helper()
+	var me webMe
+	if code := b.call("GET", "me", true, nil, &me); code != http.StatusOK {
+		b.t.Fatalf("me: %d", code)
+	}
+	return me
+}
+
+// signInAs is a browser signed in as who, through GitHub.
+func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person) (*browser, User) {
+	t.Helper()
+	b := newBrowser(t, o.srv.URL)
+	p.Seat(who)
+	if at := b.signIn("github", "/web/"); at.Fragment != "" {
+		t.Fatalf("sign-in as %s: %s", who.Email, at)
+	}
+	me := b.me()
+	if me.User == nil {
+		t.Fatalf("sign-in as %s made no session", who.Email)
+	}
+	return b, *me.User
+}
+
+var (
+	ada = logintest.Person{ID: "1001", Email: "Ada@Example.com", Name: "Ada Lovelace", Verified: true}
+	bob = logintest.Person{ID: "1002", Email: "bob@example.com", Name: "Bob", Verified: true}
+)
+
+func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
+	o, p := newAccounts(t)
+	b := newBrowser(t, o.srv.URL)
+	if me := b.me(); me.User != nil || strings.Join(me.Logins, " ") != "github google" {
+		t.Fatalf("signed out: %+v", me)
+	}
+
+	// Signing in comes back to the page the person was on, and nowhere off the dashboard.
+	p.Seat(ada)
+	if at := b.signIn("github", "/web/device?code=ABCD-EFGH"); at.String() != o.srv.URL+"/web/device?code=ABCD-EFGH" {
+		t.Fatalf("came back to %s", at)
+	}
+	me := b.me()
+	if me.User == nil || me.User.Email != "ada@example.com" || me.User.Name != "Ada Lovelace" || len(me.Orgs) != 0 {
+		t.Fatalf("after GitHub: %+v", me)
+	}
+	for _, next := range []string{"//evil.example/web/", "https://evil.example/web/", "/d/some-drop"} {
+		if at := newBrowser(t, o.srv.URL).signIn("github", next); at.String() != o.srv.URL+"/web/" {
+			t.Errorf("next=%s came back to %s", next, at)
+		}
+	}
+
+	// The same verified email at Google is the same person; another email is someone else.
+	g := newBrowser(t, o.srv.URL)
+	p.Seat(logintest.Person{ID: "google-7", Email: "ada@example.com", Name: "Ada L.", Verified: true})
+	g.signIn("google", "/web/")
+	if got := g.me().User; got == nil || got.ID != me.User.ID {
+		t.Fatalf("Google with Ada's email is %+v, not %+v", got, me.User)
+	}
+	if _, other := signInAs(t, o, p, bob); other.ID == me.User.ID {
+		t.Fatal("Bob is Ada")
+	}
+
+	// A person's email follows their account. Once Bob moves his GitHub account to a new address,
+	// whoever holds the old one is not Bob.
+	bb, bobUser := signInAs(t, o, p, bob)
+	moved := bob
+	moved.Email = "bob@new.example.com"
+	if _, got := signInAs(t, o, p, moved); got.ID != bobUser.ID || got.Email != "bob@new.example.com" || bb.me().User.Email != got.Email {
+		t.Fatalf("Bob after changing his email: %+v, was %+v", got, bobUser)
+	}
+	p.Seat(logintest.Person{ID: "google-9", Email: "bob@example.com", Name: "New Bob", Verified: true})
+	g.signIn("google", "/web/")
+	if got := g.me().User; got == nil || got.ID == bobUser.ID {
+		t.Fatalf("the new holder of Bob's old email is %+v", got)
+	}
+
+	// An email the provider has not verified is nobody's: no session, and no way into Ada's account.
+	for _, provider := range []string{"github", "google"} {
+		x := newBrowser(t, o.srv.URL)
+		p.Seat(logintest.Person{ID: "666", Email: "ada@example.com", Name: "Mallory"})
+		if at := x.signIn(provider, "/web/"); at.Fragment != "signin=unverified" || x.me().User != nil {
+			t.Errorf("%s with an unverified email: %s, signed in as %+v", provider, at, x.me().User)
+		}
+	}
+
+	// Saying no at the provider signs nobody in.
+	x := newBrowser(t, o.srv.URL)
+	p.Seat(logintest.Person{})
+	if at := x.signIn("google", "/web/"); at.Fragment != "signin=cancelled" || x.me().User != nil {
+		t.Errorf("cancelled sign-in: %s", at)
+	}
+	// Nor does a callback for a sign-in this browser did not start, even with a code the provider
+	// issued: that would be a link that signs a victim in as whoever sent it.
+	p.Seat(bob)
+	hop := func(c *http.Client, from string) string {
+		t.Helper()
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		defer func() { c.CheckRedirect = nil }()
+		resp, err := c.Get(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.Header.Get("Location")
+	}
+	attacker := newBrowser(t, o.srv.URL)
+	callback := hop(attacker.c, hop(attacker.c, o.srv.URL+"/web/auth/github/start")) // Bob's own, unfinished
+	hop(x.c, o.srv.URL+"/web/auth/github/start")                                     // the victim has a sign-in under way too
+	resp, err := x.c.Get(callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Request.URL.Fragment != "signin=failed" || x.me().User != nil {
+		t.Errorf("a callback from someone else's sign-in: %s, signed in as %+v", resp.Request.URL, x.me().User)
+	}
+
+	if code := b.call("DELETE", "session", true, nil, nil); code != http.StatusNoContent || b.me().User != nil {
+		t.Errorf("sign out: %d, still %+v", code, b.me().User)
+	}
+}
+
+func TestAPersonStartsAnOrgAndInvitesPeople(t *testing.T) {
+	o, p := newAccounts(t)
+	a, adaUser := signInAs(t, o, p, ada)
+	for name, want := range map[string]int{"Bad Name": http.StatusBadRequest, "acme": http.StatusConflict, "lab": http.StatusCreated} {
+		if code := a.call("POST", "orgs", true, map[string]string{"name": name}, nil); code != want {
+			t.Fatalf("create org %q: %d, want %d", name, code, want)
+		}
+	}
+	if code := a.call("POST", "orgs", false, map[string]string{"name": "sneaky"}, nil); code != http.StatusForbidden {
+		t.Fatalf("create org without the dashboard header: %d", code)
+	}
+	if orgs := a.me().Orgs; len(orgs) != 1 || orgs[0] != (OrgRole{ID: "lab", Role: "owner"}) {
+		t.Fatalf("Ada's orgs = %+v", orgs)
+	}
+
+	// Nobody outside the org sees it.
+	b, bobUser := signInAs(t, o, p, bob)
+	if code := b.call("GET", "state?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("an outsider read the org: %d", code)
+	}
+
+	var inv struct {
+		URL     string    `json:"url"`
+		Expires time.Time `json:"expires"`
+	}
+	if code := a.call("POST", "people/invite?org=lab", true, nil, &inv); code != http.StatusCreated || !strings.HasPrefix(inv.URL, o.srv.URL+"/web/join/") || time.Until(inv.Expires) < 6*24*time.Hour {
+		t.Fatalf("invite: %d %+v", code, inv)
+	}
+	link := path.Base(inv.URL)
+	var joined struct {
+		Org    string `json:"org"`
+		Member bool   `json:"member"`
+	}
+	// The link says where it leads before the person decides.
+	if code := b.call("GET", "join/"+link, true, nil, &joined); code != http.StatusOK || joined.Org != "lab" || joined.Member {
+		t.Fatalf("looking at the invite: %d %+v", code, joined)
+	}
+	if code := b.call("POST", "join/"+link, true, nil, &joined); code != http.StatusOK || !joined.Member {
+		t.Fatalf("joining: %d %+v", code, joined)
+	}
+	var st webState
+	if code := b.call("GET", "state?org=lab", true, nil, &st); code != http.StatusOK || st.Role != "member" || len(st.People) != 2 || st.People[0].ID != adaUser.ID || st.People[0].Role != "owner" {
+		t.Fatalf("Bob's view of lab: %d %+v", code, st)
+	}
+	// It admits people, not machines.
+	if _, err := pool.Join(context.Background(), nil, o.srv.URL, link, "sneaky"); err == nil {
+		t.Fatal("a machine joined with a link for people")
+	}
+
+	// Only an owner removes people, and never an owner.
+	if code := b.call("DELETE", "people/"+adaUser.ID+"?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("a member removed the owner: %d", code)
+	}
+	if code := a.call("DELETE", "people/"+adaUser.ID+"?org=lab", true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("the owner removed themselves: %d", code)
+	}
+	if code := a.call("DELETE", "people/"+bobUser.ID+"?org=lab", true, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("the owner removing Bob: %d", code)
+	}
+	if code := b.call("GET", "state?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("Bob still reads lab after removal: %d", code)
+	}
+
+	if _, err := o.server.store.db.Exec(`UPDATE invites SET expires = ?`, time.Now().Add(-time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("POST", "join/"+link, true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("joining with an expired link: %d", code)
+	}
+
+	// A person makes a few orgs an hour; names that made nothing did not count.
+	last := http.StatusCreated
+	for i := 1; i < signupLimit+1 && last == http.StatusCreated; i++ {
+		last = a.call("POST", "orgs", true, map[string]string{"name": "lab-" + string(rune('a'+i))}, nil)
+	}
+	if last != http.StatusTooManyRequests || len(a.me().Orgs) != signupLimit {
+		t.Fatalf("org creation was not limited to %d: last %d, %d orgs", signupLimit, last, len(a.me().Orgs))
+	}
+}
+
+func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
+	o, p := newAccounts(t)
+	ctx := context.Background()
+	a, _ := signInAs(t, o, p, ada)
+	if code := a.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusCreated {
+		t.Fatalf("create org: %d", code)
+	}
+	decide := func(b *browser, code, org string, approve bool) int {
+		return b.call("POST", "device", true, map[string]any{"code": code, "org": org, "approve": approve}, nil)
+	}
+	expired := func(err error) bool {
+		var perr *pool.Error
+		return errors.As(err, &perr) && perr.Code == "expired"
+	}
+
+	req, err := pool.StartDevice(ctx, nil, o.srv.URL, "mini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$`).MatchString(req.Code) || req.URL != o.srv.URL+"/web/device?code="+req.Code {
+		t.Fatalf("request = %+v", req)
+	}
+	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, req.Poll); ok || err != nil {
+		t.Fatalf("poll before anyone approved: %v %v", ok, err)
+	}
+
+	// The page shows which machine is asking, however the code is typed; only someone signed in sees it.
+	var asking struct {
+		Machine string `json:"machine"`
+	}
+	typed := strings.ToLower(strings.ReplaceAll(req.Code, "-", " "))
+	if code := a.call("GET", "device?code="+url.QueryEscape(typed), true, nil, &asking); code != http.StatusOK || asking.Machine != "mini" {
+		t.Fatalf("looking up the code: %d %+v", code, asking)
+	}
+	if code := decide(newBrowser(t, o.srv.URL), req.Code, "lab", true); code != http.StatusUnauthorized {
+		t.Fatalf("approval by nobody: %d", code)
+	}
+	// A person approves machines into their own orgs only.
+	if code := decide(a, req.Code, "acme", true); code != http.StatusForbidden {
+		t.Fatalf("approval into an org Ada is not in: %d", code)
+	}
+	if code := decide(a, req.Code, "lab", true); code != http.StatusOK {
+		t.Fatalf("approval: %d", code)
+	}
+	m, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, req.Poll)
+	if err != nil || !ok || m.Org != "lab" || m.Machine != "mini" {
+		t.Fatalf("poll after approval: %+v %v %v", m, ok, err)
+	}
+	if _, err := (pool.Client{Membership: m}).List(ctx, pool.Selector{}); err != nil {
+		t.Fatalf("the approved machine's credential: %v", err)
+	}
+	// The credential is handed over once, and the code is spent.
+	if _, _, err := pool.PollDevice(ctx, nil, o.srv.URL, req.Poll); !expired(err) {
+		t.Fatalf("second poll: %v", err)
+	}
+	if code := decide(a, req.Code, "lab", true); code != http.StatusGone {
+		t.Fatalf("approving a spent code: %d", code)
+	}
+	var st webState
+	if code := a.call("GET", "state?org=lab", true, nil, &st); code != http.StatusOK || len(st.Machines) != 1 || st.Machines[0].AddedBy != "Ada Lovelace" {
+		t.Fatalf("lab after the machine joined: %d %+v", code, st.Machines)
+	}
+
+	// A name already in the org is refused while the person can still pick another org or cancel.
+	again, err := pool.StartDevice(ctx, nil, o.srv.URL, "mini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := decide(a, again.Code, "lab", true); code != http.StatusConflict {
+		t.Fatalf("approving a second machine named mini: %d", code)
+	}
+	if code := decide(a, again.Code, "", false); code != http.StatusNoContent {
+		t.Fatalf("cancel: %d", code)
+	}
+	if _, _, err := pool.PollDevice(ctx, nil, o.srv.URL, again.Poll); !expired(err) {
+		t.Fatalf("poll after a cancel: %v", err)
+	}
+	// So is a name another machine was just approved under, before either has collected. And once a
+	// request is approved, cancelling it says it is too late rather than that it worked.
+	first, err := pool.StartDevice(ctx, nil, o.srv.URL, "twin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := pool.StartDevice(ctx, nil, o.srv.URL, "twin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := decide(a, first.Code, "lab", true); code != http.StatusOK {
+		t.Fatalf("approving the first twin: %d", code)
+	}
+	if code := decide(a, second.Code, "lab", true); code != http.StatusConflict {
+		t.Fatalf("approving the second twin: %d", code)
+	}
+	if code := decide(a, first.Code, "", false); code != http.StatusGone {
+		t.Fatalf("cancelling an approved request: %d", code)
+	}
+	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, first.Poll); !ok || err != nil {
+		t.Fatalf("the first twin collecting: %v %v", ok, err)
+	}
+
+	// An approval in a request's last moments still reaches the machine.
+	tight, err := pool.StartDevice(ctx, nil, o.srv.URL, "close-call")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.server.store.db.Exec(`UPDATE device_codes SET expires = ?`, time.Now().Add(time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if code := decide(a, tight.Code, "lab", true); code != http.StatusOK {
+		t.Fatalf("approving just in time: %d", code)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, tight.Poll); !ok || err != nil {
+		t.Fatalf("poll after an approval just in time: %v %v", ok, err)
+	}
+
+	late, err := pool.StartDevice(ctx, nil, o.srv.URL, "late")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.server.store.db.Exec(`UPDATE device_codes SET expires = ?`, time.Now().Add(-time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if code := decide(a, late.Code, "lab", true); code != http.StatusGone {
+		t.Fatalf("approving after ten minutes: %d", code)
+	}
+	if _, _, err := pool.PollDevice(ctx, nil, o.srv.URL, late.Poll); !expired(err) {
+		t.Fatalf("poll after ten minutes: %v", err)
+	}
+}
+
+// An org started from a machine has no people in it. `context-drop web` on one of its machines is how
+// they get in: the first is its owner.
+func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
+	o, p := newAccounts(t)
+	ctx := context.Background()
+	laptop := o.join(&fakeMachine{name: "laptop"})
+	for i, who := range []logintest.Person{ada, bob} {
+		link, err := laptop.WebLogin(ctx)
+		if err != nil || !strings.HasPrefix(link, o.srv.URL+"/web/join/") {
+			t.Fatalf("web link: %q %v", link, err)
+		}
+		b, _ := signInAs(t, o, p, who)
+		if code := b.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusOK {
+			t.Fatalf("%s joining through the machine: %d", who.Name, code)
+		}
+		want := OrgRole{ID: "acme", Role: []string{"owner", "member"}[i]}
+		if orgs := b.me().Orgs; len(orgs) != 1 || orgs[0] != want {
+			t.Fatalf("%s's orgs = %+v, want %+v", who.Name, orgs, want)
+		}
+		// The link is printed in a terminal, so it brings in one person and no more.
+		mallory, _ := signInAs(t, o, p, logintest.Person{ID: "666", Email: "mallory@example.com", Name: "Mallory", Verified: true})
+		if code := mallory.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusNotFound || len(mallory.me().Orgs) != 0 {
+			t.Fatalf("the link %s used worked again: %d, orgs %+v", who.Name, code, mallory.me().Orgs)
+		}
+	}
+	// Opened by someone already in the org, it is used up just the same.
+	link, err := laptop.WebLogin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := signInAs(t, o, p, bob)
+	var seen struct {
+		Member bool `json:"member"`
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || !seen.Member {
+		t.Fatalf("a member opening the link: %d %+v", code, seen)
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("the link after a member opened it: %d", code)
+	}
+	// And it does not wait around: ten minutes.
+	if link, err = laptop.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var expires int64
+	if err := o.server.store.db.QueryRow(`SELECT max(expires) FROM invites`).Scan(&expires); err != nil || time.Until(time.UnixMilli(expires)) > webJoinTTL {
+		t.Fatalf("the link lasts until %v: %v", time.UnixMilli(expires), err)
+	}
+}
+
+func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
+	o := newOrg(t)
+	ctx := context.Background()
+	b := newBrowser(t, o.srv.URL)
+	if me := b.me(); len(me.Logins) != 0 {
+		t.Fatalf("logins = %v", me.Logins)
+	}
+	if at := b.signIn("github", "/web/"); at.Path != "/web/auth/github/start" {
+		t.Fatalf("GitHub sign-in led to %s", at)
+	}
+	var perr *pool.Error
+	if _, err := pool.StartDevice(ctx, nil, o.srv.URL, "mini"); !errors.As(err, &perr) || perr.Code != "unsupported" {
+		t.Fatalf("asking for approval in the browser: %v", err)
+	}
+	// A machine's session opens its org's dashboard, and is no person.
+	link, err := o.join(&fakeMachine{name: "laptop"}).WebLogin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("POST", "session", true, map[string]string{"token": strings.TrimPrefix(link, o.srv.URL+"/web/#login=")}, nil); code != http.StatusOK {
+		t.Fatalf("sign-in from the machine: %d", code)
+	}
+	if me := b.me(); me.User != nil || me.Machine != "laptop" || len(me.Orgs) != 1 || me.Orgs[0].ID != "acme" {
+		t.Fatalf("the machine's session: %+v", me)
+	}
+	if code := b.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusForbidden {
+		t.Fatalf("a machine's session made an org: %d", code)
+	}
+}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -125,17 +126,24 @@ func newInitCommand() *cobra.Command {
 func newJoinCommand() *cobra.Command {
 	var f machineFlags
 	cmd := &cobra.Command{
-		Use:   "join INVITE",
-		Short: "Add this machine to an org with an invite, and set it up",
-		Long: "Join the org an invite (from `context-drop invite`) is for. The machine's credential is saved in\n" +
+		Use:   "join [INVITE]",
+		Short: "Add this machine to an org, and set it up",
+		Long: "Add this machine to an org. With no argument, your browser opens: sign in, pick the org (or make\n" +
+			"one), and approve the machine there. With an invite (from `context-drop invite`), it joins that org\n" +
+			"at once; a server that has no sign-in takes only invites. The machine's credential is saved in\n" +
 			"~/.context-drop/org.json; list, read, and send then reach the whole org.\n\n" + setsUpMachine,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, err := f.machineName()
 			if err != nil {
 				return err
 			}
-			m, err := pool.Join(cmd.Context(), nil, f.server, strings.TrimSpace(args[0]), name)
+			var m pool.Membership
+			if len(args) == 1 {
+				m, err = pool.Join(cmd.Context(), nil, f.server, strings.TrimSpace(args[0]), name)
+			} else {
+				m, err = joinInBrowser(cmd, f.server, name)
+			}
 			if err != nil {
 				return err
 			}
@@ -145,6 +153,37 @@ func newJoinCommand() *cobra.Command {
 	}
 	f.register(cmd)
 	return cmd
+}
+
+// approvalPoll is how often join asks whether the machine was approved; the server lets a request
+// stand for 10 minutes.
+const approvalPoll = 2 * time.Second
+
+// joinInBrowser asks the server to add this machine, opens the page where a person approves it, and
+// waits for their answer.
+func joinInBrowser(cmd *cobra.Command, server, name string) (pool.Membership, error) {
+	ctx := cmd.Context()
+	req, err := pool.StartDevice(ctx, nil, server, name)
+	if err != nil {
+		var perr *pool.Error
+		if (errors.As(err, &perr) && perr.Code == "unsupported") || strings.HasPrefix(err.Error(), "404") {
+			return pool.Membership{}, fmt.Errorf("%s has no sign-in, so nobody can approve this machine in a browser. Run `context-drop invite` on a machine in the org and run the command it prints here, or start an org with `context-drop init ORG`", server)
+		}
+		return pool.Membership{}, err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Approve this machine in your browser: %s (code %s)\n", req.URL, req.Code)
+	_ = openBrowser(req.URL) // the link is printed; on a machine with no browser, open it on another
+	for {
+		m, ok, err := pool.PollDevice(ctx, nil, server, req.Poll)
+		if err != nil || ok {
+			return m, err
+		}
+		select {
+		case <-ctx.Done():
+			return pool.Membership{}, ctx.Err()
+		case <-time.After(approvalPoll):
+		}
+	}
 }
 
 func newInviteCommand() *cobra.Command {
@@ -184,8 +223,10 @@ func newWebCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "web",
 		Short: "Open your org's dashboard in the browser",
-		Long: "Open the org's dashboard, signed in as this machine for 12 hours: every machine and agent, agents'\n" +
-			"latest messages, invites, and Slack and Linear. The link works once, within 2 minutes.",
+		Long: "Open the org's dashboard: every machine and agent, agents' latest messages, the people in the org,\n" +
+			"and Slack and Linear. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
+			"you are not in it yet. On a server with no sign-in, the dashboard opens as this machine for 12 hours.\n" +
+			"Either way the link works once, and only for a few minutes.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := membership()
@@ -204,7 +245,7 @@ func newWebCommand() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), link)
 				return nil
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard. If nothing opened, this link works once in the next %s:\n", m.Org, 2*time.Minute)
+			fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard. If nothing opened, use this link in the next couple of minutes:\n", m.Org)
 			fmt.Fprintln(cmd.OutOrStdout(), link)
 			return nil
 		},

@@ -11,7 +11,7 @@ cd cli && go build -o context-drop-server ./cmd/context-drop-server
 CONTEXT_DROP_ADMIN_TOKEN=$(openssl rand -hex 24) CONTEXT_DROP_DATA_DIR=/var/lib/context-drop ./context-drop-server
 ```
 
-Or with Docker: `docker build -t context-drop-server cli && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`. Then [create an org](#orgs) and `context-drop join --server https://your-host <token>` on each machine.
+Or with Docker: `docker build -t context-drop-server cli && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`. Then [start an org](#orgs) from the first machine and invite the rest. That is all a self-hosted server needs: accounts are optional ([Sign-in](#sign-in)).
 
 Only when one server is not enough, set `CONTEXT_DROP_DATABASE_URL` to a Postgres database and run as many servers as you like behind a load balancer; they share everything through it.
 
@@ -119,6 +119,9 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](slack.md#a-shared-app) for every org. Without it, orgs make their own with `slack setup`. |
 | `CONTEXT_DROP_SLACK_CLIENT_SECRET` | with the client ID | — | The shared app's client secret. |
 | `CONTEXT_DROP_SLACK_SIGNING_SECRET` | with the client ID | — | Verifies events the shared app sends to `/v1/slack/events`. |
+| `CONTEXT_DROP_GITHUB_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A GitHub OAuth app people [sign in](#sign-in) with. |
+| `CONTEXT_DROP_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A Google OAuth client people [sign in](#sign-in) with. |
+| `CONTEXT_DROP_GITHUB_URL`, `CONTEXT_DROP_GITHUB_API_URL` | for GitHub Enterprise Server | github.com | The GitHub to sign in at: `https://HOST` and `https://HOST/api/v3`. |
 
 ## Orgs
 
@@ -133,12 +136,30 @@ With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start 
 
 Each org has a dashboard at `/web/`, which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages, invites, and Slack and Linear.
 
+### Sign-in
+
+A server needs no accounts: everything above works with none. Give it a GitHub OAuth app, a Google OAuth client, or both, and people sign in to the dashboard instead:
+
+| Provider | Where to make the app | Callback URL | Variables |
+|---|---|---|---|
+| GitHub | Settings → Developer settings → OAuth Apps → New OAuth App | `<base URL>/web/auth/github/callback` | `CONTEXT_DROP_GITHUB_CLIENT_ID`, `CONTEXT_DROP_GITHUB_CLIENT_SECRET` |
+| Google | Google Cloud console → Google Auth Platform → Clients → Web application | `<base URL>/web/auth/google/callback` | `CONTEXT_DROP_GOOGLE_CLIENT_ID`, `CONTEXT_DROP_GOOGLE_CLIENT_SECRET` |
+
+`<base URL>` is `CONTEXT_DROP_BASE_URL`. The sign-in page shows the providers that are configured. The server asks each only who the person is (GitHub's `user:email`; Google's `openid email profile`) and keeps their name and verified email, never a provider token. One person is one account: GitHub and Google sign-ins with the same verified email are the same person, and an account whose email the provider has not verified cannot sign in.
+
+With sign-in on:
+
+- **People belong to orgs**, as an owner (whoever created it) or a member. Anyone in an org sees its dashboard, invites people with a link (`/web/join/…`, 7 days, any number of people), and adds machines; an owner can remove members. Each person can create 5 orgs an hour.
+- **Machines join by approval.** `context-drop join` with no invite calls `POST /v1/device/start` and gets a code like `ABCD-EFGH`, a link to `/web/device?code=…`, and a secret to poll `POST /v1/device/poll` with. A signed-in person opens the link, picks one of their orgs or names a new one, and approves; the next poll returns the machine's credential, once. A request lasts 10 minutes, and the server stores only hashes of the code and the secret. The dashboard shows who added each machine.
+- **Invites still work**: `context-drop invite` and `join cdi_…` are unchanged, as is `init`.
+- **`context-drop web`** opens a link that asks the person to sign in and adds them to the machine's org. It brings in one person, within 10 minutes. That is how an org started with `init` gets its people: the first to join becomes its owner.
+
 Machines hold a WebSocket to `GET /v1/{org}/connect`; `POST /v1/{org}/list`, `/read`, `/send`, and `/leave` take the machine's credential as a bearer token. One server needs nothing more. To run several behind a load balancer, give them all the same `CONTEXT_DROP_DATABASE_URL`: they share which machine is connected to which server, and relay calls between them through Postgres. Keep at least one server always on; on Cloud Run, a daemon's connection ends at the request timeout (at most an hour) and it reconnects on its own.
 
 ## contextdrop.dev
 
 `https://contextdrop.dev` runs on Cloud Run (service `context-drop` in GCP project `context-drop`, us-central1, 1–2 servers) with its state in Cloud SQL Postgres (`context-drop:us-central1:context-drop`, daily backups and point-in-time recovery). Servers share everything through the database, including which machine is connected to which server; a call for a machine on another server is relayed through Postgres. Drops are stored in the `context-drop-prod` bucket. Each release deploys itself: pushing a `v*` tag on main publishes the CLI (`release.yml`) and then runs `deploy.yml`, which builds the server image and runs `deploy/cloudrun/deploy.sh` as the `github-actions-deploy` service account through Workload Identity Federation. Run the Deploy workflow by hand from main to redeploy, or `deploy/cloudrun/deploy.sh` from your machine. DNS for contextdrop.dev points at the service's domain mapping.
 
-`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), and Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`) when they exist. The token key turns on [Slack](slack.md) (orgs make their own apps) and [Linear](linear.md). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read context-drop --project context-drop --region us-central1`.
+`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`), and the [sign-in](#sign-in) apps (`context-drop-github-client-id`, `-github-client-secret`, `context-drop-google-client-id`, `-google-client-secret`) when they exist. The token key turns on [Slack](slack.md) (orgs make their own apps) and [Linear](linear.md). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read context-drop --project context-drop --region us-central1`.
 
 The `dari` org's join token is in Secret Manager as `context-drop-join-dari`.
