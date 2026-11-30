@@ -3,6 +3,7 @@ package orgserver
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -32,7 +33,7 @@ func newAccounts(t *testing.T) (*org, *logintest.Provider) {
 // returns where the browser ends up.
 func (b *browser) signIn(provider, next string) *url.URL {
 	b.t.Helper()
-	resp, err := b.c.Get(b.base + "/web/auth/" + provider + "/start?next=" + url.QueryEscape(next))
+	resp, err := b.c.Get(b.base + "/auth/" + provider + "/start?next=" + url.QueryEscape(next))
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person)
 	t.Helper()
 	b := newBrowser(t, o.srv.URL)
 	p.Seat(who)
-	if at := b.signIn("github", "/web/"); at.Fragment != "" {
+	if at := b.signIn("github", "/"); at.Fragment != "" {
 		t.Fatalf("sign-in as %s: %s", who.Email, at)
 	}
 	me := b.me()
@@ -79,15 +80,15 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 
 	// Signing in comes back to the page the person was on, and nowhere off the dashboard.
 	p.Seat(ada)
-	if at := b.signIn("github", "/web/device?code=ABCD-EFGH"); at.String() != o.srv.URL+"/web/device?code=ABCD-EFGH" {
+	if at := b.signIn("github", "/device?code=ABCD-EFGH"); at.String() != o.srv.URL+"/device?code=ABCD-EFGH" {
 		t.Fatalf("came back to %s", at)
 	}
 	me := b.me()
 	if me.User == nil || me.User.Email != "ada@example.com" || me.User.Name != "Ada Lovelace" || len(me.Orgs) != 0 {
 		t.Fatalf("after GitHub: %+v", me)
 	}
-	for _, next := range []string{"//evil.example/web/", "https://evil.example/web/", "/d/some-drop"} {
-		if at := newBrowser(t, o.srv.URL).signIn("github", next); at.String() != o.srv.URL+"/web/" {
+	for _, next := range []string{"//evil.example/new", "https://evil.example/new", "/d/some-drop"} {
+		if at := newBrowser(t, o.srv.URL).signIn("github", next); at.String() != o.srv.URL+"/" {
 			t.Errorf("next=%s came back to %s", next, at)
 		}
 	}
@@ -95,7 +96,7 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 	// The same verified email at Google is the same person; another email is someone else.
 	g := newBrowser(t, o.srv.URL)
 	p.Seat(logintest.Person{ID: "google-7", Email: "ada@example.com", Name: "Ada L.", Verified: true})
-	g.signIn("google", "/web/")
+	g.signIn("google", "/")
 	if got := g.me().User; got == nil || got.ID != me.User.ID {
 		t.Fatalf("Google with Ada's email is %+v, not %+v", got, me.User)
 	}
@@ -112,7 +113,7 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 		t.Fatalf("Bob after changing his email: %+v, was %+v", got, bobUser)
 	}
 	p.Seat(logintest.Person{ID: "google-9", Email: "bob@example.com", Name: "New Bob", Verified: true})
-	g.signIn("google", "/web/")
+	g.signIn("google", "/")
 	if got := g.me().User; got == nil || got.ID == bobUser.ID {
 		t.Fatalf("the new holder of Bob's old email is %+v", got)
 	}
@@ -121,7 +122,7 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 	for _, provider := range []string{"github", "google"} {
 		x := newBrowser(t, o.srv.URL)
 		p.Seat(logintest.Person{ID: "666", Email: "ada@example.com", Name: "Mallory"})
-		if at := x.signIn(provider, "/web/"); at.Fragment != "signin=unverified" || x.me().User != nil {
+		if at := x.signIn(provider, "/"); at.Fragment != "signin=unverified" || x.me().User != nil {
 			t.Errorf("%s with an unverified email: %s, signed in as %+v", provider, at, x.me().User)
 		}
 	}
@@ -129,7 +130,7 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 	// Saying no at the provider signs nobody in.
 	x := newBrowser(t, o.srv.URL)
 	p.Seat(logintest.Person{})
-	if at := x.signIn("google", "/web/"); at.Fragment != "signin=cancelled" || x.me().User != nil {
+	if at := x.signIn("google", "/"); at.Fragment != "signin=cancelled" || x.me().User != nil {
 		t.Errorf("cancelled sign-in: %s", at)
 	}
 	// Nor does a callback for a sign-in this browser did not start, even with a code the provider
@@ -147,8 +148,8 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 		return resp.Header.Get("Location")
 	}
 	attacker := newBrowser(t, o.srv.URL)
-	callback := hop(attacker.c, hop(attacker.c, o.srv.URL+"/web/auth/github/start")) // Bob's own, unfinished
-	hop(x.c, o.srv.URL+"/web/auth/github/start")                                     // the victim has a sign-in under way too
+	callback := hop(attacker.c, hop(attacker.c, o.srv.URL+"/auth/github/start")) // Bob's own, unfinished
+	hop(x.c, o.srv.URL+"/auth/github/start")                                     // the victim has a sign-in under way too
 	resp, err := x.c.Get(callback)
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +189,7 @@ func TestAPersonStartsAnOrgAndInvitesPeople(t *testing.T) {
 		URL     string    `json:"url"`
 		Expires time.Time `json:"expires"`
 	}
-	if code := a.call("POST", "people/invite?org=lab", true, nil, &inv); code != http.StatusCreated || !strings.HasPrefix(inv.URL, o.srv.URL+"/web/join/") || time.Until(inv.Expires) < 6*24*time.Hour {
+	if code := a.call("POST", "people/invite?org=lab", true, nil, &inv); code != http.StatusCreated || !strings.HasPrefix(inv.URL, o.srv.URL+"/join/") || time.Until(inv.Expires) < 6*24*time.Hour {
 		t.Fatalf("invite: %d %+v", code, inv)
 	}
 	link := path.Base(inv.URL)
@@ -262,7 +263,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$`).MatchString(req.Code) || req.URL != o.srv.URL+"/web/device?code="+req.Code {
+	if !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$`).MatchString(req.Code) || req.URL != o.srv.URL+"/device?code="+req.Code {
 		t.Fatalf("request = %+v", req)
 	}
 	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, req.Poll); ok || err != nil {
@@ -382,7 +383,7 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 	laptop := o.join(&fakeMachine{name: "laptop"})
 	for i, who := range []logintest.Person{ada, bob} {
 		link, err := laptop.WebLogin(ctx)
-		if err != nil || !strings.HasPrefix(link, o.srv.URL+"/web/join/") {
+		if err != nil || !strings.HasPrefix(link, o.srv.URL+"/join/") {
 			t.Fatalf("web link: %q %v", link, err)
 		}
 		b, _ := signInAs(t, o, p, who)
@@ -431,7 +432,7 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	if me := b.me(); len(me.Logins) != 0 {
 		t.Fatalf("logins = %v", me.Logins)
 	}
-	if at := b.signIn("github", "/web/"); at.Path != "/web/auth/github/start" {
+	if at := b.signIn("github", "/"); at.Path != "/auth/github/start" {
 		t.Fatalf("GitHub sign-in led to %s", at)
 	}
 	var perr *pool.Error
@@ -443,7 +444,7 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := b.call("POST", "session", true, map[string]string{"token": strings.TrimPrefix(link, o.srv.URL+"/web/#login=")}, nil); code != http.StatusOK {
+	if code := b.call("POST", "session", true, map[string]string{"token": strings.TrimPrefix(link, o.srv.URL+"/#login=")}, nil); code != http.StatusOK {
 		t.Fatalf("sign-in from the machine: %d", code)
 	}
 	if me := b.me(); me.User != nil || me.Machine != "laptop" || len(me.Orgs) != 1 || me.Orgs[0].ID != "acme" {
@@ -451,5 +452,72 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	}
 	if code := b.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusForbidden {
 		t.Fatalf("a machine's session made an org: %d", code)
+	}
+}
+
+// TestTheConsoleCanHaveAHostOfItsOwn serves the dashboard at one host and the home page and API at
+// another: here the same server as localhost and as 127.0.0.1.
+func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
+	o, p := newAccounts(t)
+	ctx := context.Background()
+	base := o.srv.URL
+	console := strings.Replace(base, "127.0.0.1", "localhost", 1)
+	o.server.ConsoleURL = console
+	get := func(url string) (int, string) {
+		t.Helper()
+		resp, err := http.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	// The base host has the home page, which sends people to the console, and the files it uses.
+	code, home := get(base + "/")
+	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "context-drop join --server "+base) {
+		t.Fatalf("home page: %d\n%s", code, home)
+	}
+	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(home, -1) {
+		if code, _ := get(base + m[1]); code != http.StatusOK {
+			t.Errorf("the home page's %s: %d", m[1], code)
+		}
+	}
+	// The dashboard is only on the console.
+	for _, path := range []string{"/new", "/join/cdv_x", "/auth/github/start"} {
+		if code, _ := get(base + path); code != http.StatusNotFound {
+			t.Errorf("%s on the base host: %d", path, code)
+		}
+	}
+	if code := newBrowser(t, base).call("GET", "me", true, nil, nil); code != http.StatusNotFound {
+		t.Errorf("the dashboard's API on the base host: %d", code)
+	}
+	if code, page := get(console + "/"); code != http.StatusOK || !strings.Contains(page, `src="/app.js"`) {
+		t.Fatalf("the console's front page: %d", code)
+	}
+
+	// Signing in happens on the console, and comes back to it.
+	b := newBrowser(t, console)
+	p.Seat(ada)
+	if at := b.signIn("github", "/new"); at.String() != console+"/new" || b.me().User == nil {
+		t.Fatalf("sign-in on the console came back to %s", at)
+	}
+
+	// Every link the server hands out opens the console; machines keep using the base URL.
+	if code := b.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusCreated {
+		t.Fatalf("create org: %d", code)
+	}
+	var inv struct {
+		URL string `json:"url"`
+	}
+	if b.call("POST", "people/invite?org=lab", true, nil, &inv); !strings.HasPrefix(inv.URL, console+"/join/") {
+		t.Errorf("people invite: %s", inv.URL)
+	}
+	if req, err := pool.StartDevice(ctx, nil, base, "mini"); err != nil || req.URL != console+"/device?code="+req.Code {
+		t.Errorf("device approval link: %+v %v", req, err)
+	}
+	if link, err := o.join(&fakeMachine{name: "laptop"}).WebLogin(ctx); err != nil || !strings.HasPrefix(link, console+"/join/") {
+		t.Errorf("context-drop web link: %q %v", link, err)
 	}
 }

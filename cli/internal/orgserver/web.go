@@ -3,7 +3,9 @@ package orgserver
 import (
 	"embed"
 	"fmt"
+	"html"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -123,28 +125,78 @@ func (s *Store) Machines(org string) ([]MachineInfo, error) {
 
 func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/web/login", s.authed(s.handleWebLogin))
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/web/", http.StatusFound) })
-	mux.HandleFunc("GET /web", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/web/", http.StatusMovedPermanently)
+	// The front page is the dashboard, except on the base host of a server whose dashboard has a host
+	// of its own, where it is the home page.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if s.onConsole(r) {
+			s.webFile("web/index.html", "text/html; charset=utf-8")(w, r)
+			return
+		}
+		s.handleHome(w, r)
 	})
 	// One page serves every view; its script reads the address.
-	for _, path := range []string{"/web/{$}", "/web/new", "/web/device", "/web/join/{code}"} {
-		mux.HandleFunc("GET "+path, s.webFile("web/index.html", "text/html; charset=utf-8"))
+	for _, path := range []string{"/new", "/device", "/join/{code}"} {
+		mux.HandleFunc("GET "+path, s.console(s.webFile("web/index.html", "text/html; charset=utf-8")))
 	}
-	mux.HandleFunc("GET /web/app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /web/app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /web/fonts/{name}", handleWebFont)
-	mux.HandleFunc("GET /web/api/me", s.webAPI(anyone, s.handleWebMe))
-	mux.HandleFunc("POST /web/api/session", s.webAPI(anyone, s.handleWebSession))
-	mux.HandleFunc("DELETE /web/api/session", s.webAPI(signedIn, s.handleWebSignOut))
-	mux.HandleFunc("GET /web/api/state", s.webAPI(signedIn, s.handleWebState))
-	mux.HandleFunc("POST /web/api/read", s.webAPI(signedIn, s.handleWebRead))
-	mux.HandleFunc("POST /web/api/invite", s.webAPI(signedIn, s.handleWebInvite))
-	mux.HandleFunc("POST /web/api/orgs", s.webAPI(person, s.handleWebCreateOrg))
-	mux.HandleFunc("POST /web/api/people/invite", s.webAPI(person, s.handleWebInvitePeople))
-	mux.HandleFunc("DELETE /web/api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
-	mux.HandleFunc("GET /web/api/join/{code}", s.webAPI(person, s.handleWebJoin))
-	mux.HandleFunc("POST /web/api/join/{code}", s.webAPI(person, s.handleWebJoin))
+	// The files the pages use, on every host: the home page shares the dashboard's look.
+	mux.HandleFunc("GET /app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /mark.svg", handleWebAsset("web/mark.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
+	mux.HandleFunc("GET /api/me", s.webAPI(anyone, s.handleWebMe))
+	mux.HandleFunc("POST /api/session", s.webAPI(anyone, s.handleWebSession))
+	mux.HandleFunc("DELETE /api/session", s.webAPI(signedIn, s.handleWebSignOut))
+	mux.HandleFunc("GET /api/state", s.webAPI(signedIn, s.handleWebState))
+	mux.HandleFunc("POST /api/read", s.webAPI(signedIn, s.handleWebRead))
+	mux.HandleFunc("POST /api/invite", s.webAPI(signedIn, s.handleWebInvite))
+	mux.HandleFunc("POST /api/orgs", s.webAPI(person, s.handleWebCreateOrg))
+	mux.HandleFunc("POST /api/people/invite", s.webAPI(person, s.handleWebInvitePeople))
+	mux.HandleFunc("DELETE /api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
+	mux.HandleFunc("GET /api/join/{code}", s.webAPI(person, s.handleWebJoin))
+	mux.HandleFunc("POST /api/join/{code}", s.webAPI(person, s.handleWebJoin))
+}
+
+// onConsole reports whether a request is for the dashboard's host: its own host when it has one, else
+// any host.
+func (s *Server) onConsole(r *http.Request) bool {
+	if s.ConsoleURL == "" {
+		return true
+	}
+	u, err := url.Parse(s.ConsoleURL)
+	return err == nil && strings.EqualFold(r.Host, u.Host)
+}
+
+// console serves h only on the dashboard's host.
+func (s *Server) console(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.onConsole(r) {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// consoleOrigin is where people open the dashboard, for the links the server hands out.
+func (s *Server) consoleOrigin(r *http.Request) string {
+	if s.ConsoleURL != "" {
+		return s.ConsoleURL
+	}
+	return s.origin(r)
+}
+
+// handleHome serves the home page, with its links to this server's dashboard and its join command.
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	page, err := webFiles.ReadFile("web/home.html")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	webHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL), "{{join}}", html.EscapeString(joinCommand(s.origin(r), ""))).
+		WriteString(w, string(page))
 }
 
 // webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
@@ -169,24 +221,30 @@ func (s *Server) webFile(name, contentType string) http.HandlerFunc {
 	}
 }
 
-// handleWebFont serves the dashboard's typefaces and their license. They say nothing about an org, so
-// unlike the page they may be cached.
+// handleWebFont serves the dashboard's typefaces and their license.
 func handleWebFont(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	contentType := "font/woff2"
 	if strings.HasSuffix(name, ".txt") {
 		contentType = "text/plain; charset=utf-8"
 	}
-	data, err := webFiles.ReadFile("web/fonts/" + name)
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	handleWebAsset("web/fonts/"+name, contentType)(w, r)
+}
+
+// handleWebAsset serves a file that says nothing about an org, so unlike the page it may be cached.
+func handleWebAsset(name, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := webFiles.ReadFile(name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", contentType)
+		h.Set("Cache-Control", "public, max-age=86400")
+		h.Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
 	}
-	h := w.Header()
-	h.Set("Content-Type", contentType)
-	h.Set("Cache-Control", "public, max-age=86400")
-	h.Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(data)
 }
 
 // webCaller is who a dashboard session speaks for: a person, or on a server without sign-in, a machine.
@@ -206,6 +264,10 @@ const (
 // webAPI admits dashboard API calls: they must carry webHeader, and a live session cookie for who.
 func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webCaller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.onConsole(r) {
+			http.NotFound(w, r)
+			return
+		}
 		webHeaders(w)
 		if r.Header.Get(webHeader) != "web" {
 			writeError(w, http.StatusForbidden, "forbidden", "dashboard calls need the "+webHeader+" header")
@@ -250,7 +312,7 @@ func (s *Server) webOrg(w http.ResponseWriter, r *http.Request, c webCaller) (or
 // the link is a short-lived invite for one person: whoever opens it signs in, joins the org if they
 // are not in it, and lands on its dashboard. That is also how an org started from a machine gets its
 // first person.
-// Elsewhere it is a one-time sign-in token for the machine, opened as /web/#login=TOKEN so the token
+// Elsewhere it is a one-time sign-in token for the machine, opened as /#login=TOKEN so the token
 // stays out of request logs.
 func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller) {
 	if !machinesOnly(w, c) {
@@ -262,7 +324,7 @@ func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller
 			storeError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"path": "/web/join/" + code})
+		writeJSON(w, http.StatusOK, map[string]string{"url": s.consoleOrigin(r) + "/join/" + code})
 		return
 	}
 	tok, err := s.store.webToken("login", "cdw_", c.org, c.machine, webLoginTTL)
@@ -270,7 +332,7 @@ func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"token": tok, "path": "/web/#login=" + tok})
+	writeJSON(w, http.StatusOK, map[string]string{"url": s.consoleOrigin(r) + "/#login=" + tok})
 }
 
 func (s *Server) handleWebSession(w http.ResponseWriter, r *http.Request, _ webCaller) {
@@ -302,7 +364,7 @@ func (s *Server) setSession(w http.ResponseWriter, r *http.Request, tok string, 
 	if tok == "" {
 		age = -1
 	}
-	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: tok, Path: "/web/", MaxAge: age,
+	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: tok, Path: "/", MaxAge: age,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.secureCookies(r)})
 }
 
@@ -382,7 +444,7 @@ func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"url": s.origin(r) + "/web/join/" + code, "expires": expires.UTC()})
+	writeJSON(w, http.StatusCreated, map[string]any{"url": s.consoleOrigin(r) + "/join/" + code, "expires": expires.UTC()})
 }
 
 // handleWebJoin shows the person which org an invite link is for (GET), or joins them to it (POST).

@@ -147,12 +147,12 @@ func (c Client) Invite(ctx context.Context) (Invite, error) {
 // a server where people sign in, as the person, joining them to the org first if they are not in it.
 func (c Client) WebLogin(ctx context.Context) (string, error) {
 	var out struct {
-		Path string `json:"path"`
+		URL string `json:"url"`
 	}
 	if err := c.call(ctx, "web/login", struct{}{}, &out); err != nil {
 		return "", err
 	}
-	return c.Server + out.Path, nil
+	return out.URL, nil
 }
 
 // Client calls the org's endpoints as this machine.

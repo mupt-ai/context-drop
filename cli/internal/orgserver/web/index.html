@@ -4,200 +4,269 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Context Drop</title>
-<link rel="icon" href="data:,">
-<link rel="preload" href="/web/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/web/app.css">
-<script src="/web/app.js" defer></script>
+<meta name="description" content="The console for your Context Drop org: every machine, every agent and its latest messages, the people in the org, and Slack and Linear.">
+<meta name="theme-color" content="#141415">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
 </head>
 <body>
 <svg class="sprite" aria-hidden="true">
+  <defs><linearGradient id="codex-fill" gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"/><stop offset=".5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/></linearGradient></defs>
+  <symbol id="i-mark" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M16 0a16 16 0 1 0 0 32a16 16 0 1 0 0-32ZM16 6.5C16 6.5 9.75 13.4 9.75 18.6a6.25 6.25 0 0 0 12.5 0C22.25 13.4 16 6.5 16 6.5Z"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-updown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
   <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
   <symbol id="i-google" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></symbol>
+  <!-- The agents' own marks: Claude and Codex from Lobe Icons (MIT), OpenCode's from opencode.ai, Pi's from pi.dev. -->
+  <symbol id="i-claude" viewBox="0 0 24 24"><path fill="#D97757" d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></symbol>
+  <symbol id="i-codex" viewBox="0 0 24 24"><path fill="url(#codex-fill)" fill-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/></symbol>
+  <symbol id="i-opencode" viewBox="96 96 320 320"><path fill="#5A5858" d="M320 224V352H192V224H320Z"/><path fill="#EDEDED" fill-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z"/></symbol>
+  <symbol id="i-pi" viewBox="165 165 470 470"><path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/><path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/><path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/></symbol>
 </svg>
 
-<header class="topbar">
-  <div class="topbar-in">
-    <a class="brand" href="/web/">Context Drop</a>
-    <div class="who" id="who" hidden>
-      <label class="select" id="org-pick" hidden>
-        <span class="sr-only">Org</span>
-        <select id="org-select"></select>
-        <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
-      </label>
-      <!-- A machine's session, on a server without sign-in. -->
-      <span id="me" class="me" hidden></span>
-      <button id="signout" type="button" class="btn ghost sm" hidden>Sign Out</button>
-      <!-- A person. -->
-      <div class="menu-wrap" id="person" hidden>
-        <button id="person-btn" type="button" class="person-btn" aria-label="Account" aria-expanded="false" aria-controls="person-menu">
-          <span class="avatar" id="avatar" aria-hidden="true"></span>
-          <span class="person-name" id="person-name"></span>
-          <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+<!-- One-off screens: sign in, create an org, join one, approve a machine, and what happened. -->
+<div id="solo" class="solo" hidden>
+  <div class="solo-in">
+    <svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg>
+
+    <section id="signin" class="screen" hidden>
+      <div class="screen-head">
+        <h1 id="signin-title">Sign In to Context Drop</h1>
+        <p id="signin-sub" hidden>Run this on a machine in your org to open its console.</p>
+      </div>
+      <div id="signin-logins" class="stack" hidden>
+        <a id="login-github" class="btn outline lg block" hidden><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg>Continue With GitHub</a>
+        <a id="login-google" class="btn outline lg block" hidden><svg class="logo" aria-hidden="true"><use href="#i-google"/></svg>Continue With Google</a>
+      </div>
+      <div id="signin-machine" class="stack" hidden></div>
+      <p id="signin-why" class="why" role="alert" hidden></p>
+    </section>
+
+    <section id="create" class="screen" hidden>
+      <div class="screen-head"><h1>Create an Org</h1></div>
+      <form id="create-form" class="form">
+        <label class="field left"><span>Name</span>
+          <input id="create-name" class="input" name="org" placeholder="acme" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+        </label>
+        <div id="create-error" class="notice error" role="alert" hidden></div>
+        <button id="create-submit" type="submit" class="btn primary lg block">Create Org</button>
+      </form>
+      <div class="after"><a id="create-cancel" class="text-btn" href="/" hidden>Cancel</a></div>
+    </section>
+
+    <section id="join" class="screen" hidden>
+      <div class="screen-head">
+        <h1 id="join-title"></h1>
+        <p id="join-text"></p>
+      </div>
+      <div class="form">
+        <div id="join-error" class="notice error" role="alert" hidden></div>
+        <button id="join-yes" type="button" class="btn primary lg block"></button>
+      </div>
+      <div class="after"><a class="text-btn" href="/">Cancel</a></div>
+    </section>
+
+    <section id="device" class="screen" hidden>
+      <div class="screen-head"><h1>Add a Machine</h1></div>
+      <div>
+        <div class="otp" id="device-code"></div>
+        <p class="note">Check that this matches the code in your terminal.</p>
+      </div>
+      <form id="device-form" class="form">
+        <div class="rows">
+          <div class="row"><span class="faint">Machine</span><strong id="device-machine"></strong></div>
+          <div class="row"><span class="faint" id="device-org-label">Org</span>
+            <label class="select" id="device-pick">
+              <span class="sr-only">Org</span>
+              <select id="device-org" aria-labelledby="device-org-label"></select>
+              <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+            </label>
+            <strong id="device-only-new" hidden>A New Org</strong>
+          </div>
+        </div>
+        <label class="field left" id="device-new-field" hidden><span>New Org Name</span>
+          <input id="device-new" class="input" name="org" placeholder="acme" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+        <div id="device-error" class="notice error" role="alert" hidden></div>
+        <button id="device-approve" type="submit" class="btn primary lg block">Approve</button>
+      </form>
+      <div class="after"><button id="device-cancel" type="button" class="text-btn">Cancel the Request</button></div>
+    </section>
+
+    <section id="message" class="screen" hidden>
+      <div class="screen-head">
+        <h1 id="message-title"></h1>
+        <p id="message-text"></p>
+      </div>
+      <div id="message-actions" hidden><a id="message-link" class="btn primary lg block"></a></div>
+    </section>
+
+    <div id="solo-error" class="notice error" role="alert" hidden></div>
+  </div>
+  <div class="who-line" id="solo-who" hidden>
+    <span>Signed in as <strong id="solo-name"></strong></span><span aria-hidden="true">·</span>
+    <button type="button" class="text-btn" id="solo-signout">Sign Out</button>
+  </div>
+</div>
+
+<!-- The signed-in app. -->
+<div id="app" class="shell" hidden>
+  <header class="topbar">
+    <a class="wordmark" href="#agents" aria-label="Context Drop"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg></a>
+    <span class="topbar-org clip" id="topbar-org"></span>
+    <button type="button" class="icon-btn" id="drawer-open" aria-label="Open Menu" aria-controls="sidebar" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+  </header>
+  <div class="scrim" id="scrim"></div>
+
+  <aside class="sidebar" id="sidebar" aria-label="Console">
+    <div class="sb-head">
+      <a class="wordmark" href="#agents"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg>Context Drop</a>
+    </div>
+    <div class="sb-org">
+      <div class="menu-wrap" id="org-wrap">
+        <button type="button" class="trigger org-trigger" id="org-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="org-menu">
+          <span class="org-letter" id="org-letter" aria-hidden="true"></span>
+          <span class="clip" id="org-name"></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-updown"/></svg>
         </button>
-        <div class="menu" id="person-menu" hidden>
-          <div class="menu-who"><div id="menu-name"></div><div id="menu-email" class="menu-email"></div></div>
-          <a class="menu-item" href="/web/new">Create an Org</a>
-          <button class="menu-item" type="button" id="person-signout">Sign Out</button>
+        <div class="menu down" id="org-menu" role="menu" aria-label="Orgs" hidden></div>
+      </div>
+    </div>
+    <nav class="sb-body" aria-label="Pages">
+      <div class="sb-group">
+        <div class="sb-label">Org</div>
+        <ul>
+          <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
+          <li><a class="nav-item" href="#machines" data-view="machines"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Machines</span><span class="count" id="n-machines"></span></a></li>
+          <li id="nav-people"><a class="nav-item" href="#people" data-view="people"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>People</span><span class="count" id="n-people"></span></a></li>
+          <li><a class="nav-item" href="#connections" data-view="connections"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connections</span><span class="count" id="n-conn"></span></a></li>
+        </ul>
+      </div>
+      <div class="sb-group">
+        <div class="sb-label">Resources</div>
+        <ul>
+          <li><a class="nav-item" href="https://github.com/mupt-ai/context-drop/blob/main/docs/cli.md" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>Documentation</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a class="nav-item" href="https://github.com/mupt-ai/context-drop" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
+        </ul>
+      </div>
+    </nav>
+    <div class="sb-foot">
+      <div class="menu-wrap" id="account-wrap">
+        <button type="button" class="trigger account" id="account-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
+          <span class="avatar" id="avatar" aria-hidden="true"></span>
+          <span class="account-text"><span class="name clip" id="account-name"></span><span class="sub clip" id="account-sub"></span></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-updown"/></svg>
+        </button>
+        <div class="menu up" id="account-menu" role="menu" aria-label="Account" hidden>
+          <a class="menu-item" role="menuitem" href="/new" id="account-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create an Org</span></a>
+          <button class="menu-item" role="menuitem" type="button" id="account-signout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign Out</span></button>
         </div>
       </div>
     </div>
-  </div>
-</header>
+  </aside>
 
-<main>
-  <div id="error" class="notice error" role="alert" hidden></div>
+  <main class="content" id="content">
+    <div id="error" class="notice error" role="alert" hidden></div>
 
-  <section id="signin" class="card center" hidden>
-    <h1 id="signin-title"></h1>
-    <div id="signin-why" class="notice warning" hidden></div>
-    <div id="signin-logins" class="stack" hidden>
-      <a id="login-github" class="btn outline" hidden><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg>Continue with GitHub</a>
-      <a id="login-google" class="btn outline" hidden><svg class="logo" aria-hidden="true"><use href="#i-google"/></svg>Continue with Google</a>
-    </div>
-    <div id="signin-machine" class="stack" hidden>
-      <p class="muted">To sign in, run this on a machine in your org.</p>
-      <pre class="code"><code>context-drop web</code></pre>
-    </div>
-  </section>
-
-  <section id="create" class="card center" hidden>
-    <h1>Create an Org</h1>
-    <div id="create-error" class="notice error" role="alert" hidden></div>
-    <form id="create-form" class="form">
-      <label class="field"><span>Name</span>
-        <input id="create-name" class="input" name="org" placeholder="acme" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-      </label>
-      <div class="actions">
-        <a id="create-cancel" class="btn ghost" href="/web/" hidden>Cancel</a>
-        <button id="create-submit" type="submit" class="btn primary">Create Org</button>
+    <section id="v-agents" class="page" hidden>
+      <div class="page-head">
+        <div class="heading">
+          <h1>Agents</h1>
+          <span class="help">
+            <button type="button" aria-label="About Agents" aria-describedby="tip-agents"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-agents">Every agent the org's machines share. Select one to read its latest messages.</span>
+          </span>
+        </div>
+        <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label"></span></button></div>
       </div>
-    </form>
-  </section>
-
-  <section id="join" class="card center" hidden>
-    <h1 id="join-title"></h1>
-    <div id="join-error" class="notice error" role="alert" hidden></div>
-    <div class="actions">
-      <a class="btn ghost" href="/web/">Cancel</a>
-      <button id="join-yes" type="button" class="btn primary">Join</button>
-    </div>
-  </section>
-
-  <section id="device" class="card center" hidden>
-    <h1>Add a Machine</h1>
-    <div id="device-error" class="notice error" role="alert" hidden></div>
-    <div>
-      <div class="otp" id="device-code"></div>
-      <p class="note">Check that this matches the code in your terminal.</p>
-    </div>
-    <form id="device-form" class="form">
-      <div class="sentence">
-        <span>Add <strong id="device-machine"></strong> to</span>
-        <label class="select" id="device-pick">
-          <span class="sr-only">Org</span>
-          <select id="device-org"></select>
-          <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
-        </label>
-        <span id="device-only-new" hidden>a new org</span>
-      </div>
-      <label class="field" id="device-new-field" hidden><span>Org Name</span>
-        <input id="device-new" class="input" name="org" placeholder="acme" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false">
-      </label>
-      <div class="actions">
-        <button id="device-cancel" type="button" class="btn ghost">Cancel</button>
-        <button id="device-approve" type="submit" class="btn primary">Approve</button>
-      </div>
-    </form>
-  </section>
-
-  <section id="message" class="card center" hidden>
-    <h1 id="message-title"></h1>
-    <p id="message-text" class="muted"></p>
-    <div class="actions" id="message-actions" hidden><a id="message-link" class="btn primary"></a></div>
-  </section>
-
-  <div id="dash" hidden>
-    <div class="page-head">
-      <h1 id="org"></h1>
-      <div class="page-actions">
-        <button id="invite-people" type="button" class="btn outline sm" hidden>Invite People</button>
-        <button id="add-machine" type="button" class="btn primary sm"></button>
-      </div>
-    </div>
-
-    <dl class="tiles">
-      <div class="tile"><dt>Agents</dt><dd id="t-agents"></dd><div class="detail" id="t-agents-d"></div></div>
-      <div class="tile"><dt>Working Now</dt><dd id="t-working"></dd><div class="detail" id="t-working-d"></div></div>
-      <div class="tile"><dt>Machines Online</dt><dd id="t-machines"></dd><div class="detail" id="t-machines-d"></div></div>
-      <div class="tile"><dt>Connections</dt><dd id="t-conn"></dd><div class="detail" id="t-conn-d"></div></div>
-    </dl>
-
-    <section class="section">
-      <div class="heading">
-        <h2>Agents</h2>
-        <span class="help">
-          <button type="button" aria-label="About Agents" aria-describedby="tip-agents"><svg class="icon"><use href="#i-help"/></svg></button>
-          <span class="tip" role="tooltip" id="tip-agents">Select an agent to read its latest messages.</span>
-        </span>
-      </div>
-      <div class="panel">
+      <dl class="tiles">
+        <div class="tile"><dt>Agents</dt><dd id="t-agents"></dd><div class="detail" id="t-agents-d"></div></div>
+        <div class="tile"><dt>Working Now</dt><dd id="t-working"></dd><div class="detail" id="t-working-d"></div></div>
+        <div class="tile"><dt>Machines Online</dt><dd id="t-machines"></dd><div class="detail" id="t-machines-d"></div></div>
+      </dl>
+      <div class="panel" id="agents-panel">
         <table id="agents-table" class="agents">
           <thead><tr><th>Agent</th><th>Status</th><th>Active</th><th>Folder</th><th>Name</th></tr></thead>
           <tbody id="agents"></tbody>
         </table>
-        <p id="no-agents" class="empty" hidden>No agents yet. A machine shows its agents while its daemon runs.</p>
       </div>
+      <div id="agents-empty" class="empty" hidden></div>
     </section>
 
-    <div class="split">
-      <section class="section">
+    <section id="v-machines" class="page" hidden>
+      <div class="page-head">
         <div class="heading">
-          <h2>Machines</h2>
+          <h1>Machines</h1>
           <span class="help">
-            <button type="button" aria-label="About Machines" aria-describedby="tip-machines"><svg class="icon"><use href="#i-help"/></svg></button>
+            <button type="button" aria-label="About Machines" aria-describedby="tip-machines"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
             <span class="tip" role="tooltip" id="tip-machines">A machine is online while its daemon is connected.</span>
           </span>
         </div>
-        <div class="panel">
-          <table>
-            <thead><tr><th>Machine</th><th>Status</th><th class="num">Agents</th><th class="wide">Joined</th><th id="th-added-by" class="wide" hidden>Added By</th></tr></thead>
-            <tbody id="machines"></tbody>
-          </table>
-        </div>
-      </section>
+        <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label"></span></button></div>
+      </div>
+      <div class="panel" id="machines-panel">
+        <table>
+          <thead><tr><th>Machine</th><th>Status</th><th class="num">Agents</th><th class="wide">Joined</th><th id="th-added-by" class="wide" hidden>Added By</th></tr></thead>
+          <tbody id="machines"></tbody>
+        </table>
+      </div>
+      <div id="machines-empty" class="empty" hidden></div>
+    </section>
 
-      <section class="section" id="people-section" hidden>
+    <section id="v-people" class="page" hidden>
+      <div class="page-head">
         <div class="heading">
-          <h2>Members</h2>
+          <h1>People</h1>
           <span class="help">
-            <button type="button" aria-label="About Members" aria-describedby="tip-people"><svg class="icon"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-people">Members read every agent in the org and approve machines. An owner can remove them.</span>
+            <button type="button" aria-label="About People" aria-describedby="tip-people"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-people">Everyone here reads every agent in the org and approves machines. An owner can remove members.</span>
           </span>
         </div>
-        <div class="panel">
-          <table>
-            <thead><tr><th>Member</th><th>Role</th><th></th></tr></thead>
-            <tbody id="people"></tbody>
-          </table>
-        </div>
-      </section>
+        <div class="page-actions"><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite People</button></div>
+      </div>
+      <div class="panel">
+        <table>
+          <thead><tr><th>Name</th><th>Role</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="people"></tbody>
+        </table>
+      </div>
+    </section>
 
-      <section class="section" id="connections">
-        <div class="heading"><h2>Connections</h2></div>
-        <div class="panel">
-          <div id="integrations"></div>
-          <p id="no-integrations" class="empty" hidden>Slack and Linear are off on this server: it has no token key.</p>
+    <section id="v-connections" class="page" hidden>
+      <div class="page-head">
+        <div class="heading">
+          <h1>Connections</h1>
+          <span class="help">
+            <button type="button" aria-label="About Connections" aria-describedby="tip-conn"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-conn">Where agents reach people. Each connects once for the whole org, from any machine in it.</span>
+          </span>
         </div>
-      </section>
-    </div>
-  </div>
-</main>
+      </div>
+      <div class="panel" id="integrations"></div>
+      <div id="conn-empty" class="empty" hidden>
+        <h3>Slack and Linear Are Off</h3>
+        <p>This server has no key to store their tokens. Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on.</p>
+      </div>
+    </section>
+  </main>
+</div>
 
 <dialog id="dialog" aria-labelledby="dialog-title" tabindex="-1">
   <div class="dialog-in">
@@ -205,15 +274,15 @@
       <div class="heading">
         <h2 id="dialog-title"></h2>
         <span class="help" id="dialog-help" hidden>
-          <button type="button" id="dialog-help-btn" aria-describedby="dialog-tip"><svg class="icon"><use href="#i-help"/></svg></button>
+          <button type="button" id="dialog-help-btn" aria-describedby="dialog-tip"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
           <span class="tip" role="tooltip" id="dialog-tip"></span>
         </span>
       </div>
-      <button id="dialog-close" type="button" class="icon-btn" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+      <button id="dialog-close" type="button" class="icon-btn" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <div id="dialog-body"></div>
-    <span class="sr-only" role="status" id="copy-status"></span>
   </div>
 </dialog>
+<span class="sr-only" role="status" id="copy-status"></span>
 </body>
 </html>

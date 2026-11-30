@@ -156,8 +156,8 @@ func (s *Store) PollDevice(poll string) (m pool.JoinResponse, approved bool, err
 func (s *Server) registerDevice(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/device/start", s.handleDeviceStart)
 	mux.HandleFunc("POST /v1/device/poll", s.handleDevicePoll)
-	mux.HandleFunc("GET /web/api/device", s.webAPI(person, s.handleWebDevice))
-	mux.HandleFunc("POST /web/api/device", s.webAPI(person, s.handleWebDeviceDecide))
+	mux.HandleFunc("GET /api/device", s.webAPI(person, s.handleWebDevice))
+	mux.HandleFunc("POST /api/device", s.webAPI(person, s.handleWebDeviceDecide))
 }
 
 func deviceError(w http.ResponseWriter, err error) {
@@ -189,7 +189,7 @@ func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, pool.DeviceStart{Code: code, URL: s.origin(r) + "/web/device?code=" + code, Poll: poll})
+	writeJSON(w, http.StatusCreated, pool.DeviceStart{Code: code, URL: s.consoleOrigin(r) + "/device?code=" + code, Poll: poll})
 }
 
 func (s *Server) handleDevicePoll(w http.ResponseWriter, r *http.Request) {

@@ -21,7 +21,7 @@ import (
 
 // Login is one way to sign in.
 type Login struct {
-	// Name is "github" or "google"; it is in the callback URL, /web/auth/NAME/callback.
+	// Name is "github" or "google"; it is in the callback URL, /auth/NAME/callback.
 	Name                   string
 	ClientID, ClientSecret string
 	// AuthURL is where the person approves, and TokenURL trades the code that comes back for a token.
@@ -174,8 +174,8 @@ const (
 )
 
 func (s *Server) registerLogin(mux *http.ServeMux) {
-	mux.HandleFunc("GET /web/auth/{provider}/start", s.handleAuthStart)
-	mux.HandleFunc("GET /web/auth/{provider}/callback", s.handleAuthCallback)
+	mux.HandleFunc("GET /auth/{provider}/start", s.console(s.handleAuthStart))
+	mux.HandleFunc("GET /auth/{provider}/callback", s.console(s.handleAuthCallback))
 }
 
 func (s *Server) login(name string) *Login {
@@ -191,14 +191,15 @@ func (s *Server) login(name string) *Login {
 // Only the path and query are kept, so it never leads to another site.
 func localPath(next string) string {
 	u, err := url.Parse(next)
-	if err != nil || !strings.HasPrefix(u.Path, "/web/") {
-		return "/web/"
+	if err != nil || u.Scheme != "" || u.Host != "" ||
+		(u.Path != "/" && u.Path != "/new" && u.Path != "/device" && !strings.HasPrefix(u.Path, "/join/")) {
+		return "/"
 	}
 	return u.RequestURI()
 }
 
 func (s *Server) oauthCookie(r *http.Request, value string, age int) *http.Cookie {
-	return &http.Cookie{Name: oauthCookie, Value: value, Path: "/web/auth/", MaxAge: age,
+	return &http.Cookie{Name: oauthCookie, Value: value, Path: "/auth/", MaxAge: age,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(r)}
 }
 
@@ -214,7 +215,7 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 	next := base64.RawURLEncoding.EncodeToString([]byte(localPath(r.URL.Query().Get("next"))))
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{"response_type": {"code"}, "client_id": {l.ClientID}, "scope": {l.Scope}, "state": {state},
-		"redirect_uri":   {s.origin(r) + "/web/auth/" + l.Name + "/callback"},
+		"redirect_uri":   {s.consoleOrigin(r) + "/auth/" + l.Name + "/callback"},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
 	webHeaders(w)
 	http.SetCookie(w, s.oauthCookie(r, state+"."+verifier+"."+next, int(oauthTTL.Seconds())))
@@ -231,7 +232,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	webHeaders(w)
 	http.SetCookie(w, s.oauthCookie(r, "", -1))
-	next := "/web/"
+	next := "/"
 	refuse := func(why string) { http.Redirect(w, r, next+"#signin="+why, http.StatusFound) }
 	var parts []string
 	if ck, err := r.Cookie(oauthCookie); err == nil {
@@ -249,7 +250,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		refuse("cancelled")
 		return
 	}
-	token, err := l.token(r.Context(), q.Get("code"), parts[1], s.origin(r)+"/web/auth/"+l.Name+"/callback")
+	token, err := l.token(r.Context(), q.Get("code"), parts[1], s.consoleOrigin(r)+"/auth/"+l.Name+"/callback")
 	var who identity
 	if err == nil {
 		who, err = l.who(r.Context(), token)

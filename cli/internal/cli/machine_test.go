@@ -335,7 +335,7 @@ func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 	dashboard := func(path string, in any) int {
 		t.Helper()
 		body, _ := json.Marshal(in)
-		req, _ := http.NewRequest("POST", srv.URL+"/web/api/"+path, bytes.NewReader(body))
+		req, _ := http.NewRequest("POST", srv.URL+"/api/"+path, bytes.NewReader(body))
 		req.Header.Set("X-Context-Drop", "web")
 		resp, err := person.Do(req)
 		if err != nil {
@@ -345,7 +345,7 @@ func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 		return resp.StatusCode
 	}
 	github.Seat(logintest.Person{ID: "1001", Email: "ada@example.com", Name: "Ada", Verified: true})
-	if resp, err := person.Get(srv.URL + "/web/auth/github/start"); err != nil || resp.Request.URL.String() != srv.URL+"/web/" {
+	if resp, err := person.Get(srv.URL + "/auth/github/start"); err != nil || resp.Request.URL.String() != srv.URL+"/" {
 		t.Fatalf("sign-in: %v %v", resp, err)
 	}
 	if code := dashboard("orgs", map[string]string{"name": "lab"}); code != http.StatusCreated {
@@ -358,7 +358,7 @@ func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 	var opened string
 	openBrowser = func(link string) error {
 		opened = link
-		code := strings.TrimPrefix(link, srv.URL+"/web/device?code=")
+		code := strings.TrimPrefix(link, srv.URL+"/device?code=")
 		if status := dashboard("device", map[string]any{"code": code, "org": "lab", "approve": true}); status != http.StatusOK {
 			t.Errorf("approve %s: %d", link, status)
 		}
