@@ -104,3 +104,4 @@ if ! command -v context-drop >/dev/null 2>&1; then
   echo "Add ${install_dir} to your PATH to run 'context-drop' from anywhere."
 fi
 "${install_dir}/context-drop" version
+echo "To set this machine up, run: context-drop setup"

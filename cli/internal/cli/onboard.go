@@ -1,63 +1,260 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
 
-// machineFlags are what init and join share: where the org is, this machine's name in it, and how to
-// set the machine up once it is in.
+// Setting a machine up is one flow, whoever runs it: get into an org, run the daemon, and give the
+// agent harnesses Context Drop's tools. At a terminal it is pages that ask (onboard_tui.go); anywhere
+// else, and with --yes, every answer is a flag and nothing waits for a key. `setup` runs all of it;
+// `join`, `init`, and `setup agents` are the same flow with part of it already answered.
+
+// How a machine gets into an org.
+const (
+	howBrowser = "browser" // a person approves it on the console
+	howInvite  = "invite"  // with an invite another machine made
+	howNewOrg  = "new"     // by starting an org
+)
+
+// machineFlags are every choice setup takes as a flag.
 type machineFlags struct {
 	server, name       string
 	share              shareFlags
 	noDaemon, noAgents bool
 	agents             agentChoices
+	asJSON             bool
+	// How to get into an org. Only setup takes these as flags; join and init take them as arguments.
+	join                       bool
+	invite, newOrg, adminToken string
+	// mustJoin is set by join and init, which refuse a machine that is already in an org; lenient that
+	// they leave the agent harnesses alone, and say so, when nobody agreed to changing them.
+	mustJoin, lenient bool
+	// agentsOnly is `setup agents`: only the harnesses.
+	agentsOnly bool
 }
 
 func (f *machineFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.server, "server", pool.DefaultServer, "the Context Drop server")
 	cmd.Flags().StringVar(&f.name, "name", "", "this machine's name in the org (default: from the hostname)")
 	f.share.register(cmd)
+	cmd.Flags().BoolVar(&f.share.none, "share-none", false, "share only the agents you add with context-drop share (the default on a new machine)")
 	cmd.Flags().BoolVar(&f.noDaemon, "no-daemon", false, "don't install the daemon service")
-	cmd.Flags().BoolVar(&f.noAgents, "no-agents", false, "don't set up agent harnesses")
+	cmd.Flags().BoolVar(&f.noAgents, "no-agents", false, "don't change agent harnesses (the same as --agents none)")
 	f.agents.register(cmd)
+	cmd.Flags().BoolVar(&f.asJSON, "json", false, "print what happens as JSON, one object a line: the approval link as soon as there is one, then the result")
 }
 
-// machineName checks this machine can join an org and returns its name there.
-func (f *machineFlags) machineName() (string, error) {
-	if m, isJoined, err := joined(); err != nil {
-		return "", err
-	} else if isJoined {
-		return "", fmt.Errorf("this machine is already in org %s as %s; run `context-drop leave` first", m.Org, m.Machine)
-	}
+func (f *machineFlags) check(cmd *cobra.Command) error {
 	if err := f.share.check(); err != nil {
-		return "", err
+		return err
 	}
-	name := f.name
-	if name == "" {
+	if err := f.agents.check(); err != nil {
+		return err
+	}
+	ways := 0
+	for _, set := range []bool{f.join, f.invite != "", f.newOrg != ""} {
+		if set {
+			ways++
+		}
+	}
+	if ways > 1 {
+		return fmt.Errorf("use one of --join, --invite, and --new-org")
+	}
+	if f.name != "" && !pool.ValidMachineName(f.name) {
+		return fmt.Errorf("--name %q: use lowercase letters, digits, and dashes", f.name)
+	}
+	if f.newOrg != "" && !pool.ValidMachineName(f.newOrg) {
+		return fmt.Errorf("org name %q: use lowercase letters, digits, and dashes", f.newOrg)
+	}
+	return nil
+}
+
+// machineState is what is set up on this machine now.
+type machineState struct {
+	member pool.Membership
+	joined bool
+	// service reports whether a daemon service is installed, and share what it shares.
+	service bool
+	share   shareFlags
+	// steps are the changes the installed harnesses can be given.
+	steps []harnessStep
+}
+
+func readMachineState(f *machineFlags) (machineState, error) {
+	var st machineState
+	var err error
+	if st.member, st.joined, err = joined(); err != nil {
+		return st, err
+	}
+	if st.joined && (f.mustJoin || f.join || f.invite != "" || f.newOrg != "") {
+		return st, fmt.Errorf("this machine is already in org %s as %s; run `context-drop leave` first", st.member.Org, st.member.Machine)
+	}
+	st.share, st.service = installedShare()
+	if f.noAgents && (f.noDaemon || st.service) {
+		return st, nil
+	}
+	// The harnesses and the service both run this binary, so it has to be one that stays.
+	exe, err := daemonExe()
+	if err != nil {
+		return st, err
+	}
+	if !f.noAgents {
+		st.steps, err = harnessSteps(exe)
+	}
+	return st, err
+}
+
+// setupPlan is everything setup has decided: flags, answers, and the defaults for the rest.
+type setupPlan struct {
+	flags machineFlags
+	state machineState
+	// how is one of the how* constants, or "" for a machine that is already in an org or was not told.
+	how                             string
+	server, invite, org, name       string
+	share                           shareFlags
+	acceptFromFlags, shareFromFlags bool
+	// kinds are the harnesses to change; tools and reply what to give them.
+	kinds        map[string]bool
+	tools, reply bool
+	// connected is set when this run put the machine in its org.
+	connected bool
+	result    setupResult
+}
+
+func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupPlan, error) {
+	p := &setupPlan{flags: *f, state: st, server: strings.TrimRight(f.server, "/"), invite: strings.TrimSpace(f.invite), org: strings.TrimSpace(f.newOrg), name: f.name}
+	switch {
+	case f.join:
+		p.how = howBrowser
+	case f.invite != "":
+		p.how = howInvite
+	case f.newOrg != "":
+		p.how = howNewOrg
+	}
+	if p.name == "" {
 		host, err := os.Hostname()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		name = pool.MachineName(host)
+		p.name = pool.MachineName(host)
 	}
-	if !pool.ValidMachineName(name) {
-		return "", fmt.Errorf("--name %q: use lowercase letters, digits, and dashes", name)
+	// What to share: what the flags say, else what the installed daemon shares, else only added agents.
+	acceptGiven := cmd.Flags().Changed("accept") || cmd.Flags().Changed("read-only")
+	p.share = shareFlags{none: true, accept: f.share.acceptance()}
+	p.acceptFromFlags = acceptGiven
+	if st.service {
+		p.share = st.share
+		if acceptGiven {
+			p.share.accept = f.share.acceptance()
+		}
 	}
-	return name, nil
+	if f.share.set() {
+		p.shareFromFlags = true
+		p.share.dirs, p.share.all, p.share.none = f.share.dirs, f.share.all, f.share.none
+	}
+	p.kinds = map[string]bool{}
+	if !f.noAgents && !slices.Contains(f.agents.only, "none") {
+		for _, k := range installedKinds(st.steps) {
+			p.kinds[k] = f.agents.wants(k)
+		}
+	}
+	p.tools, p.reply = !f.agents.noMCP, !f.agents.noReply
+	return p, nil
 }
 
-// settle saves the membership, then sets up the daemon and the agent harnesses.
-func (f *machineFlags) settle(cmd *cobra.Command, m pool.Membership) error {
+// daemonArgs are the arguments the daemon should run with, and whether the service has to be
+// (re)installed to make it so.
+func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
+	if p.flags.noDaemon || p.flags.agentsOnly {
+		return nil, false, nil
+	}
+	if args, err = p.share.daemonArgs(); err != nil {
+		return nil, false, err
+	}
+	if !p.state.service {
+		return args, true, nil
+	}
+	now, err := p.state.share.daemonArgs()
+	return args, err != nil || !slices.Equal(args, now), nil
+}
+
+// harnessTodo are the harness changes the plan makes: those chosen that are not in place.
+func (p *setupPlan) harnessTodo() []harnessStep {
+	var todo []harnessStep
+	for _, s := range p.state.steps {
+		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply)
+		if p.kinds[s.Kind] && wanted && !s.Done {
+			todo = append(todo, s)
+		}
+	}
+	return todo
+}
+
+// setupResult is what setup did, as --json prints it.
+type setupResult struct {
+	Event   string `json:"event"` // "done"
+	Org     string `json:"org,omitempty"`
+	Machine string `json:"machine,omitempty"`
+	Server  string `json:"server,omitempty"`
+	// Joined is set when this run put the machine in the org.
+	Joined bool          `json:"joined"`
+	Daemon *daemonResult `json:"daemon,omitempty"`
+	// Agents are the harness changes made, or already in place.
+	Agents []agentResult `json:"agents"`
+	// Failed says what did not get set up; empty when everything did.
+	Failed []string `json:"failed,omitempty"`
+}
+
+type daemonResult struct {
+	// Installed is set when the daemon runs as a background service after this run.
+	Installed bool `json:"installed"`
+	// Sharing is "added" (only agents added with `context-drop share`), "folders", or "all".
+	Sharing string   `json:"sharing"`
+	Folders []string `json:"folders,omitempty"`
+	Accept  string   `json:"accept"`
+	Logs    string   `json:"logs,omitempty"`
+	// Run is the command to keep running by hand where there is no service manager.
+	Run string `json:"run,omitempty"`
+}
+
+type agentResult struct {
+	Harness string `json:"harness"`
+	Change  string `json:"change"`
+	// Status is "added", "already", or "failed".
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+// connect puts this machine in its org the way the plan says and saves the membership. approval is
+// called with the link and code once a person has to approve the machine in a browser.
+func (p *setupPlan) connect(ctx context.Context, approval func(pool.DeviceStart, bool)) error {
+	var m pool.Membership
+	var err error
+	switch p.how {
+	case howInvite:
+		m, err = pool.Join(ctx, nil, p.server, p.invite, p.name)
+	case howNewOrg:
+		m, err = pool.Signup(ctx, nil, p.server, p.org, p.name, firstNonEmptyString(p.flags.adminToken, getenv("CONTEXT_DROP_ADMIN_TOKEN")))
+	default:
+		m, err = joinInBrowser(ctx, p.server, p.name, approval)
+	}
+	if err != nil {
+		return err
+	}
 	root, err := localhome.Ensure()
 	if err != nil {
 		return err
@@ -65,116 +262,375 @@ func (f *machineFlags) settle(cmd *cobra.Command, m pool.Membership) error {
 	if err := pool.SaveMembership(root, m); err != nil {
 		return err
 	}
-	var ui setupUI
-	if isInteractive(cmd) {
-		ui = newPrompter(cmd)
+	p.state.member, p.state.joined, p.connected = m, true, true
+	return nil
+}
+
+func (p *setupPlan) joinedLine() string {
+	m := p.state.member
+	if p.how == howNewOrg {
+		return fmt.Sprintf("Started org %s with this machine as %s", m.Org, m.Machine)
 	}
-	var failed []string
-	if !f.noDaemon {
-		if err := joinDaemon(cmd, ui, f.share); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "The daemon is not set up: %v\n", err)
-			failed = append(failed, "the daemon")
+	return fmt.Sprintf("Joined %s as %s", m.Org, m.Machine)
+}
+
+// setupChange is one change setup made to this machine, or failed to (Err).
+type setupChange struct {
+	// Kind is the harness it changed, or "" for the daemon; Part which of a harness's two parts.
+	Kind string
+	Part harnessPart
+	Text string
+	Err  error
+}
+
+func (c setupChange) line() string {
+	if c.Err != nil {
+		return "✗ " + c.Text + ": " + oneLine(c.Err)
+	}
+	return "✓ " + c.Text
+}
+
+// apply makes the plan's changes to this machine: the daemon's service, then each harness. It reports
+// each one as it is made, and keeps going past a failure.
+func (p *setupPlan) apply(report func(setupChange)) {
+	m := p.state.member
+	p.result = setupResult{Event: "done", Org: m.Org, Machine: m.Machine, Server: m.Server, Joined: p.connected, Agents: []agentResult{}}
+	fail := func(c setupChange) {
+		p.result.Failed = append(p.result.Failed, c.Text)
+		report(c)
+	}
+	if args, change, err := p.daemonArgs(); err != nil {
+		fail(setupChange{Text: "the daemon", Err: err})
+	} else if !p.flags.noDaemon && !p.flags.agentsOnly {
+		d := &daemonResult{Installed: p.state.service, Sharing: "added", Accept: p.share.acceptance()}
+		switch {
+		case p.share.all:
+			d.Sharing = "all"
+		case len(p.share.dirs) > 0:
+			d.Sharing = "folders"
+			for _, dir := range p.share.dirs {
+				abs, _ := expandDir(dir) // daemonArgs checked them
+				d.Folders = append(d.Folders, abs)
+			}
+		}
+		p.result.Daemon = d
+		if change {
+			logs, err := installService(args)
+			switch {
+			case errors.Is(err, errNoServiceManager):
+				d.Run = strings.TrimSpace("context-drop daemon " + strings.Join(args, " "))
+				report(setupChange{Text: "There is no launchd or systemd here: keep `" + d.Run + "` running yourself"})
+			case err != nil:
+				fail(setupChange{Text: "the daemon", Err: err})
+			default:
+				d.Installed, d.Logs = true, logs
+				report(setupChange{Text: "The daemon runs in the background and starts at login, " + p.share.describe()})
+			}
 		}
 	}
-	if !f.noAgents {
-		if err := setupAgents(cmd, ui, f.agents); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Agents are not set up: %v\n", err)
-			failed = append(failed, "agents")
+	for _, s := range p.state.steps {
+		if s.Done && p.kinds[s.Kind] {
+			p.result.Agents = append(p.result.Agents, agentResult{Harness: s.Kind, Change: s.What, Status: "already"})
 		}
 	}
-	if len(failed) > 0 {
-		return fmt.Errorf("this machine is in org %s, but %s failed to set up (see above)", m.Org, strings.Join(failed, " and "))
+	for _, s := range p.harnessTodo() {
+		r := agentResult{Harness: s.Kind, Change: s.What, Status: "added"}
+		c := setupChange{Kind: s.Kind, Part: s.Part, Text: harnessNames[s.Kind] + ": " + s.What}
+		if c.Err = s.apply(); c.Err != nil {
+			r.Status, r.Error = "failed", oneLine(c.Err)
+			fail(c)
+		} else {
+			report(c)
+		}
+		p.result.Agents = append(p.result.Agents, r)
+	}
+	// Setup ran: `context-drop` alone stops offering it.
+	if cfg, err := config.LoadCLIConfigFile(); err == nil && !cfg.SetupDone {
+		cfg.SetupDone = true
+		_ = config.SaveCLIConfig(cfg)
+	}
+}
+
+func (p *setupPlan) failed() error {
+	if len(p.result.Failed) == 0 {
+		return nil
+	}
+	what := strings.Join(p.result.Failed, " and ") + " failed to set up (see above)"
+	if p.state.joined && !p.flags.agentsOnly {
+		return fmt.Errorf("this machine is in org %s, but %s", p.state.member.Org, what)
+	}
+	return errors.New(what)
+}
+
+func oneLine(err error) string {
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	if len(s) > 300 {
+		s = s[:299] + "…"
+	}
+	return s
+}
+
+// runMachineSetup is setup, for whoever runs it: pages at a terminal, lines and flags anywhere else.
+func runMachineSetup(cmd *cobra.Command, f *machineFlags) error {
+	if err := f.check(cmd); err != nil {
+		return err
+	}
+	st, err := readMachineState(f)
+	if err != nil {
+		return err
+	}
+	p, err := newSetupPlan(cmd, f, st)
+	if err != nil {
+		return err
+	}
+	if hasTerminal(cmd) && !f.agents.yes && !f.asJSON {
+		return runSetupPages(cmd, p)
+	}
+	return runSetupLines(cmd, p)
+}
+
+// runSetupLines is setup with nobody to ask: it never waits for a key. What it was not told and cannot
+// default stops it before anything changes, with the command that says it.
+func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
+	f := &p.flags
+	out := cmd.OutOrStdout()
+	if f.asJSON {
+		out = cmd.ErrOrStderr()
+	}
+	emit := func(v any) {
+		if f.asJSON {
+			_ = json.NewEncoder(cmd.OutOrStdout()).Encode(v)
+		}
+	}
+	if !f.agentsOnly && !p.state.joined && p.how == "" {
+		return fmt.Errorf("this machine is not in an org yet, and setup has no terminal to ask how it gets into one. "+
+			"With --join it waits while a person approves this machine in their browser, and prints the link and the code to give them; "+
+			"with an invite from `context-drop invite`, use --invite cdi_… instead, and to start a new org, --new-org NAME. Run:\n\n  %s", p.command(true))
+	}
+	// Changing a person's harness config takes their say-so: --yes, or naming the harnesses.
+	todo := p.harnessTodo()
+	if agreed := f.agents.yes || len(f.agents.only) > 0; !agreed && len(todo) > 0 {
+		if !f.lenient {
+			var lines []string
+			for _, s := range todo {
+				lines = append(lines, "  - "+harnessNames[s.Kind]+": "+s.What)
+			}
+			return fmt.Errorf("setup would change these agent harnesses, and has no terminal to ask first:\n%s\n\n"+
+				"--agents claude,codex names the harnesses to change, --no-mcp and --no-reply leave a part out, and --no-agents changes none. "+
+				"To make the changes above, run:\n\n  %s", strings.Join(lines, "\n"), p.command(false))
+		}
+		p.kinds = map[string]bool{}
+		defer fmt.Fprintf(out, "To give this machine's agents Context Drop's tools, run `context-drop setup agents`.\n")
+	}
+	if _, _, err := p.daemonArgs(); err != nil {
+		return err
+	}
+	if !f.agentsOnly && !p.state.joined {
+		err := p.connect(cmd.Context(), func(req pool.DeviceStart, opened bool) {
+			emit(map[string]any{"event": "approval", "url": req.URL, "code": req.Code, "expires_in_seconds": int(approvalWait.Seconds())})
+			fmt.Fprintf(out, "To approve this machine, open %s and check that the page shows the code %s. If you are an agent, give your person that link and code. Waiting up to 10 minutes.\n", req.URL, req.Code)
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "✓ "+p.joinedLine())
+	}
+	changed := 0
+	p.apply(func(c setupChange) {
+		changed++
+		fmt.Fprintln(out, c.line())
+	})
+	emit(p.result)
+	if err := p.failed(); err != nil {
+		return err
+	}
+	if changed == 0 && !p.connected {
+		fmt.Fprintln(out, "✓ Nothing to change: this machine is set up.")
+	}
+	if len(todo) > 0 && len(p.kinds) > 0 {
+		fmt.Fprintln(out, "Restart running agents to pick up the changes.")
+	}
+	if p.connected || changed > 0 {
+		for _, line := range p.afterLines() {
+			fmt.Fprintln(out, line)
+		}
 	}
 	return nil
 }
 
-const setsUpMachine = "Then it sets up this machine: the daemon runs in the background and starts at login, sharing the\n" +
-	"agents --share or --share-all names (asked at a terminal). Then it asks two things about the harnesses\n" +
-	"installed here (Claude Code, Codex, OpenCode, Pi): whether to add Context Drop's tools (MCP), and whether\n" +
-	"agents may run `context-drop reply` without asking. It lists each one's changes first. --yes makes them\n" +
-	"all without asking, and --no-mcp leaves the tools out."
+// afterLines say what to do next, once a machine is set up.
+func (p *setupPlan) afterLines() []string {
+	if p.flags.agentsOnly || !p.state.joined {
+		return nil
+	}
+	var lines []string
+	if !p.share.all && !p.flags.noDaemon {
+		lines = append(lines, "No agent is on the org's network until you add it: run `context-drop share` to pick some, or `context-drop share self` from inside an agent.")
+	}
+	if p.flags.noDaemon {
+		lines = append(lines, "The daemon is not installed; run `context-drop setup` to keep this machine connected.")
+	}
+	return append(lines, "Try `context-drop list`, then `context-drop send TARGET \"hello\"`.")
+}
+
+// command is the setup command that says what this run was told, and yes: what to run instead. join
+// adds joining an org by approval, for a run that was not told how.
+func (p *setupPlan) command(join bool) string {
+	f := &p.flags
+	words := []string{"context-drop", "setup"}
+	if f.agentsOnly {
+		words = append(words, "agents")
+	}
+	add := func(set bool, flag ...string) {
+		if set {
+			words = append(words, flag...)
+		}
+	}
+	add(f.join || join, "--join")
+	add(f.invite != "", "--invite", f.invite)
+	add(f.newOrg != "", "--new-org", f.newOrg)
+	add(f.server != pool.DefaultServer && !f.agentsOnly, "--server", f.server)
+	add(f.name != "", "--name", f.name)
+	add(f.share.all, "--share-all")
+	for _, d := range f.share.dirs {
+		add(true, "--share", d)
+	}
+	add(f.share.none, "--share-none")
+	add(f.share.acceptance() != pool.AcceptOrg, "--accept", f.share.acceptance())
+	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
+	add(f.agents.noMCP, "--no-mcp")
+	add(f.agents.noReply, "--no-reply")
+	add(f.noAgents, "--no-agents")
+	add(f.noDaemon && !f.agentsOnly, "--no-daemon")
+	add(f.asJSON, "--json")
+	return strings.Join(append(words, "--yes"), " ")
+}
+
+const setupLong = "Set this machine up for Context Drop, or change how it is set up. It does three things:\n\n" +
+	"  1. Puts the machine in an org: a person approves it in their browser (--join), or it uses an invite\n" +
+	"     (--invite cdi_…, from `context-drop invite` on a machine in the org), or it starts an org (--new-org NAME).\n" +
+	"  2. Runs the daemon in the background from login on, which keeps the machine connected. A connected\n" +
+	"     machine shares no agents: the org reaches only the ones you add with `context-drop share`.\n" +
+	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
+	"     --accept says who may message shared agents: org (the default), mine, or none.\n" +
+	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi) Context Drop's tools (an MCP\n" +
+	"     server; for Pi, an extension) and lets agents run `context-drop reply` without asking.\n\n" +
+	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
+	"on the last one. On a machine that is set up, it opens on what is chosen now and changes only what you change.\n\n" +
+	"For agents and scripts: with no terminal, or with --yes, setup never asks. One command does it all:\n\n" +
+	"  context-drop setup --join --yes\n\n" +
+	"It prints `To approve this machine, open URL … code ABCD-EFGH`: give your person that link and code, and\n" +
+	"keep the command running; it goes on by itself when they approve, and gives up after 10 minutes. Every\n" +
+	"line it prints after that starts with ✓ for a change made or ✗ for one that failed, and it exits non-zero\n" +
+	"if any failed. --json prints one JSON object a line instead: {\"event\":\"approval\",\"url\":…,\"code\":…} as soon\n" +
+	"as there is a link, then {\"event\":\"done\",\"org\":…,\"machine\":…,\"daemon\":{…},\"agents\":[…]}. When setup is not\n" +
+	"told something it needs, it changes nothing, exits non-zero, and prints the command to run instead.\n" +
+	"--agents claude,codex limits the harnesses changed (all, none), --no-mcp and --no-reply leave a part out,\n" +
+	"and --no-daemon and --no-agents skip a whole step. Running it again changes only what is missing.\n\n" +
+	"Then add agents to the org: `context-drop share` (from inside an agent, `context-drop share self`)."
 
 func newInitCommand() *cobra.Command {
-	var f machineFlags
-	var adminToken string
+	f := machineFlags{mustJoin: true, lenient: true}
 	cmd := &cobra.Command{
 		Use:   "init ORG",
 		Short: "Start an org with this machine in it",
-		Long: "Create org ORG on the server with this machine as its first member. Invite the rest with\n" +
-			"`context-drop invite`. On a server without open sign-up, pass its --admin-token.\n\n" + setsUpMachine,
+		Long: "Create org ORG on the server with this machine as its first member, and set the machine up as\n" +
+			"`context-drop setup --new-org ORG` does. Invite the rest with `context-drop invite`. On a server without\n" +
+			"open sign-up, pass its --admin-token.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := f.machineName()
-			if err != nil {
-				return err
-			}
-			m, err := pool.Signup(cmd.Context(), nil, f.server, strings.TrimSpace(args[0]), name, firstNonEmptyString(adminToken, getenv("CONTEXT_DROP_ADMIN_TOKEN")))
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Started org %s with this machine (%s).\n", m.Org, m.Machine)
-			if err := f.settle(cmd, m); err != nil {
-				return err
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "Add teammates' machines with `context-drop invite`.")
-			return nil
+			f.newOrg = strings.TrimSpace(args[0])
+			return runMachineSetup(cmd, &f)
 		},
 	}
 	f.register(cmd)
-	cmd.Flags().StringVar(&adminToken, "admin-token", "", "the server's admin token, if it has no open sign-up (default $CONTEXT_DROP_ADMIN_TOKEN)")
+	cmd.Flags().StringVar(&f.adminToken, "admin-token", "", "the server's admin token, if it has no open sign-up (default $CONTEXT_DROP_ADMIN_TOKEN)")
 	return cmd
 }
 
 func newJoinCommand() *cobra.Command {
-	var f machineFlags
+	f := machineFlags{mustJoin: true, lenient: true}
 	cmd := &cobra.Command{
 		Use:   "join [INVITE]",
 		Short: "Add this machine to an org, and set it up",
-		Long: "Add this machine to an org. With no argument, your browser opens: sign in, pick the org (or make\n" +
-			"one), and approve the machine there. With an invite (from `context-drop invite`), it joins that org\n" +
-			"at once; a server that has no sign-in takes only invites. The machine's credential is saved in\n" +
-			"~/.context-drop/org.json; list, read, and send then reach the whole org.\n\n" + setsUpMachine,
+		Long: "Add this machine to an org, and set it up as `context-drop setup` does. With no argument, your browser\n" +
+			"opens: sign in, pick the org (or make one), and approve the machine there. With an invite (from\n" +
+			"`context-drop invite`), it joins that org at once; a server that has no sign-in takes only invites. The\n" +
+			"machine's credential is saved in ~/.context-drop/org.json; list, read, and send then reach the whole org.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := f.machineName()
-			if err != nil {
-				return err
-			}
-			var m pool.Membership
+			f.join = len(args) == 0
 			if len(args) == 1 {
-				m, err = pool.Join(cmd.Context(), nil, f.server, strings.TrimSpace(args[0]), name)
-			} else {
-				m, err = joinInBrowser(cmd, f.server, name)
+				f.invite = strings.TrimSpace(args[0])
 			}
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Joined org %s as %s.\n", m.Org, m.Machine)
-			return f.settle(cmd, m)
+			return runMachineSetup(cmd, &f)
 		},
 	}
 	f.register(cmd)
 	return cmd
 }
 
-// approvalPoll is how often join asks whether the machine was approved; the server lets a request
-// stand for 10 minutes.
-const approvalPoll = 2 * time.Second
+func newSetupCommand() *cobra.Command {
+	var f machineFlags
+	cmd := &cobra.Command{
+		Use:   "setup",
+		Short: "Set this machine up: join an org, run the daemon, give agents the tools",
+		Long:  setupLong,
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return runMachineSetup(cmd, &f) },
+	}
+	f.register(cmd)
+	cmd.Flags().BoolVar(&f.join, "join", false, "join an org by having a person approve this machine in their browser")
+	cmd.Flags().StringVar(&f.invite, "invite", "", "join an org with an invite (cdi_…), which context-drop invite prints on a machine in the org")
+	cmd.Flags().StringVar(&f.newOrg, "new-org", "", "start an org with this name, with this machine in it")
+	cmd.Flags().StringVar(&f.adminToken, "admin-token", "", "with --new-org, the server's admin token, if it has no open sign-up (default $CONTEXT_DROP_ADMIN_TOKEN)")
+	cmd.AddCommand(newSetupAgentsCommand(), newSetupLauncherCommand(), newSetupPiCommand())
+	return cmd
+}
 
-// joinInBrowser asks the server to add this machine, opens the page where a person approves it, and
-// waits for their answer.
-func joinInBrowser(cmd *cobra.Command, server, name string) (pool.Membership, error) {
-	ctx := cmd.Context()
+func newSetupAgentsCommand() *cobra.Command {
+	f := machineFlags{agentsOnly: true, noDaemon: true}
+	cmd := &cobra.Command{
+		Use:   "agents",
+		Short: "Only the agent harnesses: add Context Drop's tools, let agents answer people",
+		Long: "The last step of `context-drop setup`, by itself. For each harness installed here it shows what it would\n" +
+			"change, and changes nothing until you confirm.\n\n" +
+			"Context Drop's tools: Claude Code, Codex, and OpenCode get the context-drop MCP server, which gives agents\n" +
+			"list, read, send, ask, and every mod the org has deployed. Pi gets the Context Drop extension, which lists\n" +
+			"and messages its sessions.\n\n" +
+			"Answering people without asking: Claude Code gets `" + replyRule + "` in its settings'\n" +
+			"permissions.allow, and Codex gets ~/.codex/rules/context-drop.rules. OpenCode and Pi run commands without\n" +
+			"asking by default.\n\n" +
+			"With no terminal it needs --yes. --agents claude,codex limits the harnesses, and --no-mcp and --no-reply\n" +
+			"leave a part out. Running it again changes only what is missing.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return runMachineSetup(cmd, &f) },
+	}
+	f.agents.register(cmd)
+	cmd.Flags().BoolVar(&f.asJSON, "json", false, "print the result as JSON")
+	return cmd
+}
+
+// approvalPoll is how often join asks whether the machine was approved; approvalWait is how long the
+// server lets a request stand.
+const (
+	approvalPoll = 2 * time.Second
+	approvalWait = 10 * time.Minute
+)
+
+// joinInBrowser asks the server to add this machine, opens the page where a person approves it, tells
+// approval the link and code (and whether a browser opened), and waits for their answer.
+func joinInBrowser(ctx context.Context, server, name string, approval func(req pool.DeviceStart, opened bool)) (pool.Membership, error) {
 	req, err := pool.StartDevice(ctx, nil, server, pool.DeviceAsk{Machine: name, OS: osName(), Version: version})
 	if err != nil {
 		var perr *pool.Error
 		if (errors.As(err, &perr) && perr.Code == "unsupported") || strings.HasPrefix(err.Error(), "404") {
-			return pool.Membership{}, fmt.Errorf("%s has no sign-in, so nobody can approve this machine in a browser. Run `context-drop invite` on a machine in the org and run the command it prints here, or start an org with `context-drop init ORG`", server)
+			return pool.Membership{}, errNoSignIn{server}
 		}
 		return pool.Membership{}, err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Approve this machine in your browser: %s (code %s)\n", req.URL, req.Code)
-	_ = openBrowser(req.URL) // the link is printed; on a machine with no browser, open it on another
+	// The link is shown too: on a machine with no browser, open it on another.
+	approval(req, openBrowser(req.URL) == nil)
 	for {
 		m, ok, err := pool.PollDevice(ctx, nil, server, req.Poll)
 		if err != nil || ok {
@@ -186,6 +642,13 @@ func joinInBrowser(cmd *cobra.Command, server, name string) (pool.Membership, er
 		case <-time.After(approvalPoll):
 		}
 	}
+}
+
+// errNoSignIn is a server where nobody can approve a machine in a browser.
+type errNoSignIn struct{ server string }
+
+func (e errNoSignIn) Error() string {
+	return fmt.Sprintf("%s has no sign-in, so nobody can approve this machine in a browser. Run `context-drop invite` on a machine in the org and use the invite it prints here (`context-drop join cdi_…`), or start an org with `context-drop init ORG`", e.server)
 }
 
 func newInviteCommand() *cobra.Command {

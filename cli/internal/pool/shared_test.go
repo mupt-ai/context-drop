@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -62,4 +63,46 @@ func TestSharedOnlyExposesSharedDirectories(t *testing.T) {
 	if _, err := s.Send(ctx, LocalSend{ID: "cc-00000001", Text: "hi"}); err != nil || len(local.sent) != 1 {
 		t.Fatalf("send a shared agent: %v, %v", err, local.sent)
 	}
+}
+
+// A machine that shares no folder exposes only the agents someone added, each with its subagents.
+func TestSharedExposesAddedAgentsWithTheirSubagents(t *testing.T) {
+	added := []string{"cc-00000004"}
+	s := Shared{Local: subagentStub{&machineStub{}}, Added: func() []string { return added }}
+	ctx := context.Background()
+	ids := func() string {
+		list, _ := s.Agents(ctx)
+		var out []string
+		for _, a := range list {
+			out = append(out, a.ID)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := ids(); got != "laptop/cc-00000004 laptop/cc-00000005" {
+		t.Fatalf("shared agents = %s", got)
+	}
+	if _, err := s.Read(ctx, LocalRead{ID: "cc-00000005"}); err != nil {
+		t.Fatalf("read the subagent of an added agent: %v", err)
+	}
+	// Not added, and its subagent neither.
+	for _, id := range []string{"cc-00000001", "cc-00000006"} {
+		if _, err := s.Send(ctx, LocalSend{ID: id, Text: "hi"}); errCode(err) != "not_found" {
+			t.Fatalf("send %s: %v", id, err)
+		}
+	}
+	// Adding and removing take effect at once, with nothing restarted.
+	added = nil
+	if got := ids(); got != "" {
+		t.Fatalf("after removing it, shared agents = %s", got)
+	}
+}
+
+// subagentStub is machineStub with a subagent under the agent in taxes, and one under the agent in app.
+type subagentStub struct{ *machineStub }
+
+func (m subagentStub) Agents(ctx context.Context) ([]Agent, error) {
+	list, _ := m.machineStub.Agents(ctx)
+	return append(list,
+		Agent{ID: "laptop/cc-00000005", Role: RoleSubagent, Root: "laptop/cc-00000004", Cwd: "/home/me/taxes"},
+		Agent{ID: "laptop/cc-00000006", Role: RoleSubagent, Root: "laptop/cc-00000001", Cwd: "/tmp/scratch"}), nil
 }

@@ -1,0 +1,260 @@
+package cli
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/orgserver"
+)
+
+// Setup with nobody to ask: every answer is a flag, and it never waits for a key.
+
+const daemonPlist = "Library/LaunchAgents/dev.contextdrop.daemon.plist"
+
+// daemonArgsIn are the arguments the installed service runs the daemon with.
+func daemonArgsIn(t *testing.T) string {
+	t.Helper()
+	args, ok, err := serviceArgs()
+	if err != nil || !ok {
+		t.Fatalf("no daemon service: %v", err)
+	}
+	return strings.Join(args, " ")
+}
+
+func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex", "pi")
+	server, token := orgToJoin(t)
+	out, stderr, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	// One line a change, each saying what it did, in plain text.
+	for _, want := range []string{
+		"✓ Joined acme as laptop\n",
+		"✓ The daemon runs in the background and starts at login, sharing only agents you add, taking messages from anyone in the org\n",
+		"✓ Claude Code: MCP server (user scope, in ~/.claude.json)\n",
+		"✓ Codex: allow `context-drop reply` in ~/.codex/rules/context-drop.rules\n",
+		"✓ Pi: extension in ~/.pi/agent/extensions/context-drop.ts\n",
+		"`context-drop share`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("setup did not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Errorf("setup colored its output with no terminal:\n%q", out)
+	}
+	// A connected machine shares nothing: the daemon runs with no folder and not --share-all.
+	if got := daemonArgsIn(t); got != "" {
+		t.Errorf("the daemon runs with %q", got)
+	}
+	ran := f.commands()
+	for _, want := range []string{"launchctl bootstrap gui/", "claude mcp add --scope user context-drop -- /opt/bin/context-drop mcp", "codex mcp add context-drop -- /opt/bin/context-drop mcp"} {
+		if !strings.Contains(ran, want) {
+			t.Errorf("did not run %q; ran:\n%s", want, ran)
+		}
+	}
+	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+		t.Errorf("Claude Code does not allow reply")
+	}
+	if f.read(t, ".pi/agent/extensions/context-drop.ts") != string(agents.PiExtension) {
+		t.Errorf("Pi did not get the extension")
+	}
+}
+
+func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
+	for name, c := range map[string]struct {
+		flags []string
+		// daemon is the daemon's arguments, with CODE for the shared folder; "none" when no service is installed.
+		daemon string
+		// ran and wrote are the harness commands run and the files written, each "!" for must not.
+		ran, wrote []string
+	}{
+		"every agent, from my machines only, into Claude Code alone, without the reply rule": {
+			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply"},
+			daemon: "--share-all --accept mine",
+			ran:    []string{"claude mcp add", "!codex mcp add"},
+			wrote:  []string{"!.claude/settings.json", "!.codex/rules/context-drop.rules"},
+		},
+		"a folder, read-only, no harnesses": {
+			flags:  []string{"--share", "CODE", "--accept", "none", "--no-agents"},
+			daemon: "--share CODE --accept none",
+			ran:    []string{"!mcp add"},
+			wrote:  []string{"!.codex/rules/context-drop.rules"},
+		},
+		"no daemon, and only the reply rule": {
+			flags:  []string{"--no-daemon", "--no-mcp"},
+			daemon: "none",
+			ran:    []string{"!mcp add", "!launchctl"},
+			wrote:  []string{".claude/settings.json", ".codex/rules/context-drop.rules"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude", "codex")
+			code := f.path("code")
+			os.MkdirAll(code, 0o755)
+			server, token := orgToJoin(t)
+			args := []string{"setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"}
+			for _, flag := range c.flags {
+				args = append(args, strings.ReplaceAll(flag, "CODE", code))
+			}
+			if out, stderr, err := executeRoot(t, args...); err != nil {
+				t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+			}
+			if _, err := os.Stat(f.path(daemonPlist)); c.daemon == "none" {
+				if !os.IsNotExist(err) {
+					t.Errorf("a daemon service was installed: %v", err)
+				}
+			} else if got := daemonArgsIn(t); got != strings.ReplaceAll(c.daemon, "CODE", code) {
+				t.Errorf("the daemon runs with %q, want %q", got, c.daemon)
+			}
+			for _, want := range c.ran {
+				if cmd, not := strings.CutPrefix(want, "!"); strings.Contains(f.commands(), cmd) == not {
+					t.Errorf("ran %q: %v; ran:\n%s", cmd, !not, f.commands())
+				}
+			}
+			for _, want := range c.wrote {
+				file, not := strings.CutPrefix(want, "!")
+				if _, err := os.Stat(f.path(file)); (err == nil) == not {
+					t.Errorf("wrote %s: %v", file, !not)
+				}
+			}
+		})
+	}
+}
+
+func TestSetupStartsANewOrg(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := orgserver.New(store, "", nil)
+	s.OpenSignup = true
+	mux := http.NewServeMux()
+	s.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	out, _, err := executeRoot(t, "setup", "--server", srv.URL, "--name", "laptop", "--new-org", "acme", "--no-daemon", "--yes")
+	if err != nil || !strings.Contains(out, "✓ Started org acme with this machine as laptop\n") {
+		t.Fatalf("setup --new-org: %q, %v", out, err)
+	}
+	// The machine is in the org it started: its saved credential makes an invite.
+	if out, _, err := executeRoot(t, "invite"); err != nil || !strings.Contains(out, " cdi_") {
+		t.Fatalf("invite from the new org: %q, %v", out, err)
+	}
+}
+
+// What setup is not told and cannot default, it does not guess: it stops before anything changes and
+// prints the command that says it.
+func TestSetupWithNoTerminalAndSomethingMissingChangesNothingAndPrintsTheCommand(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	unchanged := func(why string) {
+		t.Helper()
+		if _, isJoined, _ := joined(); isJoined {
+			t.Errorf("%s: the machine joined an org", why)
+		}
+		if ran := f.commands(); ran != "" {
+			t.Errorf("%s: ran\n%s", why, ran)
+		}
+		if _, err := os.Stat(f.path(".claude/settings.json")); !os.IsNotExist(err) {
+			t.Errorf("%s: changed Claude Code's settings: %v", why, err)
+		}
+	}
+
+	_, _, err := executeRoot(t, "setup", "--server", server, "--share-all", "--agents", "claude")
+	if err == nil || !strings.HasSuffix(err.Error(), "\n  context-drop setup --join --server "+server+" --share-all --agents claude --yes") {
+		t.Fatalf("setup with no way into an org: %v", err)
+	}
+	unchanged("no way into an org")
+
+	// Changing a person's harness config takes their say-so, and the changes are listed for them.
+	_, _, err = executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token)
+	if err == nil || !strings.Contains(err.Error(), "  - Claude Code: allow `context-drop reply` in ~/.claude/settings.json\n") ||
+		!strings.HasSuffix(err.Error(), "\n  context-drop setup --invite "+token+" --server "+server+" --name laptop --yes") {
+		t.Fatalf("setup with harness changes nobody agreed to: %v", err)
+	}
+	unchanged("harness changes nobody agreed to")
+
+	_, _, err = executeRoot(t, "setup", "agents")
+	if err == nil || !strings.HasSuffix(err.Error(), "\n  context-drop setup agents --yes") {
+		t.Fatalf("setup agents with nobody to ask: %v", err)
+	}
+	unchanged("setup agents with nobody to ask")
+}
+
+func TestSetupJSONGivesTheApprovalLinkAsSoonAsThereIsOneThenTheResult(t *testing.T) {
+	newFakeMachine(t, "darwin", "claude")
+	srv, _, opened := labWithItsOwnersBrowser(t)
+	out, said, err := executeRoot(t, "setup", "--server", srv, "--name", "laptop", "--join", "--yes", "--json")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, said)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("stdout is not two JSON objects, one a line:\n%s", out)
+	}
+	var approval struct{ Event, URL, Code string }
+	if err := json.Unmarshal([]byte(lines[0]), &approval); err != nil || approval.Event != "approval" || approval.URL != *opened || approval.URL != srv+"/device?code="+approval.Code {
+		t.Fatalf("first line = %s (%v); the browser opened %s", lines[0], err, *opened)
+	}
+	var done setupResult
+	if err := json.Unmarshal([]byte(lines[1]), &done); err != nil {
+		t.Fatalf("second line = %s (%v)", lines[1], err)
+	}
+	if done.Event != "done" || done.Org != "lab" || done.Machine != "laptop" || done.Server != srv || !done.Joined {
+		t.Errorf("result = %s", lines[1])
+	}
+	if d := done.Daemon; d == nil || !d.Installed || d.Sharing != "added" || d.Accept != "org" || d.Logs == "" {
+		t.Errorf("daemon = %s", lines[1])
+	}
+	if len(done.Agents) != 2 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
+		t.Errorf("agents = %s", lines[1])
+	}
+	// What a person reads goes to stderr, so stdout stays JSON; the line an agent relays is there.
+	if !strings.Contains(said, "To approve this machine, open "+approval.URL+" and check that the page shows the code "+approval.Code+".") || !strings.Contains(said, "✓ Joined lab as laptop") {
+		t.Errorf("stderr:\n%s", said)
+	}
+}
+
+func TestSetupOnASetUpMachineChangesOnlyWhatItIsTold(t *testing.T) {
+	for _, system := range []string{"darwin", "linux"} {
+		t.Run(system, func(t *testing.T) {
+			f := newFakeMachine(t, system, "claude")
+			server, token := orgToJoin(t)
+			if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--share-all", "--accept", "mine", "--yes"); err != nil {
+				t.Fatalf("setup: %v\n%s", err, out)
+			}
+			// Claude Code records the server it was given, as the real `claude mcp add` does.
+			os.WriteFile(f.path(".claude.json"), []byte(`{"mcpServers":{"context-drop":{}}}`), 0o600)
+			before := f.commands()
+
+			out, _, err := executeRoot(t, "setup", "--yes")
+			if err != nil || !strings.Contains(out, "Nothing to change") {
+				t.Fatalf("setup again: %q, %v", out, err)
+			}
+			if f.commands() != before {
+				t.Errorf("setup again ran:\n%s", strings.TrimPrefix(f.commands(), before))
+			}
+			if _, _, err := executeRoot(t, "setup", "--accept", "none", "--yes"); err != nil {
+				t.Fatal(err)
+			}
+			if got := daemonArgsIn(t); got != "--share-all --accept none" {
+				t.Errorf("after --accept none the daemon runs with %q", got)
+			}
+			if _, _, err := executeRoot(t, "setup", "--share-none", "--yes"); err != nil {
+				t.Fatal(err)
+			}
+			if got := daemonArgsIn(t); got != "--accept none" {
+				t.Errorf("after --share-none the daemon runs with %q", got)
+			}
+		})
+	}
+}

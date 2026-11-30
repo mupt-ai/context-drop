@@ -62,7 +62,7 @@ context-drop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 
 ## Agents
 
-Agents that have Context Drop's tools get `list`, `read`, `send`, `ask`, and every deployed mod as tools, and are told when the list changes, so a new mod reaches them without a restart. `init`, `join`, and `setup agents` ask whether to add the tools:
+Agents that have Context Drop's tools get `list`, `read`, `send`, `ask`, and every deployed mod as tools, and are told when the list changes, so a new mod reaches them without a restart. `context-drop setup` adds the tools, and `setup agents` adds them by themselves:
 
 ```bash
 context-drop setup agents
