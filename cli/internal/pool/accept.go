@@ -6,8 +6,8 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Who a machine accepts messages from: a message becomes an agent's next prompt, and agents often run
-// with every permission, so each machine chooses. The daemon decides, on the machine, so nobody else
+// Who a machine accepts messages and questions (ask) from: a message becomes an agent's next prompt,
+// and agents often run with every permission, so each machine chooses. The daemon decides, on the machine, so nobody else
 // in the org can change it.
 const (
 	// AcceptOrg accepts messages from anyone in the org: every machine, mods, and people replying on
@@ -16,8 +16,8 @@ const (
 	// AcceptMine accepts messages only from this machine and the machines added by the person who
 	// added it. A machine nobody added accepts only its own.
 	AcceptMine = "mine"
-	// AcceptNone accepts no messages; the org can still list and read the machine's shared agents,
-	// and ask about them.
+	// AcceptNone accepts no messages or questions; the org can still list and read the machine's
+	// shared agents.
 	AcceptNone = "none"
 )
 

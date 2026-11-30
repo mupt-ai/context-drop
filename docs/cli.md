@@ -47,9 +47,9 @@ A message becomes the agent's next prompt, which it may act on with its own perm
 |---|---|
 | `org` (default) | Anyone in the org: every machine, mods, and people replying on Slack or Linear |
 | `mine` | This machine, and the machines added by the person who added it (approved it in the browser, or made the invite it joined with). A machine nobody added (one started with `init` before anyone opened its console, or joined with the org's join token) takes only its own. Slack, Linear, and mods are refused. |
-| `none` | Nobody. `--read-only` is the older name for it. |
+| `none` | Nobody; the org can still list and read its shared agents. `--read-only` is the older name for it. |
 
-The daemon decides, on this machine, from the sending machine the server takes from its credential, so nobody else in the org can change the choice, and a refused sender gets an error such as `devbox only accepts messages from its owner's machines`. `read` and `ask` stay open to the whole org whatever it accepts: they never reach the agent. The console shows each machine's choice.
+The daemon decides, on this machine, from the sending machine the server takes from its credential, so nobody else in the org can change the choice, and a refused sender gets an error such as `devbox only accepts messages from its owner's machines`. The same choice governs `ask`, since its answerer runs on this machine and can read files there; `read` and `list` stay open to the whole org. The console shows each machine's choice.
 
 When the machine is removed from the org (in the console) or leaves, the daemon says so once in its log and stays idle instead of reconnecting, so the service manager does not restart it in a loop; run `context-drop leave --force`, then `join`, to add the machine again.
 
@@ -129,7 +129,7 @@ Print the agent's status and directory, then its last `N` messages (default 20, 
 
 ### `context-drop send --ask TARGET QUESTION...`
 
-Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts, its replies, and its tool calls summarized as `read` shows them, each with its time, up to about 100k tokens), with the current time, the agent's status, and its directory and git branch, goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers; machines that accept no messages (`--accept none`) answer too, since nothing changes.
+Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts, its replies, and its tool calls summarized as `read` shows them, each with its time, up to about 100k tokens), with the current time, the agent's status, and its directory and git branch, goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers, if it accepts messages from the asker (`--accept`): a machine that accepts none answers no questions either.
 
 ### `context-drop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME]`
 ### `context-drop send --all [--agent KIND] [--in MUX] [--session S] [--window W] [--pane P] MESSAGE...`

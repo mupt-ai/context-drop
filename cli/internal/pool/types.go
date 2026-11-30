@@ -259,6 +259,8 @@ type LocalAsk struct {
 	Question string `json:"question"`
 	From     string `json:"from,omitempty"`
 	ReplyTo  string `json:"reply_to,omitempty"` // the asking agent's org ID
+	// Origin is who asked, which the daemon accepts or refuses as it does a message.
+	Origin *Origin `json:"origin,omitempty"`
 }
 
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)

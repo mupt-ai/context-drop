@@ -434,6 +434,11 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	if err := s.store.Connected(c.org, c.machine, s.ID, connID); err != nil {
 		s.log.Warn("presence", "err", err)
 	}
+	// A removal that committed between authenticating this request and registering it found nothing
+	// to close: check again now that it is registered.
+	if member, err := s.store.Member(c.org, c.machine); err == nil && !member {
+		s.disconnect(c.org, c.machine, "it was removed from the org")
+	}
 	s.log.Info("machine connected", "org", c.org, "machine", c.machine)
 
 	ctx := r.Context()
@@ -715,7 +720,11 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
-	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: from, ReplyTo: replyTo})
+	origin := &pool.Origin{}
+	if c.mod == nil {
+		origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+	}
+	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: from, ReplyTo: replyTo, Origin: origin})
 	s.recordMessage(r, c.org, c.actor(replyTo), in.ID, "ask", perr)
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)

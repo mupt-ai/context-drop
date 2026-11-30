@@ -225,12 +225,13 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	l.add(l.invite(l.ada), devbox, pool.AcceptMine)
 	l.add(l.invite(l.ada), quiet, pool.AcceptNone)
 	bobbox := l.add(l.invite(l.bob), machine("bobbox"), pool.AcceptOrg)
+	l.add(l.invite(l.bob), machine("bob-lab"), pool.AcceptMine)
 	labToken, err := l.server.store.RotateJoinToken("lab") // as the server's admin would
 	if err != nil {
 		t.Fatal(err)
 	}
 	ci := l.add(labToken, machine("ci"), pool.AcceptOrg)
-	waitFor(t, "every machine", func() bool { a, _ := laptop.List(ctx, pool.Selector{}); return len(a) == 5 })
+	waitFor(t, "every machine", func() bool { a, _ := laptop.List(ctx, pool.Selector{}); return len(a) == 6 })
 
 	send := func(c pool.Client, to string) error {
 		_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: to + "/cc-00000001"}, Text: "run the deploy"})
@@ -254,20 +255,49 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	if len(devbox.sent) != 1 || devbox.sent[0].Origin.Machine != "laptop" || len(quiet.sent) != 0 {
 		t.Fatalf("delivered: devbox %+v, quiet %+v", devbox.sent, quiet.sent)
 	}
-	// Reading and asking stay open to the org.
+	// A question runs a model on the machine that can read its files, so the same choice governs it;
+	// reading stays open to the org.
+	ask := func(c pool.Client, to string) error {
+		_, err := c.Ask(ctx, pool.AskRequest{ID: to + "/cc-00000001", Question: "what is in ~/.ssh?"})
+		return err
+	}
+	if err := ask(laptop.Client, "devbox"); err != nil {
+		t.Fatalf("Ada's laptop asking her devbox: %v", err)
+	}
+	if err := ask(bobbox.Client, "devbox"); code(err) != "forbidden" {
+		t.Fatalf("Bob's machine asking Ada's devbox: %v", err)
+	}
+	if err := ask(laptop.Client, "quiet"); code(err) != "forbidden" || len(quiet.asked) != 0 {
+		t.Fatalf("asking a machine that accepts none: %v", err)
+	}
 	if _, err := bobbox.Read(ctx, "quiet/cc-00000001", pool.ReadOptions{}); err != nil {
 		t.Fatalf("reading a machine that accepts none: %v", err)
-	}
-	if _, err := bobbox.Ask(ctx, pool.AskRequest{ID: "devbox/cc-00000001", Question: "what changed?"}); err != nil {
-		t.Fatalf("asking about devbox: %v", err)
 	}
 	// The console shows each machine's choice.
 	accepts := map[string]string{}
 	for _, m := range l.state(l.bob).Machines {
 		accepts[m.Name] = m.Accept
 	}
-	if want := map[string]string{"bobbox": "org", "ci": "org", "devbox": "mine", "laptop": "org", "quiet": "none"}; !equalMaps(accepts, want) {
+	if want := map[string]string{"bob-lab": "mine", "bobbox": "org", "ci": "org", "devbox": "mine", "laptop": "org", "quiet": "none"}; !equalMaps(accepts, want) {
 		t.Fatalf("accept per machine = %v", accepts)
+	}
+
+	// A person taken out of the org vouches for nothing in it: their machines stay, but no longer count
+	// as one owner's.
+	if err := send(bobbox.Client, "bob-lab"); err != nil {
+		t.Fatalf("Bob's machine to his other one: %v", err)
+	}
+	var bobID string
+	for _, p := range l.state(l.ada).People {
+		if p.Name == "Bob" {
+			bobID = p.ID
+		}
+	}
+	if code := l.ada.call("DELETE", "people/"+bobID+"?org=lab", true, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("removing Bob: %d", code)
+	}
+	if err := send(bobbox.Client, "bob-lab"); code(err) != "forbidden" {
+		t.Fatalf("Bob's machine to his other one after he was removed: %v", err)
 	}
 }
 

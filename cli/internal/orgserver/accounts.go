@@ -248,19 +248,27 @@ func addPerson(tx *db.Tx, org, userID string) error {
 	return err
 }
 
-// RemovePerson takes a member out of an org. Owners stay: an org always has one.
+// RemovePerson takes a member out of an org. Owners stay: an org always has one. The machines they
+// added stay, but are no longer theirs: they vouch for nothing in the org now, so those machines stop
+// counting as one owner's (see pool.AcceptMine).
 func (s *Store) RemovePerson(org, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.db.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ? AND role = ?`, org, userID, roleMember)
-	if err != nil {
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		res, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ? AND role = ?`, org, userID, roleMember)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("member %w in org %s", ErrNotFound, org)
+		}
+		_, err = tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID)
 		return err
+	})
+	if err == nil {
+		s.changed.Store(true)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("member %w in org %s", ErrNotFound, org)
-	}
-	s.changed.Store(true)
-	return nil
+	return err
 }
 
 // PeopleInvite makes a link code of a kind that lets one person who signs in join org, until ttl passes.
@@ -285,7 +293,8 @@ func (s *Store) PeopleInviteFor(code string) (string, error) {
 }
 
 // JoinWithLink spends a link for one person and adds them to its org. A link that `context-drop web`
-// opened on a machine nobody added also makes that machine the person's: they ran it there.
+// opened on a machine nobody added also makes that machine the person's: they ran it there, and it is
+// how an org started with `init` gets its first person and that person their first machine.
 func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
 	if !isPeopleLink(code) {
 		return "", "", errNoInvite
@@ -309,7 +318,8 @@ func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
 	return org, by, err
 }
 
-// SpendPersonLink uses up the link `context-drop web` opened, for a person already in its org.
+// SpendPersonLink uses up the link `context-drop web` opened, for a person already in its org. It
+// claims no machine: someone already in the org who got hold of the link did not necessarily run it.
 func (s *Store) SpendPersonLink(code, userID string) error {
 	if !strings.HasPrefix(code, personLink) {
 		return nil
@@ -317,11 +327,8 @@ func (s *Store) SpendPersonLink(code, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.db.InTx(context.Background(), func(tx *db.Tx) error {
-		inv, err := takeInvite(tx, code, userID)
-		if err != nil {
-			return err
-		}
-		return claimMachine(tx, code, inv.org, inv.createdBy, userID)
+		_, err := takeInvite(tx, code, userID)
+		return err
 	})
 }
 
