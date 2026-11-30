@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -489,8 +490,25 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 
 	// The base host has the home page, which sends people to the console, and the files it uses.
 	code, home := get(base + "/")
-	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "context-drop join --server "+base) {
+	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "context-drop join --server "+base) ||
+		!strings.Contains(home, "curl -fsSL "+base+"/install.sh | bash") {
 		t.Fatalf("home page: %d\n%s", code, home)
+	}
+	// What it says to pipe into bash is the installer itself: no redirect, which curl without -L
+	// would print instead of following.
+	resp, err := http.Get(base + "/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	want, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resp.Request.URL.String() != base+"/install.sh" || string(script) != string(want) ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("GET /install.sh: %d from %s, %s, %d bytes", resp.StatusCode, resp.Request.URL, resp.Header.Get("Content-Type"), len(script))
 	}
 	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(home, -1) {
 		if code, _ := get(base + m[1]); code != http.StatusOK {
