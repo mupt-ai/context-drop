@@ -118,6 +118,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /web/{$}", s.webFile("web/index.html", "text/html; charset=utf-8"))
 	mux.HandleFunc("GET /web/app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /web/app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /web/fonts/{name}", handleWebFont)
 	mux.HandleFunc("POST /web/api/session", s.webAPI(false, s.handleWebSession))
 	mux.HandleFunc("DELETE /web/api/session", s.webAPI(true, s.handleWebSignOut))
 	mux.HandleFunc("GET /web/api/state", s.webAPI(true, s.handleWebState))
@@ -128,7 +129,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 // webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
 func webHeaders(w http.ResponseWriter) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
@@ -145,6 +146,26 @@ func (s *Server) webFile(name, contentType string) http.HandlerFunc {
 		w.Header().Set("Content-Type", contentType)
 		_, _ = w.Write(data)
 	}
+}
+
+// handleWebFont serves the dashboard's typefaces and their license. They say nothing about an org, so
+// unlike the page they may be cached.
+func handleWebFont(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	contentType := "font/woff2"
+	if strings.HasSuffix(name, ".txt") {
+		contentType = "text/plain; charset=utf-8"
+	}
+	data, err := webFiles.ReadFile("web/fonts/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("Cache-Control", "public, max-age=86400")
+	h.Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
 }
 
 // webCaller is the machine a dashboard session speaks for, and the session's token.

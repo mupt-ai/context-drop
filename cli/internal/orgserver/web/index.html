@@ -4,64 +4,117 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Context Drop</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="/web/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/web/app.css">
 <script src="/web/app.js" defer></script>
 </head>
 <body>
-<header class="bar">
-  <div class="brand">Context Drop <span id="org" class="org"></span></div>
-  <div class="who"><span id="me"></span> <button id="signout" class="link" hidden>Sign out</button></div>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <span class="brand">Context Drop</span>
+    <div class="who" id="who" hidden>
+      <span id="me" class="me"></span>
+      <button id="signout" type="button" class="btn ghost sm">Sign Out</button>
+    </div>
+  </div>
 </header>
 
 <main>
-  <section id="signin" class="panel" hidden>
-    <h1>Sign in from a machine in your org</h1>
-    <p>On any machine that joined the org, run:</p>
-    <pre class="cmd"><code>context-drop web</code></pre>
-    <p class="muted" id="signin-why">It opens this page signed in for 12 hours.</p>
+  <div id="error" class="notice error" role="alert" hidden></div>
+
+  <section id="signin" class="card signin" hidden>
+    <h1 id="signin-title">Sign In</h1>
+    <div id="signin-why" class="notice warning" hidden></div>
+    <p class="muted">To sign in, run this on a machine in your org.</p>
+    <pre class="code"><code>context-drop web</code></pre>
   </section>
 
   <div id="dash" hidden>
-    <section class="panel">
-      <div class="head">
-        <h2>Agents <span id="agent-count" class="count"></span></h2>
-        <span class="muted small" id="updated"></span>
+    <div class="page-head">
+      <h1 id="org"></h1>
+      <button id="invite" type="button" class="btn primary sm">Invite a Machine</button>
+    </div>
+
+    <dl class="tiles">
+      <div class="tile"><dt>Agents</dt><dd id="t-agents"></dd><div class="detail" id="t-agents-d"></div></div>
+      <div class="tile"><dt>Working Now</dt><dd id="t-working"></dd><div class="detail" id="t-working-d"></div></div>
+      <div class="tile"><dt>Machines Online</dt><dd id="t-machines"></dd><div class="detail" id="t-machines-d"></div></div>
+      <div class="tile"><dt>Connections</dt><dd id="t-conn"></dd><div class="detail" id="t-conn-d"></div></div>
+    </dl>
+
+    <section class="section">
+      <div class="heading">
+        <h2>Agents</h2>
+        <span class="help">
+          <button type="button" aria-label="About Agents" aria-describedby="tip-agents"><svg class="icon"><use href="#i-help"/></svg></button>
+          <span class="tip" role="tooltip" id="tip-agents">Select an agent to read its latest messages.</span>
+        </span>
       </div>
-      <table class="agents">
-        <thead><tr><th>Agent</th><th>Status</th><th>Active</th><th>Folder</th><th>Name</th></tr></thead>
-        <tbody id="agents"></tbody>
-      </table>
-      <p id="no-agents" class="muted" hidden>No agents yet. A machine shows its agents while its daemon runs.</p>
+      <div class="panel">
+        <table id="agents-table" class="agents">
+          <thead><tr><th>Agent</th><th>Status</th><th>Active</th><th>Folder</th><th>Name</th></tr></thead>
+          <tbody id="agents"></tbody>
+        </table>
+        <p id="no-agents" class="empty" hidden>No agents yet. A machine shows its agents while its daemon runs.</p>
+      </div>
     </section>
 
-    <div class="grid">
-      <section class="panel">
-        <h2>Machines</h2>
-        <table>
-          <thead><tr><th>Machine</th><th>Status</th><th>Agents</th><th>Joined</th></tr></thead>
-          <tbody id="machines"></tbody>
-        </table>
-      </section>
-
-      <section class="panel">
-        <h2>Add a machine</h2>
-        <p>Run the invite's command on the new machine. It joins the org and sets the machine up.</p>
-        <button id="invite">Make an invite</button>
-        <div id="invite-out" hidden>
-          <pre class="cmd"><code id="invite-cmd"></code></pre>
-          <button id="copy" class="secondary">Copy</button>
-          <p class="muted small" id="invite-note"></p>
+    <div class="split">
+      <section class="section">
+        <div class="heading">
+          <h2>Machines</h2>
+          <span class="help">
+            <button type="button" aria-label="About Machines" aria-describedby="tip-machines"><svg class="icon"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-machines">A machine is online while its daemon is connected.</span>
+          </span>
+        </div>
+        <div class="panel">
+          <table>
+            <thead><tr><th>Machine</th><th>Status</th><th class="num">Agents</th><th>Joined</th></tr></thead>
+            <tbody id="machines"></tbody>
+          </table>
         </div>
       </section>
 
-      <section class="panel">
-        <h2>Connections</h2>
-        <ul id="integrations" class="integrations"></ul>
-        <p id="no-integrations" class="muted" hidden>Slack and Linear are off on this server (it has no token key).</p>
+      <section class="section">
+        <div class="heading"><h2>Connections</h2></div>
+        <div class="panel">
+          <div id="integrations"></div>
+          <p id="no-integrations" class="empty" hidden>Slack and Linear are off on this server: it has no token key.</p>
+        </div>
       </section>
     </div>
   </div>
-  <p id="error" class="error" hidden></p>
 </main>
+
+<dialog id="dialog" aria-labelledby="dialog-title" tabindex="-1">
+  <div class="dialog-in">
+    <div class="dialog-head">
+      <div class="heading">
+        <h2 id="dialog-title">Invite a Machine</h2>
+        <span class="help">
+          <button type="button" aria-label="About Invite a Machine" aria-describedby="tip-invite"><svg class="icon"><use href="#i-help"/></svg></button>
+          <span class="tip" role="tooltip" id="tip-invite">Run this on the new machine. It joins the org and sets the machine up.</span>
+        </span>
+      </div>
+      <button id="dialog-close" type="button" class="icon-btn" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="code-row">
+      <pre class="code"><code id="invite-cmd"></code></pre>
+      <button id="copy" type="button" class="btn outline sm"><svg class="icon"><use id="copy-icon" href="#i-copy"/></svg><span id="copy-label">Copy</span></button>
+    </div>
+    <p class="note" id="invite-note"></p>
+    <span class="sr-only" role="status" id="copy-status"></span>
+  </div>
+</dialog>
 </body>
 </html>
