@@ -122,6 +122,13 @@ func ownerOf(tx *db.Tx, org, by string) (string, error) {
 	return owner, err
 }
 
+// revokeInvitesBy revokes the invites someone made that nobody has used, when they leave the org.
+func revokeInvitesBy(tx *db.Tx, org, by string) error {
+	_, err := tx.Exec(`UPDATE invites SET revoked_at = ? WHERE org = ? AND created_by = ? AND used_at = 0 AND revoked_at = 0`,
+		time.Now().UnixMilli(), org, by)
+	return err
+}
+
 // PendingInvite is an invite nobody has used yet, as an owner sees it.
 type PendingInvite struct {
 	ID   string `json:"id"`

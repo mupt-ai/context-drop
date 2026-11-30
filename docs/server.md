@@ -140,7 +140,7 @@ Getting a machine into an org is close to running commands on every machine in i
 
 - **Invites are single-use**: one machine (24 hours) or one person (7 days) each.
 - **Each machine chooses whose messages it takes** (`--accept`, see the [CLI reference](cli.md#orgs)), and its daemon enforces it.
-- **Machines can be removed** from the console: an owner removes any, a member the ones they added. The credential stops working, its dashboard sessions end, and the daemon is disconnected at once and told why. On several servers sharing Postgres, a daemon held by another server is disconnected within its heartbeat (10 seconds).
+- **Machines can be removed** from the console: an owner removes any, a member the ones they added. The credential stops working, its dashboard sessions end, invites it made that nobody used are revoked (as are a removed person's), and the daemon is disconnected at once and told why. On several servers sharing Postgres, a daemon held by another server is disconnected within its heartbeat (10 seconds).
 - **The Activity page** lists, for anyone in the org: the org's creation, machines joining (and how: invite, approval and by whom, `init`, or the join token), leaving, and being removed, invites made and revoked, people joining and being removed, console sign-ins, Slack and Linear connected or disconnected, and every message between agents by time, sender, recipient, and kind (send, ask, or a person's reply), with whether it was refused. Never what a message said. Each row keeps the address the request came from, where there was one. Rows are kept 90 days. An invite that was used is recorded as the join it made.
 
 ### Sign-in

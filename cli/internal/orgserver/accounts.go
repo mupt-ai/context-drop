@@ -250,7 +250,7 @@ func addPerson(tx *db.Tx, org, userID string) error {
 
 // RemovePerson takes a member out of an org. Owners stay: an org always has one. The machines they
 // added stay, but are no longer theirs: they vouch for nothing in the org now, so those machines stop
-// counting as one owner's (see pool.AcceptMine).
+// counting as one owner's (see pool.AcceptMine), and the invites they made that nobody used stop working.
 func (s *Store) RemovePerson(org, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -262,8 +262,10 @@ func (s *Store) RemovePerson(org, userID string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("member %w in org %s", ErrNotFound, org)
 		}
-		_, err = tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID)
-		return err
+		if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+			return err
+		}
+		return revokeInvitesBy(tx, org, userID)
 	})
 	if err == nil {
 		s.changed.Store(true)

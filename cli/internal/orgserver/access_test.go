@@ -168,6 +168,10 @@ func TestRemovingAMachineRevokesItAndStopsItsDaemon(t *testing.T) {
 	ctx := context.Background()
 	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
 	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
+	fromLaptop, err := laptop.Invite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "both online", func() bool {
 		st := l.state(l.ada)
 		return len(st.Machines) == 2 && st.Machines[0].Online && st.Machines[1].Online
@@ -206,6 +210,10 @@ func TestRemovingAMachineRevokesItAndStopsItsDaemon(t *testing.T) {
 	}
 	if st := l.state(l.ada); len(st.Machines) != 0 {
 		t.Fatalf("machines after removal: %+v", st.Machines)
+	}
+	// An invite the removed machine made, and nobody used, goes with it.
+	if _, err := pool.Join(ctx, nil, l.srv.URL, fromLaptop.Token, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
+		t.Fatalf("join with an invite from a removed machine: %v", err)
 	}
 	if code := l.ada.call("DELETE", "machines/laptop?org=lab", true, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("removing a machine twice: %d", code)
@@ -287,6 +295,7 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	if err := send(bobbox.Client, "bob-lab"); err != nil {
 		t.Fatalf("Bob's machine to his other one: %v", err)
 	}
+	fromBob := l.invite(l.bob)
 	var bobID string
 	for _, p := range l.state(l.ada).People {
 		if p.Name == "Bob" {
@@ -298,6 +307,9 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	}
 	if err := send(bobbox.Client, "bob-lab"); code(err) != "forbidden" {
 		t.Fatalf("Bob's machine to his other one after he was removed: %v", err)
+	}
+	if _, err := pool.Join(ctx, nil, l.srv.URL, fromBob, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
+		t.Fatalf("join with an invite from a removed person: %v", err)
 	}
 }
 

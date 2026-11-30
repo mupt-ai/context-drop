@@ -563,7 +563,8 @@ func (s *Store) Orgs() []string {
 	return out
 }
 
-// Leave removes a machine and revokes its credential, with every dashboard session it opened.
+// Leave removes a machine and revokes its credential, with every dashboard session it opened and every
+// invite it made that nobody has used: whoever holds one got it from a machine the org no longer trusts.
 func (s *Store) Leave(org, machine string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -580,7 +581,7 @@ func (s *Store) Leave(org, machine string) error {
 				return err
 			}
 		}
-		return nil
+		return revokeInvitesBy(tx, org, machine)
 	})
 	if err == nil {
 		s.changed.Store(true)
