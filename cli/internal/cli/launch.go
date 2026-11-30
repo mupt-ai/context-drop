@@ -17,7 +17,7 @@ import (
 func newStartCommand() *cobra.Command {
 	var dir, name, in, command, prompt string
 	var at agents.Placement
-	var wait, asJSON, trust bool
+	var wait, asJSON, trust, share bool
 	var timeout, waitTimeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "start AGENT [-- AGENT_ARGS...]",
@@ -35,7 +35,8 @@ func newStartCommand() *cobra.Command {
 			"executable; {agent} becomes the agent name, so launch_command = \"dari {agent}\" runs `dari claude`,\n" +
 			"`dari codex`, and so on. The agent kind still decides how the session is found.\n\n" +
 			"--prompt sends a first message once the agent is up (OpenCode receives it on its command line, because it\n" +
-			"only creates a session when it gets one).\n\n" +
+			"only creates a session when it gets one). --share puts the agent on the org's network as soon as it is\n" +
+			"up, as `context-drop share` does.\n\n" +
 			"--in desktop opens a new session in the Claude Code or Codex desktop app instead, in --cwd, with --prompt\n" +
 			"filled into its composer. The apps do not send a prompt by themselves: press Enter in the app, and start\n" +
 			"waits (default 5m) for the session to appear and prints its ID.",
@@ -72,7 +73,7 @@ func newStartCommand() *cobra.Command {
 				return startDesktop(cmd, agents.LaunchOptions{
 					Kind: kind, Dir: abs, At: at, Command: cmd.Flag("command").Value.String(), Args: agentArgs,
 					Prompt: prompt, Timeout: timeout,
-				}, wait, asJSON)
+				}, wait, asJSON, share)
 			}
 			res, err := agents.Launch(cmd.Context(), newEnv, allProviders(), agents.LaunchOptions{
 				Kind: kind, Dir: abs, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
@@ -118,6 +119,11 @@ func newStartCommand() *cobra.Command {
 				return nil
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s\n", res.Session.ID, where)
+			if share {
+				if err := shareStarted(cmd, res.Session.ID); err != nil {
+					return err
+				}
+			}
 			if prompt != "" && kind == agents.OpenCode && wait {
 				// OpenCode got the prompt on its command line; wait for its reply.
 				// A brand-new session has no earlier copy of the prompt.
@@ -136,6 +142,11 @@ func newStartCommand() *cobra.Command {
 					// A Pi session without the extension takes its file's ID once it gets a message.
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s is now %s\n", res.Session.ID, final.ID)
 					res.Session = final
+					if share {
+						if err := shareStarted(cmd, final.ID); err != nil {
+							return err
+						}
+					}
 				}
 			}
 			if asJSON {
@@ -158,12 +169,31 @@ func newStartCommand() *cobra.Command {
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "how long to wait for the agent to appear")
 	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", 30*time.Minute, "how long --wait waits for the reply")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the launch result as JSON")
+	cmd.Flags().BoolVar(&share, "share", false, "add the agent to the org's network once it is up, as context-drop share does")
 	return cmd
+}
+
+// shareStarted puts a session start just made on the org's network.
+func shareStarted(cmd *cobra.Command, id string) error {
+	n, err := readNetwork()
+	if err != nil {
+		return fmt.Errorf("started %s, but did not share it: %w", id, err)
+	}
+	_, _, idx, err := discover(cmd.Context())
+	if err != nil {
+		return err
+	}
+	n.add(id)
+	if err := n.save(idx); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "shared %s with %s as %s/%s\n", id, n.member.Org, n.member.Machine, id)
+	return nil
 }
 
 // startDesktop opens a session in the agent's desktop app and reports it once
 // the person sends its first message there.
-func startDesktop(cmd *cobra.Command, opts agents.LaunchOptions, wait, asJSON bool) error {
+func startDesktop(cmd *cobra.Command, opts agents.LaunchOptions, wait, asJSON, share bool) error {
 	if wait {
 		// The prompt can be edited in the app before it is sent, so there is no
 		// known message to wait for a reply to.
@@ -190,6 +220,11 @@ func startDesktop(cmd *cobra.Command, opts agents.LaunchOptions, wait, asJSON bo
 		return nil
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s\n", res.Session.ID, app)
+	if share {
+		if err := shareStarted(cmd, res.Session.ID); err != nil {
+			return err
+		}
+	}
 	if asJSON {
 		return writeJSON(cmd.OutOrStdout(), res)
 	}

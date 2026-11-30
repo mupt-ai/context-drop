@@ -51,8 +51,10 @@ func newListCommand() *cobra.Command {
 			"Sessions are found from their processes, wherever they run. WHERE shows the tmux, herdr, or rex pane a\n" +
 			"session runs in, or the desktop app (claude desktop, codex desktop) hosting it; --in, --session, --window,\n" +
 			"and --pane keep only the sessions in that place.\n\n" +
-			"Once this machine has joined an org (`context-drop join`), list shows every agent in the org, with IDs\n" +
-			"like <machine>/<session>; --machine and --cwd narrow it, and --local shows only this machine as before.",
+			"Once this machine is in an org (`context-drop setup`), list shows every agent the org's machines share,\n" +
+			"with IDs like <machine>/<session>; --machine and --cwd narrow it. --local shows every session on this\n" +
+			"machine as before, with a NETWORK column: `added` for the ones you put on the org's network with\n" +
+			"`context-drop share`, `folder` or `all` where the machine shares them anyway, and `-` for the rest.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !org.local {
@@ -94,18 +96,39 @@ func newListCommand() *cobra.Command {
 			if topLevelOnly {
 				sessions = topLevel(sessions)
 			}
+			// On a machine in an org, NETWORK says which of its agents the org can reach, and why.
+			var net *network
+			if _, isJoined, _ := joined(); isJoined {
+				net, _ = readNetwork()
+			}
 			if asJSON {
-				if sessions == nil {
-					sessions = []agents.Session{}
+				if net == nil {
+					if sessions == nil {
+						sessions = []agents.Session{}
+					}
+					return writeJSON(cmd.OutOrStdout(), sessions)
 				}
-				return writeJSON(cmd.OutOrStdout(), sessions)
+				// Network is why the org can reach the session: "added", "folder", or "all"; "" when it cannot.
+				type listed struct {
+					agents.Session
+					Network string `json:"network"`
+				}
+				out := []listed{}
+				for _, s := range sessions {
+					out = append(out, listed{s, net.by(s)})
+				}
+				return writeJSON(cmd.OutOrStdout(), out)
 			}
 			if len(sessions) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No live agent sessions.")
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE")
+			header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+			if net != nil {
+				header += "\tNETWORK"
+			}
+			fmt.Fprintln(w, header)
 			for _, s := range sessions {
 				id := s.ID
 				if s.Subagent {
@@ -117,7 +140,11 @@ func newListCommand() *cobra.Command {
 				} else if s.App != "" {
 					where = agents.AppLabel(s.App)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where)
+				row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where)
+				if net != nil {
+					row += "\t" + firstNonEmptyString(net.by(s), "-")
+				}
+				fmt.Fprintln(w, row)
 			}
 			return w.Flush()
 		},
@@ -474,52 +501,6 @@ func priorMatches(ctx context.Context, env *agents.Env, providers []agents.Provi
 	return agents.SentMatches(msgs, text, since)
 }
 
-func newSetupCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "setup",
-		Short: "Set up the agent launcher, uploads, and the Pi extension",
-		Long: "Walks through how `context-drop start` opens agents, which server uploads go to, and the Pi extension.\n" +
-			"Saves the answers to ~/.context-drop/config.toml. `setup pi` installs only the Pi extension.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !isInteractive(cmd) {
-				return fmt.Errorf("setup is interactive; run it in a terminal, or edit ~/.context-drop/config.toml (see docs/cli.md)")
-			}
-			return runSetup(cmd, newTermUI(cmd))
-		},
-	}
-	var printOnly bool
-	pi := &cobra.Command{
-		Use:   "pi",
-		Short: "Install the Pi extension that lists and messages Pi sessions",
-		Long: "Writes the Context Drop extension to ~/.pi/agent/extensions/context-drop.ts. Pi sessions started after\n" +
-			"this publish themselves to ~/.context-drop/pi and accept messages from `context-drop send`.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if printOnly {
-				_, err := cmd.OutOrStdout().Write(agents.PiExtension)
-				return err
-			}
-			env, err := newEnv()
-			if err != nil {
-				return err
-			}
-			path := env.PiExtensionPath()
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(path, agents.PiExtension, 0o644); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "installed %s; restart running pi sessions to load it\n", path)
-			return nil
-		},
-	}
-	pi.Flags().BoolVar(&printOnly, "print", false, "print the extension instead of installing it")
-	cmd.AddCommand(pi, newSetupAgentsCommand())
-	return cmd
-}
-
 func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -546,7 +527,7 @@ func truncateRunes(s string, max int) string {
 }
 
 func shortPath(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home) {
+	if home, err := userHome(); err == nil && home != "" && strings.HasPrefix(p, home) {
 		return "~" + strings.TrimPrefix(p, home)
 	}
 	return p

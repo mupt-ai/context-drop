@@ -10,20 +10,67 @@ A `TARGET` is an ID, a native session ID, a unique prefix of either, or a sessio
 
 An org is a pool of agents across many machines. Each machine joins once; from then on `list`, `read`, and `send` work across the whole org, and agents have org IDs like `avyay-mbp/cc-49901f7f` (`<machine>/<session>`).
 
+### `context-drop setup`
+
+`setup [--join | --invite INVITE | --new-org ORG] [--server URL] [--name NAME] [--share DIR... | --share-all | --share-none] [--accept org|mine|none] [--agents LIST] [--no-mcp] [--no-reply] [--no-daemon] [--no-agents] [--yes] [--json]`
+
+Set this machine up, or change how it is set up. It does three things:
+
+1. **Puts the machine in an org**, one of three ways:
+   - `--join`: a person approves it in their browser. Setup shows a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. Setup waits up to 10 minutes for that, then carries on. The page shows the address the request came from, the machine's OS and Context Drop version, and how long ago it asked, and warns when the request came from another network than the browser's: approve only a machine you just set up yourself. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
+   - `--invite INVITE`: with an invite from `context-drop invite`, and no browser. It is the only way to join on a server that has no sign-in.
+   - `--new-org ORG`: start an org with this machine as its first member. A server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`).
+
+   Each saves the machine's credential with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
+2. **Runs the daemon** as a background service (see [`daemon install`](#context-drop-daemon-install---share-dir----share-all---accept-orgminenone-daemon-uninstall-daemon-status)). A connected machine shares no agents: the org reaches only the ones you add with [`context-drop share`](#context-drop-share-target---json). `--share DIR` (repeatable) shares every agent working in DIR or below it as well, `--share-all` shares every agent on the machine, and `--share-none` goes back to only the added ones. `--accept` says who may message shared agents (see [`daemon`](#context-drop-daemon---share-dir----share-all---accept-orgminenone)).
+3. **Sets up every agent harness installed here**, which [`setup agents`](#context-drop-setup-agents---agents-list---no-mcp---no-reply---yes---json) does by itself.
+
+**At a terminal** (standard input and standard error are both one), setup is a page for each of these, in the terminal's alternate screen: how to join, the machine's name, the code to approve, which agents the org can reach (only the ones you add, every agent, or the ones in folders you check, offered from where agents run now), who may message them, and the harnesses, with every file it would change listed under them. `↑↓` move, `space` checks, `enter` confirms, `esc` goes back a page, and `ctrl+c` leaves. Joining the org happens on its page, which says so; nothing else on the machine changes until you confirm on the last page, so leaving before it leaves the machine as it was. After that it offers to add the agents running now to the org, and to connect Slack, invite a teammate's machine, or open the console. It leaves a checklist of what it did on the terminal, with commands to try. A flag answers its page, which is then not shown.
+
+**On a machine that is set up**, `setup` opens every page on what is chosen now, and changes only what you change. Without a terminal, a flag changes that one thing and the rest stays: `context-drop setup --accept mine --yes` keeps what the machine shares.
+
+**With no terminal, or with `--yes`**, setup never asks, so an agent or a script can run it:
+
+```sh
+context-drop setup --join --yes
+```
+
+- It prints `To approve this machine, open URL and check that the page shows the code ABCD-EFGH.` An agent gives its person that link and code, and keeps the command running.
+- Each line after that starts with `✓` for a change it made or `✗` for one that failed, in plain text, and it exits non-zero when any failed.
+- When it is not told something it needs, it changes nothing, exits non-zero, and prints the command to run instead. It needs a way into an org (`--join`, `--invite`, or `--new-org`) on a machine that is in none, and it needs `--yes` or `--agents` before it changes a harness's config.
+- `--agents claude,codex` limits the harnesses changed (`all` is the default; `none` is `--no-agents`), `--no-mcp` and `--no-reply` leave a part out, and `--no-daemon` skips the daemon.
+- `--json` prints one JSON object a line on standard output, and what people read on standard error: `{"event":"approval","url":…,"code":…,"expires_in_seconds":600}` as soon as there is a link, then
+
+  ```json
+  {"event":"done","org":"acme","machine":"laptop","server":"https://contextdrop.dev","joined":true,
+   "daemon":{"installed":true,"sharing":"added","accept":"org","logs":"tail -f ~/.context-drop/daemon.log"},
+   "agents":[{"harness":"claude","change":"MCP server (user scope, in ~/.claude.json)","status":"added"}]}
+  ```
+
+  `sharing` is `added`, `folders` (with `folders`), or `all`. An agent change's `status` is `added`, `already`, or `failed` (with `error`), and `failed` lists what did not get set up.
+
+Bare `context-drop` runs setup at a terminal on a machine nobody has set up; leaving it shows the help.
+
 ### `context-drop join [INVITE]` and `context-drop init ORG [--admin-token T]`
 
-Both take `[--server URL] [--name NAME] [--share DIR... | --share-all] [--accept org|mine|none] [--yes] [--no-mcp] [--no-daemon] [--no-agents]`.
+`join` is `setup --join`, `join INVITE` is `setup --invite INVITE`, and `init ORG` is `setup --new-org ORG`. They take setup's other flags, refuse a machine that is already in an org, and are what `context-drop invite` prints for the next machine. With no terminal and no `--yes` they leave the agent harnesses alone and say how to set them up.
 
-`join` with no argument adds this machine to an org you choose in the browser. It prints a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. `join` waits up to 10 minutes for that, then carries on. The page shows the address the request came from, the machine's OS and Context Drop version, and how long ago it asked, and warns when the request came from another network than the browser's: approve only a machine you just ran `join` on yourself. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
+### `context-drop share [TARGET...] [--json]`
 
-`join INVITE` adds this machine to the org an invite (from `context-drop invite`) is for, with no browser; it is the only way to join on a server that has no sign-in. `init` starts org ORG with this machine as its first member; a server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`). Each saves the machine's credential with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
+Put agents on this machine on the org's network. The org can then list and read them, and message them if this machine accepts messages; everything else on the machine stays invisible to the org.
 
-Then each sets up the machine, so nothing else is needed:
+- `TARGET` is an ID, a unique prefix, or a session name, as [`list --local`](#context-drop-list---json---agent-kind---top-level---in-mux---session-s---window-w---pane-p) shows them, or `self`: the agent running the command. `context-drop share self` is how an agent adds itself, and it does that only when its person asks.
+- With no `TARGET` at a terminal, it opens a picker of this machine's agents (harness, ID, name, folder, status), with the ones on the network checked: check and uncheck, and `enter` saves. Anywhere else it prints the agents on the network now.
+- A subagent follows the session it runs in.
+- `context-drop start AGENT --share` starts an agent already shared.
 
-1. **The daemon**, installed as a background service (`daemon install`) that shares what `--share` or `--share-all` names and takes messages from whom `--accept` says. At a terminal without `--share` or `--share-all`, `join` asks, offering `~/code` when it exists, and then asks who may message those agents unless `--accept` was given.
-2. **Every agent harness installed here** (`setup agents`), in two questions: whether to add Context Drop's tools (an MCP server), and whether agents may run `context-drop reply` without asking. Each lists its changes first. `--yes` makes them all without asking, and `--no-mcp` leaves the tools out.
+The added agents are kept in `~/.context-drop/shared.json` on this machine and enforced by its daemon, which reads the file every time it is asked, so sharing takes effect within a couple of seconds and survives restarts and updates. The server never hears of an agent that is not shared, and a read, message, or question for one gets the same `not found` as for an agent that does not exist. Nobody else in the org can add an agent, the console included. An added session that has ended is forgotten a month later.
 
-Run outside a terminal without `--share`/`--share-all` and `--yes`, they only join and print the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
+`--json` prints `{"org":…,"machine":…,"agents":[{"id":"laptop/cc-…","session":"cc-…","agent":"claude","cwd":…,"name":…,"by":"added"}]}`: every live agent of this machine that is on the network after the change, and why (`added`, `folder`, or `all`).
+
+### `context-drop unshare (TARGET... | --all) [--json]`
+
+Take agents off the org's network; `--all` takes off every added one. An agent in a folder the machine shares, or on a machine that shares every agent, stays shared, and `unshare` says so: `context-drop setup` changes that.
 
 ### `context-drop invite [--json]`
 
@@ -35,11 +82,11 @@ Open the org's dashboard: machines, agents and their latest messages, the people
 
 Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first person to join an org that was started from a machine becomes its owner, and from then on [some changes need an owner's approval](#changes-an-owner-approves). On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes.
 
-### `context-drop daemon (--share DIR... | --share-all) [--accept org|mine|none]`
+### `context-drop daemon [--share DIR... | --share-all] [--accept org|mine|none]`
 
 Keep this machine connected to its org: report its shared agents every 2 seconds (whenever the list changes, and at least every 30 seconds) and answer `read` and `send` for them. It holds one outbound WebSocket, so the machine needs no open port, and reconnects with backoff when the connection drops. While it is not running, the machine's agents show as `offline` to the rest of the org. It runs in the foreground; `daemon install` runs it in the background instead.
 
-A shared agent can be read by anyone in the org, so the daemon makes you choose what to share: `--share DIR` (repeatable; `~` is expanded) shares agents working in that directory or below it, and `--share-all` shares every agent on the machine. To the org, an agent that is not shared looks like one that does not exist.
+A shared agent can be read by anyone in the org, so the daemon shares only what you say. With no flag, that is the agents added with [`context-drop share`](#context-drop-share-target---json). `--share DIR` (repeatable; `~` is expanded) also shares every agent working in that directory or below it, and `--share-all` shares every agent on the machine. To the org, an agent that is not shared looks like one that does not exist. A machine set up before agents were added one at a time keeps sharing what its service was installed with.
 
 A message becomes the agent's next prompt, which it may act on with its own permissions, so `--accept` chooses who may send one:
 
@@ -51,11 +98,11 @@ A message becomes the agent's next prompt, which it may act on with its own perm
 
 The daemon decides, on this machine, from the sending machine the server takes from its credential, so nobody else in the org can change the choice, and a refused sender gets an error such as `devbox only accepts messages from its owner's machines`. The same choice governs `ask`, since its answerer runs on this machine and can read files there; `read` and `list` stay open to the whole org. The console shows each machine's choice.
 
-When the machine is removed from the org (in the console, or by `machines rm` on another machine), leaves, or its org is deleted, the daemon says so once in its log, with who removed it, and stays idle instead of reconnecting, so the service manager does not restart it in a loop; run `context-drop leave --force`, then `join`, to add the machine again.
+When the machine is removed from the org (in the console, or by `machines rm` on another machine), leaves, or its org is deleted, the daemon says so once in its log, with who removed it, and stays idle instead of reconnecting, so the service manager does not restart it in a loop; run `context-drop leave --force`, then `setup`, to add the machine again.
 
-### `context-drop daemon install (--share DIR... | --share-all) [--accept org|mine|none]`, `daemon uninstall`, `daemon status`
+### `context-drop daemon install [--share DIR... | --share-all] [--accept org|mine|none]`, `daemon uninstall`, `daemon status`
 
-`install` runs the daemon with those flags as a launchd agent on macOS (`~/Library/LaunchAgents/dev.contextdrop.daemon.plist`, logging to `~/.context-drop/daemon.log`) or a systemd user service on Linux (`~/.config/systemd/user/context-drop.service`; logs with `journalctl --user -u context-drop`). It starts at login and restarts when it exits. The service runs this binary with the current shell's `PATH`, so it finds tmux, codex, and the rest. Installing again replaces it, `update` restarts it onto the new binary, and `leave` removes it. On a Linux server you don't stay logged in to, run `loginctl enable-linger` so it keeps running. `uninstall` stops and removes it; `status` says whether it is running.
+`context-drop setup` installs the service for you; these are the pieces. `install` runs the daemon with those flags as a launchd agent on macOS (`~/Library/LaunchAgents/dev.contextdrop.daemon.plist`, logging to `~/.context-drop/daemon.log`) or a systemd user service on Linux (`~/.config/systemd/user/context-drop.service`; logs with `journalctl --user -u context-drop`). It starts at login and restarts when it exits. The service runs this binary with the current shell's `PATH`, so it finds tmux, codex, and the rest. Installing again replaces it, `update` restarts it onto the new binary, and `leave` removes it. On a Linux server you don't stay logged in to, run `loginctl enable-linger` so it keeps running. `uninstall` stops and removes it; `status` says whether it is running.
 
 Once joined, `upload` defaults to the org's server when no endpoint is configured.
 
@@ -71,7 +118,7 @@ mac                              offline  0       mine     Avyay     Nov 20  3d
 
 ### `context-drop machines rm NAME... [--yes]`
 
-Take other machines out of the org, from any machine in it. It asks first (`Remove mac from dari? Its daemon disconnects and it has to join again. [y/N]`); `--yes` skips the question, and is needed where there is no terminal. A removed machine's credential stops working and its daemon disconnects, told which machine removed it; the org's Activity records the removal, the machine that asked, and the person who added that machine. To add the machine back, run `leave --force` and then `join` on it. To remove this machine, run `leave` on it.
+Take other machines out of the org, from any machine in it. It asks first (`Remove mac from dari? Its daemon disconnects and it has to join again. [y/N]`); `--yes` skips the question, and is needed where there is no terminal. A removed machine's credential stops working and its daemon disconnects, told which machine removed it; the org's Activity records the removal, the machine that asked, and the person who added that machine. To add the machine back, run `leave --force` and then `setup` on it. To remove this machine, run `leave` on it.
 
 Who may:
 
@@ -119,7 +166,7 @@ Run a mod. Flags fill its input and are converted to the input's types (a repeat
 
 #### Tools for agents
 
-Say yes to Context Drop's tools in `init`, `join`, or `setup agents`, and agents get `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools (`read` returns the text `context-drop read` prints, then its cursor). They are told when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue.
+With Context Drop's tools, which `setup` and `setup agents` add, agents get `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools (`read` returns the text `context-drop read` prints, then its cursor). They are told when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue.
 
 The tools come from `context-drop mcp`, an MCP server on standard input and output that harnesses run. It is not listed in `--help`; to wire a harness by hand, give it that command.
 
@@ -137,7 +184,7 @@ Remove this machine from the org and revoke its credential. `--force` forgets th
 
 ### Across the org
 
-- `list` shows every agent in the org, most recently active first, each main agent followed by its subagents. `--machine M` and `--cwd PATH` (that directory or below) narrow it, as does `--agent KIND`; `--local` shows only this machine with local IDs, as before joining. `--in`, `--session`, `--window`, and `--pane` need `--local` for now. `--json` prints `Agent` objects: `id`, `machine`, `kind`, `role` (`main`, `subagent`), `parent`, `root`, `agent_type`, `status` (including `offline`), `cwd`, `name`, `location`, `location_label`, `started_at`, `last_active`.
+- `list` shows every agent in the org, most recently active first, each main agent followed by its subagents. `--machine M` and `--cwd PATH` (that directory or below) narrow it, as does `--agent KIND`; `--local` shows every session on this machine with local IDs, as before joining, and a `NETWORK` column: `added` for the ones put on the org's network with `share`, `folder` or `all` where the machine shares them anyway, and `-` for the rest (`network` in `--json`, empty for the rest). `--in`, `--session`, `--window`, and `--pane` need `--local` for now. `--json` prints `Agent` objects: `id`, `machine`, `kind`, `role` (`main`, `subagent`), `parent`, `root`, `agent_type`, `status` (including `offline`), `cwd`, `name`, `location`, `location_label`, `started_at`, `last_active`.
 - `read MACHINE/SESSION` reads that agent wherever it runs. It shows the current context run, from the last compaction on; `--all` shows every run, `-n` the last N messages with the tool calls among them, and `--after CURSOR` only entries newer than the `cursor` a previous `read --json` returned. `--json` prints `{agent, run, runs, entries, cursor}`; a tool call is an entry `{type: "tool", name, input, result, failed}`. A tool call carries the time it was made, so a result that arrives after a read is not in later `--after` reads past that call. `--screen` works for this machine's agents only.
 - `send MACHINE/SESSION MESSAGE` delivers through the owning machine's daemon; the server sets the sender to this machine's name, so no machine can speak as another; `--from NAME` only adds a label in front (`NAME@machine`). When an agent sends, the recipient is told its org ID (`laptop/cc-1a2b3c4d`) to reply to. `--wait` works for one agent on another machine: it reads that agent until it has answered and settled. `send --all` goes to every connected main agent in the org, narrowed by `--machine`, `--cwd`, and `--agent`; `--local` keeps it to this machine. `--file` works only for this machine's agents; use `upload` for a link. An org ID for one of this machine's own agents is delivered locally, without the server.
 
@@ -197,7 +244,7 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 - Sessions that are `working` or `blocked`, and your own session, are refused unless `--force`. Subagents cannot be stopped on their own.
 
 
-### `context-drop start AGENT [--cwd DIR] [--in tmux|herdr|rex|desktop] [--session S] [--window W] [--pane P] [--name NAME] [--command CMD] [--prompt TEXT] [--wait] [--trust] [-- AGENT_ARGS...]`
+### `context-drop start AGENT [--cwd DIR] [--in tmux|herdr|rex|desktop] [--session S] [--window W] [--pane P] [--name NAME] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
 Start `claude`, `codex`, `pi`, or `opencode` in a new terminal and print its ID once it appears in `context-drop list`.
 
@@ -214,6 +261,7 @@ Start `claude`, `codex`, `pi`, or `opencode` in a new terminal and print its ID 
 - `--cwd` defaults to the current directory, and `--name` labels the window, tab, or block (default `AGENT-DIRNAME`). A tmux split has no label.
 - `--command` (or `launch_command`) is the command line that starts the agent. `{agent}` becomes the agent name, so `dari {agent}` runs `dari claude`, `dari codex`, and so on. Without it, the agent's executable runs directly. Arguments after `--` are appended.
 - `--prompt` sends a first message once the agent is up, and `--wait` prints the reply. OpenCode gets the prompt on its command line, because it only creates a session when it receives one.
+- `--share` adds the agent to the org's network once it is up, as [`context-drop share`](#context-drop-share-target---json) does.
 - `--timeout` (default 60s) bounds the wait for the agent to appear. If it does not appear in time, `start` prints the pane and exits. If a prompt was given, it fails because the prompt was not sent.
 - While it waits, `start` reads the new pane. If the agent stops at a folder-trust prompt (Claude Code, Codex) or a first-run screen such as a login, `start` says so on stderr at once and keeps waiting, so you can answer it in the pane. If it is still there at the timeout, `start` reports it instead of timing out silently, and with `--prompt` it fails without typing the prompt into the dialog.
 - `--trust` answers a folder-trust prompt by choosing the option that trusts the folder (it presses Down until that option is selected, then Enter). It never answers login screens, and it never picks an option that also waives approvals.
@@ -222,28 +270,22 @@ Start `claude`, `codex`, `pi`, or `opencode` in a new terminal and print its ID 
 
 `--json` prints the launch result: `mux`, `pane`, `location`, `command`, `registered`, `session`, and `status`, one of `registered`, `waiting_for_trust`, `waiting_for_setup`, `not_registered`, or `started` (with `--timeout 0`).
 
-### `context-drop setup`
+### `context-drop setup agents [--agents LIST] [--no-mcp] [--no-reply] [--yes] [--json]`
 
-Interactive setup in the terminal. It covers:
+The harness step of [`setup`](#context-drop-setup) by itself. For the agent harnesses installed here it can make two changes, and makes only the ones that are missing:
 
-1. The launcher: the multiplexer and the launch command.
-2. Uploads: the main server or one you run.
-3. The Pi extension, if Pi is installed.
-
-It writes `~/.context-drop/config.toml` at the end. Cancelling saves nothing. Bare `context-drop` offers it at a terminal when nothing is configured.
-
-### `context-drop setup agents [--yes] [--no-mcp]`
-
-Ask two things about the agent harnesses installed here, changing only what is missing:
-
-| Harness | Add Context Drop's tools (MCP)? | Let agents run `context-drop reply` without asking? |
+| Harness | Context Drop's tools | Replies without asking |
 | --- | --- | --- |
 | Claude Code | `claude mcp add --scope user context-drop -- context-drop mcp` | `Bash(context-drop reply:*)` in `permissions.allow` of `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`). The rest of the file is left as it was. |
 | Codex | `codex mcp add context-drop -- context-drop mcp` | `~/.codex/rules/context-drop.rules` allowing `context-drop reply`. |
 | OpenCode | The MCP server in `~/.config/opencode/opencode.json`. | Nothing: OpenCode runs commands without asking unless you set `permission.bash`; if you have, allow `context-drop reply *` there. |
 | Pi | The Context Drop extension (as `setup pi`), which is how Pi gets Context Drop. | Nothing: Pi does not ask before running commands. |
 
-The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. Each question lists its changes first. `--yes` makes every change without asking, and outside a terminal it is required; `--no-mcp` leaves the tools out, Pi's extension included. Restart running agents to pick the changes up.
+The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. At a terminal it is one page: check the harnesses and the two parts, and it lists each file it would change before you confirm. With no terminal it needs `--yes`. `--agents claude,codex` limits the harnesses, `--no-mcp` leaves the tools out (Pi's extension included), and `--no-reply` leaves the permission out. Restart running agents to pick the changes up.
+
+### `context-drop setup launcher`
+
+Pages for how `start` opens agents (the multiplexer and the launch command) and where uploads go (the main server or one you run). It writes `~/.context-drop/config.toml` at the end; cancelling saves nothing. It needs a terminal.
 
 ### `context-drop setup pi [--print]`
 

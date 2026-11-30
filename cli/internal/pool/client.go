@@ -29,7 +29,7 @@ type Membership struct {
 func MembershipPath(home string) string { return filepath.Join(home, "org.json") }
 
 // ErrNotJoined means this machine has not joined an org.
-var ErrNotJoined = errors.New("this machine has not joined an org; run `context-drop join`")
+var ErrNotJoined = errors.New("this machine has not joined an org; run `context-drop setup`")
 
 // LoadMembership reads the saved membership.
 func LoadMembership(home string) (Membership, error) {

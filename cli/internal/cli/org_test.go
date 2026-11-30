@@ -96,8 +96,8 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	remote := &remoteMachine{}
 	go pool.Daemon{Membership: devbox, Local: remote, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 
-	out, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", token)
-	if err != nil || !strings.Contains(out, "Joined org acme as laptop") {
+	out, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents", token)
+	if err != nil || !strings.Contains(out, "Joined acme as laptop") {
 		t.Fatalf("join: %q, %v", out, err)
 	}
 	if _, _, err := executeRoot(t, "join", "--server", srv.URL, token); err == nil || !strings.Contains(err.Error(), "already in org") {
@@ -162,9 +162,6 @@ func TestOrgIDsAreNeverLocalIDs(t *testing.T) {
 	}
 	if m, s, ok := pool.SplitID("avyay-mbp/cc-1234abcd"); !ok || m != "avyay-mbp" || s != "cc-1234abcd" {
 		t.Errorf("SplitID = %q %q %v", m, s, ok)
-	}
-	if _, _, err := executeRoot(t, "daemon"); err == nil || !strings.Contains(err.Error(), "--share") {
-		t.Errorf("daemon without a share choice: %v", err)
 	}
 	var buf bytes.Buffer
 	printEntries(&buf, []pool.Entry{{Type: "compacted", Trigger: "auto"}})

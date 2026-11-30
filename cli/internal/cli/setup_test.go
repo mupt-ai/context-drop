@@ -1,19 +1,26 @@
 package cli
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	"contextdrop.dev/context-drop/internal/config"
-	"github.com/spf13/cobra"
 )
 
-// runWizard runs setup with scripted answers (one per line) and returns the saved config file.
-func runWizard(t *testing.T, env map[string]string, answers ...string) (string, string) {
+// The launcher wizard's pages, by their titles.
+const (
+	askLauncher = "Set Up the Agent Launcher?"
+	askOpenIn   = "Open new agents in"
+	askStartBy  = "Start agents by"
+	askUploads  = "Set Up Uploads?"
+	askServer   = "Which upload server?"
+)
+
+// runWizard runs `setup launcher` at a terminal with what a person answers on each page, and returns
+// the saved config file and what was left on the screen.
+func runWizard(t *testing.T, answers ...press) (saved, screen string) {
 	t.Helper()
 	path := useTempCLIConfig(t)
 	oldLook, oldGet := lookPath, getenv
@@ -25,29 +32,24 @@ func runWizard(t *testing.T, env map[string]string, answers ...string) (string, 
 		}
 		return "", errors.New("not found")
 	}
-	getenv = func(k string) string { return env[k] }
-	var out bytes.Buffer
-	cmd := &cobra.Command{}
-	cmd.SetIn(strings.NewReader(strings.Join(answers, "\n") + "\n"))
-	cmd.SetOut(&out)
-	cmd.SetContext(context.Background())
-	if err := runSetup(cmd, newPrompter(cmd)); err != nil {
+	getenv = func(string) string { return "" }
+	_, screen, err := atTerminal(t, answers, "setup", "launcher")
+	if err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(data), out.String()
+	return string(data), screen
 }
 
 func TestSetupRexThroughDari(t *testing.T) {
-	saved, _ := runWizard(t, nil,
-		"",  // set up the launcher
-		"4", // Rex block (options: whichever, tmux, herdr, rex)
-		"2", // through dari
-		"n", // skip uploads
-	)
+	saved, _ := runWizard(t,
+		press{askLauncher, "\r"}, // yes
+		press{askOpenIn, "4"},    // Rex block (options: whichever, tmux, herdr, rex)
+		press{askStartBy, "2"},   // through dari
+		press{askUploads, "2"})   // no
 	for _, want := range []string{`launch_in = "rex"`, `launch_command = "dari {agent}"`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("config missing %s:\n%s", want, saved)
@@ -57,25 +59,26 @@ func TestSetupRexThroughDari(t *testing.T) {
 
 func TestSetupCancelSavesNothing(t *testing.T) {
 	path := useTempCLIConfig(t)
-	cmd := &cobra.Command{}
-	cmd.SetIn(strings.NewReader("\n2\n")) // input ends mid-way through the launcher, as when the user quits
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetContext(context.Background())
-	if err := runSetup(cmd, newPrompter(cmd)); !errors.Is(err, errAborted) {
-		t.Fatalf("err = %v", err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("config was written: %v", err)
+	for name, last := range map[string]string{
+		"esc on a later page":  "\x1b",
+		"the terminal closing": "",
+	} {
+		answers := []press{{askLauncher, "\r"}, {askOpenIn, "2"}, {askStartBy, last}}
+		if _, _, err := atTerminal(t, answers, "setup", "launcher"); !errors.Is(err, errAborted) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s: config was written: %v", name, err)
+		}
 	}
 }
 
 func TestSetupWithAllDefaultsIsNotOfferedAgain(t *testing.T) {
-	saved, _ := runWizard(t, nil,
-		"",  // set up the launcher
-		"1", // whichever I'm running in
-		"1", // run agents directly
-		"n", // skip uploads
-	)
+	saved, _ := runWizard(t,
+		press{askLauncher, "\r"},
+		press{askOpenIn, "\r"},  // whichever I'm running in
+		press{askStartBy, "\r"}, // run agents directly
+		press{askUploads, "2"})
 	if !strings.Contains(saved, "setup_done = true") {
 		t.Fatalf("config = %s", saved)
 	}
@@ -113,18 +116,14 @@ func TestSetupUploadsToMainServerWithoutToken(t *testing.T) {
 		}
 		return nil
 	}
-	saved, out := runWizard(t, nil,
-		"n", // skip the launcher
-		"y", // set up uploads
-		"1", // the main server
-	)
+	saved, screen := runWizard(t, press{askLauncher, "2"}, press{askUploads, "1"}, press{askServer, "1"}) // the main server
 	for _, want := range []string{`endpoint = "https://contextdrop.dev"`, `upload_token = ""`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("config missing %s:\n%s", want, saved)
 		}
 	}
-	if !strings.Contains(out, "Checking https://contextdrop.dev") {
-		t.Errorf("output = %s", out)
+	if !strings.Contains(screen, "✓ Checking https://contextdrop.dev") {
+		t.Errorf("screen = %s", screen)
 	}
 }
 
@@ -133,19 +132,16 @@ func TestSetupGeneratesTokenForSelfHostedServer(t *testing.T) {
 	t.Cleanup(func() { checkEndpoint, newUploadToken = oldCheck, oldGen })
 	checkEndpoint = func(string) error { return errors.New("connection refused") }
 	newUploadToken = func() (string, error) { return "generated-123", nil }
-	saved, out := runWizard(t, nil,
-		"n",
-		"y",
-		"2",                          // a server I run
-		"https://files.example.com/", // trailing slash is trimmed
-		"y",                          // generate a token
-	)
+	saved, screen := runWizard(t, press{askLauncher, "2"}, press{askUploads, "1"},
+		press{askServer, "2"},                               // a server I run
+		press{"Server URL", "https://files.example.com/\r"}, // the trailing slash is trimmed
+		press{"Generate a token for this server?", "1"})
 	for _, want := range []string{`endpoint = "https://files.example.com"`, `upload_token = "generated-123"`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("config missing %s:\n%s", want, saved)
 		}
 	}
-	if !strings.Contains(out, "CONTEXT_DROP_UPLOAD_TOKEN=generated-123") || !strings.Contains(out, "saved anyway") {
-		t.Errorf("output = %s", out)
+	if !strings.Contains(screen, "CONTEXT_DROP_UPLOAD_TOKEN=generated-123") || !strings.Contains(screen, "Saved anyway") {
+		t.Errorf("screen = %s", screen)
 	}
 }

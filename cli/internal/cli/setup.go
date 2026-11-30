@@ -1,18 +1,14 @@
 package cli
 
 import (
-	"bufio"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -40,135 +36,29 @@ func isTerminal(v any) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-// setupUI is how the wizard asks questions: a TUI at a terminal, a scripted
-// prompter in tests. Every method returns errAborted when the user cancels.
-type setupUI interface {
-	choose(title, desc string, options []string, def int) (int, error)
-	ask(title, desc, def string, validate func(string) error) (string, error)
-	secret(title, desc string, validate func(string) error) (string, error)
-	confirm(title, desc string, def bool) (bool, error)
-	note(text string)
-	run(title string, work func() error) error
-	close()
-}
-
 var errAborted = errors.New("setup cancelled; nothing was saved")
 
-// prompter asks plain line-based questions; tests script it.
-type prompter struct {
-	in  *bufio.Reader
-	out io.Writer
-}
-
-func newPrompter(cmd *cobra.Command) *prompter {
-	return &prompter{in: bufio.NewReader(cmd.InOrStdin()), out: cmd.OutOrStdout()}
-}
-
-func (p *prompter) line() (string, error) {
-	s, err := p.in.ReadString('\n')
-	if err != nil && s == "" {
-		return "", errAborted
-	}
-	return strings.TrimSpace(s), nil
-}
-
-func (p *prompter) ask(title, desc, def string, validate func(string) error) (string, error) {
-	if desc != "" {
-		fmt.Fprintln(p.out, desc)
-	}
-	for {
-		fmt.Fprintf(p.out, "%s [%s]: ", title, def)
-		a, err := p.line()
-		if err != nil {
-			return "", err
-		}
-		if a == "" {
-			a = def
-		}
-		if validate != nil {
-			if err := validate(a); err != nil {
-				fmt.Fprintln(p.out, err)
-				continue
-			}
-		}
-		return a, nil
-	}
-}
-
-func (p *prompter) secret(title, desc string, validate func(string) error) (string, error) {
-	return p.ask(title, desc, "", validate)
-}
-
-func (p *prompter) confirm(title, desc string, def bool) (bool, error) {
-	d := "n"
-	if def {
-		d = "y"
-	}
-	a, err := p.ask(title+" (y/n)", desc, d, nil)
-	return strings.HasPrefix(strings.ToLower(a), "y"), err
-}
-
-func (p *prompter) choose(title, desc string, options []string, def int) (int, error) {
-	fmt.Fprintln(p.out, title)
-	for i, o := range options {
-		fmt.Fprintf(p.out, "  %d) %s\n", i+1, o)
-	}
-	a, err := p.ask("Choose", desc, strconv.Itoa(def+1), func(a string) error {
-		if n, err := strconv.Atoi(a); err != nil || n < 1 || n > len(options) {
-			return fmt.Errorf("enter a number from 1 to %d", len(options))
-		}
-		return nil
-	})
-	n, _ := strconv.Atoi(a)
-	return n - 1, err
-}
-
-func (p *prompter) note(text string) { fmt.Fprintln(p.out, text) }
-
-func (p *prompter) close() {}
-
-func (p *prompter) run(title string, work func() error) error {
-	err := work()
-	if err != nil {
-		fmt.Fprintf(p.out, "✗ %s\n", title)
-	} else {
-		fmt.Fprintf(p.out, "✓ %s\n", title)
-	}
-	return err
-}
-
-// runSetup walks through the launcher, uploads, and the Pi extension and saves the
-// result. Cancelling at any point saves nothing.
-func runSetup(cmd *cobra.Command, ui setupUI) error {
+// runLauncherSetup walks through how `start` opens agents and where uploads go, and saves the result.
+// Cancelling at any point saves nothing.
+func runLauncherSetup(cmd *cobra.Command) error {
+	ui := newTUI(cmd, "The launcher and uploads")
 	defer ui.close()
 	cfg, err := config.LoadCLIConfigFile()
 	if err != nil {
 		return err
 	}
-	if ok, err := ui.confirm("Set up the agent launcher?", "Used by `context-drop start`.", true); err != nil {
+	if ok, err := ui.confirm("Set Up the Agent Launcher?", "Used by `context-drop start`.", true); err != nil {
 		return err
 	} else if ok {
 		if cfg.LaunchIn, cfg.LaunchCommand, err = setupLauncher(ui, cfg.LaunchIn, cfg.LaunchCommand); err != nil {
 			return err
 		}
 	}
-	if ok, err := ui.confirm("Set up uploads?", "For `context-drop upload` links. Uses the main server by default.", true); err != nil {
+	if ok, err := ui.confirm("Set Up Uploads?", "For `context-drop upload` links. Uses the main server by default.", true); err != nil {
 		return err
 	} else if ok {
 		if err := setupUploads(ui, &cfg); err != nil {
 			return err
-		}
-	}
-	installPi := false
-	var piPath string
-	if _, err := lookPath("pi"); err == nil {
-		if env, err := newEnv(); err == nil {
-			piPath = env.PiExtensionPath()
-			if _, statErr := os.Stat(piPath); statErr != nil {
-				if installPi, err = ui.confirm("Install the Pi extension?", "Lets context-drop message Pi sessions in any terminal.", true); err != nil {
-					return err
-				}
-			}
 		}
 	}
 	cfg.SetupDone = true
@@ -176,17 +66,55 @@ func runSetup(cmd *cobra.Command, ui setupUI) error {
 		return err
 	}
 	path, _ := config.CLIConfigPath()
-	ui.note(green("✓ Saved " + path))
-	if installPi {
-		if err := os.MkdirAll(filepath.Dir(piPath), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(piPath, agents.PiExtension, 0o644); err != nil {
-			return err
-		}
-		ui.note(green("✓ Installed the Pi extension") + gray(" (restart running Pi sessions to load it)"))
-	}
+	ui.step("saved", "Saved "+shortPath(path))
 	return nil
+}
+
+func newSetupLauncherCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "launcher",
+		Short: "Choose how `start` opens agents, and where uploads go",
+		Long: "Walks through how `context-drop start` opens agents (tmux, herdr, or Rex; directly or through a wrapper\n" +
+			"such as `dari {agent}`) and which server `context-drop upload` uses. Saves the answers to\n" +
+			"~/.context-drop/config.toml; cancelling saves nothing.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !hasTerminal(cmd) {
+				return fmt.Errorf("setup launcher asks its questions at a terminal; without one, edit ~/.context-drop/config.toml (see docs/cli.md)")
+			}
+			return runLauncherSetup(cmd)
+		},
+	}
+}
+
+func newSetupPiCommand() *cobra.Command {
+	var printOnly bool
+	cmd := &cobra.Command{
+		Use:   "pi",
+		Short: "Install the Pi extension that lists and messages Pi sessions",
+		Long: "Writes the Context Drop extension to ~/.pi/agent/extensions/context-drop.ts. Pi sessions started after\n" +
+			"this publish themselves to ~/.context-drop/pi and accept messages from `context-drop send`.\n" +
+			"`context-drop setup` installs it too.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if printOnly {
+				_, err := cmd.OutOrStdout().Write(agents.PiExtension)
+				return err
+			}
+			env, err := newEnv()
+			if err != nil {
+				return err
+			}
+			path := env.PiExtensionPath()
+			if err := writeFile(path, agents.PiExtension, 0o644); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "installed %s; restart running pi sessions to load it\n", path)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&printOnly, "print", false, "print the extension instead of installing it")
+	return cmd
 }
 
 // mainServer is the hosted Context Drop server uploads default to.
@@ -194,7 +122,7 @@ const mainServer = "https://contextdrop.dev"
 
 // setupUploads uses the public main server without credentials. Private servers
 // can optionally use a shared upload token.
-func setupUploads(ui setupUI, cfg *config.CLIConfig) error {
+func setupUploads(ui *tui, cfg *config.CLIConfig) error {
 	def := 0
 	if cfg.Endpoint != "" && cfg.Endpoint != mainServer {
 		def = 1
@@ -217,8 +145,8 @@ func setupUploads(ui setupUI, cfg *config.CLIConfig) error {
 		}
 	}
 	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
-	if err := ui.run("Checking "+endpoint, func() error { return checkEndpoint(endpoint) }); err != nil {
-		ui.note(red(oneLineErr(err)) + gray(" (saved anyway; uploads will fail until it responds)"))
+	if err := ui.runWork("Checking "+endpoint, func() error { return checkEndpoint(endpoint) }); err != nil {
+		ui.note(gray("  Saved anyway; uploads will fail until it responds."))
 	}
 	previousEndpoint := cfg.Endpoint
 	cfg.Endpoint = endpoint
@@ -248,7 +176,8 @@ func setupUploads(ui setupUI, cfg *config.CLIConfig) error {
 				return err
 			}
 			cfg.UploadToken = token
-			ui.note(green("✓ Generated a token. Start your server with this value:") + "\n  CONTEXT_DROP_UPLOAD_TOKEN=" + token)
+			ui.step("token", "Generated a token. Start your server with this value:")
+			ui.note("    CONTEXT_DROP_UPLOAD_TOKEN=" + token)
 			return nil
 		}
 	}
@@ -283,15 +212,7 @@ var newUploadToken = func() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func oneLineErr(err error) string {
-	s := strings.Join(strings.Fields(err.Error()), " ")
-	if len(s) > 200 {
-		s = s[:199] + "…"
-	}
-	return "✗ " + s
-}
-
-func setupLauncher(ui setupUI, curIn, curCmd string) (string, string, error) {
+func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
 	options := []string{"Whichever I'm running in"}
 	values := []string{""}
 	for _, m := range agents.Multiplexers {
@@ -366,20 +287,4 @@ func indexOf(list []string, v string) int {
 	return 0
 }
 
-// offerSetup asks whether to run setup when the user is at a terminal.
-func offerSetup(cmd *cobra.Command, why string) (bool, error) {
-	if !isInteractive(cmd) {
-		return false, nil
-	}
-	ui := newTermUI(cmd)
-	defer ui.close()
-	ok, err := ui.confirm(why, "Set it up now?", true)
-	if err != nil || !ok {
-		return false, nil
-	}
-	return true, runSetup(cmd, ui)
-}
-
-func green(s string) string { return ansiGreen + s + ansiReset }
-func red(s string) string   { return ansiRed + s + ansiReset }
-func gray(s string) string  { return ansiGray + s + ansiReset }
+func gray(s string) string { return ansiGray + s + ansiReset }
