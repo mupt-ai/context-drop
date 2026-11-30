@@ -185,10 +185,9 @@ Ask two things about the agent harnesses installed here, changing only what is m
 | Claude Code | `claude mcp add --scope user context-drop -- context-drop mcp` | `Bash(context-drop reply:*)` in `permissions.allow` of `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`). The rest of the file is left as it was. |
 | Codex | `codex mcp add context-drop -- context-drop mcp` | `~/.codex/rules/context-drop.rules` allowing `context-drop reply`. |
 | OpenCode | The MCP server in `~/.config/opencode/opencode.json`. | Nothing: OpenCode runs commands without asking unless you set `permission.bash`; if you have, allow `context-drop reply *` there. |
+| Pi | The Context Drop extension (as `setup pi`), which is how Pi gets Context Drop. | Nothing: Pi does not ask before running commands. |
 
-Where Pi is installed, a third question offers the Context Drop extension (as `setup pi`). Pi does not ask before running commands.
-
-The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. Each question lists its changes first. `--yes` makes every change without asking, and outside a terminal it is required; `--no-mcp` leaves the tools out. Restart running agents to pick the changes up.
+The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. Each question lists its changes first. `--yes` makes every change without asking, and outside a terminal it is required; `--no-mcp` leaves the tools out, Pi's extension included. Restart running agents to pick the changes up.
 
 ### `context-drop setup pi [--print]`
 
