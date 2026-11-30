@@ -537,7 +537,7 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	if who == "" {
 		who = "someone"
 	}
-	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: context-drop send %s%s \"...\"",
+	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: context-drop reply %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
 	for _, id := range rt.Agents {
 		if perr := e.host.Deliver(ctx, org, id, text, who+" on Linear"); perr != nil {

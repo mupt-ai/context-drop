@@ -10,15 +10,26 @@ A `TARGET` is an ID, a native session ID, a unique prefix of either, or a sessio
 
 An org is a pool of agents across many machines. Each machine joins once; from then on `list`, `read`, and `send` work across the whole org, and agents have org IDs like `avyay-mbp/cc-49901f7f` (`<machine>/<session>`).
 
-### `context-drop join TOKEN [--server URL] [--name NAME]`
+### `context-drop join TOKEN [--server URL] [--name NAME] [--share DIR... | --share-all] [--read-only] [--yes] [--no-daemon] [--no-agents]`
 
 Exchange an org's join token for a credential for this machine, saved with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
 
+Then `join` sets up the machine, so nothing else is needed:
+
+1. **The daemon**, installed as a background service (`daemon install`) that shares what `--share` or `--share-all` names. At a terminal without either flag, `join` asks, offering `~/code` when it exists.
+2. **Every agent harness installed here** (`setup agents`): the MCP server, and permission for agents to run `context-drop reply`. `join` lists the changes and asks first; `--yes` makes them without asking.
+
+Run outside a terminal without `--share`/`--share-all` and `--yes`, `join` only joins and prints the commands for the rest. `--no-daemon` and `--no-agents` skip a step.
+
 ### `context-drop daemon (--share DIR... | --share-all) [--read-only]`
 
-Keep this machine connected to its org: report its shared agents every 2 seconds (whenever the list changes, and at least every 30 seconds) and answer `read` and `send` for them. It holds one outbound WebSocket, so the machine needs no open port, and reconnects with backoff when the connection drops. While it is not running, the machine's agents show as `offline` to the rest of the org. It runs in the foreground; run it under your own service manager for now.
+Keep this machine connected to its org: report its shared agents every 2 seconds (whenever the list changes, and at least every 30 seconds) and answer `read` and `send` for them. It holds one outbound WebSocket, so the machine needs no open port, and reconnects with backoff when the connection drops. While it is not running, the machine's agents show as `offline` to the rest of the org. It runs in the foreground; `daemon install` runs it in the background instead.
 
 A shared agent can be read by anyone in the org and, unless `--read-only`, sent instructions it may act on with its own permissions, so the daemon makes you choose what to share: `--share DIR` (repeatable; `~` is expanded) shares agents working in that directory or below it, and `--share-all` shares every agent on the machine. To the org, an agent that is not shared looks like one that does not exist. `--read-only` refuses every message from the org.
+
+### `context-drop daemon install (--share DIR... | --share-all) [--read-only]`, `daemon uninstall`, `daemon status`
+
+`install` runs the daemon with those flags as a launchd agent on macOS (`~/Library/LaunchAgents/dev.contextdrop.daemon.plist`, logging to `~/.context-drop/daemon.log`) or a systemd user service on Linux (`~/.config/systemd/user/context-drop.service`; logs with `journalctl --user -u context-drop`). It starts at login and restarts when it exits. The service runs this binary with the current shell's `PATH`, so it finds tmux, codex, and the rest. Installing again replaces it, `update` restarts it onto the new binary, and `leave` removes it. On a Linux server you don't stay logged in to, run `loginctl enable-linger` so it keeps running. `uninstall` stops and removes it; `status` says whether it is running.
 
 Once joined, `upload` defaults to the org's server when no endpoint is configured.
 
@@ -82,6 +93,10 @@ Print the last `N` transcript messages (default 20, `0` for all). Tool calls app
 
 `--screen` prints the last `N` lines (default 40) of the tmux, herdr, or Rex pane the session runs in instead. Use it to see prompts and dialogs that never reach the transcript.
 
+### `context-drop reply TARGET MESSAGE... [--wait] [--timeout D]`
+
+`send` for people only: TARGET is `#channel`, `@person`, `slack:CHANNEL/TS`, or `linear:ENG-123`, and any agent target is refused. Because it can only reach people, harnesses can let agents run it without asking (`setup agents`), and the messages people send agents name it as the way to answer. `--wait` prints the first replies on Slack.
+
 ### `context-drop send --ask TARGET QUESTION...`
 
 Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts and its replies, up to about 100k tokens) goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers; machines shared `--read-only` answer too, since nothing changes.
@@ -144,6 +159,19 @@ Interactive setup in the terminal. It covers:
 3. The Pi extension, if Pi is installed.
 
 It writes `~/.context-drop/config.toml` at the end. Cancelling saves nothing. Bare `context-drop` offers it at a terminal when nothing is configured.
+
+### `context-drop setup agents [--yes]`
+
+Set up every agent harness installed here to use the org, changing only what is missing:
+
+| Harness | Changes |
+| --- | --- |
+| Claude Code | `claude mcp add --scope user context-drop -- context-drop mcp`, and `Bash(context-drop reply:*)` in `permissions.allow` of `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`). The rest of the file is left as it was. |
+| Codex | `codex mcp add context-drop -- context-drop mcp`, and `~/.codex/rules/context-drop.rules` allowing `context-drop reply`. |
+| OpenCode | The MCP server in `~/.config/opencode/opencode.json`. OpenCode runs commands without asking unless you set `permission.bash`; if you have, allow `context-drop reply *` there. |
+| Pi | The Context Drop extension (as `setup pi`). Pi does not ask before running commands. |
+
+The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. It lists the changes and asks first; outside a terminal it needs `--yes`. Restart running agents to pick the changes up.
 
 ### `context-drop setup pi [--print]`
 

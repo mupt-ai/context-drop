@@ -933,7 +933,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if !dm {
 		where = "a thread in <#" + ev.Channel + ">"
 	}
-	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop send %s \"...\"",
+	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
 	var failed []string
 	for _, id := range agents {

@@ -214,6 +214,37 @@ func newReadCommand() *cobra.Command {
 	return cmd
 }
 
+func newReplyCommand() *cobra.Command {
+	var wait bool
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use:   "reply TARGET MESSAGE...",
+		Short: "Answer a person on Slack or Linear",
+		Long: "Post MESSAGE to people: #channel, @person (their DM with the org's Slack app), slack:CHANNEL/TS (a thread),\n" +
+			"or linear:ENG-123 (a comment on the issue). Use - as MESSAGE to read it from stdin. It is `send` for people\n" +
+			"only, never for agents, so a harness can let agents run it without asking: `context-drop setup agents`\n" +
+			"allows it. --wait prints the first replies on Slack.",
+		Args: cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !pool.IsPeopleTarget(args[0]) {
+				return fmt.Errorf("reply is for people: #channel, @person, slack:CHANNEL/TS, or linear:ISSUE; use `context-drop send` for %s", args[0])
+			}
+			text := strings.Join(args[1:], " ")
+			if text == "-" {
+				data, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				text = string(data)
+			}
+			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "", wait, timeout)
+		},
+	}
+	cmd.Flags().BoolVar(&wait, "wait", false, "on Slack, wait for a reply and print it")
+	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long --wait waits")
+	return cmd
+}
+
 func newSendCommand() *cobra.Command {
 	var from string
 	var files []string
@@ -482,7 +513,7 @@ func newSetupCommand() *cobra.Command {
 		},
 	}
 	pi.Flags().BoolVar(&printOnly, "print", false, "print the extension instead of installing it")
-	cmd.AddCommand(pi)
+	cmd.AddCommand(pi, newSetupAgentsCommand())
 	return cmd
 }
 
