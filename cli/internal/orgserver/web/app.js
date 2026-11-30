@@ -79,7 +79,7 @@ function initials(name) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
 }
 
-const KINDS = { claude: "Claude Code", codex: "Codex", pi: "Pi", opencode: "OpenCode" };
+const KINDS = { claude: "Claude Code", codex: "Codex", pi: "Pi", opencode: "OpenCode", muse: "Muse Code", agy: "Antigravity" };
 const STATUSES = { working: "Working", idle: "Idle", blocked: "Blocked", unknown: "Unknown", offline: "Offline", online: "Online" };
 
 function status(kind, label) {

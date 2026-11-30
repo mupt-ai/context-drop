@@ -123,7 +123,7 @@ func TestAgentArgv(t *testing.T) {
 			t.Errorf("agentArgv(%+v) = %q, %v; want %q", c.opts, argv, err, c.want)
 		}
 	}
-	if _, err := agentArgv(env, LaunchOptions{Kind: "muse"}); err == nil {
+	if _, err := agentArgv(env, LaunchOptions{Kind: "hermes"}); err == nil {
 		t.Error("unsupported agent accepted")
 	}
 	if _, err := agentArgv(env, LaunchOptions{Kind: Claude, Command: `claude "open`}); err == nil {

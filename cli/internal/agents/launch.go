@@ -89,9 +89,9 @@ func DefaultMux(env *Env) (string, error) {
 // agentArgv builds the command that starts an agent.
 func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 	switch opts.Kind {
-	case Claude, Codex, Pi, OpenCode:
+	case Claude, Codex, Pi, OpenCode, Muse, Antigravity:
 	default:
-		return nil, fmt.Errorf("unsupported agent %q (want claude, codex, pi, or opencode)", opts.Kind)
+		return nil, fmt.Errorf("unsupported agent %q (want %s)", opts.Kind, strings.Join(Kinds, ", "))
 	}
 	argv := []string{env.Bin(opts.Kind)}
 	if strings.TrimSpace(opts.Command) != "" {
