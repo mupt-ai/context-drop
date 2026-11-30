@@ -164,4 +164,15 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	if code := b.call("GET", "state", true, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("state after the machine left: %d", code)
 	}
+	// A refused call never lets the next one through.
+	if code := newBrowser(t, o.srv.URL).call("GET", "state", true, nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("state with no session after a refused call: %d", code)
+	}
+	// Nor does it come back for a new machine that takes the same name.
+	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("GET", "state", true, nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("state after another machine took the name: %d", code)
+	}
 }

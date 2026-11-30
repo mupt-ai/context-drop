@@ -505,6 +505,9 @@ func (s *Store) Orgs() []string {
 
 // Leave removes a machine and revokes its credential.
 func (s *Store) Leave(org, machine string) error {
+	if err := s.exec(`DELETE FROM web_tokens WHERE org = ? AND machine = ?`, org, machine); err != nil {
+		return err
+	}
 	return s.exec(`DELETE FROM machines WHERE org = ? AND name = ?`, org, machine)
 }
 

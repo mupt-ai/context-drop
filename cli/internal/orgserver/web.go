@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"embed"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -32,14 +33,24 @@ CREATE TABLE IF NOT EXISTS web_tokens (
 	kind TEXT NOT NULL,
 	org TEXT NOT NULL,
 	machine TEXT NOT NULL,
+	cred_hash TEXT NOT NULL,
 	expires BIGINT NOT NULL
 )`
 
-// webToken mints a token of kind ("login" or "session") that speaks for a machine until ttl passes.
+// webToken mints a token of kind ("login" or "session") that speaks for a machine until ttl passes. It
+// is tied to the machine's credential, so it dies when the machine leaves, even if another machine
+// later joins under the same name.
 func (s *Store) webToken(kind, prefix, org, machine string, ttl time.Duration) (string, error) {
 	tok := prefix + secret()
-	_, err := s.db.Exec(`INSERT INTO web_tokens VALUES (?, ?, ?, ?, ?)`, hash(tok), kind, org, machine, time.Now().Add(ttl).UnixMilli())
-	return tok, err
+	res, err := s.db.Exec(`INSERT INTO web_tokens SELECT ?, ?, org, name, cred_hash, ? FROM machines WHERE org = ? AND name = ?`,
+		hash(tok), kind, time.Now().Add(ttl).UnixMilli(), org, machine)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", fmt.Errorf("machine %s %w in org %s", machine, ErrNotFound, org)
+	}
+	return tok, nil
 }
 
 // takeLogin spends a one-time sign-in token.
@@ -54,7 +65,7 @@ func (s *Store) webSession(tok string) (org, machine string, ok bool) {
 	if !strings.HasPrefix(tok, "cds_") {
 		return "", "", false
 	}
-	err := s.db.QueryRow(`SELECT w.org, w.machine FROM web_tokens w JOIN machines m ON m.org = w.org AND m.name = w.machine
+	err := s.db.QueryRow(`SELECT w.org, w.machine FROM web_tokens w JOIN machines m ON m.cred_hash = w.cred_hash
 		WHERE w.hash = ? AND w.kind = 'session' AND w.expires > ?`, hash(tok), time.Now().UnixMilli()).Scan(&org, &machine)
 	return org, machine, err == nil
 }
@@ -151,12 +162,12 @@ func (s *Server) webAPI(session bool, h func(http.ResponseWriter, *http.Request,
 		}
 		var c webCaller
 		if session {
-			ck, err := r.Cookie(webCookie)
-			if err == nil {
-				c.org, c.machine, session = s.store.webSession(ck.Value)
+			ok := false
+			if ck, err := r.Cookie(webCookie); err == nil {
+				c.org, c.machine, ok = s.store.webSession(ck.Value)
 				c.token = ck.Value
 			}
-			if err != nil || !session {
+			if !ok {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "sign in with `context-drop web` on a machine in your org")
 				return
 			}
