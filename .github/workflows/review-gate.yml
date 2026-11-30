@@ -1,0 +1,71 @@
+name: Review Gate
+
+# A PR needs a second pair of eyes before it merges: either another person
+# approves its head commit, or Cursor Bugbot passes on it. Neutral (Bugbot
+# found something) and skipped do not pass.
+#
+# The result is posted as the `review-gate` commit status on the PR's head
+# commit, because runs triggered by check_run execute on the default branch
+# and their own check would never attach to the PR.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+  check_run:
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: write
+
+jobs:
+  # Named apart from the `review-gate` status: a passing job check with the
+  # same name would satisfy the required check regardless of the status.
+  post-review-gate:
+    name: post-review-gate
+    if: github.event_name != 'check_run' || github.event.check_run.app.slug == 'cursor'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Post review-gate status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PRS: ${{ github.event_name == 'check_run' && join(github.event.check_run.pull_requests.*.number, ' ') || github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for pr in $PRS; do
+            read -r sha author < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.head.sha) \(.user.login)"')
+
+            # Latest decisive review per person, counted only on the head commit.
+            approver=$(gh api --paginate "repos/$REPO/pulls/$pr/reviews" | jq -rs --arg author "$author" --arg sha "$sha" '
+              add
+              | map(select(.user.type == "User" and .user.login != $author and .state != "COMMENTED"))
+              | group_by(.user.login) | map(last)
+              | map(select(.state == "APPROVED" and .commit_id == $sha))
+              | first | .user.login // empty')
+
+            bugbot=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Cursor%20Bugbot" --jq '
+              [.check_runs[] | select(.app.slug == "cursor")] | first
+              | if . == null then "missing" elif .status != "completed" then "running" else .conclusion end')
+
+            if [ -n "$approver" ]; then
+              state=success; description="Approved by $approver"
+            elif [ "$bugbot" = success ]; then
+              state=success; description="Cursor Bugbot passed"
+            elif [ "$bugbot" = missing ] || [ "$bugbot" = running ]; then
+              state=pending; description="Waiting for Cursor Bugbot or another person's approval"
+            else
+              state=failure; description="Cursor Bugbot is $bugbot: fix it or get another person's approval"
+            fi
+
+            echo "#$pr $sha: $state ($description)"
+            gh api "repos/$REPO/statuses/$sha" \
+              -f state="$state" -f context=review-gate \
+              -f description="$description" -f target_url="$RUN_URL" > /dev/null
+          done
