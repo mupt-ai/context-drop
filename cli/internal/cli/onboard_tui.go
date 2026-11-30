@@ -114,7 +114,7 @@ func (s *setupPages) steps() []pageStep {
 		{"name", before(func() bool { return joining() && f.name == "" }), s.askName},
 		{"connect", before(joining), s.connect},
 		{"share", func() bool { return daemon() && !p.shareFromFlags }, s.share},
-		{"folders", func() bool { return daemon() && !p.shareFromFlags && len(p.share.dirs) > 0 }, s.askFolders},
+		{"folders", func() bool { return daemon() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
 		{"accept", func() bool { return daemon() && !p.acceptFromFlags }, s.accept},
 		{"agents", before(func() bool {
 			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply
@@ -438,7 +438,7 @@ func (s *setupPages) share(first bool) (nav, error) {
 	switch {
 	case p.share.all:
 		page.cursor = 1
-	case len(p.share.dirs) > 0:
+	case !p.share.none:
 		page.cursor = 2
 	}
 	s.t.unstep("share")
@@ -450,15 +450,13 @@ func (s *setupPages) share(first bool) (nav, error) {
 	if page.cursor < 2 {
 		p.share.dirs = nil
 		s.t.step("share", "Sharing "+p.share.sharing())
-	} else if len(p.share.dirs) == 0 {
-		// The folders page is next; it opens with the first folder it offers checked.
-		p.share.dirs = s.folderSeeds()[:1]
 	}
+	// Folders are chosen on the next page.
 	return navNext, nil
 }
 
-// folderSeeds are the folders worth offering: where agents run on this machine now, then ~/code. There
-// is always at least one.
+// folderSeeds are the folders worth offering: where agents run on this machine now, then ~/code, or
+// failing both the folder setup was run in. There may be none.
 func (s *setupPages) folderSeeds() []string {
 	home, _ := userHome()
 	var seeds []string
@@ -497,8 +495,9 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 				dirs = append(dirs, abs)
 			}
 		}
-		for _, d := range dirs {
-			it := &checkItem{label: shortPath(d), checked: slices.ContainsFunc(p.share.dirs, func(have string) bool {
+		for i, d := range dirs {
+			// What the machine shares now is checked; on a machine that shares no folder yet, the first offered.
+			it := &checkItem{label: shortPath(d), checked: i == 0 && len(p.share.dirs) == 0 || slices.ContainsFunc(p.share.dirs, func(have string) bool {
 				abs, _ := expandDir(have)
 				return abs == d || have == d
 			})}

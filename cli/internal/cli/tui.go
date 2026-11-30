@@ -224,9 +224,9 @@ func (t *tui) refresh() {
 	}
 }
 
-// leaving takes the keys typed while a page waits for something, and reports whether one of them
-// leaves the page. The rest are dropped: an enter pressed while waiting must not answer the next page,
-// which nobody has read yet. A terminal that went away is noticed by the next page; what is running
+// leaving takes the keys typed while a page waits for something, or while no page is up, and reports
+// whether one of them leaves. The rest are dropped: an enter pressed while waiting must not answer the
+// next page, which nobody has read yet. A terminal that went away is noticed by the next page; what is running
 // finishes first.
 func (t *tui) leaving() nav {
 	t.mu.Lock()
@@ -326,10 +326,14 @@ func checkLines(entry string, width int) []string {
 	return lines
 }
 
-// run shows a page until a key sends setup somewhere else.
+// run shows a page until a key sends setup somewhere else. Only keys pressed once the page is up
+// answer it: whatever was typed while setup was busy between pages is dropped, as on a waiting page.
 func (t *tui) run(p page) nav {
 	t.open()
 	t.show = p.lines
+	if t.leaving() == navQuit {
+		return navQuit
+	}
 	for {
 		t.draw()
 		k := t.nextKey()
