@@ -166,7 +166,8 @@ function sync(parent, nodes) {
 
 // ———— Copying ————
 
-let copyTimer;
+// copyText copies text, then marks node's control copied for two seconds; each control keeps its own timer.
+const copyTimers = new WeakMap();
 async function copyText(text, node, done) {
   try {
     await navigator.clipboard.writeText(text);
@@ -174,13 +175,13 @@ async function copyText(text, node, done) {
     // No clipboard over plain HTTP: select the text so the person can copy it.
     return getSelection().selectAllChildren(node);
   }
-  clearTimeout(copyTimer);
+  clearTimeout(copyTimers.get(node));
   done(true);
   $("copy-status").textContent = "Copied to clipboard";
-  copyTimer = setTimeout(() => {
+  copyTimers.set(node, setTimeout(() => {
     done(false);
     $("copy-status").textContent = "";
-  }, 2000);
+  }, 2000));
 }
 
 // copyRow is a command or link with a button that copies it, under a label if it has one.
@@ -230,9 +231,9 @@ function renderAgents() {
     ));
     if (isOpen) rows.push(open.get(a.id));
   }
-  sync($("agents"), rows);
+  sync($("agents-rows"), rows);
   if (focused) {
-    const again = [...$("agents").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === focused);
+    const again = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === focused);
     // Without scrolling: the reader may have moved on down the page.
     if (again) again.focus({ preventScroll: true });
   }
@@ -337,7 +338,7 @@ function renderMachines() {
   show("machines-empty", none);
   if (none) noMachines("machines-empty");
   show("th-added-by", !!me.user);
-  $("machines").replaceChildren(...state.machines.map((m) =>
+  $("machines-rows").replaceChildren(...state.machines.map((m) =>
     el("tr", {},
       el("td", { class: "name-cell" }, m.name, m.name === state.machine ? el("span", { class: "chip" }, "This Session") : null),
       el("td", {}, status(m.online ? "online" : "offline")),
@@ -350,7 +351,7 @@ function renderMachines() {
 function renderPeople() {
   show("nav-people", !!me.user);
   if (!me.user) return;
-  $("people").replaceChildren(...state.people.map((p) =>
+  $("people-rows").replaceChildren(...state.people.map((p) =>
     el("tr", {},
       el("td", { class: "person-td" }, el("div", { class: "person-cell" },
         el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
@@ -663,6 +664,7 @@ async function start() {
     if (state) {
       showPage();
       drawOrgs();
+      scrollTo(0, 0); // a new page starts at its top
     }
   });
   try {
