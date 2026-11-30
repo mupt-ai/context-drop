@@ -235,3 +235,32 @@ func TestReplyIsOnlyForPeople(t *testing.T) {
 		t.Fatalf("reply to an agent: %v", err)
 	}
 }
+
+func TestInitThenInviteAnotherMachine(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := orgserver.New(store, "", nil)
+	s.OpenSignup = true
+	mux := http.NewServeMux()
+	s.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	if out, _, err := executeRoot(t, "init", "acme", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents"); err != nil || !strings.Contains(out, "Started org acme") {
+		t.Fatalf("init: %q, %v", out, err)
+	}
+	out, _, err := executeRoot(t, "invite")
+	if err != nil || !strings.HasPrefix(out, "context-drop join --server "+srv.URL+" cdi_") {
+		t.Fatalf("invite: %q, %v", out, err)
+	}
+	args := strings.Fields(out)[2:] // the command, as the other machine runs it
+
+	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
+	out, _, err = executeRoot(t, append([]string{"join", "--name", "devbox", "--no-daemon", "--no-agents"}, args...)...)
+	if err != nil || !strings.Contains(out, "Joined org acme as devbox") {
+		t.Fatalf("join: %q, %v", out, err)
+	}
+}

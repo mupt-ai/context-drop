@@ -123,7 +123,7 @@ func OpenStore(addr string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := d.Migrate(schema + ";" + pgSchema); err != nil {
+		if err := d.Migrate(schema + ";" + webSchema + ";" + inviteSchema + ";" + pgSchema); err != nil {
 			d.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
@@ -137,7 +137,7 @@ func OpenStore(addr string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := d.Migrate(schema); err != nil {
+	if err := d.Migrate(schema + ";" + webSchema + ";" + inviteSchema); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -453,17 +453,12 @@ func (s *Store) RotateJoinToken(id string) (string, error) {
 	return token, nil
 }
 
-// Join adds a machine to the org whose join token this is and returns the
-// machine's credential.
+// Join adds a machine to the org a join token or invite admits to, and returns the machine's credential.
 func (s *Store) Join(token, machine string) (org, credential string, err error) {
 	if !pool.ValidMachineName(machine) {
 		return "", "", ErrBadName
 	}
-	h := hash(token)
-	if err := s.db.QueryRow(`SELECT id FROM orgs WHERE join_token_hash = ?`, h).Scan(&org); err != nil {
-		if errors.Is(err, db.ErrNoRows) {
-			return "", "", fmt.Errorf("join token %w", ErrNotFound)
-		}
+	if org, err = s.orgForToken(token); err != nil {
 		return "", "", err
 	}
 	credential = "cdm_" + secret()
@@ -510,6 +505,9 @@ func (s *Store) Orgs() []string {
 
 // Leave removes a machine and revokes its credential.
 func (s *Store) Leave(org, machine string) error {
+	if err := s.exec(`DELETE FROM web_tokens WHERE org = ? AND machine = ?`, org, machine); err != nil {
+		return err
+	}
 	return s.exec(`DELETE FROM machines WHERE org = ? AND name = ?`, org, machine)
 }
 

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Context Drop</title>
+<link rel="stylesheet" href="/web/app.css">
+<script src="/web/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">Context Drop <span id="org" class="org"></span></div>
+  <div class="who"><span id="me"></span> <button id="signout" class="link" hidden>Sign out</button></div>
+</header>
+
+<main>
+  <section id="signin" class="panel" hidden>
+    <h1>Sign in from a machine in your org</h1>
+    <p>On any machine that joined the org, run:</p>
+    <pre class="cmd"><code>context-drop web</code></pre>
+    <p class="muted" id="signin-why">It opens this page signed in for 12 hours.</p>
+  </section>
+
+  <div id="dash" hidden>
+    <section class="panel">
+      <div class="head">
+        <h2>Agents <span id="agent-count" class="count"></span></h2>
+        <span class="muted small" id="updated"></span>
+      </div>
+      <table class="agents">
+        <thead><tr><th>Agent</th><th>Status</th><th>Active</th><th>Folder</th><th>Name</th></tr></thead>
+        <tbody id="agents"></tbody>
+      </table>
+      <p id="no-agents" class="muted" hidden>No agents yet. A machine shows its agents while its daemon runs.</p>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>Machines</h2>
+        <table>
+          <thead><tr><th>Machine</th><th>Status</th><th>Agents</th><th>Joined</th></tr></thead>
+          <tbody id="machines"></tbody>
+        </table>
+      </section>
+
+      <section class="panel">
+        <h2>Add a machine</h2>
+        <p>Run the invite's command on the new machine. It joins the org and sets the machine up.</p>
+        <button id="invite">Make an invite</button>
+        <div id="invite-out" hidden>
+          <pre class="cmd"><code id="invite-cmd"></code></pre>
+          <button id="copy" class="secondary">Copy</button>
+          <p class="muted small" id="invite-note"></p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Connections</h2>
+        <ul id="integrations" class="integrations"></ul>
+        <p id="no-integrations" class="muted" hidden>Slack and Linear are off on this server (it has no token key).</p>
+      </section>
+    </div>
+  </div>
+  <p id="error" class="error" hidden></p>
+</main>
+</body>
+</html>

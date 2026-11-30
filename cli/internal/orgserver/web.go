@@ -1,0 +1,310 @@
+package orgserver
+
+import (
+	"embed"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// The dashboard is a page over one org, opened from a joined machine with `context-drop web`. There are
+// no accounts: the machine's credential mints a one-time sign-in token, and the browser trades it for
+// a session cookie that speaks for that machine until it expires or the machine leaves.
+
+//go:embed web/*
+var webFiles embed.FS
+
+const (
+	webLoginTTL   = 2 * time.Minute
+	webSessionTTL = 12 * time.Hour
+	webCookie     = "cd_web"
+	// webHeader must be on every dashboard API call. A page on another site cannot set it without a CORS
+	// preflight this server never answers, so a session cookie alone never acts for the person.
+	webHeader = "X-Context-Drop"
+)
+
+const webSchema = `
+CREATE TABLE IF NOT EXISTS web_tokens (
+	hash TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	org TEXT NOT NULL,
+	machine TEXT NOT NULL,
+	cred_hash TEXT NOT NULL,
+	expires BIGINT NOT NULL
+)`
+
+// webToken mints a token of kind ("login" or "session") that speaks for a machine until ttl passes. It
+// is tied to the machine's credential, so it dies when the machine leaves, even if another machine
+// later joins under the same name.
+func (s *Store) webToken(kind, prefix, org, machine string, ttl time.Duration) (string, error) {
+	tok := prefix + secret()
+	res, err := s.db.Exec(`INSERT INTO web_tokens SELECT ?, ?, org, name, cred_hash, ? FROM machines WHERE org = ? AND name = ?`,
+		hash(tok), kind, time.Now().Add(ttl).UnixMilli(), org, machine)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", fmt.Errorf("machine %s %w in org %s", machine, ErrNotFound, org)
+	}
+	return tok, nil
+}
+
+// takeLogin spends a one-time sign-in token.
+func (s *Store) takeLogin(tok string) (org, machine string, ok bool) {
+	var expires int64
+	err := s.db.QueryRow(`DELETE FROM web_tokens WHERE hash = ? AND kind = 'login' RETURNING org, machine, expires`, hash(tok)).Scan(&org, &machine, &expires)
+	return org, machine, err == nil && expires > time.Now().UnixMilli()
+}
+
+// webSession returns the machine a session speaks for, while that machine is still in its org.
+func (s *Store) webSession(tok string) (org, machine string, ok bool) {
+	if !strings.HasPrefix(tok, "cds_") {
+		return "", "", false
+	}
+	err := s.db.QueryRow(`SELECT w.org, w.machine FROM web_tokens w JOIN machines m ON m.cred_hash = w.cred_hash
+		WHERE w.hash = ? AND w.kind = 'session' AND w.expires > ?`, hash(tok), time.Now().UnixMilli()).Scan(&org, &machine)
+	return org, machine, err == nil
+}
+
+func (s *Store) endWebSession(tok string) error {
+	_, err := s.db.Exec(`DELETE FROM web_tokens WHERE hash = ?`, hash(tok))
+	return err
+}
+
+// MachineInfo is a machine in an org, as the dashboard shows it.
+type MachineInfo struct {
+	Name     string `json:"name"`
+	Online   bool   `json:"online"`
+	JoinedAt string `json:"joined_at"`
+	// LastSeen is when the machine last reported its agents, in Unix milliseconds; 0 if it never has.
+	LastSeen int64 `json:"last_seen,omitempty"`
+	Agents   int   `json:"agents"`
+}
+
+// Machines lists an org's machines, whether each is connected now, and when each last reported.
+func (s *Store) Machines(org string) ([]MachineInfo, error) {
+	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END
+		FROM machines m
+		LEFT JOIN presence p ON p.org = m.org AND p.machine = m.name
+		LEFT JOIN servers v ON v.id = p.server
+		WHERE m.org = ? ORDER BY m.name`, time.Now().Add(-serverTTL).UnixMilli(), org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MachineInfo{}
+	for rows.Next() {
+		var m MachineInfo
+		var live int
+		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live); err != nil {
+			return nil, err
+		}
+		m.Online = live == 1
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Server) registerWeb(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/{org}/web/login", s.authed(s.handleWebLogin))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/web/", http.StatusFound) })
+	mux.HandleFunc("GET /web", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/web/", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /web/{$}", s.webFile("web/index.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /web/app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /web/app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("POST /web/api/session", s.webAPI(false, s.handleWebSession))
+	mux.HandleFunc("DELETE /web/api/session", s.webAPI(true, s.handleWebSignOut))
+	mux.HandleFunc("GET /web/api/state", s.webAPI(true, s.handleWebState))
+	mux.HandleFunc("POST /web/api/read", s.webAPI(true, s.handleWebRead))
+	mux.HandleFunc("POST /web/api/invite", s.webAPI(true, s.handleWebInvite))
+}
+
+// webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
+func webHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Frame-Options", "DENY")
+}
+
+func (s *Server) webFile(name, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := webFiles.ReadFile(name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		webHeaders(w)
+		w.Header().Set("Content-Type", contentType)
+		_, _ = w.Write(data)
+	}
+}
+
+// webCaller is the machine a dashboard session speaks for, and the session's token.
+type webCaller struct {
+	org, machine, token string
+}
+
+// webAPI admits dashboard API calls: they must carry webHeader, and with session, a live session cookie.
+func (s *Server) webAPI(session bool, h func(http.ResponseWriter, *http.Request, webCaller)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		webHeaders(w)
+		if r.Header.Get(webHeader) != "web" {
+			writeError(w, http.StatusForbidden, "forbidden", "dashboard calls need the "+webHeader+" header")
+			return
+		}
+		var c webCaller
+		if session {
+			ok := false
+			if ck, err := r.Cookie(webCookie); err == nil {
+				c.org, c.machine, ok = s.store.webSession(ck.Value)
+				c.token = ck.Value
+			}
+			if !ok {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "sign in with `context-drop web` on a machine in your org")
+				return
+			}
+		}
+		h(w, r, c)
+	}
+}
+
+// handleWebLogin mints a one-time sign-in token for the calling machine. The CLI opens it as
+// /web/#login=TOKEN, so the token stays out of request logs.
+func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller) {
+	if !machinesOnly(w, c) {
+		return
+	}
+	tok, err := s.store.webToken("login", "cdw_", c.org, c.machine, webLoginTTL)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": tok, "path": "/web/#login=" + tok})
+}
+
+func (s *Server) handleWebSession(w http.ResponseWriter, r *http.Request, _ webCaller) {
+	var in struct {
+		Token string `json:"token"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, machine, ok := s.store.takeLogin(in.Token)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "expired", "this sign-in link was used or has expired; run `context-drop web` again")
+		return
+	}
+	tok, err := s.store.webToken("session", "cds_", org, machine, webSessionTTL)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: webCookie, Value: tok, Path: "/web/", MaxAge: int(webSessionTTL.Seconds()),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.secureCookies(r),
+	})
+	s.log.Info("dashboard sign-in", "org", org, "machine", machine)
+	writeJSON(w, http.StatusOK, map[string]string{"org": org, "machine": machine})
+}
+
+// secureCookies reports whether the dashboard is served over HTTPS, directly or behind a proxy.
+func (s *Server) secureCookies(r *http.Request) bool {
+	return r.TLS != nil || strings.HasPrefix(s.PublicURL, "https://") || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+func (s *Server) handleWebSignOut(w http.ResponseWriter, r *http.Request, c webCaller) {
+	if err := s.store.endWebSession(c.token); err != nil {
+		storeError(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: "", Path: "/web/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.secureCookies(r)})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type webState struct {
+	Org          string               `json:"org"`
+	Machine      string               `json:"machine"`
+	Server       string               `json:"server"`
+	Machines     []MachineInfo        `json:"machines"`
+	Agents       []pool.Agent         `json:"agents"`
+	Integrations []extensions.Summary `json:"integrations"`
+	ModsOn       bool                 `json:"mods_on"`
+}
+
+func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
+	machines, err := s.store.Machines(c.org)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	agents := s.agents(c.org)
+	if agents == nil {
+		agents = []pool.Agent{}
+	}
+	count := map[string]int{}
+	for _, a := range agents {
+		if a.Role == pool.RoleMain {
+			count[a.Machine]++
+		}
+	}
+	for i := range machines {
+		machines[i].Agents = count[machines[i].Name]
+	}
+	out := webState{Org: c.org, Machine: c.machine, Server: s.origin(r), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}
+	for _, e := range s.Extensions {
+		if sum, ok := e.(extensions.Summarizer); ok {
+			out.Integrations = append(out.Integrations, sum.Summary(r.Context(), c.org))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// origin is the server's public origin, for the join command the dashboard hands out.
+func (s *Server) origin(r *http.Request) string {
+	if s.PublicURL != "" {
+		return strings.TrimRight(s.PublicURL, "/")
+	}
+	scheme := "http"
+	if s.secureCookies(r) {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+// handleWebRead reads an agent's latest entries, as `read` does for the session's machine.
+func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCaller) {
+	var in struct {
+		ID   string `json:"id"`
+		Last int    `json:"last"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	machine, session, ok := pool.SplitID(in.ID)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "not an agent ID")
+		return
+	}
+	if in.Last <= 0 || in.Last > 100 {
+		in.Last = 30
+	}
+	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: pool.ReadOptions{Last: in.Last}})
+	if perr != nil {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+func (s *Server) handleWebInvite(w http.ResponseWriter, r *http.Request, c webCaller) {
+	s.writeInvite(w, r, c.org, c.machine)
+}

@@ -85,6 +85,42 @@ func Join(ctx context.Context, client *http.Client, server, token, machine strin
 	return Membership{Server: server, Org: out.Org, Machine: out.Machine, Credential: out.Credential}, nil
 }
 
+// Signup makes an org with this machine as its first member. adminToken is needed only on a server
+// without open sign-up.
+func Signup(ctx context.Context, client *http.Client, server, org, machine, adminToken string) (Membership, error) {
+	server = strings.TrimRight(server, "/")
+	var out JoinResponse
+	err := do(ctx, client, server+"/v1/signup", adminToken, map[string]string{"org": org, "machine": machine}, &out)
+	if err != nil {
+		return Membership{}, err
+	}
+	return Membership{Server: server, Org: out.Org, Machine: out.Machine, Credential: out.Credential}, nil
+}
+
+// Invite is a join token any member made, and the command a new machine runs with it.
+type Invite struct {
+	Token   string    `json:"token"`
+	Command string    `json:"command"`
+	Expires time.Time `json:"expires"`
+}
+
+// Invite makes an invite to the org.
+func (c Client) Invite(ctx context.Context) (Invite, error) {
+	var out Invite
+	return out, c.call(ctx, "invite", struct{}{}, &out)
+}
+
+// WebLogin mints a one-time link that opens the org's dashboard signed in as this machine.
+func (c Client) WebLogin(ctx context.Context) (string, error) {
+	var out struct {
+		Path string `json:"path"`
+	}
+	if err := c.call(ctx, "web/login", struct{}{}, &out); err != nil {
+		return "", err
+	}
+	return c.Server + out.Path, nil
+}
+
 // Client calls the org's endpoints as this machine.
 type Client struct {
 	Membership

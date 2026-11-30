@@ -34,15 +34,15 @@ It finds sessions from each agent's own on-disk state and running processes, so 
 curl -fsSL https://raw.githubusercontent.com/mupt-ai/context-drop/main/cli/install.sh | bash
 ```
 
-### Join your team on contextdrop.dev
-
-Your org's admin gives you a join token. Then:
+### Get your team on it
 
 ```sh
-context-drop join <join token>
+context-drop init acme        # start an org with this machine in it
+context-drop invite           # prints `context-drop join cdi_…` for each teammate's machine
+context-drop web              # open the org's dashboard
 ```
 
-That's the whole setup. `join` asks which of your agents the org can reach (`--share ~/code`, or `--share-all`), installs the daemon as a background service that starts at login, and sets up every agent harness you have (Claude Code, Codex, OpenCode, Pi): the MCP server, and permission for agents to answer people with `context-drop reply`. It shows the harness changes and asks before making them.
+`init` and `join` set the machine up completely: they ask which agents the org can reach (`--share ~/code`, or `--share-all`), run the daemon in the background from login on, and give each agent harness you have (Claude Code, Codex, OpenCode, Pi) the MCP server and permission to answer people with `context-drop reply`. They show the harness changes and ask first.
 
 ## Quick start
 
@@ -133,15 +133,14 @@ context-drop stop cc-6a79295a                          # --all with filters to s
 ### Work across machines
 
 ```sh
-context-drop join cdj_…            # once per machine, with the org's join token
-context-drop daemon --share ~/code # keep it connected; share agents working under ~/code
+context-drop join cdi_…            # once per machine, with an invite from `context-drop invite`
 context-drop list                  # agents on every machine, with IDs like laptop/cc-6a79295a
 context-drop send devbox/cx-739b53b2 'Your migration broke the API tests' --wait
 ```
 
-An org is a pool of agents across machines. Each machine joins once with the org's join token, then runs `daemon`, which holds one outbound connection to the server (no open port) and answers `read` and `send` for the agents it shares. The daemon makes you choose what to share: `--share DIR` (repeatable) or `--share-all`, and `--read-only` refuses every message from the org. An agent that isn't shared looks like one that doesn't exist.
+An org is a pool of agents across machines. Each machine joins once, and its daemon holds one outbound connection to the server (no open port) and answers `read` and `send` for the agents it shares. The daemon makes you choose what to share: `--share DIR` (repeatable) or `--share-all`, and `--read-only` refuses every message from the org. An agent that isn't shared looks like one that doesn't exist.
 
-The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. Orgs are created on the server with its admin token: on `https://contextdrop.dev`, ask for a join token; on your own server, see the [server guide](docs/server.md#orgs). The [CLI reference](docs/cli.md#orgs) covers `join`, `daemon`, `leave`, and how each command behaves across the org.
+The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. Start an org with `init` (see the [server guide](docs/server.md#orgs) for who may). The [CLI reference](docs/cli.md#orgs) covers `init`, `join`, `invite`, `web`, `daemon`, `leave`, and how each command behaves across the org.
 
 ### Add org commands (mods)
 

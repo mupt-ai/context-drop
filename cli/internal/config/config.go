@@ -210,8 +210,10 @@ type ServerConfig struct {
 	UploadBytesPerHour int64
 	// ProxyHops is the number of trusted proxies appending to X-Forwarded-For.
 	ProxyHops int
-	// AdminToken guards org creation; empty disables it.
+	// AdminToken guards org creation; empty disables it, unless OpenSignup.
 	AdminToken string
+	// OpenSignup lets anyone make an org, a few an hour from each address.
+	OpenSignup bool
 	// OrgState is the SQLite file holding orgs and joined machines, when Database is unset.
 	OrgState string
 	// Database is a Postgres URL or DSN that servers share; it replaces OrgState.
@@ -243,6 +245,7 @@ func LoadServerConfig() (ServerConfig, error) {
 		GCSPrefix:   strings.Trim(os.Getenv("CONTEXT_DROP_GCS_PREFIX"), "/"),
 		UploadToken: strings.TrimSpace(os.Getenv("CONTEXT_DROP_UPLOAD_TOKEN")),
 		AdminToken:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_ADMIN_TOKEN")),
+		OpenSignup:  os.Getenv("CONTEXT_DROP_OPEN_SIGNUP") == "true",
 		OrgState:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_ORG_STATE")),
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),

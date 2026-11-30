@@ -40,6 +40,12 @@ type Server struct {
 
 	// ID names this server among the servers sharing the database.
 	ID string
+	// OpenSignup lets anyone make an org (a few an hour from each address); otherwise it takes the
+	// admin token.
+	OpenSignup bool
+	// ClientIP names the address a request came from, for limiting sign-ups; nil uses RemoteAddr.
+	ClientIP func(*http.Request) string
+	signups  signupLimiter
 
 	mu       sync.Mutex
 	machines map[key]*machine // the connections this server holds
@@ -158,6 +164,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orgs", s.handleCreateOrg)
 	mux.HandleFunc("POST /v1/orgs/{org}/join-token", s.handleRotateToken)
 	mux.HandleFunc("POST /v1/join", s.handleJoin)
+	mux.HandleFunc("POST /v1/signup", s.handleSignup)
+	mux.HandleFunc("POST /v1/{org}/invite", s.authed(s.handleInvite))
 	mux.HandleFunc("GET /v1/{org}/connect", s.authed(s.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/leave", s.authed(s.handleLeave))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
@@ -168,6 +176,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
 	mux.HandleFunc("POST /v1/{org}/kv", s.authed(s.handleKV))
+	s.registerWeb(mux)
 	if s == nil {
 		return
 	}

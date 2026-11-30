@@ -374,7 +374,7 @@ func TestClientIP(t *testing.T) {
 		{"ipv6 /64", req("[2001:db8:1:2:aaaa::1]:5000", ""), 0, "2001:db8:1:2::/64"},
 	}
 	for _, c := range cases {
-		if got := clientIP(c.r, c.hops); got != c.want {
+		if got := ClientIP(c.r, c.hops); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}

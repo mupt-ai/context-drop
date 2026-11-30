@@ -149,7 +149,7 @@ func (s *Store) Agents(org string) ([]pool.Agent, error) {
 	return out, rows.Err()
 }
 
-// Sweep forgets servers silent for a day and old relay rows and webhook IDs.
+// Sweep forgets servers silent for a day, old relay rows and webhook IDs, and expired invites and dashboard sign-ins.
 func (s *Store) Sweep() error {
 	now := time.Now()
 	if _, err := s.db.Exec(`DELETE FROM servers WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
@@ -157,6 +157,11 @@ func (s *Store) Sweep() error {
 	}
 	if _, err := s.db.Exec(`DELETE FROM relay WHERE created < ?`, now.Add(-time.Hour).UnixMilli()); err != nil {
 		return err
+	}
+	for _, table := range []string{"web_tokens", "invites"} {
+		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE expires < ?`, now.UnixMilli()); err != nil {
+			return err
+		}
 	}
 	_, err := s.db.Exec(`DELETE FROM extension_once WHERE at < ?`, now.Add(-onceTTL).UnixMilli())
 	return err
