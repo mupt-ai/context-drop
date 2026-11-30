@@ -37,6 +37,9 @@ type Server struct {
 	Extensions []extensions.Extension
 	// PublicURL is the server's public origin, which extensions give out for OAuth and webhooks.
 	PublicURL string
+	// ConsoleURL is the origin of the dashboard when it has a host of its own; PublicURL's host then
+	// serves the home page. Empty serves the dashboard at the root of every host.
+	ConsoleURL string
 
 	// ID names this server among the servers sharing the database.
 	ID string

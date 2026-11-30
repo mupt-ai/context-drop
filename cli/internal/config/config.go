@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -241,6 +242,9 @@ type ServerConfig struct {
 	GitHubAPIURL       string
 	GoogleClientID     string
 	GoogleClientSecret string
+	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
+	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
+	ConsoleURL string
 }
 
 func LoadServerConfig() (ServerConfig, error) {
@@ -272,6 +276,7 @@ func LoadServerConfig() (ServerConfig, error) {
 		GitHubAPIURL:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_API_URL")),
 		GoogleClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_SECRET")),
+		ConsoleURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")), "/"),
 		// CONTEXT_DROP_SLACK_KEY is the token key's older name.
 		TokenKey: strings.TrimSpace(firstEnv("CONTEXT_DROP_TOKEN_KEY", "CONTEXT_DROP_SLACK_KEY")),
 
@@ -282,6 +287,16 @@ func LoadServerConfig() (ServerConfig, error) {
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_PROXY_HOPS must be a whole number of proxies, got %q", v)
+		}
+	}
+	if cfg.ConsoleURL != "" {
+		u, perr := url.Parse(cfg.ConsoleURL)
+		base, _ := url.Parse(cfg.BaseURL)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be an origin like https://console.example.com, got %q", cfg.ConsoleURL)
+		}
+		if base != nil && strings.EqualFold(u.Host, base.Host) {
+			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL")
 		}
 	}
 	cfg.DefaultTTL, err = envDuration("CONTEXT_DROP_DEFAULT_TTL", 24*time.Hour)

@@ -2,7 +2,7 @@
 
 // Every call carries the header the server requires, so another site can't act with this session.
 async function api(method, path, body) {
-  const res = await fetch("/web/api/" + path, {
+  const res = await fetch("/api/" + path, {
     method,
     headers: { "X-Context-Drop": "web", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -34,10 +34,10 @@ function el(tag, props, ...children) {
 }
 
 // icon draws one of the symbols in index.html.
-function icon(name) {
+function icon(name, cls) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "icon");
+  svg.setAttribute("class", cls || "icon");
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS(ns, "use");
   use.setAttribute("href", "#i-" + name);
@@ -48,7 +48,6 @@ function icon(name) {
 const $ = (id) => document.getElementById(id);
 const show = (id, on) => { $(id).hidden = !on; };
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
 const day = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
 const when = (iso) => (iso ? Date.parse(iso) : 0);
 
@@ -66,9 +65,8 @@ function shortPath(p) {
   return m ? "~" + p.slice(m[0].length) : p || "";
 }
 
-function fail(message) {
-  $("error").textContent = message;
-  show("error", true);
+function initials(name) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
 }
 
 const KINDS = { claude: "Claude Code", codex: "Codex", pi: "Pi", opencode: "OpenCode" };
@@ -79,8 +77,30 @@ function status(kind, label) {
   return el("span", { class: "status st-" + k }, el("span", { class: "dot" }), label || STATUSES[k]);
 }
 
+// agentLogo is an agent's own mark, named for screen readers.
+function agentLogo(kind) {
+  const svg = icon(KINDS[kind] ? kind : "bot", KINDS[kind] ? "agent-logo" : "icon agent-logo");
+  svg.removeAttribute("aria-hidden");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", KINDS[kind] || kind);
+  return svg;
+}
+
+// agentChips names the agents Context Drop works with, each with its mark.
+const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).map((k) =>
+  el("li", { class: "chip" }, icon(k, "agent-logo"), KINDS[k])));
+
 const INSTALL = "curl -fsSL https://raw.githubusercontent.com/mupt-ai/context-drop/main/cli/install.sh | bash";
-const NEW_ORG = "+"; // the org picker's "New Org" choice; no org name starts with it
+const DOCS = "https://github.com/mupt-ai/context-drop/blob/main/docs/";
+const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
+
+// What each connection does, beside what the server says of its state.
+const CONNECTIONS = {
+  Slack: { about: "Agents message a channel, a person, or a thread. A reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt.", docs: DOCS + "slack.md" },
+  Linear: { about: "Agents comment on issues. A new comment on an issue an agent commented on comes back to that agent as its next prompt.", docs: DOCS + "linear.md" },
+};
+
+const PAGES = { agents: "Agents", machines: "Machines", people: "People", connections: "Connections" };
 
 const open = new Map(); // open agent ID → its messages row, kept across refreshes
 let me = null; // who is looking: a person or a machine's session, their orgs, and how people sign in
@@ -89,15 +109,41 @@ let state = null;
 
 // inOrg names the org on a person's calls; a machine's session is for one org already.
 const inOrg = (path) => (me.user ? path + "?org=" + encodeURIComponent(org) : path);
-const dashboard = (id) => "/web/?org=" + encodeURIComponent(id);
+const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 
-// view shows one of the page's screens.
-function view(id) {
-  for (const v of ["signin", "create", "join", "device", "message", "dash"]) show(v, v === id);
+// ———— Screens ————
+
+// solo shows one of the one-off screens: sign in, create, join, approve, or a message.
+function solo(id) {
+  show("app", false);
+  show("solo", true);
+  for (const v of ["signin", "create", "join", "device", "message"]) show(v, v === id);
+  show("solo-error", false);
+  show("solo-who", !!(me && me.user) && id !== "signin");
+  if (me && me.user) $("solo-name").textContent = me.user.email;
 }
 
-function initials(name) {
-  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+// page is the app's page the address names.
+function page() {
+  const p = location.hash.slice(1);
+  if (p === "people" && !me.user) return "agents";
+  return PAGES[p] ? p : "agents";
+}
+
+function showPage() {
+  const p = page();
+  for (const id of Object.keys(PAGES)) show("v-" + id, id === p);
+  for (const a of document.querySelectorAll(".nav-item[data-view]")) {
+    if (a.getAttribute("data-view") === p) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  if (state) document.title = PAGES[p] + " · " + state.org + " · Context Drop";
+}
+
+function fail(message) {
+  const id = $("app").hidden ? "solo-error" : "error";
+  $(id).textContent = message;
+  show(id, true);
 }
 
 // sync makes nodes the children of parent without detaching the ones already in place: an open
@@ -118,13 +164,58 @@ function sync(parent, nodes) {
   while (cur) drop();
 }
 
+// ———— Copying ————
+
+// copyText copies text, then marks node's control copied for two seconds; each control keeps its own timer.
+const copyTimers = new WeakMap();
+async function copyText(text, node, done) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // No clipboard over plain HTTP: select the text so the person can copy it.
+    return getSelection().selectAllChildren(node);
+  }
+  clearTimeout(copyTimers.get(node));
+  done(true);
+  $("copy-status").textContent = "Copied to clipboard";
+  copyTimers.set(node, setTimeout(() => {
+    done(false);
+    $("copy-status").textContent = "";
+  }, 2000));
+}
+
+// copyRow is a command or link in a box that copies it when clicked, under a label if it has one. A
+// long one wraps at a space or after a slash, never inside a word or a host name, unless one piece
+// is wider than the box; a command starts with a $ prompt.
+function copyRow(text, label) {
+  const pieces = text.split(/( )/).flatMap((w) => (w === " " ? [w] : w.split(/(?<=\/)(?!\/)/).map((p) => el("span", { class: "piece" }, p))));
+  const body = el("span", { class: "text" }, pieces);
+  const mark = icon("copy");
+  const command = /^(context-drop|curl) /.test(text);
+  const box = el("button", { type: "button", class: "command", title: "Copy", "aria-label": "Copy " + (command ? "the command " : "") + text, onclick: () => copyText(text, body, (on) => {
+    box.classList.toggle("copied", on);
+    mark.firstChild.setAttribute("href", on ? "#i-check" : "#i-copy");
+  }) }, command ? el("span", { class: "prompt", "aria-hidden": "true" }, "$") : null, body, mark);
+  return el("div", { class: "copy" }, label ? el("div", { class: "label" }, label) : null, box);
+}
+
+// step is a numbered instruction over the command it needs.
+const step = (n, text, command) => el("div", { class: "step" },
+  el("div", { class: "step-head" }, el("span", { class: "step-n", "aria-hidden": "true" }, String(n)), el("span", {}, text)),
+  copyRow(command));
+
+const note = (text) => el("p", { class: "note" }, text);
+
+// ———— The org ————
+
 function renderAgents() {
   // A subagent shows while it is recent; finished ones would bury the sessions people care about.
   const recent = (a) => a.role === "main" || open.has(a.id) || Date.now() - when(a.last_active) < 3600e3;
   const shown = state.agents.filter(recent);
   for (const id of open.keys()) if (!shown.some((a) => a.id === id)) open.delete(id);
-  show("agents-table", shown.length > 0);
-  show("no-agents", shown.length === 0);
+  show("agents-panel", shown.length > 0);
+  show("agents-empty", shown.length === 0);
+  if (!shown.length) renderAgentsEmpty();
 
   const focused = document.activeElement && document.activeElement.getAttribute("data-agent");
   const rows = [];
@@ -139,7 +230,7 @@ function renderAgents() {
         if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(a.id);
       },
     },
-      el("td", { title: a.id }, el("div", { class: "agent-id" }, toggle, el("span", { class: "chip" }, KINDS[a.kind] || a.kind), el("span", { class: "id" }, a.id))),
+      el("td", { title: (KINDS[a.kind] || a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, agentLogo(a.kind), el("span", { class: "id" }, a.id))),
       el("td", {}, status(a.status)),
       el("td", { class: "muted" }, ago(when(a.last_active))),
       el("td", { class: "path", title: a.cwd }, shortPath(a.cwd)),
@@ -147,13 +238,56 @@ function renderAgents() {
     ));
     if (isOpen) rows.push(open.get(a.id));
   }
-  sync($("agents"), rows);
+  sync($("agents-rows"), rows);
   if (focused) {
-    const again = [...$("agents").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === focused);
+    const again = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === focused);
     // Without scrolling: the reader may have moved on down the page.
     if (again) again.focus({ preventScroll: true });
   }
   for (const id of open.keys()) loadMessages(id);
+}
+
+// fillEmpty keeps an empty state in place across refreshes while it says the same thing, so a copy
+// button's "Copied" and a selection in its command survive.
+function fillEmpty(id, key, ...nodes) {
+  const box = $(id);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...nodes);
+}
+
+// joinSteps are what a new machine runs. A person's machines ask for approval; a machine's session
+// hands out an invite instead.
+function joinSteps() {
+  if (me.user) {
+    return [el("ol", { class: "steps-list copies" },
+      el("li", {}, step(1, "Install Context Drop", INSTALL)),
+      el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command)))];
+  }
+  return [addMachineButton()];
+}
+
+function noMachines(id) {
+  fillEmpty(id, "none",
+    el("h3", {}, "No Machines Yet"),
+    el("p", {}, me.user
+      ? "Agents show here once a machine joins the org. Run these on it, then approve it in your browser."
+      : "Agents show here once a machine joins the org. Invite one to start."),
+    ...joinSteps());
+}
+
+function renderAgentsEmpty() {
+  if (!state.machines.length) return noMachines("agents-empty");
+  if (!state.machines.some((m) => m.online)) {
+    return fillEmpty("agents-empty", "offline",
+      el("h3", {}, "No Machines Online"),
+      el("p", {}, "A machine's agents show here while its daemon runs. Check it on the machine:"),
+      el("div", { class: "copies" }, copyRow("context-drop daemon status")));
+  }
+  fillEmpty("agents-empty", "idle",
+    el("h3", {}, "No Agents Running"),
+    el("p", {}, "Start an agent in a folder a machine shares, and it shows here."),
+    agentChips());
 }
 
 function toggleAgent(id) {
@@ -194,7 +328,6 @@ function renderTiles() {
   const mains = state.agents.filter((a) => a.role === "main");
   const count = (s) => mains.filter((a) => a.status === s).length;
   const blocked = count("blocked");
-  const connected = state.integrations.filter((i) => i.connected).length;
   const tile = (id, value, detail, warn) => {
     $(id).textContent = String(value);
     $(id + "-d").textContent = detail;
@@ -203,14 +336,20 @@ function renderTiles() {
   tile("t-agents", mains.length, count("idle") + " idle");
   tile("t-working", count("working"), blocked + " blocked", blocked > 0);
   tile("t-machines", state.machines.filter((m) => m.online).length, "of " + state.machines.length);
-  tile("t-conn", connected, state.integrations.length ? "of " + state.integrations.length : "Off on this server");
+  $("n-agents").textContent = mains.length || "";
+  $("n-machines").textContent = state.machines.length || "";
+  $("n-people").textContent = me.user ? state.people.length : "";
 }
 
 function renderMachines() {
+  const none = state.machines.length === 0;
+  show("machines-panel", !none);
+  show("machines-empty", none);
+  if (none) noMachines("machines-empty");
   show("th-added-by", !!me.user);
-  $("machines").replaceChildren(...state.machines.map((m) =>
+  $("machines-rows").replaceChildren(...state.machines.map((m) =>
     el("tr", {},
-      el("td", {}, m.name, m.name === state.machine ? el("span", { class: "chip" }, "You") : null),
+      el("td", { class: "name-cell" }, m.name, m.name === state.machine ? el("span", { class: "chip" }, "This Session") : null),
       el("td", {}, status(m.online ? "online" : "offline")),
       el("td", { class: "num" }, String(m.agents)),
       el("td", { class: "muted wide" }, day(m.joined_at)),
@@ -219,10 +358,9 @@ function renderMachines() {
 }
 
 function renderPeople() {
-  show("people-section", !!me.user);
-  $("connections").classList.toggle("full", !!me.user);
+  show("nav-people", !!me.user);
   if (!me.user) return;
-  $("people").replaceChildren(...state.people.map((p) =>
+  $("people-rows").replaceChildren(...state.people.map((p) =>
     el("tr", {},
       el("td", { class: "person-td" }, el("div", { class: "person-cell" },
         el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
@@ -237,77 +375,103 @@ function renderPeople() {
 
 function renderIntegrations() {
   const list = state.integrations;
-  show("no-integrations", list.length === 0);
-  $("integrations").replaceChildren(...list.map((i) =>
-    el("div", { class: "conn" },
-      el("div", { class: "conn-head" }, el("span", { class: "conn-title" }, i.title), i.connected ? status("online", "Connected") : status("offline", "Not Connected")),
-      i.detail ? el("div", { class: "conn-detail" }, i.detail) : null,
-      i.setup ? el("pre", { class: "code" }, el("code", {}, i.setup)) : null,
-      i.link ? el("a", { href: i.link, target: "_blank", rel: "noopener noreferrer" }, i.link_text || i.link) : null,
-    )));
+  show("integrations", list.length > 0);
+  show("conn-empty", list.length === 0);
+  $("n-conn").textContent = list.filter((i) => i.connected).length || "";
+  const box = $("integrations");
+  // Redrawn only when something changed, so a copy in progress keeps its state.
+  const key = JSON.stringify(list);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...list.map((i) => {
+    const known = CONNECTIONS[i.title] || {};
+    return el("div", { class: "conn" },
+      el("div", { class: "conn-head" },
+        el("h2", {}, i.title),
+        i.connected ? status("online", "Connected") : status("offline", "Not Connected"),
+        known.docs ? el("a", { class: "docs", href: known.docs, target: "_blank", rel: "noopener noreferrer" }, i.title + " Guide", icon("out")) : null),
+      known.about ? el("p", { class: "conn-about" }, known.about) : null,
+      i.detail ? el("p", { class: "conn-detail" }, i.detail) : null,
+      i.setup ? copyRow(i.setup, i.connected ? "Finish Setup" : "Set Up From Any Machine") : null,
+      i.link ? el("a", { class: "link", href: i.link, target: "_blank", rel: "noopener noreferrer" }, i.link_text || i.link) : null);
+  }));
 }
 
 function render() {
-  $("org").textContent = state.org;
-  document.title = state.org + " · Context Drop";
-  show("invite-people", !!me.user);
-  $("add-machine").textContent = me.user ? "Add a Machine" : "Invite a Machine";
-  view("dash");
+  show("solo", false);
+  show("app", true);
+  $("org-name").textContent = state.org;
+  $("org-letter").textContent = state.org.charAt(0).toUpperCase();
+  $("topbar-org").textContent = state.org;
+  for (const b of document.querySelectorAll(".add-machine-label")) b.textContent = me.user ? "Add a Machine" : "Invite a Machine";
   renderTiles();
   renderAgents();
   renderMachines();
   renderPeople();
   renderIntegrations();
+  showPage();
 }
 
-// showWho fills the top bar: a person's menu and their orgs, or the machine a session speaks for.
+// showWho fills the account corner: a person, or the machine a session speaks for.
 function showWho() {
-  show("who", true);
-  show("person", !!me.user);
-  show("me", !me.user);
-  show("signout", !me.user);
-  if (!me.user) {
-    $("me").textContent = me.machine;
-    return;
+  show("account-new", !!me.user);
+  const avatar = $("avatar");
+  if (me.user) {
+    avatar.replaceChildren(initials(me.user.name));
+    $("account-name").textContent = me.user.name;
+    $("account-sub").textContent = me.user.email;
+  } else {
+    avatar.replaceChildren(icon("monitor"));
+    $("account-name").textContent = me.machine;
+    $("account-sub").textContent = "Signed In as This Machine";
   }
-  $("avatar").textContent = initials(me.user.name);
-  $("person-name").textContent = me.user.name;
-  $("menu-name").textContent = me.user.name;
-  $("menu-email").textContent = me.user.email;
 }
 
-// signedOut shows the sign-in card, with why when a sign-in just failed.
-function signedOut(why, title) {
+// drawOrgs fills the org switcher. A machine's session has one org, so there is nothing to switch.
+function drawOrgs() {
+  const ids = me.orgs.map((o) => o.id);
+  $("org-btn").disabled = !me.user;
+  $("org-btn").querySelector(".icon").toggleAttribute("hidden", !me.user);
+  if (!me.user) return;
+  const items = ids.map((id) => el("a", { class: "menu-item", role: "menuitemradio", "aria-checked": String(id === org), href: dashboard(id) + location.hash },
+    el("span", { class: "org-letter", "aria-hidden": "true" }, id.charAt(0).toUpperCase()), el("span", {}, id), id === org ? icon("check", "icon check") : null));
+  $("org-menu").replaceChildren(el("div", { class: "menu-label" }, "Orgs"), ...items, el("div", { class: "menu-sep" }),
+    el("a", { class: "menu-item", role: "menuitem", href: "/new" }, icon("plus"), el("span", {}, "Create an Org")));
+}
+
+// signedOut shows the sign-in screen, with why when a sign-in just failed.
+function signedOut(why) {
   state = null;
   open.clear();
   if ($("dialog").open) $("dialog").close();
-  show("who", false);
-  document.title = "Context Drop";
+  document.title = "Sign In · Context Drop";
   const logins = me ? me.logins : [];
-  $("signin-title").textContent = title || (logins.length ? "Sign in to Context Drop" : "Sign In");
   $("signin-why").textContent = why || "";
   show("signin-why", !!why);
   show("signin-logins", logins.length > 0);
   show("signin-machine", logins.length === 0);
+  show("signin-sub", logins.length === 0);
+  if (!logins.length) $("signin-machine").replaceChildren(copyRow("context-drop web"));
   // Signing in comes back to the page the person was on: an invite, or a machine to approve.
   const next = encodeURIComponent(location.pathname + location.search);
   for (const name of ["github", "google"]) {
     show("login-" + name, logins.includes(name));
-    $("login-" + name).href = "/web/auth/" + name + "/start?next=" + next;
+    $("login-" + name).href = "/auth/" + name + "/start?next=" + next;
   }
-  view("signin");
+  solo("signin");
 }
 
 // message shows a screen that only says what happened, with a link onward if there is somewhere to go.
 function message(title, text, linkText, href) {
   $("message-title").textContent = title;
   $("message-text").textContent = text;
+  document.title = title + " · Context Drop";
   show("message-actions", !!href);
   if (href) {
     $("message-link").textContent = linkText;
     $("message-link").href = href;
   }
-  view("message");
+  solo("message");
 }
 
 // refresh redraws the org on screen. A session that ended goes to sign-in; an org the person is no
@@ -319,7 +483,7 @@ async function refresh() {
     render();
   } catch (e) {
     if (e.status === 401) return signedOut();
-    if (e.status === 403 && me.user) return location.replace("/web/");
+    if (e.status === 403 && me.user) return location.replace("/");
     fail("Couldn't reach the server: " + e.message);
   }
 }
@@ -330,12 +494,12 @@ async function refresh() {
 async function machineSignIn() {
   const m = /^#login=(.+)$/.exec(location.hash);
   if (!m) return "";
-  history.replaceState(null, "", "/web/");
+  history.replaceState(null, "", "/");
   try {
     await api("POST", "session", { token: m[1] });
     return "";
   } catch (e) {
-    return e.status === 401 ? "This sign-in link was used or has expired." : sentence(e.message);
+    return e.status === 401 ? "This sign-in link was used or has expired. Run context-drop web again." : sentence(e.message) + ".";
   }
 }
 
@@ -368,7 +532,7 @@ async function working(button, fn) {
 function createView() {
   show("create-cancel", me.orgs.length > 0);
   document.title = "Create an Org · Context Drop";
-  view("create");
+  solo("create");
   $("create-name").focus();
 }
 
@@ -393,11 +557,17 @@ async function joinView(code) {
   try {
     invite = await api("GET", path);
   } catch (e) {
-    if (e.status !== 404) return fail("Couldn't reach the server: " + e.message);
-    return message("Invite Expired", "Ask someone in the org for a new link.", "Open Dashboard", me.orgs.length ? "/web/" : "");
+    if (e.status !== 404) {
+      solo("message");
+      $("message-title").textContent = "Can't Reach the Server";
+      return fail("Couldn't reach the server: " + e.message);
+    }
+    return message("Invite Expired", "Ask someone in the org for a new link.", "Open the Console", me.orgs.length ? "/" : "");
   }
   if (invite.member) return location.replace(dashboard(invite.org));
-  $("join-title").textContent = "Join " + invite.org + "?";
+  $("join-title").textContent = "Join " + invite.org;
+  $("join-text").textContent = "You'll see every agent in " + invite.org + ", and can add machines to it.";
+  $("join-yes").textContent = "Join " + invite.org;
   document.title = "Join " + invite.org + " · Context Drop";
   $("join-yes").addEventListener("click", () => working($("join-yes"), async () => {
     try {
@@ -408,7 +578,7 @@ async function joinView(code) {
       show("join-error", true);
     }
   }));
-  view("join");
+  solo("join");
 }
 
 // deviceView asks the person to approve the machine a `context-drop join` code is for.
@@ -418,11 +588,14 @@ async function deviceView(code) {
   try {
     machine = (await api("GET", "device?code=" + encodeURIComponent(code))).machine;
   } catch (e) {
-    return e.status === 410 ? gone() : fail(sentence(e.message) + ".");
+    if (e.status === 410) return gone();
+    solo("message");
+    $("message-title").textContent = "Can't Find That Code";
+    return fail(sentence(e.message) + ".");
   }
   const orgs = me.orgs.map((o) => o.id);
   const pick = $("device-org");
-  const drawOrgs = (chosen) => {
+  const drawPick = (chosen) => {
     pick.replaceChildren(...orgs.map((id) => el("option", { value: id }, id)), el("option", { value: NEW_ORG }, "New Org…"));
     pick.value = chosen || orgs[0] || NEW_ORG;
     show("device-pick", orgs.length > 0);
@@ -432,9 +605,9 @@ async function deviceView(code) {
   };
   let last = "";
   try { last = localStorage.getItem("cd-org"); } catch {}
-  drawOrgs(orgs.includes(last) ? last : "");
+  drawPick(orgs.includes(last) ? last : "");
   pick.addEventListener("change", () => {
-    drawOrgs(pick.value);
+    drawPick(pick.value);
     if (pick.value === NEW_ORG) $("device-new").focus();
   });
   $("device-code").textContent = code.toUpperCase();
@@ -455,7 +628,7 @@ async function deviceView(code) {
           to = $("device-new").value;
           await api("POST", "orgs", { name: to });
           orgs.push(to); // made: a retry must not make it again
-          drawOrgs(to);
+          drawPick(to);
         }
         await api("POST", "device", { code, org: to, approve: true });
         message("Machine Approved", machine + " is joining " + to + ". Finish setting it up in your terminal.", "Open " + to, dashboard(to));
@@ -467,12 +640,12 @@ async function deviceView(code) {
   $("device-cancel").addEventListener("click", () => working($("device-cancel"), async () => {
     try {
       await api("POST", "device", { code, approve: false });
-      message("Request Cancelled", "Nothing was added. Run context-drop join on the machine to ask again.", "Open Dashboard", orgs.length ? "/web/" : "");
+      message("Request Cancelled", "Nothing was added. Run context-drop join on the machine to ask again.", "Open the Console", orgs.length ? "/" : "");
     } catch (err) {
       refused(err);
     }
   }));
-  view("device");
+  solo("device");
 }
 
 // pickOrg chooses the org to show: the one in the address, else the one last open here, else the first.
@@ -481,54 +654,111 @@ function pickOrg() {
   let last = "";
   try { last = localStorage.getItem("cd-org"); } catch {}
   org = [new URLSearchParams(location.search).get("org"), last].find((id) => ids.includes(id)) || ids[0];
+  drawOrgs();
   if (!me.user) return;
   try { localStorage.setItem("cd-org", org); } catch {}
-  history.replaceState(null, "", dashboard(org));
-  $("org-select").replaceChildren(...ids.map((id) => el("option", { value: id }, id)));
-  $("org-select").value = org;
-  show("org-pick", ids.length > 1);
+  history.replaceState(null, "", dashboard(org) + location.hash);
 }
 
 async function start() {
   let why = await machineSignIn();
-  const refused = /^#signin=(\w+)$/.exec(location.hash);
-  if (refused) {
-    why = REFUSED[refused[1]] || REFUSED.failed;
+  const refusedSignIn = /^#signin=(\w+)$/.exec(location.hash);
+  if (refusedSignIn) {
+    why = REFUSED[refusedSignIn[1]] || REFUSED.failed;
     history.replaceState(null, "", location.pathname + location.search);
   }
   // A sign-in link opened in a tab already on this page changes only the address.
-  addEventListener("hashchange", () => { if (location.hash.startsWith("#login=")) location.reload(); });
+  addEventListener("hashchange", () => {
+    if (location.hash.startsWith("#login=")) return location.reload();
+    if (state) {
+      showPage();
+      drawOrgs();
+      scrollTo(0, 0); // a new page starts at its top
+    }
+  });
   try {
     me = await api("GET", "me");
   } catch (e) {
+    solo("message");
+    $("message-title").textContent = "Can't Reach the Server";
     return fail("Couldn't reach the server: " + e.message);
   }
   if (!me.user && !me.machine) return signedOut(why);
   showWho();
   const path = location.pathname;
-  const invite = /^\/web\/join\/([^/]+)$/.exec(path);
+  const invite = /^\/join\/([^/]+)$/.exec(path);
   if (me.user && invite) return joinView(invite[1]);
-  if (me.user && path === "/web/device") return deviceView(new URLSearchParams(location.search).get("code") || "");
-  if (me.user && (path === "/web/new" || !me.orgs.length)) return createView();
+  if (me.user && path === "/device") return deviceView(new URLSearchParams(location.search).get("code") || "");
+  if (me.user && (path === "/new" || !me.orgs.length)) return createView();
   pickOrg();
   await refresh();
   setInterval(() => { if (!document.hidden && state) refresh(); }, 5000);
 }
 
-$("org-select").addEventListener("change", () => location.assign(dashboard($("org-select").value)));
+// ———— Menus: Esc or a click anywhere else closes them; the arrows move between items. ————
 
-// The person menu: Esc or a click anywhere else closes it.
-function menu(on) {
-  show("person-menu", on);
-  $("person-btn").setAttribute("aria-expanded", String(on));
+const menus = [];
+function menu(btn, list) {
+  const items = () => [...list.querySelectorAll(".menu-item")];
+  const set = (on, focus) => {
+    list.hidden = !on;
+    btn.setAttribute("aria-expanded", String(on));
+    if (on && focus) (items().find((i) => i.getAttribute("aria-checked") === "true") || items()[0])?.focus();
+  };
+  btn.addEventListener("click", () => {
+    for (const m of menus) if (m.list !== list) m.set(false);
+    set(list.hidden, true);
+  });
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      set(true, true);
+    }
+  });
+  list.addEventListener("keydown", (e) => {
+    const all = items();
+    const at = all.indexOf(document.activeElement);
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      set(false);
+      btn.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      all[(at + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      all[e.key === "Home" ? 0 : all.length - 1].focus();
+    } else if (e.key === "Tab") {
+      set(false);
+    }
+  });
+  list.addEventListener("click", (e) => { if (e.target.closest(".menu-item")) set(false); });
+  menus.push({ btn, list, set });
 }
-$("person-btn").addEventListener("click", () => menu($("person-menu").hidden));
-addEventListener("click", (e) => { if (!$("person").contains(e.target)) menu(false); });
-$("person").addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  menu(false);
-  $("person-btn").focus();
+menu($("org-btn"), $("org-menu"));
+menu($("account-btn"), $("account-menu"));
+addEventListener("click", (e) => {
+  for (const m of menus) if (!m.list.hidden && !m.btn.contains(e.target) && !m.list.contains(e.target)) m.set(false);
 });
+
+// ———— The drawer: the sidebar on a phone. ————
+
+function drawer(on) {
+  $("app").classList.toggle("drawer", on);
+  $("drawer-open").setAttribute("aria-expanded", String(on));
+  $("content").inert = on;
+  document.querySelector(".topbar").inert = on;
+  // The drawer is hidden until its class applies, so focus moves once it shows.
+  if (on) requestAnimationFrame(() => $("sidebar").querySelector(".nav-item[aria-current]")?.focus());
+  else if ($("sidebar").contains(document.activeElement) || document.activeElement === document.body) $("drawer-open").focus();
+}
+$("drawer-open").addEventListener("click", () => drawer(true));
+$("scrim").addEventListener("click", () => drawer(false));
+addEventListener("keydown", (e) => { if (e.key === "Escape" && $("app").classList.contains("drawer") && !$("dialog").open) drawer(false); });
+$("sidebar").addEventListener("click", (e) => { if (e.target.closest(".nav-item")) drawer(false); });
+matchMedia("(min-width: 861px)").addEventListener("change", (e) => { if (e.matches) drawer(false); });
+
+// ———— Dialogs ————
 
 // The dialog is a native <dialog>: it traps focus and Esc closes it. Focus goes back where it was.
 let opener = null;
@@ -539,7 +769,7 @@ function openDialog(title, tip, ...body) {
   $("dialog-help-btn").setAttribute("aria-label", "About " + title);
   show("dialog-help", !!tip);
   $("dialog-body").replaceChildren(...body);
-  $("copy-status").textContent = "";
+  getSelection().removeAllRanges(); // a double-click that opened it would otherwise select the title
   $("dialog").showModal();
   $("dialog").focus();
 }
@@ -551,50 +781,28 @@ $("dialog").addEventListener("mousedown", (e) => { pressedBackdrop = e.target ==
 $("dialog").addEventListener("click", (e) => { if (pressedBackdrop && e.target === $("dialog")) $("dialog").close(); });
 $("dialog").addEventListener("close", () => { if (opener && opener.isConnected) opener.focus(); });
 
-// copyRow is a command or link with a button that copies it, under a label if it has one.
-function copyRow(text, label) {
-  const code = el("code", {}, text);
-  const mark = icon("copy");
-  const word = el("span", {}, "Copy");
-  let timer;
-  const button = el("button", { type: "button", class: "btn outline sm", onclick: async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // No clipboard over plain HTTP: select the text so the person can copy it.
-      return getSelection().selectAllChildren(code);
-    }
-    const copied = (on) => {
-      button.classList.toggle("copied", on);
-      mark.firstChild.setAttribute("href", on ? "#i-check" : "#i-copy");
-      word.textContent = on ? "Copied" : "Copy";
-      $("copy-status").textContent = on ? "Copied to clipboard" : "";
-    };
-    clearTimeout(timer);
-    copied(true);
-    timer = setTimeout(() => copied(false), 2000);
-  } }, mark, word);
-  return el("div", { class: "copy" }, label ? el("div", { class: "label" }, label) : null, el("div", { class: "code-row" }, el("pre", { class: "code" }, code), button));
-}
-
-const note = (text) => el("p", { class: "note" }, text);
-
 // Add a Machine: where people sign in, the machine asks and the person approves it in the browser,
 // so there is nothing secret to hand over. Elsewhere it joins with an invite.
-$("add-machine").addEventListener("click", () => working($("add-machine"), async () => {
+async function addMachine(button) {
   if (me.user) {
-    return openDialog("Add a Machine", "",
-      copyRow(INSTALL, "Install"), copyRow(state.join_command, "Join"),
-      note("Run these on the new machine. Your browser will ask you to approve it."));
+    return openDialog("Add a Machine", "Run these on the new machine. Joining sets it up: the daemon, and Context Drop's tools in its agents.",
+      el("ol", { class: "steps-list" },
+        el("li", {}, step(1, "Install Context Drop", INSTALL)),
+        el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command))));
   }
-  try {
-    const inv = await api("POST", "invite");
-    openDialog("Invite a Machine", "Run this on the new machine. It joins the org and sets the machine up.",
-      copyRow(inv.command), note("Works for any number of machines until " + day(inv.expires) + ". Send it privately."));
-  } catch (e) {
-    fail("Couldn't make an invite: " + e.message);
-  }
-}));
+  await working(button, async () => {
+    try {
+      const inv = await api("POST", "invite");
+      openDialog("Invite a Machine", "Run this on the new machine. It joins the org and sets the machine up.",
+        copyRow(inv.command), note("Works for any number of machines until " + day(inv.expires) + ". Send it privately."));
+    } catch (e) {
+      fail("Couldn't make an invite: " + e.message);
+    }
+  });
+}
+const addMachineButton = () => el("button", { type: "button", class: "btn primary sm", onclick: (e) => addMachine(e.currentTarget) },
+  icon("plus"), me.user ? "Add a Machine" : "Invite a Machine");
+for (const b of document.querySelectorAll(".add-machine")) b.addEventListener("click", () => addMachine(b));
 
 $("invite-people").addEventListener("click", () => working($("invite-people"), async () => {
   try {
@@ -623,11 +831,12 @@ function confirmRemove(p) {
 
 async function signOut() {
   await api("DELETE", "session").catch(() => {});
-  history.replaceState(null, "", "/web/");
-  menu(false);
-  signedOut("", "Signed Out");
+  history.replaceState(null, "", "/");
+  me.user = null;
+  me.machine = "";
+  signedOut("You're signed out.");
 }
-$("signout").addEventListener("click", signOut);
-$("person-signout").addEventListener("click", signOut);
+$("account-signout").addEventListener("click", signOut);
+$("solo-signout").addEventListener("click", signOut);
 
 start();

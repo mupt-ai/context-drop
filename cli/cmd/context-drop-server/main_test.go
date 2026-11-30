@@ -194,7 +194,7 @@ func TestSignInIsOnForTheConfiguredApps(t *testing.T) {
 		}
 		mux := http.NewServeMux()
 		s.Register(mux)
-		req := httptest.NewRequest("GET", "/web/api/me", nil)
+		req := httptest.NewRequest("GET", "/api/me", nil)
 		req.Header.Set("X-Context-Drop", "web")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)

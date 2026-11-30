@@ -72,10 +72,12 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_MODS_DIR              deployed mods, their data, and secrets (default <data dir>/mods)
   CONTEXT_DROP_TOKEN_KEY             seals stored Slack and Linear tokens (default: made once, in token.key beside the SQLite database)
   CONTEXT_DROP_GITHUB_CLIENT_ID      GitHub OAuth app people sign in to the dashboard with, and its
-  CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <base URL>/web/auth/github/callback)
+  CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <console URL>/auth/github/callback)
   CONTEXT_DROP_GOOGLE_CLIENT_ID      Google OAuth client for the same, and its
-  CONTEXT_DROP_GOOGLE_CLIENT_SECRET    secret (callback: <base URL>/web/auth/google/callback)
+  CONTEXT_DROP_GOOGLE_CLIENT_SECRET    secret (callback: <console URL>/auth/google/callback)
                                      With neither, there are no accounts: machines join with invites
+  CONTEXT_DROP_CONSOLE_URL           origin the dashboard is served at, on its own host (default: the
+                                     root of the base URL); set, the base URL serves a home page and the API
 `
 
 func wantsHelp(args []string) bool {
@@ -165,6 +167,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		s.Mods = mods.NewService(ms, rt, loopback(cfg.Addr), nil)
 	}
 	s.PublicURL = cfg.BaseURL
+	s.ConsoleURL = cfg.ConsoleURL
 	if s.Logins, err = logins(cfg); err != nil {
 		return nil, err
 	}

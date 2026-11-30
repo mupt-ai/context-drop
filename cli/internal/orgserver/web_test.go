@@ -99,7 +99,7 @@ func (b *browser) call(method, path string, header bool, in, out any) int {
 	if in != nil {
 		json.NewEncoder(&body).Encode(in)
 	}
-	req, _ := http.NewRequest(method, b.base+"/web/api/"+path, &body)
+	req, _ := http.NewRequest(method, b.base+"/api/"+path, &body)
 	if header {
 		req.Header.Set("X-Context-Drop", "web")
 	}
@@ -126,7 +126,7 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok := strings.TrimPrefix(link, o.srv.URL+"/web/#login=")
+	tok := strings.TrimPrefix(link, o.srv.URL+"/#login=")
 	b := newBrowser(t, o.srv.URL)
 	if code := b.call("POST", "session", false, map[string]string{"token": tok}, nil); code != http.StatusForbidden {
 		t.Fatalf("sign-in without the dashboard header: %d", code)
@@ -196,17 +196,18 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 		}
 		return resp, string(body)
 	}
-	page, html := get("/web/")
+	page, html := get("/")
 	// Every screen is the same page.
-	for _, screen := range []string{"/web/new", "/web/device?code=ABCD-EFGH", "/web/join/cdv_x"} {
+	for _, screen := range []string{"/new", "/device?code=ABCD-EFGH", "/join/cdv_x"} {
 		if _, same := get(screen); same != html {
 			t.Errorf("%s is not the dashboard's page", screen)
 		}
 	}
-	_, css := get("/web/app.css")
-	refs := regexp.MustCompile(`/web/[a-z0-9./-]+\.[a-z0-9]+`).FindAllString(html+css, -1)
+	_, css := get("/app.css")
+	refs := regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(html+css, -1)
 	fonts := 0
-	for _, ref := range refs {
+	for _, m := range refs {
+		ref := m[1]
 		resp, _ := get(ref)
 		if strings.HasSuffix(ref, ".woff2") {
 			fonts++
@@ -221,7 +222,7 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "font-src 'self'") || !strings.Contains(csp, "default-src 'none'") {
 		t.Errorf("the page's policy does not allow just its own fonts: %s", csp)
 	}
-	if resp, err := http.Get(o.srv.URL + "/web/fonts/..%2Fapp.js"); err != nil || resp.StatusCode != http.StatusNotFound {
+	if resp, err := http.Get(o.srv.URL + "/fonts/..%2Fapp.js"); err != nil || resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a path out of the fonts folder: %v %v", resp, err)
 	}
 }

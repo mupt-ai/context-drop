@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/mupt-ai/context-drop/main/cli/insta
 context-drop join             # on each machine: approve it in your browser
 ```
 
-`join` opens [contextdrop.dev](https://contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and approve the machine. From the org's dashboard (`context-drop web`), **Invite People** gives a link for teammates, who then run `context-drop join` on their own machines.
+`join` opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and approve the machine. From the org's dashboard (`context-drop web`), **Invite People** gives a link for teammates, who then run `context-drop join` on their own machines.
 
 On a server you host with no sign-in, start the org from the first machine instead and hand out invites:
 
