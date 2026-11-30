@@ -36,7 +36,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		return nil, err
 	}
 	var steps []harnessStep
-	if claude, err := lookPath("claude"); err == nil {
+	if claude, err := harnessBin("claude"); err == nil {
 		// CLAUDE_CONFIG_DIR moves both files; by default .claude.json sits beside ~/.claude, not in it.
 		dir, state := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
 		if d := getenv("CLAUDE_CONFIG_DIR"); d != "" {
@@ -53,7 +53,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			apply: func() error { return allowInClaude(settings) },
 		})
 	}
-	if codex, err := lookPath("codex"); err == nil {
+	if codex, err := harnessBin("codex"); err == nil {
 		dir := firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
 		rules := filepath.Join(dir, "rules", "context-drop.rules")
 		steps = append(steps, harnessStep{
@@ -64,7 +64,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			apply: func() error { return writeFile(rules, []byte(codexRules), 0o644) },
 		})
 	}
-	if _, err := lookPath("opencode"); err == nil {
+	if _, err := harnessBin("opencode"); err == nil {
 		dir := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
 		cfg := filepath.Join(dir, "opencode", "opencode.json")
 		steps = append(steps, harnessStep{
@@ -72,7 +72,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			apply: func() error { return addOpenCodeMCP(cfg, exe) },
 		})
 	}
-	if _, err := lookPath("pi"); err == nil {
+	if _, err := harnessBin("pi"); err == nil {
 		if env, err := newEnv(); err == nil {
 			path := env.PiExtensionPath()
 			steps = append(steps, harnessStep{
@@ -82,6 +82,14 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}
 	}
 	return steps, nil
+}
+
+// harnessBin finds a harness's CLI the way the rest of Context Drop does: CONTEXT_DROP_<NAME>_BIN, then PATH.
+func harnessBin(name string) (string, error) {
+	if bin := getenv("CONTEXT_DROP_" + strings.ToUpper(name) + "_BIN"); bin != "" {
+		return lookPath(bin)
+	}
+	return lookPath(name)
 }
 
 func runTool(name string, args ...string) error {
@@ -209,8 +217,12 @@ func editJSON(path string, edit func(*jsonObject) error) error {
 	return writeFile(path, out.Bytes(), mode)
 }
 
-// writeFile replaces path in one step, so a harness never reads it half written.
+// writeFile replaces path in one step, so a harness never reads it half written. A symlinked path (a
+// dotfile manager's) is written through to its target, leaving the link in place.
 func writeFile(path string, data []byte, mode os.FileMode) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

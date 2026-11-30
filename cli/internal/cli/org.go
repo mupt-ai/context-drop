@@ -139,13 +139,18 @@ func joinDaemon(cmd *cobra.Command, ui setupUI, share shareFlags) error {
 	out := cmd.OutOrStdout()
 	if !share.set() {
 		if ui == nil {
-			fmt.Fprintln(out, "To keep this machine connected, run `context-drop daemon install --share DIR` (or --share-all).")
+			readOnly := ""
+			if share.readOnly {
+				readOnly = " --read-only"
+			}
+			fmt.Fprintf(out, "To keep this machine connected, run `context-drop daemon install --share DIR%s` (or --share-all).\n", readOnly)
 			return nil
 		}
-		var err error
-		if share, err = askShare(ui); err != nil {
+		asked, err := askShare(ui)
+		if err != nil {
 			return err
 		}
+		share.dirs, share.all = asked.dirs, asked.all
 	}
 	args, err := share.daemonArgs()
 	if err != nil {

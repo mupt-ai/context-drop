@@ -101,9 +101,12 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	code := f.path("code")
 	os.MkdirAll(code, 0o755)
 	// A person's own settings, which must come through untouched apart from the one rule.
+	// kept in a dotfiles checkout and linked in, as dotfile managers do.
 	os.MkdirAll(f.path(".claude"), 0o755)
+	os.MkdirAll(f.path("dotfiles"), 0o755)
 	before := `{"model": "opus", "permissions": {"allow": ["Read"], "deny": ["Bash(rm:*)"]}, "theme": "dark"}`
-	os.WriteFile(f.path(".claude/settings.json"), []byte(before), 0o600)
+	os.WriteFile(f.path("dotfiles/settings.json"), []byte(before), 0o600)
+	os.Symlink(f.path("dotfiles/settings.json"), f.path(".claude/settings.json"))
 
 	server, token := orgToJoin(t)
 	out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--share", code, "--yes", token)
@@ -146,6 +149,9 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if info, _ := os.Stat(f.path(".claude/settings.json")); info.Mode().Perm() != 0o600 {
 		t.Errorf("settings mode = %v", info.Mode().Perm())
 	}
+	if info, err := os.Lstat(f.path(".claude/settings.json")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the settings link was replaced by a file: %v", err)
+	}
 	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")`) {
 		t.Errorf("codex rules:\n%s", rules)
 	}
@@ -180,7 +186,7 @@ func TestJoinAtATerminalAsksWhatToShareAndBeforeTouchingHarnesses(t *testing.T) 
 	server, token := orgToJoin(t)
 
 	root := NewRootCommand(BuildInfo{})
-	root.SetArgs([]string{"join", "--server", server, "--name", "laptop", token})
+	root.SetArgs([]string{"join", "--server", server, "--name", "laptop", "--read-only", token})
 	root.SetIn(strings.NewReader("1\n\nn\n")) // one folder, the default (~/code), and no to harness changes
 	var out strings.Builder
 	root.SetOut(&out)
@@ -188,8 +194,9 @@ func TestJoinAtATerminalAsksWhatToShareAndBeforeTouchingHarnesses(t *testing.T) 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("join: %v\n%s", err, out.String())
 	}
-	if plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist"); !strings.Contains(plist, "<string>"+f.path("code")+"</string>") {
-		t.Errorf("plist does not share ~/code:\n%s", plist)
+	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
+	if !strings.Contains(plist, "<string>"+f.path("code")+"</string>") || !strings.Contains(plist, "<string>--read-only</string>") {
+		t.Errorf("plist does not share ~/code read-only:\n%s", plist)
 	}
 	if !strings.Contains(out.String(), "allow `context-drop reply`") {
 		t.Errorf("did not show the harness changes before asking:\n%s", out.String())
