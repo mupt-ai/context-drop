@@ -76,8 +76,8 @@ func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 		// ran and wrote are the harness commands run and the files written, each "!" for must not.
 		ran, wrote []string
 	}{
-		"every agent, from my machines only, into Claude Code alone, without the reply rule": {
-			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply"},
+		"every agent, from my machines only, into Claude Code alone, without the reply rule or the briefing": {
+			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply", "--no-briefing"},
 			daemon: "--share-all --accept mine",
 			ran:    []string{"claude mcp add", "!codex mcp add"},
 			wrote:  []string{"!.claude/settings.json", "!.codex/rules/context-drop.rules"},
@@ -215,7 +215,7 @@ func TestSetupJSONGivesTheApprovalLinkAsSoonAsThereIsOneThenTheResult(t *testing
 	if d := done.Daemon; d == nil || !d.Installed || d.Sharing != "added" || d.Accept != "org" || d.Logs == "" {
 		t.Errorf("daemon = %s", lines[1])
 	}
-	if len(done.Agents) != 2 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
+	if len(done.Agents) != 3 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
 		t.Errorf("agents = %s", lines[1])
 	}
 	// What a person reads goes to stderr, so stdout stays JSON; the line an agent relays is there.

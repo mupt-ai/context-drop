@@ -52,9 +52,12 @@ func newListCommand() *cobra.Command {
 			"session runs in, or the app (claude desktop, codex desktop, conductor, t3 code) hosting it; --in,\n" +
 			"--session, --window, and --pane keep only the sessions in that place.\n\n" +
 			"Once this machine is in an org (`context-drop setup`), list shows every agent the org's machines share,\n" +
-			"with IDs like <machine>/<session>; --machine and --cwd narrow it. --local shows every session on this\n" +
-			"machine as before, with a NETWORK column: `added` for the ones you put on the org's network with\n" +
-			"`context-drop share`, `folder` or `all` where the machine shares them anyway, and `-` for the rest.",
+			"with IDs like <machine>/<session>, and every session on this machine, shared or not; --machine and --cwd\n" +
+			"narrow it. A session here that the org cannot reach (the machine does not share it, or its daemon is not\n" +
+			"connected) says `here only` under NETWORK: read, send, and --ask reach it from this machine, and\n" +
+			"`context-drop share` puts it on the network. --local shows only this machine's sessions, with their local\n" +
+			"IDs and why each is on the network: `added` for the ones you put there with `context-drop share`, `folder`\n" +
+			"or `all` where the machine shares them anyway, and `-` for the rest.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !org.local {
@@ -293,9 +296,10 @@ func newSendCommand() *cobra.Command {
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
 			"agent reads it in place and nothing is uploaded. Use `context-drop upload` for a link to share elsewhere.\n\n" +
-			"--ask answers QUESTION from the agent's transcript instead: a small model reads it (and may read files in the\n" +
-			"agent's directory, never change them), so the agent never sees the question and keeps working. Use it for\n" +
-			"what the agent knows or has done; anything it must agree to or act on is a message.",
+			"--ask answers QUESTION for the agent instead: a copy of its session answers, made by the agent's own program\n" +
+			"(or, for a session that cannot be copied, its transcript is read). The copy may read files in the agent's\n" +
+			"directory, never change them, and the agent never sees the question and keeps working. Use it for what the\n" +
+			"agent knows or has done; anything it must agree to or act on is a message.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if filter.set() && !all {
@@ -482,7 +486,7 @@ func newSendCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the reply and print it")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long --wait waits")
 	cmd.Flags().BoolVar(&all, "all", false, "send to every live top-level session that matches the filters, except your own")
-	cmd.Flags().BoolVar(&ask, "ask", false, "answer the question from the agent's transcript, without interrupting it")
+	cmd.Flags().BoolVar(&ask, "ask", false, "have a copy of the agent answer the question, without interrupting it")
 	filter.register(cmd, "with --all, only send to")
 	org.register(cmd, "with --all, only send to")
 	return cmd
@@ -584,7 +588,7 @@ func withFiles(text string, files []string) (string, error) {
 	return b.String(), nil
 }
 
-// sendAsk prints the answer to a question about the target session, from its transcript. An agent on
+// sendAsk prints the answer to a question about the target session, from a copy of it. An agent on
 // another machine in the org is asked about on that machine.
 func sendAsk(cmd *cobra.Command, target, question, from string) error {
 	m, machine, session, isOrg, err := orgID(target)
@@ -602,23 +606,7 @@ func sendAsk(cmd *cobra.Command, target, question, from string) error {
 	if isOrg {
 		target = session
 	}
-	env, providers, idx, err := discover(cmd.Context())
-	if err != nil {
-		return err
-	}
-	s, err := idx.Resolve(target)
-	if err != nil {
-		return err
-	}
-	opts := agents.SendOptions{From: from}
-	me, selfErr := agents.Self(cmd.Context(), env, idx, selfPID())
-	if selfErr == nil {
-		opts.ReplyTo = me.ID
-	}
-	answer, err := agents.Ask(cmd.Context(), env, providers, s, question, opts)
-	if selfErr == nil {
-		reportSent(cmd.Context(), me, "ask", question, answer, []sentTo{{session: s, err: err}})
-	}
+	answer, err := localAsk(cmd.Context(), target, question, from)
 	if err != nil {
 		return err
 	}

@@ -266,8 +266,11 @@ func (f shareFlags) describe() string {
 func newDaemonCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
-		Use:   "daemon [--share DIR... | --share-all] [--accept org|mine|none]",
-		Short: "Keep this machine connected to the org",
+		Use: "daemon [--share DIR... | --share-all] [--accept org|mine|none]",
+		// The service `setup` installs runs this, and `leave` removes it: people rarely type it. The
+		// name stays, since every installed service file has it.
+		Hidden: true,
+		Short:  "Keep this machine connected to the org",
 		Long: "Connect to the org's server, report this machine's shared agents every few seconds, and answer read and\n" +
 			"send for them. Runs until interrupted, reconnecting when the connection drops. `daemon install` runs it\n" +
 			"in the background instead, starting at login.\n\n" +
@@ -388,7 +391,7 @@ func newDaemonStatusCommand() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if !ok {
-				fmt.Fprintln(out, "The daemon is not installed as a service; run `context-drop daemon install --share DIR`.")
+				fmt.Fprintln(out, "The daemon is not installed as a service; run `context-drop setup`.")
 				return nil
 			}
 			state := "installed but not running"
@@ -475,8 +478,52 @@ func (f orgFlags) selector(filter sessionFilter) (pool.Selector, error) {
 	return sel, nil
 }
 
+// orgAgent is an agent as `list` shows it on a machine in an org.
+type orgAgent struct {
+	pool.Agent
+	// HereOnly is set for a session on this machine that the org cannot reach: the machine does not
+	// share it, or its daemon is not connected. Commands run on this machine reach it all the same.
+	HereOnly bool `json:"here_only,omitempty"`
+}
+
+// here is this machine, for the calls that reach its own sessions without the server.
+func here(m pool.Membership) pool.Machine {
+	return pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders}
+}
+
+// orgAgents lists the org's agents, with every session on this machine among them. The server knows
+// only what each machine's daemon shares, and an agent here works beside the rest of this machine's
+// sessions whether the org sees them or not.
+func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]orgAgent, error) {
+	shared, err := (pool.Client{Membership: m}).List(ctx, sel)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]orgAgent, len(shared))
+	at := map[string]int{}
+	for i, a := range shared {
+		list[i], at[a.ID] = orgAgent{Agent: a}, i
+	}
+	if sel.Machine != "" && sel.Machine != m.Machine {
+		return list, nil
+	}
+	// What this machine cannot find out about itself leaves the org's list as it is.
+	mine, _ := here(m).Agents(ctx)
+	for _, a := range mine {
+		if !sel.Matches(a) {
+			continue
+		}
+		if i, ok := at[a.ID]; !ok {
+			list = append(list, orgAgent{Agent: a, HereOnly: true})
+		} else if list[i].Status == pool.StatusOffline {
+			list[i] = orgAgent{Agent: a, HereOnly: true}
+		}
+	}
+	return list, nil
+}
+
 func orgList(cmd *cobra.Command, m pool.Membership, sel pool.Selector, topLevelOnly, asJSON bool) error {
-	list, err := (pool.Client{Membership: m}).List(cmd.Context(), sel)
+	list, err := orgAgents(cmd.Context(), m, sel)
 	if err != nil {
 		return err
 	}
@@ -490,17 +537,24 @@ func orgList(cmd *cobra.Command, m pool.Membership, sel pool.Selector, topLevelO
 		list = kept
 	}
 	if asJSON {
-		if list == nil {
-			list = []pool.Agent{}
-		}
 		return writeJSON(cmd.OutOrStdout(), list)
 	}
 	if len(list) == 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "No agents in org %s.\n", m.Org)
 		return nil
 	}
+	hereOnly := 0
+	for _, a := range list {
+		if a.HereOnly {
+			hereOnly++
+		}
+	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE")
+	header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+	if hereOnly > 0 {
+		header += "\tNETWORK"
+	}
+	fmt.Fprintln(w, header)
 	for _, a := range list {
 		id := a.ID
 		if a.Role != pool.RoleMain {
@@ -511,18 +565,89 @@ func orgList(cmd *cobra.Command, m pool.Membership, sel pool.Selector, topLevelO
 		if a.Machine == m.Machine {
 			cwd = shortPath(cwd)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, a.Kind, a.Status, ago(active), cwd,
+		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, a.Kind, a.Status, ago(active), cwd,
 			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-"))
+		if hereOnly > 0 {
+			row += "\t" + map[bool]string{false: "org", true: "here only"}[a.HereOnly]
+		}
+		fmt.Fprintln(w, row)
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if hereOnly > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "%d on this machine are here only: commands run here reach them, the rest of %s does not. `context-drop share` adds them.\n", hereOnly, m.Org)
+	}
+	return nil
 }
 
 // orgRead reads an org agent: this machine's directly, others through the server.
 func orgRead(ctx context.Context, m pool.Membership, machine, session string, opts pool.ReadOptions) (pool.ReadResult, error) {
 	if machine == m.Machine {
-		return pool.Machine{Name: m.Machine}.Read(ctx, pool.LocalRead{ID: session, ReadOptions: opts})
+		return here(m).Read(ctx, pool.LocalRead{ID: session, ReadOptions: opts})
 	}
 	return (pool.Client{Membership: m}).Read(ctx, machine+"/"+session, opts)
+}
+
+// onThisMachine reports whether an agent ID names a session on this machine, and which: the org's ID
+// for it (<this machine>/<session>), or the bare session ID that `list --local` and the briefing show.
+func onThisMachine(m pool.Membership, id string) (session string, ok bool) {
+	machine, session, isOrg := pool.SplitID(id)
+	switch {
+	case !isOrg:
+		return id, id != "" && !pool.IsPeopleTarget(id)
+	case machine == m.Machine:
+		return session, true
+	}
+	return "", false
+}
+
+// localSend delivers text to a session on this machine as the agent this command runs under, if it
+// runs under one, and tells the org's console, as `send` does.
+func localSend(ctx context.Context, m pool.Membership, session, text string) (pool.SendResult, error) {
+	env, providers, idx, err := discover(ctx)
+	if err != nil {
+		return pool.SendResult{}, err
+	}
+	target, err := idx.Resolve(session)
+	if err != nil {
+		return pool.SendResult{}, err
+	}
+	var opts agents.SendOptions
+	me, selfErr := agents.Self(ctx, env, idx, selfPID())
+	if selfErr == nil {
+		opts.ReplyTo = me.ID
+	}
+	got, err := agents.Send(ctx, env, providers, idx, target, text, opts)
+	if selfErr == nil {
+		reportSent(ctx, me, "send", text, "", []sentTo{{session: target, via: got.Delivery, err: err}})
+	}
+	if err != nil {
+		return pool.SendResult{}, err
+	}
+	return pool.SendResult{ID: m.Machine + "/" + target.ID, Delivered: true, Via: got.Delivery}, nil
+}
+
+// localAsk answers a question about a session on this machine from its transcript, the same way.
+func localAsk(ctx context.Context, session, question, from string) (string, error) {
+	env, providers, idx, err := discover(ctx)
+	if err != nil {
+		return "", err
+	}
+	s, err := idx.Resolve(session)
+	if err != nil {
+		return "", err
+	}
+	opts := agents.SendOptions{From: from}
+	me, selfErr := agents.Self(ctx, env, idx, selfPID())
+	if selfErr == nil {
+		opts.ReplyTo = me.ID
+	}
+	answer, err := agents.Ask(ctx, env, providers, s, question, opts)
+	if selfErr == nil {
+		reportSent(ctx, me, "ask", question, answer, []sentTo{{session: s, err: err}})
+	}
+	return answer, err
 }
 
 // printEntries prints a transcript: each prompt and reply in full, and each run of tool calls between them

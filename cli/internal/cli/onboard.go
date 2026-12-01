@@ -134,9 +134,9 @@ type setupPlan struct {
 	server, invite, org, name       string
 	share                           shareFlags
 	acceptFromFlags, shareFromFlags bool
-	// kinds are the harnesses to change; tools and reply what to give them.
-	kinds        map[string]bool
-	tools, reply bool
+	// kinds are the harnesses to change; tools, reply, and briefing what to give them.
+	kinds                  map[string]bool
+	tools, reply, briefing bool
 	// connected is set when this run put the machine in its org.
 	connected bool
 	result    setupResult
@@ -184,7 +184,7 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 			p.kinds[k] = f.agents.wants(k)
 		}
 	}
-	p.tools, p.reply = !f.agents.noMCP, !f.agents.noReply
+	p.tools, p.reply, p.briefing = !f.agents.noMCP, !f.agents.noReply, !f.agents.noBrief
 	return p, nil
 }
 
@@ -208,7 +208,7 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 func (p *setupPlan) harnessTodo() []harnessStep {
 	var todo []harnessStep
 	for _, s := range p.state.steps {
-		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply)
+		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing)
 		if p.kinds[s.Kind] && wanted && !s.Done {
 			todo = append(todo, s)
 		}
@@ -442,7 +442,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 				lines = append(lines, "  - "+harnessNames[s.Kind]+": "+s.What)
 			}
 			return fmt.Errorf("setup would change these agent harnesses, and has no terminal to ask first:\n%s\n\n"+
-				"--agents claude,codex names the harnesses to change, --no-mcp and --no-reply leave a part out, and --no-agents changes none. "+
+				"--agents claude,codex names the harnesses to change, --no-mcp, --no-reply, and --no-briefing leave a part out, and --no-agents changes none. "+
 				"To make the changes above, run:\n\n  %s", strings.Join(lines, "\n"), p.command(false))
 		}
 		p.kinds = map[string]bool{}
@@ -527,6 +527,7 @@ func (p *setupPlan) command(join bool) string {
 	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
 	add(f.agents.noMCP, "--no-mcp")
 	add(f.agents.noReply, "--no-reply")
+	add(f.agents.noBrief, "--no-briefing")
 	add(f.noAgents, "--no-agents")
 	add(f.noDaemon && !f.agentsOnly, "--no-daemon")
 	add(f.asJSON, "--json")
@@ -541,8 +542,8 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
 	"     --accept says who may message shared agents: org (the default), mine, or none.\n" +
 	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
-	"     Context Drop's tools (an MCP server; for Pi, an extension) and lets agents run `context-drop reply`\n" +
-	"     without asking.\n\n" +
+	"     Context Drop's tools (an MCP server; for Pi, an extension), lets agents run `context-drop reply`\n" +
+	"     without asking, and tells each session as it starts what Context Drop is for and who else is running.\n\n" +
 	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
 	"on the last one. On a machine that is set up, it opens on what is chosen now and changes only what you change.\n\n" +
 	"For agents and scripts: with no terminal, or with --yes, setup never asks. One command does it all:\n\n" +
@@ -555,15 +556,18 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"if any failed. --json prints one JSON object a line instead: {\"event\":\"approval\",\"url\":…,\"code\":…} as soon\n" +
 	"as there is a link, then {\"event\":\"done\",\"org\":…,\"machine\":…,\"daemon\":{…},\"agents\":[…]}. When setup is not\n" +
 	"told something it needs, it changes nothing, exits non-zero, and prints the command to run instead.\n" +
-	"--agents claude,codex limits the harnesses changed (all, none), --no-mcp and --no-reply leave a part out,\n" +
-	"and --no-daemon and --no-agents skip a whole step. Running it again changes only what is missing.\n\n" +
+	"--agents claude,codex limits the harnesses changed (all, none), --no-mcp, --no-reply, and --no-briefing\n" +
+	"leave a part out, and --no-daemon and --no-agents skip a whole step. Running it again changes only what is\n" +
+	"missing.\n\n" +
 	"Then add agents to the org: `context-drop share` (from inside an agent, `context-drop share self`)."
 
 func newInitCommand() *cobra.Command {
 	f := machineFlags{mustJoin: true, lenient: true}
 	cmd := &cobra.Command{
-		Use:   "init ORG",
-		Short: "Start an org with this machine in it",
+		Use: "init ORG",
+		// `setup --new-org ORG` is the same thing, and the one people are pointed to.
+		Hidden: true,
+		Short:  "Start an org with this machine in it",
 		Long: "Create org ORG on the server with this machine as its first member, and set the machine up as\n" +
 			"`context-drop setup --new-org ORG` does. Invite the rest with `context-drop invite`. On a server without\n" +
 			"open sign-up, pass its --admin-token.",
@@ -622,7 +626,7 @@ func newSetupAgentsCommand() *cobra.Command {
 	f := machineFlags{agentsOnly: true, noDaemon: true}
 	cmd := &cobra.Command{
 		Use:   "agents",
-		Short: "Only the agent harnesses: add Context Drop's tools, let agents answer people",
+		Short: "Only the agent harnesses: add Context Drop's tools, let agents answer people, brief each session",
 		Long: "The last step of `context-drop setup`, by itself. For each harness installed here it shows what it would\n" +
 			"change, and changes nothing until you confirm.\n\n" +
 			"Context Drop's tools: Claude Code, Codex, and OpenCode get the context-drop MCP server, which gives agents\n" +
@@ -631,8 +635,16 @@ func newSetupAgentsCommand() *cobra.Command {
 			"Answering people without asking: Claude Code gets `" + replyRule + "` in its settings'\n" +
 			"permissions.allow, and Codex gets ~/.codex/rules/context-drop.rules. OpenCode and Pi run commands without\n" +
 			"asking by default.\n\n" +
-			"With no terminal it needs --yes. --agents claude,codex limits the harnesses, and --no-mcp and --no-reply\n" +
-			"leave a part out. Running it again changes only what is missing.",
+			"A briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
+			"~/.codex/hooks.json, and Pi a second extension. Each runs `context-drop briefing`, which tells the starting\n" +
+			"session in a few lines when Context Drop is the tool to use and which agent sessions are running on this\n" +
+			"machine, so nobody has to tell it. Codex runs a hook only once you trust it: run /hooks in Codex after\n" +
+			"setup. Muse Code and Antigravity run hooks only from plugins, so each gets a small one, installed with its\n" +
+			"own `plugin install`; Muse Code runs it once you approve it (`muse plugins approve context-drop`). OpenCode\n" +
+			"has no such hook, so it gets the first half as a note in ~/.config/opencode/AGENTS.md, between two marker\n" +
+			"lines and without the list.\n\n" +
+			"With no terminal it needs --yes. --agents claude,codex limits the harnesses, and --no-mcp, --no-reply, and\n" +
+			"--no-briefing leave a part out. Running it again changes only what is missing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runMachineSetup(cmd, &f) },
 	}
@@ -678,7 +690,7 @@ func joinInBrowser(ctx context.Context, server, name string, approval func(req p
 type errNoSignIn struct{ server string }
 
 func (e errNoSignIn) Error() string {
-	return fmt.Sprintf("%s has no sign-in, so nobody can approve this machine in a browser. Run `context-drop invite` on a machine in the org and use the invite it prints here (`context-drop join cdi_…`), or start an org with `context-drop init ORG`", e.server)
+	return fmt.Sprintf("%s has no sign-in, so nobody can approve this machine in a browser. Run `context-drop invite` on a machine in the org and use the invite it prints here (`context-drop join cdi_…`), or start an org with `context-drop setup --new-org ORG`", e.server)
 }
 
 func newInviteCommand() *cobra.Command {

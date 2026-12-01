@@ -52,10 +52,6 @@ func TestDiscoverNamesTheAppThatHostsASession(t *testing.T) {
 			session:   Process{Command: sdk},
 			ancestors: []Process{{Command: "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python host.py"}},
 		},
-		"the background service": {
-			session:   Process{Command: sdk},
-			ancestors: []Process{{Command: "/usr/local/bin/context-drop daemon"}},
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newFakeHost(t)

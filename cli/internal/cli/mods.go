@@ -23,7 +23,7 @@ func orgMembership() (pool.Membership, error) {
 		return m, err
 	}
 	if !isJoined {
-		return m, errors.New("this machine has not joined an org; run `context-drop join` first")
+		return m, pool.ErrNotJoined
 	}
 	return m, nil
 }
@@ -95,14 +95,20 @@ func newModsCommand() *cobra.Command {
 
 func newCallCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "call MOD [--FIELD VALUE]... [--json INPUT]",
-		Short: "Call a mod; `context-drop MOD` does the same",
+		Use: "call MOD [--FIELD VALUE]... [--json INPUT]",
+		// `context-drop MOD` is how people call a mod; this is what it runs.
+		Hidden: true,
+		Short:  "Call a mod; `context-drop MOD` does the same",
 		Long: "Run a mod and print what it returns: text as is, a list of objects as a table, anything else as\n" +
 			"JSON. Input comes from flags named after the mod's input fields (coerced to their types), or whole\n" +
 			"from --json. One positional argument fills the mod's only required field. --print-json prints raw JSON.",
 		DisableFlagParsing: true,
 		Args:               cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Flags are the mod's, so help for call itself is asked for before any mod is named.
+			if args[0] == "-h" || args[0] == "--help" {
+				return cmd.Help()
+			}
 			return callMod(cmd, args[0], args[1:])
 		},
 	}

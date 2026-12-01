@@ -104,7 +104,7 @@ func (s Shared) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
 	return s.Local.Read(ctx, in)
 }
 
-// Ask answers a question about a shared agent from its transcript, if the machine accepts messages from
+// Ask has a copy of a shared agent answer a question, if the machine accepts messages from
 // whoever asks: the answerer runs here and can read files, so a question is as much a prompt as a message.
 func (s Shared) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 	if err := admits(s.Accept, s.Machine, in.Origin); err != nil {

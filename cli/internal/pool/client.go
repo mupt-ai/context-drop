@@ -45,7 +45,7 @@ func LoadMembership(home string) (Membership, error) {
 		return m, fmt.Errorf("read %s: %w", MembershipPath(home), err)
 	}
 	if m.Server == "" || m.Org == "" || m.Machine == "" || m.Credential == "" {
-		return m, fmt.Errorf("%s is incomplete; run `context-drop join` again", MembershipPath(home))
+		return m, fmt.Errorf("%s is incomplete; remove it, then run `context-drop setup`", MembershipPath(home))
 	}
 	return m, nil
 }
@@ -263,7 +263,7 @@ func (c Client) SlackRead(ctx context.Context, req SlackReadRequest) (SlackReadR
 	return out, c.call(ctx, "slack/read", req, &out)
 }
 
-// Ask answers a question about one agent from its transcript, without interrupting it. An answer can take
+// Ask has a copy of one agent answer a question, without interrupting it. An answer can take
 // minutes to answer, so it waits as long as Post.
 func (c Client) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
 	var out AskResult

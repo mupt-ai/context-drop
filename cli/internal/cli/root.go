@@ -46,10 +46,13 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
 			"`context-drop setup` connects this machine to your org, so the same commands reach every machine in it.",
+		// `context-drop --version` prints what `context-drop version` does.
+		Version:           build.Version,
 		SilenceUsage:      true,
 		SilenceErrors:     true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
+	cmd.SetVersionTemplate(versionLine(build))
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		// On a machine nobody has set up, `context-drop` alone is setup. Leaving it shows the help.
 		if _, isJoined, err := joined(); err == nil && !isJoined && hasTerminal(cmd) {
@@ -79,7 +82,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
 	section("More", newUpdateCommand(build), newVersionCommand(build))
 	cmd.SetHelpCommandGroupID("more")
-	cmd.AddCommand(newMCPCommand()) // hidden: harnesses run it, people don't
+	cmd.AddCommand(newMCPCommand(), newBriefingCommand()) // hidden: harnesses run them, people don't
 	return cmd
 }
 
@@ -240,11 +243,15 @@ func mimeTypeByExt(filename string) string {
 	}
 }
 
+func versionLine(build BuildInfo) string {
+	return fmt.Sprintf("context-drop %s (%s, %s)\n", build.Version, build.Commit, build.Date)
+}
+
 func newVersionCommand(build BuildInfo) *cobra.Command {
 	return &cobra.Command{
 		Use: "version", Short: "Print the version", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "context-drop %s (%s, %s)\n", build.Version, build.Commit, build.Date)
+			_, err := fmt.Fprint(cmd.OutOrStdout(), versionLine(build))
 			return err
 		},
 	}

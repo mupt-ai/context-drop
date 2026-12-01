@@ -127,7 +127,7 @@ func (s *setupPages) steps() []pageStep {
 		{"folders", func() bool { return daemon() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
 		{"accept", func() bool { return daemon() && !p.acceptFromFlags }, s.accept},
 		{"agents", before(func() bool {
-			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply
+			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief
 		}), s.askHarnesses},
 		{"review", before(func() bool { return true }), s.review},
 		{"add", func() bool {
@@ -175,7 +175,7 @@ func (s *setupPages) welcome(first bool) (nav, error) {
 				var has []string
 				for _, st := range p.state.steps {
 					if st.Kind == k && st.Done {
-						has = append(has, map[harnessPart]string{partTools: "tools", partReply: "replies without asking"}[st.Part])
+						has = append(has, partNames[st.Part])
 					}
 				}
 				rows = append(rows, [2]string{harnessNames[k], firstNonEmptyString(strings.Join(has, ", "), "not set up")})
@@ -647,7 +647,8 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 		}
 		s.harness.items = append(s.harness.items,
 			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools},
-			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply})
+			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply},
+			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing})
 	}
 	s.harness.leaves = escFor(first)
 	n := s.t.run(s.harness)
@@ -661,7 +662,7 @@ func (s *setupPages) readHarnesses(kinds []string) {
 	for i, k := range kinds {
 		s.p.kinds[k] = items[i].checked
 	}
-	s.p.tools, s.p.reply = items[len(kinds)].checked, items[len(kinds)+1].checked
+	s.p.tools, s.p.reply, s.p.briefing = items[len(kinds)].checked, items[len(kinds)+1].checked, items[len(kinds)+2].checked
 }
 
 // changeLines list what the plan would change: the daemon, then the harnesses, file by file.
@@ -739,7 +740,7 @@ func (s *setupPages) review(first bool) (nav, error) {
 			}
 			s.t.step("daemon", text)
 		default:
-			got[c.Kind] = append(got[c.Kind], map[harnessPart]string{partTools: "tools", partReply: "replies without asking"}[c.Part])
+			got[c.Kind] = append(got[c.Kind], partNames[c.Part])
 		}
 	}
 	for _, k := range harnessKinds {
