@@ -365,15 +365,16 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 /* Connections: a row each. */
 .conn { display: grid; gap: 4px; padding: 16px; border-bottom: 1px solid hsl(var(--border)); }
 .conn:last-child { border-bottom: 0; }
-.conn-head { display: flex; align-items: center; gap: 12px; min-height: 24px; }
+.conn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 24px; }
 .conn-head h2 { font-size: 15px; line-height: 22px; letter-spacing: -0.01em; }
-.conn-head .docs { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: hsl(var(--muted-foreground)); text-decoration: none; border-radius: 4px; }
+.conn-logo { width: 20px; height: 20px; flex-shrink: 0; }
+.conn-links { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+.conn-head .docs { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: hsl(var(--muted-foreground)); text-decoration: none; border-radius: 4px; }
 .conn-head .docs:hover { color: hsl(var(--foreground)); }
 .conn-head .docs .icon { width: 14px; height: 14px; }
 .conn-about { max-width: 72ch; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 .conn-detail { font-size: 12px; line-height: 18px; color: hsl(var(--faint)); overflow-wrap: anywhere; }
 .conn .copy { margin-top: 8px; max-width: 720px; }
-.conn .link { justify-self: start; margin-top: 4px; font-size: 13px; }
 
 /* Dialog */
 dialog { width: calc(100% - 32px); max-width: 520px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); color: inherit; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
@@ -387,7 +388,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
 #dialog-body > .field { margin-top: 16px; }
 td.acts { white-space: nowrap; }
 td.acts .btn + .btn { margin-left: 4px; }
-.conn-head .docs + .btn { margin: -4px -12px -4px 0; }
+.conn-links .btn { margin: -4px -12px -4px 0; }
 #dialog-body > .note { margin-top: 12px; }
 #dialog-body > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 /* The intro: what the org's agents can do, two to a row where they fit. */

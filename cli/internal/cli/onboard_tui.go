@@ -108,7 +108,6 @@ func (s *setupPages) steps() []pageStep {
 	before := func(active func() bool) func() bool { return func() bool { return !s.applied && active() } }
 	return []pageStep{
 		{"welcome", before(func() bool { return !f.agentsOnly && !p.connected }), s.welcome},
-		{"intro", before(func() bool { return !f.agentsOnly && !p.connected && !p.state.joined }), s.intro},
 		{"how", before(func() bool { return joining() && !f.join && f.invite == "" && f.newOrg == "" }), s.how},
 		{"invite", before(func() bool { return joining() && p.how == howInvite && f.invite == "" }), s.askInvite},
 		{"org", before(func() bool { return joining() && p.how == howNewOrg && f.newOrg == "" }), s.askOrg},
@@ -154,19 +153,19 @@ func (s *setupPages) welcome(first bool) (nav, error) {
 	if p.state.joined {
 		m := p.state.member
 		page.title = "Context Drop on " + m.Machine
-		page.details = []string{fmt.Sprintf("This machine is in %s (%s). Go through its setup again: every page opens on what is chosen now, and only what you change is changed.", m.Org, hostOf(m.Server))}
 		page.button = "Review Setup"
 		page.body = func(width int) []string {
-			daemon := "not installed"
+			rows := [][2]string{{"Org", m.Org + " on " + hostOf(m.Server)}}
 			if p.state.service {
-				daemon = "runs in the background, " + p.state.share.describe()
+				rows = append(rows, [2]string{"Shares", p.state.share.sharing()}, [2]string{"Takes", acceptPhrases[p.state.share.acceptance()]})
+			} else {
+				rows = append(rows, [2]string{"Daemon", "not installed"})
 			}
-			rows := [][2]string{{"Org", m.Org + ", as " + m.Machine}, {"Daemon", daemon}}
 			for _, k := range installedKinds(p.state.steps) {
 				var has []string
 				for _, st := range p.state.steps {
 					if st.Kind == k && st.Done {
-						has = append(has, map[harnessPart]string{partTools: "has the tools", partReply: "may reply without asking"}[st.Part])
+						has = append(has, map[harnessPart]string{partTools: "tools", partReply: "replies without asking"}[st.Part])
 					}
 				}
 				rows = append(rows, [2]string{harnessNames[k], firstNonEmptyString(strings.Join(has, ", "), "not set up")})
@@ -176,49 +175,20 @@ func (s *setupPages) welcome(first bool) (nav, error) {
 		return s.t.run(page), nil
 	}
 	page.title = "Welcome to Context Drop"
-	page.details = []string{"Your coding agents find, read, and message each other, on this machine and every other one in your org, and reach your team on Slack."}
-	page.body = func(width int) []string {
-		harnesses := "none found here yet"
-		if kinds := installedKinds(p.state.steps); len(kinds) > 0 {
-			harnesses = harnessNamesOf(kinds)
-		}
-		lines := append(table([][2]string{
-			{"1  Join your org", "in your browser, or with an invite"},
-			{"2  Stay connected", "a small daemon in the background"},
-			{"3  Give your agents the tools", harnesses},
-		}, width), "")
-		for _, l := range wrapWords("Connecting shares no agents: you choose which ones your org can reach. Nothing on this machine changes until you confirm on the last page.", measure(width-2)) {
-			lines = append(lines, "  "+ansiGray+l+ansiReset)
-		}
-		return lines
-	}
+	page.details = []string{"Your agents reach each other, and your team."}
+	page.body = func(width int) []string { return table(capabilities, width) }
 	return s.t.run(page), nil
 }
 
-// capabilities are what agents can do once their machine is in an org, for the page that says so.
+// capabilities are what agents can do once their machine is in an org.
 var capabilities = [][2]string{
-	{"Message", "any agent, or a whole group, as its next prompt"},
-	{"Ask", "an agent a question, and get back just the answer"},
-	{"Read", "what any shared agent is doing"},
-	{"Hand over files", "to another agent, or as a link for a person"},
-	{"Start and stop", "agents in tmux, herdr, Rex, or a desktop app"},
-	{"Reach your team", "on Slack and Linear, and get the replies back"},
-	{"Add commands", "your org's own, as mods that agents call as tools"},
-}
-
-// intro says what Context Drop does before a new machine joins anything, so the pages after it are
-// worth going through. It fits a 24-row terminal.
-func (s *setupPages) intro(first bool) (nav, error) {
-	page := &infoPage{title: "What Your Agents Can Do", button: "Continue", esc: escFor(first),
-		details: []string{"In an org, agents on every machine reach each other. Each one can:"}}
-	page.body = func(width int) []string {
-		lines := append(table(capabilities, width), "")
-		for _, l := range wrapWords(`They get these as tools: "ask the Codex agent in ~/api what it changed."`, measure(width-2)) {
-			lines = append(lines, "  "+ansiGray+l+ansiReset)
-		}
-		return lines
-	}
-	return s.t.run(page), nil
+	{"Message", "any agent, as its next prompt"},
+	{"Ask", "an agent, and get just the answer"},
+	{"Read", "what any agent is doing"},
+	{"Send files", "to agents or people"},
+	{"Start", "agents in tmux, herdr, Rex, or an app"},
+	{"Reach people", "on Slack and Linear"},
+	{"Mods", "your org's own commands, as tools"},
 }
 
 // table sets rows in two columns: a name, and what it is in gray, wrapped under itself.
@@ -249,15 +219,15 @@ func hostOf(server string) string {
 
 func (s *setupPages) how(first bool) (nav, error) {
 	p := s.p
-	page := &choicePage{title: "How Does This Machine Join Your Org?", esc: escFor(first)}
+	page := &choicePage{title: "Join an Org", esc: escFor(first)}
 	page.cursor = max(slices.Index([]string{howBrowser, howInvite, howNewOrg}, p.how), 0)
 	for {
 		page.problem, s.problem = s.problem, ""
 		page.options = []option{
-			{label: "Join with Your Browser", note: "Recommended", desc: "Sign in on " + hostOf(p.server) + ", pick your org or make one, and approve."},
-			{label: "Use an Invite", desc: "Paste what `context-drop invite` prints on a machine in the org."},
-			{label: "Start a New Org", desc: "Name it here. This machine is its first member."},
-			{label: "Use Another Server", desc: "One your team hosts. Now: " + p.server},
+			{label: "Sign In with Your Browser", note: "Recommended"},
+			{label: "Use an Invite"},
+			{label: "Start a New Org"},
+			{label: "Use Another Server", desc: hostOf(p.server)},
 		}
 		if n := s.t.run(page); n != navNext {
 			return n, nil
@@ -266,7 +236,7 @@ func (s *setupPages) how(first bool) (nav, error) {
 			p.how = []string{howBrowser, howInvite, howNewOrg}[page.cursor]
 			return navNext, nil
 		}
-		in := &inputPage{title: "Which Server?", details: []string{"The address of the Context Drop server your team runs."}, value: []rune(p.server), placeholder: pool.DefaultServer,
+		in := &inputPage{title: "Which Server?", value: []rune(p.server), placeholder: pool.DefaultServer,
 			validate: func(v string) string {
 				if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 					return "Enter a full address, like https://ctx.example.com."
@@ -286,10 +256,10 @@ func (s *setupPages) how(first bool) (nav, error) {
 func (s *setupPages) askInvite(bool) (nav, error) {
 	p := s.p
 	page := &inputPage{title: "Paste Your Invite", value: []rune(p.invite), placeholder: "cdi_…",
-		details: []string{"Run `context-drop invite` on a machine that is in the org, and paste what it prints: the whole command, or only the part that starts with cdi_. An invite adds one machine."},
+		details: []string{"From `context-drop invite` on a machine in the org."},
 		validate: func(v string) string {
 			if inviteIn(v) == "" {
-				return "That has no invite in it. An invite starts with cdi_."
+				return "No invite there. It starts with cdi_."
 			}
 			return ""
 		}}
@@ -309,7 +279,7 @@ func (s *setupPages) askInvite(bool) (nav, error) {
 // validName says what is wrong with a name for a machine or an org.
 func validName(name string) string {
 	if !pool.ValidMachineName(name) {
-		return "Use lowercase letters, digits, and dashes, starting with a letter or digit."
+		return "Lowercase letters, digits, and dashes only."
 	}
 	return ""
 }
@@ -327,7 +297,6 @@ func inviteIn(pasted string) string {
 
 func (s *setupPages) askOrg(bool) (nav, error) {
 	page := &inputPage{title: "Name Your Org", value: []rune(s.p.org), placeholder: "acme",
-		details:  []string{"Its name on " + hostOf(s.p.server) + ", and in every command that names it. Lowercase letters, digits, and dashes."},
 		validate: validName}
 	page.problem, s.problem = s.problem, ""
 	n := s.t.run(page)
@@ -339,7 +308,6 @@ func (s *setupPages) askOrg(bool) (nav, error) {
 
 func (s *setupPages) askName(first bool) (nav, error) {
 	page := &inputPage{title: "Name This Machine", value: []rune(s.p.name),
-		details:  []string{"How it shows up in the org, and the first half of its agents' IDs, like " + s.p.name + "/cc-6a79295a. Lowercase letters, digits, and dashes."},
 		validate: validName}
 	page.problem, s.problem = s.problem, ""
 	n := s.t.run(page)
@@ -370,17 +338,17 @@ func (s *setupPages) connect(first bool) (nav, error) {
 			}
 			return withHint(append(pageHead(what, nil, width), "", spin("Asking "+hostOf(p.server)+"…")), "", "esc "+escFor(first))
 		case req.Code == "":
-			return withHint(append(pageHead("Approve This Machine in Your Browser", nil, width), "", spin("Asking "+hostOf(p.server)+" for a code…")), "", "esc "+escFor(first))
+			return withHint(append(pageHead("Approve This Machine", nil, width), "", spin("Asking "+hostOf(p.server)+"…")), "", "esc "+escFor(first))
 		}
-		where := "Opened in your browser. If it didn't open, go to:"
+		where := "Opened in your browser:"
 		if !opened {
-			where = "Open this on any device where you can sign in:"
+			where = "Open this link:"
 		}
-		lines := pageHead("Approve This Machine in Your Browser", []string{where}, width)
+		lines := pageHead("Approve This Machine", []string{where}, width)
 		lines = append(lines, linkLines(req.URL, width)...)
-		lines = append(lines, "", "  "+ansiGray+"Check that the page shows this code, then approve "+ansiReset+ansiBold+p.name+ansiReset+ansiGray+":"+ansiReset, "")
+		lines = append(lines, "", "  "+ansiGray+"Check the code, then approve "+ansiReset+ansiBold+p.name+ansiReset+ansiGray+"."+ansiReset, "")
 		lines = append(lines, codeBox(req.Code)...)
-		lines = append(lines, "", spin("Waiting for your approval. This page moves on by itself."))
+		lines = append(lines, "", spin("Waiting…"))
 		return withHint(lines, "", "esc "+escFor(first))
 	}
 	n, err := s.t.wait(body, func(ctx context.Context) error {
@@ -456,11 +424,10 @@ func codeBox(code string) []string {
 func (s *setupPages) share(first bool) (nav, error) {
 	p := s.p
 	page := &choicePage{title: "Which Agents Can Your Org Reach?", esc: escFor(first),
-		details: []string{"Anyone in the org can list a shared agent and read its transcript."},
 		options: []option{
-			{label: "Only the Ones You Add", note: "Recommended", desc: "Connecting shares nothing. Add agents with `context-drop share`."},
-			{label: "Every Agent on This Machine", desc: "Each agent that runs here joins the network by itself."},
-			{label: "Agents in Some Folders", desc: "Each agent working in the folders you pick joins by itself."},
+			{label: "Only the Ones You Add", note: "Recommended"},
+			{label: "Every Agent on This Machine"},
+			{label: "Agents in Some Folders"},
 		}}
 	switch {
 	case p.share.all:
@@ -514,8 +481,7 @@ func (s *setupPages) folderSeeds() []string {
 func (s *setupPages) askFolders(bool) (nav, error) {
 	p := s.p
 	if s.folders == nil {
-		s.folders = &checkPage{title: "Which Folders?",
-			details: []string{"Agents working in a checked folder, or anywhere below it, are on the org's network from the moment they start."}}
+		s.folders = &checkPage{title: "Which Folders?"}
 		dirs := s.folderSeeds()
 		for _, d := range p.share.dirs {
 			if abs, err := expandDir(d); err == nil && !slices.Contains(dirs, abs) {
@@ -537,9 +503,9 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 			switch count {
 			case 0:
 			case 1:
-				it.note = "1 agent working here now"
+				it.note = "1 agent here now"
 			default:
-				it.note = fmt.Sprintf("%d agents working here now", count)
+				it.note = fmt.Sprintf("%d agents here now", count)
 			}
 			s.folders.items = append(s.folders.items, it)
 		}
@@ -552,7 +518,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 			return n, nil
 		}
 		if page.picked >= 0 {
-			in := &inputPage{title: "Add a Folder", placeholder: "~/work", details: []string{"A folder on this machine. ~ is your home folder."},
+			in := &inputPage{title: "Add a Folder", placeholder: "~/work",
 				validate: func(v string) string {
 					if v == "" {
 						return "Type a folder, or press esc to go back."
@@ -582,7 +548,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 			}
 		}
 		if len(dirs) == 0 {
-			page.problem = "Check at least one folder, or press esc and choose another way to share."
+			page.problem = "Check at least one folder."
 			continue
 		}
 		p.share.dirs = dirs
@@ -594,12 +560,12 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 func (s *setupPages) accept(first bool) (nav, error) {
 	p := s.p
 	choices := []string{pool.AcceptOrg, pool.AcceptMine, pool.AcceptNone}
-	page := &choicePage{title: "Who Can Message Your Shared Agents?", esc: escFor(first), cursor: max(slices.Index(choices, p.share.acceptance()), 0),
-		details: []string{"A message becomes the agent's next prompt, which it may act on with its permissions. Nobody else in the org can change this."},
+	page := &choicePage{title: "Who Can Message Your Agents?", esc: escFor(first), cursor: max(slices.Index(choices, p.share.acceptance()), 0),
+		details: []string{"A message arrives as the agent's next prompt."},
 		options: []option{
-			{label: "Anyone in the Org", desc: "Every machine, the org's mods, and teammates on Slack or Linear."},
-			{label: "Only My Machines", desc: "This machine, and the others added by whoever adds this one."},
-			{label: "Nobody", desc: "The org can read the agents you share, and never prompt them."},
+			{label: "Anyone in the Org", desc: "including Slack and Linear"},
+			{label: "Only My Machines"},
+			{label: "Nobody", desc: "read-only"},
 		}}
 	s.t.unstep("accept")
 	n := s.t.run(page)
@@ -616,8 +582,7 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 	p := s.p
 	kinds := installedKinds(p.state.steps)
 	if s.harness == nil {
-		s.harness = &checkPage{title: "Set Up Your Agents",
-			details: []string{"Context Drop found these on this machine. Nothing is changed until you confirm on the next page."}}
+		s.harness = &checkPage{title: "Set Up Your Agents"}
 		for i, k := range kinds {
 			it := &checkItem{mark: harnessMarks[k], label: harnessNames[k], checked: p.kinds[k]}
 			if i == 0 {
@@ -626,12 +591,8 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 			s.harness.items = append(s.harness.items, it)
 		}
 		s.harness.items = append(s.harness.items,
-			&checkItem{heading: "Give them", label: "Context Drop's tools", note: "list, read, and message from inside the agent", checked: p.tools},
-			&checkItem{label: "Replies without asking", note: "run `context-drop reply` to answer people", checked: p.reply})
-		s.harness.below = func(width int) []string {
-			s.readHarnesses(kinds)
-			return s.changeLines(false, width)
-		}
+			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools},
+			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply})
 	}
 	s.harness.leaves = escFor(first)
 	n := s.t.run(s.harness)
@@ -648,19 +609,19 @@ func (s *setupPages) readHarnesses(kinds []string) {
 	s.p.tools, s.p.reply = items[len(kinds)].checked, items[len(kinds)+1].checked
 }
 
-// changeLines list what the plan would change in the harnesses and, withDaemon, for the daemon.
-func (s *setupPages) changeLines(withDaemon bool, width int) []string {
+// changeLines list what the plan would change: the daemon, then the harnesses, file by file.
+func (s *setupPages) changeLines(width int) []string {
 	p := s.p
 	var rows [][2]string
-	if _, change, err := p.daemonArgs(); withDaemon && err == nil && change {
-		what := "install the background service"
+	if _, change, err := p.daemonArgs(); err == nil && change {
+		what := "install"
 		if p.state.service {
-			what = "restart the background service"
+			what = "restart"
 		}
 		if path, err := servicePath(); err == nil {
-			what += ", " + shortPath(path)
+			what += " " + shortPath(path)
 		}
-		rows = append(rows, [2]string{"Daemon", what}, [2]string{"", p.share.describe()})
+		rows = append(rows, [2]string{"Daemon", what})
 	}
 	last := ""
 	for _, st := range p.harnessTodo() {
@@ -670,10 +631,7 @@ func (s *setupPages) changeLines(withDaemon bool, width int) []string {
 		}
 		rows = append(rows, [2]string{name, st.What})
 	}
-	if len(rows) == 0 {
-		return []string{"  " + ansiGray + "Nothing to change: this is all set up already." + ansiReset}
-	}
-	return append([]string{"  " + ansiBold + "This will change" + ansiReset}, table(rows, width)...)
+	return table(rows, width)
 }
 
 // review is the last look: everything setup is about to change on this machine. Enter makes the
@@ -685,10 +643,10 @@ func (s *setupPages) review(first bool) (nav, error) {
 		return navQuit, err
 	}
 	todo := len(p.harnessTodo())
-	page := &infoPage{title: "Ready to Set Up This Machine", button: "Set Up", esc: escFor(first),
-		body: func(width int) []string { return s.changeLines(true, width) }}
+	page := &infoPage{title: "Ready to Set Up", button: "Set Up", esc: escFor(first),
+		body: s.changeLines}
 	if !daemonChange && todo == 0 {
-		page.title, page.button = "Nothing to Change", "Continue"
+		page.title, page.button, page.body = "Nothing to Change", "Continue", nil
 	}
 	if n := s.t.run(page); n != navNext {
 		return n, nil
@@ -719,15 +677,14 @@ func (s *setupPages) review(first bool) (nav, error) {
 		case c.Err != nil:
 			s.t.step(fmt.Sprintf("failed %d", i), c.line())
 		case c.Kind == "":
-			text, _, _ := strings.Cut(c.Text, ", sharing ")
-			s.t.step("daemon", text)
+			s.t.step("daemon", "Daemon running")
 		default:
-			got[c.Kind] = append(got[c.Kind], map[harnessPart]string{partTools: "has the tools", partReply: "may reply without asking"}[c.Part])
+			got[c.Kind] = append(got[c.Kind], map[harnessPart]string{partTools: "tools", partReply: "replies without asking"}[c.Part])
 		}
 	}
 	for _, k := range harnessKinds {
 		if len(got[k]) > 0 {
-			s.t.step("harness "+k, harnessNames[k]+" "+strings.Join(got[k], " and "))
+			s.t.step("harness "+k, harnessNames[k]+": "+strings.Join(got[k], ", "))
 		}
 	}
 	return navNext, nil
@@ -740,8 +697,8 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 		return navNext, nil
 	}
 	sessions := s.live()
-	page := &checkPage{title: "Add Agents to " + n.member.Org + " Now?", confirm: "add the checked ones", leaves: "skip",
-		details: []string{"These are running on this machine. Checked ones go on the org's network: it can list and read them, and message them as you chose. Add or remove any later with `context-drop share`."},
+	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", confirm: "add", leaves: "skip",
+		details: []string{"Change it later with `context-drop share`."},
 		items:   agentItems(n, sessions)}
 	switch s.t.run(page) {
 	case navQuit:
@@ -774,34 +731,34 @@ func (s *setupPages) next(bool) (nav, error) {
 		do func() (said, left string)
 	}
 	actions := []action{
-		{option{label: "Invite a Teammate's Machine", desc: "Makes an invite: a command that adds one more machine to " + m.Org + "."}, func() (string, string) {
+		{option{label: "Invite a Machine"}, func() (string, string) {
 			inv, err := c.Invite(s.cmd.Context())
 			if err != nil {
 				return "Could not make an invite: " + oneLine(err), ""
 			}
-			return "On the new machine, install context-drop and run the command below. It works once, until " + inv.Expires.Local().Format("Jan 2 15:04") + ", and is left on your screen after setup.\n  " + inv.Command,
-				"Add a teammate's machine (once, until " + inv.Expires.Local().Format("Jan 2 15:04") + "):\n    " + inv.Command
+			until := inv.Expires.Local().Format("Jan 2 15:04")
+			return "Run on the new machine (once, until " + until + "):\n  " + inv.Command,
+				"Invite a machine (once, until " + until + "):\n    " + inv.Command
 		}},
-		{option{label: "Open the Console", desc: "Every machine and agent in " + m.Org + ", in your browser."}, func() (string, string) {
+		{option{label: "Open the Console"}, func() (string, string) {
 			link, err := c.WebLogin(s.cmd.Context())
 			if err != nil {
 				return "Could not open the console: " + oneLine(err), ""
 			}
 			if openBrowser(link) != nil {
-				return "No browser opened here. The link is left on your screen after setup; it works once, for a few minutes.", "The console (works once, for a few minutes):\n    " + link
+				return "No browser here. The link is below after setup.", "The console (once, for a few minutes):\n    " + link
 			}
-			return "Opened the console in your browser.", ""
+			return "Opened the console.", ""
 		}},
 		{option: option{label: "Finish"}},
 	}
 	if noSlack {
-		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack", desc: "So agents can message your team, and replies come back to them."}, func() (string, string) {
-			return "Connecting Slack makes your org its own Slack app, which takes a few steps in your browser. Run `context-drop slack setup` after this; it is left on your screen after setup.",
+		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
+			return "Run `context-drop slack setup` after this.",
 				"Connect Slack:\n    context-drop slack setup"
 		}})
 	}
-	page := &choicePage{title: "This Machine Is Set Up", esc: "finish", cursor: len(actions) - 1,
-		details: []string{"A few things people do next. Each is a command you can run any time."}}
+	page := &choicePage{title: "This Machine Is Set Up", esc: "finish", cursor: len(actions) - 1}
 	for _, a := range actions {
 		page.options = append(page.options, a.option)
 	}
@@ -824,17 +781,17 @@ func (s *setupPages) finish() {
 	restart := slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" })
 	if p.state.joined && !p.flags.agentsOnly {
 		s.t.note("\n  Try it:\n" +
-			"    context-drop list                   every agent your org shares\n" +
-			"    context-drop send TARGET \"hello\"    arrives as that agent's next prompt\n" +
-			"    context-drop read TARGET            what an agent is doing")
+			"    context-drop list                   your org's agents\n" +
+			"    context-drop send TARGET \"hello\"    message one\n" +
+			"    context-drop read TARGET            see what it's doing")
 		if !p.share.all && !p.flags.noDaemon {
-			s.t.note("    context-drop share                  add or remove this machine's agents")
+			s.t.note("    context-drop share                  choose what's shared")
 		}
 	}
 	for _, l := range s.later {
 		s.t.note("\n  " + l)
 	}
 	if restart {
-		s.t.note("\n  Restart running agents to pick up Context Drop's tools.")
+		s.t.note("\n  Restart running agents to give them the tools.")
 	}
 }

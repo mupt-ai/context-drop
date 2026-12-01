@@ -24,15 +24,14 @@ const (
 // Setup's pages, by their titles.
 const (
 	pageWelcome  = "Welcome to Context Drop"
-	pageIntro    = "What Your Agents Can Do"
-	pageHow      = "How Does This Machine Join Your Org?"
+	pageHow      = "Join an Org"
 	pageInvite   = "Paste Your Invite"
 	pageName     = "Name This Machine"
 	pageShare    = "Which Agents Can Your Org Reach?"
 	pageFolders  = "Which Folders?"
-	pageAccept   = "Who Can Message Your Shared Agents?"
+	pageAccept   = "Who Can Message Your Agents?"
 	pageHarness  = "Set Up Your Agents"
-	pageReview   = "Ready to Set Up This Machine"
+	pageReview   = "Ready to Set Up"
 	pageNoChange = "Nothing to Change"
 	pageDone     = "This Machine Is Set Up"
 )
@@ -55,7 +54,6 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// would be, and nothing else on it has changed.
 	_, screen, err := atTerminal(t, append([]press{
 		{pageWelcome, enter},
-		{pageIntro, enter},
 		{pageHow, "2"},
 		{pageInvite, "context-drop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
 		{pageName, ctrlU + "laptop" + enter},
@@ -79,7 +77,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// Again, now on a machine that is in its org: the same answers, and this time yes.
 	_, screen, err = atTerminal(t, append(append([]press{{"Context Drop on laptop", enter}}, answers...),
 		press{pageReview, enter},
-		press{"Add Agents to acme Now?", " " + down + " " + enter}, // the one in the shared folder is on the network already, and stays
+		press{"Add Agents to acme?", " " + down + " " + enter}, // the one in the shared folder is on the network already, and stays
 		press{pageDone, enter},
 	), "setup")
 	if err != nil {
@@ -101,7 +99,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// What is left on the terminal: what was done, and what to try.
 	left := screen[strings.LastIndex(screen, pageDone):]
 	left = left[strings.Index(left, "✓"):]
-	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code has the tools and may reply without asking\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
+	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, replies without asking\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -113,7 +111,6 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	server, token := orgToJoin(t)
 	_, screen, err := atTerminal(t, []press{
 		{pageWelcome, enter},
-		{pageIntro, enter},
 		{pageShare, "2"},  // every agent on this machine
 		{pageAccept, esc}, // no: back to what to share
 		{pageShare, "1"},  // only the ones I add
@@ -144,7 +141,6 @@ func TestSetupPagesShowTheCodeToApproveAndGoOnWhenItIs(t *testing.T) {
 	srv, _, opened := labWithItsOwnersBrowser(t)
 	_, screen, err := atTerminal(t, []press{
 		{pageWelcome, enter},
-		{pageIntro, enter},
 		{pageHow, enter}, // join with your browser, the first choice
 		{pageNoChange, enter},
 		{pageDone, enter},
@@ -166,7 +162,6 @@ func TestSetupPagesOnAServerWithNoSignInSayWhyAndTakeAnInvite(t *testing.T) {
 	server, token := orgToJoin(t)
 	_, screen, err := atTerminal(t, []press{
 		{pageWelcome, enter},
-		{pageIntro, enter},
 		{pageHow, "1"},                     // join with your browser: this server has nobody to approve it
 		{"has no sign-in, so nobody", "2"}, // back on the same page, which says so: an invite, then
 		{pageInvite, "cdi_mistyped" + enter},

@@ -562,9 +562,9 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	if !ok {
 		return extensions.Summary{Title: "Linear", Setup: "context-drop linear install"}
 	}
-	detail := "Workspace " + in.Name
+	detail := in.Name
 	if in.UserName != "" {
-		detail += " · agents comment as " + in.UserName
+		detail += " · as " + in.UserName
 	}
 	return extensions.Summary{Title: "Linear", Connected: true, Detail: detail}
 }

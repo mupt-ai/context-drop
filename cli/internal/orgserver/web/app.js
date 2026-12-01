@@ -107,10 +107,10 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://github.com/mupt-ai/context-drop/blob/main/docs/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-// What each connection does, beside what the server says of its state.
+// What each connection does and its mark, beside what the server says of its state.
 const CONNECTIONS = {
-  Slack: { about: "Agents message a channel, a person, or a thread. A reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt.", docs: DOCS + "slack.md" },
-  Linear: { about: "Agents comment on issues. A new comment on an issue an agent commented on comes back to that agent as its next prompt.", docs: DOCS + "linear.md" },
+  Slack: { about: "Channels, DMs, and threads. Replies come back to the agent.", logo: "slack", docs: DOCS + "slack.md" },
+  Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear.md" },
 };
 
 const PAGES = { agents: "Agents", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
@@ -279,7 +279,7 @@ function joinSteps() {
   if (me.user) {
     return [el("ol", { class: "steps-list copies" },
       el("li", {}, step(1, "Install Context Drop", state.install_command)),
-      el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command)))];
+      el("li", {}, step(2, "Join, then approve it in your browser", state.join_command)))];
   }
   return [addMachineButton()];
 }
@@ -288,8 +288,8 @@ function noMachines(id) {
   fillEmpty(id, "none",
     el("h3", {}, "No Machines Yet"),
     el("p", {}, me.user
-      ? "Agents show here once a machine joins the org. Run these on it, then approve it in your browser."
-      : "Agents show here once a machine joins the org. Invite one to start."),
+      ? "Run these on a machine to add it."
+      : "Invite a machine to start."),
     ...joinSteps());
 }
 
@@ -298,12 +298,12 @@ function renderAgentsEmpty() {
   if (!state.machines.some((m) => m.online)) {
     return fillEmpty("agents-empty", "offline",
       el("h3", {}, "No Machines Online"),
-      el("p", {}, "A machine's agents show here while its daemon runs. Check it on the machine:"),
+      el("p", {}, "Check the daemon on the machine:"),
       el("div", { class: "copies" }, copyRow("context-drop daemon status")));
   }
   fillEmpty("agents-empty", "idle",
     el("h3", {}, "No Agents Running"),
-    el("p", {}, "Start an agent in a folder a machine shares, and it shows here."),
+    el("p", {}, "Start one in a shared folder."),
     agentChips());
 }
 
@@ -583,16 +583,19 @@ function renderIntegrations() {
   box.dataset.key = key;
   box.replaceChildren(...list.map((i) => {
     const known = CONNECTIONS[i.title] || {};
+    const out = (href, text) => el("a", { class: "docs", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
     return el("div", { class: "conn" },
       el("div", { class: "conn-head" },
+        known.logo ? icon(known.logo, "conn-logo") : null,
         el("h2", {}, i.title),
         i.connected ? status("online", "Connected") : status("offline", "Not Connected"),
-        known.docs ? el("a", { class: "docs", href: known.docs, target: "_blank", rel: "noopener noreferrer" }, i.title + " Guide", icon("out")) : null,
-        i.connected && state.role === "owner" ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnect(i) }, "Disconnect") : null),
+        el("div", { class: "conn-links" },
+          i.link ? out(i.link, i.link_text || "Open") : null,
+          known.docs ? out(known.docs, "Docs") : null,
+          i.connected && state.role === "owner" ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnect(i) }, "Disconnect") : null)),
       known.about ? el("p", { class: "conn-about" }, known.about) : null,
       i.detail ? el("p", { class: "conn-detail" }, i.detail) : null,
-      i.setup ? copyRow(i.setup, i.connected ? "Finish Setup" : "Set Up From Any Machine") : null,
-      i.link ? el("a", { class: "link", href: i.link, target: "_blank", rel: "noopener noreferrer" }, i.link_text || i.link) : null);
+      i.setup ? copyRow(i.setup) : null);
   }));
 }
 
@@ -1052,13 +1055,13 @@ $("dialog").addEventListener("close", () => { if (opener && opener.isConnected) 
 // so there is nothing secret to hand over. Elsewhere it joins with an invite, which adds one machine.
 async function addMachine(button) {
   if (me.user) {
-    return openDialog("Add a Machine", "Run these on the new machine. Joining sets it up: the daemon, and Context Drop's tools in its agents.",
+    return openDialog("Add a Machine", "Run these on the new machine.",
       el("ol", { class: "steps-list" },
         el("li", {}, step(1, "Install Context Drop", state.install_command)),
-        el("li", {}, step(2, "Join the org, then approve the machine in your browser", state.join_command))));
+        el("li", {}, step(2, "Join, then approve it in your browser", state.join_command))));
   }
-  await working(button, () => inviteDialog("Invite a Machine", "Run this on the new machine. It joins the org and sets the machine up.",
-    "invite", (inv) => [copyRow(inv.command), note("This adds one machine to " + state.org + ", once, until " + dayTime(inv.expires) + ". Send it privately.")]));
+  await working(button, () => inviteDialog("Invite a Machine", "Run this on the new machine.",
+    "invite", (inv) => [copyRow(inv.command), note("Works once, until " + dayTime(inv.expires) + ". Send it privately.")]));
 }
 const addMachineButton = () => el("button", { type: "button", class: "btn primary sm", onclick: (e) => addMachine(e.currentTarget) },
   icon("plus"), me.user ? "Add a Machine" : "Invite a Machine");
@@ -1077,7 +1080,7 @@ async function inviteDialog(title, tip, path, body) {
 }
 
 $("invite-people").addEventListener("click", () => working($("invite-people"), () => inviteDialog("Invite a Person", "", "people/invite",
-  (inv) => [copyRow(inv.url), note("This link adds one person to " + state.org + ", once, until " + day(inv.expires) + ". Send it privately.")])));
+  (inv) => [copyRow(inv.url), note("Works once, until " + day(inv.expires) + ". Send it privately.")])));
 
 function confirmRemoveMachine(m) {
   const remove = el("button", { type: "button", class: "btn destructive", onclick: () => working(remove, async () => {
@@ -1090,7 +1093,7 @@ function confirmRemoveMachine(m) {
     refresh();
   }) }, "Remove");
   openDialog("Remove " + m.name + "?", "",
-    el("p", { class: "dialog-text" }, m.name + "'s credential stops working and its daemon disconnects now, so the org can no longer reach its agents. To add it back, run ",
+    el("p", { class: "dialog-text" }, "Its daemon disconnects now. To add it back, run ",
       el("code", {}, "context-drop leave --force"), " and then ", el("code", {}, "context-drop join"), " on it."),
     el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
@@ -1133,7 +1136,7 @@ function confirmRole(p, role) {
   const who = p.id === me.user.id ? "you" : p.name;
   const setRole = () => api("POST", inOrg("people/" + encodeURIComponent(p.id) + "/role"), { role });
   if (role === "owner") {
-    return confirmDo("Make " + p.name + " an Owner?", "Owners approve what machines ask to change in " + state.org + ", choose who is an owner, remove people and machines, and can delete the org.",
+    return confirmDo("Make " + p.name + " an Owner?", "Owners approve changes, manage people and machines, and can delete the org.",
       "Make Owner", "primary", setRole);
   }
   confirmDo(p.id === me.user.id ? "Make Yourself a Member?" : "Make " + p.name + " a Member?",
@@ -1155,7 +1158,7 @@ function confirmLeave(owners) {
 }
 
 function confirmDisconnect(i) {
-  confirmDo("Disconnect " + i.title + "?", "Agents in " + state.org + " can no longer reach people on " + i.title + ", and replies there stop reaching agents. Set it up again from any machine.",
+  confirmDo("Disconnect " + i.title + "?", "Agents in " + state.org + " stop reaching " + i.title + ".",
     "Disconnect", "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
 }
 
@@ -1178,13 +1181,13 @@ $("delete-org-btn").addEventListener("click", () => {
 // CAPABILITIES are what agents in an org can do, each with a command that does it. mods is set for
 // one that needs the server to run mods.
 const CAPABILITIES = [
-  { icon: "message", title: "Message Any Agent", text: "A message arrives as an agent's next prompt, on any machine in the org. Send it to one agent or a whole group, and wait for the reply.", command: "context-drop send TARGET \"…\"" },
-  { icon: "help", title: "Ask a Question", text: "Get an answer from what an agent has done, without interrupting it.", command: "context-drop send --ask TARGET \"…\"" },
-  { icon: "eye", title: "Read What Each One Is Doing", text: "Any shared agent's latest messages, on Agents here or in the terminal.", command: "context-drop read TARGET" },
-  { icon: "file", title: "Hand Over Files", text: "Point an agent on your machine at a file, or upload one for a link that expires.", command: "context-drop send TARGET \"…\" --file PATH" },
-  { icon: "play", title: "Start and Stop Agents", text: "Claude Code, Codex, Pi, OpenCode, and more, in tmux, herdr, Rex, or a desktop app.", command: "context-drop start claude --in tmux" },
-  { icon: "hash", title: "Reach Your Team", text: "Agents message Slack channels and people, and comment on Linear issues. Replies come back as their next prompt.", command: "context-drop slack setup" },
-  { icon: "terminal", title: "Add Your Own Commands", text: "Mods: one TypeScript file each, run on the org's server, which agents call as tools.", command: "context-drop deploy FILE", mods: true },
+  { icon: "message", title: "Message Any Agent", command: "context-drop send TARGET \"…\"" },
+  { icon: "help", title: "Ask a Question", command: "context-drop send --ask TARGET \"…\"" },
+  { icon: "eye", title: "Read Any Agent", command: "context-drop read TARGET" },
+  { icon: "file", title: "Send Files", command: "context-drop send TARGET \"…\" --file PATH" },
+  { icon: "play", title: "Start Agents", command: "context-drop start claude --in tmux" },
+  { icon: "hash", title: "Reach Your Team", command: "context-drop slack setup" },
+  { icon: "terminal", title: "Add Commands", command: "context-drop deploy FILE", mods: true },
 ];
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.
@@ -1194,21 +1197,16 @@ function startedOrg() {
   return !!first && first.id === me.user.id;
 }
 
-const count = (n, what) => n + " " + what + (n === 1 ? "" : "s");
-
 // intro says what the org's agents can do, and offers what to do first: someone who started the org
 // adds a machine and invites people; someone who joined one adds their machine.
 function intro() {
   const started = startedOrg();
   const machines = state.machines.length;
-  const agents = state.agents.filter((a) => a.role === "main").length;
-  const lead = (started ? "You started " : me.user ? "You're in " : "This is ") + state.org + ". "
-    + (!machines ? "No machine has joined it yet. " : agents ? "It has " + count(agents, "agent") + " on " + count(machines, "machine") + ". " : "")
-    + "Every agent its machines share can reach the others, wherever each one runs. Each one can:";
+  const lead = (started ? "You started " + state.org + ". " : me.user ? "You're in " + state.org + ". " : "") + "Its agents can:";
   const caps = CAPABILITIES.filter((c) => !c.mods || state.mods_on).map((c) =>
     el("li", { class: "cap" },
       el("span", { class: "cap-icon" }, icon(c.icon)),
-      el("div", { class: "cap-text" }, el("strong", {}, c.title), el("p", {}, c.text), el("code", {}, c.command))));
+      el("div", { class: "cap-text" }, el("strong", {}, c.title), el("code", {}, c.command))));
   const go = (hash) => () => {
     $("dialog").close();
     location.hash = hash;
@@ -1221,7 +1219,6 @@ function intro() {
   openDialog("Welcome to " + state.org, "",
     el("p", { class: "dialog-text" }, lead),
     el("ul", { class: "caps" }, caps),
-    note("Agents get these as tools, so you can ask yours in plain words: “ask the Codex agent in ~/api what it changed.”"),
     el("div", { class: "actions" }, other, add));
   $("dialog").classList.add("intro-dialog");
 }
