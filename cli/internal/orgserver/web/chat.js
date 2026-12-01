@@ -9,6 +9,7 @@
     org: "", // the org the rest of this is about
     seen: "", // what the server last said the org's messages were; sent back so it answers only on change
     list: null, // the conversations, newest first; null until the first answer
+    old: null, // the open conversation, when it is too old to be in the list
     total: 0,
     status: {}, // agent ID → what it is doing now
     shown: "", // the conversation and message of the address last acted on
@@ -58,7 +59,9 @@
     return "chat" + (path ? "/" + path : "") + (s ? "?" + s : "");
   }
 
-  const conversation = () => (chat.list || []).find((c) => c.id === chat.at);
+  const listed = (id) => (chat.list || []).find((c) => c.id === id);
+  // The open conversation: one of the list's, or an older one a link or a search led to.
+  const conversation = () => listed(chat.at) || (chat.old && chat.old.id === chat.at ? chat.old : undefined);
   const sideOn = () => (roomy.matches ? chat.side : chat.over);
   const lastMessage = () => chat.msgs[chat.msgs.length - 1];
 
@@ -441,22 +444,46 @@
     return added;
   }
 
+  // CATCH_UP is how many pages catchUp reads to reach the newest message before it stops following.
+  const CATCH_UP = 8;
+
   // catchUp reads what was said in the open conversation since it was last read, and the answers to
   // questions that were still being answered.
   async function catchUp() {
-    if (!chat.at || chat.loaded !== chat.at || chat.newer) return;
+    if (!chat.at || chat.loaded !== chat.at) return;
     const gen = chat.gen;
     const conv = chat.at === ALL ? "" : chat.at;
-    const from = chat.msgs.length ? justBefore(lastMessage().id) : "";
-    const waiting = chat.msgs.filter((m) => m.pending && m.id < from).slice(-8);
-    const [page, ...answers] = await Promise.all([
-      api("GET", chatURL("messages", { conv, after: from })),
-      ...waiting.map((m) => api("GET", chatURL("message", { id: m.id })).catch(() => null)),
-    ]);
+    // A reader back among old messages gets only the answers: scrolling down reads on from there.
+    const following = !chat.newer;
+    const start = chat.msgs.length ? justBefore(lastMessage().id) : "";
+    const waiting = chat.msgs.filter((m) => m.pending && (!following || m.id < start)).slice(-8);
+    const answers = Promise.all(waiting.map((m) => api("GET", chatURL("message", { id: m.id })).catch(() => null)));
+    // A page at a time, each on from the end of the one before: a burst can be longer than a page, and
+    // so can the moment that is read again.
+    const got = [];
+    let behind = false;
+    for (let from = start, pages = 1; following; pages++) {
+      const page = await api("GET", chatURL("messages", { conv, after: from }));
+      if (gen !== chat.gen) return;
+      got.push(...page.messages);
+      if (!from) chat.older = !!page.older;
+      if (!page.newer || !page.messages.length) break;
+      behind = pages === CATCH_UP;
+      if (behind) break;
+      from = page.messages[page.messages.length - 1].id;
+    }
+    got.push(...(await answers).filter(Boolean));
     if (gen !== chat.gen) return;
     const stuck = atBottom();
-    const added = merge(page.messages.concat(answers.filter(Boolean)));
-    if (page.newer) chat.newer = true;
+    // Too far behind to read on: whoever was following starts again from the newest messages, and
+    // whoever was reading back stays there, with the way to the latest.
+    if (behind && stuck) {
+      chat.shown = "";
+      chat.loaded = "";
+      return;
+    }
+    const added = merge(got);
+    if (behind) chat.newer = true;
     for (const m of added) chat.arrived.add(m.id);
     drawThread();
     if (!added.length) {
@@ -477,15 +504,17 @@
   async function openAt() {
     if (!chat.list) return;
     let { at, target } = chatRoute();
-    if (at && at !== ALL && !chat.list.some((c) => c.id === at)) at = "";
     if (!at && !phone.matches && chat.list.length) {
       at = chat.list[0].id;
       history.replaceState(null, "", location.pathname + location.search + chatHref(at));
     }
     $("v-messages").classList.toggle("reading", !!at);
     const key = at + "/" + target;
-    if (key === chat.shown) return;
-    const same = at === chat.at && chat.loaded === at;
+    // The list holds only the newest conversations. One that has left it while open is read again: it
+    // is an old one now, or its messages are gone.
+    const left = key === chat.shown && chat.loaded === at && !!at && at !== ALL && !conversation();
+    if (key === chat.shown && !left) return;
+    const same = !left && at === chat.at && chat.loaded === at;
     if (at !== chat.at) chat.over = false;
     chat.shown = key;
     chat.at = at;
@@ -523,6 +552,16 @@
       return $("chat-thread").replaceChildren(el("p", { class: "chat-note" }, "Couldn't load this conversation: " + e.message));
     }
     if (gen !== chat.gen) return;
+    if (at !== ALL && !listed(at)) {
+      // Nothing is kept of this conversation: show the newest one, or the list, in its place.
+      if (!page.conversation) {
+        history.replaceState(null, "", location.pathname + location.search + chatHref(""));
+        return openAt();
+      }
+      chat.old = page.conversation;
+      drawHead();
+      drawSide();
+    }
     chat.loaded = at;
     chat.msgs = page.messages;
     chat.older = page.older;
@@ -1296,7 +1335,7 @@
   chatHooks.render = () => {
     // The org on screen changed: start again from what this browser has seen there.
     if (chat.org !== org) {
-      Object.assign(chat, { org, seen: "", list: null, total: 0, status: {}, shown: "", at: "", loaded: "", msgs: [], query: "", hits: null });
+      Object.assign(chat, { org, seen: "", list: null, old: null, total: 0, status: {}, shown: "", at: "", loaded: "", msgs: [], query: "", hits: null });
       for (const kept of [chat.peeks, chat.whole, chat.expanded, chat.rows, chat.nodes, chat.arrived]) kept.clear();
       $("chat-search").value = "";
       $("chat-rows").replaceChildren();

@@ -35,9 +35,10 @@ type chatList struct {
 }
 
 type chatPageOf struct {
-	Messages []ChatMessage `json:"messages"`
-	Older    bool          `json:"older"`
-	Newer    bool          `json:"newer"`
+	Messages     []ChatMessage `json:"messages"`
+	Conversation *Conversation `json:"conversation"`
+	Older        bool          `json:"older"`
+	Newer        bool          `json:"newer"`
 }
 
 // chatOrg is an org with two machines and three agents, and a console open on it.
@@ -112,6 +113,14 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 	if code := b.call("GET", "chat/messages?conv="+main.ID, true, nil, &page); code != http.StatusOK || len(page.Messages) != 4 || page.Older {
 		t.Fatalf("messages: %d %+v", code, page)
 	}
+	// Opening a conversation returns it too, for one too old to be in the list; one that is not there has none.
+	if page.Conversation == nil || page.Conversation.ID != main.ID || page.Conversation.Count != 4 || page.Conversation.A.Name != "lead" {
+		t.Fatalf("the opened conversation = %+v", page.Conversation)
+	}
+	var none chatPageOf
+	if b.call("GET", "chat/messages?conv=0000000000000000", true, nil, &none); none.Conversation != nil || len(none.Messages) != 0 {
+		t.Fatalf("a conversation that is not there = %+v", none)
+	}
 	first, question := page.Messages[0], page.Messages[2]
 	if first.Text != "rebase on main" || first.From.ID != "laptop/cc-00000001" || first.Via != "fake" || first.Error != nil || first.Kind != "send" {
 		t.Fatalf("the first message = %+v", first)
@@ -123,7 +132,8 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 	var after, before chatPageOf
 	b.call("GET", "chat/messages?conv="+main.ID+"&after="+first.ID, true, nil, &after)
 	b.call("GET", "chat/messages?conv="+main.ID+"&before="+question.ID, true, nil, &before)
-	if len(after.Messages) != 3 || after.Messages[0].ID != page.Messages[1].ID || len(before.Messages) != 2 || before.Messages[1].ID != page.Messages[1].ID {
+	if len(after.Messages) != 3 || after.Messages[0].ID != page.Messages[1].ID || len(before.Messages) != 2 || before.Messages[1].ID != page.Messages[1].ID ||
+		after.Conversation != nil || before.Conversation != nil {
 		t.Fatalf("after = %+v, before = %+v", after.Messages, before.Messages)
 	}
 	// Every conversation at once, oldest first, with the one that was not delivered.
@@ -212,11 +222,16 @@ func TestAQuestionShowsWhileItIsBeingAnswered(t *testing.T) {
 	}
 	// One nobody answered, as when the server stopped, is no longer waiting once an answer cannot come.
 	id = o.server.keepMessage("acme", ChatMessage{Kind: chatAsk, From: describe("laptop/cc-00000001"), To: describe("devbox/cx-00000003"), Text: "still there?"})
+	_, _, waiting, _ := o.server.store.ChatLatest("acme")
 	if _, err := o.server.store.db.Exec(`UPDATE chat_messages SET at = ? WHERE id = ?`, time.Now().Add(-pool.AskWait-2*time.Minute).UnixMilli(), id); err != nil {
 		t.Fatal(err)
 	}
 	if m := message(id); m.Pending {
 		t.Fatalf("a question from long ago = %+v", m)
+	}
+	// That too is news to a console still showing it as being answered.
+	if _, _, gaveUp, _ := o.server.store.ChatLatest("acme"); gaveUp == waiting {
+		t.Fatalf("a question that stopped waiting did not change what the console has seen: %s", gaveUp)
 	}
 }
 

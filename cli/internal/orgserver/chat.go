@@ -300,27 +300,56 @@ func scanChat(row scanner, before ...any) (ChatMessage, error) {
 	if code != "" {
 		m.Error = &pool.Error{Code: code, Message: msg}
 	}
-	// A question nobody has answered is still being answered for as long as the server waits for one.
-	m.Pending = m.Kind == chatAsk && m.AnswerAt == 0 && m.Error == nil && time.Since(time.UnixMilli(m.At)) < pool.AskWait+time.Minute
+	m.Pending = m.Kind == chatAsk && m.AnswerAt == 0 && m.Error == nil && time.Since(time.UnixMilli(m.At)) < askShown
 	return m, nil
 }
 
+// askShown is how long a question nobody has answered shows as still being answered: as long as the
+// server waits for an answer. One left unanswered after that, as when the server stopped, never got one.
+const askShown = pool.AskWait + time.Minute
+
 // ChatLatest returns the ID of an org's newest message and how many it has. seen changes whenever a
-// reader's copy of the org's messages would: a message was kept or swept, or a question was answered.
+// reader's copy of the org's messages would: a message was kept or swept, a question was answered, or
+// one stopped waiting for an answer.
 func (s *Store) ChatLatest(org string) (latest string, total int, seen string, err error) {
-	var answered int64
-	err = s.db.QueryRow(`SELECT COALESCE(max(id), ''), count(*), COALESCE(max(answer_at), 0) FROM chat_messages WHERE org = ?`, org).Scan(&latest, &total, &answered)
-	return latest, total, fmt.Sprintf("%s.%d.%d", latest, total, answered), err
+	var answered, waiting int64
+	err = s.db.QueryRow(`SELECT COALESCE(max(id), ''), count(*), COALESCE(max(answer_at), 0),
+		COALESCE(sum(CASE WHEN kind = ? AND answer_at = 0 AND error_code = '' AND at > ? THEN 1 ELSE 0 END), 0)
+		FROM chat_messages WHERE org = ?`, chatAsk, time.Now().Add(-askShown).UnixMilli(), org).Scan(&latest, &total, &answered, &waiting)
+	return latest, total, fmt.Sprintf("%s.%d.%d.%d", latest, total, answered, waiting), err
 }
 
-// Conversations returns an org's conversations, the one with the newest message first.
+// Conversations returns an org's conversations, the one with the newest message first. The console
+// lists these; an older one is still read by its ID.
 func (s *Store) Conversations(org string) ([]Conversation, error) {
-	args := append(chatCut(chatPreview), org, chatConversations)
+	return s.conversations(org, "")
+}
+
+// Conversation returns one conversation, or nil when none of its messages are kept.
+func (s *Store) Conversation(org, conv string) (*Conversation, error) {
+	if conv == "" {
+		return nil, nil
+	}
+	found, err := s.conversations(org, conv)
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return &found[0], nil
+}
+
+// conversations returns an org's newest conversations, or only the one named.
+func (s *Store) conversations(org, conv string) ([]Conversation, error) {
+	only := ""
+	args := append(chatCut(chatPreview), org)
+	if conv != "" {
+		only = ` AND conv = ?`
+		args = append(args, conv)
+	}
 	rows, err := s.db.Query(`SELECT c.n, f.at, f.sender, `+chatColumns("m")+`
-		FROM (SELECT conv, count(*) AS n, min(id) AS first_id, max(id) AS last_id FROM chat_messages WHERE org = ? GROUP BY conv) c
+		FROM (SELECT conv, count(*) AS n, min(id) AS first_id, max(id) AS last_id FROM chat_messages WHERE org = ?`+only+` GROUP BY conv) c
 		JOIN chat_messages m ON m.id = c.last_id
 		JOIN chat_messages f ON f.id = c.first_id
-		ORDER BY m.id DESC LIMIT ?`, args...)
+		ORDER BY m.id DESC LIMIT ?`, append(args, chatConversations)...)
 	if err != nil {
 		return nil, err
 	}
@@ -534,7 +563,9 @@ func (s *Server) handleWebChat(w http.ResponseWriter, r *http.Request, c webCall
 }
 
 // handleWebChatMessages returns a page of one conversation, or of all of them: the newest messages, or
-// those before, after, or around a message.
+// those before, after, or around a message. Opening a conversation, rather than reading on in one, also
+// returns the conversation itself: the console's list holds only the newest ones, and a link or a search
+// can lead to an older one.
 func (s *Server) handleWebChatMessages(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, _, ok := s.webOrg(w, r, c)
 	if !ok {
@@ -546,7 +577,18 @@ func (s *Server) handleWebChatMessages(w http.ResponseWriter, r *http.Request, c
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "older": older, "newer": newer})
+	out := map[string]any{"messages": msgs, "older": older, "newer": newer}
+	if q.Get("before") == "" && q.Get("after") == "" {
+		conv, err := s.store.Conversation(org, q.Get("conv"))
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		if conv != nil {
+			out["conversation"] = conv
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleWebChatMessage returns one message whole, however long.
