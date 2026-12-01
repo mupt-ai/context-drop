@@ -89,7 +89,7 @@ For another agent on this machine, `send --file` is enough. Anyone with the link
 ## More
 
 - Org commands (mods): `context-drop mods`, and `context-drop <name> --help`. Deploying a mod goes live for the whole org, so ask your user first.
-- The org's machines: `context-drop machines`. `context-drop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
+- The org's machines: `context-drop machines`. `context-drop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks. `context-drop delete-org ORG --yes` deletes the whole org for everyone in it and can't be undone: never run it unless your user asks for exactly that.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](../../docs/cli.md).
 - Slack setup and routing: [Slack guide](../../docs/slack.md).
