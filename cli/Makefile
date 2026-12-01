@@ -19,6 +19,7 @@ build-server:
 install: build-cli
 	mkdir -p $(INSTALL_DIR)
 	install -m 0755 bin/$(CLI_BINARY) $(INSTALL_DIR)/$(CLI_BINARY)
+	ln -sfn $(CLI_BINARY) $(INSTALL_DIR)/cdrop
 
 run:
 	go run $(CLI_CMD)

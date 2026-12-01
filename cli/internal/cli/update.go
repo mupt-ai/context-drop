@@ -50,12 +50,14 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 			}
 			if current == want {
 				fmt.Fprintf(cmd.OutOrStdout(), "context-drop %s is already installed at %s\n", want, target)
+				linkShortName(cmd, target)
 				return nil
 			}
 			if err := update.Install(cmd.Context(), client, want, target); err != nil {
 				return fmt.Errorf("update failed, %s was not changed: %w", target, err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "updated context-drop %s -> %s at %s\n", current, want, target)
+			linkShortName(cmd, target)
 			// The background daemon still runs the old binary until it restarts.
 			if had, err := restartService(); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not restart the daemon service: %v\n", err)
@@ -68,4 +70,14 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 	cmd.Flags().BoolVar(&check, "check", false, "only report the current and available versions")
 	cmd.Flags().StringVar(&version, "version", "", "install this release instead of the latest, e.g. v0.3.0")
 	return cmd
+}
+
+// linkShortName gives a binary installed before `cdrop` existed its short name, as the installer does.
+func linkShortName(cmd *cobra.Command, target string) {
+	made, err := update.LinkShortName(target)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: no %s beside it: %v\n", update.ShortName, err)
+	} else if made {
+		fmt.Fprintf(cmd.OutOrStdout(), "%s now runs it too, from %s\n", update.ShortName, filepath.Dir(target))
+	}
 }

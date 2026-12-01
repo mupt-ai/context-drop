@@ -35,6 +35,8 @@ curl -fsSL https://contextdrop.dev/install.sh | bash
 context-drop setup
 ```
 
+`cdrop` is the same command under a shorter name: the installer links it beside `context-drop`, and anything here works under either (`cdrop list`, `cdrop send ...`).
+
 `setup` takes a machine from nothing to working. At a terminal it is a page for each question, and it leaves a checklist of what it did behind:
 
 ```text
