@@ -19,7 +19,13 @@ build-server:
 install: build-cli
 	mkdir -p $(INSTALL_DIR)
 	install -m 0755 bin/$(CLI_BINARY) $(INSTALL_DIR)/$(CLI_BINARY)
-	ln -sfn $(CLI_BINARY) $(INSTALL_DIR)/cdrop
+	@# cdrop is the same program under a shorter name. One that is some other program stays, as install.sh leaves it.
+	@short=$(INSTALL_DIR)/cdrop; \
+	if [ ! -e "$$short" ] || { [ -L "$$short" ] && [ "$$(basename "$$(readlink "$$short")")" = "$(CLI_BINARY)" ]; }; then \
+		ln -sfn $(CLI_BINARY) "$$short"; \
+	else \
+		echo "$$short is another program, so the short name cdrop was not added"; \
+	fi
 
 run:
 	go run $(CLI_CMD)
