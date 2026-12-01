@@ -252,6 +252,11 @@ func (c Client) Send(ctx context.Context, req SendRequest) (SendResponse, error)
 	return out, c.call(ctx, "send", req, &out)
 }
 
+// ReportSent tells the org about messages delivered on this machine, from one of its agents to others.
+func (c Client) ReportSent(ctx context.Context, report SentReport) error {
+	return c.call(ctx, "messages", report, nil)
+}
+
 // SlackRead pulls messages from a conversation on the org's Slack.
 func (c Client) SlackRead(ctx context.Context, req SlackReadRequest) (SlackReadResult, error) {
 	var out SlackReadResult

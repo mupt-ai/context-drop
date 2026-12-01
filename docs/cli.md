@@ -78,7 +78,7 @@ Print the command another machine runs to join this machine's org: `context-drop
 
 ### `context-drop web [--print]`
 
-Open the org's dashboard: machines, agents and their latest messages, the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
+Open the org's dashboard: machines, agents and their latest messages, what agents said to each other (see [the Messages page](server.md#the-messages-page)), the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
 
 Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first time someone opens an org they joined or started in the last week, the console shows what its agents can do, with what to do first: add a machine and invite people for whoever started it, or add their machine for whoever joined. **What Agents Can Do** in the sidebar shows it again. The first person to join an org that was started from a machine becomes its owner, and from then on [some changes need an owner's approval](#changes-an-owner-approves). On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes.
 
