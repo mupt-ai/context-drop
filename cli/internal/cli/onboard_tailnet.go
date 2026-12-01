@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,7 +71,7 @@ func (p *setupPlan) probeTailnet(ctx context.Context, serverGiven bool) {
 		if who, ok := findOnTailnet(ctx); ok {
 			p.server, p.tailnet, p.found = strings.TrimRight(who.Server, "/"), &who, true
 		}
-	} else if p.how != howNewOrg {
+	} else {
 		p.askTailnet(ctx)
 	}
 	if p.tailnet != nil && p.how == howBrowser {
@@ -78,13 +79,16 @@ func (p *setupPlan) probeTailnet(ctx context.Context, serverGiven bool) {
 	}
 }
 
-// askTailnet asks the server whether it is in a tailnet, and who it sees this device as.
+// askTailnet asks the server whether it is in a tailnet, and who it sees this device as. A server in
+// one is known by its own origin from then on: the name its certificate is for, never the address it
+// was reached at.
 func (p *setupPlan) askTailnet(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, tailnetAsk)
 	defer cancel()
 	p.tailnet = nil
 	if who, ok, err := pool.TailnetWhoami(ctx, nil, p.server); err == nil && ok {
 		p.tailnet = &who
+		p.server = strings.TrimRight(firstNonEmptyString(who.Server, p.server), "/")
 	}
 }
 
@@ -112,6 +116,12 @@ func (p *setupPlan) pickTailnetOrg() error {
 	ids := p.tailnetOrgs()
 	host := hostOf(p.server)
 	switch {
+	case p.joinOrg != "" && !slices.Contains(ids, p.joinOrg):
+		can := "no org"
+		if len(ids) > 0 {
+			can = strings.Join(ids, ", ")
+		}
+		return fmt.Errorf("%s cannot join %s on %s; it can join %s", p.tailnetWho(), p.joinOrg, host, can)
 	case p.joinOrg != "":
 		return nil
 	case len(ids) == 1:
