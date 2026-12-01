@@ -348,7 +348,7 @@ func TestNoMCPLeavesTheToolsOutEvenWithYes(t *testing.T) {
 	if _, err := os.Stat(f.path(".config/opencode/opencode.json")); !os.IsNotExist(err) {
 		t.Errorf("added the MCP server to OpenCode: %v", err)
 	}
-	if _, err := os.Stat(f.path(".pi")); !os.IsNotExist(err) {
+	if _, err := os.Stat(f.path(".pi/agent/extensions/context-drop.ts")); !os.IsNotExist(err) {
 		t.Errorf("added Pi's extension: %v", err)
 	}
 	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {

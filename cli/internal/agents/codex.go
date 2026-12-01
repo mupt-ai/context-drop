@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -341,21 +340,15 @@ const codexTokenEnv = "CONTEXT_DROP_CODEX_REMOTE_TOKEN"
 // nobody's PATH, and so does the Codex desktop app, whose copy also serves a
 // thread of its that nothing runs yet.
 func (e *Env) codexBin(ctx context.Context, s Session) string {
-	bin := e.Bin("codex")
-	if _, err := exec.LookPath(bin); err == nil {
+	if bin, ok := e.agentBin(ctx, Codex, s); ok || s.App != AppCodexDesktop {
 		return bin
 	}
-	if own := e.executable(ctx, s.PID); strings.HasPrefix(filepath.Base(own), "codex") {
-		return own
-	}
-	if s.App == AppCodexDesktop {
-		for _, own := range codexDesktopBins {
-			if info, err := os.Stat(own); err == nil && !info.IsDir() {
-				return own
-			}
+	for _, own := range codexDesktopBins {
+		if info, err := os.Stat(own); err == nil && !info.IsDir() {
+			return own
 		}
 	}
-	return bin
+	return e.Bin(Codex)
 }
 
 // codexDesktopBins are where the Codex desktop app keeps its own codex.

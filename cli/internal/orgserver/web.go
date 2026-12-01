@@ -3,6 +3,7 @@ package orgserver
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -177,6 +178,8 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webHeaders(w)
+	// The home page alone reaches past this server: it reads the repository's star count from GitHub.
+	w.Header().Set("Content-Security-Policy", contentPolicy("https://api.github.com"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
 		"{{install}}", html.EscapeString(installCommand(s.origin(r))),
@@ -202,10 +205,18 @@ func handleInstallScript(w http.ResponseWriter, _ *http.Request) {
 // webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
 func webHeaders(w http.ResponseWriter) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", contentPolicy())
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
+}
+
+// contentPolicy keeps a page to this server's own files, and its requests to this server and the
+// origins named.
+func contentPolicy(connect ...string) string {
+	return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src " +
+		strings.Join(append([]string{"'self'"}, connect...), " ") +
+		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
 func (s *Server) webFile(name, contentType string) http.HandlerFunc {
@@ -285,7 +296,18 @@ func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webC
 		}
 		var c webCaller
 		ok := false
-		if ck, err := r.Cookie(webCookie); err == nil {
+		if s.Tailnet {
+			// On a tailnet the connection is the sign-in: there is no session to keep, or to steal.
+			// A tagged device, or a request that came some other way, is nobody.
+			t, err := s.fromTailnet(r)
+			if err != nil && !errors.Is(err, errNotTailnet) {
+				unavailable(w)
+				return
+			}
+			if err == nil && t.user != nil {
+				c.user, ok = t.user, true
+			}
+		} else if ck, err := r.Cookie(webCookie); err == nil {
 			c.token = ck.Value
 			if u, isUser := s.store.userSession(ck.Value); isUser {
 				c.user, ok = &u, true
@@ -326,6 +348,11 @@ func (s *Server) webOrg(w http.ResponseWriter, r *http.Request, c webCaller) (or
 // stays out of request logs.
 func (s *Server) handleWebLogin(w http.ResponseWriter, r *http.Request, c caller) {
 	if !machinesOnly(w, c) {
+		return
+	}
+	if s.Tailnet {
+		// Whoever opens the console is known already, and so is whose machine this is.
+		writeJSON(w, http.StatusOK, map[string]string{"url": s.consoleOrigin(r) + "/"})
 		return
 	}
 	if len(s.Logins) > 0 {
@@ -398,7 +425,11 @@ func (s *Server) handleWebSignOut(w http.ResponseWriter, r *http.Request, c webC
 type webMe struct {
 	// Logins are the providers people sign in with; none means the server has no accounts.
 	Logins []string `json:"logins"`
-	User   *User    `json:"user,omitempty"`
+	// Tailnet is set on a server inside a tailnet, where reaching the console is the sign-in, and
+	// GrantsOnly when its people come only from the tailnet's policy.
+	Tailnet    bool  `json:"tailnet,omitempty"`
+	GrantsOnly bool  `json:"grants_only,omitempty"`
+	User       *User `json:"user,omitempty"`
 	// Machine is the machine a session speaks for, on a server without accounts.
 	Machine string `json:"machine,omitempty"`
 	// Orgs are the orgs the session can open.
@@ -406,9 +437,12 @@ type webMe struct {
 }
 
 func (s *Server) handleWebMe(w http.ResponseWriter, r *http.Request, c webCaller) {
-	me := webMe{Logins: []string{}, User: c.user, Machine: c.machine, Orgs: []OrgRole{}}
+	me := webMe{Logins: []string{}, Tailnet: s.Tailnet, GrantsOnly: s.Tailnet && s.GrantsOnly, User: c.user, Machine: c.machine, Orgs: []OrgRole{}}
 	for _, l := range s.Logins {
 		me.Logins = append(me.Logins, l.Name)
+	}
+	if s.Tailnet {
+		me.Logins = []string{tailscaleLogin}
 	}
 	if c.user != nil {
 		orgs, err := s.store.OrgsOf(c.user.ID)
@@ -428,7 +462,7 @@ func (s *Server) handleWebCreateOrg(w http.ResponseWriter, r *http.Request, c we
 	var in struct {
 		Name string `json:"name"`
 	}
-	if !decode(w, r, &in) {
+	if s.grantsOnly(w) || !decode(w, r, &in) {
 		return
 	}
 	who := "user:" + c.user.ID
@@ -449,7 +483,7 @@ func (s *Server) handleWebCreateOrg(w http.ResponseWriter, r *http.Request, c we
 // handleWebInvitePeople makes a link that lets one person who signs in join the org.
 func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, _, ok := s.webOrg(w, r, c)
-	if !ok {
+	if !ok || s.grantsOnly(w) {
 		return
 	}
 	code, expires, err := s.store.PeopleInvite(peopleLink, org, c.user.ID, peopleInviteTTL)
@@ -478,6 +512,9 @@ func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCall
 	}
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": false})
+		return
+	}
+	if s.grantsOnly(w) {
 		return
 	}
 	org, by, err := s.store.JoinWithLink(code, c.user.ID)

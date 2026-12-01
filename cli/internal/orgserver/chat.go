@@ -83,7 +83,7 @@ type ChatMessage struct {
 	// Conv is the conversation it belongs to: the two agents, whichever sent it.
 	Conv string `json:"conv"`
 	At   int64  `json:"at"` // Unix milliseconds
-	// Kind is send, or ask for a question answered from the recipient's transcript.
+	// Kind is send, or ask for a question a copy of the recipient answered.
 	Kind string    `json:"kind"`
 	From ChatAgent `json:"from"`
 	To   ChatAgent `json:"to"`

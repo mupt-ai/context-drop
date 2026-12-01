@@ -249,6 +249,23 @@ type ServerConfig struct {
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
+	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
+	// people and machines by their tailnet device, and has no accounts or invites of its own.
+	Tailscale bool
+	// TailscaleHostname is the server's name in the tailnet, and TailscaleDir where its device keys are kept.
+	TailscaleHostname string
+	TailscaleDir      string
+	// TailscaleFunnel also serves the webhooks Slack and Linear deliver to the public internet,
+	// through Tailscale Funnel; nothing else is public.
+	TailscaleFunnel bool
+	// TailscaleGrantsOnly takes orgs' people only from the tailnet's policy file.
+	TailscaleGrantsOnly bool
+}
+
+// envBool reads a switch: true or 1 turns it on.
+func envBool(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	return v == "true" || v == "1"
 }
 
 func LoadServerConfig() (ServerConfig, error) {
@@ -286,6 +303,35 @@ func LoadServerConfig() (ServerConfig, error) {
 
 		UploadsPerHour:     int(envInt64("CONTEXT_DROP_UPLOADS_PER_HOUR", 60)),
 		UploadBytesPerHour: envInt64("CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR", 250*1024*1024),
+
+		Tailscale:           envBool("CONTEXT_DROP_TAILSCALE"),
+		TailscaleHostname:   envString("CONTEXT_DROP_TAILSCALE_HOSTNAME", "context-drop"),
+		TailscaleDir:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_TAILSCALE_DIR")),
+		TailscaleFunnel:     envBool("CONTEXT_DROP_TAILSCALE_FUNNEL"),
+		TailscaleGrantsOnly: envBool("CONTEXT_DROP_TAILSCALE_GRANTS_ONLY"),
+	}
+	if cfg.Tailscale {
+		// The tailnet is where the server is reached: its address there is its base URL, found when
+		// it joins, and the plain listener is for this host alone (health checks, and mods calling back).
+		if os.Getenv("CONTEXT_DROP_BASE_URL") == "" {
+			cfg.BaseURL = ""
+		}
+		if os.Getenv("CONTEXT_DROP_ADDR") == "" {
+			cfg.Addr = "127.0.0.1:8080"
+		}
+		if cfg.TailscaleDir == "" {
+			cfg.TailscaleDir = filepath.Join(cfg.DataDir, "tailscale")
+		}
+		switch {
+		case cfg.GitHubClientID != "" || cfg.GoogleClientID != "":
+			return cfg, fmt.Errorf("with CONTEXT_DROP_TAILSCALE the tailnet says who people are; unset the GitHub and Google sign-in apps")
+		case cfg.ConsoleURL != "":
+			return cfg, fmt.Errorf("with CONTEXT_DROP_TAILSCALE the dashboard is at the server's tailnet address; unset CONTEXT_DROP_CONSOLE_URL")
+		case cfg.OpenSignup:
+			return cfg, fmt.Errorf("with CONTEXT_DROP_TAILSCALE anyone on the tailnet can already start an org as themself; unset CONTEXT_DROP_OPEN_SIGNUP")
+		}
+	} else if cfg.TailscaleFunnel || cfg.TailscaleGrantsOnly {
+		return cfg, fmt.Errorf("CONTEXT_DROP_TAILSCALE_FUNNEL and CONTEXT_DROP_TAILSCALE_GRANTS_ONLY need CONTEXT_DROP_TAILSCALE=true")
 	}
 	var err error
 	cfg.MessageDays = 30

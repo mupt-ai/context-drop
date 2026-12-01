@@ -12,6 +12,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/tailnet"
 )
 
 // An invite lets one machine or one person into an org, once. Anyone in the org can make one; an owner
@@ -256,7 +257,24 @@ func (l *limiter) undo(client string) {
 // handleSignup makes an org with the calling machine as its first member. Anyone may when the server
 // has open sign-up; otherwise it takes the admin token.
 func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Org     string `json:"org"`
+		Machine string `json:"machine"`
+	}
 	isAdmin := s.adminToken != "" && subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) == 1
+	decoded := false
+	if _, ok := tailnet.From(r.Context()); ok && s.Tailnet {
+		// A person on the tailnet starts an org as themself, and owns it, admin token or not: `init`
+		// sends the token whenever its environment has one, as it does on the server's own host.
+		if !fromCLI(w, r) || !decode(w, r, &in) || s.tailnetSignup(w, r, in.Org, in.Machine) {
+			return
+		}
+		if !isAdmin {
+			writeError(w, http.StatusForbidden, "forbidden", "a tagged device cannot start an org; a person starts it, and the tailnet policy grants the device a place in it")
+			return
+		}
+		decoded = true
+	}
 	if !s.OpenSignup && !s.admin(w, r) {
 		return
 	}
@@ -266,11 +284,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var in struct {
-		Org     string `json:"org"`
-		Machine string `json:"machine"`
-	}
-	if !decode(w, r, &in) {
+	if !decoded && !decode(w, r, &in) {
 		return
 	}
 	cred, err := s.store.CreateOrgWith(in.Org, in.Machine)
@@ -278,6 +292,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
+	s.bind(r, in.Org, in.Machine)
 	s.log.Info("org created", "org", in.Org, "machine", in.Machine)
 	s.record(r, in.Org, Event{Event: evOrgCreated, Actor: in.Machine, Detail: joinedByInit})
 	s.record(r, in.Org, Event{Event: evMachineJoined, Actor: in.Machine, Target: in.Machine, Detail: joinedByInit})
@@ -293,6 +308,11 @@ func (s *Server) handleInvite(w http.ResponseWriter, r *http.Request, c caller) 
 
 // writeInvite makes an invite and answers with it and the command a new machine runs.
 func (s *Server) writeInvite(w http.ResponseWriter, r *http.Request, org, by string) {
+	if s.Tailnet {
+		// An invite is a secret anyone can use; here the tailnet says who a machine is instead.
+		writeError(w, http.StatusBadRequest, "unsupported", "machines join this server by their tailnet device, with no invite: run `"+joinCommand(s.origin(r), "")+"` on the new machine")
+		return
+	}
 	tok, expires, err := s.store.Invite(org, by)
 	if err != nil {
 		storeError(w, err)

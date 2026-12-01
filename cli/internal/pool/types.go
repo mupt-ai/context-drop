@@ -202,7 +202,7 @@ type SendResponse struct {
 type SentReport struct {
 	// Agent is the sending agent's session on this machine, like cc-1234abcd.
 	Agent string `json:"agent"`
-	// Kind is "send", or "ask" for a question answered from the other agent's transcript.
+	// Kind is "send", or "ask" for a question a copy of the other agent answered.
 	Kind string `json:"kind"`
 	Text string `json:"text"`
 	// Answer is what an ask came back with.

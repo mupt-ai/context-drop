@@ -35,6 +35,8 @@ type Ext struct {
 	API string
 
 	host extensions.Host
+	// ready is set once Register has loaded the extension's state.
+	ready bool
 
 	cacheMu sync.Mutex
 	names   map[string]string // org|kind|key → value: channel names → IDs, user IDs → names
@@ -61,11 +63,11 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	if err := e.index(); err != nil {
 		return err
 	}
+	e.ready = true
+	e.Public(mux)
+	// A person's browser opens these, and that person can reach the server: on a tailnet, they are on it.
 	mux.HandleFunc("GET /v1/slack/oauth", e.handleOAuth)
 	mux.HandleFunc("GET /v1/slack/link", e.handleLink)
-	mux.HandleFunc("POST /v1/slack/events", e.handleEvents)
-	mux.HandleFunc("POST /v1/slack/events/{org}", e.handleOrgEvents)
-	mux.HandleFunc("GET /v1/slack/icons/{name}", handleIcon)
 	mux.HandleFunc("POST /v1/{org}/slack/connect", h.Authed(e.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/slack/setup", h.Authed(e.handleSetup))
 	mux.HandleFunc("POST /v1/{org}/slack/install", h.Authed(e.handleInstall))
@@ -76,6 +78,17 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/slack/read", h.Authed(e.handleRead))
 	mux.HandleFunc("POST /v1/{org}/slack/api", h.Authed(e.handleAPI))
 	return nil
+}
+
+// Public implements extensions.Publisher: Slack's servers deliver events, and fetch the pictures
+// agents post under.
+func (e *Ext) Public(mux *http.ServeMux) {
+	if !e.ready {
+		return
+	}
+	mux.HandleFunc("POST /v1/slack/events", e.handleEvents)
+	mux.HandleFunc("POST /v1/slack/events/{org}", e.handleOrgEvents)
+	mux.HandleFunc("GET /v1/slack/icons/{name}", handleIcon)
 }
 
 func (e *Ext) cached(org, kind, key string) (string, bool) {

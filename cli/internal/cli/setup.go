@@ -82,7 +82,7 @@ func newSetupLauncherCommand() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !hasTerminal(cmd) {
-				return fmt.Errorf("setup launcher asks its questions at a terminal; without one, edit ~/.context-drop/config.toml (see docs/cli.md)")
+				return fmt.Errorf("setup launcher asks its questions at a terminal; without one, edit ~/.context-drop/config.toml (see https://docs.contextdrop.dev/cli)")
 			}
 			return runLauncherSetup(cmd)
 		},
@@ -92,8 +92,10 @@ func newSetupLauncherCommand() *cobra.Command {
 func newSetupPiCommand() *cobra.Command {
 	var printOnly bool
 	cmd := &cobra.Command{
-		Use:   "pi",
-		Short: "Install the Pi extension that lists and messages Pi sessions",
+		Use: "pi",
+		// `setup agents` installs it with the rest; this stays for the messages that name it.
+		Hidden: true,
+		Short:  "Install the Pi extension that lists and messages Pi sessions",
 		Long: "Writes the Context Drop extension to ~/.pi/agent/extensions/context-drop.ts. Pi sessions started after\n" +
 			"this publish themselves to ~/.context-drop/pi and accept messages from `context-drop send`.\n" +
 			"`context-drop setup` installs it too.",

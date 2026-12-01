@@ -94,7 +94,7 @@ func (m Machine) Send(ctx context.Context, in LocalSend) (SendResult, error) {
 	return SendResult{ID: m.Name + "/" + s.ID, Delivered: true, Via: got.Delivery}, nil
 }
 
-// Ask answers a question about a local session from its transcript, without interrupting it.
+// Ask answers a question about a local session without interrupting it: a copy of it answers.
 func (m Machine) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 	env, providers, idx, err := m.discover(ctx)
 	if err != nil {

@@ -100,7 +100,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// What is left on the terminal: what was done, and what to try.
 	left := screen[strings.LastIndex(screen, pageDone):]
 	left = left[strings.Index(left, "✓"):]
-	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, replies without asking\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
+	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, replies without asking, briefing\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -251,6 +251,24 @@ func TestATallPageKeepsTheCursorAndTheKeysInView(t *testing.T) {
 	for _, want := range []string{"❯ ○ " + p.items[40].label, "space select", "↑ more", "↓ more"} {
 		if !strings.Contains(drawn, want) {
 			t.Errorf("the screen lacks %q:\n%s", want, drawn)
+		}
+	}
+}
+
+func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
+	const tailnet = "https://context-drop.tail-scale.ts.net"
+	for _, c := range []struct {
+		name, pasted, server string
+		found                bool
+		want                 string
+	}{
+		{"a whole command names its server", "context-drop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
+		{"a tailnet server makes no invites", "cdi_x", tailnet, true, pool.DefaultServer},
+		{"an org's join token may be the tailnet server's", "cdj_x", tailnet, true, tailnet},
+		{"a server named on the command line stays", "cdi_x", "https://ctx.example.com", false, "https://ctx.example.com"},
+	} {
+		if got := inviteServer(c.pasted, c.server, c.found); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 }

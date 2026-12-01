@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Context Drop</title>
-<meta name="description" content="The console for your Context Drop org: every machine, every agent and its latest messages, what agents say to each other, the people in the org, and Slack and Linear.">
+<title>context-drop by dari.dev</title>
+<meta name="description" content="The console for your context-drop org: every machine, every agent and its latest messages, what agents say to each other, the people in the org, and Slack and Linear.">
 <meta name="theme-color" content="#141415">
 <meta name="robots" content="noindex">
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
@@ -17,7 +17,7 @@
 <body>
 <svg class="sprite" aria-hidden="true">
   <defs><linearGradient id="codex-fill" gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"/><stop offset=".5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/></linearGradient></defs>
-  <symbol id="i-mark" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M16 0a16 16 0 1 0 0 32a16 16 0 1 0 0-32ZM16 6.5C16 6.5 9.75 13.4 9.75 18.6a6.25 6.25 0 0 0 12.5 0C22.25 13.4 16 6.5 16 6.5Z"/></symbol>
+  <symbol id="i-mark" viewBox="162 147 690 690"><path d="M227.174 643.267C309.13 501.04 353.3 382.247 461.711 379.747c100.278 6.927 172.975 162.686 217.376 263.52h110.942c-81.304-117.797-196.325-301.555-326.906-303.36-166.044-4.954-236.495 312.426-235.949 303.36"/><path d="M657.933 552.765h177.78V487.33l-224.079 18.712 44.162 15.727zM327.444 446.849h14.02v89.346h-14.02z"/><path d="M368.884 403.285h13.92v129.377h-13.92z"/><path d="M413.178 382.234h13.886v144.712h-13.886zm48.935-4.033h13.886v144.712h-13.886z"/><path d="M512.336 410.531v118.442h13.887V423.498a300 300 0 0 0-13.887-12.967"/><path d="m593.563 507.768-329.946 33.841-85.683 11.157h444.87c-9.563-15.205-19.29-30.327-29.241-44.998"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
@@ -40,6 +40,7 @@
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
   <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+  <symbol id="i-remove" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11h-6"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
   <symbol id="i-messages" viewBox="0 0 24 24"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></symbol>
@@ -69,11 +70,11 @@
 <!-- One-off screens: sign in, create an org, join one, approve a machine or a change, and what happened. -->
 <div id="solo" class="solo" hidden>
   <div class="solo-in">
-    <svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg>
+    <div class="wordmark"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span class="wordmark-name"><strong>context-drop</strong><span>by dari.dev</span></span></div>
 
     <section id="signin" class="screen" hidden>
       <div class="screen-head">
-        <h1 id="signin-title">Sign In to Context Drop</h1>
+        <h1 id="signin-title">Sign In to context-drop</h1>
         <p id="signin-sub" hidden>Run this on a machine in your org to open its console.</p>
       </div>
       <div id="signin-logins" class="stack" hidden>
@@ -183,7 +184,7 @@
 <!-- The signed-in app. -->
 <div id="app" class="shell" hidden>
   <header class="topbar">
-    <a class="wordmark" href="#agents" aria-label="Context Drop"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg></a>
+    <a class="wordmark" href="#agents" aria-label="context-drop by dari.dev"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg></a>
     <span class="topbar-org clip" id="topbar-org"></span>
     <button type="button" class="icon-btn" id="drawer-open" aria-label="Open Menu" aria-controls="sidebar" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
   </header>
@@ -191,7 +192,7 @@
 
   <aside class="sidebar" id="sidebar" aria-label="Console">
     <div class="sb-head">
-      <a class="wordmark" href="#agents"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg>Context Drop</a>
+      <a class="wordmark" href="#agents" aria-label="context-drop by dari.dev"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span class="wordmark-name"><strong>context-drop</strong><span>by dari.dev</span></span></a>
     </div>
     <div class="sb-org">
       <div class="menu-wrap" id="org-wrap">
@@ -219,7 +220,7 @@
         <div class="sb-label">Resources</div>
         <ul>
           <li><button type="button" class="nav-item" id="intro-open"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span>What Agents Can Do</span></button></li>
-          <li><a class="nav-item" href="https://github.com/mupt-ai/context-drop/blob/main/docs/cli.md" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>Documentation</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a class="nav-item" href="https://docs.contextdrop.dev" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>Documentation</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
           <li><a class="nav-item" href="https://github.com/mupt-ai/context-drop" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
         </ul>
       </div>
@@ -232,6 +233,7 @@
           <svg class="icon" aria-hidden="true"><use href="#i-updown"/></svg>
         </button>
         <div class="menu up" id="account-menu" role="menu" aria-label="Account" hidden>
+          <div class="menu-label" id="account-tailnet" hidden>Signed In Through Tailscale</div>
           <a class="menu-item" role="menuitem" href="/new" id="account-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create an Org</span></a>
           <button class="menu-item" role="menuitem" type="button" id="account-signout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign Out</span></button>
         </div>

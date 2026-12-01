@@ -197,6 +197,7 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 		}
 		idx.Sessions = append(idx.Sessions, r.sessions...)
 	}
+	idx.Sessions = withoutAskRuns(ctx, env, idx.Sessions)
 	nameHosts(ctx, env, idx.Sessions)
 	for i := range idx.Sessions {
 		s := &idx.Sessions[i]
@@ -210,6 +211,40 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 	idx.Sessions = addHosted(env, providers, idx.Sessions)
 	sortSessions(idx.Sessions)
 	return idx
+}
+
+// withoutAskRuns drops the runs Ask starts to answer a question. An agent's program lists such a run
+// as a session for as long as it lasts, and it is nobody's agent: it must not be listed or messaged.
+func withoutAskRuns(ctx context.Context, env *Env, sessions []Session) []Session {
+	if env.Processes == nil {
+		return sessions
+	}
+	procs, err := env.Procs(ctx)
+	if err != nil {
+		return sessions
+	}
+	kept := sessions[:0]
+	for _, s := range sessions {
+		if !isAskRun(procs, s.PID) {
+			kept = append(kept, s)
+		}
+	}
+	return kept
+}
+
+// isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent: the
+// ones it starts open in a multiplexer's pane. A run a launcher starts in turn (Muse Code's) is known by
+// the directory on its command line; one that hides its command line (Pi's) only by its parent.
+func isAskRun(procs map[int]Process, pid int) bool {
+	p, ok := procs[pid]
+	if !ok || pid <= 0 {
+		return false
+	}
+	if strings.Contains(p.Command, askMark) {
+		return true
+	}
+	parent, ok := procs[p.PPID]
+	return ok && commandBase(parent.Command) == "context-drop"
 }
 
 // sortSessions orders top-level sessions by agent then native ID, with each

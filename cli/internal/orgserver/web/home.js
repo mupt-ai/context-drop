@@ -31,6 +31,49 @@ function whileVisible(node, start, stop) {
   }, { threshold: 0.3 }).observe(node);
 }
 
+// ——— The GitHub links show the repository's stars, read once per tab from GitHub's public API. ———
+// A star count as GitHub shows it: 999, then 1.2k, 12k.
+function formatStars(count) {
+  if (count < 1000) return String(count);
+  const thousands = count / 1000;
+  return (thousands < 10 ? Number(thousands.toFixed(1)) : Math.round(thousands)) + "k";
+}
+
+async function repoStars(repo) {
+  const key = "contextdrop.stars." + repo;
+  try {
+    const saved = Number(sessionStorage.getItem(key) ?? NaN);
+    if (Number.isFinite(saved)) return saved;
+  } catch {
+    // No storage: the count is read again on the next page.
+  }
+  const response = await fetch("https://api.github.com/repos/" + repo, { headers: { accept: "application/vnd.github+json" } });
+  const count = response.ok ? (await response.json()).stargazers_count : undefined;
+  if (typeof count !== "number") return undefined;
+  try {
+    sessionStorage.setItem(key, String(count));
+  } catch {
+    // The count is a nicety.
+  }
+  return count;
+}
+
+const starLinks = [...document.querySelectorAll("[data-stars]")];
+if (starLinks.length) {
+  repoStars(starLinks[0].dataset.stars).then((count) => {
+    if (count === undefined) return;
+    const label = "GitHub, " + count.toLocaleString("en-US") + " stars";
+    for (const link of starLinks) {
+      const n = link.querySelector(".stars-n");
+      n.textContent = formatStars(count);
+      n.hidden = false;
+      link.title = label;
+      link.setAttribute("aria-label", label);
+    }
+    // Rate-limited or offline: the links show the mark alone.
+  }).catch(() => {});
+}
+
 // ——— A command copies itself when clicked, and says so for two seconds. ———
 for (const button of document.querySelectorAll(".command")) {
   const text = button.querySelector(".text");

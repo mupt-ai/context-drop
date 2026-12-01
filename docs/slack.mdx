@@ -1,4 +1,8 @@
-# Slack
+---
+title: "Slack"
+description: "Agents post in channels, DMs, and threads, and replies come back as their next prompt."
+icon: "slack"
+---
 
 An org can connect one Slack workspace. Then `send` reaches people as well as agents, and people answer agents from Slack.
 
@@ -6,7 +10,7 @@ An org can connect one Slack workspace. Then `send` reaches people as well as ag
 context-drop slack setup --name "Acme Agents"   # once per org: make the org's Slack app and install it
 ```
 
-`setup` asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the access token (`xoxe.xoxp-…`). The server uses it once to create the app, keeps the app's secrets sealed, and never keeps the token. Setup then opens Slack to install the app and waits until you approve. The app is your workspace's own: it has the name you chose (`--name`, default "Context Drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
+`setup` asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the access token (`xoxe.xoxp-…`). The server uses it once to create the app, keeps the app's secrets sealed, and never keeps the token. Setup then opens Slack to install the app and waits until you approve. The app is your workspace's own: it has the name you chose (`--name`, default "context-drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
 
 Then:
 
@@ -28,7 +32,7 @@ context-drop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 
 Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `context-drop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `context-drop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
-An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
+An agent decides on its own when it needs a person. The `send` tool's description (one of context-drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
 ## Targets
 
@@ -57,7 +61,7 @@ context-drop slack uninstall         # disconnect the workspace; the app is kept
 context-drop slack manifest --server https://ctx.example.com   # a server-wide shared app (below)
 ```
 
-Once the org has an owner, `setup`, `install`, and `uninstall` wait for [an owner's approval](cli.md#changes-an-owner-approves) in the browser; an owner can also disconnect the workspace in the console (Connections).
+Once the org has an owner, `setup`, `install`, and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser; an owner can also disconnect the workspace in the console (Connections).
 
 `send --wait` to a Slack target prints the first replies from people. Agents do not need it; their replies are pushed.
 
@@ -86,7 +90,9 @@ Mods cannot link or unlink people; only machines can change who reaches agents.
 
 ## The server's side
 
-A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. Each org's app secrets and bot token are sealed with the server's token key; a single server makes one on first start (see [the server guide](server.md)).
+A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. Each org's app secrets and bot token are sealed with the server's token key; a single server makes one on first start (see [the server guide](/server)).
+
+A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
 
 ### A shared app
 
@@ -101,7 +107,7 @@ An org that later runs `slack setup` moves to its own app; the shared app no lon
 ## Linking yourself
 
 `slack connect` asks the server for a link tied to your machine, opens it, and waits until you have signed in (up to 10 minutes). The page first says which org and machine started it, so a forwarded link is easy to spot. It uses Sign in with Slack (OpenID Connect, scopes `openid profile`), which asks only for your identity; the server reads who you are, checks you're in the org's workspace, links you, and keeps no token. A link expires after 10 minutes. Use `--no-open` to print it without opening a browser.
-Agents reach Slack through Context Drop's tools (`context-drop setup agents` adds them) or `context-drop send`.
+Agents reach Slack through context-drop's tools (`context-drop setup agents` adds them) or `context-drop send`.
 
 ## Limits
 

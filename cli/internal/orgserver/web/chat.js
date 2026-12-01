@@ -938,7 +938,7 @@
     const ask = m.kind === "ask";
     const group = [m, ...it.others];
     const bubble = el("div", { class: "bubble" },
-      ask ? el("div", { class: "bubble-tag" }, icon("help"), "Asked of " + plainName(m.to) + "’s transcript") : null,
+      ask ? el("div", { class: "bubble-tag" }, icon("help"), "Asked of a copy of " + plainName(m.to)) : null,
       body(m, text, q));
 
     const foot = [];
@@ -969,13 +969,13 @@
     return row;
   }
 
-  // answerRow draws what a question came back with. A copy of the other agent answers from its
-  // transcript, so the answer is drawn apart from what that agent said itself.
+  // answerRow draws what a question came back with. A copy of the other agent answers, so the answer
+  // is drawn apart from what that agent said itself.
   function answerRow(it, q) {
     const m = it.m;
     const text = answerOf(m);
     let inner;
-    if (m.pending) inner = el("div", { class: "bubble typing", role: "status" }, dots(), el("span", {}, "Reading " + plainName(m.to) + "’s transcript"));
+    if (m.pending) inner = el("div", { class: "bubble typing", role: "status" }, dots(), el("span", {}, "A copy of " + plainName(m.to) + " is answering"));
     else if (m.error) inner = failure(m.error, "Not Answered");
     else if (!text) inner = el("span", { class: "msg-state" }, icon("alert"), "No answer came back");
     else inner = el("div", { class: "bubble-wrap" }, el("div", { class: "bubble" }, body(m, text, q)), tools(m, text, true));
@@ -1195,7 +1195,7 @@
     const agent = (a) => el("span", { class: "info-agent" }, nameOf(a) ? el("span", {}, nameOf(a)) : null, el("span", { class: "id" }, a.id));
     const ask = m.kind === "ask";
     openDialog(ask ? "Question" : "Message", ask
-      ? "A copy of the other agent answers a question from its transcript. The agent itself is not interrupted and never sees the question."
+      ? "A copy of the other agent answers a question. The agent itself is not interrupted and never sees the question."
       : "A message arrives as the other agent's next prompt, naming who sent it.",
       el("div", { class: "rows info" },
         row("From", agent(m.from)),
@@ -1229,7 +1229,7 @@
   // drawFrame chooses between the page and what it says when there is nothing to show.
   function drawFrame() {
     const days = state.chat_days;
-    const tip = "What the org's agents said to each other through Context Drop: messages and questions"
+    const tip = "What the org's agents said to each other through context-drop: messages and questions"
       + (days ? ", kept for " + days + (days === 1 ? " day" : " days") : "") + ". What agents and people say to each other stays on Slack and Linear.";
     for (const t of document.querySelectorAll(".tip-messages")) t.textContent = tip;
     if (!chat.list) return;

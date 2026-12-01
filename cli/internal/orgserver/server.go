@@ -51,6 +51,16 @@ type Server struct {
 	// Logins are the ways people sign in to the dashboard. With none, the server has no accounts: a
 	// machine opens the dashboard with `context-drop web` and joins with an invite.
 	Logins []*Login
+	// Tailnet is set when the server runs inside a Tailscale network: requests that arrive over it
+	// carry who they come from (see tailnet.go), which stands in for sign-in and for invites.
+	Tailnet bool
+	// GrantsOnly takes people and their roles only from the tailnet's policy file: nobody starts an
+	// org or invites a person from the console.
+	GrantsOnly bool
+	// BoundCheck is how often a machine's standing connection is checked against the tailnet
+	// (default a minute).
+	BoundCheck   time.Duration
+	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default
 	// DefaultChatKept); zero or less keeps none.
 	ChatKept time.Duration
@@ -204,6 +214,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	if s == nil {
 		return
 	}
+	s.registerTailnet(mux)
 	for _, e := range s.Extensions {
 		if err := e.Register(mux, host{s}); err != nil {
 			s.log.Error("extension is off", "extension", e.Name(), "err", err)
@@ -306,6 +317,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
+	s.bind(r, org, in.Machine)
 	s.log.Info("machine joined", "org", org, "machine", in.Machine)
 	if invitedBy != "" {
 		s.record(r, org, Event{Event: evMachineJoined, Actor: s.store.nameOf(invitedBy), Target: in.Machine, Detail: joinedByInvite})
@@ -318,7 +330,9 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 // caller is who made a request: a machine, or a running mod with the capabilities its token grants.
 type caller struct {
 	org, machine string
-	mod          *mods.Grant
+	// node is the tailnet device a machine is bound to, or empty.
+	node string
+	mod  *mods.Grant
 }
 
 // may reports whether the caller may use a capability; machines may use them all.
@@ -334,7 +348,17 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 				return
 			}
 		} else if m, ok := s.store.Authenticate(tok); ok && m.Org == r.PathValue("org") {
-			h(w, r, caller{org: m.Org, machine: m.Name})
+			bound, err := s.boundTo(r, m)
+			if err != nil {
+				// Not 401: a daemon takes that as its machine being removed, and stops.
+				writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this machine's tailnet device just now; try again")
+				return
+			}
+			if !bound {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "this credential works only from the tailnet device "+m.Name+" joined from, while its person is in org "+m.Org)
+				return
+			}
+			h(w, r, caller{org: m.Org, machine: m.Name, node: m.Node})
 			return
 		}
 		writeError(w, http.StatusUnauthorized, "unauthorized", "this credential is not a member of org "+r.PathValue("org"))
@@ -440,7 +464,7 @@ func (s *Server) handleDeleteOrg(w http.ResponseWriter, r *http.Request, c calle
 				msg = fmt.Sprintf("%s chose whose messages they take, and only a machine added by the same person can remove each, so this machine cannot delete %s; run `context-drop leave` on them first",
 					strings.Join(kept, ", "), c.org)
 			}
-			if len(s.Logins) > 0 {
+			if s.accounts() {
 				msg += ", or open the console (`context-drop web`): the first person in becomes the org's owner, and can delete it there"
 			}
 			writeError(w, http.StatusForbidden, "forbidden", msg)
@@ -515,6 +539,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 
 	ctx := r.Context()
 	go s.keepAlive(ctx, conn)
+	if c.node != "" {
+		go s.keepBound(ctx, c, connID)
+	}
 	for {
 		var f pool.Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {
@@ -762,7 +789,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	_, _ = w.Write(out)
 }
 
-// handleAsk answers a question about one agent from its transcript, on the machine that runs it. It reads the
+// handleAsk has a copy of one agent answer a question, on the machine that runs it. It reads the
 // agent's context and changes nothing, so it needs the same capability as read.
 func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	if !allowed(w, c, "read") {
