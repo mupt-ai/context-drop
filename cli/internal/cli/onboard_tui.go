@@ -588,9 +588,9 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 			s.harness.items = append(s.harness.items, it)
 		}
 		s.harness.items = append(s.harness.items,
-			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools, extra: true},
-			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply, extra: true},
-			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing, extra: true})
+			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools, uncounted: true},
+			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply, uncounted: true},
+			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing, uncounted: true})
 	}
 	s.harness.leaves = escFor(first)
 	n := s.t.run(s.harness)
@@ -703,6 +703,10 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", noun: "Agent", confirm: "add", leaves: "skip",
 		details: []string{"Change it later with `context-drop share`."},
 		items:   agentItems(n, sessions)}
+	for _, it := range page.items {
+		// An agent already on the network opens checked, and is not one enter would add.
+		it.uncounted = it.checked
+	}
 	switch s.t.run(page) {
 	case navQuit:
 		return navQuit, nil

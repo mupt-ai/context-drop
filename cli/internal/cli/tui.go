@@ -573,10 +573,13 @@ func scrollToFocus(page []string, rows int) []string {
 			break
 		}
 	}
-	// So does a line the page pins above them.
+	// So does a line the page pins above them, where three lines of the list fit besides. On a shorter
+	// terminal that line scrolls with the list, so what is under the cursor always stays in view.
 	for i := split - 1; i > 0 && i >= len(page)-6; i-- {
 		if strings.Contains(page[i], pinMark) {
-			split = i
+			if rows-2-(len(page)-i) >= 3 {
+				split = i
+			}
 			break
 		}
 	}
@@ -587,7 +590,7 @@ func scrollToFocus(page []string, rows int) []string {
 	}
 	// The room for the list: the rows less the line saying more is above, that blank line, and the keys.
 	room := rows - 2 - len(keys)
-	if room < 2 {
+	if room < 1 {
 		return page[len(page)-rows:]
 	}
 	first, last := -1, -1
@@ -599,8 +602,9 @@ func scrollToFocus(page []string, rows int) []string {
 			last = i
 		}
 	}
-	// The list's last line of room says more is below, unless the rest of the list fits there.
-	window := room - 1
+	// The list's last line of room says more is below, unless the rest of the list fits there, or it is
+	// the only line there is.
+	window := max(room-1, 1)
 	start := 0
 	if first >= 0 {
 		start = min(max(last+2-window, 0), first)
@@ -614,7 +618,7 @@ func scrollToFocus(page []string, rows int) []string {
 		above = ansiGray + "  ↑ more" + ansiReset
 	}
 	shown := append([]string{above}, body[start:min(start+window, len(body))]...)
-	if start+window < len(body) {
+	if start+window < len(body) && window < room {
 		shown = append(shown, ansiGray+"  ↓ more"+ansiReset)
 	}
 	return append(append(shown, ""), keys...)
@@ -899,9 +903,9 @@ type checkItem struct {
 	// locked items show their state and cannot be changed; action items do something on enter instead
 	// of being checked, like "Add a folder".
 	locked, action bool
-	// extra items are options beside the list, like what to give the harnesses: the page's count of what
-	// is checked leaves them out.
-	extra bool
+	// uncounted items are left out of the page's count of what enter submits: options beside the list,
+	// like what to give the harnesses, and lines enter would not change, like agents already added.
+	uncounted bool
 }
 
 // checkPage is a list to check off. tab checks or unchecks the item under the cursor (as do space and
@@ -976,14 +980,14 @@ func (p *checkPage) lines(width int) []string {
 func (p *checkPage) verb() string { return firstNonEmptyString(p.confirm, "submit") }
 
 // submitLabel says what enter would submit now, like "Submit 3 Agents": the page's verb and how many of
-// its items are checked. Options beside the list, and items the page cannot change, are not counted.
+// its items are checked. Uncounted items, and items the page cannot change, are left out.
 func (p *checkPage) submitLabel() string {
 	if p.noun == "" {
 		return ""
 	}
 	n := 0
 	for _, it := range p.items {
-		if it.checked && !it.action && !it.extra && !it.locked {
+		if it.checked && !it.action && !it.uncounted && !it.locked {
 			n++
 		}
 	}

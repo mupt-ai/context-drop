@@ -268,7 +268,7 @@ func TestACheckPageTogglesWithTabAndSaysWhatEnterSubmits(t *testing.T) {
 	p := &checkPage{title: "Set Up Your Agents", noun: "Agent", items: []*checkItem{
 		{label: "Claude Code", checked: true},
 		{label: "Codex", checked: true},
-		{label: "Context Drop's tools", checked: true, extra: true},
+		{label: "Context Drop's tools", checked: true, uncounted: true},
 	}}
 	screen := func() string { return stripANSI(strings.Join(p.lines(80), "\n")) }
 	for _, want := range []string{"❯ [✓] Claude Code", "  [✓] Codex", "Submit 2 Agents →", "tab toggle", "enter submit"} {
@@ -364,5 +364,62 @@ func TestACheckPagePartsAnActionLineFromTheChecklist(t *testing.T) {
 	screen := strings.Join(lines, "\n")
 	if !strings.Contains(screen, "[ ] ~/work\n\n+  Add a folder…\n\nSubmit 1 Folder →") {
 		t.Errorf("the action line is not set apart:\n%s", screen)
+	}
+}
+
+// However short the terminal, the line under the cursor and the keys are drawn: where what enter submits
+// would crowd the list out, it scrolls with the list in place of staying put.
+func TestAShortTerminalStillShowsTheLineUnderTheCursor(t *testing.T) {
+	p := &checkPage{title: "Which Agents?", noun: "Agent"}
+	for i := 0; i < 30; i++ {
+		p.items = append(p.items, &checkItem{label: fmt.Sprintf("agent-%02d", i)})
+	}
+	// Under eight rows a page is drawn whole, as it always was.
+	for rows := 8; rows <= 20; rows++ {
+		for _, cursor := range []int{0, 14, 29} {
+			p.cursor = cursor
+			var screen bytes.Buffer
+			ui := &tui{out: &screen, cols: 80, rows: rows, show: p.lines}
+			ui.draw()
+			drawn := stripANSI(screen.String())
+			if n := strings.Count(drawn, "\n"); n > rows {
+				t.Errorf("on %d rows with the cursor on line %d, drew %d lines", rows, cursor, n)
+			}
+			for _, want := range []string{fmt.Sprintf("❯ [ ] agent-%02d", cursor), "enter submit"} {
+				if !strings.Contains(drawn, want) {
+					t.Errorf("on %d rows with the cursor on line %d, the screen lacks %q:\n%s", rows, cursor, want, drawn)
+				}
+			}
+		}
+	}
+}
+
+// After setup, the page that offers the agents running here counts the ones enter would add: an agent
+// added before opens checked and is not one of them.
+func TestAddAgentsCountsOnlyTheAgentsEnterWouldAdd(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	added := f.agent(42, "/work/app")
+	f.agent(43, "/work/notes")
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "box", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "share", added); err != nil {
+		t.Fatal(err)
+	}
+	_, screen, err := atTerminal(t, []press{
+		{"Context Drop on box", enter},
+		{pageShare, enter},
+		{pageAccept, enter},
+		{pageNoChange, enter},
+		{"Add Agents to acme?", esc},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, screen)
+	}
+	page := screen[strings.LastIndex(screen, "Add Agents to acme?"):]
+	if !strings.Contains(page, "[✓]") || !strings.Contains(page, "Add 0 Agents →") || strings.Contains(page, "Add 1 Agent →") {
+		t.Errorf("the page counts an agent that is already added:\n%s", page)
 	}
 }
