@@ -156,9 +156,10 @@ func (s *Store) SyncGrants(u User, want map[string]string, only bool) ([]Event, 
 	var join, leave []string
 	for org, role := range want {
 		p, in := have[org]
-		if in && p.source != sourceGrant && p.role == roleOwner && role != roleOwner {
-			// A grant never takes away an owner the org made itself, such as whoever started it: a
-			// broad grant could otherwise leave the org with no owner, and nobody who could make one.
+		if in && p.source != sourceGrant && (p.role == roleOwner || p.role == role) {
+			// A grant never takes over a place the org gave someone itself, such as whoever started it:
+			// it would be the policy's from then on, and go with the grant, and a broad grant could
+			// leave the org with no owner and nobody who could make one. It may only make them an owner.
 			continue
 		}
 		if !in || p.role != role || p.source != sourceGrant {
@@ -341,14 +342,25 @@ func (s *Store) TailnetJoin(org, machine string, id tailnet.Identity, userID str
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at, added_by, node, node_name) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		// The same device may take its own machine back, under a new credential: one it lost when its
+		// person, or the grant, was out of the org for a while, and that it could not leave meanwhile.
+		res, err := tx.Exec(`UPDATE machines SET cred_hash = ?, joined_at = ?, added_by = ?, node_name = ? WHERE org = ? AND name = ? AND node = ? AND node <> ''`,
+			hash(credential), now(), userID, id.Node, org, machine, id.NodeID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND machine = ?`, org, machine); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(`INSERT INTO machines (org, name, cred_hash, joined_at, added_by, node, node_name) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			org, machine, hash(credential), now(), userID, id.NodeID, id.Node); err != nil {
 			return err
 		}
 		if userID == "" {
 			return nil
 		}
-		_, err := tx.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, machine, userID)
+		_, err = tx.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, machine, userID)
 		return err
 	})
 	if db.Duplicate(err) {

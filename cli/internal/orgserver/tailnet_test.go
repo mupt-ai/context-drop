@@ -297,9 +297,10 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 		t.Fatal("the activity log does not say whose device the devbox joined from")
 	}
 
-	// A name is taken once; a person in no org is told to start one; nobody joins an org they are not in.
-	if _, code, why := f.joinFrom(adaDevbox, pool.TailnetJoin{Machine: "devbox"}); code != http.StatusConflict || why != "exists" {
-		t.Fatalf("a second machine named devbox: %d %s", code, why)
+	// A name is its device's: another device, even its person's, cannot take it. A person in no org is
+	// told to start one; nobody joins an org they are not in.
+	if _, code, why := f.joinFrom(adaLaptop, pool.TailnetJoin{Machine: "devbox"}); code != http.StatusConflict || why != "exists" {
+		t.Fatalf("Ada's laptop joining as devbox: %d %s", code, why)
 	}
 	if _, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob"}); code != http.StatusNotFound || why != "no_org" {
 		t.Fatalf("Bob joining with no org: %d %s", code, why)
@@ -496,6 +497,26 @@ func TestTheTailnetPolicyPutsPeopleInOrgs(t *testing.T) {
 		t.Fatal("the activity log does not say the policy took Bob out")
 	}
 
+	// When the policy lets him back in, his laptop takes its machine back under a new credential:
+	// the old one, cut off while he was out, stays dead.
+	f.set(granted(bobLaptop, tailnet.Grant{Org: "acme"}))
+	back, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob"})
+	if code != http.StatusCreated {
+		t.Fatalf("Bob's laptop taking its machine back: %d %s", code, why)
+	}
+	if code := f.lists(onDevice(bobLaptop), back); code != http.StatusOK {
+		t.Fatalf("Bob's machine under its new credential: %d", code)
+	}
+	if code := f.lists(onDevice(bobLaptop), bob); code != http.StatusUnauthorized {
+		t.Fatalf("Bob's machine under its old credential: %d", code)
+	}
+	// Another device cannot take it.
+	f.set(granted(adaDevbox, tailnet.Grant{Org: "acme"}))
+	if _, code, why := f.joinFrom(adaDevbox, pool.TailnetJoin{Machine: "bob", Org: "acme"}); code != http.StatusConflict || why != "exists" {
+		t.Fatalf("Ada's devbox taking Bob's machine name: %d %s", code, why)
+	}
+	f.set(bobLaptop)
+
 	// A grant the server cannot read grants nothing, rather than something.
 	f.set(granted(bobLaptop, tailnet.Grant{Org: "acme", Role: "admin"}, tailnet.Grant{Org: "Not An Org"}))
 	if code := b.call("GET", "state?org=acme", true, nil, nil); code != http.StatusForbidden {
@@ -504,21 +525,25 @@ func TestTheTailnetPolicyPutsPeopleInOrgs(t *testing.T) {
 }
 
 func TestAGrantDoesNotTakeAwayAnOwnerTheOrgMadeItself(t *testing.T) {
-	f := newTailnet(t)
-	f.start(adaLaptop, "lab", "laptop")
-	a := f.console(adaLaptop)
+	for _, role := range []string{roleMember, roleOwner} {
+		t.Run(role, func(t *testing.T) {
+			f := newTailnet(t)
+			f.start(adaLaptop, "lab", "laptop")
+			a := f.console(adaLaptop)
 
-	// An admin grants all of eng a place in lab, Ada with them, as a member.
-	f.set(granted(adaLaptop, tailnet.Grant{Org: "lab"}))
-	for _, p := range f.state(a, "lab").People {
-		if p.Email == "ada@example.com" && (p.Role != roleOwner || p.Managed) {
-			t.Fatalf("Ada, who started lab, after a member grant named her: %+v", p)
-		}
-	}
-	// Taking the grant away leaves her where she was, too.
-	f.set(adaLaptop)
-	if st := f.state(a, "lab"); st.Role != roleOwner {
-		t.Fatalf("Ada's role in lab after the grant went: %q", st.Role)
+			// An admin grants all of eng a place in lab, Ada with them.
+			f.set(granted(adaLaptop, tailnet.Grant{Org: "lab", Role: role}))
+			for _, p := range f.state(a, "lab").People {
+				if p.Email == "ada@example.com" && (p.Role != roleOwner || p.Managed) {
+					t.Fatalf("Ada, who started lab, after a grant named her: %+v", p)
+				}
+			}
+			// Taking the grant away leaves her where she was, too.
+			f.set(adaLaptop)
+			if st := f.state(a, "lab"); st.Role != roleOwner {
+				t.Fatalf("Ada's role in lab after the grant went: %q", st.Role)
+			}
+		})
 	}
 }
 
