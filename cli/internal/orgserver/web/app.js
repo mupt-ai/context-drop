@@ -956,6 +956,7 @@ async function start() {
   if (me.user && (path === "/new" || !me.orgs.length)) return createView();
   pickOrg();
   await refresh();
+  if (state) maybeIntro();
   setInterval(() => { if (!document.hidden && state) refresh(); }, 5000);
 }
 
@@ -1028,6 +1029,7 @@ matchMedia("(min-width: 861px)").addEventListener("change", (e) => { if (e.match
 let opener = null;
 function openDialog(title, tip, ...body) {
   const already = $("dialog").open; // a dialog replaced by another keeps its opener
+  $("dialog").classList.remove("intro-dialog"); // only the intro is wide
   if (!already) opener = document.activeElement;
   $("dialog-title").textContent = title;
   $("dialog-tip").textContent = tip;
@@ -1170,6 +1172,74 @@ $("delete-org-btn").addEventListener("click", () => {
   go.disabled = true;
   go.closest(".actions").before(el("label", { class: "field" }, el("span", {}, "Type " + name + " to Confirm"), typed));
 });
+
+// ———— The intro: what the org's agents can do, shown once to someone new to the org ————
+
+// CAPABILITIES are what agents in an org can do, each with a command that does it. mods is set for
+// one that needs the server to run mods.
+const CAPABILITIES = [
+  { icon: "message", title: "Message Any Agent", text: "A message arrives as an agent's next prompt, on any machine in the org. Send it to one agent or a whole group, and wait for the reply.", command: "context-drop send TARGET \"…\"" },
+  { icon: "help", title: "Ask a Question", text: "Get an answer from what an agent has done, without interrupting it.", command: "context-drop send --ask TARGET \"…\"" },
+  { icon: "eye", title: "Read What Each One Is Doing", text: "Any shared agent's latest messages, on Agents here or in the terminal.", command: "context-drop read TARGET" },
+  { icon: "file", title: "Hand Over Files", text: "Point an agent on your machine at a file, or upload one for a link that expires.", command: "context-drop send TARGET \"…\" --file PATH" },
+  { icon: "play", title: "Start and Stop Agents", text: "Claude Code, Codex, Pi, OpenCode, and more, in tmux, herdr, Rex, or a desktop app.", command: "context-drop start claude --in tmux" },
+  { icon: "hash", title: "Reach Your Team", text: "Agents message Slack channels and people, and comment on Linear issues. Replies come back as their next prompt.", command: "context-drop slack setup" },
+  { icon: "terminal", title: "Add Your Own Commands", text: "Mods: one TypeScript file each, run on the org's server, which agents call as tools.", command: "context-drop deploy FILE", mods: true },
+];
+
+// startedOrg is whether the person looking started the org: its owner, and the first person in it.
+function startedOrg() {
+  if (!me.user || state.role !== "owner") return false;
+  const first = state.people.reduce((a, p) => (!a || when(p.added_at) < when(a.added_at) ? p : a), null);
+  return !!first && first.id === me.user.id;
+}
+
+const count = (n, what) => n + " " + what + (n === 1 ? "" : "s");
+
+// intro says what the org's agents can do, and offers what to do first: someone who started the org
+// adds a machine and invites people; someone who joined one adds their machine.
+function intro() {
+  const started = startedOrg();
+  const machines = state.machines.length;
+  const agents = state.agents.filter((a) => a.role === "main").length;
+  const lead = (started ? "You started " : me.user ? "You're in " : "This is ") + state.org + ". "
+    + (!machines ? "No machine has joined it yet. " : agents ? "It has " + count(agents, "agent") + " on " + count(machines, "machine") + ". " : "")
+    + "Every agent its machines share can reach the others, wherever each one runs. Each one can:";
+  const caps = CAPABILITIES.filter((c) => !c.mods || state.mods_on).map((c) =>
+    el("li", { class: "cap" },
+      el("span", { class: "cap-icon" }, icon(c.icon)),
+      el("div", { class: "cap-text" }, el("strong", {}, c.title), el("p", {}, c.text), el("code", {}, c.command))));
+  const go = (hash) => () => {
+    $("dialog").close();
+    location.hash = hash;
+  };
+  const add = el("button", { type: "button", class: "btn primary", onclick: () => addMachine(add) },
+    me.user ? (started || !machines ? "Add a Machine" : "Add Your Machine") : "Invite a Machine");
+  const other = started
+    ? el("button", { type: "button", class: "btn outline", onclick: go("#people") }, "Invite People")
+    : el("button", { type: "button", class: "btn ghost", onclick: go("#agents") }, "See the Agents");
+  openDialog("Welcome to " + state.org, "",
+    el("p", { class: "dialog-text" }, lead),
+    el("ul", { class: "caps" }, caps),
+    note("Agents get these as tools, so you can ask yours in plain words: “ask the Codex agent in ~/api what it changed.”"),
+    el("div", { class: "actions" }, other, add));
+  $("dialog").classList.add("intro-dialog");
+}
+$("intro-open").addEventListener("click", () => { if (state) intro(); });
+
+// maybeIntro shows the intro the first time someone opens an org they joined or started in the last
+// week, once per browser. Anyone can open it again from the sidebar.
+function maybeIntro() {
+  if (!me.user || $("dialog").open) return;
+  const key = "cd-intro:" + me.user.id + ":" + state.org;
+  let seen = true;
+  try {
+    seen = localStorage.getItem(key) !== null;
+    localStorage.setItem(key, "1");
+  } catch {}
+  const mine = state.people.find((p) => p.id === me.user.id);
+  if (!seen && mine && Date.now() - when(mine.added_at) < 7 * 86400e3) intro();
+}
 
 async function signOut() {
   await api("DELETE", "session").catch(() => {});

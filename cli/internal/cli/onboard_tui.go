@@ -108,6 +108,7 @@ func (s *setupPages) steps() []pageStep {
 	before := func(active func() bool) func() bool { return func() bool { return !s.applied && active() } }
 	return []pageStep{
 		{"welcome", before(func() bool { return !f.agentsOnly && !p.connected }), s.welcome},
+		{"intro", before(func() bool { return !f.agentsOnly && !p.connected && !p.state.joined }), s.intro},
 		{"how", before(func() bool { return joining() && !f.join && f.invite == "" && f.newOrg == "" }), s.how},
 		{"invite", before(func() bool { return joining() && p.how == howInvite && f.invite == "" }), s.askInvite},
 		{"org", before(func() bool { return joining() && p.how == howNewOrg && f.newOrg == "" }), s.askOrg},
@@ -187,6 +188,32 @@ func (s *setupPages) welcome(first bool) (nav, error) {
 			{"3  Give your agents the tools", harnesses},
 		}, width), "")
 		for _, l := range wrapWords("Connecting shares no agents: you choose which ones your org can reach. Nothing on this machine changes until you confirm on the last page.", measure(width-2)) {
+			lines = append(lines, "  "+ansiGray+l+ansiReset)
+		}
+		return lines
+	}
+	return s.t.run(page), nil
+}
+
+// capabilities are what agents can do once their machine is in an org, for the page that says so.
+var capabilities = [][2]string{
+	{"Message", "any agent, or a whole group, as its next prompt"},
+	{"Ask", "an agent a question, and get back just the answer"},
+	{"Read", "what any shared agent is doing"},
+	{"Hand over files", "to another agent, or as a link for a person"},
+	{"Start and stop", "agents in tmux, herdr, Rex, or a desktop app"},
+	{"Reach your team", "on Slack and Linear, and get the replies back"},
+	{"Add commands", "your org's own, as mods that agents call as tools"},
+}
+
+// intro says what Context Drop does before a new machine joins anything, so the pages after it are
+// worth going through. It fits a 24-row terminal.
+func (s *setupPages) intro(first bool) (nav, error) {
+	page := &infoPage{title: "What Your Agents Can Do", button: "Continue", esc: escFor(first),
+		details: []string{"In an org, agents on every machine reach each other. Each one can:"}}
+	page.body = func(width int) []string {
+		lines := append(table(capabilities, width), "")
+		for _, l := range wrapWords(`They get these as tools: "ask the Codex agent in ~/api what it changed."`, measure(width-2)) {
 			lines = append(lines, "  "+ansiGray+l+ansiReset)
 		}
 		return lines
@@ -798,7 +825,8 @@ func (s *setupPages) finish() {
 	if p.state.joined && !p.flags.agentsOnly {
 		s.t.note("\n  Try it:\n" +
 			"    context-drop list                   every agent your org shares\n" +
-			"    context-drop send TARGET \"hello\"    arrives as that agent's next prompt")
+			"    context-drop send TARGET \"hello\"    arrives as that agent's next prompt\n" +
+			"    context-drop read TARGET            what an agent is doing")
 		if !p.share.all && !p.flags.noDaemon {
 			s.t.note("    context-drop share                  add or remove this machine's agents")
 		}
