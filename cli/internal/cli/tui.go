@@ -769,6 +769,11 @@ type choicePage struct {
 
 func (p *choicePage) lines(width int) []string {
 	lines := append(pageHead(p.title, p.details, width), "")
+	// One line an option: its label, then its note and desc in a column after the longest label.
+	left := 0
+	for _, o := range p.options {
+		left = max(left, utf8.RuneCountInString(o.label))
+	}
 	for i, o := range p.options {
 		number := fmt.Sprintf("[%d]", i+1)
 		label := number + " " + o.label
@@ -776,16 +781,16 @@ func (p *choicePage) lines(width int) []string {
 			label = ansiMint + number + ansiReset + " " + ansiBold + o.label + ansiReset
 		}
 		line := cursorMark(i == p.cursor) + label
+		if o.note != "" || o.desc != "" {
+			line += strings.Repeat(" ", left-utf8.RuneCountInString(o.label)+3)
+		}
 		if o.note != "" {
-			line += "  " + ansiGreen + o.note + ansiReset
+			line += ansiGreen + o.note + ansiReset
+		}
+		if o.desc != "" {
+			line += ansiGray + o.desc + ansiReset
 		}
 		lines = append(lines, focused(line, i == p.cursor))
-		if o.desc != "" {
-			for _, l := range wrapWords(o.desc, measure(width-6)) {
-				lines = append(lines, "      "+ansiGray+l+ansiReset)
-			}
-			lines = append(lines, "")
-		}
 	}
 	return withHint(lines, p.problem, "↑↓ move", "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
 }

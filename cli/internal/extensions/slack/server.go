@@ -975,37 +975,37 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	}
 	in, _, werr := e.workspace(org)
 	if st.App != nil {
-		out.Link, out.LinkText = "https://api.slack.com/apps/"+st.App.AppID+"/general", "Change its name and picture"
+		out.Link, out.LinkText = "https://api.slack.com/apps/"+st.App.AppID+"/general", "Edit App"
 	}
 	switch {
 	case werr == nil && in.AppID == "":
 		out.Connected = true
-		out.Detail = "Workspace " + in.TeamName + " · through the server's shared app"
+		out.Detail = in.TeamName + " · shared app"
 		out.Setup = "context-drop slack setup --name 'Your Agents'"
 		if st.App != nil {
 			out.Setup = "context-drop slack install"
 		}
 	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
 		out.Connected = true
-		out.Detail = fmt.Sprintf("Workspace %s · the org's new app “%s” is not installed yet", in.TeamName, st.App.Name)
+		out.Detail = fmt.Sprintf("%s · “%s” not installed yet", in.TeamName, st.App.Name)
 		out.Setup = "context-drop slack install"
 	case werr == nil:
 		out.Connected = true
-		out.Detail = "Workspace " + in.TeamName
+		out.Detail = in.TeamName
 		if st.App != nil {
-			out.Detail += fmt.Sprintf(" · app “%s”", st.App.Name)
+			out.Detail += fmt.Sprintf(" · “%s”", st.App.Name)
 		}
 	case st.App != nil:
-		out.Detail = fmt.Sprintf("App “%s” is made but not installed.", st.App.Name)
+		out.Detail = fmt.Sprintf("“%s” not installed yet", st.App.Name)
 		out.Setup = "context-drop slack install"
 	default:
 		out.Setup = "context-drop slack setup --name 'Your Agents'"
 	}
 	if out.Connected {
 		if in.Restricted {
-			out.Detail += " · only linked people reach agents"
+			out.Detail += " · linked people only"
 		} else {
-			out.Detail += " · anyone in the workspace can reach agents"
+			out.Detail += " · open to the workspace"
 		}
 	}
 	return out

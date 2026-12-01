@@ -324,7 +324,7 @@ func (p *setupPlan) apply(report func(setupChange)) {
 				fail(setupChange{Text: "the daemon", Err: err})
 			default:
 				d.Installed, d.Logs = true, logs
-				report(setupChange{Text: "The daemon runs in the background and starts at login, " + p.share.describe()})
+				report(setupChange{Text: "Daemon running, " + p.share.describe()})
 			}
 		}
 	}

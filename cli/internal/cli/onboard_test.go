@@ -37,7 +37,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 	// One line a change, each saying what it did, in plain text.
 	for _, want := range []string{
 		"✓ Joined acme as laptop\n",
-		"✓ The daemon runs in the background and starts at login, sharing only agents you add, taking messages from anyone in the org\n",
+		"✓ Daemon running, sharing only agents you add, taking messages from anyone in the org\n",
 		"✓ Claude Code: MCP server (user scope, in ~/.claude.json)\n",
 		"✓ Codex: allow `context-drop reply` in ~/.codex/rules/context-drop.rules\n",
 		"✓ Pi: extension in ~/.pi/agent/extensions/context-drop.ts\n",
