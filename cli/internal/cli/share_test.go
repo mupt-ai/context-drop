@@ -220,7 +220,7 @@ func TestSharePickerAddsAndRemovesWhatIsChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The picker opens with what is shared checked: uncheck the first, check the second, save.
-	_, screen, err := atTerminal(t, []press{{"Which Agents Can acme Reach?", " " + down + " " + enter}}, "share")
+	_, screen, err := atTerminal(t, []press{{"Which Agents Can acme Reach?", tab + down + tab + enter}}, "share")
 	if err != nil {
 		t.Fatalf("share: %v\n%s", err, screen)
 	}
