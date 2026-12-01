@@ -92,6 +92,8 @@ Mods cannot link or unlink people; only machines can change who reaches agents.
 
 A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. Each org's app secrets and bot token are sealed with the server's token key; a single server makes one on first start (see [the server guide](/server)).
 
+A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
+
 ### A shared app
 
 A server operator can instead offer one app to every org, which orgs without their own install with `slack install`. Slack limits such an app in workspaces other than the one it was made in, unless it is listed in Slack's Marketplace, so prefer `slack setup`. To make one:

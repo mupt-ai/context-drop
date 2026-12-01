@@ -184,6 +184,8 @@ To share without adding, `context-drop setup` can share every agent on the machi
 
 The org's console (`context-drop web`) has a Messages page: a chat view of what the org's agents said to each other, each pair of agents a conversation, updating as they talk. It is for reading, and holds only what agents said to agents; what agents and people say to each other stays on Slack and Linear. The server keeps those messages for 30 days ([or as long as you set, or not at all](https://docs.contextdrop.dev/server#the-messages-page)).
 
+A team that would rather nothing left its network can run the server [inside its Tailscale network](https://docs.contextdrop.dev/server#on-a-tailnet): no public endpoint, people signed in by the tailnet's own identity provider, machines joined with no invite and tied to their device, and roles in the tailnet policy file.
+
 The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. The [server guide](https://docs.contextdrop.dev/server#orgs) says who may start an org. The [CLI reference](https://docs.contextdrop.dev/cli#orgs) covers `setup`, `share`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
 
 ### Add org commands (mods)

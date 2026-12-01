@@ -88,7 +88,7 @@ func (s *Server) Handler() http.Handler {
 	if s.orgs != nil {
 		s.orgs.Register(mux)
 	}
-	return secureHeaders(mux)
+	return SecureHeaders(mux)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -295,7 +295,8 @@ func isSafeInline(contentType string) bool {
 	}
 }
 
-func secureHeaders(next http.Handler) http.Handler {
+// SecureHeaders adds the headers every response from the server carries.
+func SecureHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		next.ServeHTTP(w, r)

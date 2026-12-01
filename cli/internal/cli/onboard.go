@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -40,6 +41,8 @@ type machineFlags struct {
 	// How to get into an org. Only setup takes these as flags; join and init take them as arguments.
 	join                       bool
 	invite, newOrg, adminToken string
+	// org is the org to join over a tailnet, when the device can join several.
+	org string
 	// mustJoin is set by join and init, which refuse a machine that is already in an org; lenient that
 	// they leave the agent harnesses alone, and say so, when nobody agreed to changing them.
 	mustJoin, lenient bool
@@ -56,6 +59,7 @@ func (f *machineFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.noAgents, "no-agents", false, "don't change agent harnesses (the same as --agents none)")
 	f.agents.register(cmd)
 	cmd.Flags().BoolVar(&f.asJSON, "json", false, "print what happens as JSON, one object a line: the approval link as soon as there is one, then the result")
+	cmd.Flags().StringVar(&f.org, "org", "", "on a server in your tailnet, the org to join when you can join several")
 }
 
 func (f *machineFlags) check(cmd *cobra.Command) error {
@@ -73,6 +77,9 @@ func (f *machineFlags) check(cmd *cobra.Command) error {
 	}
 	if ways > 1 {
 		return fmt.Errorf("use one of --join, --invite, and --new-org")
+	}
+	if f.org != "" && (f.invite != "" || f.newOrg != "") {
+		return fmt.Errorf("--org names the org to join over a tailnet; an invite names its own, and --new-org starts one")
 	}
 	if f.name != "" && !pool.ValidMachineName(f.name) {
 		return fmt.Errorf("--name %q: use lowercase letters, digits, and dashes", f.name)
@@ -133,10 +140,15 @@ type setupPlan struct {
 	// connected is set when this run put the machine in its org.
 	connected bool
 	result    setupResult
+	// tailnet is who a server in a tailnet sees this device as, when the server is in one; found is set
+	// when setup found that server on the tailnet itself. joinOrg is the org to join there.
+	tailnet *pool.TailnetWho
+	found   bool
+	joinOrg string
 }
 
 func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupPlan, error) {
-	p := &setupPlan{flags: *f, state: st, server: strings.TrimRight(f.server, "/"), invite: strings.TrimSpace(f.invite), org: strings.TrimSpace(f.newOrg), name: f.name}
+	p := &setupPlan{flags: *f, state: st, server: strings.TrimRight(f.server, "/"), invite: strings.TrimSpace(f.invite), org: strings.TrimSpace(f.newOrg), name: f.name, joinOrg: f.org}
 	switch {
 	case f.join:
 		p.how = howBrowser
@@ -249,6 +261,8 @@ func (p *setupPlan) connect(ctx context.Context, approval func(pool.DeviceStart,
 		m, err = pool.Join(ctx, nil, p.server, p.invite, p.name)
 	case howNewOrg:
 		m, err = pool.Signup(ctx, nil, p.server, p.org, p.name, firstNonEmptyString(p.flags.adminToken, getenv("CONTEXT_DROP_ADMIN_TOKEN")))
+	case howTailnet:
+		m, err = p.joinTailnet(ctx)
 	default:
 		m, err = joinInBrowser(ctx, p.server, p.name, approval)
 	}
@@ -383,6 +397,7 @@ func runMachineSetup(cmd *cobra.Command, f *machineFlags) error {
 	if err != nil {
 		return err
 	}
+	p.probeTailnet(cmd.Context(), cmd.Flags().Changed("server"))
 	if hasTerminal(cmd) && !f.agents.yes && !f.asJSON {
 		return runSetupPages(cmd, p)
 	}
@@ -400,6 +415,17 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 	emit := func(v any) {
 		if f.asJSON {
 			_ = json.NewEncoder(cmd.OutOrStdout()).Encode(v)
+		}
+	}
+	if p.found {
+		fmt.Fprintln(out, p.foundLine())
+	}
+	if p.tailnet != nil && p.how == "" {
+		p.how = howTailnet
+	}
+	if p.how == howTailnet {
+		if err := p.pickTailnetOrg(); err != nil {
+			return err
 		}
 	}
 	if !f.agentsOnly && !p.state.joined && p.how == "" {
@@ -489,6 +515,7 @@ func (p *setupPlan) command(join bool) string {
 	add(f.join || join, "--join")
 	add(f.invite != "", "--invite", f.invite)
 	add(f.newOrg != "", "--new-org", f.newOrg)
+	add(f.org != "", "--org", f.org)
 	add(f.server != pool.DefaultServer && !f.agentsOnly, "--server", f.server)
 	add(f.name != "", "--name", f.name)
 	add(f.share.all, "--share-all")
@@ -521,8 +548,10 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"on the last one. On a machine that is set up, it opens on what is chosen now and changes only what you change.\n\n" +
 	"For agents and scripts: with no terminal, or with --yes, setup never asks. One command does it all:\n\n" +
 	"  context-drop setup --join --yes\n\n" +
-	"It prints `To approve this machine, open URL … code ABCD-EFGH`: give your person that link and code, and\n" +
-	"keep the command running; it goes on by itself when they approve, and gives up after 10 minutes. Every\n" +
+	"On a server in your tailnet (found by itself when --server is not given) it joins as this device, with no\n" +
+	"link or code; --org names the org when the device can join several.\n\n" +
+	"Elsewhere it prints `To approve this machine, open URL … code ABCD-EFGH`: give your person that link and code,\n" +
+	"and keep the command running; it goes on by itself when they approve, and gives up after 10 minutes. Every\n" +
 	"line it prints after that starts with ✓ for a change made or ✗ for one that failed, and it exits non-zero\n" +
 	"if any failed. --json prints one JSON object a line instead: {\"event\":\"approval\",\"url\":…,\"code\":…} as soon\n" +
 	"as there is a link, then {\"event\":\"done\",\"org\":…,\"machine\":…,\"daemon\":{…},\"agents\":[…]}. When setup is not\n" +
@@ -714,7 +743,8 @@ func newWebCommand() *cobra.Command {
 		Long: "Open the org's dashboard: every machine and agent, agents' latest messages, the people in the org,\n" +
 			"and Slack and Linear. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
 			"you are not in it yet. On a server with no sign-in, the dashboard opens as this machine for 12 hours.\n" +
-			"Either way the link works once, and only for a few minutes.",
+			"Either way the link works once, and only for a few minutes. On a server in your tailnet, which knows who\n" +
+			"opens it, the link is the console's own address.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := membership()
@@ -733,7 +763,12 @@ func newWebCommand() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), link)
 				return nil
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard. If nothing opened, use this link in the next couple of minutes:\n", m.Org)
+			// A server in a tailnet knows who opens it, so its link is the console itself, and lasts.
+			if u, err := url.Parse(link); err == nil && u.Path == "/" && u.Fragment == "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard:\n", m.Org)
+			} else {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard. If nothing opened, use this link in the next couple of minutes:\n", m.Org)
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), link)
 			return nil
 		},

@@ -227,3 +227,21 @@ func TestATallPageKeepsTheCursorAndTheKeysInView(t *testing.T) {
 		}
 	}
 }
+
+func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
+	const tailnet = "https://context-drop.tail-scale.ts.net"
+	for _, c := range []struct {
+		name, pasted, server string
+		found                bool
+		want                 string
+	}{
+		{"a whole command names its server", "context-drop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
+		{"a tailnet server makes no invites", "cdi_x", tailnet, true, pool.DefaultServer},
+		{"an org's join token may be the tailnet server's", "cdj_x", tailnet, true, tailnet},
+		{"a server named on the command line stays", "cdi_x", "https://ctx.example.com", false, "https://ctx.example.com"},
+	} {
+		if got := inviteServer(c.pasted, c.server, c.found); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}

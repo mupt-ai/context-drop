@@ -22,7 +22,7 @@ import (
 // Machines lists an org's machines, whether each is connected now, and when each last reported.
 func (s *Store) Machines(org string) ([]pool.MachineInfo, error) {
 	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END,
-			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept, m.added_by
+			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept, m.added_by, m.node_name
 		FROM machines m
 		LEFT JOIN presence p ON p.org = m.org AND p.machine = m.name
 		LEFT JOIN servers v ON v.id = p.server
@@ -38,7 +38,7 @@ func (s *Store) Machines(org string) ([]pool.MachineInfo, error) {
 		var m pool.MachineInfo
 		var live int
 		var addedBy string
-		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept, &addedBy); err != nil {
+		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept, &addedBy, &m.Node); err != nil {
 			return nil, err
 		}
 		m.Online = live == 1
@@ -146,7 +146,7 @@ func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name
 			}
 		default: // nobody to ask: say what does remove it
 			how := "; run `context-drop leave` on " + name + " instead"
-			if len(s.Logins) > 0 {
+			if s.accounts() {
 				how += ", or open the console (`context-drop web`): the first person in becomes the org's owner, and can remove it there"
 			}
 			writeError(w, statusFor(perr), perr.Code, perr.Message+how)

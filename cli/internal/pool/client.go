@@ -306,6 +306,8 @@ type MachineInfo struct {
 	AddedByMachine string `json:"added_by_machine,omitempty"`
 	// Accept is whose messages its daemon accepts (org, mine, or none); empty when it has not said.
 	Accept string `json:"accept,omitempty"`
+	// Node is the tailnet device the machine is bound to, on a server inside a tailnet.
+	Node string `json:"node,omitempty"`
 	// Removable is set when whoever asked for the list may remove the machine.
 	Removable bool `json:"removable,omitempty"`
 }
