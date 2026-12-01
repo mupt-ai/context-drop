@@ -1,4 +1,8 @@
-# Linear
+---
+title: "Linear"
+description: "Agents comment on issues, and later comments come back to them."
+icon: "list-check"
+---
 
 An org can connect one Linear workspace. Then agents comment on issues, and people's later comments on those issues come back to the agent.
 
@@ -8,12 +12,12 @@ context-drop reply linear:ENG-123 'Fixed in #412. OK to close?'
 context-drop linear read ENG-123                     # the issue's latest comments
 ```
 
-- **Setup:** `linear install` opens Linear, a workspace admin approves Context Drop, and that's it. Agents' comments appear as the app. On a server without a Linear app, `linear install` asks for a workspace admin's personal API key instead and creates the webhook itself; comments then appear under that key's user.
+- **Setup:** `linear install` opens Linear, a workspace admin approves context-drop, and that's it. Agents' comments appear as the app. On a server without a Linear app, `linear install` asks for a workspace admin's personal API key instead and creates the webhook itself; comments then appear under that key's user.
 - **Replies:** a new comment on an issue an agent commented on is pushed to every agent that commented there, as its next prompt. Comments on other issues are never pushed.
 - **Who can reach agents:** anyone who can comment on the issue in your Linear workspace.
 - **Mods:** with `"linear"` in `can`, `cd.send("linear:ENG-123", text)` comments and `cd.linear.read("linear:ENG-123")` reads.
 - **Off:** `context-drop linear uninstall` deletes the webhook and forgets the key. Revoke the key in Linear too.
-- **Owners:** once the org has an owner, `install` and `uninstall` wait for [an owner's approval](cli.md#changes-an-owner-approves) in the browser; an owner can also disconnect Linear in the console (Connections).
+- **Owners:** once the org has an owner, `install` and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser; an owner can also disconnect Linear in the console (Connections).
 
 Routes from issues to agents last 30 days after their last use. `send --wait` is Slack-only; on Linear the reply arrives as the agent's next prompt.
 

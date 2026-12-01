@@ -1229,7 +1229,7 @@
   // drawFrame chooses between the page and what it says when there is nothing to show.
   function drawFrame() {
     const days = state.chat_days;
-    const tip = "What the org's agents said to each other through Context Drop: messages and questions"
+    const tip = "What the org's agents said to each other through context-drop: messages and questions"
       + (days ? ", kept for " + days + (days === 1 ? " day" : " days") : "") + ". What agents and people say to each other stays on Slack and Linear.";
     for (const t of document.querySelectorAll(".tip-messages")) t.textContent = tip;
     if (!chat.list) return;
