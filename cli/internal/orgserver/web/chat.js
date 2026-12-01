@@ -9,7 +9,7 @@
     org: "", // the org the rest of this is about
     seen: "", // what the server last said the org's messages were; sent back so it answers only on change
     list: null, // the conversations, newest first; null until the first answer
-    old: null, // the open conversation, when it is too old to be in the list
+    old: null, // the open conversation as last heard of, for when it is too old to be in the list
     total: 0,
     status: {}, // agent ID → what it is doing now
     shown: "", // the conversation and message of the address last acted on
@@ -390,6 +390,7 @@
       if (changed) {
         chat.seen = res.seen;
         chat.list = res.conversations || [];
+        chat.old = listed(chat.at) || chat.old; // as the list last had it, should it leave the list
         chat.total = res.total;
         // The first time this browser opens the org's messages, what is already there counts as read.
         if (!chat.base) {
@@ -478,6 +479,8 @@
     // Too far behind to read on: whoever was following starts again from the newest messages, and
     // whoever was reading back stays there, with the way to the latest.
     if (behind && stuck) {
+      history.replaceState(null, "", location.pathname + location.search + chatHref(chat.at));
+      chat.target = "";
       chat.shown = "";
       chat.loaded = "";
       return;
@@ -510,11 +513,8 @@
     }
     $("v-messages").classList.toggle("reading", !!at);
     const key = at + "/" + target;
-    // The list holds only the newest conversations. One that has left it while open is read again: it
-    // is an old one now, or its messages are gone.
-    const left = key === chat.shown && chat.loaded === at && !!at && at !== ALL && !conversation();
-    if (key === chat.shown && !left) return;
-    const same = !left && at === chat.at && chat.loaded === at;
+    if (key === chat.shown) return;
+    const same = at === chat.at && chat.loaded === at;
     if (at !== chat.at) chat.over = false;
     chat.shown = key;
     chat.at = at;
@@ -552,12 +552,13 @@
       return $("chat-thread").replaceChildren(el("p", { class: "chat-note" }, "Couldn't load this conversation: " + e.message));
     }
     if (gen !== chat.gen) return;
-    if (at !== ALL && !listed(at)) {
+    if (at !== ALL) {
       // Nothing is kept of this conversation: show the newest one, or the list, in its place.
       if (!page.conversation) {
         history.replaceState(null, "", location.pathname + location.search + chatHref(""));
         return openAt();
       }
+      // The list holds only the newest conversations, so this one is kept for when it is not among them.
       chat.old = page.conversation;
       drawHead();
       drawSide();
