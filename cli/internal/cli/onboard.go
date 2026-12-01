@@ -130,6 +130,9 @@ type setupPlan struct {
 	// kinds are the harnesses to change; tools and reply what to give them.
 	kinds        map[string]bool
 	tools, reply bool
+	// launchIn is where `start` opens new agents (launch_in), as the launch page left it; launchWas
+	// is what the config says now.
+	launchIn, launchWas string
 	// connected is set when this run put the machine in its org.
 	connected bool
 	result    setupResult
@@ -173,6 +176,9 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 		}
 	}
 	p.tools, p.reply = !f.agents.noMCP, !f.agents.noReply
+	if cfg, err := config.LoadCLIConfigFile(); err == nil {
+		p.launchIn, p.launchWas = cfg.LaunchIn, cfg.LaunchIn
+	}
 	return p, nil
 }
 
@@ -345,10 +351,29 @@ func (p *setupPlan) apply(report func(setupChange)) {
 		p.result.Agents = append(p.result.Agents, r)
 	}
 	// Setup ran: `context-drop` alone stops offering it.
-	if cfg, err := config.LoadCLIConfigFile(); err == nil && !cfg.SetupDone {
+	if cfg, err := config.LoadCLIConfigFile(); err == nil && (!cfg.SetupDone || p.launchChange()) {
 		cfg.SetupDone = true
-		_ = config.SaveCLIConfig(cfg)
+		if p.launchChange() {
+			cfg.LaunchIn = p.launchIn
+		}
+		if err := config.SaveCLIConfig(cfg); err != nil && p.launchChange() {
+			fail(setupChange{Text: "where new agents open", Err: err})
+		} else if p.launchChange() {
+			report(setupChange{Text: "New agents open: " + launchLabel(p.launchIn)})
+		}
 	}
+}
+
+// launchChange reports whether setup is to change where `start` opens new agents.
+func (p *setupPlan) launchChange() bool { return p.launchIn != p.launchWas }
+
+// launchLabel names a launch_in value as the launch page shows it.
+func launchLabel(in string) string {
+	labels, values, _ := launchChoices()
+	if i := slices.Index(values, in); i >= 0 {
+		return labels[i]
+	}
+	return in
 }
 
 func (p *setupPlan) failed() error {

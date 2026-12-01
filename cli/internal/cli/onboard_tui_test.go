@@ -31,6 +31,7 @@ const (
 	pageFolders  = "Which Folders?"
 	pageAccept   = "Who Can Message Your Agents?"
 	pageHarness  = "Set Up Your Agents"
+	pageLaunch   = "Where Should New Agents Open?"
 	pageReview   = "Ready to Set Up"
 	pageNoChange = "Nothing to Change"
 	pageDone     = "This Machine Is Set Up"
@@ -103,6 +104,32 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
+	}
+}
+
+func TestSetupAsksWhereNewAgentsOpenAndSavesItOnTheLastPage(t *testing.T) {
+	newFakeMachine(t, "darwin", "claude", "tmux", "t3")
+	for _, v := range []string{"REX_BIN_DIR", "CONTEXT_DROP_REX_BIN", "CONTEXT_DROP_TMUX_BIN", "CONTEXT_DROP_T3_BIN", "T3CODE_HOME"} {
+		t.Setenv(v, "") // only what this test installs
+	}
+	path := useTempCLIConfig(t)
+	steps := []press{
+		{pageHarness, enter},
+		{pageLaunch, "3"}, // whichever I'm in, tmux, T3 Code
+	}
+	if _, screen, err := atTerminal(t, append(steps, press{pageReview, ""}), "setup", "agents"); err == nil {
+		t.Fatalf("leaving at the last look: %v\n%s", err, screen)
+	} else if !strings.Contains(screen[strings.LastIndex(screen, pageReview):], "open: T3 Code thread") {
+		t.Errorf("the last look does not say where new agents will open:\n%s", screen)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "launch_in") {
+		t.Fatalf("saved before the last page:\n%s", data)
+	}
+	if _, screen, err := atTerminal(t, append(steps, press{pageReview, enter}), "setup", "agents"); err != nil {
+		t.Fatalf("setup agents: %v\n%s", err, screen)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `launch_in = "t3-code"`) {
+		t.Fatalf("config = %s", data)
 	}
 }
 

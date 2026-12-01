@@ -245,7 +245,7 @@ Uploads go to the public server (`https://contextdrop.dev`) by default, or set `
 
 ## Configuration
 
-`context-drop setup launcher` asks how `start` opens agents (in tmux, herdr, or Rex, or in an app you have installed: the Claude or Codex desktop app, T3 Code, or Conductor; directly or through a wrapper such as `dari {agent}`) and where uploads go, and writes the answers to `~/.context-drop/config.toml`. You can also edit the file directly:
+`context-drop setup` (and `setup agents`) asks where new agents open on this machine: tmux, herdr, or Rex, or an app you have installed (the Claude or Codex desktop app, T3 Code, or Conductor). `context-drop setup launcher` asks only that, how agents start (directly or through a wrapper such as `dari {agent}`), and where uploads go, and writes the answers to `~/.context-drop/config.toml`. You can also edit the file directly:
 
 ```toml
 launch_in = "rex"                               # tmux, herdr, rex, desktop, t3-code, or conductor

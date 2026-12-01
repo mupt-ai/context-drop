@@ -214,23 +214,29 @@ var newUploadToken = func() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
-	options := []string{"Whichever I'm running in"}
-	values := []string{""}
+// launchChoices are the places `start` can open new agents on this machine, as labels and the
+// launch_in values they save: the multiplexer you are in, each installed multiplexer, then each
+// installed app. hint is set when an app is among them.
+func launchChoices() (labels, values []string, hint string) {
+	labels, values = []string{"Whichever I'm running in"}, []string{""}
 	for _, m := range agents.Multiplexers {
 		if muxInstalled(m) {
-			options = append(options, map[string]string{agents.MuxTmux: "tmux window", agents.MuxHerdr: "herdr tab", agents.MuxRex: "Rex block"}[m])
+			labels = append(labels, map[string]string{agents.MuxTmux: "tmux window", agents.MuxHerdr: "herdr tab", agents.MuxRex: "Rex block"}[m])
 			values = append(values, m)
 		}
 	}
-	hint := ""
 	for _, app := range launchApps {
 		if app.installed() {
-			options = append(options, app.label)
+			labels = append(labels, app.label)
 			values = append(values, app.in)
 			hint = "An app starts Claude Code and Codex; other agents still open in a multiplexer."
 		}
 	}
+	return labels, values, hint
+}
+
+func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
+	options, values, hint := launchChoices()
 	i, err := ui.choose("Open new agents in", hint, options, max(indexOf(values, curIn), 0))
 	if err != nil {
 		return curIn, curCmd, err
