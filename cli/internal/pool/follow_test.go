@@ -21,11 +21,23 @@ func followEnv(procs ...agents.Process) *agents.Env {
 	}
 }
 
-// followed writes a share file that follows these processes and has added no session.
+// followed writes a share file that follows these processes and has added no session, as a command
+// that starts an agent itself does.
 func followed(t *testing.T, home string, procs ...SharedProcess) {
 	t.Helper()
-	if err := SaveShared(home, nil, func(string) bool { return true }, time.Now(), SharedChange{Follow: procs}); err != nil {
-		t.Fatal(err)
+	for _, p := range procs {
+		if err := FollowProcess(home, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Following one again changes nothing.
+	if len(procs) > 0 {
+		if err := FollowProcess(home, procs[0]); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := LoadProcesses(home); len(got) != len(procs) {
+			t.Fatalf("following %+v, want %d processes", got, len(procs))
+		}
 	}
 }
 

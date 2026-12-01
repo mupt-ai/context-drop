@@ -141,6 +141,18 @@ func LoadProcesses(home string) ([]SharedProcess, error) {
 	return f.Processes, err
 }
 
+// FollowProcess starts following one process, leaving everything else in the file as it is: for a
+// command that starts an agent itself, before the agent has a session to add.
+func FollowProcess(home string, p SharedProcess) error {
+	return updateAdded(home, func(f *addedFile) bool {
+		if slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
+			return false
+		}
+		f.Processes = append(f.Processes, p)
+		return true
+	})
+}
+
 // sameProcess reports whether p is the process with this PID and start time. A start time that was
 // never read matches any.
 func sameProcess(p SharedProcess, pid int, started time.Time) bool {
