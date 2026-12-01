@@ -34,7 +34,7 @@ func newDeployCommand() *cobra.Command {
 		Short: "Deploy a mod to the org",
 		Long: "Upload a mod and make it live for the whole org at once, replacing any mod of the same name. A mod is\n" +
 			"one TypeScript file that exports `mod({ name, description, input, can, run })` from \"@contextdrop/mod\";\n" +
-			"see docs/mods.md. Once the org has an owner, an owner approves each deploy in the browser.",
+			"see https://docs.contextdrop.dev/mods. Once the org has an owner, an owner approves each deploy in the browser.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := orgMembership()

@@ -194,13 +194,17 @@ a { color: inherit; }
 .step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 .step-n { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 20px; height: 20px; border: 1px solid hsl(var(--input)); border-radius: 50%; font-size: 11px; font-weight: 550; color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
 
-/* The wordmark: the round mark beside the name. */
-.wordmark { display: inline-flex; align-items: center; gap: 10px; min-width: 0; border-radius: 6px; color: hsl(var(--foreground)); font-size: 15px; font-weight: 550; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
+/* The wordmark: Dari's mark beside "context-drop" over "by dari.dev", both in mono. */
+.wordmark { display: inline-flex; align-items: center; gap: 10px; min-width: 0; border-radius: 6px; color: hsl(var(--foreground)); text-decoration: none; white-space: nowrap; }
+.wordmark .mark { width: 30px; height: 30px; }
+.wordmark-name { display: grid; gap: 4px; font-family: var(--mono); line-height: 1; }
+.wordmark-name strong { font-size: 15px; font-weight: 700; letter-spacing: 0.025em; }
+.wordmark-name span { font-size: 11px; color: hsl(var(--muted-foreground)); }
 
 /* ———— One-off screens: sign in, create an org, join one, approve a machine. A centred column, no card. ———— */
 .solo { display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; padding: 48px 24px 24px; }
 .solo-in { width: 100%; max-width: 360px; margin: auto; padding-bottom: 24px; }
-.solo-in > .mark { display: block; width: 36px; height: 36px; margin: 0 auto 24px; }
+.solo-in > .wordmark { display: flex; justify-content: center; margin-bottom: 28px; }
 .screen { display: grid; gap: 32px; text-align: center; }
 .screen > h1 { overflow-wrap: anywhere; }
 .screen-head { display: grid; gap: 8px; }
@@ -229,7 +233,6 @@ a { color: inherit; }
   border-right: 1px solid hsl(var(--border)); background: hsl(var(--background));
 }
 .sb-head { display: flex; align-items: center; height: 56px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
-.sb-head .mark { width: 24px; height: 24px; }
 .sb-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 8px; }
 .sb-group + .sb-group { margin-top: 16px; }
 .sb-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: 12px; font-weight: 550; color: hsl(var(--sage)); }
@@ -434,7 +437,6 @@ dialog.intro-dialog { max-width: 680px; }
     position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 12px;
     height: 56px; padding: 0 12px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
   }
-  .topbar .mark { width: 24px; height: 24px; }
   .topbar-org { min-width: 0; margin-right: auto; padding-left: 12px; border-left: 1px solid hsl(var(--border)); font-size: 14px; color: hsl(var(--muted-foreground)); }
   .sidebar { position: fixed; z-index: 50; top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
   .shell.drawer .sidebar { transform: none; visibility: visible; transition: transform .2s ease; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }

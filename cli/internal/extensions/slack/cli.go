@@ -363,7 +363,7 @@ func manifestCommand(env extensions.CLI) *cobra.Command {
 		Short: "Print the manifest of a Slack app shared by every org on a server",
 		Long: "Most orgs don't need this: `slack setup` makes the org its own app. A server operator who wants one app\n" +
 			"for every org creates it at https://api.slack.com/apps → Create New App → From a manifest, then gives the\n" +
-			"server its client ID, client secret, and signing secret (see docs/slack.md).",
+			"server its client ID, client secret, and signing secret (see https://docs.contextdrop.dev/slack).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if server == "" {

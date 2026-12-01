@@ -104,13 +104,13 @@ function agentLogo(kind) {
 const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).map((k) =>
   el("li", { class: "chip" }, icon(k, "agent-logo"), KINDS[k])));
 
-const DOCS = "https://github.com/mupt-ai/context-drop/blob/main/docs/";
+const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
 // What each connection does and its mark, beside what the server says of its state.
 const CONNECTIONS = {
-  Slack: { about: "Channels, DMs, and threads. Replies come back to the agent.", logo: "slack", docs: DOCS + "slack.md" },
-  Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear.md" },
+  Slack: { about: "Channels, DMs, and threads. Replies come back to the agent.", logo: "slack", docs: DOCS + "slack" },
+  Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear" },
 };
 
 const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
@@ -157,7 +157,7 @@ function showPage() {
     if (a.getAttribute("data-view") === p) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  if (state) document.title = PAGES[p] + " · " + state.org + " · Context Drop";
+  if (state) document.title = PAGES[p] + " · " + state.org + " · context-drop";
   if (p === "activity" && state) loadActivity();
   // Messages fills the window and scrolls inside itself.
   $("content").classList.toggle("fill", p === "messages");
@@ -285,7 +285,7 @@ function fillEmpty(id, key, ...nodes) {
 function joinSteps() {
   if (me.user) {
     return [el("ol", { class: "steps-list copies" },
-      el("li", {}, step(1, "Install Context Drop", state.install_command)),
+      el("li", {}, step(1, "Install context-drop", state.install_command)),
       el("li", {}, step(2, "Join, then approve it in your browser", state.join_command)))];
   }
   return [addMachineButton()];
@@ -685,7 +685,7 @@ function signedOut(why) {
   open.clear();
   chatHooks.reset();
   if ($("dialog").open) $("dialog").close();
-  document.title = "Sign In · Context Drop";
+  document.title = "Sign In · context-drop";
   const logins = me ? me.logins : [];
   $("signin-why").textContent = why || "";
   show("signin-why", !!why);
@@ -706,7 +706,7 @@ function signedOut(why) {
 function message(title, text, linkText, href) {
   $("message-title").textContent = title;
   $("message-text").textContent = text;
-  document.title = title + " · Context Drop";
+  document.title = title + " · context-drop";
   show("message-actions", !!href);
   if (href) {
     $("message-link").textContent = linkText;
@@ -772,7 +772,7 @@ async function working(button, fn) {
 
 function createView() {
   show("create-cancel", me.orgs.length > 0);
-  document.title = "Create an Org · Context Drop";
+  document.title = "Create an Org · context-drop";
   solo("create");
   $("create-name").focus();
 }
@@ -810,7 +810,7 @@ async function joinView(code) {
   $("join-title").textContent = "Join " + invite.org;
   $("join-text").textContent = "You'll see every agent in " + invite.org + ", and can add machines to it.";
   $("join-yes").textContent = "Join " + invite.org;
-  document.title = "Join " + invite.org + " · Context Drop";
+  document.title = "Join " + invite.org + " · context-drop";
   $("join-yes").addEventListener("click", () => working($("join-yes"), async () => {
     try {
       await api("POST", path);
@@ -862,7 +862,7 @@ async function deviceView(code) {
   $("device-when").textContent = since(req.requested);
   // Someone else may have started it, hoping the person approves without checking.
   show("device-warning", !!req.other_network);
-  document.title = "Add " + machine + " · Context Drop";
+  document.title = "Add " + machine + " · context-drop";
 
   const refused = (e) => {
     if (e.status === 410) return gone();
@@ -925,7 +925,7 @@ async function approveView(code) {
   $("approve-owners").textContent = "Only an owner of " + req.org + " can approve this: " + list(req.owners, "or") + ".";
   show("approve-yes", owner);
   show("approve-no", owner);
-  document.title = "Approve a Change · Context Drop";
+  document.title = "Approve a Change · context-drop";
 
   const decide = (button, approve) => working(button, async () => {
     try {
@@ -1097,7 +1097,7 @@ async function addMachine(button) {
   if (me.user) {
     return openDialog("Add a Machine", "Run these on the new machine.",
       el("ol", { class: "steps-list" },
-        el("li", {}, step(1, "Install Context Drop", state.install_command)),
+        el("li", {}, step(1, "Install context-drop", state.install_command)),
         el("li", {}, step(2, "Join, then approve it in your browser", state.join_command))));
   }
   await working(button, () => inviteDialog("Invite a Machine", "Run this on the new machine.",

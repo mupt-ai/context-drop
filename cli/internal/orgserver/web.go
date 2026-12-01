@@ -177,6 +177,8 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webHeaders(w)
+	// The home page alone reaches past this server: it reads the repository's star count from GitHub.
+	w.Header().Set("Content-Security-Policy", contentPolicy("https://api.github.com"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
 		"{{install}}", html.EscapeString(installCommand(s.origin(r))),
@@ -202,10 +204,18 @@ func handleInstallScript(w http.ResponseWriter, _ *http.Request) {
 // webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
 func webHeaders(w http.ResponseWriter) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", contentPolicy())
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
+}
+
+// contentPolicy keeps a page to this server's own files, and its requests to this server and the
+// origins named.
+func contentPolicy(connect ...string) string {
+	return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src " +
+		strings.Join(append([]string{"'self'"}, connect...), " ") +
+		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
 func (s *Server) webFile(name, contentType string) http.HandlerFunc {
