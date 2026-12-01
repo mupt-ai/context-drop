@@ -903,8 +903,8 @@ type checkItem struct {
 	// locked items show their state and cannot be changed; action items do something on enter instead
 	// of being checked, like "Add a folder".
 	locked, action bool
-	// uncounted items are left out of the page's count of what enter submits: options beside the list,
-	// like what to give the harnesses, and lines enter would not change, like agents already added.
+	// uncounted items are options beside the list, like what to give the harnesses: the page's count of
+	// what enter submits leaves them out.
 	uncounted bool
 }
 

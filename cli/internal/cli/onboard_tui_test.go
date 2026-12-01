@@ -394,17 +394,17 @@ func TestAShortTerminalStillShowsTheLineUnderTheCursor(t *testing.T) {
 	}
 }
 
-// After setup, the page that offers the agents running here counts the ones enter would add: an agent
-// added before opens checked and is not one of them.
-func TestAddAgentsCountsOnlyTheAgentsEnterWouldAdd(t *testing.T) {
+// After setup, the page that offers the agents running here adds, and counts what enter would add. An
+// agent added before shows as on the network, cannot be unchecked there, and stays on it.
+func TestAddAgentsLeavesAnAgentAlreadyAddedAsItIs(t *testing.T) {
 	f := newFakeMachine(t, "linux")
-	added := f.agent(42, "/work/app")
-	f.agent(43, "/work/notes")
+	before := f.agent(42, "/work/app")
+	other := f.agent(43, "/work/notes")
 	server, token := orgToJoin(t)
 	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "box", "--invite", token, "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := executeRoot(t, "share", added); err != nil {
+	if _, _, err := executeRoot(t, "share", before); err != nil {
 		t.Fatal(err)
 	}
 	_, screen, err := atTerminal(t, []press{
@@ -412,15 +412,28 @@ func TestAddAgentsCountsOnlyTheAgentsEnterWouldAdd(t *testing.T) {
 		{pageShare, enter},
 		{pageAccept, enter},
 		{pageNoChange, enter},
-		{"Add Agents to acme?", esc},
+		{"Add Agents to acme?", tab + down + tab + enter}, // tab on both: only the one not added yet changes
 		{pageDone, enter},
 	}, "setup")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
-	page := screen[strings.LastIndex(screen, "Add Agents to acme?"):]
-	if !strings.Contains(page, "[✓]") || !strings.Contains(page, "Add 0 Agents →") || strings.Contains(page, "Add 1 Agent →") {
+	page := screen[strings.Index(screen, "Add Agents to acme?"):]
+	for _, want := range []string{"already added", "Add 0 Agents →", "Add 1 Agent →"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q:\n%s", want, page)
+		}
+	}
+	if strings.Contains(page, "Add 2 Agents →") {
 		t.Errorf("the page counts an agent that is already added:\n%s", page)
+	}
+	var ids []string
+	added, _ := pool.LoadAdded(filepath.Join(f.home, ".context-drop"))
+	for _, a := range added {
+		ids = append(ids, a.ID)
+	}
+	if len(ids) != 2 || !slices.Contains(ids, before) || !slices.Contains(ids, other) {
+		t.Errorf("added agents = %v, want %s (as before) and %s", ids, before, other)
 	}
 }
 

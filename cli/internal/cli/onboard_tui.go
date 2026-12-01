@@ -767,8 +767,12 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 		details: []string{"Change it later with `context-drop share`."},
 		items:   agentItems(n, sessions)}
 	for _, it := range page.items {
-		// An agent already on the network opens checked, and is not one enter would add.
-		it.uncounted = it.checked
+		// This page adds. An agent already on the network stays on it, and is not one enter would add:
+		// `context-drop share` is where to take one off.
+		if it.checked && !it.locked {
+			it.locked = true
+			it.note += " · already added"
+		}
 	}
 	switch s.t.run(page) {
 	case navQuit:
