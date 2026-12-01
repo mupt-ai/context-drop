@@ -204,10 +204,10 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerLogin(mux)
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
-	s.registerTailnet(mux)
 	if s == nil {
 		return
 	}
+	s.registerTailnet(mux)
 	for _, e := range s.Extensions {
 		if err := e.Register(mux, host{s}); err != nil {
 			s.log.Error("extension is off", "extension", e.Name(), "err", err)
