@@ -3,10 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/mods"
@@ -74,8 +76,10 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 	if out != "" || !strings.Contains(errOut, "Sharing with acme as laptop\n") {
 		t.Fatalf("stdout %q, stderr %q: the one line goes to standard error", out, errOut)
 	}
-	if procs, _ := pool.LoadProcesses(home); len(procs) != 1 || procs[0].PID != 900 {
-		t.Fatalf("following %+v, want this command's own process", procs)
+	// What is followed is this command's own process, and with it the agent's, once it has a session.
+	procs, _ := pool.LoadProcesses(home)
+	if !slices.ContainsFunc(procs, func(p pool.SharedProcess) bool { return p.PID == 900 }) {
+		t.Fatalf("following %+v, want this command's own process among them", procs)
 	}
 
 	// Taking the session off stops following what started it, so it is not put back.
@@ -200,5 +204,65 @@ func TestNoModCanTakeAHarnesssName(t *testing.T) {
 	slices.Sort(kinds)
 	if !slices.Equal(reserved, kinds) {
 		t.Fatalf("mods.Reserved = %v, harnesses = %v: every name that starts an agent is reserved", reserved, kinds)
+	}
+}
+
+// A run that is over before the daemon's next scan, or on a machine whose daemon is not running, is
+// still recorded: the command adds its agent's session itself, so resuming it later is shared.
+func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon := hereFollowSoon
+	hereFollowSoon = 5 * time.Millisecond
+	t.Cleanup(func() { hereFollowSoon = oldSoon })
+
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi"}
+	f.mu.Unlock()
+	var session string
+	agentRuns(t, 0, func() {
+		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		// The agent answers and exits; no daemon scans in that time.
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), session) {
+				return
+			}
+		}
+		t.Errorf("the session was not added while its agent ran: added %v", pool.AddedIDs(home)())
+	})
+	if _, _, err := executeRoot(t, "claude", "-p", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(pool.AddedIDs(home)(), session) {
+		t.Fatalf("after the run: added %v, want %s", pool.AddedIDs(home)(), session)
+	}
+}
+
+func TestAHarnessStartedHereSaysWhyWhenMembershipCannotBeRead(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	path := filepath.Join(f.home, ".context-drop", "org.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{ not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argv := agentRuns(t, 0, nil)
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil || len(*argv) != 1 {
+		t.Fatalf("the agent still starts: ran %q, %v", *argv, err)
+	}
+	if !strings.Contains(errOut, "Not shared: read "+path) || strings.Contains(errOut, "isn't in an org") {
+		t.Fatalf("stderr = %q, want the reason the membership could not be read", errOut)
 	}
 }

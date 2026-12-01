@@ -124,7 +124,9 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		return fmt.Errorf("%s isn't installed here: no `%s` on your PATH", harnessNames[kind], argv[0])
 	}
 	argv[0] = path
-	shareHere(cmd, env, kind)
+	if home, shared := shareHere(cmd, env, kind); shared {
+		defer followHere(cmd.Context(), kind, home)()
+	}
 	status, err := runForeground(cmd.Context(), argv)
 	if err != nil {
 		return fmt.Errorf("could not start %s: %w", harnessNames[kind], err)
@@ -137,34 +139,122 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 
 // shareHere puts the agent about to start on the org's network, and says so in one line on standard
 // error, where it stays out of output that is piped or saved. The agent has no session yet, so what
-// is shared is this process: the daemon adds whatever session runs under it (pool.Follow). Nothing
-// here stops the agent from starting.
-func shareHere(cmd *cobra.Command, env *agents.Env, kind string) {
+// is shared is this process: whatever session runs under it is added (pool.Follow), by followHere
+// first and by the daemon from then on. Nothing here stops the agent from starting. It returns the
+// Context Drop home when the process is being followed.
+func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, shared bool) {
 	errOut := cmd.ErrOrStderr()
 	m, isJoined, err := joined()
-	if err != nil || !isJoined {
+	switch {
+	case err != nil:
+		// In an org, perhaps, with a membership file that cannot be read: say that, not "join one".
+		fmt.Fprintf(errOut, "Not shared: %v\n", err)
+		return "", false
+	case !isJoined:
 		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `context-drop setup` to join one.")
-		return
+		return "", false
 	}
 	if kind == agents.OpenCode {
 		// Its sessions live in a background service, not under this process, so none can be told to be this one.
 		fmt.Fprintf(errOut, "Not shared yet: OpenCode keeps its sessions in a background service. Once this one is up, add it with `context-drop share`.\n")
-		return
+		return "", false
 	}
-	root, err := localhome.Ensure()
+	home, err = localhome.Ensure()
 	if err == nil {
 		self := pool.SharedProcess{PID: selfPID(), Added: time.Now().UTC()}
 		if proc, ok := env.Alive(cmd.Context(), self.PID); ok {
 			self.Started = proc.Start
 		}
-		err = pool.FollowProcess(root, self)
+		err = pool.FollowProcess(home, self)
 	}
 	if err != nil {
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
-		return
+		return "", false
 	}
 	fmt.Fprintf(errOut, "Sharing with %s as %s\n", m.Org, m.Machine)
 	warnDaemon(cmd, true)
+	return home, true
+}
+
+// How often followHere looks for the agent's session: quickly while it is coming up, then at the
+// daemon's own pace. Seams for tests.
+var (
+	hereFollowSoon  = 250 * time.Millisecond
+	hereFollowLater = 2 * time.Second
+	hereFollowQuick = 20 // looks at the quick pace before slowing down
+)
+
+// followHere adds the session of the agent this command started to the added ones, itself, as soon
+// as there is one. The daemon would on its next scan, but a short run (`context-drop claude -p ...`)
+// can be over before that, or the daemon may not be running: then nothing would have recorded the
+// session, and resuming it later would not be shared. It stops once the session is added and the
+// daemon is there to follow it from then on; with no daemon it keeps on, so a new conversation in
+// the agent is added too. The returned function ends it.
+func followHere(ctx context.Context, kind, home string) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		wait := hereFollowSoon
+		for look := 1; ; look++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if look >= hereFollowQuick {
+				wait = hereFollowLater
+			}
+			if followHereOnce(ctx, kind, home) && daemonRunning() {
+				return
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// followHereOnce runs pool.Follow over this kind's sessions, and reports whether a session that runs
+// under this command is now added.
+func followHereOnce(ctx context.Context, kind, home string) bool {
+	env, err := newEnv()
+	if err != nil {
+		return false
+	}
+	provider, err := agents.ProviderFor(allProviders(), kind)
+	if err != nil {
+		return false
+	}
+	providers := []agents.Provider{provider}
+	idx := agents.Discover(ctx, env, providers)
+	if pool.Follow(ctx, env, providers, idx, home, time.Now()) != nil {
+		return false
+	}
+	table, err := env.Procs(ctx)
+	if err != nil {
+		return false
+	}
+	added := pool.AddedIDs(home)()
+	self := selfPID()
+	for _, s := range idx.Sessions {
+		if s.Subagent || !slices.Contains(added, s.ID) {
+			continue
+		}
+		for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
+			if pid == self {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// daemonRunning reports whether this machine's daemon service is up, to take over following.
+func daemonRunning() bool {
+	st, ok, err := readService()
+	return err == nil && ok && st.Running
 }
 
 // WithAliasHint adds, to the error of a command line whose first word is no command, what probably
