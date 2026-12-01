@@ -288,3 +288,95 @@ func systemdService(argv []string, env [][2]string) []byte {
 	b.WriteString("Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 	return []byte(b.String())
 }
+
+// serviceArgs are the arguments the installed service runs the daemon with (what follows "daemon"), or
+// ok=false when no service is installed. They are where a machine's sharing is kept.
+func serviceArgs() (args []string, ok bool, err error) {
+	path, err := servicePath()
+	if err != nil {
+		return nil, false, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var argv []string
+	if goos == "darwin" {
+		argv = plistProgramArguments(data)
+	} else {
+		for _, line := range strings.Split(string(data), "\n") {
+			if rest, found := strings.CutPrefix(line, "ExecStart="); found {
+				argv = systemdWords(rest)
+			}
+		}
+	}
+	for i, a := range argv {
+		if a == "daemon" && i > 0 {
+			return argv[i+1:], true, nil
+		}
+	}
+	return nil, false, fmt.Errorf("%s does not run `context-drop daemon`", shortPath(path))
+}
+
+// plistProgramArguments reads the strings of a launchd plist's ProgramArguments.
+func plistProgramArguments(data []byte) []string {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var argv []string
+	key, inArgs := "", false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return argv
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			var text string
+			switch t.Name.Local {
+			case "key":
+				_ = dec.DecodeElement(&text, &t)
+				key = text
+			case "array":
+				inArgs = key == "ProgramArguments"
+			case "string":
+				_ = dec.DecodeElement(&text, &t)
+				if inArgs {
+					argv = append(argv, text)
+				}
+			}
+		case xml.EndElement:
+			if t.Name.Local == "array" {
+				inArgs = false
+			}
+		}
+	}
+}
+
+// systemdWords splits an ExecStart line written by systemdService back into its words.
+func systemdWords(line string) []string {
+	var words []string
+	var word strings.Builder
+	quoted := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quoted && c == '\\' && i+1 < len(line):
+			i++
+			word.WriteByte(line[i])
+		case quoted && c == '%' && i+1 < len(line) && line[i+1] == '%':
+			i++
+			word.WriteByte('%')
+		case c == '"':
+			if quoted {
+				words = append(words, word.String())
+				word.Reset()
+			}
+			quoted = !quoted
+		case quoted:
+			word.WriteByte(c)
+		}
+	}
+	return words
+}

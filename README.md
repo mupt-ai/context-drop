@@ -28,42 +28,55 @@ Join several machines to an **org** and the same commands reach agents on all of
 
 It finds sessions from each agent's own on-disk state and running processes, so it doesn't matter where an agent runs: tmux, herdr, Rex, a plain terminal tab, or the Claude Code and Codex desktop apps. Claude Code subagents are listed under their parent session.
 
-## Install
+## Get started
 
 ```sh
 curl -fsSL https://contextdrop.dev/install.sh | bash
-```
-
-### Get your team on it
-
-```sh
-context-drop join             # on each machine: approve it in your browser
-```
-
-`join` opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and approve the machine. From the org's dashboard (`context-drop web`), **Invite a Person** gives a one-person link for each teammate, who then run `context-drop join` on their own machines.
-
-On a server you host with no sign-in, start the org from the first machine instead and hand out invites:
-
-```sh
-context-drop init acme --server https://ctx.example.com   # start an org with this machine in it
-context-drop invite                                       # prints `context-drop join … cdi_…` for the next machine
-```
-
-`init` and `join` set the machine up completely: they ask which agents the org can reach (`--share ~/code`, or `--share-all`), run the daemon in the background from login on, and then ask two things about the agent harnesses you have (Claude Code, Codex, OpenCode, Pi): whether to add Context Drop's tools (an MCP server), and whether agents may answer people with `context-drop reply` without asking. Each question lists what it changes first.
-
-## Quick start
-
-```sh
 context-drop setup
 ```
 
-Running `context-drop` with nothing configured offers the same setup. It's a terminal UI with one page per question, and each answer leaves a checkmark line behind:
+`setup` takes a machine from nothing to working. At a terminal it is a page for each question, and it leaves a checklist of what it did behind:
 
-- **Uploads:** the public main server (`https://contextdrop.dev`), with no token needed, or a server you run.
-- **The launcher:** tmux, herdr, or Rex, and whether agents start directly or through a wrapper such as `dari {agent}`.
-- **The Pi extension**, if Pi is installed.
+```text
+  Context Drop · Setting up this machine
 
-Cancelling at any point saves nothing. Answers go to `~/.context-drop/config.toml`.
+    ✓ Joined acme as laptop
+
+  ◆ Which Agents Can Your Org Reach?
+    Anyone in the org can list a shared agent and read its transcript.
+
+  ❯ [1] Only the Ones You Add  Recommended
+        Connecting shares nothing. Add agents with `context-drop share`.
+
+    [2] Every Agent on This Machine
+        Each agent that runs here joins the network by itself.
+
+    [3] Agents in Some Folders
+        Each agent working in the folders you pick joins by itself.
+
+    ↑↓ move · enter confirm · esc quit
+```
+
+1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page. Or paste an invite, or start an org on a server you host.
+2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `context-drop share`, unless you choose to share every agent, or the ones in some folders. You also choose who may message them.
+3. **Give your agents the tools.** For each harness you have (Claude Code, Codex, OpenCode, Pi), setup adds Context Drop's tools (an MCP server; for Pi, an extension) and lets agents answer people with `context-drop reply` without asking. It lists every file it would change first.
+
+Joining the org happens on its page. Nothing else on the machine changes until you confirm on the last one, and `esc` goes back a page. Run `context-drop setup` again any time: it opens on what is chosen now and changes only what you change.
+
+Asking an agent to set it up works too. With no terminal, or with `--yes`, setup never asks:
+
+```sh
+context-drop setup --join --yes    # prints a link and a code for you to approve, then does the rest
+```
+
+Every choice is a flag (`context-drop setup --help` is written for agents), and `--json` reports the approval link and the result as JSON.
+
+On a server you host with no sign-in, start the org from the first machine and hand out invites:
+
+```sh
+context-drop setup --new-org acme --server https://ctx.example.com   # start an org with this machine in it
+context-drop invite                                                  # prints `context-drop join … cdi_…` for the next machine
+```
 
 Then:
 
@@ -140,14 +153,19 @@ context-drop stop cc-6a79295a                          # --all with filters to s
 ### Work across machines
 
 ```sh
-context-drop join                  # once per machine: approve it in your browser
-context-drop list                  # agents on every machine, with IDs like laptop/cc-6a79295a
+context-drop setup                 # once per machine
+context-drop share                 # pick which of this machine's agents the org can reach
+context-drop list                  # the agents every machine shares, with IDs like laptop/cc-6a79295a
 context-drop send devbox/cx-739b53b2 'Your migration broke the API tests' --wait
 ```
 
-An org is a pool of agents across machines. Each machine joins once, and its daemon holds one outbound connection to the server (no open port) and answers `read` and `send` for the agents it shares. The daemon makes you choose what to share: `--share DIR` (repeatable) or `--share-all`, and whose messages its agents take: `--accept org` (anyone in the org, the default), `mine` (only the machines of whoever added this one), or `none`. An agent that isn't shared looks like one that doesn't exist.
+An org is a pool of agents across machines. Each machine joins once, and its daemon holds one outbound connection to the server (no open port) and answers `read` and `send` for the agents it shares.
 
-The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. Start an org with `init` (see the [server guide](docs/server.md#orgs) for who may). The [CLI reference](docs/cli.md#orgs) covers `init`, `join`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
+A machine shares only the agents you add. `context-drop share` opens a picker of the agents running here; `context-drop share cc-6a79295a` adds one by ID, prefix, or name; and inside an agent, `context-drop share self` adds that agent, which is what "join the network" means to it. `context-drop unshare` takes one off, and `context-drop start claude --share` starts one already shared. A subagent follows the session it runs in. The list of added agents stays on the machine, where its daemon enforces it: to the org, an agent that isn't shared looks like one that doesn't exist. `context-drop list --local` shows every session here with which are on the network.
+
+To share without adding, `context-drop setup` can share every agent on the machine (`--share-all`) or every agent working in some folders (`--share DIR`, repeatable). It also sets whose messages shared agents take: `--accept org` (anyone in the org, the default), `mine` (only the machines of whoever added this one), or `none`.
+
+The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. The [server guide](docs/server.md#orgs) says who may start an org. The [CLI reference](docs/cli.md#orgs) covers `setup`, `share`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
 
 ### Add org commands (mods)
 
@@ -169,7 +187,7 @@ export default mod({
 ```sh
 context-drop deploy stuck.ts       # live for the whole org at once
 context-drop stuck --machine devbox
-context-drop setup agents          # say yes to the tools: agents get list, read, send, ask, and every mod
+context-drop setup agents          # give agents the tools: list, read, send, ask, and every mod
 ```
 
 A mod is one TypeScript file that the server runs in its own Deno process for each call, with only the capabilities its `can` list names: the org's `list`, `read`, and `send`, calling other mods, and its own key-value store. It has no other network, file, or environment access. Deploying a file with the same name replaces the mod. The [mods guide](docs/mods.md) has the full API; [`mods/`](mods) has two reference mods, `stuck` and `lock` (an org-wide lock on a path).
@@ -196,7 +214,7 @@ Uploads go to the public server (`https://contextdrop.dev`) by default, or set `
 
 ## Configuration
 
-`context-drop setup` writes these keys to `~/.context-drop/config.toml`. You can also edit the file directly:
+`context-drop setup launcher` asks how `start` opens agents (tmux, herdr, or Rex; directly or through a wrapper such as `dari {agent}`) and where uploads go, and writes the answers to `~/.context-drop/config.toml`. You can also edit the file directly:
 
 ```toml
 launch_in = "rex"                               # tmux, herdr, rex, or desktop

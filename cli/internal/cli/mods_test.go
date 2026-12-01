@@ -51,7 +51,7 @@ func joinModOrg(t *testing.T) {
 	}
 	ms, _ := mods.OpenStore(store.DB())
 	srv.Mods = mods.NewService(ms, rt, hs.URL, nil)
-	if _, _, err := executeRoot(t, "join", "--server", hs.URL, "--name", "laptop", token); err != nil {
+	if _, _, err := executeRoot(t, "join", "--server", hs.URL, "--name", "laptop", "--no-daemon", "--no-agents", token); err != nil {
 		t.Fatal(err)
 	}
 }

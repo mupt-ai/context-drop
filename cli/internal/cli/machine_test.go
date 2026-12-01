@@ -5,11 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,20 +27,22 @@ import (
 )
 
 // fakeMachine stands in for the OS and the harness CLIs: a temp home, the service manager and harness
-// commands recorded instead of run.
+// commands recorded instead of run, and the agents the test says run on it.
 type fakeMachine struct {
-	home string
-	mu   sync.Mutex
-	ran  []string
+	home  string
+	mu    sync.Mutex
+	ran   []string
+	procs map[int]agents.Process
+	cwds  map[int]string
 }
 
 func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine {
 	t.Helper()
-	f := &fakeMachine{home: t.TempDir()}
+	f := &fakeMachine{home: t.TempDir(), procs: map[int]agents.Process{}, cwds: map[int]string{}}
 	t.Setenv("CONTEXT_DROP_HOME", filepath.Join(f.home, ".context-drop"))
-	oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry, oldEnv := goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry, newEnv
+	oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldTerminal, oldRetry, oldEnv, oldProviders, oldSelf := goos, userHome, selfExe, runCombined, lookPath, getenv, hasTerminal, serviceRetry, newEnv, allProviders, selfPID
 	t.Cleanup(func() {
-		goos, userHome, selfExe, runCombined, lookPath, getenv, isInteractive, serviceRetry, newEnv = oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldInteractive, oldRetry, oldEnv
+		goos, userHome, selfExe, runCombined, lookPath, getenv, hasTerminal, serviceRetry, newEnv, allProviders, selfPID = oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldTerminal, oldRetry, oldEnv, oldProviders, oldSelf
 	})
 	goos = os_
 	userHome = func() (string, error) { return f.home, nil }
@@ -66,9 +72,142 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 		}
 		return os.Getenv(k)
 	}
-	// Pi's extension lands under the fake home too, never the developer's own ~/.pi.
-	newEnv = func() (*agents.Env, error) { return &agents.Env{Home: f.home, Getenv: getenv}, nil }
+	// Pi's extension lands under the fake home too, never the developer's own ~/.pi, and the only
+	// agents here are the ones the test started: each in its own tmux pane, which records what it is sent.
+	allProviders = func() []agents.Provider { return agents.Providers() }
+	newEnv = func() (*agents.Env, error) {
+		return &agents.Env{
+			Home: f.home,
+			Getenv: func(k string) string {
+				if k == "CONTEXT_DROP_HOME" {
+					return filepath.Join(f.home, ".context-drop")
+				}
+				return getenv(k)
+			},
+			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				cmd := strings.Join(append([]string{name}, args...), " ")
+				switch {
+				case strings.HasPrefix(cmd, "tmux list-panes"):
+					var panes string
+					for pid, p := range f.procs {
+						if p.TTY != "" {
+							panes += fmt.Sprintf("%%%d\t%s\twork\t%d\t@%d\tagent\t0\n", pid, p.TTY, pid, pid)
+						}
+					}
+					return []byte(panes), nil
+				case strings.HasPrefix(cmd, "tmux send-keys"):
+					f.ran = append(f.ran, cmd)
+					return nil, nil
+				case strings.HasPrefix(cmd, "tmux new-window"):
+					// `start` opens a window, and the agent it runs there comes up as process 77.
+					start := time.Now()
+					f.procs[77] = agents.Process{PID: 77, PPID: 1, TTY: "/dev/ttys077", Command: "pi", Start: start}
+					f.cwds[77] = args[slices.Index(args, "-c")+1]
+					return []byte("%77\tcontext-drop\t1"), nil
+				case strings.HasPrefix(cmd, "tmux capture-pane"):
+					return []byte("> "), nil
+				}
+				return nil, os.ErrNotExist
+			},
+			Processes: func(context.Context) (map[int]agents.Process, error) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return maps.Clone(f.procs), nil
+			},
+			OpenFiles: func(context.Context, []string) (map[string][]int, error) { return nil, nil },
+			Cwds: func(context.Context, []int) (map[int]string, error) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return maps.Clone(f.cwds), nil
+			},
+		}, nil
+	}
 	return f
+}
+
+// agent starts a Pi session on the machine, as process pid working in cwd, and returns its ID.
+func (f *fakeMachine) agent(pid int, cwd string) string {
+	start := time.Date(2026, 11, 11, 9, 0, 0, 0, time.Local)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.procs[pid] = agents.Process{PID: pid, PPID: 1, TTY: fmt.Sprintf("/dev/ttys%03d", pid), Command: "pi", Start: start}
+	f.cwds[pid] = cwd
+	return agents.MakeID(agents.Pi, fmt.Sprintf("pid-%d-%d", pid, start.Unix()))
+}
+
+// inside makes this command run in a shell under the agent that is process pid, as when an agent runs it.
+func (f *fakeMachine) inside(pid int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.procs[pid*10] = agents.Process{PID: pid * 10, PPID: pid, Command: "zsh"}
+	f.procs[pid*10+1] = agents.Process{PID: pid*10 + 1, PPID: pid * 10, Command: "context-drop"}
+	selfPID = func() int { return pid*10 + 1 }
+}
+
+// press is what a person does at one page of setup: once the page shows on, they press keys.
+type press struct{ on, keys string }
+
+// atTerminal runs a command as a person at a terminal does: setup draws its pages, and the person
+// answers each as it shows. After the last answer the terminal goes away, so a command that asks for
+// more than the test answers ends instead of waiting. screen is everything drawn, and what is left on
+// the terminal afterwards.
+func atTerminal(t *testing.T, steps []press, args ...string) (stdout, screen string, err error) {
+	t.Helper()
+	old := hasTerminal
+	defer func() { hasTerminal = old }()
+	hasTerminal = func(*cobra.Command) bool { return true }
+	var out bytes.Buffer
+	drawn := &terminalScreen{}
+	keys, keyboard := io.Pipe()
+	cmd := NewRootCommand(BuildInfo{Version: "test"})
+	cmd.SetOut(&out)
+	cmd.SetErr(drawn)
+	cmd.SetIn(keys)
+	cmd.SetArgs(args)
+	missed := make(chan string, 1)
+	go func() {
+		defer close(missed)
+		defer keyboard.Close()
+		seen := 0
+		for _, step := range steps {
+			deadline := time.Now().Add(10 * time.Second)
+			for !strings.Contains(drawn.text()[seen:], step.on) {
+				if time.Now().After(deadline) {
+					missed <- step.on
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+			seen = len(drawn.text())
+			io.WriteString(keyboard, step.keys)
+		}
+	}()
+	err = cmd.Execute()
+	keys.Close()
+	if on, ok := <-missed; ok {
+		t.Errorf("the page %q never showed; the screen:\n%s", on, drawn.text())
+	}
+	return out.String(), drawn.text(), err
+}
+
+// terminalScreen is everything a command drew on the terminal, without its colors.
+type terminalScreen struct {
+	mu  sync.Mutex
+	raw bytes.Buffer
+}
+
+func (s *terminalScreen) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.raw.Write(p)
+}
+
+func (s *terminalScreen) text() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return stripANSI(s.raw.String())
 }
 
 func (f *fakeMachine) path(rel string) string { return filepath.Join(f.home, rel) }
@@ -192,54 +331,6 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	}
 }
 
-func TestJoinAtATerminalAsksWhatToShareAndAboutToolsAndRepliesSeparately(t *testing.T) {
-	f := newFakeMachine(t, "darwin", "claude", "codex", "pi")
-	os.MkdirAll(f.path("code"), 0o755)
-	isInteractive = func(*cobra.Command) bool { return true }
-	server, token := orgToJoin(t)
-
-	root := NewRootCommand(BuildInfo{})
-	root.SetArgs([]string{"join", "--server", server, "--name", "laptop", "--read-only", token})
-	root.SetIn(strings.NewReader("1\n\nn\ny\n")) // one folder, the default (~/code), no to the tools, yes to reply
-	var out strings.Builder
-	root.SetOut(&out)
-	root.SetErr(&out)
-	if err := root.Execute(); err != nil {
-		t.Fatalf("join: %v\n%s", err, out.String())
-	}
-	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
-	// --read-only is the older name for --accept none, and asks nothing more.
-	if !strings.Contains(plist, "<string>"+f.path("code")+"</string>") || !strings.Contains(plist, "<string>--accept</string>\n\t\t<string>none</string>") {
-		t.Errorf("plist does not share ~/code read-only:\n%s", plist)
-	}
-	// Each question lists its own changes, before anything is changed.
-	asked := out.String()
-	tools, reply := strings.Index(asked, "Add Context Drop's tools (MCP)"), strings.Index(asked, "Let agents answer people")
-	if tools < 0 || reply < tools {
-		t.Fatalf("did not ask about the tools and then about reply:\n%s", asked)
-	}
-	for _, change := range []string{"Codex: MCP server", "Pi: extension in"} {
-		if at := strings.Index(asked, change); at < 0 || at > tools {
-			t.Errorf("the tools question does not list %q:\n%s", change, asked)
-		}
-	}
-	if allow := strings.Index(asked, "Codex: allow `context-drop reply`"); allow < tools || allow > reply {
-		t.Errorf("the reply question does not list its changes:\n%s", asked)
-	}
-	if strings.Contains(f.commands(), "mcp add") {
-		t.Errorf("added the MCP server after a no:\n%s", f.commands())
-	}
-	if _, err := os.Stat(f.path(".pi")); !os.IsNotExist(err) {
-		t.Errorf("added Pi's extension after a no: %v", err)
-	}
-	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
-		t.Errorf("Claude Code does not allow reply after a yes")
-	}
-	if !strings.Contains(f.read(t, ".codex/rules/context-drop.rules"), `"context-drop", "reply"`) {
-		t.Errorf("Codex does not allow reply after a yes")
-	}
-}
-
 func TestNoMCPLeavesTheToolsOutEvenWithYes(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "claude", "opencode", "pi")
 	server, token := orgToJoin(t)
@@ -311,7 +402,7 @@ func TestInitThenInviteAnotherMachine(t *testing.T) {
 
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
 	out, _, err = executeRoot(t, append([]string{"join", "--name", "devbox", "--no-daemon", "--no-agents"}, args...)...)
-	if err != nil || !strings.Contains(out, "Joined org acme as devbox") {
+	if err != nil || !strings.Contains(out, "Joined acme as devbox") {
 		t.Fatalf("join: %q, %v", out, err)
 	}
 }
@@ -325,7 +416,8 @@ func TestJoinWithNoInviteWaitsForApprovalInTheBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("join: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "Approve this machine in your browser: "+*opened+" (code ") || !strings.Contains(out, "Joined org lab as laptop.") {
+	code := strings.TrimPrefix(*opened, srv+"/device?code=")
+	if !strings.Contains(out, "To approve this machine, open "+*opened+" and check that the page shows the code "+code+".") || !strings.Contains(out, "✓ Joined lab as laptop") {
 		t.Fatalf("join said:\n%s", out)
 	}
 	// The machine is in the org: its saved credential makes an invite.

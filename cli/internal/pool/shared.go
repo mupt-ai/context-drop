@@ -5,31 +5,59 @@ import (
 	"strings"
 )
 
-// Shared limits what the org can see and do on this machine. Only agents
-// working in one of Dirs (or below it) are reported and answered for, unless
-// All is set; Accept chooses whose messages they get. An agent that is not
-// shared looks the same to the org as one that does not exist.
+// Shared limits what the org can see and do on this machine. Only the agents
+// a person added (Added), with their subagents, and the agents working in one
+// of Dirs (or below it) are reported and answered for, unless All is set;
+// Accept chooses whose messages they get. An agent that is not shared looks
+// the same to the org as one that does not exist.
 type Shared struct {
 	Local Local
 	All   bool
 	Dirs  []string // absolute paths
+	// Added returns the session IDs added by hand, like cc-49901f7f. It is asked every time, so adding
+	// one takes effect at once.
+	Added func() []string
 	// Machine is this machine's name in the org.
 	Machine string
 	// Accept is AcceptOrg (the default when empty), AcceptMine, or AcceptNone.
 	Accept string
 }
 
-func (s Shared) shares(a Agent) bool {
+// Why an agent is shared, as SharedBy reports it.
+const (
+	SharedAll    = "all"
+	SharedFolder = "folder"
+	SharedAdded  = "added"
+)
+
+// SharedBy says why the org can reach an agent: every agent is shared, its folder is, or it (or the
+// session it is a subagent of) was added. It is "" for an agent the org cannot reach.
+func (s Shared) SharedBy(a Agent) string {
+	var added []string
+	if s.Added != nil {
+		added = s.Added()
+	}
+	return s.sharedBy(a, added)
+}
+
+func (s Shared) sharedBy(a Agent, added []string) string {
 	if s.All {
-		return true
+		return SharedAll
 	}
 	for _, d := range s.Dirs {
 		d = strings.TrimRight(d, "/")
 		if a.Cwd == d || strings.HasPrefix(a.Cwd, d+"/") {
-			return true
+			return SharedFolder
 		}
 	}
-	return false
+	// A subagent follows the session it runs in.
+	_, session, _ := strings.Cut(firstNonEmpty(a.Root, a.ID), "/")
+	for _, id := range added {
+		if id == session {
+			return SharedAdded
+		}
+	}
+	return ""
 }
 
 // Agents lists the shared agents.
@@ -38,9 +66,13 @@ func (s Shared) Agents(ctx context.Context) ([]Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	var added []string
+	if s.Added != nil {
+		added = s.Added()
+	}
 	kept := list[:0]
 	for _, a := range list {
-		if s.shares(a) {
+		if s.sharedBy(a, added) != "" {
 			kept = append(kept, a)
 		}
 	}

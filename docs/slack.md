@@ -16,7 +16,7 @@ context-drop send @avyay 'Which region should the new bucket go in?'
 context-drop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
 
-`reply` is `send` for people only, so harnesses can let agents run it without asking; `join` and `setup agents` allow it.
+`reply` is `send` for people only, so harnesses can let agents run it without asking; `context-drop setup` allows it.
 
 ## How messages flow
 

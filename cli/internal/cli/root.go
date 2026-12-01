@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"contextdrop.dev/context-drop/internal/clipboard"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/drop"
+	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -42,15 +44,19 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		Use:   "context-drop",
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
 		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
-			"gives each (and each subagent) a deterministic ID, and lets you read and message them.",
+			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
+			"`context-drop setup` connects this machine to your org, so the same commands reach every machine in it.",
 		SilenceUsage:      true,
 		SilenceErrors:     true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		if cfg, err := config.LoadCLIConfigFile(); err == nil && !cfg.Configured() {
-			if ran, err := offerSetup(cmd, "Context Drop isn't set up yet."); ran || err != nil {
-				return err
+		// On a machine nobody has set up, `context-drop` alone is setup. Leaving it shows the help.
+		if _, isJoined, err := joined(); err == nil && !isJoined && hasTerminal(cmd) {
+			if cfg, err := config.LoadCLIConfigFile(); err == nil && !cfg.Configured() {
+				if err := runMachineSetup(cmd, &machineFlags{server: pool.DefaultServer, share: shareFlags{accept: pool.AcceptOrg}}); !errors.Is(err, errSetupLeft) {
+					return err
+				}
 			}
 		}
 		return cmd.Help()
@@ -64,14 +70,15 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		}
 		cmd.AddCommand(commands...)
 	}
+	section("Start here", newSetupCommand())
 	section("Agents", newListCommand(), newReadCommand(), newSendCommand(), newStartCommand(), newStopCommand())
 	section("People", newReplyCommand(), newUploadCommand())
-	section("Org", newInitCommand(), newJoinCommand(), newInviteCommand(), newWebCommand(),
-		newMachinesCommand(), newDaemonCommand(), newLeaveCommand(), newDeleteOrgCommand())
+	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),
+		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand(), newDeleteOrgCommand())
 	section("Integrations", extensionCommands()...)
 	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
-	section("Setup", newSetupCommand(), newUpdateCommand(build), newVersionCommand(build))
-	cmd.SetHelpCommandGroupID("setup")
+	section("More", newUpdateCommand(build), newVersionCommand(build))
+	cmd.SetHelpCommandGroupID("more")
 	cmd.AddCommand(newMCPCommand()) // hidden: harnesses run it, people don't
 	return cmd
 }
