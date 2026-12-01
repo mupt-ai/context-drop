@@ -76,6 +76,8 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_GOOGLE_CLIENT_ID      Google OAuth client for the same, and its
   CONTEXT_DROP_GOOGLE_CLIENT_SECRET    secret (callback: <console URL>/auth/google/callback)
                                      With neither, there are no accounts: machines join with invites
+  CONTEXT_DROP_MESSAGE_DAYS          days the console's Messages page keeps what agents said to each other
+                                     (default 30; 0 keeps none)
   CONTEXT_DROP_CONSOLE_URL           origin the dashboard is served at, on its own host (default: the
                                      root of the base URL); set, the base URL serves a home page and the API
 `
@@ -168,6 +170,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	s.PublicURL = cfg.BaseURL
 	s.ConsoleURL = cfg.ConsoleURL
+	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	if s.Logins, err = logins(cfg); err != nil {
 		return nil, err
 	}

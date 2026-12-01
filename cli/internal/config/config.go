@@ -245,6 +245,9 @@ type ServerConfig struct {
 	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
 	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
 	ConsoleURL string
+	// MessageDays is how many days the server keeps what agents said to each other, for the console's
+	// Messages page; 0 keeps none.
+	MessageDays int
 }
 
 func LoadServerConfig() (ServerConfig, error) {
@@ -284,6 +287,12 @@ func LoadServerConfig() (ServerConfig, error) {
 		UploadBytesPerHour: envInt64("CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR", 250*1024*1024),
 	}
 	var err error
+	cfg.MessageDays = 30
+	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MESSAGE_DAYS")); v != "" {
+		if cfg.MessageDays, err = strconv.Atoi(v); err != nil || cfg.MessageDays < 0 {
+			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
+		}
+	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_PROXY_HOPS must be a whole number of proxies, got %q", v)
