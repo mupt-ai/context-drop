@@ -22,6 +22,7 @@ import (
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/storage"
+	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
 )
 
 var exit = os.Exit
@@ -78,6 +79,15 @@ Configuration is provided with environment variables:
                                      With neither, there are no accounts: machines join with invites
   CONTEXT_DROP_CONSOLE_URL           origin the dashboard is served at, on its own host (default: the
                                      root of the base URL); set, the base URL serves a home page and the API
+  CONTEXT_DROP_TAILSCALE             true runs the server inside your Tailscale network, at
+                                     https://context-drop.<tailnet>.ts.net and nowhere public: the tailnet
+                                     says who people and machines are, so there are no accounts or invites
+  TS_AUTHKEY                         auth key that joins the tailnet (unset: open the link the server logs)
+  CONTEXT_DROP_TAILSCALE_HOSTNAME    the server's name in the tailnet (default context-drop)
+  CONTEXT_DROP_TAILSCALE_DIR         where its tailnet device keys are kept (default <data dir>/tailscale)
+  CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
+  CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
+                                     the internet through Tailscale Funnel
 `
 
 func wantsHelp(args []string) bool {
@@ -93,6 +103,21 @@ func run() error {
 }
 
 func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
+	var node *tsnode.Node
+	if cfg.Tailscale {
+		// The server's address in the tailnet is its base URL, so it joins before anything is built.
+		var err error
+		if node, err = tsnode.Start(ctx, tsnode.Options{Hostname: cfg.TailscaleHostname, Dir: cfg.TailscaleDir}); err != nil {
+			return err
+		}
+		defer node.Close()
+		if cfg.BaseURL == "" {
+			cfg.BaseURL = node.URL()
+		}
+		if cfg.BaseURL == "" {
+			return fmt.Errorf("the tailnet gives its devices no HTTPS names: turn on MagicDNS and HTTPS certificates in its DNS settings (https://tailscale.com/s/https)")
+		}
+	}
 	store, err := newStore(ctx, cfg)
 	if err != nil {
 		return err
@@ -102,13 +127,53 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		return err
 	}
 	httpServer := newHTTPServer(cfg, store, orgs)
+	var onTailnet []listening
+	if node != nil {
+		if onTailnet, err = listenOnTailnet(node, cfg, httpServer.Handler, orgs); err != nil {
+			return err
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startCleanup(ctx, store, cfg)
 	go orgs.Run(ctx)
 
-	return serve(ctx, httpServer, cfg)
+	return serve(ctx, httpServer, cfg, onTailnet...)
+}
+
+// listening is a listener the server serves beside its main one, and what it serves there.
+type listening struct {
+	what string
+	ln   net.Listener
+	h    http.Handler
+}
+
+// listenOnTailnet opens the server's listeners in its tailnet. HTTPS there serves everything, to
+// requests that each carry the device they came from. Port 80 only sends people on to HTTPS. With
+// Funnel, the public internet reaches the webhooks Slack and Linear deliver, and nothing else.
+func listenOnTailnet(node *tsnode.Node, cfg config.ServerConfig, h http.Handler, orgs *orgserver.Server) ([]listening, error) {
+	tls, err := node.ListenTLS()
+	if err != nil {
+		return nil, fmt.Errorf("serve HTTPS on the tailnet: %w", err)
+	}
+	out := []listening{{"tailnet", tls, node.Identify(h)}}
+	if plain, err := node.Listen(":80"); err != nil {
+		slog.Warn("not listening on the tailnet's port 80", "err", err)
+	} else {
+		out = append(out, listening{"tailnet port 80", plain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// 308 keeps the method and body, so a CLI given the plain address still gets through.
+			http.Redirect(w, r, node.URL()+r.URL.RequestURI(), http.StatusPermanentRedirect)
+		})})
+	}
+	if cfg.TailscaleFunnel {
+		funnel, err := node.ListenFunnel()
+		if err != nil {
+			return nil, fmt.Errorf("open Funnel for webhooks (the tailnet policy must give this device the funnel attribute): %w", err)
+		}
+		out = append(out, listening{"funnel, webhooks only", funnel, api.SecureHeaders(orgs.PublicHandler())})
+	}
+	return out, nil
 }
 
 // stateBackup is where the org database is copied, so a lost disk loses at most a few minutes.
@@ -146,6 +211,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	s := orgserver.New(st, cfg.AdminToken, nil)
 	s.OpenSignup = cfg.OpenSignup
+	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
 	hops := cfg.ProxyHops
 	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, hops) }
 	if rt, err := mods.NewRuntime(cfg.Deno); err != nil {
@@ -326,8 +392,11 @@ func newHTTPServer(cfg config.ServerConfig, store storage.Store, orgs *orgserver
 	}
 }
 
-func serve(ctx context.Context, httpServer *http.Server, cfg config.ServerConfig) error {
-	errCh := make(chan error, 1)
+// serve runs the server on its main address, and on any more listeners with what each serves, until
+// ctx ends or one of them fails.
+func serve(ctx context.Context, httpServer *http.Server, cfg config.ServerConfig, more ...listening) error {
+	servers := []*http.Server{httpServer}
+	errCh := make(chan error, 1+len(more))
 	go func() {
 		slog.Info("context-drop server listening", "addr", cfg.Addr, "storage", cfg.Storage, "base_url", cfg.BaseURL)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -336,15 +405,33 @@ func serve(ctx context.Context, httpServer *http.Server, cfg config.ServerConfig
 		}
 		errCh <- nil
 	}()
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		return httpServer.Shutdown(shutdownCtx)
+	for _, l := range more {
+		srv := &http.Server{Handler: l.h, ReadHeaderTimeout: httpServer.ReadHeaderTimeout, ReadTimeout: httpServer.ReadTimeout,
+			WriteTimeout: httpServer.WriteTimeout, IdleTimeout: httpServer.IdleTimeout}
+		servers = append(servers, srv)
+		go func() {
+			slog.Info("context-drop server listening", "on", l.what, "addr", l.ln.Addr().String())
+			if err := srv.Serve(l.ln); err != nil && err != http.ErrServerClosed {
+				errCh <- fmt.Errorf("%s: %w", l.what, err)
+				return
+			}
+			errCh <- nil
+		}()
 	}
+
+	var err error
+	select {
+	case err = <-errCh:
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for _, srv := range servers {
+		if serr := srv.Shutdown(shutdownCtx); err == nil {
+			err = serr
+		}
+	}
+	return err
 }
 
 func newStore(ctx context.Context, cfg config.ServerConfig) (storage.Store, error) {
