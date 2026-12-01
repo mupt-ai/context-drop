@@ -548,6 +548,10 @@ func besidePanel(lines []string, width int, panel []string) []string {
 // that shows nothing.
 const focusMark = "\x1b[28m"
 
+// pinMark marks a line scrolling keeps at the bottom with the keys: what enter would submit. It too is
+// an escape sequence that shows nothing.
+const pinMark = "\x1b[29m"
+
 func focused(line string, on bool) string {
 	if on {
 		return line + focusMark
@@ -556,7 +560,7 @@ func focused(line string, on bool) string {
 }
 
 // scrollToFocus fits a page taller than rows by showing the part around the marked lines, keeping its
-// last lines (the key hints) and saying whether more is above and below.
+// last lines (the key hints, and a pinned line above them) and saying whether more is above and below.
 func scrollToFocus(page []string, rows int) []string {
 	if rows < 4 || len(page) <= rows {
 		return page
@@ -569,9 +573,21 @@ func scrollToFocus(page []string, rows int) []string {
 			break
 		}
 	}
+	// So does a line the page pins above them.
+	for i := split - 1; i > 0 && i >= len(page)-6; i-- {
+		if strings.Contains(page[i], pinMark) {
+			split = i
+			break
+		}
+	}
 	body, keys := page[:split], page[split:]
-	window := rows - 2 - len(keys)
-	if window < 1 {
+	// One blank line parts the list from what stays put, whether or not more is below.
+	for len(body) > 0 && strings.TrimSpace(stripANSI(body[len(body)-1])) == "" {
+		body = body[:len(body)-1]
+	}
+	// The room for the list: the rows less the line saying more is above, that blank line, and the keys.
+	room := rows - 2 - len(keys)
+	if room < 2 {
 		return page[len(page)-rows:]
 	}
 	first, last := -1, -1
@@ -583,20 +599,25 @@ func scrollToFocus(page []string, rows int) []string {
 			last = i
 		}
 	}
+	// The list's last line of room says more is below, unless the rest of the list fits there.
+	window := room - 1
 	start := 0
 	if first >= 0 {
 		start = min(max(last+2-window, 0), first)
 	}
 	start = max(min(start, len(body)-window), 0)
-	above, below := "", ""
+	above := ""
+	if start+room >= len(body) {
+		window, start = room, max(len(body)-room, 0)
+	}
 	if start > 0 {
 		above = ansiGray + "  ↑ more" + ansiReset
 	}
-	if start+window < len(body) {
-		below = ansiGray + "  ↓ more" + ansiReset
-	}
 	shown := append([]string{above}, body[start:min(start+window, len(body))]...)
-	return append(append(shown, below), keys...)
+	if start+window < len(body) {
+		shown = append(shown, ansiGray+"  ↓ more"+ansiReset)
+	}
+	return append(append(shown, ""), keys...)
 }
 
 var ansiSequence = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]|\x1b\\][^\x1b]*\x1b\\\\")
@@ -878,15 +899,22 @@ type checkItem struct {
 	// locked items show their state and cannot be changed; action items do something on enter instead
 	// of being checked, like "Add a folder".
 	locked, action bool
+	// extra items are options beside the list, like what to give the harnesses: the page's count of what
+	// is checked leaves them out.
+	extra bool
 }
 
-// checkPage is a list to check off. space toggles the item under the cursor and enter continues; on an
-// action item enter runs it, and picked says which.
+// checkPage is a list to check off. tab checks or unchecks the item under the cursor (as do space and
+// x) and enter submits the page from any line; on an action item tab and enter run it, and picked says
+// which.
 type checkPage struct {
 	title   string
 	details []string
 	items   []*checkItem
 	cursor  int
+	// noun names what the items are, like "Agent": the page then says above its keys what enter submits,
+	// like "Submit 3 Agents". Without it the page has no such line.
+	noun string
 	// below draws under the list: what the checked items add up to.
 	below   func(width int) []string
 	problem string
@@ -902,19 +930,12 @@ func (p *checkPage) lines(width int) []string {
 		labelWidth = max(labelWidth, visibleWidth(it.label))
 	}
 	for i, it := range p.items {
-		if it.heading != "" {
-			lines = append(lines, "", "  "+ansiBold+it.heading+ansiReset)
-		} else if i == 0 {
-			lines = append(lines, "")
-		}
-		circle := ansiGray + "○" + ansiReset
 		switch {
-		case it.action:
-			circle = ansiGray + "+" + ansiReset
-		case it.checked && it.locked:
-			circle = ansiGreen + "✓" + ansiReset
-		case it.checked:
-			circle = ansiMint + "◉" + ansiReset
+		case it.heading != "":
+			lines = append(lines, "", "  "+ansiBold+it.heading+ansiReset)
+		case i == 0, it.action && !p.items[i-1].action:
+			// A line that does something stands apart from the ones to check.
+			lines = append(lines, "")
 		}
 		label := padRight(it.label, labelWidth)
 		switch {
@@ -923,7 +944,7 @@ func (p *checkPage) lines(width int) []string {
 		case !it.checked && !it.action:
 			label = ansiGray + label + ansiReset
 		}
-		line := cursorMark(i == p.cursor) + circle + " "
+		line := cursorMark(i == p.cursor) + checkBox(it) + " "
 		if it.mark != "" {
 			line += it.mark + " "
 		}
@@ -939,7 +960,54 @@ func (p *checkPage) lines(width int) []string {
 			lines = append(append(lines, ""), more...)
 		}
 	}
-	return withHint(lines, p.problem, "↑↓ move", "space select", "enter "+firstNonEmptyString(p.confirm, "continue"), "esc "+firstNonEmptyString(p.leaves, "back"))
+	if label := p.submitLabel(); label != "" {
+		lines = append(lines, "", "  "+ansiBold+ansiMint+label+" →"+ansiReset+pinMark)
+	}
+	leaves := "esc " + firstNonEmptyString(p.leaves, "back")
+	if len(p.items) > 0 && p.items[p.cursor].action {
+		// On a line that does something, enter does that: say so in place of the page's own keys.
+		what := strings.ToLower(strings.TrimSuffix(p.items[p.cursor].label, "…"))
+		return withHint(lines, p.problem, "↑↓ move", "enter "+what, leaves)
+	}
+	return withHint(lines, p.problem, "↑↓ move", "tab toggle", "enter "+p.verb(), leaves)
+}
+
+// verb is what enter does on the page: "submit", or the page's own word for it.
+func (p *checkPage) verb() string { return firstNonEmptyString(p.confirm, "submit") }
+
+// submitLabel says what enter would submit now, like "Submit 3 Agents": the page's verb and how many of
+// its items are checked. Options beside the list, and items the page cannot change, are not counted.
+func (p *checkPage) submitLabel() string {
+	if p.noun == "" {
+		return ""
+	}
+	n := 0
+	for _, it := range p.items {
+		if it.checked && !it.action && !it.extra && !it.locked {
+			n++
+		}
+	}
+	noun := p.noun
+	if n != 1 {
+		noun += "s"
+	}
+	verb := p.verb()
+	return strings.ToUpper(verb[:1]) + verb[1:] + fmt.Sprintf(" %d ", n) + noun
+}
+
+// checkBox is an item's box, three cells wide: checked or empty. A line that cannot be checked or
+// unchecked has no box: a plain check for one that is on whatever the page says, a plus for one that
+// does something.
+func checkBox(it *checkItem) string {
+	switch {
+	case it.action:
+		return ansiMint + " + " + ansiReset
+	case it.checked && it.locked:
+		return ansiGreen + " ✓ " + ansiReset
+	case it.checked:
+		return ansiGray + "[" + ansiMint + "✓" + ansiGray + "]" + ansiReset
+	}
+	return ansiGray + "[ ]" + ansiReset
 }
 
 func (p *checkPage) key(k keyPress) nav {
@@ -954,10 +1022,14 @@ func (p *checkPage) key(k keyPress) nav {
 	switch {
 	case k.name == "up" || k.text == "k":
 		p.cursor = (p.cursor + len(p.items) - 1) % len(p.items)
-	case k.name == "down" || k.text == "j" || k.name == "tab":
+	case k.name == "down" || k.text == "j":
 		p.cursor = (p.cursor + 1) % len(p.items)
-	case k.text == " " || k.text == "x":
-		if !it.locked && !it.action {
+	case k.name == "tab" || k.text == " " || k.text == "x":
+		if it.action {
+			p.picked = p.cursor
+			return navNext
+		}
+		if !it.locked {
 			it.checked = !it.checked
 			p.problem = ""
 		}

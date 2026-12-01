@@ -481,7 +481,7 @@ func (s *setupPages) folderSeeds() []string {
 func (s *setupPages) askFolders(bool) (nav, error) {
 	p := s.p
 	if s.folders == nil {
-		s.folders = &checkPage{title: "Which Folders?"}
+		s.folders = &checkPage{title: "Which Folders?", noun: "Folder"}
 		dirs := s.folderSeeds()
 		for _, d := range p.share.dirs {
 			if abs, err := expandDir(d); err == nil && !slices.Contains(dirs, abs) {
@@ -547,11 +547,8 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 				dirs = append(dirs, it.label)
 			}
 		}
-		if len(dirs) == 0 {
-			page.problem = "Check at least one folder."
-			continue
-		}
-		p.share.dirs = dirs
+		// No folder checked shares none: the machine goes back to only the agents added to it.
+		p.share.dirs, p.share.none = dirs, len(dirs) == 0
 		s.t.step("share", "Sharing "+p.share.sharing())
 		return navNext, nil
 	}
@@ -582,7 +579,7 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 	p := s.p
 	kinds := installedKinds(p.state.steps)
 	if s.harness == nil {
-		s.harness = &checkPage{title: "Set Up Your Agents"}
+		s.harness = &checkPage{title: "Set Up Your Agents", noun: "Agent"}
 		for i, k := range kinds {
 			it := &checkItem{mark: harnessMarks[k], label: harnessNames[k], checked: p.kinds[k]}
 			if i == 0 {
@@ -591,9 +588,9 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 			s.harness.items = append(s.harness.items, it)
 		}
 		s.harness.items = append(s.harness.items,
-			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools},
-			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply},
-			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing})
+			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools, extra: true},
+			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply, extra: true},
+			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing, extra: true})
 	}
 	s.harness.leaves = escFor(first)
 	n := s.t.run(s.harness)
@@ -703,7 +700,7 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 		return navNext, nil
 	}
 	sessions := s.live()
-	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", confirm: "add", leaves: "skip",
+	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", noun: "Agent", confirm: "add", leaves: "skip",
 		details: []string{"Change it later with `context-drop share`."},
 		items:   agentItems(n, sessions)}
 	switch s.t.run(page) {
