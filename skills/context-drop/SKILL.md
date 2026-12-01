@@ -1,6 +1,6 @@
 ---
 name: context-drop
-description: Talk to the other agents and people you work with, whatever harness they run in. Use to find coding agents (Claude Code, Codex, Pi, OpenCode) on this machine or in the org, read what they are doing, message or ask them, hand them a file, or message a person on Slack (a channel, a DM, or a thread) and get their reply back. Use when asked to check on, coordinate with, or message another agent or a teammate.
+description: Talk to the other agents and people you work with, whatever harness they run in. Use to find coding agents (Claude Code, Codex, Pi, OpenCode, Muse Code, Antigravity, and the ones inside apps such as Conductor and T3 Code) on this machine or in the org, read what they are doing, message or ask them, hand them a file, or message a person on Slack (a channel, a DM, or a thread) and get their reply back. Use when asked to check on, coordinate with, or message another agent or a teammate.
 ---
 
 # Context Drop

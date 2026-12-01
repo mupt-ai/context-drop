@@ -26,7 +26,7 @@ Context Drop does three things for the agents on your machine:
 
 Join several machines to an **org** and the same commands reach agents on all of them. An org can also add its own commands, called **mods**: one TypeScript file each, run on the org's server, called from the CLI or by agents as tools.
 
-It finds sessions from each agent's own on-disk state and running processes, so it doesn't matter where an agent runs: tmux, herdr, Rex, a plain terminal tab, or the Claude Code and Codex desktop apps. Claude Code subagents are listed under their parent session.
+It finds sessions from each agent's own on-disk state and running processes, so it doesn't matter where an agent runs: tmux, herdr, Rex, a plain terminal tab, the Claude Code and Codex desktop apps, or an app that runs agents for you, such as Conductor or T3 Code. Claude Code subagents are listed under their parent session.
 
 ## Get started
 
@@ -59,7 +59,7 @@ context-drop setup
 
 1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page. Or paste an invite, or start an org on a server you host.
 2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `context-drop share`, unless you choose to share every agent, or the ones in some folders. You also choose who may message them.
-3. **Give your agents the tools.** For each harness you have (Claude Code, Codex, OpenCode, Pi), setup adds Context Drop's tools (an MCP server; for Pi, an extension) and lets agents answer people with `context-drop reply` without asking. It lists every file it would change first.
+3. **Give your agents the tools.** For each harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity), setup adds Context Drop's tools (an MCP server; for Pi, an extension) and lets agents answer people with `context-drop reply` without asking. It lists every file it would change first.
 
 Joining the org happens on its page. Nothing else on the machine changes until you confirm on the last one, and `esc` goes back a page. Run `context-drop setup` again any time: it opens on what is chosen now and changes only what you change.
 
@@ -93,7 +93,7 @@ pi-0b9d88cf    pi        idle     now     ~/code/site  fix the nav              
 oc-079ea5e4    opencode  idle     12m     ~/code/cli   Quick acknowledgment request  -
 ```
 
-`WHERE` is the tmux, herdr, or Rex pane the agent runs in, or `claude desktop` / `codex desktop` for a session in a desktop app. `--in`, `--session`, `--window`, and `--pane` filter by it, e.g. `context-drop list --in rex --session calm-prairie` or `context-drop list --in desktop`.
+`WHERE` is the tmux, herdr, or Rex pane the agent runs in, or the app for a session with no terminal: `claude desktop`, `codex desktop`, `conductor`, `t3 code`. `--in`, `--session`, `--window`, and `--pane` filter by it, e.g. `context-drop list --in rex --session calm-prairie` or `context-drop list --in desktop`.
 
 ## Usage
 
@@ -118,6 +118,23 @@ An ID is a short hash of the agent and its native session ID, so a session alway
 | OpenCode | The background service reports it running, or an OpenCode client in its directory has viewed it | The service's prompt API |
 
 Pi has no built-in inbox. To message Pi sessions anywhere, install the extension with `context-drop setup pi` (or during setup), then restart running Pi sessions.
+
+### Agents inside other apps
+
+Apps such as Conductor and T3 Code run Claude Code and Codex for you and show the conversation in their own window. The agent underneath is the ordinary one, keeping its state in `~/.claude` and `~/.codex`, so its sessions are listed, read, and messaged like any other, with the app under `WHERE`:
+
+```text
+ID           AGENT   STATUS  ACTIVE  CWD                          NAME      WHERE
+cc-7de3dc09  claude  idle    now     ~/conductor/workspaces/oslo  oslo-81   conductor
+cx-146f9436  codex   idle    1m      ~/code/app                             t3 code
+```
+
+A message you send starts a turn in that agent's conversation, and the app hears of it on the same stream as the turns it starts itself. Two things differ from a terminal:
+
+- A session is listed only while the app keeps its agent process running. T3 Code, for one, ends an idle agent after a couple of minutes and starts it again on the next message in the app, so a thread comes and goes from `list`.
+- One Codex process serves all of an app's Codex threads, so `stop` refuses them: close the thread in the app.
+
+An app set to keep an agent's files somewhere else (its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`) hides those sessions from Context Drop.
 
 ### Start an agent
 
@@ -229,6 +246,7 @@ Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the f
 - Without the extension, a Pi session is identified by its process until it writes a session file, so its ID changes after its first message. `send --wait` and `start --wait` follow the change.
 - Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, `read --screen` does not apply, and the app waits for you to press Enter on the first prompt. A desktop session appears only once its first message is sent.
 - Codex desktop threads are found and sent to through the same `~/.codex` state as terminal Codex; delivery to them is new and less tested than other channels.
+- Sessions inside Conductor and T3 Code are tested against Claude Code and Codex started the way those apps start them (Claude Code through its SDK, Codex as an app-server), not against the apps themselves.
 - `daemon install` supports launchd (macOS) and systemd (Linux); elsewhere, keep `daemon` running yourself. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.
 - Mods need Deno on the server (`CONTEXT_DROP_DENO`); without it, mods are off.
 - A newly started agent may stop at first-run prompts, such as trusting a folder or logging in, before it reads messages. `start` detects and reports them; only folder-trust prompts can be answered for you (`--trust`).

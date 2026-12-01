@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -319,7 +320,7 @@ func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string,
 			}
 		}
 	}
-	if _, err := env.runEnv(ctx, extraEnv, nil, env.Bin("codex"), args...); err != nil {
+	if _, err := env.runEnv(ctx, extraEnv, nil, env.codexBin(ctx, s), args...); err != nil {
 		return err
 	}
 	if s.App == AppCodexDesktop {
@@ -333,6 +334,21 @@ func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string,
 }
 
 const codexTokenEnv = "CONTEXT_DROP_CODEX_REMOTE_TOKEN"
+
+// codexBin is the codex that queues a message for s: the one on PATH, or,
+// on a machine with none, the one running the thread. An app that hosts
+// Codex (Conductor, T3 Code with its own binary) brings a copy that is on
+// nobody's PATH.
+func (e *Env) codexBin(ctx context.Context, s Session) string {
+	bin := e.Bin("codex")
+	if _, err := exec.LookPath(bin); err == nil {
+		return bin
+	}
+	if own := e.executable(ctx, s.PID); strings.HasPrefix(filepath.Base(own), "codex") {
+		return own
+	}
+	return bin
+}
 
 // codexRemote extracts the websocket address and token file of a private
 // `codex app-server --listen ws://...` process.
