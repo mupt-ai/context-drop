@@ -26,6 +26,8 @@ type fakeTailnet struct {
 	*org
 	mu      sync.Mutex
 	devices map[string]tailnet.Identity
+	// down is the tailnet failing to answer who a standing connection is from.
+	down bool
 }
 
 const deviceHeader = "X-Test-Tailnet-Device"
@@ -58,7 +60,18 @@ func newTailnet(t *testing.T) *fakeTailnet {
 			http.Error(w, "the tailnet does not know this device", http.StatusForbidden)
 			return
 		}
-		again := func(context.Context) (tailnet.Identity, bool) { return f.device(name) }
+		again := func(context.Context) (tailnet.Identity, error) {
+			f.mu.Lock()
+			down := f.down
+			f.mu.Unlock()
+			if down {
+				return tailnet.Identity{}, errors.New("the tailnet did not answer")
+			}
+			if id, ok := f.device(name); ok {
+				return id, nil
+			}
+			return tailnet.Identity{}, tailnet.ErrGone
+		}
 		mux.ServeHTTP(w, r.WithContext(tailnet.With(r.Context(), id, again)))
 	}))
 	f.org = &org{t: t, server: s, srv: srv}
@@ -203,7 +216,11 @@ func (f *fakeTailnet) logged(b *browser, org, event, actor, target string) bool 
 
 func TestOnATailnetReachingTheConsoleIsTheSignIn(t *testing.T) {
 	f := newTailnet(t)
-	f.start(adaLaptop, "lab", "laptop")
+	// Ada runs init with the admin token in her environment, as on the server's own host: she still
+	// starts the org as herself, and owns it.
+	if code, why := f.post(onDevice(adaLaptop), "/v1/signup", "admin-secret", map[string]string{"org": "lab", "machine": "laptop"}, nil); code != http.StatusCreated {
+		t.Fatalf("Ada starting lab with the admin token: %d %s", code, why)
+	}
 
 	a := f.console(adaLaptop)
 	var me webMe
@@ -486,6 +503,25 @@ func TestTheTailnetPolicyPutsPeopleInOrgs(t *testing.T) {
 	}
 }
 
+func TestAGrantDoesNotTakeAwayAnOwnerTheOrgMadeItself(t *testing.T) {
+	f := newTailnet(t)
+	f.start(adaLaptop, "lab", "laptop")
+	a := f.console(adaLaptop)
+
+	// An admin grants all of eng a place in lab, Ada with them, as a member.
+	f.set(granted(adaLaptop, tailnet.Grant{Org: "lab"}))
+	for _, p := range f.state(a, "lab").People {
+		if p.Email == "ada@example.com" && (p.Role != roleOwner || p.Managed) {
+			t.Fatalf("Ada, who started lab, after a member grant named her: %+v", p)
+		}
+	}
+	// Taking the grant away leaves her where she was, too.
+	f.set(adaLaptop)
+	if st := f.state(a, "lab"); st.Role != roleOwner {
+		t.Fatalf("Ada's role in lab after the grant went: %q", st.Role)
+	}
+}
+
 func TestAServerCanTakeItsPeopleOnlyFromThePolicy(t *testing.T) {
 	f := newTailnet(t)
 	f.server.GrantsOnly = true
@@ -584,6 +620,19 @@ func TestAStandingConnectionEndsWhenItsDeviceLosesItsPlace(t *testing.T) {
 				t.Fatalf("the connection ended while Bob still held his place: %v", err)
 			case <-time.After(100 * time.Millisecond):
 			}
+			// The tailnet failing to answer for a few checks says nothing about Bob: removing the
+			// machine for it would make his daemon uninstall itself.
+			f.mu.Lock()
+			f.down = true
+			f.mu.Unlock()
+			select {
+			case err := <-read:
+				t.Fatalf("the connection ended while the tailnet could not say who it was: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			f.mu.Lock()
+			f.down = false
+			f.mu.Unlock()
 
 			lose(f)
 			var closed websocket.CloseError

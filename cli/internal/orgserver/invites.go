@@ -262,14 +262,18 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		Machine string `json:"machine"`
 	}
 	isAdmin := s.adminToken != "" && subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) == 1
-	if !isAdmin && s.Tailnet {
-		// A person on the tailnet starts an org as themself, and owns it.
-		if _, ok := tailnet.From(r.Context()); ok {
-			if fromCLI(w, r) && decode(w, r, &in) && !s.tailnetSignup(w, r, in.Org, in.Machine) {
-				writeError(w, http.StatusForbidden, "forbidden", "a tagged device cannot start an org; a person starts it, and the tailnet policy grants the device a place in it")
-			}
+	decoded := false
+	if _, ok := tailnet.From(r.Context()); ok && s.Tailnet {
+		// A person on the tailnet starts an org as themself, and owns it, admin token or not: `init`
+		// sends the token whenever its environment has one, as it does on the server's own host.
+		if !fromCLI(w, r) || !decode(w, r, &in) || s.tailnetSignup(w, r, in.Org, in.Machine) {
 			return
 		}
+		if !isAdmin {
+			writeError(w, http.StatusForbidden, "forbidden", "a tagged device cannot start an org; a person starts it, and the tailnet policy grants the device a place in it")
+			return
+		}
+		decoded = true
 	}
 	if !s.OpenSignup && !s.admin(w, r) {
 		return
@@ -280,7 +284,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !decode(w, r, &in) {
+	if !decoded && !decode(w, r, &in) {
 		return
 	}
 	cred, err := s.store.CreateOrgWith(in.Org, in.Machine)

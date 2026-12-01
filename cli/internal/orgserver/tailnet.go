@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -71,18 +72,26 @@ func (s *Server) validGrants(id tailnet.Identity) map[string]string {
 // A request that came some other way, or whose person cannot be read, comes from nobody.
 func (s *Server) fromTailnet(r *http.Request) (tailnetCaller, bool) {
 	id, ok := tailnet.From(r.Context())
-	return s.tailnetCaller(r, id, ok)
+	if !ok {
+		return tailnetCaller{}, false
+	}
+	c, err := s.tailnetCaller(r, id)
+	return c, err == nil
 }
 
+// errNotTailnet is a request this server cannot take a tailnet device from.
+var errNotTailnet = errors.New("not from a tailnet device")
+
 // tailnetCaller is fromTailnet for a device the tailnet has already named. r, which may be nil, is
-// the request the activity log takes an address from.
-func (s *Server) tailnetCaller(r *http.Request, id tailnet.Identity, ok bool) (tailnetCaller, bool) {
-	if !s.Tailnet || !ok || id.NodeID == "" {
-		return tailnetCaller{}, false
+// the request the activity log takes an address from. An error other than errNotTailnet is the
+// server failing to read the person, which says nothing about whether they still hold their place.
+func (s *Server) tailnetCaller(r *http.Request, id tailnet.Identity) (tailnetCaller, error) {
+	if !s.Tailnet || id.NodeID == "" {
+		return tailnetCaller{}, errNotTailnet
 	}
 	c := tailnetCaller{id: id, grants: s.validGrants(id)}
 	if id.Tagged() {
-		return c, true
+		return c, nil
 	}
 	u, err := s.tailnetUser(id)
 	if err == nil {
@@ -96,10 +105,10 @@ func (s *Server) tailnetCaller(r *http.Request, id tailnet.Identity, ok bool) (t
 	}
 	if err != nil {
 		s.log.Warn("tailnet identity", "login", id.Login, "err", err)
-		return tailnetCaller{}, false
+		return tailnetCaller{}, err
 	}
 	c.user = &u
-	return c, true
+	return c, nil
 }
 
 // tailnetUser is the person the tailnet says is signed in to a device, made the first time they
@@ -146,7 +155,13 @@ func (s *Store) SyncGrants(u User, want map[string]string, only bool) ([]Event, 
 	}
 	var join, leave []string
 	for org, role := range want {
-		if p, in := have[org]; !in || p.role != role || p.source != sourceGrant {
+		p, in := have[org]
+		if in && p.source != sourceGrant && p.role == roleOwner && role != roleOwner {
+			// A grant never takes away an owner the org made itself, such as whoever started it: a
+			// broad grant could otherwise leave the org with no owner, and nobody who could make one.
+			continue
+		}
+		if !in || p.role != role || p.source != sourceGrant {
 			join = append(join, org)
 		}
 	}
@@ -209,12 +224,28 @@ func (s *Store) SyncGrants(u User, want map[string]string, only bool) ([]Event, 
 // credential is worth nothing elsewhere, and taking someone out of the tailnet or the org cuts their
 // machines off with them. A machine from before the server moved into the tailnet is bound to nothing,
 // and is taken from any of the tailnet's devices.
-func (s *Server) boundTo(r *http.Request, m Machine) bool {
+// An error is the server failing to tell, not a refusal.
+func (s *Server) boundTo(r *http.Request, m Machine) (bool, error) {
 	if !s.Tailnet {
-		return true
+		return true, nil
 	}
-	c, ok := s.fromTailnet(r)
-	return ok && (m.Node == "" || s.holds(c, m.Org, m.Node))
+	id, ok := tailnet.From(r.Context())
+	if !ok {
+		return false, nil
+	}
+	c, err := s.tailnetCaller(r, id)
+	if err != nil || m.Node == "" {
+		return err == nil, ignoreNotTailnet(err)
+	}
+	return s.holds(c, m.Org, m.Node)
+}
+
+// ignoreNotTailnet is err, unless it says only that a request is from no tailnet device.
+func ignoreNotTailnet(err error) error {
+	if errors.Is(err, errNotTailnet) {
+		return nil
+	}
+	return err
 }
 
 // fromCLI refuses a request a web page could have made a browser send. On a tailnet the connection
@@ -230,15 +261,17 @@ func fromCLI(w http.ResponseWriter, r *http.Request) bool {
 
 // holds reports whether a tailnet caller is the device a machine is bound to, and still has a place
 // in the machine's org.
-func (s *Server) holds(c tailnetCaller, org, node string) bool {
+func (s *Server) holds(c tailnetCaller, org, node string) (bool, error) {
 	if c.id.NodeID != node {
-		return false
+		return false, nil
 	}
 	if c.user == nil {
 		_, granted := c.grants[org]
-		return granted
+		return granted, nil
 	}
-	return s.store.Role(org, c.user.ID) != ""
+	var n int
+	err := s.store.db.QueryRow(`SELECT count(*) FROM org_members WHERE org = ? AND user_id = ?`, org, c.user.ID).Scan(&n)
+	return n > 0, err
 }
 
 // boundCheck is how often a bound machine's standing connection is checked against the tailnet.
@@ -246,7 +279,8 @@ const boundCheck = time.Minute
 
 // keepBound ends a bound machine's standing connection once its device no longer holds it: the
 // connection was let in when it was made, and the tailnet or the org may have changed since. The
-// daemon is told why, and stops, as when a machine is removed.
+// daemon is told why, and stops, as when a machine is removed. A check that cannot get an answer,
+// from the tailnet or the database, ends nothing: it is tried again at the next tick.
 func (s *Server) keepBound(ctx context.Context, c caller) {
 	every := s.BoundCheck
 	if every <= 0 {
@@ -260,8 +294,24 @@ func (s *Server) keepBound(ctx context.Context, c caller) {
 			return
 		case <-t.C:
 		}
-		id, ok := tailnet.Again(ctx)
-		if tc, ok := s.tailnetCaller(nil, id, ok); ok && s.holds(tc, c.org, c.node) {
+		held := false
+		id, err := tailnet.Again(ctx)
+		if err == nil {
+			var tc tailnetCaller
+			if tc, err = s.tailnetCaller(nil, id); err == nil {
+				held, err = s.holds(tc, c.org, c.node)
+			}
+		}
+		if errors.Is(err, tailnet.ErrGone) || errors.Is(err, errNotTailnet) {
+			err = nil
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				s.log.Warn("check a bound machine against the tailnet", "org", c.org, "machine", c.machine, "err", err)
+			}
+			continue
+		}
+		if held {
 			continue
 		}
 		s.log.Info("machine cut off", "org", c.org, "machine", c.machine, "why", "its tailnet device no longer holds it")

@@ -5,6 +5,7 @@ package tsnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -113,23 +114,32 @@ func (n *Node) ListenFunnel() (net.Listener, error) {
 func (n *Node) Identify(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		addr := r.RemoteAddr
-		again := func(ctx context.Context) (tailnet.Identity, bool) { return n.whoIs(ctx, addr) }
-		id, ok := n.whoIs(r.Context(), addr)
-		if !ok {
+		again := func(ctx context.Context) (tailnet.Identity, error) { return n.whoIs(ctx, addr) }
+		id, err := n.whoIs(r.Context(), addr)
+		if errors.Is(err, tailnet.ErrGone) {
 			http.Error(w, "the tailnet does not say who this connection is from", http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			// Not a refusal: a daemon takes 401 and 403 as its machine being removed, and stops.
+			n.log.Warn("ask the tailnet who a connection is from", "addr", addr, "err", err)
+			http.Error(w, "the tailnet did not answer who this connection is from; try again", http.StatusServiceUnavailable)
 			return
 		}
 		h.ServeHTTP(w, r.WithContext(tailnet.With(r.Context(), id, again)))
 	})
 }
 
-// whoIs asks the tailnet which device an address is.
-func (n *Node) whoIs(ctx context.Context, addr string) (tailnet.Identity, bool) {
+// whoIs asks the tailnet which device an address is: tailnet.ErrGone when it has none.
+func (n *Node) whoIs(ctx context.Context, addr string) (tailnet.Identity, error) {
 	who, err := n.lc.WhoIs(ctx, addr)
-	if err != nil || who.Node == nil || who.UserProfile == nil {
-		return tailnet.Identity{}, false
+	if errors.Is(err, local.ErrPeerNotFound) || (err == nil && (who.Node == nil || who.UserProfile == nil)) {
+		return tailnet.Identity{}, tailnet.ErrGone
 	}
-	return identity(who, n.log), true
+	if err != nil {
+		return tailnet.Identity{}, err
+	}
+	return identity(who, n.log), nil
 }
 
 // identity is a tailnet's answer about a device, as the server reads it.

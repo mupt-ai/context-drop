@@ -3,7 +3,14 @@
 // it from the context; only the listener on the tailnet puts it there (see tsnode).
 package tailnet
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrGone is the tailnet saying it has no such device: it left the tailnet, or was never in it. Any
+// other error asking is the tailnet not answering, which says nothing about the device.
+var ErrGone = errors.New("the tailnet has no such device")
 
 // CapOrg is the app capability a tailnet's policy file grants to put people and tagged devices in
 // orgs. Each value is a Grant, as in:
@@ -44,12 +51,12 @@ type key struct{}
 // origin is who a request came from, and how to ask the tailnet again.
 type origin struct {
 	id    Identity
-	again func(context.Context) (Identity, bool)
+	again func(context.Context) (Identity, error)
 }
 
 // With returns a context that says the request came from id. again asks the tailnet who is at the
 // other end now, for a connection that outlives the answer; nil means the answer never changes.
-func With(ctx context.Context, id Identity, again func(context.Context) (Identity, bool)) context.Context {
+func With(ctx context.Context, id Identity, again func(context.Context) (Identity, error)) context.Context {
 	return context.WithValue(ctx, key{}, origin{id, again})
 }
 
@@ -60,14 +67,14 @@ func From(ctx context.Context) (Identity, bool) {
 }
 
 // Again asks the tailnet who a long-lived connection comes from now: the device may have left the
-// tailnet, or the policy may grant it something else, since the connection was made.
-func Again(ctx context.Context) (Identity, bool) {
+// tailnet (ErrGone), or the policy may grant it something else, since the connection was made.
+func Again(ctx context.Context) (Identity, error) {
 	o, ok := ctx.Value(key{}).(origin)
 	if !ok {
-		return Identity{}, false
+		return Identity{}, ErrGone
 	}
 	if o.again == nil {
-		return o.id, true
+		return o.id, nil
 	}
 	return o.again(ctx)
 }

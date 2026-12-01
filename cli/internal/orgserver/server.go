@@ -341,7 +341,13 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 				return
 			}
 		} else if m, ok := s.store.Authenticate(tok); ok && m.Org == r.PathValue("org") {
-			if !s.boundTo(r, m) {
+			bound, err := s.boundTo(r, m)
+			if err != nil {
+				// Not 401: a daemon takes that as its machine being removed, and stops.
+				writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this machine's tailnet device just now; try again")
+				return
+			}
+			if !bound {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "this credential works only from the tailnet device "+m.Name+" joined from, while its person is in org "+m.Org)
 				return
 			}
