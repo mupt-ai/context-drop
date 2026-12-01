@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"sync"
 )
@@ -39,22 +41,23 @@ func AncestorIDs(providers []Provider, env *Env, s Session) []string {
 // the sessions it came from, oldest first, each with how ("via"): fork, clear, compact, and resume
 // carry the conversation on; subprocess and launch only say what started the process. The record's
 // place varies (line 3 to 137 in the transcripts looked at), so the scan reads lines until it finds
-// it, within these bounds.
-const (
-	claudeLineageLines = 512
-	claudeLineageBytes = 8 << 20
-)
+// it, and gives up after this many: a transcript that long began from nothing. Lines are counted, not
+// bytes, since one early line can be megabytes (an attached image).
+const claudeLineageLines = 512
 
 // claudeLineageVia are the ways one Claude Code session continues another.
 var claudeLineageVia = map[string]bool{"fork": true, "clear": true, "compact": true, "resume": true}
 
-// claudeLineages remembers each transcript's answer, since the daemon asks on every scan. An answer is
-// final once the record is found or the transcript has outgrown where it could be; until then it
-// holds for the transcript's size.
+// claudeLineages remembers how far each transcript has been read, since the daemon asks on every scan.
+// A transcript only grows, so the next scan carries on from where the last one stopped, and each
+// byte is read once however long the lines are.
 var claudeLineages sync.Map // path -> claudeLineage
 
 type claudeLineage struct {
-	size      int64
+	// offset is where the next unread line starts, and lines how many came before it.
+	offset int64
+	lines  int
+	// final is set once the record is found, or enough lines have gone by that there is none.
 	final     bool
 	ancestors []string
 }
@@ -63,51 +66,64 @@ func (claudeProvider) Ancestors(_ *Env, s Session) []string {
 	if s.Subagent || s.Transcript == "" {
 		return nil
 	}
+	var seen claudeLineage
+	if cached, ok := claudeLineages.Load(s.Transcript); ok {
+		seen = cached.(claudeLineage)
+	}
+	if seen.final {
+		return seen.ancestors
+	}
 	info, err := os.Stat(s.Transcript)
 	if err != nil {
 		return nil
 	}
-	if cached, ok := claudeLineages.Load(s.Transcript); ok {
-		if c := cached.(claudeLineage); c.final || c.size == info.Size() {
-			return c.ancestors
-		}
+	switch {
+	case info.Size() == seen.offset:
+		return nil // nothing new since the last scan
+	case info.Size() < seen.offset:
+		seen = claudeLineage{} // not the file that was read before
 	}
-	ancestors, final := claudeAncestors(s.Transcript, s.NativeID)
-	claudeLineages.Store(s.Transcript, claudeLineage{size: info.Size(), final: final, ancestors: ancestors})
-	return ancestors
+	seen = claudeLineageScan(s.Transcript, s.NativeID, seen)
+	claudeLineages.Store(s.Transcript, seen)
+	return seen.ancestors
 }
 
-// claudeAncestors reads the derived-from record of the transcript at path, the session own. final is
-// false while the transcript is still short enough that the record may yet be written.
-func claudeAncestors(path, own string) (ancestors []string, final bool) {
+// claudeLineageScan reads on in the transcript at path, the session own, from where seen stopped.
+func claudeLineageScan(path, own string, seen claudeLineage) claudeLineage {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false
+		return seen
 	}
 	defer f.Close()
+	if _, err := f.Seek(seen.offset, io.SeekStart); err != nil {
+		return seen
+	}
 	r := bufio.NewReaderSize(f, 64<<10)
-	read := 0
-	for line := 0; line < claudeLineageLines && read < claudeLineageBytes; line++ {
-		// A transcript line can be megabytes; its start says whether it is the record, and only the
-		// record is kept whole.
+	for seen.lines < claudeLineageLines {
+		// A line can be far longer than the buffer. Its start says whether it is the record, and only
+		// the record is kept whole.
 		var raw []byte
-		candidate := false
+		candidate, length := false, 0
 		for first := true; ; first = false {
-			chunk, isPrefix, err := r.ReadLine()
-			if err != nil {
-				return nil, false
-			}
-			read += len(chunk)
+			chunk, err := r.ReadSlice('\n')
+			length += len(chunk)
 			if first {
 				candidate = bytes.Contains(chunk[:min(len(chunk), 512)], []byte(`"derived-from"`))
 			}
 			if candidate {
 				raw = append(raw, chunk...)
 			}
-			if !isPrefix {
+			if err == nil {
 				break
 			}
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				// The end of the file, perhaps in the middle of a line still being written: read it
+				// again from its start next time.
+				return seen
+			}
 		}
+		seen.offset += int64(length)
+		seen.lines++
 		if !candidate {
 			continue
 		}
@@ -123,10 +139,12 @@ func claudeAncestors(path, own string) (ancestors []string, final bool) {
 		}
 		for i := len(record.Sessions) - 1; i >= 0; i-- {
 			if from := record.Sessions[i]; claudeLineageVia[from.Via] && from.ID != "" && from.ID != own {
-				ancestors = append(ancestors, from.ID)
+				seen.ancestors = append(seen.ancestors, from.ID)
 			}
 		}
-		return ancestors, true
+		seen.final = true
+		return seen
 	}
-	return nil, true
+	seen.final = true
+	return seen
 }

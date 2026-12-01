@@ -53,8 +53,7 @@ func TestFollowKeepsAnAgentSharedWhenItTakesANewSession(t *testing.T) {
 	if err := SaveAdded(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, live, now); err != nil {
 		t.Fatal(err)
 	}
-	list, _ := LoadAdded(home)
-	if err := SaveShared(home, list, live, now, SharedChange{Follow: []SharedProcess{{PID: 42, Started: started, Added: started}}}); err != nil {
+	if err := SaveShared(home, live, now, SharedChange{Follow: []SharedProcess{{PID: 42, Started: started, Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started, Command: "claude"},
@@ -70,7 +69,7 @@ func TestFollowKeepsAnAgentSharedWhenItTakesANewSession(t *testing.T) {
 	}
 
 	// Saving the list again, as `share` does, keeps following the process.
-	list, _ = LoadAdded(home)
+	list, _ := LoadAdded(home)
 	if err := SaveAdded(home, list, live, now); err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +144,13 @@ func TestSaveSharedTakesASessionOffAndStopsFollowingItInOneWrite(t *testing.T) {
 	p := SharedProcess{PID: 42, Started: started, Added: started}
 	live := func(string) bool { return true }
 	// The same process named twice is followed once.
-	if err := SaveShared(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, live, started, SharedChange{Follow: []SharedProcess{p, p, {PID: 43, Started: started, Added: started}}}); err != nil {
+	if err := SaveShared(home, live, started, SharedChange{Add: []AddedAgent{{ID: "cc-0000000a", Added: started}}, Follow: []SharedProcess{p, p, {PID: 43, Started: started, Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 2 {
 		t.Fatalf("processes = %+v, want 42 and 43 once each", procs)
 	}
-	if err := SaveShared(home, nil, live, started, SharedChange{Unfollow: func(p SharedProcess) bool { return p.PID == 42 }}); err != nil {
+	if err := SaveShared(home, live, started, SharedChange{Remove: []string{"cc-0000000a"}, Unfollow: func(p SharedProcess) bool { return p.PID == 42 }}); err != nil {
 		t.Fatal(err)
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 1 || procs[0].PID != 43 || len(AddedIDs(home)()) != 0 {
@@ -214,8 +213,8 @@ func TestFollowAddsWhatContinuesAnAddedSessionUnlessItWasTakenOff(t *testing.T) 
 		return agents.Session{ID: id(native), NativeID: native, Agent: agents.Claude, PID: pid}
 	}
 	// "shared" was added. "took-off" was forked from it and taken off the network by hand.
-	change := SharedChange{Removed: []string{id("took-off")}}
-	if err := SaveShared(home, []AddedAgent{{ID: id("shared"), Added: now}}, func(string) bool { return true }, now, change); err != nil {
+	change := SharedChange{Add: []AddedAgent{{ID: id("shared"), Added: now}}, Remove: []string{id("took-off")}}
+	if err := SaveShared(home, func(string) bool { return true }, now, change); err != nil {
 		t.Fatal(err)
 	}
 	providers := []agents.Provider{lineage{from: map[string][]string{
@@ -244,9 +243,7 @@ func TestFollowAddsWhatContinuesAnAddedSessionUnlessItWasTakenOff(t *testing.T) 
 	}
 
 	// Added again by hand, the one taken off is shared, and so is what continues it.
-	list, _ := LoadAdded(home)
-	list = append(list, AddedAgent{ID: id("took-off"), Added: now})
-	if err := SaveShared(home, list, func(string) bool { return true }, now, SharedChange{Restored: []string{id("took-off")}}); err != nil {
+	if err := SaveShared(home, func(string) bool { return true }, now, SharedChange{Add: []AddedAgent{{ID: id("took-off")}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := Follow(ctx, env, providers, idx, home, now); err != nil {
@@ -261,17 +258,106 @@ func TestSaveSharedForgetsASessionTakenOffAMonthAfterItEnds(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	nobody := func(string) bool { return false }
-	if err := SaveShared(home, nil, nobody, now, SharedChange{Removed: []string{"cc-0000000a", "cc-0000000a"}}); err != nil {
+	if err := SaveShared(home, nobody, now, SharedChange{Remove: []string{"cc-0000000a", "cc-0000000a"}}); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := loadAddedFile(home)
 	if len(f.Removed) != 1 || f.Removed[0].ID != "cc-0000000a" {
 		t.Fatalf("removed = %+v, want it once", f.Removed)
 	}
-	if err := SaveShared(home, nil, nobody, now.Add(31*24*time.Hour), SharedChange{}); err != nil {
+	if err := SaveShared(home, nobody, now.Add(31*24*time.Hour), SharedChange{}); err != nil {
 		t.Fatal(err)
 	}
 	if f, _ := loadAddedFile(home); len(f.Removed) != 0 {
 		t.Fatalf("still remembers %+v a month after it ended", f.Removed)
+	}
+}
+
+func TestFollowRecordsWhatEachAddedSessionCarriesOn(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	id := func(native string) string { return agents.MakeID(agents.Claude, native) }
+	live := func(native string, pid int) agents.Session {
+		return agents.Session{ID: id(native), NativeID: native, Agent: agents.Claude, PID: pid}
+	}
+	if err := SaveAdded(home, []AddedAgent{{ID: id("first"), Added: started}}, func(string) bool { return true }, started); err != nil {
+		t.Fatal(err)
+	}
+	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started, Command: "claude"}, agents.Process{PID: 43, PPID: 1, Start: started, Command: "claude"})
+	providers := []agents.Provider{lineage{from: map[string][]string{"fork": {"second", "first"}}}}
+
+	// The shared session's process is noted with it; then /clear twice, and a fork of the second.
+	for _, sessions := range [][]agents.Session{
+		{live("first", 42)},
+		{live("second", 42)},
+		{live("third", 42), live("fork", 43)},
+	} {
+		if err := Follow(ctx, env, providers, agents.Index{Sessions: sessions}, home, started); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, _ := LoadAdded(home)
+	from := map[string]string{}
+	for _, a := range list {
+		from[a.ID] = a.From
+	}
+	want := map[string]string{id("first"): "", id("second"): id("first"), id("third"): id("second"), id("fork"): id("second")}
+	if len(from) != len(want) {
+		t.Fatalf("added %v, want %v", from, want)
+	}
+	for k, v := range want {
+		if from[k] != v {
+			t.Errorf("%s carries on %q, want %q", k, from[k], v)
+		}
+	}
+	if procs, _ := LoadProcesses(home); len(procs) != 2 || procs[0].Session != id("third") {
+		t.Fatalf("processes = %+v, want 42 holding the third session, and the fork's own", procs)
+	}
+
+	// Taking the first one off means all of it.
+	got := CarriedOn(list, id("first"))
+	slices.Sort(got)
+	all := []string{id("second"), id("third"), id("fork")}
+	slices.Sort(all)
+	if !slices.Equal(got, all) {
+		t.Fatalf("CarriedOn(first) = %v, want %v", got, all)
+	}
+	if got := CarriedOn(list, id("third")); len(got) != 0 {
+		t.Fatalf("CarriedOn(third) = %v, want nothing: it is the newest", got)
+	}
+}
+
+// A command reads the list, asks a person, and writes later. What the daemon added in between stays.
+func TestSaveSharedKeepsWhatWasAddedSinceTheCommandReadTheFile(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	ended := func(string) bool { return false }
+	if err := SaveAdded(home, []AddedAgent{{ID: "cc-0000000a", Added: now}}, ended, now); err != nil {
+		t.Fatal(err)
+	}
+	// `share` has read [a]. Meanwhile the agent cleared, the daemon added b for it, and the agent ended.
+	if err := updateAdded(home, func(f *addedFile) bool {
+		f.Agents = append(f.Agents, AddedAgent{ID: "cc-0000000b", Added: now, From: "cc-0000000a"})
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Now `share` writes: it adds c, and knows nothing of b.
+	if err := SaveShared(home, ended, now, SharedChange{Add: []AddedAgent{{ID: "cc-0000000c"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a", "cc-0000000b", "cc-0000000c"}) {
+		t.Fatalf("added = %v: the session added in between was written away", got)
+	}
+	// And an `unshare` of a, read just as early, takes b with it: it carries a on.
+	if err := SaveShared(home, ended, now, SharedChange{Remove: []string{"cc-0000000a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000c"}) {
+		t.Fatalf("added = %v, want only c", got)
+	}
+	f, _ := loadAddedFile(home)
+	if len(f.Removed) != 2 {
+		t.Fatalf("removed = %+v, want a and b remembered", f.Removed)
 	}
 }

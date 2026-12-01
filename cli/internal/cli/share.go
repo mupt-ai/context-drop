@@ -24,15 +24,14 @@ type network struct {
 	member pool.Membership
 	home   string
 	shared pool.Shared
+	// added is the added list as this command read it, with its own changes made to it: what the
+	// command shows. What it writes is change, applied to the file as it is then (pool.SaveShared).
 	added  []pool.AddedAgent
-	// follow and unfollow are the agent processes this command starts and stops following, so a
-	// shared agent stays shared when it takes a new session (pool.Follow). everyone unfollows all.
-	follow   []pool.SharedProcess
+	change pool.SharedChange
+	// unfollow are the PIDs of the agent processes this command stops following.
 	unfollow []int
-	everyone bool
-	// removed and restored are the sessions this command takes off and puts back on, which the file
-	// remembers so that a session taken off is not added again as the fork of a shared one.
-	removed, restored []string
+	// also are sessions that went with the ones named, because they carried them on.
+	also []string
 }
 
 func readNetwork() (*network, error) {
@@ -67,22 +66,38 @@ func (n *network) by(s agents.Session) string {
 }
 
 func (n *network) add(id string) bool {
-	n.restored = append(n.restored, id)
 	if slices.Contains(n.ids(), id) {
 		return false
 	}
-	n.added = append(n.added, pool.AddedAgent{ID: id, Added: time.Now().UTC()})
+	a := pool.AddedAgent{ID: id, Added: time.Now().UTC()}
+	n.added = append(n.added, a)
+	n.change.Add = append(n.change.Add, a)
 	return true
 }
 
+// remove takes a session off, with the sessions the daemon added because they carry it on (its agent's
+// next conversation after a /clear, its forks): a person who shared one session and takes it back means
+// the work, whatever ID it has now. also lists those.
 func (n *network) remove(id string) bool {
+	also := pool.CarriedOn(n.added, id)
 	before := len(n.added)
-	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id })
+	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id || slices.Contains(also, a.ID) })
 	if len(n.added) == before {
 		return false
 	}
-	n.removed = append(n.removed, id)
+	n.change.Remove = append(n.change.Remove, id)
+	n.also = append(n.also, also...)
 	return true
+}
+
+// alsoTook says which sessions went with the last ones taken off, for the line that reports it.
+func (n *network) alsoTook() string {
+	if len(n.also) == 0 {
+		return ""
+	}
+	also := strings.Join(n.also, ", ")
+	n.also = nil
+	return " Also took off " + also + ", which carried it on."
 }
 
 // following notes the process a just-shared session runs in, when it is one to follow (agents.Holder).
@@ -91,7 +106,7 @@ func (n *network) following(ctx context.Context, env *agents.Env, idx agents.Ind
 		return
 	}
 	if proc, ok := agents.Holder(ctx, env, idx, s); ok {
-		n.follow = append(n.follow, pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()})
+		n.change.Follow = append(n.change.Follow, pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC(), Session: s.ID})
 	}
 }
 
@@ -114,11 +129,10 @@ func (n *network) save(idx agents.Index) error {
 	live := func(id string) bool {
 		return slices.ContainsFunc(idx.Sessions, func(s agents.Session) bool { return s.ID == id })
 	}
-	var drop func(pool.SharedProcess) bool
-	if n.everyone || len(n.unfollow) > 0 {
-		drop = func(p pool.SharedProcess) bool { return n.everyone || slices.Contains(n.unfollow, p.PID) }
+	if len(n.unfollow) > 0 {
+		n.change.Unfollow = func(p pool.SharedProcess) bool { return slices.Contains(n.unfollow, p.PID) }
 	}
-	return pool.SaveShared(n.home, n.added, live, time.Now(), pool.SharedChange{Follow: n.follow, Unfollow: drop, Removed: n.removed, Restored: n.restored})
+	return pool.SaveShared(n.home, live, time.Now(), n.change)
 }
 
 // sharedAgent is one of this machine's agents on the org's network, as `share --json` prints it.
@@ -203,8 +217,10 @@ func newUnshareCommand() *cobra.Command {
 		Use:   "unshare (TARGET... | --all)",
 		Short: "Take agents on this machine off the org's network",
 		Long: "Take back `context-drop share`: the org can no longer list, read, or message the agent, as if it were\n" +
-			"not there, and it stays off until it is shared again. TARGET is as for share, `self` included. An agent in a folder this machine shares, or on a\n" +
-			"machine that shares every agent, stays shared; `context-drop setup` changes that.",
+			"not there, and it stays off until it is shared again. The sessions that carry it on go with it: the one\n" +
+			"its agent moved to after a /clear, and its forks. TARGET is as for share, `self` included. An agent in\n" +
+			"a folder this machine shares, or on a machine that shares every agent, stays shared; `context-drop\n" +
+			"setup` changes that.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) > 0) {
 				return fmt.Errorf("name the agents to take off the network, or pass --all for every added one")
@@ -236,7 +252,7 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 	case add && len(targets) == 0:
 		// Nobody to ask: say what is on the network.
 	case all:
-		n.everyone = true
+		n.change.RemoveAll = true
 		for _, a := range slices.Clone(n.added) {
 			n.remove(a.ID)
 			fmt.Fprintf(out, "Took %s off %s's network.\n", a.ID, org)
@@ -247,7 +263,7 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 			if err != nil {
 				// An added session that has ended can still be taken off by its ID.
 				if !add && n.remove(target) {
-					fmt.Fprintf(out, "Took %s off %s's network.\n", target, org)
+					fmt.Fprintf(out, "Took %s off %s's network.%s\n", target, org, n.alsoTook())
 					continue
 				}
 				return err
@@ -258,7 +274,7 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 			} else {
 				n.unfollowing(cmd.Context(), env, s)
 				// Named to be taken off, it stays off, even if nothing had added it yet.
-				n.removed = append(n.removed, s.ID)
+				n.change.Remove = append(n.change.Remove, s.ID)
 			}
 			switch {
 			case add && !n.add(s.ID):
@@ -274,7 +290,7 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 				}
 				fmt.Fprintf(out, "%s is still on %s's network: %s. `context-drop setup` changes what it shares.\n", where, org, why)
 			default:
-				fmt.Fprintf(out, "Took %s off %s's network.\n", where, org)
+				fmt.Fprintf(out, "Took %s off %s's network.%s\n", where, org, n.alsoTook())
 			}
 		}
 	}
