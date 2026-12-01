@@ -394,9 +394,10 @@ func TestAShortTerminalStillShowsTheLineUnderTheCursor(t *testing.T) {
 	}
 }
 
-// After setup, the page that offers the agents running here adds, and counts what enter would add. An
-// agent added before shows as on the network, cannot be unchecked there, and stays on it.
-func TestAddAgentsLeavesAnAgentAlreadyAddedAsItIs(t *testing.T) {
+// After setup, the page that offers the agents running here opens with the ones already added checked.
+// It says how many enter would change, adds the ones checked and takes off the ones unchecked, and
+// leaves both in the checklist.
+func TestAddAgentsSaysHowManyItChangesAndTakesOffWhatIsUnchecked(t *testing.T) {
 	f := newFakeMachine(t, "linux")
 	before := f.agent(42, "/work/app")
 	other := f.agent(43, "/work/notes")
@@ -412,28 +413,22 @@ func TestAddAgentsLeavesAnAgentAlreadyAddedAsItIs(t *testing.T) {
 		{pageShare, enter},
 		{pageAccept, enter},
 		{pageNoChange, enter},
-		{"Add Agents to acme?", tab + down + tab + enter}, // tab on both: only the one not added yet changes
+		{"Add Agents to acme?", tab + down + tab + enter}, // tab on both: one comes off, the other goes on
 		{pageDone, enter},
 	}, "setup")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
 	page := screen[strings.Index(screen, "Add Agents to acme?"):]
-	for _, want := range []string{"already added", "Add 0 Agents →", "Add 1 Agent →"} {
+	for _, want := range []string{"Save 0 Changes →", "Save 1 Change →", "Save 2 Changes →", "enter save",
+		"Shared " + other + " with acme", "Took " + before + " off acme's network"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %q:\n%s", want, page)
+			t.Errorf("the screen lacks %q:\n%s", want, page)
 		}
 	}
-	if strings.Contains(page, "Add 2 Agents →") {
-		t.Errorf("the page counts an agent that is already added:\n%s", page)
-	}
-	var ids []string
 	added, _ := pool.LoadAdded(filepath.Join(f.home, ".context-drop"))
-	for _, a := range added {
-		ids = append(ids, a.ID)
-	}
-	if len(ids) != 2 || !slices.Contains(ids, before) || !slices.Contains(ids, other) {
-		t.Errorf("added agents = %v, want %s (as before) and %s", ids, before, other)
+	if len(added) != 1 || added[0].ID != other {
+		t.Errorf("added agents = %+v, want only %s", added, other)
 	}
 }
 

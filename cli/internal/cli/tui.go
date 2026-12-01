@@ -900,6 +900,8 @@ type checkItem struct {
 	// note follows the label in gray.
 	note    string
 	checked bool
+	// was is whether the item was checked when the page opened, for a page that counts changes.
+	was bool
 	// locked items show their state and cannot be changed; action items do something on enter instead
 	// of being checked, like "Add a folder".
 	locked, action bool
@@ -919,6 +921,9 @@ type checkPage struct {
 	// noun names what the items are, like "Agent": the page then says above its keys what enter submits,
 	// like "Submit 3 Agents". Without it the page has no such line.
 	noun string
+	// changes makes that line count the items whose box is not as the page opened, in place of the
+	// ones checked: for a page of things that are on or off already, like "Save 2 Changes".
+	changes bool
 	// below draws under the list: what the checked items add up to.
 	below   func(width int) []string
 	problem string
@@ -980,14 +985,17 @@ func (p *checkPage) lines(width int) []string {
 func (p *checkPage) verb() string { return firstNonEmptyString(p.confirm, "submit") }
 
 // submitLabel says what enter would submit now, like "Submit 3 Agents": the page's verb and how many of
-// its items are checked. Uncounted items, and items the page cannot change, are left out.
+// its items are checked, or on a page that counts changes how many are not as it opened. Uncounted
+// items, and items the page cannot change, are left out.
 func (p *checkPage) submitLabel() string {
 	if p.noun == "" {
 		return ""
 	}
 	n := 0
 	for _, it := range p.items {
-		if it.checked && !it.action && !it.uncounted && !it.locked {
+		switch {
+		case it.action, it.uncounted, it.locked:
+		case p.changes && it.checked != it.was, !p.changes && it.checked:
 			n++
 		}
 	}

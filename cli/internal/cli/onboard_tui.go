@@ -763,28 +763,27 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 		return navNext, nil
 	}
 	sessions := s.live()
-	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", noun: "Agent", confirm: "add", leaves: "skip",
+	// The agents already on the network open checked, and unchecking one takes it off: the page says how
+	// many it would change, and the checklist what it did.
+	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", noun: "Change", changes: true, confirm: "save", leaves: "skip",
 		details: []string{"Change it later with `context-drop share`."},
 		items:   agentItems(n, sessions)}
-	for _, it := range page.items {
-		// This page adds. An agent already on the network stays on it, and is not one enter would add:
-		// `context-drop share` is where to take one off.
-		if it.checked && !it.locked {
-			it.locked = true
-			it.note += " · already added"
-		}
-	}
 	switch s.t.run(page) {
 	case navQuit:
 		return navQuit, nil
 	case navBack:
 		return navNext, nil
 	}
-	added, _, err := applyPicked(n, s.idx, sessions, page.items)
+	added, removed, err := applyPicked(n, s.idx, sessions, page.items)
 	if err != nil {
 		s.t.step("shared", "✗ Could not save the agents to share: "+oneLine(err))
-	} else if len(added) > 0 {
+		return navNext, nil
+	}
+	if len(added) > 0 {
 		s.t.step("shared", "Shared "+strings.Join(added, ", ")+" with "+n.member.Org)
+	}
+	if len(removed) > 0 {
+		s.t.step("unshared", "Took "+strings.Join(removed, ", ")+" off "+n.member.Org+"'s network")
 	}
 	return navNext, nil
 }
