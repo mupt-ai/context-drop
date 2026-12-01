@@ -69,14 +69,21 @@ func (s *Server) validGrants(id tailnet.Identity) map[string]string {
 
 // fromTailnet returns who a request comes from over the tailnet. A person's place in orgs is first
 // brought in line with what the policy grants them, so what follows sees the policy as it is now.
-// A request that came some other way, or whose person cannot be read, comes from nobody.
-func (s *Server) fromTailnet(r *http.Request) (tailnetCaller, bool) {
+// A request that came some other way comes from nobody (errNotTailnet). Any other error is the server
+// failing to read the person, which is no answer about who they are: callers fail with
+// unavailable, rather than go on as if nobody asked.
+func (s *Server) fromTailnet(r *http.Request) (tailnetCaller, error) {
 	id, ok := tailnet.From(r.Context())
 	if !ok {
-		return tailnetCaller{}, false
+		return tailnetCaller{}, errNotTailnet
 	}
-	c, err := s.tailnetCaller(r, id)
-	return c, err == nil
+	return s.tailnetCaller(r, id)
+}
+
+// unavailable answers a request the server could not tell who sent. Not 401 or 403: a daemon takes
+// those as its machine being removed, and a person as being let out.
+func unavailable(w http.ResponseWriter) {
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not tell who this is just now; try again")
 }
 
 // errNotTailnet is a request this server cannot take a tailnet device from.
@@ -282,7 +289,7 @@ const boundCheck = time.Minute
 // connection was let in when it was made, and the tailnet or the org may have changed since. The
 // daemon is told why, and stops, as when a machine is removed. A check that cannot get an answer,
 // from the tailnet or the database, ends nothing: it is tried again at the next tick.
-func (s *Server) keepBound(ctx context.Context, c caller) {
+func (s *Server) keepBound(ctx context.Context, c caller, conn string) {
 	every := s.BoundCheck
 	if every <= 0 {
 		every = boundCheck
@@ -314,6 +321,15 @@ func (s *Server) keepBound(ctx context.Context, c caller) {
 		}
 		if held {
 			continue
+		}
+		// The answer was about this connection's address. A newer connection, from the daemon having
+		// reconnected, is checked by its own.
+		s.mu.Lock()
+		m := s.machines[key{c.org, c.machine}]
+		current := m != nil && m.id == conn
+		s.mu.Unlock()
+		if !current || ctx.Err() != nil {
+			return
 		}
 		s.log.Info("machine cut off", "org", c.org, "machine", c.machine, "why", "its tailnet device no longer holds it")
 		s.disconnect(c.org, c.machine, "its tailnet device is no longer in org "+c.org)
@@ -405,11 +421,14 @@ func (s *Server) registerTailnet(mux *http.ServeMux) {
 
 // tailnetOnly admits a request that came over the tailnet.
 func (s *Server) tailnetOnly(w http.ResponseWriter, r *http.Request) (tailnetCaller, bool) {
-	c, ok := s.fromTailnet(r)
-	if !ok {
+	c, err := s.fromTailnet(r)
+	switch {
+	case errors.Is(err, errNotTailnet):
 		writeError(w, http.StatusForbidden, "not_tailnet", "this server knows machines by their tailnet device; reach it over the tailnet, at "+s.origin(r))
+	case err != nil:
+		unavailable(w)
 	}
-	return c, ok
+	return c, err == nil
 }
 
 // joinable are the orgs a machine on the caller's device can join: the person's own, or for a tagged
@@ -519,8 +538,12 @@ func (s *Server) handleTailnetJoin(w http.ResponseWriter, r *http.Request) {
 // tailnetSignup starts an org for a person on the tailnet, with their machine as its first: what
 // `init` does with the admin token elsewhere. It reports whether it answered the request.
 func (s *Server) tailnetSignup(w http.ResponseWriter, r *http.Request, org, machine string) bool {
-	c, ok := s.fromTailnet(r)
-	if !ok || c.user == nil {
+	c, err := s.fromTailnet(r)
+	if err != nil && !errors.Is(err, errNotTailnet) {
+		unavailable(w)
+		return true
+	}
+	if err != nil || c.user == nil {
 		return false
 	}
 	if s.GrantsOnly {

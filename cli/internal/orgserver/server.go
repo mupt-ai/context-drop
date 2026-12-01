@@ -540,7 +540,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	ctx := r.Context()
 	go s.keepAlive(ctx, conn)
 	if c.node != "" {
-		go s.keepBound(ctx, c)
+		go s.keepBound(ctx, c, connID)
 	}
 	for {
 		var f pool.Frame

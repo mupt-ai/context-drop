@@ -3,6 +3,7 @@ package orgserver
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -298,7 +299,12 @@ func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webC
 		if s.Tailnet {
 			// On a tailnet the connection is the sign-in: there is no session to keep, or to steal.
 			// A tagged device, or a request that came some other way, is nobody.
-			if t, is := s.fromTailnet(r); is && t.user != nil {
+			t, err := s.fromTailnet(r)
+			if err != nil && !errors.Is(err, errNotTailnet) {
+				unavailable(w)
+				return
+			}
+			if err == nil && t.user != nil {
 				c.user, ok = t.user, true
 			}
 		} else if ck, err := r.Cookie(webCookie); err == nil {

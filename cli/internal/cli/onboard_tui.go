@@ -312,14 +312,8 @@ func (s *setupPages) askInvite(bool) (nav, error) {
 	page.problem, s.problem = s.problem, ""
 	n := s.t.run(page)
 	if n == navNext {
-		words := strings.Fields(page.text())
 		p.invite = inviteIn(page.text())
-		// The whole command names the server too.
-		if i := slices.Index(words, "--server"); i >= 0 && i+1 < len(words) {
-			p.server = strings.TrimRight(words[i+1], "/")
-		} else if p.found {
-			p.server = pool.DefaultServer
-		}
+		p.server = inviteServer(page.text(), p.server, p.found)
 	}
 	return n, nil
 }
@@ -334,6 +328,20 @@ func validName(name string) string {
 
 // inviteIn finds the invite in what was pasted: by itself, or inside the command `invite` prints. An
 // org's own join token (cdj_…), which a server's operator hands out, joins the same way.
+// inviteServer is the server a pasted invite is for: the one its whole command names, else the one
+// setup was going to use. A server setup found on the tailnet makes no invites (cdi_), so one of those
+// is for contextdrop.dev, as with no tailnet; an org's join token (cdj_) may well be its own.
+func inviteServer(pasted, server string, found bool) string {
+	words := strings.Fields(pasted)
+	if i := slices.Index(words, "--server"); i >= 0 && i+1 < len(words) {
+		return strings.TrimRight(words[i+1], "/")
+	}
+	if found && strings.HasPrefix(inviteIn(pasted), "cdi_") {
+		return pool.DefaultServer
+	}
+	return server
+}
+
 func inviteIn(pasted string) string {
 	for _, w := range strings.Fields(pasted) {
 		if strings.HasPrefix(w, "cdi_") || strings.HasPrefix(w, "cdj_") {

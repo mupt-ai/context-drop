@@ -694,3 +694,29 @@ func TestAnOlderCLIJoinsATailnetServerByApprovalAndIsBoundToItsDevice(t *testing
 		t.Fatalf("the devbox's credential from another device: %d", code)
 	}
 }
+
+func TestWhenTheServerCannotReadAPersonItSaysSoAndDoesNothingInTheirPlace(t *testing.T) {
+	f := newTailnet(t)
+	// A person the server cannot make an account for: the tailnet named no login.
+	nobody := tailnet.Identity{UserID: "103", Name: "No Login", NodeID: "n-nologin", Node: "nologin"}
+	f.set(nobody)
+
+	resp, err := onDevice(nobody).Get(f.srv.URL + "/v1/tailnet/whoami")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("whoami from a person the server cannot read: %d", resp.StatusCode)
+	}
+	if code := f.console(nobody).call("GET", "me", true, nil, nil); code != http.StatusServiceUnavailable {
+		t.Fatalf("the console for a person the server cannot read: %d", code)
+	}
+	// With the admin token, init must not go on to make an org with no owner instead.
+	if code, why := f.post(onDevice(nobody), "/v1/signup", "admin-secret", map[string]string{"org": "lab", "machine": "laptop"}, nil); code != http.StatusServiceUnavailable {
+		t.Fatalf("init with the admin token from a person the server cannot read: %d %s", code, why)
+	}
+	if f.server.store.HasOrg("lab") {
+		t.Fatal("an org was made for a person the server could not read")
+	}
+}
