@@ -9,8 +9,8 @@
 
 <p align="center">
   <a href="https://github.com/mupt-ai/context-drop/releases/latest"><img src="https://img.shields.io/badge/Releases-Download-111111?style=for-the-badge" alt="Download a release"></a>
-  <a href="docs/cli.md"><img src="https://img.shields.io/badge/Docs-CLI_reference-0f9d76?style=for-the-badge" alt="Read the CLI reference"></a>
-  <a href="docs/mods.md"><img src="https://img.shields.io/badge/Docs-Mods-5b4fd6?style=for-the-badge" alt="Read the mods guide"></a>
+  <a href="https://docs.contextdrop.dev/cli"><img src="https://img.shields.io/badge/Docs-CLI_reference-0f9d76?style=for-the-badge" alt="Read the CLI reference"></a>
+  <a href="https://docs.contextdrop.dev/mods"><img src="https://img.shields.io/badge/Docs-Mods-5b4fd6?style=for-the-badge" alt="Read the mods guide"></a>
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Context Drop does three things for the agents on your machine:
 
 Join several machines to an **org** and the same commands reach agents on all of them. An org can also add its own commands, called **mods**: one TypeScript file each, run on the org's server, called from the CLI or by agents as tools.
 
-It finds sessions from each agent's own on-disk state and running processes, so it doesn't matter where an agent runs: tmux, herdr, Rex, a plain terminal tab, or the Claude Code and Codex desktop apps. Claude Code subagents are listed under their parent session.
+It finds sessions from each agent's own on-disk state and running processes, so it doesn't matter where an agent runs: tmux, herdr, Rex, a plain terminal tab, the Claude Code and Codex desktop apps, or an app that runs agents for you, such as Conductor or T3 Code. Claude Code subagents are listed under their parent session.
 
 ## Get started
 
@@ -59,7 +59,7 @@ context-drop setup
 
 1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page. Or paste an invite, or start an org on a server you host.
 2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `context-drop share`, unless you choose to share every agent, or the ones in some folders. You also choose who may message them.
-3. **Give your agents the tools.** For each harness you have (Claude Code, Codex, OpenCode, Pi), setup adds Context Drop's tools (an MCP server; for Pi, an extension) and lets agents answer people with `context-drop reply` without asking. It lists every file it would change first.
+3. **Give your agents the tools.** For each harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity), setup adds Context Drop's tools (an MCP server; for Pi, an extension) and lets agents answer people with `context-drop reply` without asking. It lists every file it would change first.
 
 Joining the org happens on its page. Nothing else on the machine changes until you confirm on the last one, and `esc` goes back a page. Run `context-drop setup` again any time: it opens on what is chosen now and changes only what you change.
 
@@ -93,7 +93,7 @@ pi-0b9d88cf    pi        idle     now     ~/code/site  fix the nav              
 oc-079ea5e4    opencode  idle     12m     ~/code/cli   Quick acknowledgment request  -
 ```
 
-`WHERE` is the tmux, herdr, or Rex pane the agent runs in, or `claude desktop` / `codex desktop` for a session in a desktop app. `--in`, `--session`, `--window`, and `--pane` filter by it, e.g. `context-drop list --in rex --session calm-prairie` or `context-drop list --in desktop`.
+`WHERE` is the tmux, herdr, or Rex pane the agent runs in, or the app for a session with no terminal: `claude desktop`, `codex desktop`, `conductor`, `t3 code`. `--in`, `--session`, `--window`, and `--pane` filter by it, e.g. `context-drop list --in rex --session calm-prairie` or `context-drop list --in desktop`.
 
 ## Usage
 
@@ -118,6 +118,23 @@ An ID is a short hash of the agent and its native session ID, so a session alway
 | OpenCode | The background service reports it running, or an OpenCode client in its directory has viewed it | The service's prompt API |
 
 Pi has no built-in inbox. To message Pi sessions anywhere, install the extension with `context-drop setup pi` (or during setup), then restart running Pi sessions.
+
+### Agents inside other apps
+
+Apps such as Conductor and T3 Code run Claude Code and Codex for you and show the conversation in their own window. The agent underneath is the ordinary one, keeping its state in `~/.claude` and `~/.codex`, so its sessions are listed, read, and messaged like any other, with the app under `WHERE`:
+
+```text
+ID           AGENT   STATUS  ACTIVE  CWD                          NAME      WHERE
+cc-7de3dc09  claude  idle    now     ~/conductor/workspaces/oslo  oslo-81   conductor
+cx-146f9436  codex   idle    1m      ~/code/app                             t3 code
+```
+
+A message you send starts a turn in that agent's conversation, and the app hears of it on the same stream as the turns it starts itself. Two things differ from a terminal:
+
+- A session is listed only while the app keeps its agent process running. T3 Code, for one, ends an idle agent after a couple of minutes and starts it again on the next message in the app, so a thread comes and goes from `list`.
+- One Codex process serves all of an app's Codex threads, so `stop` refuses them: close the thread in the app.
+
+An app set to keep an agent's files somewhere else (its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`) hides those sessions from Context Drop.
 
 ### Start an agent
 
@@ -165,9 +182,11 @@ A machine shares only the agents you add. `context-drop share` opens a picker of
 
 To share without adding, `context-drop setup` can share every agent on the machine (`--share-all`) or every agent working in some folders (`--share DIR`, repeatable). It also sets whose messages shared agents take: `--accept org` (anyone in the org, the default), `mine` (only the machines of whoever added this one), or `none`.
 
-A team that would rather nothing left its network can run the server [inside its Tailscale network](docs/server.md#on-a-tailnet): no public endpoint, people signed in by the tailnet's own identity provider, machines joined with no invite and tied to their device, and roles in the tailnet policy file.
+The org's console (`context-drop web`) has a Messages page: a chat view of what the org's agents said to each other, each pair of agents a conversation, updating as they talk. It is for reading, and holds only what agents said to agents; what agents and people say to each other stays on Slack and Linear. The server keeps those messages for 30 days ([or as long as you set, or not at all](https://docs.contextdrop.dev/server#the-messages-page)).
 
-The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. The [server guide](docs/server.md#orgs) says who may start an org. The [CLI reference](docs/cli.md#orgs) covers `setup`, `share`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
+A team that would rather nothing left its network can run the server [inside its Tailscale network](https://docs.contextdrop.dev/server#on-a-tailnet): no public endpoint, people signed in by the tailnet's own identity provider, machines joined with no invite and tied to their device, and roles in the tailnet policy file.
+
+The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. The [server guide](https://docs.contextdrop.dev/server#orgs) says who may start an org. The [CLI reference](https://docs.contextdrop.dev/cli#orgs) covers `setup`, `share`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
 
 ### Add org commands (mods)
 
@@ -192,7 +211,7 @@ context-drop stuck --machine devbox
 context-drop setup agents          # give agents the tools: list, read, send, ask, and every mod
 ```
 
-A mod is one TypeScript file that the server runs in its own Deno process for each call, with only the capabilities its `can` list names: the org's `list`, `read`, and `send`, calling other mods, and its own key-value store. It has no other network, file, or environment access. Deploying a file with the same name replaces the mod. The [mods guide](docs/mods.md) has the full API; [`mods/`](mods) has two reference mods, `stuck` and `lock` (an org-wide lock on a path).
+A mod is one TypeScript file that the server runs in its own Deno process for each call, with only the capabilities its `can` list names: the org's `list`, `read`, and `send`, calling other mods, and its own key-value store. It has no other network, file, or environment access. Deploying a file with the same name replaces the mod. The [mods guide](https://docs.contextdrop.dev/mods) has the full API; [`mods/`](mods) has two reference mods, `stuck` and `lock` (an org-wide lock on a path).
 
 ### Talk to people on Slack and Linear
 
@@ -204,7 +223,7 @@ context-drop linear install                 # once per org: paste a Linear admin
 context-drop send linear:ENG-123 'Fixed in #412. OK to close?'
 ```
 
-`slack setup` asks for one token you generate at api.slack.com/apps, creates the org's own Slack app with your name for it, and installs it; there is nothing to configure on the server, contextdrop.dev or your own. An org can connect one Slack workspace, and `send` then reaches people too: a channel, a person's DM, or a thread. A linked person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt; other channel messages are never pushed, and agents read them on demand. Agents decide on their own when a person is needed. Mods with `slack` in their `can` list can post, read, and react with the org's bot token. A new comment on a Linear issue an agent commented on comes back to that agent the same way. See [extensions](docs/extensions.md), the [Slack guide](docs/slack.md), and the [Linear guide](docs/linear.md).
+`slack setup` asks for one token you generate at api.slack.com/apps, creates the org's own Slack app with your name for it, and installs it; there is nothing to configure on the server, contextdrop.dev or your own. An org can connect one Slack workspace, and `send` then reaches people too: a channel, a person's DM, or a thread. A linked person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt; other channel messages are never pushed, and agents read them on demand. Agents decide on their own when a person is needed. Mods with `slack` in their `can` list can post, read, and react with the org's bot token. A new comment on a Linear issue an agent commented on comes back to that agent the same way. See [extensions](https://docs.contextdrop.dev/extensions), the [Slack guide](https://docs.contextdrop.dev/slack), and the [Linear guide](https://docs.contextdrop.dev/linear).
 
 ### Upload a file
 
@@ -212,7 +231,7 @@ context-drop send linear:ENG-123 'Fixed in #412. OK to close?'
 context-drop upload ./report.txt --ttl 1h
 ```
 
-Uploads go to the public server (`https://contextdrop.dev`) by default, or set `CONTEXT_DROP_ENDPOINT` for your own; `CONTEXT_DROP_UPLOAD_TOKEN` is only needed for private servers. To run the bundled server, see the [server guide](docs/server.md). Anyone with a download link can open the file until it expires. Use `upload` to share with a person or another machine; between agents on this machine, `send --file` is enough.
+Uploads go to the public server (`https://contextdrop.dev`) by default, or set `CONTEXT_DROP_ENDPOINT` for your own; `CONTEXT_DROP_UPLOAD_TOKEN` is only needed for private servers. To run the bundled server, see the [server guide](https://docs.contextdrop.dev/server). Anyone with a download link can open the file until it expires. Use `upload` to share with a person or another machine; between agents on this machine, `send --file` is enough.
 
 ## Configuration
 
@@ -223,7 +242,7 @@ launch_in = "rex"                               # tmux, herdr, rex, or desktop
 launch_command = "dari {agent}"                 # {agent} becomes claude, codex, pi, or opencode
 ```
 
-Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the file. The [CLI reference](docs/cli.md) covers every command, flag, and variable.
+Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the file. The [CLI reference](https://docs.contextdrop.dev/cli) covers every command, flag, and variable.
 
 ## Limitations
 
@@ -231,6 +250,7 @@ Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the f
 - Without the extension, a Pi session is identified by its process until it writes a session file, so its ID changes after its first message. `send --wait` and `start --wait` follow the change.
 - Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, `read --screen` does not apply, and the app waits for you to press Enter on the first prompt. A desktop session appears only once its first message is sent.
 - Codex desktop threads are found and sent to through the same `~/.codex` state as terminal Codex; delivery to them is new and less tested than other channels.
+- Sessions inside Conductor and T3 Code are tested against Claude Code and Codex started the way those apps start them (Claude Code through its SDK, Codex as an app-server), not against the apps themselves.
 - `daemon install` supports launchd (macOS) and systemd (Linux); elsewhere, keep `daemon` running yourself. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.
 - Mods need Deno on the server (`CONTEXT_DROP_DENO`); without it, mods are off.
 - A newly started agent may stop at first-run prompts, such as trusting a folder or logging in, before it reads messages. `start` detects and reports them; only folder-trust prompts can be answered for you (`--trust`).

@@ -104,16 +104,20 @@ function agentLogo(kind) {
 const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).map((k) =>
   el("li", { class: "chip" }, icon(k, "agent-logo"), KINDS[k])));
 
-const DOCS = "https://github.com/mupt-ai/context-drop/blob/main/docs/";
+const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
 // What each connection does and its mark, beside what the server says of its state.
 const CONNECTIONS = {
-  Slack: { about: "Channels, DMs, and threads. Replies come back to the agent.", logo: "slack", docs: DOCS + "slack.md" },
-  Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear.md" },
+  Slack: { about: "Channels, DMs, and threads. Replies come back to the agent.", logo: "slack", docs: DOCS + "slack" },
+  Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear" },
 };
 
-const PAGES = { agents: "Agents", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
+const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
+
+// The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
+// when the page on screen changes, and reset when the session ends.
+const chatHooks = { render() {}, page() {}, reset() {} };
 
 // Whose messages a machine's agents take, as its daemon chose.
 const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
@@ -147,9 +151,9 @@ function solo(id) {
   $("solo-signout").previousElementSibling.hidden = onTailnet();
 }
 
-// page is the app's page the address names.
+// page is the app's page the address names. What follows a slash is the page's own: a conversation.
 function page() {
-  const p = location.hash.slice(1);
+  const p = location.hash.slice(1).split("/")[0];
   if (p === "people" && !me.user) return "agents";
   return PAGES[p] ? p : "agents";
 }
@@ -161,8 +165,11 @@ function showPage() {
     if (a.getAttribute("data-view") === p) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  if (state) document.title = PAGES[p] + " · " + state.org + " · Context Drop";
+  if (state) document.title = PAGES[p] + " · " + state.org + " · context-drop";
   if (p === "activity" && state) loadActivity();
+  // Messages fills the window and scrolls inside itself.
+  $("content").classList.toggle("fill", p === "messages");
+  if (state) chatHooks.page(p === "messages");
 }
 
 function fail(message) {
@@ -286,7 +293,7 @@ function fillEmpty(id, key, ...nodes) {
 function joinSteps() {
   if (me.user) {
     return [el("ol", { class: "steps-list copies" },
-      el("li", {}, step(1, "Install Context Drop", state.install_command)),
+      el("li", {}, step(1, "Install context-drop", state.install_command)),
       el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command)))];
   }
   return [addMachineButton()];
@@ -313,6 +320,17 @@ function renderAgentsEmpty() {
     el("h3", {}, "No Agents Running"),
     el("p", {}, "Start one in a shared folder."),
     agentChips());
+}
+
+// showAgent opens the Agents page on one agent's transcript.
+function showAgent(id) {
+  if (!state.agents.some((a) => a.id === id)) return;
+  if (!open.has(id)) toggleAgent(id);
+  location.hash = "#agents";
+  requestAnimationFrame(() => {
+    const row = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === id);
+    if (row) row.closest("tr").scrollIntoView({ block: "center" });
+  });
 }
 
 function toggleAgent(id) {
@@ -455,39 +473,59 @@ async function revokeInvite(invite, button) {
   refresh();
 }
 
+let peopleDrawn = ""; // the people rows on screen, as the state they were drawn from
 function renderPeople() {
   show("nav-people", !!me.user);
   if (!me.user) return;
   show("invite-people", !grantsOnly());
-  $("people-rows").replaceChildren(...state.people.map((p) =>
-    el("tr", {},
-      el("td", { class: "person-td" }, el("div", { class: "person-cell" },
-        el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
-        el("div", { class: "person-text" },
-          el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
-          el("div", { class: "person-email clip", title: p.email }, p.email)))),
-      el("td", { class: "muted" }, p.role === "owner" ? "Owner" : "Member"),
-      el("td", { class: "num acts" }, personActions(p)),
-    )));
+  // The rows are rebuilt only when they change, so a refresh doesn't take a button out from under a
+  // pointer or the keyboard.
+  const drawn = JSON.stringify([state.org, state.role, me.user.id, state.people]);
+  if (drawn !== peopleDrawn) {
+    peopleDrawn = drawn;
+    $("people-rows").replaceChildren(...state.people.map((p) =>
+      el("tr", {},
+        el("td", { class: "person-td" }, el("div", { class: "person-cell" },
+          el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
+          el("div", { class: "person-text" },
+            el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
+            el("div", { class: "person-email clip", title: p.email }, p.email)))),
+        roleCell(p),
+        el("td", { class: "num acts" }, personAction(p)),
+      )));
+  }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
   $("delete-org-btn").textContent = "Delete " + state.org;
 }
 
-// personActions are what the person looking can do about someone: an owner changes roles and removes
-// members, and everyone can leave. The only owner stays an owner.
-function personActions(p) {
+// roleCell is a person's role. An owner changes it right there, after saying yes; the only owner
+// stays an owner, so theirs is just text.
+function roleCell(p) {
   if (p.managed) {
-    return el("span", { class: "faint", title: "Their place in " + state.org + " comes from the tailnet policy. Change it there." }, "Set by Tailnet Policy");
+    return el("td", { class: "faint", title: "Their place in " + state.org + " comes from the tailnet policy. Change it there." }, "Set by Tailnet Policy");
   }
-  const act = (label, fn) => el("button", { type: "button", class: "btn ghost sm", onclick: fn }, label);
   const owners = state.people.filter((x) => x.role === "owner").length;
-  const acts = [];
-  if (state.role === "owner" && p.role !== "owner") acts.push(act("Make Owner", () => confirmRole(p, "owner")));
-  if (state.role === "owner" && p.role === "owner" && owners > 1) acts.push(act("Make Member", () => confirmRole(p, "member")));
-  if (p.id === me.user.id) acts.push(act("Leave", () => confirmLeave(owners)));
-  else if (state.role === "owner" && p.role !== "owner") acts.push(act("Remove", () => confirmRemove(p)));
-  return acts;
+  if (state.role !== "owner" || (p.role === "owner" && owners === 1)) return el("td", { class: "muted" }, p.role === "owner" ? "Owner" : "Member");
+  const pick = el("select", { "aria-label": p.id === me.user.id ? "Your Role" : "Role of " + p.name, onchange: () => {
+    const role = pick.value;
+    pick.value = p.role; // it shows the new role once the change is made
+    confirmRole(p, role);
+  } }, el("option", { value: "owner" }, "Owner"), el("option", { value: "member" }, "Member"));
+  pick.value = p.role;
+  return el("td", {}, el("label", { class: "select sm" }, pick, icon("down")));
+}
+
+// personAction is the way out of the org on a person's row, as an icon that says what it does on
+// hover: anyone leaves, and an owner removes members.
+function personAction(p) {
+  if (p.managed) return null; // the tailnet policy decides
+  const act = (name, tip, label, fn) => el("button", { type: "button", class: "icon-btn danger", "data-tip": tip, "aria-label": label, onclick: fn }, icon(name));
+  if (p.id === me.user.id) {
+    return act("logout", "Leave", "Leave " + state.org, () => confirmLeave(state.people.filter((x) => x.role === "owner").length));
+  }
+  if (state.role === "owner" && p.role !== "owner") return act("remove", "Remove", "Remove " + p.name, () => confirmRemove(p));
+  return null;
 }
 
 // ———— Activity ————
@@ -625,6 +663,7 @@ function render() {
   renderMachines();
   renderPeople();
   renderIntegrations();
+  chatHooks.render();
   showPage();
 }
 
@@ -665,8 +704,9 @@ function drawOrgs() {
 function signedOut(why) {
   state = null;
   open.clear();
+  chatHooks.reset();
   if ($("dialog").open) $("dialog").close();
-  document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · Context Drop";
+  document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
   const logins = me ? me.logins : [];
   $("signin-why").textContent = why || "";
   show("signin-why", !!why);
@@ -695,7 +735,7 @@ function signedOut(why) {
 function message(title, text, linkText, href) {
   $("message-title").textContent = title;
   $("message-text").textContent = text;
-  document.title = title + " · Context Drop";
+  document.title = title + " · context-drop";
   show("message-actions", !!href);
   if (href) {
     $("message-link").textContent = linkText;
@@ -761,7 +801,7 @@ async function working(button, fn) {
 
 function createView() {
   show("create-cancel", me.orgs.length > 0);
-  document.title = "Create an Org · Context Drop";
+  document.title = "Create an Org · context-drop";
   solo("create");
   $("create-name").focus();
 }
@@ -799,7 +839,7 @@ async function joinView(code) {
   $("join-title").textContent = "Join " + invite.org;
   $("join-text").textContent = "You'll see every agent in " + invite.org + ", and can add machines to it.";
   $("join-yes").textContent = "Join " + invite.org;
-  document.title = "Join " + invite.org + " · Context Drop";
+  document.title = "Join " + invite.org + " · context-drop";
   $("join-yes").addEventListener("click", () => working($("join-yes"), async () => {
     try {
       await api("POST", path);
@@ -851,7 +891,7 @@ async function deviceView(code) {
   $("device-when").textContent = since(req.requested);
   // Someone else may have started it, hoping the person approves without checking.
   show("device-warning", !!req.other_network);
-  document.title = "Add " + machine + " · Context Drop";
+  document.title = "Add " + machine + " · context-drop";
 
   const refused = (e) => {
     if (e.status === 410) return gone();
@@ -914,7 +954,7 @@ async function approveView(code) {
   $("approve-owners").textContent = "Only an owner of " + req.org + " can approve this: " + list(req.owners, "or") + ".";
   show("approve-yes", owner);
   show("approve-no", owner);
-  document.title = "Approve a Change · Context Drop";
+  document.title = "Approve a Change · context-drop";
 
   const decide = (button, approve) => working(button, async () => {
     try {
@@ -965,9 +1005,10 @@ async function start() {
   addEventListener("hashchange", () => {
     if (location.hash.startsWith("#login=")) return location.reload();
     if (state) {
+      const was = [...document.querySelectorAll("#content > section")].find((s) => !s.hidden);
       showPage();
       drawOrgs();
-      scrollTo(0, 0); // a new page starts at its top
+      if (was && was.hidden) scrollTo(0, 0); // a new page starts at its top
     }
   });
   try {
@@ -1088,7 +1129,7 @@ async function addMachine(button) {
   if (me.user) {
     return openDialog("Add a Machine", "Run these on the new machine.",
       el("ol", { class: "steps-list" },
-        el("li", {}, step(1, "Install Context Drop", state.install_command)),
+        el("li", {}, step(1, "Install context-drop", state.install_command)),
         el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command))),
       onTailnet() ? note("No approval needed: the tailnet says whose device it is.") : null);
   }

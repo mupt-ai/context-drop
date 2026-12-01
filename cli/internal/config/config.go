@@ -245,6 +245,9 @@ type ServerConfig struct {
 	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
 	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
 	ConsoleURL string
+	// MessageDays is how many days the server keeps what agents said to each other, for the console's
+	// Messages page; 0 keeps none.
+	MessageDays int
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -330,6 +333,12 @@ func LoadServerConfig() (ServerConfig, error) {
 		return cfg, fmt.Errorf("CONTEXT_DROP_TAILSCALE_FUNNEL and CONTEXT_DROP_TAILSCALE_GRANTS_ONLY need CONTEXT_DROP_TAILSCALE=true")
 	}
 	var err error
+	cfg.MessageDays = 30
+	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MESSAGE_DAYS")); v != "" {
+		if cfg.MessageDays, err = strconv.Atoi(v); err != nil || cfg.MessageDays < 0 {
+			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
+		}
+	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_PROXY_HOPS must be a whole number of proxies, got %q", v)

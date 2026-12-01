@@ -61,8 +61,11 @@ type Server struct {
 	// (default a minute).
 	BoundCheck   time.Duration
 	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
-	signups      limiter
-	devices      limiter
+	// ChatKept is how long messages between agents are kept for the console's Messages page (default
+	// DefaultChatKept); zero or less keeps none.
+	ChatKept time.Duration
+	signups  limiter
+	devices  limiter
 
 	mu       sync.Mutex
 	machines map[key]*machine // the connections this server holds
@@ -86,7 +89,7 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID()}
+	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), ChatKept: DefaultChatKept}
 	s.relay.s = s
 	if store.db.PG {
 		s.relay.dsn = store.db.DSN
@@ -122,6 +125,9 @@ func (s *Server) Run(ctx context.Context) {
 			}
 		case <-sweep.C:
 			if err := s.store.Sweep(); err != nil {
+				s.log.Warn("sweep", "err", err)
+			}
+			if err := s.store.sweepChat(s.ChatKept); err != nil {
 				s.log.Warn("sweep", "err", err)
 			}
 		}
@@ -196,6 +202,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
+	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
@@ -816,12 +823,22 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.mod == nil {
 		origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
 	}
+	// An agent's question shows in the console while it is being answered, then with its answer.
+	kept := ""
+	if replyTo != "" && c.mod == nil && s.keepsChat() {
+		describe := s.chatAgents(c.org)
+		kept = s.keepMessage(c.org, ChatMessage{Kind: chatAsk, From: describe(replyTo), To: describe(in.ID), Text: in.Question})
+	}
 	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: from, ReplyTo: replyTo, Origin: origin})
 	s.recordMessage(r, c.org, c.actor(replyTo), in.ID, "ask", perr)
 	if perr != nil {
+		s.answerMessage(c.org, kept, "", perr)
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
 	}
+	var res pool.AskResult
+	_ = json.Unmarshal(out, &res)
+	s.answerMessage(c.org, kept, res.Answer, nil)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }
@@ -964,6 +981,21 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		}()
 	}
 	wg.Wait()
+	// What one agent said to others is kept for the console; a group send is kept once for each of them.
+	if replyTo != "" && c.mod == nil && s.keepsChat() {
+		describe := s.chatAgents(c.org)
+		batch := ""
+		if len(targets) > 1 {
+			batch = newID()
+		}
+		for i, id := range targets {
+			m := ChatMessage{Kind: chatSend, From: describe(replyTo), To: describe(id), Text: in.Text, Via: results[i].Via, Error: results[i].Error}
+			if batch != "" {
+				m.Batch, m.BatchSize = batch, len(targets)
+			}
+			s.keepMessage(c.org, m)
+		}
+	}
 	if len(results) == 1 && results[0].Error != nil && in.Target.ID != "" {
 		writeError(w, statusFor(results[0].Error), results[0].Error.Code, results[0].Error.Message)
 		return

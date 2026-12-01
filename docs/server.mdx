@@ -1,6 +1,10 @@
-# Server and self-hosting
+---
+title: "Server and Self-Hosting"
+description: "Run your own server: one binary, no database to run."
+icon: "server"
+---
 
-The Context Drop server is a self-hosted TTL file store. It exposes health checks, one optionally authenticated upload endpoint, and opaque public download URLs. It has no chains, machine pairing, inboxes, handoffs, listing, pull, or delete APIs.
+The context-drop server is a self-hosted TTL file store. It exposes health checks, one optionally authenticated upload endpoint, and opaque public download URLs. It has no chains, machine pairing, inboxes, handoffs, listing, pull, or delete APIs.
 
 ## Self-host in a minute
 
@@ -79,7 +83,7 @@ CONTEXT_DROP_MAX_BYTES=26214400 \
 (cd cli && go run ./cmd/context-drop-server)
 ```
 
-The GCS backend uses normal Google Cloud authentication. Put production deployments behind HTTPS and pass the upload token through your platform's secret manager. The token is never logged by Context Drop.
+The GCS backend uses normal Google Cloud authentication. Put production deployments behind HTTPS and pass the upload token through your platform's secret manager. The token is never logged by context-drop.
 
 ## Docker
 
@@ -113,13 +117,14 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_PROXY_HOPS` | behind a proxy | `0` | Trusted proxies appending to `X-Forwarded-For`; the client is the entry that many from the right. |
 | `CONTEXT_DROP_ADMIN_TOKEN` | to create orgs | unset | Bearer token for `POST /v1/orgs` and `POST /v1/orgs/{org}/join-token`; unset disables both. |
 | `CONTEXT_DROP_OPEN_SIGNUP` | no | unset | `true` lets anyone start an org with `context-drop init`, 5 an hour from each address. |
+| `CONTEXT_DROP_MESSAGE_DAYS` | no | `30` | Days the server keeps what agents said to each other, for the console's [Messages page](#the-messages-page); `0` keeps none. |
 | `CONTEXT_DROP_DATABASE_URL` | no | unset | Postgres URL or DSN. Servers sharing one database act as one server; unset uses SQLite (`CONTEXT_DROP_ORG_STATE`). `context-drop-server import ORGS_JSON [MODS_DIR]` copies an older server's state in. |
 | `CONTEXT_DROP_ORG_STATE` | no | `<data dir>/orgs.db` | SQLite database of orgs, joined machines (credentials stored as hashes), and extensions' state. An `orgs.json` beside it from an older server is imported once. With GCS storage it is copied to `state/` in the bucket every 5 minutes when it changed, and restored from there when the disk has none. |
-| `CONTEXT_DROP_DENO` | for mods | `deno` on PATH | Deno executable that runs [mods](mods.md); without it, mods are off. |
+| `CONTEXT_DROP_DENO` | for mods | `deno` on PATH | Deno executable that runs [mods](/mods); without it, mods are off. |
 | `CONTEXT_DROP_MODS_DIR` | no | `<data dir>/mods` | Deployed mods and their key-value data. |
-| `CONTEXT_DROP_TOKEN_KEY` | with Postgres or GCS | `token.key` beside the SQLite database | Seals the apps and tokens [extensions](extensions.md) store; changing it disconnects every org. A server on its own disk makes one on first start (back it up with the database); with Postgres or GCS backups, unset turns Slack and Linear off. `CONTEXT_DROP_SLACK_KEY` is its older name. |
-| `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | for the Linear app | unset | The [Linear](linear.md) OAuth app; without it, orgs connect Linear with an API key. |
-| `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](slack.md#a-shared-app) for every org. Without it, orgs make their own with `slack setup`. |
+| `CONTEXT_DROP_TOKEN_KEY` | with Postgres or GCS | `token.key` beside the SQLite database | Seals the apps and tokens [extensions](/extensions) store; changing it disconnects every org. A server on its own disk makes one on first start (back it up with the database); with Postgres or GCS backups, unset turns Slack and Linear off. `CONTEXT_DROP_SLACK_KEY` is its older name. |
+| `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | for the Linear app | unset | The [Linear](/linear) OAuth app; without it, orgs connect Linear with an API key. |
+| `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](/slack#a-shared-app) for every org. Without it, orgs make their own with `slack setup`. |
 | `CONTEXT_DROP_SLACK_CLIENT_SECRET` | with the client ID | — | The shared app's client secret. |
 | `CONTEXT_DROP_SLACK_SIGNING_SECRET` | with the client ID | — | Verifies events the shared app sends to `/v1/slack/events`. |
 | `CONTEXT_DROP_GITHUB_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A GitHub OAuth app people [sign in](#sign-in) with. |
@@ -143,14 +148,26 @@ context-drop invite    # prints the join command for the next machine
 
 With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start an org without the admin token, up to 5 an hour from each address. Without it and without an admin token, nobody can start one. Members make invites (`context-drop invite`, or the dashboard): each adds one machine, within 24 hours. An owner sees the invites nobody has used and can revoke them. `POST /v1/orgs` with the admin token still makes an org with an org-wide join token (`POST /v1/orgs/acme/join-token` replaces it), for scripts.
 
-Each org has a dashboard at the root of the server (`/`), which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages (as `context-drop read` prints them: each run of tool calls cut to its last four, counting the rest, so a busy agent's transcript stays small), invites, Slack and Linear, and the org's activity.
+Each org has a dashboard at the root of the server (`/`), which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages (as `context-drop read` prints them: each run of tool calls cut to its last four, counting the rest, so a busy agent's transcript stays small), what agents said to each other (the [Messages page](#the-messages-page)), invites, Slack and Linear, and the org's activity.
 
 Getting a machine into an org is close to running commands on every machine in it, since a message becomes an agent's next prompt. So:
 
 - **Invites are single-use**: one machine (24 hours) or one person (7 days) each.
-- **Each machine chooses whose messages it takes** (`--accept`, see the [CLI reference](cli.md#orgs)), and its daemon enforces it.
-- **Machines can be removed** from the console (an owner removes any, a member the ones they added) and by other machines with `context-drop machines rm` (see the [CLI reference](cli.md#context-drop-machines-rm-name---yes) for which). The credential stops working, its dashboard sessions end, invites it made that nobody used are revoked (as are a removed person's), and the daemon is disconnected at once and told who removed it. On several servers sharing Postgres, a daemon held by another server is disconnected within a heartbeat or two (10 to 20 seconds), and is told the same. A console session opened from a machine (a server with no sign-in) removes what its machine may.
-- **The Activity page** lists, for anyone in the org: the org's creation, machines joining (and how: invite, approval and by whom, `init`, or the join token), leaving, and being removed (by which person or machine), invites made and revoked, people joining, leaving, being removed, and being made an owner or a member, what machines asked an owner to approve and who approved or turned it down, console sign-ins, Slack and Linear connected or disconnected, and every message between agents by time, sender, recipient, and kind (send, ask, or a person's reply), with whether it was refused. Never what a message said. Each row keeps the address the request came from, where there was one. Rows are kept 90 days. An invite that was used is recorded as the join it made.
+- **Each machine chooses whose messages it takes** (`--accept`, see the [CLI reference](/cli#orgs)), and its daemon enforces it.
+- **Machines can be removed** from the console (an owner removes any, a member the ones they added) and by other machines with `context-drop machines rm` (see the [CLI reference](/cli#context-drop-machines-rm-name---yes) for which). The credential stops working, its dashboard sessions end, invites it made that nobody used are revoked (as are a removed person's), and the daemon is disconnected at once and told who removed it. On several servers sharing Postgres, a daemon held by another server is disconnected within a heartbeat or two (10 to 20 seconds), and is told the same. A console session opened from a machine (a server with no sign-in) removes what its machine may.
+- **The Activity page** lists, for anyone in the org: the org's creation, machines joining (and how: invite, approval and by whom, `init`, or the join token), leaving, and being removed (by which person or machine), invites made and revoked, people joining, leaving, being removed, and being made an owner or a member, what machines asked an owner to approve and who approved or turned it down, console sign-ins, Slack and Linear connected or disconnected, and every message between agents by time, sender, recipient, and kind (send, ask, or a person's reply), with whether it was refused. Never what a message said; that is the [Messages page](#the-messages-page), which is kept a shorter time and can be turned off. Each row keeps the address the request came from, where there was one. Rows are kept 90 days. An invite that was used is recorded as the join it made.
+
+### The Messages page
+
+Messages is a chat view of what the org's agents said to each other, for people to read. Nobody types there. Each pair of agents is a conversation; All Messages is every conversation in one feed.
+
+- **What is in it:** every message one agent sent another with `send` (one row for each agent a group send reached), and every question asked with `ask`, with the answer that came back from the other agent's transcript. A message that was refused or not delivered is kept with the reason.
+- **What is not:** anything a person, a mod, or someone on Slack or Linear sent an agent, and anything an agent sent to people. Those conversations stay on Slack and Linear.
+- **While it is open** it follows along: new messages arrive within two seconds, a question shows while it is being answered, and the agent whose turn it is shows as working or blocked. Search finds agents and message text, and each message has a link that opens the console on it.
+- **Agents on one machine** message each other without the server, so the CLI that sent the message reports it afterwards (`POST /v1/{org}/messages`). It reports only when both agents are ones the machine shares with the org; a message to or from an agent that is not shared never leaves the machine. A CLI from before this page reports nothing, so its machine's own conversations are missing until it updates.
+- **Who reads it:** anyone who can open the org's console, the same people and machine sessions who can read every shared agent's transcript.
+
+Unlike the Activity page, this keeps what was said. Messages are stored in the server's database as they were sent, for `CONTEXT_DROP_MESSAGE_DAYS` days (30 unless set), and are deleted with the org. Set it to `0` and the server keeps none: agents message each other as before, the page says so, and Activity still lists who messaged whom.
 
 ### Sign-in
 
@@ -225,7 +242,7 @@ The policy file can also say who is in which org, as an [app capability](https:/
 ```
 
 - A person is in each org a grant names, as `owner` or `member` (the default). The org is made when the first of them shows up. With two grants for one org, owner wins. A `member` grant never demotes someone who is already an owner from outside the policy, such as whoever started the org with `init`: they stay an owner, changeable in the console.
-- The policy's people are the policy's: the console shows them as set by the tailnet policy and will not change their role or remove them. Change the grant, and the next request from that person follows it. Remove it, and they are out of the org, their machines with them.
+- The policy's people are the policy's: the console shows them as set by the tailnet policy and will not change their role or remove them. Change the grant, and the next request from that person follows it. Remove it, and they are out of the org, their machines with them. That holds for an owner too, even the last one: the policy wins, so when it names owners at all, have it name one for each org, since nobody in the console can make an owner of an org that has none.
 - A tagged device belongs to no person, so it joins only an org a grant names, and only one that exists. Its machine is nobody's. It loses its place with the grant.
 - People with no grant can still start an org and be invited to one in the console, as above. With `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY=true` they cannot: the policy file is the only way into an org, and someone it does not name can do nothing here.
 - A grant the server cannot read grants nothing: a role other than `owner` or `member`, or an org name it would not accept, is logged and skipped.
@@ -235,11 +252,12 @@ The activity log says what the policy did, as `the tailnet policy`, and which pe
 
 ### Slack and Linear on a tailnet
 
-Slack and Linear deliver webhooks from the internet, which cannot reach a tailnet. `CONTEXT_DROP_TAILSCALE_FUNNEL=true` opens a second listener through [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), on the same name, that serves only what their servers call: the event webhooks, which are signed, and the pictures Slack shows beside agents' messages. The console, the API, and every org's routes are not found there. The policy file must give the server the `funnel` node attribute. [Slack](slack.md) and [Linear](linear.md) say what each makes public. Without Funnel their webhooks cannot arrive, so nothing a person writes there reaches an agent: turn it on before connecting either.
+Slack and Linear deliver webhooks from the internet, which cannot reach a tailnet. `CONTEXT_DROP_TAILSCALE_FUNNEL=true` opens a second listener through [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), on the same name, that serves only what their servers call: the event webhooks, which are signed, and the pictures Slack shows beside agents' messages. The console, the API, and every org's routes are not found there. The policy file must give the server the `funnel` node attribute. [Slack](/slack) and [Linear](/linear) say what each makes public. Without Funnel their webhooks cannot arrive, so nothing a person writes there reaches an agent: turn it on before connecting either.
 
 ### What a tailnet does not change
 
 - It is still one server that reads every message it relays; here it is yours. End-to-end encryption between machines is not part of this.
+- It keeps what agents say to each other for the [Messages page](#the-messages-page), 30 days unless `CONTEXT_DROP_MESSAGE_DAYS` says otherwise, in its database on the server's disk. Set it to `0` to keep none.
 - A message still becomes an agent's next prompt. The tailnet says who sent it, not whether to act on it: `--accept` and owners' approvals matter as much as before.
 - One server only. Its tailnet device keys live in `CONTEXT_DROP_TAILSCALE_DIR`, so it cannot run on Cloud Run or behind a load balancer.
 - Tailscale's client uploads its own diagnostic logs (about the connection, never what Context Drop carries) to Tailscale unless `TS_NO_LOGS_NO_SUPPORT=true` is set.
@@ -251,6 +269,6 @@ Moving a server that already has orgs into a tailnet changes its address, so its
 
 `https://contextdrop.dev` runs on Cloud Run (service `context-drop` in GCP project `context-drop`, us-central1, 1–2 servers) with its state in Cloud SQL Postgres (`context-drop:us-central1:context-drop`, daily backups and point-in-time recovery). Servers share everything through the database, including which machine is connected to which server; a call for a machine on another server is relayed through Postgres. Drops are stored in the `context-drop-prod` bucket. Each release deploys itself: pushing a `v*` tag on main publishes the CLI (`release.yml`) and then runs `deploy.yml`, which builds the server image and runs `deploy/cloudrun/deploy.sh` as the `github-actions-deploy` service account through Workload Identity Federation. Run the Deploy workflow by hand from main to redeploy, or `deploy/cloudrun/deploy.sh` from your machine. DNS for contextdrop.dev and console.contextdrop.dev points at the service's domain mappings; the console is the dashboard and contextdrop.dev the home page and API.
 
-`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`), and the [sign-in](#sign-in) apps (`context-drop-github-client-id`, `-github-client-secret`, `context-drop-google-client-id`, `-google-client-secret`) when they exist. The token key turns on [Slack](slack.md) (orgs make their own apps) and [Linear](linear.md). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read context-drop --project context-drop --region us-central1`.
+`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`), and the [sign-in](#sign-in) apps (`context-drop-github-client-id`, `-github-client-secret`, `context-drop-google-client-id`, `-google-client-secret`) when they exist. The token key turns on [Slack](/slack) (orgs make their own apps) and [Linear](/linear). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read context-drop --project context-drop --region us-central1`.
 
 The `dari` org's join token is in Secret Manager as `context-drop-join-dari`.

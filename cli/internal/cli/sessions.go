@@ -49,8 +49,8 @@ func newListCommand() *cobra.Command {
 		Long: "List every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine, including subagents.\n" +
 			"IDs are deterministic: the same session always gets the same ID.\n\n" +
 			"Sessions are found from their processes, wherever they run. WHERE shows the tmux, herdr, or rex pane a\n" +
-			"session runs in, or the desktop app (claude desktop, codex desktop) hosting it; --in, --session, --window,\n" +
-			"and --pane keep only the sessions in that place.\n\n" +
+			"session runs in, or the app (claude desktop, codex desktop, conductor, t3 code) hosting it; --in,\n" +
+			"--session, --window, and --pane keep only the sessions in that place.\n\n" +
 			"Once this machine is in an org (`context-drop setup`), list shows every agent the org's machines share,\n" +
 			"with IDs like <machine>/<session>; --machine and --cwd narrow it. --local shows every session on this\n" +
 			"machine as before, with a NETWORK column: `added` for the ones you put on the org's network with\n" +
@@ -382,8 +382,11 @@ func newSendCommand() *cobra.Command {
 				return err
 			}
 			opts := agents.SendOptions{From: from}
+			// report tells the org's console what an agent here said to other agents here.
+			report := func([]sentTo) {}
 			if me, err := agents.Self(cmd.Context(), env, idx, selfPID()); err == nil {
 				opts.ReplyTo = me.ID
+				report = func(to []sentTo) { reportSent(cmd.Context(), me, "send", text, "", to) }
 			}
 			var targets []agents.Session
 			if all {
@@ -404,6 +407,7 @@ func newSendCommand() *cobra.Command {
 				prior int
 			}
 			var delivered []sent
+			var outcomes []sentTo
 			var failed int
 			for _, target := range targets {
 				since := time.Now().Add(-5 * time.Second)
@@ -412,8 +416,10 @@ func newSendCommand() *cobra.Command {
 					prior = priorMatches(cmd.Context(), env, providers, idx, target, text, since)
 				}
 				got, err := agents.Send(cmd.Context(), env, providers, idx, target, text, opts)
+				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, err: err})
 				if err != nil {
 					if !all {
+						report(outcomes)
 						return err
 					}
 					fmt.Fprintf(cmd.ErrOrStderr(), "failed to send to %s: %v\n", target.ID, err)
@@ -427,6 +433,7 @@ func newSendCommand() *cobra.Command {
 				}
 				delivered = append(delivered, sent{got, since, prior})
 			}
+			report(outcomes)
 			if wait {
 				type reply struct {
 					msgs  []agents.Message
@@ -604,10 +611,14 @@ func sendAsk(cmd *cobra.Command, target, question, from string) error {
 		return err
 	}
 	opts := agents.SendOptions{From: from}
-	if me, err := agents.Self(cmd.Context(), env, idx, selfPID()); err == nil {
+	me, selfErr := agents.Self(cmd.Context(), env, idx, selfPID())
+	if selfErr == nil {
 		opts.ReplyTo = me.ID
 	}
 	answer, err := agents.Ask(cmd.Context(), env, providers, s, question, opts)
+	if selfErr == nil {
+		reportSent(cmd.Context(), me, "ask", question, answer, []sentTo{{session: s, err: err}})
+	}
 	if err != nil {
 		return err
 	}

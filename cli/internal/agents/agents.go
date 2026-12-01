@@ -73,8 +73,9 @@ type Session struct {
 	Transcript     string    `json:"transcript,omitempty"`
 	// Delivery names the channel `send` will use.
 	Delivery string `json:"delivery"`
-	// App is the desktop app hosting the session (claude-desktop,
-	// codex-desktop); empty for terminal sessions.
+	// App is the app running the session in place of a terminal: the agent's
+	// own desktop app (claude-desktop, codex-desktop) or one that hosts agents
+	// (conductor, t3-code, an editor); empty for terminal sessions.
 	App string `json:"app,omitempty"`
 	// Location is the tmux, herdr, or rex pane the agent runs in, when known.
 	Location *Location `json:"location,omitempty"`
@@ -191,6 +192,7 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 		}
 		idx.Sessions = append(idx.Sessions, r.sessions...)
 	}
+	nameHosts(ctx, env, idx.Sessions)
 	for i := range idx.Sessions {
 		s := &idx.Sessions[i]
 		if s.ID == "" {

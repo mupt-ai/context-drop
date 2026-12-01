@@ -1,8 +1,12 @@
-# CLI reference
+---
+title: "CLI Reference"
+description: "Every command, flag, and environment variable."
+icon: "terminal"
+---
 
 ## Sessions
 
-Context Drop indexes live Claude Code, Codex, Pi, and OpenCode sessions, plus Claude Code subagents. A session is live while the agent process that owns it runs. Each session gets a deterministic ID: a two-letter agent prefix (`cc`, `cx`, `pi`, `oc`) and the first eight hex digits of `sha256("<agent>:<native id>")`. Claude Code subagents use `<parent native id>/<subagent id>` as their native ID.
+context-drop indexes live Claude Code, Codex, Pi, and OpenCode sessions, plus Claude Code subagents. A session is live while the agent process that owns it runs. Each session gets a deterministic ID: a two-letter agent prefix (`cc`, `cx`, `pi`, `oc`) and the first eight hex digits of `sha256("<agent>:<native id>")`. Claude Code subagents use `<parent native id>/<subagent id>` as their native ID.
 
 A `TARGET` is an ID, a native session ID, a unique prefix of either, or a session name. Ambiguous targets are rejected with the candidates listed.
 
@@ -17,7 +21,7 @@ An org is a pool of agents across many machines. Each machine joins once; from t
 Set this machine up, or change how it is set up. It does three things:
 
 1. **Puts the machine in an org**, one of three ways:
-   - `--join`: a person approves it in their browser. Setup shows a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. Setup waits up to 10 minutes for that, then carries on. The page shows the address the request came from, the machine's OS and Context Drop version, and how long ago it asked, and warns when the request came from another network than the browser's: approve only a machine you just set up yourself. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
+   - `--join`: a person approves it in their browser. Setup shows a link and a code like `ABCD-EFGH`, and opens the link: sign in, check the code matches, pick the org (or name a new one), and approve. Setup waits up to 10 minutes for that, then carries on. The page shows the address the request came from, the machine's OS and context-drop version, and how long ago it asked, and warns when the request came from another network than the browser's: approve only a machine you just set up yourself. On a machine with no browser, open the link on any other device. This needs a server where people sign in, as on contextdrop.dev.
    - `--invite INVITE`: with an invite from `context-drop invite`, and no browser. It is the only way to join on a server that has no sign-in.
    - `--new-org ORG`: start an org with this machine as its first member. A server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`).
 
@@ -80,7 +84,7 @@ Print the command another machine runs to join this machine's org: `context-drop
 
 ### `context-drop web [--print]`
 
-Open the org's dashboard: machines, agents and their latest messages, the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
+Open the org's dashboard: machines, agents and their latest messages, what agents said to each other (see [the Messages page](/server#the-messages-page)), the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
 
 Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first time someone opens an org they joined or started in the last week, the console shows what its agents can do, with what to do first: add a machine and invite people for whoever started it, or add their machine for whoever joined. **What Agents Can Do** in the sidebar shows it again. The first person to join an org that was started from a machine becomes its owner, and from then on [some changes need an owner's approval](#changes-an-owner-approves). On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes. On a server in your tailnet, the link is the console's own address: the tailnet says who opens it.
 
@@ -153,7 +157,7 @@ Owners make these changes without asking anyone: in the console they disconnect 
 
 ### Mods
 
-An org adds its own commands as mods: one TypeScript file each, run on the org's server. The [mods guide](mods.md) covers writing one; these commands manage and call them.
+An org adds its own commands as mods: one TypeScript file each, run on the org's server. The [mods guide](/mods) covers writing one; these commands manage and call them.
 
 #### `context-drop deploy FILE`
 
@@ -169,17 +173,17 @@ Run a mod. Flags fill its input and are converted to the input's types (a repeat
 
 #### Tools for agents
 
-With Context Drop's tools, which `setup` and `setup agents` add, agents get `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools (`read` returns the text `context-drop read` prints, then its cursor). They are told when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue.
+With context-drop's tools, which `setup` and `setup agents` add, agents get `list`, `read`, `send`, `ask`, `slack_read`, `linear_read`, and every mod as tools (`read` returns the text `context-drop read` prints, then its cursor). They are told when the list changes, so a newly deployed mod reaches running agents without a restart. `send` also takes `#channel`, `@person`, or `slack:CHANNEL/TS` to message people on the org's Slack, and `linear:ENG-123` to comment on a Linear issue.
 
 The tools come from `context-drop mcp`, an MCP server on standard input and output that harnesses run. It is not listed in `--help`; to wire a harness by hand, give it that command.
 
 ### Linear
 
-`context-drop linear install | status | read ISSUE | uninstall`. See the [Linear guide](linear.md).
+`context-drop linear install | status | read ISSUE | uninstall`. See the [Linear guide](/linear).
 
 ### Slack
 
-`context-drop slack setup | install | connect | status | allow @PERSON... | disallow @PERSON... | restrict | unrestrict | read TARGET | uninstall | manifest` connects the org to a Slack workspace and manages who may answer agents. `setup` makes the org its own Slack app (`--name` sets its name) from an app configuration token and installs it, once per org; `install` installs it again; `connect` links your own Slack account by signing in with Slack. `send '#channel' MESSAGE`, `send @person MESSAGE`, and `send slack:CHANNEL/TS MESSAGE` post to people; `--wait` prints their first replies. See the [Slack guide](slack.md).
+`context-drop slack setup | install | connect | status | allow @PERSON... | disallow @PERSON... | restrict | unrestrict | read TARGET | uninstall | manifest` connects the org to a Slack workspace and manages who may answer agents. `setup` makes the org its own Slack app (`--name` sets its name) from an app configuration token and installs it, once per org; `install` installs it again; `connect` links your own Slack account by signing in with Slack. `send '#channel' MESSAGE`, `send @person MESSAGE`, and `send slack:CHANNEL/TS MESSAGE` post to people; `--wait` prints their first replies. See the [Slack guide](/slack).
 
 ### `context-drop leave [--force]`
 
@@ -199,9 +203,11 @@ In an org with an owner, [an owner approves it](#changes-an-owner-approves); own
 
 ### `context-drop list [--json] [--agent KIND] [--top-level] [--in MUX] [--session S] [--window W] [--pane P]`
 
-List live sessions with ID, agent, status (`idle`, `working`, `blocked`, `unknown`), last activity, working directory, name, and where it runs. Subagents are listed under their parent. `--json` includes the native ID, parent, PID, TTY, transcript path, the delivery channel `send` will use, `location`, and `app` (`claude-desktop` or `codex-desktop` for a session in a desktop app). A desktop session shows `claude desktop` or `codex desktop` under `WHERE`, and `--in desktop` keeps only those.
+List live sessions with ID, agent, status (`idle`, `working`, `blocked`, `unknown`), last activity, working directory, name, and where it runs. Subagents are listed under their parent. `--json` includes the native ID, parent, PID, TTY, transcript path, the delivery channel `send` will use, `location`, and `app` for a session an app runs in place of a terminal: `claude-desktop` or `codex-desktop` for the agent's own desktop app, or the app that hosts it (`conductor`, `t3-code`, an editor such as `zed`). Such a session shows the app under `WHERE` (`claude desktop`, `t3 code`), and `--in desktop` keeps only those.
 
-Sessions are found from each agent's own state and processes, so an agent is listed wherever it runs, including panes Context Drop did not start. `WHERE` (`location` in JSON) is the tmux, herdr, or Rex pane its process runs in, found from the pane's terminal (tmux) or process tree (herdr, Rex), across every Rex session. It is `-` for a plain terminal tab. `location` has `mux`, `session`, `window`, `pane`, and `label`:
+A host app is named from the session's process: Conductor and T3 Code wherever they are among its ancestors, and any other installed macOS app when no process between it and the agent has a terminal, so an agent you start in a terminal tab is never taken for one its terminal app runs.
+
+Sessions are found from each agent's own state and processes, so an agent is listed wherever it runs, including panes context-drop did not start. `WHERE` (`location` in JSON) is the tmux, herdr, or Rex pane its process runs in, found from the pane's terminal (tmux) or process tree (herdr, Rex), across every Rex session. It is `-` for a plain terminal tab. `location` has `mux`, `session`, `window`, `pane`, and `label`:
 
 | | `session` | `window` | `pane` | `label` |
 | --- | --- | --- | --- | --- |
@@ -239,8 +245,8 @@ Deliver a message into a live session as its next prompt; a busy agent receives 
 Delivery per agent:
 
 - **Claude Code**: the session's peer-messaging socket, authenticated with the token Claude Code publishes in `~/.claude/sessions`. The agent sees the message as coming from another session, named by the sending agent's ID or `--from`. Subagents are reached through their parent, which is asked to forward the message with `SendMessage`; finished subagents stay addressable because `SendMessage` resumes them.
-- **Codex**: `codex queue --thread ID`. Threads served by a private `codex app-server --listen ws://…` (for example a wrapper-launched Codex) are queued against that server using its token file. For a thread in the Codex desktop app, `send` then opens `codex://threads/wake/ID` in the background so the app picks the message up.
-- **Pi**: the socket opened by the Context Drop Pi extension (`context-drop setup pi`). Without the extension, the text is typed into the tmux, herdr, or Rex pane the Pi process runs in. A Pi session without the extension is identified by its process until it writes a session file, then by that file, so its ID changes after its first message; `send --wait` and `start --wait` follow it.
+- **Codex**: `codex queue --thread ID`. Threads served by a private `codex app-server --listen ws://…` (for example a wrapper-launched Codex) are queued against that server using its token file. For a thread in the Codex desktop app, `send` then opens `codex://threads/wake/ID` in the background so the app picks the message up. On a machine with no `codex` on `PATH`, the message is queued with the program that runs the thread, which is how a thread in an app that brings its own Codex (Conductor) is reached.
+- **Pi**: the socket opened by the context-drop Pi extension (`context-drop setup pi`). Without the extension, the text is typed into the tmux, herdr, or Rex pane the Pi process runs in. A Pi session without the extension is identified by its process until it writes a session file, then by that file, so its ID changes after its first message; `send --wait` and `start --wait` follow it.
 - **OpenCode**: `opencode api POST /api/session/ID/prompt` on the background service. Child sessions (subagents) accept messages directly.
 
 ### `context-drop stop [TARGET...] [--all [filters]] [--force] [--timeout D]`
@@ -283,12 +289,14 @@ Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigra
 
 The harness step of [`setup`](#context-drop-setup) by itself. For the agent harnesses installed here it can make two changes, and makes only the ones that are missing:
 
-| Harness | Context Drop's tools | Replies without asking |
+| Harness | context-drop's tools | Replies without asking |
 | --- | --- | --- |
 | Claude Code | `claude mcp add --scope user context-drop -- context-drop mcp` | `Bash(context-drop reply:*)` in `permissions.allow` of `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`). The rest of the file is left as it was. |
 | Codex | `codex mcp add context-drop -- context-drop mcp` | `~/.codex/rules/context-drop.rules` allowing `context-drop reply`. |
 | OpenCode | The MCP server in `~/.config/opencode/opencode.json`. | Nothing: OpenCode runs commands without asking unless you set `permission.bash`; if you have, allow `context-drop reply *` there. |
-| Pi | The Context Drop extension (as `setup pi`), which is how Pi gets Context Drop. | Nothing: Pi does not ask before running commands. |
+| Pi | The context-drop extension (as `setup pi`), which is how Pi gets context-drop. | Nothing: Pi does not ask before running commands. |
+| Muse Code | `muse mcp add context-drop -- context-drop mcp`, which writes `~/.config/muse/settings.json`. | Nothing yet: allow `context-drop reply` in Muse Code yourself. |
+| Antigravity | `agy mcp add context-drop context-drop mcp`, which writes `~/.gemini/config/mcp_config.json`. | Nothing yet: allow `context-drop reply` in Antigravity yourself. |
 
 The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before. At a terminal it is one page: check the harnesses and the two parts, and it lists each file it would change before you confirm. With no terminal it needs `--yes`. `--agents claude,codex` limits the harnesses, `--no-mcp` leaves the tools out (Pi's extension included), and `--no-reply` leaves the permission out. Restart running agents to pick the changes up.
 

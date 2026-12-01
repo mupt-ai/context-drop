@@ -106,6 +106,8 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	// The files the pages use, on every host: the home page shares the dashboard's look.
 	mux.HandleFunc("GET /app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /chat.js", s.webFile("web/chat.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /chat.css", s.webFile("web/chat.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /home.css", s.webFile("web/home.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /mark.svg", handleWebAsset("web/mark.svg", "image/svg+xml"))
@@ -130,6 +132,11 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
 	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(signedIn, s.handleWebRemoveMachine))
 	mux.HandleFunc("GET /api/activity", s.webAPI(signedIn, s.handleWebActivity))
+	mux.HandleFunc("GET /api/chat", s.webAPI(signedIn, s.handleWebChat))
+	mux.HandleFunc("GET /api/chat/messages", s.webAPI(signedIn, s.handleWebChatMessages))
+	mux.HandleFunc("GET /api/chat/message", s.webAPI(signedIn, s.handleWebChatMessage))
+	mux.HandleFunc("GET /api/chat/batch", s.webAPI(signedIn, s.handleWebChatBatch))
+	mux.HandleFunc("GET /api/chat/search", s.webAPI(signedIn, s.handleWebChatSearch))
 }
 
 // onConsole reports whether a request is for the dashboard's host: its own host when it has one, else
@@ -170,6 +177,8 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webHeaders(w)
+	// The home page alone reaches past this server: it reads the repository's star count from GitHub.
+	w.Header().Set("Content-Security-Policy", contentPolicy("https://api.github.com"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
 		"{{install}}", html.EscapeString(installCommand(s.origin(r))),
@@ -195,10 +204,18 @@ func handleInstallScript(w http.ResponseWriter, _ *http.Request) {
 // webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
 func webHeaders(w http.ResponseWriter) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", contentPolicy())
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
+}
+
+// contentPolicy keeps a page to this server's own files, and its requests to this server and the
+// origins named.
+func contentPolicy(connect ...string) string {
+	return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src " +
+		strings.Join(append([]string{"'self'"}, connect...), " ") +
+		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
 func (s *Server) webFile(name, contentType string) http.HandlerFunc {
@@ -682,6 +699,8 @@ type webState struct {
 	Agents       []pool.Agent         `json:"agents"`
 	Integrations []extensions.Summary `json:"integrations"`
 	ModsOn       bool                 `json:"mods_on"`
+	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
+	ChatDays int `json:"chat_days"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -704,7 +723,8 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
-		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}
+		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil,
+		ChatDays: max(0, int(s.ChatKept/(24*time.Hour)))}
 	if role == roleOwner {
 		if out.Invites, err = s.store.PendingInvites(org); err != nil {
 			storeError(w, err)

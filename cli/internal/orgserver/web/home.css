@@ -2,11 +2,17 @@
 
 .site { --gutter: max(24px, calc(50vw - 560px)); }
 .site-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 72px; padding: 0 var(--gutter); border-bottom: 1px solid hsl(var(--border)); }
-.site-top .mark { width: 24px; height: 24px; }
+.site-top .wordmark { gap: 12px; }
+.site-top .mark { width: 36px; height: 36px; }
+.site-top .wordmark-name strong { font-size: 17px; }
+.site-top .wordmark-name span { font-size: 12px; }
 .site-nav { display: flex; align-items: center; gap: 24px; font-size: 13px; }
 .site-nav a:not(.btn) { color: hsl(var(--muted-foreground)); text-decoration: none; border-radius: 4px; }
 .site-nav a:not(.btn):hover { color: hsl(var(--foreground)); }
 .site img { display: block; flex-shrink: 0; }
+/* The GitHub link: its mark and, once GitHub answers, the repository's stars. */
+.btn.stars { gap: 8px; }
+.stars-n { color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
 
 /* ——— The headline band: chevrons drift along its top and bottom; the middle stays calm. ——— */
 .band { position: relative; overflow: hidden; border-bottom: 1px solid hsl(var(--border)); }
@@ -127,6 +133,7 @@
 .site-foot nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 .site-foot a { border-radius: 4px; text-decoration: underline; text-decoration-color: hsl(var(--foreground) / 0.35); text-underline-offset: 4px; }
 .site-foot a:hover { text-decoration-color: currentColor; }
+.foot-name { font-family: var(--mono); font-size: 12px; color: hsl(var(--foreground)); }
 
 @media (max-width: 960px) {
   .band-inner, .row, .row.flip { grid-template-columns: minmax(0, 1fr); gap: 32px; }

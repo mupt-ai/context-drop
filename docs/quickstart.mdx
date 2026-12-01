@@ -1,0 +1,53 @@
+---
+title: "Quickstart"
+description: "Install the CLI, join an org, and message your first agent."
+icon: "bolt"
+---
+
+## 1. Install and set up
+
+```bash
+curl -fsSL https://contextdrop.dev/install.sh | bash
+context-drop setup
+```
+
+`setup` takes a machine from nothing to working, one page per question:
+
+1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page.
+2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `context-drop share`, unless you choose to share every agent, or the ones in some folders.
+3. **Give your agents the tools.** For each harness you have, setup adds context-drop's tools (an MCP server; for Pi, an extension). It lists every file it would change first.
+
+Run `context-drop setup` again any time; it changes only what you change. An agent can run it too: `context-drop setup --join --yes` prints a link and a code for you to approve, then does the rest.
+
+## 2. Find your agents
+
+```bash
+context-drop list
+```
+
+```text
+ID             AGENT     STATUS   ACTIVE  CWD          NAME           WHERE
+cc-6a79295a    claude    working  now     ~/code/app   app-ee         rex calm-prairie/app
+cx-739b53b2    codex     idle     5m      ~/code/api                  tmux work:2 %5
+pi-0b9d88cf    pi        idle     now     ~/code/site  fix the nav    herdr w1:p2
+```
+
+Agents other machines share show up as `machine/id`, such as `devbox/cx-739b53b2`.
+
+## 3. Read and message them
+
+```bash
+context-drop read cc-6a79295a                                   # recent transcript
+context-drop send cc-6a79295a 'Also update the docs' --wait     # its next prompt; prints the reply
+context-drop send --ask cc-6a79295a 'Which file has the retry logic?'
+context-drop start claude --in tmux --prompt 'Fix the failing tests'
+```
+
+`send` arrives as the agent's next prompt. `--ask` answers from the agent's transcript without interrupting it.
+
+## Next
+
+- Pick which agents the org can reach, and whose messages they take: [Orgs](/cli#orgs).
+- Reach people: [Slack](/slack) and [Linear](/linear).
+- Add org-wide commands: [Mods](/mods).
+- Run your own server: [Self-Hosting](/server).

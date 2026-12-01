@@ -194,13 +194,17 @@ a { color: inherit; }
 .step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 .step-n { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 20px; height: 20px; border: 1px solid hsl(var(--input)); border-radius: 50%; font-size: 11px; font-weight: 550; color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
 
-/* The wordmark: the round mark beside the name. */
-.wordmark { display: inline-flex; align-items: center; gap: 10px; min-width: 0; border-radius: 6px; color: hsl(var(--foreground)); font-size: 15px; font-weight: 550; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
+/* The wordmark: Dari's mark beside "context-drop" over "by dari.dev", both in mono. */
+.wordmark { display: inline-flex; align-items: center; gap: 10px; min-width: 0; border-radius: 6px; color: hsl(var(--foreground)); text-decoration: none; white-space: nowrap; }
+.wordmark .mark { width: 30px; height: 30px; }
+.wordmark-name { display: grid; gap: 4px; font-family: var(--mono); line-height: 1; }
+.wordmark-name strong { font-size: 15px; font-weight: 700; letter-spacing: 0.025em; }
+.wordmark-name span { font-size: 11px; color: hsl(var(--muted-foreground)); }
 
 /* ———— One-off screens: sign in, create an org, join one, approve a machine. A centred column, no card. ———— */
 .solo { display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; padding: 48px 24px 24px; }
 .solo-in { width: 100%; max-width: 360px; margin: auto; padding-bottom: 24px; }
-.solo-in > .mark { display: block; width: 36px; height: 36px; margin: 0 auto 24px; }
+.solo-in > .wordmark { display: flex; justify-content: center; margin-bottom: 28px; }
 .screen { display: grid; gap: 32px; text-align: center; }
 .screen > h1 { overflow-wrap: anywhere; }
 .screen-head { display: grid; gap: 8px; }
@@ -229,7 +233,6 @@ a { color: inherit; }
   border-right: 1px solid hsl(var(--border)); background: hsl(var(--background));
 }
 .sb-head { display: flex; align-items: center; height: 56px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
-.sb-head .mark { width: 24px; height: 24px; }
 .sb-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 8px; }
 .sb-group + .sb-group { margin-top: 16px; }
 .sb-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: 12px; font-weight: 550; color: hsl(var(--sage)); }
@@ -340,7 +343,7 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 
 /* Empty states: what to do next, with the command. */
 .empty { padding: 20px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
-.empty > p { max-width: 60ch; margin-top: 4px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.empty > p { margin-top: 4px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 .empty > .copies, .empty > .btn { margin-top: 16px; }
 .empty > .agent-chips { margin-top: 14px; }
 .empty .copies { max-width: 720px; }
@@ -386,8 +389,26 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
 .dialog-text { color: hsl(var(--muted-foreground)); }
 .dialog-text code { font-size: 13px; white-space: nowrap; }
 #dialog-body > .field { margin-top: 16px; }
-td.acts { white-space: nowrap; }
-td.acts .btn + .btn { margin-left: 4px; }
+/* A row's actions: icons that say what they do on hover or focus, the way out of the org in red. */
+td.acts { padding-right: 6px; white-space: nowrap; }
+td.acts .icon-btn { margin: -4px 0; vertical-align: middle; }
+/* A role picked in its row: its text sits where a plain role's does. */
+.select.sm { display: inline-flex; }
+.select.sm select { width: 96px; height: 28px; padding: 0 26px 0 8px; font-size: 13px; }
+.select.sm .icon { right: 8px; width: 12px; height: 12px; }
+td .select.sm { margin: -4px 0 -4px -9px; vertical-align: middle; }
+.icon-btn[data-tip] { position: relative; }
+.icon-btn[data-tip]::after {
+  content: attr(data-tip); display: none; position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20;
+  padding: 3px 8px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover));
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4); font: 450 12px/18px var(--sans); color: hsl(var(--foreground));
+  white-space: nowrap; pointer-events: none;
+}
+.icon-btn[data-tip]:focus-visible::after { display: block; }
+@media (hover: hover) {
+  .icon-btn[data-tip]:hover::after { display: block; }
+  .icon-btn.danger:hover { background: hsl(var(--destructive) / 0.12); color: hsl(var(--destructive)); }
+}
 .conn-links .btn { margin: -4px -12px -4px 0; }
 #dialog-body > .note { margin-top: 12px; }
 #dialog-body > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
@@ -416,7 +437,6 @@ dialog.intro-dialog { max-width: 680px; }
     position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 12px;
     height: 56px; padding: 0 12px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
   }
-  .topbar .mark { width: 24px; height: 24px; }
   .topbar-org { min-width: 0; margin-right: auto; padding-left: 12px; border-left: 1px solid hsl(var(--border)); font-size: 14px; color: hsl(var(--muted-foreground)); }
   .sidebar { position: fixed; z-index: 50; top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
   .shell.drawer .sidebar { transform: none; visibility: visible; transition: transform .2s ease; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
@@ -426,6 +446,7 @@ dialog.intro-dialog { max-width: 680px; }
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   /* Under 16px, phones zoom the page when a field takes focus. */
   .input, .select select { font-size: 16px; }
+  .select.sm select { width: 112px; font-size: 16px; }
   .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(5), .agents td:nth-child(5), .agent-id .chip { display: none; }
   .agents th:nth-child(1) { width: 46%; }
   .agents th:nth-child(2) { width: 22%; }
@@ -433,15 +454,6 @@ dialog.intro-dialog { max-width: 680px; }
   .entries { padding-left: 16px; }
 }
 @media (max-width: 560px) {
-  /* A person's actions go on a line of their own under the name, which keeps its width. */
-  .people, .people thead, .people tbody { display: block; }
-  .people tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-bottom: 1px solid hsl(var(--border)); }
-  .people tbody tr:last-child { border-bottom: 0; }
-  .people th, .people td { display: flex; align-items: center; border-bottom: 0; }
-  .people th:last-child, .people td.acts:empty { display: none; }
-  .people td { height: auto; min-height: 44px; }
-  .people .person-td { width: auto; max-width: none; }
-  .people td.acts { grid-column: 1 / -1; min-height: 0; padding: 0 12px 10px 38px; }
   .tile { padding: 10px 12px; }
   .tile dd { font-size: 20px; line-height: 28px; }
   .agents th:nth-child(4), .agents td:nth-child(4) { display: none; }

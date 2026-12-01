@@ -482,6 +482,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	base := o.srv.URL
 	console := strings.Replace(base, "127.0.0.1", "localhost", 1)
 	o.server.ConsoleURL = console
+	policy := ""
 	get := func(url string) (int, string) {
 		t.Helper()
 		resp, err := http.Get(url)
@@ -490,6 +491,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
+		policy = resp.Header.Get("Content-Security-Policy")
 		return resp.StatusCode, string(body)
 	}
 
@@ -498,6 +500,13 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "context-drop join --server "+base) ||
 		!strings.Contains(home, "curl -fsSL "+base+"/install.sh | bash") {
 		t.Fatalf("home page: %d\n%s", code, home)
+	}
+	// Only the home page may ask GitHub for the repository's stars; the console reaches this server alone.
+	if !strings.Contains(policy, "connect-src 'self' https://api.github.com;") {
+		t.Errorf("the home page's policy does not let it read the star count: %s", policy)
+	}
+	if get(console + "/"); !strings.Contains(policy, "connect-src 'self';") {
+		t.Errorf("the console's policy reaches past this server: %s", policy)
 	}
 	// What it says to pipe into bash is the installer itself: no redirect, which curl without -L
 	// would print instead of following.

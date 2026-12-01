@@ -32,13 +32,13 @@ const (
 // harnessKinds are the harnesses setup knows, in the order it lists them, and harnessNames what people
 // call them.
 var (
-	harnessKinds = []string{"claude", "codex", "opencode", "pi"}
-	harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "pi": "Pi"}
+	harnessKinds = []string{"claude", "codex", "opencode", "pi", "muse", "agy"}
+	harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "pi": "Pi", "muse": "Muse Code", "agy": "Antigravity"}
 )
 
 // harnessStep is one change to an agent harness's config.
 type harnessStep struct {
-	Kind  string // claude, codex, opencode, pi
+	Kind  string // one of harnessKinds
 	Part  harnessPart
 	What  string
 	Done  bool // already in place
@@ -98,6 +98,22 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 				apply: func() error { return writeFile(path, agents.PiExtension, 0o644) },
 			})
 		}
+	}
+	if muse, err := harnessBin("muse"); err == nil {
+		dir := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
+		cfg := filepath.Join(dir, "muse", "settings.json")
+		steps = append(steps, harnessStep{
+			Kind: "muse", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcpServers", "context-drop"),
+			apply: func() error { return runTool(muse, "mcp", "add", "context-drop", "--", exe, "mcp") },
+		})
+	}
+	if agy, err := harnessBin("agy"); err == nil {
+		cfg := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		steps = append(steps, harnessStep{
+			Kind: "agy", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcpServers", "context-drop"),
+			// agy takes flags only before the name, so the command and its argument follow it bare.
+			apply: func() error { return runTool(agy, "mcp", "add", "context-drop", exe, "mcp") },
+		})
 	}
 	return steps, nil
 }
@@ -349,7 +365,7 @@ type agentChoices struct {
 
 func (c *agentChoices) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "make every change without asking")
-	cmd.Flags().StringSliceVar(&c.only, "agents", nil, "the harnesses to set up: any of claude, codex, opencode, pi; or all (the default), or none")
+	cmd.Flags().StringSliceVar(&c.only, "agents", nil, "the harnesses to set up: any of "+strings.Join(harnessKinds, ", ")+"; or all (the default), or none")
 	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
 	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "don't let agents run context-drop reply without asking")
 }
@@ -357,7 +373,7 @@ func (c *agentChoices) register(cmd *cobra.Command) {
 func (c agentChoices) check() error {
 	for _, k := range c.only {
 		if _, ok := harnessNames[k]; !ok && k != "all" && k != "none" {
-			return fmt.Errorf("--agents %q: use claude, codex, opencode, pi, all, or none", k)
+			return fmt.Errorf("--agents %q: use %s, all, or none", k, strings.Join(harnessKinds, ", "))
 		}
 	}
 	if len(c.only) > 1 && (slices.Contains(c.only, "all") || slices.Contains(c.only, "none")) {
