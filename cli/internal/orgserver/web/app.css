@@ -340,7 +340,7 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 
 /* Empty states: what to do next, with the command. */
 .empty { padding: 20px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
-.empty > p { max-width: 60ch; margin-top: 4px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.empty > p { margin-top: 4px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 .empty > .copies, .empty > .btn { margin-top: 16px; }
 .empty > .agent-chips { margin-top: 14px; }
 .empty .copies { max-width: 720px; }
