@@ -145,10 +145,8 @@ func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 	}
 	// A Codex that writes its answer to the file -o names.
 	writes := func(script string) string {
-		return `[ "$1" = mcp ] && exit 1; out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done; { ` + script + `; } > "$out"`
+		return `[ "$1" = mcp ] && { echo '[]'; exit; }; out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done; { ` + script + `; } > "$out"`
 	}
-	// A Muse Code that answers the prompt in the file --prompt-file names.
-	const muse = `pwd; echo "update=$MUSE_NO_AUTO_UPDATE"; prev=; for a in "$@"; do printf '%s\n' "$a"; [ "$prev" = --prompt-file ] && cat "$a"; prev="$a"; done`
 	for name, tc := range map[string]struct {
 		clis    map[string]string
 		session Session
@@ -167,13 +165,15 @@ func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 			map[string]string{Codex: writes(failsToCopy("fork"))}, Session{Agent: Codex, NativeID: "0000-codex"},
 			[]string{"exec\n--ephemeral", `sandbox_mode="read-only"`}, nil,
 		},
+		// Neither Muse Code nor Antigravity can run without the MCP servers it is set up with, so neither
+		// answers, even for its own session.
 		"a Muse Code session": {
-			map[string]string{Muse: muse}, Session{Agent: Muse, NativeID: "0000-muse"},
-			[]string{"exec\n--prompt-file", "--workspace\n" + dir, "--disable-write", "--disable-shell", "--no-session-log", "update=1"}, nil,
+			map[string]string{Muse: printsItsRun, Claude: printsItsRun}, Session{Agent: Muse, NativeID: "0000-muse"},
+			[]string{"--model\n" + askModel}, []string{"--prompt-file"},
 		},
 		"an Antigravity session": {
-			map[string]string{Antigravity: printsItsRun}, Session{Agent: Antigravity, NativeID: "0000-agy"},
-			[]string{"--mode\nplan", "--sandbox", "-p\n[context-drop] "}, nil,
+			map[string]string{Antigravity: printsItsRun, Pi: printsItsRun}, Session{Agent: Antigravity, NativeID: "0000-agy"},
+			[]string{"-p\n--session-dir", "--no-mcp"}, []string{"--mode"},
 		},
 		// A machine answers with whichever program it has: no one kind has to be installed.
 		"an OpenCode session whose service cannot answer": {
@@ -206,7 +206,7 @@ func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 func TestAskKeepsTheEndOfALongTranscript(t *testing.T) {
 	old := Message{Role: "user", Text: "OLDEST " + strings.Repeat("x", askBudget)}
 	recent := Message{Role: "assistant", Text: "RECENT"}
-	got := askPrompt(Session{ID: "cc-1"}, "", time.Now(), []Message{old, old, recent}, "q", SendOptions{}, askBudget)
+	got := askPrompt(Session{ID: "cc-1"}, "", time.Now(), []Message{old, old, recent}, "q", SendOptions{})
 	if !strings.Contains(got, "RECENT") || strings.Count(got, "OLDEST") != 1 || !strings.Contains(got, "earlier parts are cut") {
 		t.Fatalf("prompt did not keep just the end (%d bytes)", len(got))
 	}
@@ -216,13 +216,21 @@ func TestAskSaysWhyThereIsNoAnswer(t *testing.T) {
 	ctx := context.Background()
 	// Every run that was made and failed is named, with the last thing it said.
 	banner := `echo "OpenAI Codex v0.172.0 workdir: /work/app" >&2; `
-	failing := fakeCLIs(t, map[string]string{Codex: `[ "$1" = mcp ] && exit 1; ` + banner + `echo 'model not found' >&2; exit 1`, Claude: "exit 0"})
+	failing := fakeCLIs(t, map[string]string{Codex: `[ "$1" = mcp ] && { echo '[]'; exit; }; ` + banner + `echo 'model not found' >&2; exit 1`, Claude: "exit 0"})
 	_, err := Ask(ctx, failing, said(Codex), Session{ID: "cx-3", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{})
 	if err == nil {
 		t.Fatal("a failing run answered")
 	}
 	wants(t, err.Error(), "asking cx-3: a copy of it: ", "model not found", "codex reading its transcript: ", "claude reading its transcript: it gave no answer")
 	lacks(t, err.Error(), "pi reading") // a program that is not installed was never run
+	// A Codex whose MCP servers cannot be listed is not run, since they could not be turned off.
+	ran := filepath.Join(t.TempDir(), "ran")
+	unlisted := fakeCLIs(t, map[string]string{Codex: `[ "$1" = mcp ] && { echo 'not logged in' >&2; exit 1; }; touch ` + ran})
+	_, err = Ask(ctx, unlisted, said(Codex), Session{ID: "cx-6", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{})
+	if _, statErr := os.Stat(ran); err == nil || statErr == nil {
+		t.Fatalf("a Codex whose MCP servers could not be listed ran: %v", err)
+	}
+	wants(t, err.Error(), "a copy of it: its MCP servers could not be listed to turn them off", "codex reading its transcript: its MCP servers could not be listed")
 	// With no program to run, it says so.
 	if _, err := Ask(ctx, fakeCLIs(t, nil), said(Codex), Session{ID: "cx-4", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "asking cx-4: none of codex, claude, pi is installed on its machine") {

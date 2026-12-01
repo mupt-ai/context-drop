@@ -67,21 +67,18 @@ type asker struct {
 	// read answers from a prompt that holds the end of a transcript as text, the transcript of any kind
 	// of agent. It reads files and changes nothing.
 	read askFunc
-	// budget is how much transcript read is given, when less than askBudget.
-	budget int
 	// blind marks a copy that cannot read files.
 	blind bool
 }
 
-// askers is how each kind of agent answers. Muse Code and Antigravity CLI cannot copy a session, so
-// they only read; OpenCode answers from a session's own context and has no other way to run read-only.
+// askers is how each kind of agent answers. OpenCode answers from a session's own context and has no
+// other way to run read-only. Muse Code and Antigravity CLI neither copy a session nor run without the
+// MCP servers they are set up with, Context Drop's among them, so another agent's program reads theirs.
 var askers = map[string]asker{
-	Claude:      {copy: claudeAskCopy, read: claudeAskRead},
-	Codex:       {copy: codexAskCopy, read: codexAskRead},
-	Pi:          {copy: piAskCopy, read: piAskRead},
-	OpenCode:    {copy: openCodeAskCopy, blind: true},
-	Muse:        {read: museAskRead},
-	Antigravity: {read: antigravityAskRead, budget: 100_000}, // its prompt is a command-line argument
+	Claude:   {copy: claudeAskCopy, read: claudeAskRead},
+	Codex:    {copy: codexAskCopy, read: codexAskRead},
+	Pi:       {copy: piAskCopy, read: piAskRead},
+	OpenCode: {copy: openCodeAskCopy, blind: true},
 }
 
 // askReaders read a transcript for a kind of agent that cannot: each takes its prompt on standard
@@ -93,8 +90,8 @@ var askReaders = []string{Claude, Codex, Pi}
 // The agent's own command-line program answers. Where it can, it answers as a copy of the session (a
 // fork that is not saved), so the answer comes from everything the session knows. A session that
 // cannot be copied (a subagent, a Muse Code or Antigravity session, one whose copy fails) has the end of
-// its transcript read as text instead, by its own program or, failing that, by Claude Code, Codex, or
-// Pi, whichever is installed. Every run has read-only tools and no MCP servers, so it cannot change the
+// its transcript read as text instead: by its own program if that is Claude Code, Codex, or Pi, and
+// otherwise by whichever of those is installed. Every run has read-only tools and no MCP servers, so it cannot change the
 // workspace or message the session it answers for.
 //
 // It suits questions about what the agent knows or has done; anything the agent must agree to or act
@@ -148,18 +145,14 @@ func Ask(ctx context.Context, env *Env, providers []Provider, s Session, questio
 	var programs []string
 	for _, kind := range append([]string{s.Agent}, askReaders...) {
 		r := askers[kind]
-		if r.read == nil && kind != s.Agent || slices.Contains(programs, kind) {
+		if r.read == nil || slices.Contains(programs, kind) {
 			continue
 		}
 		programs = append(programs, kind)
-		if r.read == nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			continue
 		}
-		budget := askBudget
-		if r.budget > 0 {
-			budget = r.budget
-		}
-		answer, err := r.read(ctx, env, s, a, askPrompt(s, branch, now, msgs, question, opts, budget))
+		answer, err := r.read(ctx, env, s, a, askPrompt(s, branch, now, msgs, question, opts))
 		if answered(kind+" reading its transcript", err) {
 			return answer, nil
 		}
@@ -247,8 +240,7 @@ func (e *Env) agentBin(ctx context.Context, kind string, s Session) (string, boo
 	switch {
 	case own == "":
 	case kind == Claude && strings.Contains(strings.ToLower(own), "claude"),
-		(kind == Codex || kind == Muse) && strings.HasPrefix(base, kind),
-		kind == Antigravity && base == Antigravity:
+		kind == Codex && strings.HasPrefix(base, kind):
 		return own, true
 	}
 	return bin, false
@@ -290,7 +282,11 @@ func codexAskRun(ctx context.Context, env *Env, s Session, a asking, prompt stri
 	args := append([]string{"exec"}, how...)
 	args = append(args, "--ephemeral", "--skip-git-repo-check",
 		"-c", `sandbox_mode="read-only"`, "-c", `approval_policy="never"`, "-c", "notify=[]", "-c", "features.apps=false")
-	for _, name := range codexMCPServers(ctx, bin) {
+	servers, err := codexMCPServers(ctx, bin)
+	if err != nil {
+		return "", fmt.Errorf("its MCP servers could not be listed to turn them off: %w", err)
+	}
+	for _, name := range servers {
 		args = append(args, "-c", "mcp_servers."+name+".enabled=false")
 	}
 	return a.run(ctx, env, s, askRun{kind: Codex, stdin: prompt, out: out, args: append(args, "-o", out, "-")})
@@ -299,20 +295,21 @@ func codexAskRun(ctx context.Context, env *Env, s Session, a asking, prompt stri
 var tomlBareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // codexMCPServers names the MCP servers Codex would start, each as a key of its configuration. Codex
-// has no switch for all of them at once, so a run that must have none turns each off.
-func codexMCPServers(ctx context.Context, bin string) []string {
+// has no switch for all of them at once, so a run that must have none turns each off. When they cannot
+// be listed, there is no run: one of them could message the session it answers for.
+func codexMCPServers(ctx context.Context, bin string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, bin, "mcp", "list", "--json").Output()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var servers []struct {
 		Name    string `json:"name"`
 		Enabled bool   `json:"enabled"`
 	}
-	if json.Unmarshal(raw, &servers) != nil {
-		return nil
+	if err := json.Unmarshal(raw, &servers); err != nil {
+		return nil, fmt.Errorf("unexpected output of codex mcp list: %s", oneLine(string(raw), 100))
 	}
 	var names []string
 	for _, srv := range servers {
@@ -324,7 +321,7 @@ func codexMCPServers(ctx context.Context, bin string) []string {
 			names = append(names, strconv.Quote(srv.Name))
 		}
 	}
-	return names
+	return names, nil
 }
 
 // codexAskCopy forks the thread. A subagent is a thread of its own, so it forks too.
@@ -383,26 +380,6 @@ func openCodeAskCopy(ctx context.Context, env *Env, s Session, _ asking, prompt 
 	return answer, nil
 }
 
-// museAskRead has Muse Code answer a prompt from a file, with writing, the shell, and the web off, and
-// no session log. Muse Code cannot copy a session.
-func museAskRead(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
-	args := []string{"exec", "--prompt-file", a.write("prompt.txt", prompt)}
-	if a.dir != "" {
-		args = append(args, "--workspace", a.dir)
-	}
-	args = append(args, "--disable-write", "--disable-shell", "--disable-web-tools", "--disable-request-user-input",
-		"--disable-reminders", "--no-session-log")
-	// MUSE_NO_AUTO_UPDATE keeps the run from updating Muse Code.
-	return a.run(ctx, env, s, askRun{kind: Muse, args: args, env: []string{"MUSE_NO_AUTO_UPDATE=1"}})
-}
-
-// antigravityAskRead has Antigravity CLI answer a prompt in plan mode, which edits nothing, in its
-// sandbox. It takes a prompt only as an argument, and cannot copy a conversation.
-func antigravityAskRead(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
-	return a.run(ctx, env, s, askRun{kind: Antigravity,
-		args: []string{"--mode", "plan", "--sandbox", "--log-file", filepath.Join(a.tmp, "agy.log"), "-p", prompt}})
-}
-
 // askedBy names who asks.
 func askedBy(opts SendOptions) string {
 	switch {
@@ -432,11 +409,11 @@ func askCopyPrompt(s Session, now time.Time, question string, opts SendOptions, 
 
 // askPrompt gives the answerer the question, who asks it, what the agent is doing, and the end of the
 // transcript, newest kept first: prompts, replies, and tool calls, each with its time.
-func askPrompt(s Session, branch string, now time.Time, msgs []Message, question string, opts SendOptions, budget int) string {
+func askPrompt(s Session, branch string, now time.Time, msgs []Message, question string, opts SendOptions) string {
 	who := askedBy(opts)
 	var blocks []string
 	size := 0
-	for i := len(msgs) - 1; i >= 0 && size < budget; i-- {
+	for i := len(msgs) - 1; i >= 0 && size < askBudget; i-- {
 		b := askBlock(msgs[i])
 		blocks = append(blocks, b)
 		size += len(b)
@@ -461,7 +438,7 @@ func askPrompt(s Session, branch string, now time.Time, msgs []Message, question
 	}
 	t.WriteString("\n\nBelow is its transcript, oldest first: its user's prompts, its replies, and its tool calls (the tool, " +
 		"what it ran on, and the start of its output), each with its local time")
-	if size >= budget {
+	if size >= askBudget {
 		t.WriteString("; earlier parts are cut")
 	}
 	t.WriteString(".\n\nAnswer as that agent would, briefly, from the transcript. Its tool calls show what it ran and what " +
