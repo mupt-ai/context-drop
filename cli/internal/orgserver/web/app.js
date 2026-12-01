@@ -464,35 +464,54 @@ async function revokeInvite(invite, button) {
   refresh();
 }
 
+let peopleDrawn = ""; // the people rows on screen, as the state they were drawn from
 function renderPeople() {
   show("nav-people", !!me.user);
   if (!me.user) return;
-  $("people-rows").replaceChildren(...state.people.map((p) =>
-    el("tr", {},
-      el("td", { class: "person-td" }, el("div", { class: "person-cell" },
-        el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
-        el("div", { class: "person-text" },
-          el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
-          el("div", { class: "person-email clip", title: p.email }, p.email)))),
-      el("td", { class: "muted" }, p.role === "owner" ? "Owner" : "Member"),
-      el("td", { class: "num acts" }, personActions(p)),
-    )));
+  // The rows are rebuilt only when they change, so a refresh doesn't take a button out from under a
+  // pointer or the keyboard.
+  const drawn = JSON.stringify([state.org, state.role, me.user.id, state.people]);
+  if (drawn !== peopleDrawn) {
+    peopleDrawn = drawn;
+    $("people-rows").replaceChildren(...state.people.map((p) =>
+      el("tr", {},
+        el("td", { class: "person-td" }, el("div", { class: "person-cell" },
+          el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
+          el("div", { class: "person-text" },
+            el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
+            el("div", { class: "person-email clip", title: p.email }, p.email)))),
+        roleCell(p),
+        el("td", { class: "num acts" }, personAction(p)),
+      )));
+  }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
   $("delete-org-btn").textContent = "Delete " + state.org;
 }
 
-// personActions are what the person looking can do about someone: an owner changes roles and removes
-// members, and everyone can leave. The only owner stays an owner.
-function personActions(p) {
-  const act = (label, fn) => el("button", { type: "button", class: "btn ghost sm", onclick: fn }, label);
+// roleCell is a person's role. An owner changes it right there, after saying yes; the only owner
+// stays an owner, so theirs is just text.
+function roleCell(p) {
   const owners = state.people.filter((x) => x.role === "owner").length;
-  const acts = [];
-  if (state.role === "owner" && p.role !== "owner") acts.push(act("Make Owner", () => confirmRole(p, "owner")));
-  if (state.role === "owner" && p.role === "owner" && owners > 1) acts.push(act("Make Member", () => confirmRole(p, "member")));
-  if (p.id === me.user.id) acts.push(act("Leave", () => confirmLeave(owners)));
-  else if (state.role === "owner" && p.role !== "owner") acts.push(act("Remove", () => confirmRemove(p)));
-  return acts;
+  if (state.role !== "owner" || (p.role === "owner" && owners === 1)) return el("td", { class: "muted" }, p.role === "owner" ? "Owner" : "Member");
+  const pick = el("select", { "aria-label": p.id === me.user.id ? "Your Role" : "Role of " + p.name, onchange: () => {
+    const role = pick.value;
+    pick.value = p.role; // it shows the new role once the change is made
+    confirmRole(p, role);
+  } }, el("option", { value: "owner" }, "Owner"), el("option", { value: "member" }, "Member"));
+  pick.value = p.role;
+  return el("td", {}, el("label", { class: "select sm" }, pick, icon("down")));
+}
+
+// personAction is the way out of the org on a person's row, as an icon that says what it does on
+// hover: anyone leaves, and an owner removes members.
+function personAction(p) {
+  const act = (name, tip, label, fn) => el("button", { type: "button", class: "icon-btn danger", "data-tip": tip, "aria-label": label, onclick: fn }, icon(name));
+  if (p.id === me.user.id) {
+    return act("logout", "Leave", "Leave " + state.org, () => confirmLeave(state.people.filter((x) => x.role === "owner").length));
+  }
+  if (state.role === "owner" && p.role !== "owner") return act("remove", "Remove", "Remove " + p.name, () => confirmRemove(p));
+  return null;
 }
 
 // ———— Activity ————

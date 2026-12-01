@@ -386,8 +386,26 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); backdrop-filter: blur(2px); }
 .dialog-text { color: hsl(var(--muted-foreground)); }
 .dialog-text code { font-size: 13px; white-space: nowrap; }
 #dialog-body > .field { margin-top: 16px; }
-td.acts { white-space: nowrap; }
-td.acts .btn + .btn { margin-left: 4px; }
+/* A row's actions: icons that say what they do on hover or focus, the way out of the org in red. */
+td.acts { padding-right: 6px; white-space: nowrap; }
+td.acts .icon-btn { margin: -4px 0; vertical-align: middle; }
+/* A role picked in its row: its text sits where a plain role's does. */
+.select.sm { display: inline-flex; }
+.select.sm select { width: 96px; height: 28px; padding: 0 26px 0 8px; font-size: 13px; }
+.select.sm .icon { right: 8px; width: 12px; height: 12px; }
+td .select.sm { margin: -4px 0 -4px -9px; vertical-align: middle; }
+.icon-btn[data-tip] { position: relative; }
+.icon-btn[data-tip]::after {
+  content: attr(data-tip); display: none; position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20;
+  padding: 3px 8px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover));
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4); font: 450 12px/18px var(--sans); color: hsl(var(--foreground));
+  white-space: nowrap; pointer-events: none;
+}
+.icon-btn[data-tip]:focus-visible::after { display: block; }
+@media (hover: hover) {
+  .icon-btn[data-tip]:hover::after { display: block; }
+  .icon-btn.danger:hover { background: hsl(var(--destructive) / 0.12); color: hsl(var(--destructive)); }
+}
 .conn-links .btn { margin: -4px -12px -4px 0; }
 #dialog-body > .note { margin-top: 12px; }
 #dialog-body > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
@@ -426,6 +444,7 @@ dialog.intro-dialog { max-width: 680px; }
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   /* Under 16px, phones zoom the page when a field takes focus. */
   .input, .select select { font-size: 16px; }
+  .select.sm select { width: 112px; font-size: 16px; }
   .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(5), .agents td:nth-child(5), .agent-id .chip { display: none; }
   .agents th:nth-child(1) { width: 46%; }
   .agents th:nth-child(2) { width: 22%; }
@@ -433,15 +452,6 @@ dialog.intro-dialog { max-width: 680px; }
   .entries { padding-left: 16px; }
 }
 @media (max-width: 560px) {
-  /* A person's actions go on a line of their own under the name, which keeps its width. */
-  .people, .people thead, .people tbody { display: block; }
-  .people tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-bottom: 1px solid hsl(var(--border)); }
-  .people tbody tr:last-child { border-bottom: 0; }
-  .people th, .people td { display: flex; align-items: center; border-bottom: 0; }
-  .people th:last-child, .people td.acts:empty { display: none; }
-  .people td { height: auto; min-height: 44px; }
-  .people .person-td { width: auto; max-width: none; }
-  .people td.acts { grid-column: 1 / -1; min-height: 0; padding: 0 12px 10px 38px; }
   .tile { padding: 10px 12px; }
   .tile dd { font-size: 20px; line-height: 28px; }
   .agents th:nth-child(4), .agents td:nth-child(4) { display: none; }
