@@ -202,17 +202,30 @@ func (s *Store) SyncGrants(u User, want map[string]string, only bool) ([]Event, 
 	return events, nil
 }
 
-// boundTo reports whether a machine's credential may be used by this request. A machine that joined
-// from a tailnet device is bound to it: the credential works only from that device, and only while
-// the person signed in to it is in the org, or for a tagged device while the policy still grants it
-// the org. So a copied credential is worth nothing elsewhere, and taking someone out of the tailnet
-// or the org cuts their machines off with them.
+// boundTo reports whether a machine's credential may be used by this request. On a server inside a
+// tailnet no credential works from anywhere else, and a machine that joined from a tailnet device is
+// bound to it: the credential works only from that device, and only while the person signed in to it
+// is in the org, or for a tagged device while the policy still grants it the org. So a copied
+// credential is worth nothing elsewhere, and taking someone out of the tailnet or the org cuts their
+// machines off with them. A machine from before the server moved into the tailnet is bound to nothing,
+// and is taken from any of the tailnet's devices.
 func (s *Server) boundTo(r *http.Request, m Machine) bool {
-	if m.Node == "" {
+	if !s.Tailnet {
 		return true
 	}
 	c, ok := s.fromTailnet(r)
-	return ok && s.holds(c, m.Org, m.Node)
+	return ok && (m.Node == "" || s.holds(c, m.Org, m.Node))
+}
+
+// fromCLI refuses a request a web page could have made a browser send. On a tailnet the connection
+// says who is asking, so a page on any site, opened on someone's device, could otherwise ask as them.
+// A browser sends JSON to another site only after asking leave, which this server never gives.
+func fromCLI(w http.ResponseWriter, r *http.Request) bool {
+	if mt, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.EqualFold(strings.TrimSpace(mt), "application/json") {
+		return true
+	}
+	writeError(w, http.StatusUnsupportedMediaType, "bad_request", "send JSON, with Content-Type: application/json")
+	return false
 }
 
 // holds reports whether a tailnet caller is the device a machine is bound to, and still has a place
@@ -389,7 +402,7 @@ func (s *Server) handleTailnetJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in pool.TailnetJoin
-	if !decode(w, r, &in) {
+	if !fromCLI(w, r) || !decode(w, r, &in) {
 		return
 	}
 	orgs, err := s.joinable(c)

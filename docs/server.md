@@ -15,6 +15,8 @@ Or with Docker: `docker build -t context-drop-server cli && docker run -p 8080:8
 
 Only when one server is not enough, set `CONTEXT_DROP_DATABASE_URL` to a Postgres database and run as many servers as you like behind a load balancer; they share everything through it.
 
+To keep the server off the internet altogether, run it [inside your Tailscale network](#on-a-tailnet): one more variable, and it needs no domain, certificate, proxy, or accounts.
+
 ## API
 
 - `GET /health` and `GET /healthz` return `ok`.
@@ -123,6 +125,12 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_GITHUB_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A GitHub OAuth app people [sign in](#sign-in) with. |
 | `CONTEXT_DROP_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A Google OAuth client people [sign in](#sign-in) with. |
 | `CONTEXT_DROP_GITHUB_URL`, `CONTEXT_DROP_GITHUB_API_URL` | for GitHub Enterprise Server | github.com | The GitHub to sign in at: `https://HOST` and `https://HOST/api/v3`. |
+| `CONTEXT_DROP_TAILSCALE` | no | unset | `true` runs the server [inside your Tailscale network](#on-a-tailnet). It changes two defaults: `CONTEXT_DROP_ADDR` becomes `127.0.0.1:8080`, and `CONTEXT_DROP_BASE_URL` the server's address in the tailnet. |
+| `TS_AUTHKEY` | no | unset | The auth key the server joins the tailnet with, the first time. Unset, it logs a link to open instead. |
+| `CONTEXT_DROP_TAILSCALE_HOSTNAME` | no | `context-drop` | The server's name in the tailnet. The CLI finds a server by the default name; one renamed takes `--server`. |
+| `CONTEXT_DROP_TAILSCALE_DIR` | no | `<data dir>/tailscale` | The server's tailnet device keys. Keep it with the database: without it, a restart is a new device. |
+| `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` | no | unset | `true` takes orgs' people only from the [tailnet policy's grants](#people-from-the-tailnet-policy). |
+| `CONTEXT_DROP_TAILSCALE_FUNNEL` | for Slack and Linear | unset | `true` also serves [Slack's and Linear's webhooks](#slack-and-linear-on-a-tailnet), and nothing else, to the internet through Tailscale Funnel. |
 
 ## Orgs
 
@@ -169,6 +177,75 @@ With sign-in on:
 `CONTEXT_DROP_CONSOLE_URL` (an origin such as `https://console.example.com`, on another host than the base URL) gives the dashboard a host of its own. That host serves the dashboard at its root, and its sign-in callbacks; the base URL's host serves a short home page that links to it, and the API machines use, which stays at the base URL. Every link the server hands out (approving a machine, inviting people, `context-drop web`) opens the console, and sessions live only on its host. Point both hosts at the same server. Unset, the dashboard is at the root of the base URL and there is no home page.
 
 Machines hold a WebSocket to `GET /v1/{org}/connect`; `POST /v1/{org}/list`, `/read`, `/send`, and `/leave` take the machine's credential as a bearer token. One server needs nothing more. To run several behind a load balancer, give them all the same `CONTEXT_DROP_DATABASE_URL`: they share which machine is connected to which server, and relay calls between them through Postgres. Keep at least one server always on; on Cloud Run, a daemon's connection ends at the request timeout (at most an hour) and it reconnects on its own.
+
+## On a tailnet
+
+`CONTEXT_DROP_TAILSCALE=true` makes the server a device in your Tailscale network, and serves it from there. Nothing listens on the internet. The tailnet tells the server which device each request comes from and who is signed in to it, so the server needs no accounts, no invites, and no admin token: your identity provider and your tailnet's policy file already say who may reach it.
+
+```sh
+TS_AUTHKEY=tskey-auth-… CONTEXT_DROP_TAILSCALE=true CONTEXT_DROP_DATA_DIR=/var/lib/context-drop ./context-drop-server
+```
+
+With Docker, the same two variables and no published port: `docker run -v cd-data:/data -e CONTEXT_DROP_TAILSCALE=true -e TS_AUTHKEY=… context-drop-server`.
+
+The server is at `https://context-drop.<your-tailnet>.ts.net`, with a certificate Tailscale issues and renews. The tailnet needs MagicDNS and HTTPS certificates turned on (both under DNS in the admin console); the server says so and stops if they are not. Without `TS_AUTHKEY` it logs a link, and joins when someone opens it. An auth key for a tag such as `tag:context-drop` keeps the server from being one person's device, and gives the policy file a name for it. The server embeds Tailscale (`tsnet`): the host needs no Tailscale installed, and other Tailscale settings come from Tailscale's own variables, such as `TS_CONTROL_URL` for Headscale.
+
+Then, on any machine in the tailnet:
+
+```sh
+context-drop init acme     # the first machine starts the org; whoever is signed in to it owns it
+context-drop setup         # every machine after that
+```
+
+Neither takes a server, an invite, or a token. The CLI finds the server among the machine's tailnet peers, and the server knows the rest.
+
+What is different from a server on the internet:
+
+- **Reaching the console is the sign-in.** The server takes the person from the connection, so there is no sign-in page, no session cookie, and no sign-out. Someone taken out of the tailnet cannot open it.
+- **Machines join as their person's, with no invite.** `context-drop join` adds the machine to the org of whoever is signed in to the device, at once. There are no invites to leak: `context-drop invite` is refused. A CLI from before this joins by approval in the browser, as on a server with [sign-in](#sign-in).
+- **A machine's credential works only from its device**, and only while that device's person is in the org. Copied to another device, even another member's, or used from off the tailnet, it is refused. The server checks on every call, and checks each daemon's standing connection every minute, so taking a person out of the org or the tailnet cuts their machines off with them. The machines stay listed until removed.
+- **Anyone who can reach the server can start an org of their own** (5 an hour each), and sees no other. Who can reach it is your tailnet policy's to say; `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` takes even that away.
+- **The host's own listener knows nobody.** `CONTEXT_DROP_ADDR` defaults to `127.0.0.1:8080` here, for health checks and for mods calling back. No machine credential works on it, and the console signs nobody in. Port 80 on the tailnet only redirects to HTTPS.
+
+Files uploaded to the server are tailnet-only too: their links are under its tailnet address.
+
+### People from the tailnet policy
+
+The policy file can also say who is in which org, as an [app capability](https://tailscale.com/kb/1537/grants-app-capabilities) the server reads off each connection:
+
+```json
+"grants": [
+  {"src": ["group:eng"],   "dst": ["tag:context-drop"], "ip": ["tcp:443"],
+   "app": {"contextdrop.dev/cap/org": [{"org": "acme", "role": "member"}]}},
+  {"src": ["group:leads"], "dst": ["tag:context-drop"], "ip": ["tcp:443"],
+   "app": {"contextdrop.dev/cap/org": [{"org": "acme", "role": "owner"}]}},
+  {"src": ["tag:ci"],      "dst": ["tag:context-drop"], "ip": ["tcp:443"],
+   "app": {"contextdrop.dev/cap/org": [{"org": "acme"}]}}
+]
+```
+
+- A person is in each org a grant names, as `owner` or `member` (the default). The org is made when the first of them shows up. With two grants for one org, owner wins.
+- The policy's people are the policy's: the console shows them as set by the tailnet policy and will not change their role or remove them. Change the grant, and the next request from that person follows it. Remove it, and they are out of the org, their machines with them.
+- A tagged device belongs to no person, so it joins only an org a grant names, and only one that exists. Its machine is nobody's. It loses its place with the grant.
+- People with no grant can still start an org and be invited to one in the console, as above. With `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY=true` they cannot: the policy file is the only way into an org, and someone it does not name can do nothing here.
+- A grant the server cannot read grants nothing: a role other than `owner` or `member`, or an org name it would not accept, is logged and skipped.
+- An org with no owner has nobody to [approve what machines change](#sign-in), so give each org an owner. Deleting an org the policy still names leaves the grant in place: the org comes back, empty, when one of its people next shows up.
+
+The activity log says what the policy did, as `the tailnet policy`, and which person's device or which tag each machine joined from.
+
+### Slack and Linear on a tailnet
+
+Slack and Linear deliver webhooks from the internet, which cannot reach a tailnet. `CONTEXT_DROP_TAILSCALE_FUNNEL=true` opens a second listener through [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), on the same name, that serves only what their servers call: the event webhooks, which are signed, and the pictures Slack shows beside agents' messages. The console, the API, and every org's routes are not found there. The policy file must give the server the `funnel` node attribute. [Slack](slack.md) and [Linear](linear.md) say what each makes public. Without Funnel their webhooks cannot arrive, so nothing a person writes there reaches an agent: turn it on before connecting either.
+
+### What a tailnet does not change
+
+- It is still one server that reads every message it relays; here it is yours. End-to-end encryption between machines is not part of this.
+- A message still becomes an agent's next prompt. The tailnet says who sent it, not whether to act on it: `--accept` and owners' approvals matter as much as before.
+- One server only. Its tailnet device keys live in `CONTEXT_DROP_TAILSCALE_DIR`, so it cannot run on Cloud Run or behind a load balancer.
+- Tailscale's client uploads its own diagnostic logs (about the connection, never what Context Drop carries) to Tailscale unless `TS_NO_LOGS_NO_SUPPORT=true` is set.
+- GitHub and Google sign-in, `CONTEXT_DROP_CONSOLE_URL`, and `CONTEXT_DROP_OPEN_SIGNUP` do not apply, and the server refuses to start with them set.
+
+Moving a server that already has orgs into a tailnet changes its address, so its machines join again (`context-drop leave`, then `setup`). Until they do, their old credentials work from any device on the tailnet and from nowhere else.
 
 ## contextdrop.dev
 

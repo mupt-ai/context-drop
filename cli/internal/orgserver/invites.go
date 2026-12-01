@@ -265,7 +265,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	if !isAdmin && s.Tailnet {
 		// A person on the tailnet starts an org as themself, and owns it.
 		if _, ok := tailnet.From(r.Context()); ok {
-			if decode(w, r, &in) && !s.tailnetSignup(w, r, in.Org, in.Machine) {
+			if fromCLI(w, r) && decode(w, r, &in) && !s.tailnetSignup(w, r, in.Org, in.Machine) {
 				writeError(w, http.StatusForbidden, "forbidden", "a tagged device cannot start an org; a person starts it, and the tailnet policy grants the device a place in it")
 			}
 			return

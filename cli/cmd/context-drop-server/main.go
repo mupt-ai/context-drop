@@ -134,7 +134,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startCleanup(ctx, store, cfg)
 	go orgs.Run(ctx)

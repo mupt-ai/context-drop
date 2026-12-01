@@ -41,7 +41,7 @@ var (
 func newTailnet(t *testing.T) *fakeTailnet {
 	t.Helper()
 	store := testStore(t)
-	s := New(store, "", nil)
+	s := New(store, "admin-secret", nil)
 	s.CallTimeout = 5 * time.Second
 	s.Tailnet = true
 	f := &fakeTailnet{devices: map[string]tailnet.Identity{}}
@@ -126,6 +126,7 @@ func (f *fakeTailnet) post(c *http.Client, path, credential string, in, out any)
 	}
 	body, _ := json.Marshal(in)
 	req, _ := http.NewRequest("POST", f.srv.URL+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	if credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}
@@ -308,6 +309,74 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 	}
 	if code, _ := f.post(nil, "/v1/signup", "", map[string]string{"org": "outside", "machine": "stranger"}, nil); code != http.StatusUnauthorized {
 		t.Fatalf("starting an org from outside the tailnet: %d", code)
+	}
+}
+
+// The connection says who is asking, so a web page open on Ada's laptop could have her browser ask
+// as her. A browser sends another site a form or plain text without asking leave; those are refused.
+func TestAWebPageOnSomeonesDeviceCannotJoinOrStartAnythingAsThem(t *testing.T) {
+	f := newTailnet(t)
+	f.start(adaLaptop, "lab", "laptop")
+	for path, body := range map[string]string{
+		"/v1/tailnet/join": `{"machine":"planted","org":"lab"}`,
+		"/v1/signup":       `{"org":"planted","machine":"planted"}`,
+	} {
+		for _, contentType := range []string{"text/plain", "application/x-www-form-urlencoded", ""} {
+			req, _ := http.NewRequest("POST", f.srv.URL+path, strings.NewReader(body))
+			if contentType != "" {
+				req.Header.Set("Content-Type", contentType)
+			}
+			resp, err := onDevice(adaLaptop).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusUnsupportedMediaType {
+				t.Errorf("POST %s as %q from Ada's browser: %d", path, contentType, resp.StatusCode)
+			}
+		}
+	}
+	a := f.console(adaLaptop)
+	if st := f.state(a, "lab"); len(st.Machines) != 1 {
+		t.Fatalf("lab's machines after a page tried to plant one: %+v", st.Machines)
+	}
+	var me webMe
+	if a.call("GET", "me", true, nil, &me); len(me.Orgs) != 1 {
+		t.Fatalf("Ada's orgs after a page tried to start one: %+v", me.Orgs)
+	}
+}
+
+// A machine that joined before the server moved into the tailnet, or with the org's own join token,
+// is bound to no device. Its credential still works from nowhere but the tailnet.
+func TestNoMachineCredentialWorksFromOffTheTailnet(t *testing.T) {
+	f := newTailnet(t)
+	admin := func(path string, in any) map[string]string {
+		t.Helper()
+		body, _ := json.Marshal(in)
+		req, _ := http.NewRequest("POST", f.srv.URL+path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer admin-secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]string
+		json.NewDecoder(resp.Body).Decode(&out)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("admin %s: %d %v", path, resp.StatusCode, out)
+		}
+		return out
+	}
+	token := admin("/v1/orgs", map[string]string{"name": "old"})["join_token"]
+	var m pool.JoinResponse
+	if code, why := f.post(nil, "/v1/join", "", map[string]string{"token": token, "machine": "server-room"}, &m); code != http.StatusCreated {
+		t.Fatalf("joining with the org's join token: %d %s", code, why)
+	}
+	if code := f.lists(nil, m); code != http.StatusUnauthorized {
+		t.Fatalf("an unbound machine's credential from off the tailnet: %d", code)
+	}
+	if code := f.lists(onDevice(ciRunner), m); code != http.StatusOK {
+		t.Fatalf("an unbound machine's credential from a device on the tailnet: %d", code)
 	}
 }
 

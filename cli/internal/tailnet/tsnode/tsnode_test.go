@@ -6,23 +6,15 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"tailscale.com/ipn/store/mem"
-	"tailscale.com/net/netns"
-	"tailscale.com/tailcfg"
-	"tailscale.com/tsnet"
-	"tailscale.com/tstest/integration"
-	"tailscale.com/tstest/integration/testcontrol"
-	"tailscale.com/types/logger"
-
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
+	"contextdrop.dev/context-drop/internal/tailnet/tailnettest"
 )
 
 // These tests run the server as a real tsnet device in a tailnet of their own: Tailscale's test
@@ -30,34 +22,10 @@ import (
 // the org server does with an identity is tested beside it, against a stand-in; what only a real
 // tailnet can show is here: that the identity the server acts on is the one the tailnet gives.
 
-// testTailnet is a tailnet with a Context Drop server in it.
-type testTailnet struct {
-	t          *testing.T
-	control    *testcontrol.Server
-	controlURL string
-	// base is the server's address in the tailnet.
-	base string
-}
-
-func newTestTailnet(t *testing.T) *testTailnet {
+// server is a Context Drop server in a tailnet, reached at base.
+func newServer(t *testing.T) (tn *tailnettest.Tailnet, base string) {
 	t.Helper()
-	netns.SetEnabled(false) // as tsnet's own tests do: no network namespaces under test
-	t.Cleanup(func() { netns.SetEnabled(true) })
-	control := &testcontrol.Server{
-		DERPMap:        integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
-		DNSConfig:      &tailcfg.DNSConfig{Proxied: true},
-		MagicDNSDomain: "tail-scale.ts.net",
-		TagOwners:      map[string][]string{"tag:ci": {"tag:ci"}},
-		Logf:           logger.Discard,
-	}
-	control.HTTPTestServer = httptest.NewUnstartedServer(control)
-	control.HTTPTestServer.Start()
-	t.Cleanup(control.HTTPTestServer.Close)
-	tn := &testTailnet{t: t, control: control, controlURL: control.HTTPTestServer.URL}
-
-	// The server joins the way it does in production: tsnet reads the control server's URL from the
-	// environment.
-	t.Setenv("TS_CONTROL_URL", tn.controlURL)
+	tn = tailnettest.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	node, err := Start(ctx, Options{Hostname: "context-drop", Dir: filepath.Join(t.TempDir(), "server")})
@@ -85,33 +53,24 @@ func newTestTailnet(t *testing.T) *testTailnet {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	ip, _ := node.srv.TailscaleIPs()
-	tn.base = "http://" + ip.String()
-	orgs.PublicURL = tn.base
-	return tn
+	base = "http://" + ip.String()
+	orgs.PublicURL = base
+	return tn, base
 }
 
-// device is another device in the tailnet. Each has a person of its own, unless it is tagged.
+// device is another device in the tailnet, talking to the server.
 type device struct {
+	*tailnettest.Device
 	t    *testing.T
 	base string
-	c    *http.Client
 }
 
-func (tn *testTailnet) device(name string, tags ...string) *device {
-	tn.t.Helper()
-	s := &tsnet.Server{Dir: filepath.Join(tn.t.TempDir(), name), ControlURL: tn.controlURL, Hostname: name,
-		Store: new(mem.Store), Ephemeral: true, AdvertiseTags: tags, UserLogf: logger.Discard}
-	tn.t.Cleanup(func() { s.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if _, err := s.Up(ctx); err != nil {
-		tn.t.Fatal(err)
-	}
-	d := &device{t: tn.t, base: tn.base, c: s.HTTPClient()}
-	d.c.Timeout = 5 * time.Second
+func newDevice(t *testing.T, tn *tailnettest.Tailnet, base, name string, tags ...string) *device {
+	t.Helper()
+	d := &device{Device: tn.Device(name, tags...), t: t, base: base}
 	// The first connection between two devices waits on both reaching the relay.
-	d.eventually("reach the server", func() bool {
-		resp, err := d.c.Get(d.base + "/v1/tailnet/whoami")
+	d.Eventually("reach the server", func() bool {
+		resp, err := d.HTTP.Get(base + "/v1/tailnet/whoami")
 		if err != nil {
 			return false
 		}
@@ -121,18 +80,9 @@ func (tn *testTailnet) device(name string, tags ...string) *device {
 	return d
 }
 
-func (d *device) eventually(what string, ok func() bool) {
-	d.t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); !ok(); time.Sleep(100 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			d.t.Fatalf("timed out waiting to %s", what)
-		}
-	}
-}
-
 func (d *device) whoami() pool.TailnetWho {
 	d.t.Helper()
-	who, ok, err := pool.TailnetWhoami(context.Background(), d.c, d.base)
+	who, ok, err := pool.TailnetWhoami(context.Background(), d.HTTP, d.base)
 	if err != nil || !ok {
 		d.t.Fatalf("whoami: %v %v", ok, err)
 	}
@@ -144,10 +94,11 @@ func (d *device) post(path, credential string, in any) (int, string) {
 	d.t.Helper()
 	body, _ := json.Marshal(in)
 	req, _ := http.NewRequest("POST", d.base+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	if credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}
-	resp, err := d.c.Do(req)
+	resp, err := d.HTTP.Do(req)
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -157,8 +108,8 @@ func (d *device) post(path, credential string, in any) (int, string) {
 }
 
 func TestTheServerKnowsEachDeviceByWhatTheTailnetSaysOfIt(t *testing.T) {
-	tn := newTestTailnet(t)
-	laptop, other, ci := tn.device("ada-laptop"), tn.device("bob-laptop"), tn.device("ci-runner", "tag:ci")
+	tn, base := newServer(t)
+	laptop, other, ci := newDevice(t, tn, base, "ada-laptop"), newDevice(t, tn, base, "bob-laptop"), newDevice(t, tn, base, "ci-runner", "tag:ci")
 
 	// A person's device is its person: the login the tailnet has for them, and the device's own name.
 	ada, bob := laptop.whoami(), other.whoami()
@@ -192,14 +143,13 @@ func TestTheServerKnowsEachDeviceByWhatTheTailnetSaysOfIt(t *testing.T) {
 
 	// The tailnet's policy grants everyone a place in acme. The server reads the grant off the
 	// connection, as it reads who the person is, so Bob is in acme without anything done here.
-	grant, _ := json.Marshal(tailnet.Grant{Org: "acme", Role: "owner"})
-	tn.control.SetGlobalAppCaps(tailcfg.PeerCapMap{tailnet.CapOrg: {tailcfg.RawMessage(grant)}})
-	other.eventually("see the policy's grant", func() bool {
+	tn.Grant(tailnet.Grant{Org: "acme", Role: "owner"})
+	other.Eventually("see the policy's grant", func() bool {
 		orgs := other.whoami().Orgs
 		return len(orgs) == 1 && orgs[0] == (pool.TailnetOrg{ID: "acme", Role: "owner"})
 	})
 	// A tagged device joins the org the grant names, as nobody's machine.
-	ci.eventually("see the policy's grant on a tagged device", func() bool {
+	ci.Eventually("see the policy's grant on a tagged device", func() bool {
 		orgs := ci.whoami().Orgs
 		return len(orgs) == 1 && orgs[0].ID == "acme"
 	})

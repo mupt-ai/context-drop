@@ -165,6 +165,8 @@ A machine shares only the agents you add. `context-drop share` opens a picker of
 
 To share without adding, `context-drop setup` can share every agent on the machine (`--share-all`) or every agent working in some folders (`--share DIR`, repeatable). It also sets whose messages shared agents take: `--accept org` (anyone in the org, the default), `mine` (only the machines of whoever added this one), or `none`.
 
+A team that would rather nothing left its network can run the server [inside its Tailscale network](docs/server.md#on-a-tailnet): no public endpoint, people signed in by the tailnet's own identity provider, machines joined with no invite and tied to their device, and roles in the tailnet policy file.
+
 The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. The [server guide](docs/server.md#orgs) says who may start an org. The [CLI reference](docs/cli.md#orgs) covers `setup`, `share`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
 
 ### Add org commands (mods)
