@@ -677,7 +677,12 @@ func (s *setupPages) review(first bool) (nav, error) {
 		case c.Err != nil:
 			s.t.step(fmt.Sprintf("failed %d", i), c.line())
 		case c.Kind == "":
-			s.t.step("daemon", "Daemon running")
+			// Its sharing was on the page before; a daemon left to run by hand says so in full.
+			text, _, _ := strings.Cut(c.Text, ", ")
+			if !strings.HasPrefix(c.Text, "Daemon running") {
+				text = c.Text
+			}
+			s.t.step("daemon", text)
 		default:
 			got[c.Kind] = append(got[c.Kind], map[harnessPart]string{partTools: "tools", partReply: "replies without asking"}[c.Part])
 		}
