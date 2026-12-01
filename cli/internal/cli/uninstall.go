@@ -327,16 +327,13 @@ func fileMentions(path, text string) bool {
 }
 
 // trimJSON rewrites a JSON object file through edit, as editJSON does, and deletes a file that is left
-// with nothing in it: setup started it. A symlinked file (a dotfile manager's) is left in place, empty.
+// with nothing in it: setup started it. Any key left, a $schema included, may be the person's, so the
+// file stays. A symlinked file (a dotfile manager's) is left in place, empty.
 func trimJSON(path string, edit func(*jsonObject) error) error {
 	empty := false
 	err := editJSON(path, func(root *jsonObject) error {
 		if err := edit(root); err != nil {
 			return err
-		}
-		// OpenCode's config was started with its schema.
-		if len(root.keys) == 1 && root.keys[0] == "$schema" {
-			root.del("$schema")
 		}
 		empty = len(root.keys) == 0
 		return nil

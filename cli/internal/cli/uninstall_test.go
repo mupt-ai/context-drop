@@ -53,7 +53,15 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 			},
 			want: map[string]string{".codex/hooks.json": `{"hooks":{"SessionStart":[` + mine + `]}}`},
 		},
-		"a person with none is left with none": {},
+		// OpenCode's config keeps the schema line setup started it with: a file with only that in it
+		// is also what a person may have had.
+		"a person with none is left with none": {
+			want: map[string]string{".config/opencode/opencode.json": `{"$schema":"https://opencode.ai/config.json"}`},
+		},
+		"a person whose settings held only a schema keeps them": {
+			before: map[string]string{".claude/settings.json": `{"$schema":"https://json.schemastore.org/claude-code-settings.json"}`},
+			want:   map[string]string{".config/opencode/opencode.json": `{"$schema":"https://opencode.ai/config.json"}`},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "pi", "muse", "agy")
@@ -76,7 +84,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 			for _, file := range files {
 				want, had := c.before[file]
 				if w, ok := c.want[file]; ok {
-					want = w
+					want, had = w, true
 				}
 				if !had {
 					if _, err := os.Stat(f.path(file)); !os.IsNotExist(err) {

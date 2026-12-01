@@ -365,7 +365,7 @@ First the agent harnesses. It looks at each harness's config, whether or not the
 | Muse Code | The MCP server (`muse mcp remove context-drop`) and the plugin (`muse plugins remove context-drop`). |
 | Antigravity | The MCP server (`agy mcp remove context-drop`) and the plugin (`agy plugin uninstall context-drop`). |
 
-Everything else in those files stays as you had it: your own permissions, your own hooks (also one that shares a group with the briefing), your own rules around the note. A file that setup started and that is left with nothing in it is deleted. Where a harness's CLI is gone, the MCP server is taken out of the file that CLI wrote.
+Everything else in those files stays as you had it: your own permissions, your own hooks (also one that shares a group with the briefing), your own rules around the note. A file that setup started and that is left with nothing in it is deleted; one with anything left in it, even only a `$schema` line, stays. Where a harness's CLI is gone, the MCP server is taken out of the file that CLI wrote.
 
 Then the machine: it leaves the org as [`leave`](#context-drop-leave---force) does, stops and removes the daemon's service, and deletes `~/.context-drop` (the config, this machine's credential, and logs) and the `context-drop` binary. `--agents-only` skips this part, so your agents go back to how they were and the CLI, the org, and the daemon stay; `context-drop setup agents` puts the harness changes back.
 
