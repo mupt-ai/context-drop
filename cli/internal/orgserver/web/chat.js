@@ -31,7 +31,7 @@
     whole: new Map(), // message ID → its full text and answer, for ones a page cut short
     arrived: new Set(), // messages that came in while the page was open, which slide in
     peeks: new Map(), // agent ID → what it last did
-    gen: 0, // counts conversations opened, so an answer for one the reader left is dropped
+    gen: 0, // counts conversations opened and the page left, so an answer for what the reader left is dropped
     nodes: new Map(), // the thread's drawn rows, by key, kept while they say the same thing
     rows: new Map(), // and the list's
   };
@@ -43,6 +43,10 @@
   const roomy = matchMedia("(min-width: 1320px)");
 
   // ———— The address: #messages, #messages/CONVERSATION, or #messages/CONVERSATION/MESSAGE ————
+
+  // onPage is whether the address is this page's. The page hears of an address change in its own time,
+  // so nothing here reads or rewrites an address that has already moved to another page.
+  const onPage = () => location.hash.slice(1).split("/")[0] === "messages";
 
   function chatRoute() {
     const [, at = "", target = ""] = location.hash.slice(1).split("/");
@@ -505,7 +509,7 @@
   // openAt shows the conversation the address names. With none named, a wide window opens the newest
   // one and a phone shows the list.
   async function openAt() {
-    if (!chat.list) return;
+    if (!chat.on || !chat.list || !onPage()) return;
     let { at, target } = chatRoute();
     if (!at && !phone.matches && chat.list.length) {
       at = chat.list[0].id;
@@ -1318,7 +1322,10 @@
   chatHooks.page = (on) => {
     const was = chat.on;
     chat.on = on;
-    if (!on) return drawBadge();
+    if (!on) {
+      chat.gen++; // what is still being read for the page is dropped: it must not draw or move the address now
+      return drawBadge();
+    }
     if (!was) {
       // Coming back to the page reads the open conversation again.
       chat.shown = "";
@@ -1336,7 +1343,7 @@
   chatHooks.render = () => {
     // The org on screen changed: start again from what this browser has seen there.
     if (chat.org !== org) {
-      Object.assign(chat, { org, seen: "", list: null, old: null, total: 0, status: {}, shown: "", at: "", loaded: "", msgs: [], query: "", hits: null });
+      Object.assign(chat, { org, gen: chat.gen + 1, seen: "", list: null, old: null, total: 0, status: {}, shown: "", at: "", loaded: "", msgs: [], query: "", hits: null });
       for (const kept of [chat.peeks, chat.whole, chat.expanded, chat.rows, chat.nodes, chat.arrived]) kept.clear();
       $("chat-search").value = "";
       $("chat-rows").replaceChildren();
@@ -1368,7 +1375,7 @@
     poll();
     if (chat.on && chat.at && chat.loaded === chat.at && atBottom() && chat.msgs.length && !chat.newer) markRead(chat.at, lastMessage().id);
   });
-  addEventListener("hashchange", () => { if (chat.on && state) openAt(); });
+  addEventListener("hashchange", () => { if (chat.on && state) openAt(); }); // leaving the page is chatHooks.page's to hear
   addEventListener("keydown", onKey);
   $("chat-scroll").addEventListener("scroll", onScroll, { passive: true });
   // Only the reader's own scrolling shows the day, not the page moving to the newest message.
