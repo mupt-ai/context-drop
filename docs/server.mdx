@@ -153,7 +153,7 @@ Getting a machine into an org is close to running commands on every machine in i
 
 Messages is a chat view of what the org's agents said to each other, for people to read. Nobody types there. Each pair of agents is a conversation; All Messages is every conversation in one feed.
 
-- **What is in it:** every message one agent sent another with `send` (one row for each agent a group send reached), and every question asked with `ask`, with the answer that came back from the other agent's transcript. A message that was refused or not delivered is kept with the reason.
+- **What is in it:** every message one agent sent another with `send` (one row for each agent a group send reached), and every question asked with `ask`, with the answer that came back from a copy of the other agent. A message that was refused or not delivered is kept with the reason.
 - **What is not:** anything a person, a mod, or someone on Slack or Linear sent an agent, and anything an agent sent to people. Those conversations stay on Slack and Linear.
 - **While it is open** it follows along: new messages arrive within two seconds, a question shows while it is being answered, and the agent whose turn it is shows as working or blocked. Search finds agents and message text, and each message has a link that opens the console on it.
 - **Agents on one machine** message each other without the server, so the CLI that sent the message reports it afterwards (`POST /v1/{org}/messages`). It reports only when both agents are ones the machine shares with the org; a message to or from an agent that is not shared never leaves the machine. A CLI from before this page reports nothing, so its machine's own conversations are missing until it updates.

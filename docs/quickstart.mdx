@@ -43,7 +43,7 @@ context-drop send --ask cc-6a79295a 'Which file has the retry logic?'
 context-drop start claude --in tmux --prompt 'Fix the failing tests'
 ```
 
-`send` arrives as the agent's next prompt. `--ask` answers from the agent's transcript without interrupting it.
+`send` arrives as the agent's next prompt. `--ask` has a copy of the agent answer, without interrupting it.
 
 ## Next
 

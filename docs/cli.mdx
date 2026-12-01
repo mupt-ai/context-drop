@@ -235,7 +235,20 @@ Print the agent's status and directory, then its last `N` messages (default 20, 
 
 ### `context-drop send --ask TARGET QUESTION...`
 
-Answer QUESTION from the agent's transcript, without interrupting it. The end of the transcript (its user's prompts, its replies, and its tool calls summarized as `read` shows them, each with its time, up to about 100k tokens), with the current time, the agent's status, and its directory and git branch, goes to `claude -p --model haiku --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config` with hooks off, run in the agent's directory on the machine that runs it, so the answerer can also read files there but not change them. Nothing is saved and the agent never sees the question. The answerer is told who asked and to say so when the transcript doesn't tell. Use it for what the agent knows or has done; anything it must agree to or act on is a message. It works for every kind of agent, including Claude Code subagents. Across an org, the owning machine's daemon answers, if it accepts messages from the asker (`--accept`): a machine that accepts none answers no questions either.
+Answer QUESTION for the agent without interrupting it: the agent never sees the question, and nothing is saved. The agent's own program answers, on the machine that runs it, so no other one has to be installed there. Use it for what the agent knows or has done; anything it must agree to or act on is a message.
+
+Where it can, the agent answers as a copy of its session, which knows everything the session does. The copy is told who asked, to change nothing, and to say so when it cannot tell:
+
+| Agent | The copy |
+| --- | --- |
+| Claude Code | `claude -p --resume ID --fork-session --no-session-persistence --tools Read,Grep,Glob --strict-mcp-config`, with hooks off |
+| Codex | `codex exec fork ID --ephemeral`, sandboxed read-only, with its MCP servers and apps off |
+| Pi | `pi -p --fork SESSION --no-mcp --tools read,grep,find,ls`, its session kept in a directory that is deleted |
+| OpenCode | the service's `generate` call, which answers from the session's context with no tools |
+
+A session that cannot be copied has the end of its transcript read instead: a Claude Code subagent, a Muse Code or Antigravity session, and any session whose copy fails. The reader gets the transcript as text (its user's prompts, its replies, and its tool calls summarized as `read` shows them, each with its time, up to about 100k tokens), with the current time, the agent's status, and its directory and git branch, and may read files in the agent's directory but not change them. The agent's own program reads it if that is Claude Code (`claude -p --model haiku`), Codex (`codex exec`), or Pi (`pi -p`), each with the same limits as its copy; otherwise whichever of those is installed does. Muse Code and Antigravity never answer, even for their own sessions: neither can copy a session or run without the MCP servers it is set up with, and one of those could message the agent. A Codex whose MCP servers cannot be listed, so cannot be turned off, is not run either. If nothing answers, the error says what each run said.
+
+While it runs, a copy or a reader is not listed as an agent. Across an org, the owning machine's daemon answers, if it accepts messages from the asker (`--accept`): a machine that accepts none answers no questions either. `CONTEXT_DROP_<KIND>_BIN` (`CLAUDE`, `CODEX`, `PI`, `OPENCODE`, `MUSE`, `AGY`) names a program that is not on the daemon's `PATH`.
 
 ### `context-drop send TARGET MESSAGE... [--file PATH]... [--wait] [--timeout D] [--from NAME]`
 ### `context-drop send --all [--agent KIND] [--in MUX] [--session S] [--window W] [--pane P] MESSAGE...`

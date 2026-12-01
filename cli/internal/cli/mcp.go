@@ -100,7 +100,7 @@ var builtinTools = []map[string]any{
 			"target": map[string]any{"type": "string", "description": "#channel, @person, or slack:CHANNEL/TS for a thread"},
 			"limit":  map[string]any{"type": "number", "description": "at most this many messages (default 50)"},
 			"oldest": map[string]any{"type": "string", "description": "only messages after this Slack timestamp"}}}},
-	{"name": "ask", "description": "Ask an agent a question and get the answer from its transcript; the agent itself is not interrupted. Use it for what the agent knows or has done; use send for anything it must agree to or act on.",
+	{"name": "ask", "description": "Ask an agent a question and get the answer from a copy of it; the agent itself is not interrupted and never sees the question. Use it for what the agent knows or has done; use send for anything it must agree to or act on.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "question"}, "properties": map[string]any{
 			"id":       map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d"},
 			"question": map[string]any{"type": "string", "description": "the whole question"}}}},
