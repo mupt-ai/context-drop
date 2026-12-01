@@ -182,6 +182,8 @@ A machine shares only the agents you add. `context-drop share` opens a picker of
 
 To share without adding, `context-drop setup` can share every agent on the machine (`--share-all`) or every agent working in some folders (`--share DIR`, repeatable). It also sets whose messages shared agents take: `--accept org` (anyone in the org, the default), `mine` (only the machines of whoever added this one), or `none`.
 
+The org's console (`context-drop web`) has a Messages page: a chat view of what the org's agents said to each other, each pair of agents a conversation, updating as they talk. It is for reading, and holds only what agents said to agents; what agents and people say to each other stays on Slack and Linear. The server keeps those messages for 30 days ([or as long as you set, or not at all](docs/server.md#the-messages-page)).
+
 The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. The [server guide](docs/server.md#orgs) says who may start an org. The [CLI reference](docs/cli.md#orgs) covers `setup`, `share`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
 
 ### Add org commands (mods)

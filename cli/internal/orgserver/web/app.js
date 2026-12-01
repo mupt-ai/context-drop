@@ -113,7 +113,11 @@ const CONNECTIONS = {
   Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear.md" },
 };
 
-const PAGES = { agents: "Agents", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
+const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
+
+// The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
+// when the page on screen changes, and reset when the session ends.
+const chatHooks = { render() {}, page() {}, reset() {} };
 
 // Whose messages a machine's agents take, as its daemon chose.
 const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
@@ -139,9 +143,9 @@ function solo(id) {
   if (me && me.user) $("solo-name").textContent = me.user.email;
 }
 
-// page is the app's page the address names.
+// page is the app's page the address names. What follows a slash is the page's own: a conversation.
 function page() {
-  const p = location.hash.slice(1);
+  const p = location.hash.slice(1).split("/")[0];
   if (p === "people" && !me.user) return "agents";
   return PAGES[p] ? p : "agents";
 }
@@ -155,6 +159,9 @@ function showPage() {
   }
   if (state) document.title = PAGES[p] + " · " + state.org + " · Context Drop";
   if (p === "activity" && state) loadActivity();
+  // Messages fills the window and scrolls inside itself.
+  $("content").classList.toggle("fill", p === "messages");
+  if (state) chatHooks.page(p === "messages");
 }
 
 function fail(message) {
@@ -305,6 +312,17 @@ function renderAgentsEmpty() {
     el("h3", {}, "No Agents Running"),
     el("p", {}, "Start one in a shared folder."),
     agentChips());
+}
+
+// showAgent opens the Agents page on one agent's transcript.
+function showAgent(id) {
+  if (!state.agents.some((a) => a.id === id)) return;
+  if (!open.has(id)) toggleAgent(id);
+  location.hash = "#agents";
+  requestAnimationFrame(() => {
+    const row = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === id);
+    if (row) row.closest("tr").scrollIntoView({ block: "center" });
+  });
 }
 
 function toggleAgent(id) {
@@ -611,6 +629,7 @@ function render() {
   renderMachines();
   renderPeople();
   renderIntegrations();
+  chatHooks.render();
   showPage();
 }
 
@@ -645,6 +664,7 @@ function drawOrgs() {
 function signedOut(why) {
   state = null;
   open.clear();
+  chatHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = "Sign In · Context Drop";
   const logins = me ? me.logins : [];
@@ -937,9 +957,10 @@ async function start() {
   addEventListener("hashchange", () => {
     if (location.hash.startsWith("#login=")) return location.reload();
     if (state) {
+      const was = [...document.querySelectorAll("#content > section")].find((s) => !s.hidden);
       showPage();
       drawOrgs();
-      scrollTo(0, 0); // a new page starts at its top
+      if (was && was.hidden) scrollTo(0, 0); // a new page starts at its top
     }
   });
   try {
