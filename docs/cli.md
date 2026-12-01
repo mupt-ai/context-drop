@@ -253,7 +253,7 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 
 ### `context-drop start AGENT [--cwd DIR] [--in tmux|herdr|rex|desktop] [--session S] [--window W] [--pane P] [--name NAME] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
-Start `claude`, `codex`, `pi`, or `opencode` in a new terminal and print its ID once it appears in `context-drop list`.
+Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `context-drop list`.
 
 - `--in`: `tmux` opens a window in a tmux session named `context-drop` (created if needed), `herdr` opens a tab in the current workspace and runs the agent in its shell, and `rex` runs the agent in a new block. The default is `launch_in` from the config, then the multiplexer you are running inside (`$TMUX`, `HERDR_ENV`, `REX_BLOCK`), then whichever of tmux, herdr, or rex is installed.
 - `--session`, `--window`, and `--pane` name where to open the agent, in the multiplexer's own terms. Each takes an ID or a label, and the place must already exist:

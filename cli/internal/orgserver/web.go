@@ -107,7 +107,9 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /home.css", s.webFile("web/home.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /mark.svg", handleWebAsset("web/mark.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /logos/{name}", handleWebLogo)
 	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
 	mux.HandleFunc("GET /install.sh", handleInstallScript)
 	mux.HandleFunc("GET /api/me", s.webAPI(anyone, s.handleWebMe))
@@ -220,6 +222,16 @@ func handleWebFont(w http.ResponseWriter, r *http.Request) {
 		contentType = "text/plain; charset=utf-8"
 	}
 	handleWebAsset("web/fonts/"+name, contentType)(w, r)
+}
+
+// handleWebLogo serves the marks of the agents, terminals, and services the home page names.
+func handleWebLogo(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	contentType := "image/svg+xml"
+	if strings.HasSuffix(name, ".png") {
+		contentType = "image/png"
+	}
+	handleWebAsset("web/logos/"+name, contentType)(w, r)
 }
 
 // handleWebAsset serves a file that says nothing about an org, so unlike the page it may be cached.
