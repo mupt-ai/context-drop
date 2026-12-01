@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,6 +25,11 @@ type network struct {
 	home   string
 	shared pool.Shared
 	added  []pool.AddedAgent
+	// follow and unfollow are the agent processes this command starts and stops following, so a
+	// shared agent stays shared when it takes a new session (pool.Follow). everyone unfollows all.
+	follow   []pool.SharedProcess
+	unfollow []int
+	everyone bool
 }
 
 func readNetwork() (*network, error) {
@@ -71,11 +77,40 @@ func (n *network) remove(id string) bool {
 	return len(n.added) < before
 }
 
+// following notes the process a just-shared session runs in, when it is one to follow (agents.Holder).
+func (n *network) following(ctx context.Context, env *agents.Env, idx agents.Index, s agents.Session) {
+	if env == nil {
+		return
+	}
+	if proc, ok := agents.Holder(ctx, env, idx, s); ok {
+		n.follow = append(n.follow, pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()})
+	}
+}
+
+// unfollowing stops following the process a session taken off the network runs in, and any that
+// started it, so the next scan does not put the session straight back.
+func (n *network) unfollowing(ctx context.Context, env *agents.Env, s agents.Session) {
+	if env == nil {
+		return
+	}
+	table, err := env.Procs(ctx)
+	if err != nil {
+		return
+	}
+	for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
+		n.unfollow = append(n.unfollow, pid)
+	}
+}
+
 func (n *network) save(idx agents.Index) error {
 	live := func(id string) bool {
 		return slices.ContainsFunc(idx.Sessions, func(s agents.Session) bool { return s.ID == id })
 	}
-	return pool.SaveAdded(n.home, n.added, live, time.Now())
+	var drop func(pool.SharedProcess) bool
+	if n.everyone || len(n.unfollow) > 0 {
+		drop = func(p pool.SharedProcess) bool { return n.everyone || slices.Contains(n.unfollow, p.PID) }
+	}
+	return pool.SaveShared(n.home, n.added, live, time.Now(), n.follow, drop)
 }
 
 // sharedAgent is one of this machine's agents on the org's network, as `share --json` prints it.
@@ -143,7 +178,8 @@ func newShareCommand() *cobra.Command {
 			"TARGET at a terminal, it opens a picker of this machine's agents to check and uncheck; anywhere else it\n" +
 			"prints the agents on the network now.\n\n" +
 			"A subagent follows the session it runs in. Sharing takes effect within a couple of seconds, and lasts\n" +
-			"until `context-drop unshare`. `context-drop start AGENT --share` starts an agent already shared.",
+			"until `context-drop unshare`: an agent that starts a new conversation (Claude Code's /clear) stays\n" +
+			"shared. `context-drop start AGENT --share` starts an agent already shared.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runShare(cmd, args, true, false, asJSON)
 		},
@@ -187,10 +223,11 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 	}
 	switch {
 	case add && len(targets) == 0 && hasTerminal(cmd) && !asJSON:
-		return runSharePicker(cmd, n, idx)
+		return runSharePicker(cmd, n, env, idx)
 	case add && len(targets) == 0:
 		// Nobody to ask: say what is on the network.
 	case all:
+		n.everyone = true
 		for _, a := range slices.Clone(n.added) {
 			n.remove(a.ID)
 			fmt.Fprintf(out, "Took %s off %s's network.\n", a.ID, org)
@@ -207,6 +244,11 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 				return err
 			}
 			where := fmt.Sprintf("%s (%s, %s)", s.ID, s.Agent, shortPath(s.Cwd))
+			if add {
+				n.following(cmd.Context(), env, idx, s)
+			} else {
+				n.unfollowing(cmd.Context(), env, s)
+			}
 			switch {
 			case add && !n.add(s.ID):
 				fmt.Fprintf(out, "%s is already on %s's network.\n", where, org)
@@ -292,13 +334,15 @@ func agentItems(n *network, sessions []agents.Session) []*checkItem {
 }
 
 // applyPicked makes the network match what was checked, and says what changed.
-func applyPicked(n *network, idx agents.Index, sessions []agents.Session, items []*checkItem) (added, removed []string, err error) {
+func applyPicked(ctx context.Context, n *network, env *agents.Env, idx agents.Index, sessions []agents.Session, items []*checkItem) (added, removed []string, err error) {
 	for i, s := range sessions {
 		switch {
 		case items[i].locked:
 		case items[i].checked && n.add(s.ID):
+			n.following(ctx, env, idx, s)
 			added = append(added, s.ID)
 		case !items[i].checked && n.remove(s.ID):
+			n.unfollowing(ctx, env, s)
 			removed = append(removed, s.ID)
 		}
 	}
@@ -309,7 +353,7 @@ func applyPicked(n *network, idx agents.Index, sessions []agents.Session, items 
 }
 
 // runSharePicker is `context-drop share` at a terminal: this machine's agents, to check and uncheck.
-func runSharePicker(cmd *cobra.Command, n *network, idx agents.Index) error {
+func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.Index) error {
 	sessions := topLevel(idx.Sessions)
 	if len(sessions) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No agents are running on this machine. Start one, then run `context-drop share` again; from inside an agent, `context-drop share self`.")
@@ -327,7 +371,7 @@ func runSharePicker(cmd *cobra.Command, n *network, idx agents.Index) error {
 		t.note("Nothing was changed.")
 		return nil
 	}
-	added, removed, err := applyPicked(n, idx, sessions, p.items)
+	added, removed, err := applyPicked(cmd.Context(), n, env, idx, sessions, p.items)
 	if err != nil {
 		return err
 	}

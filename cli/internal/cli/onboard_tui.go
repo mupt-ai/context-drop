@@ -775,7 +775,8 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 	case navBack:
 		return navNext, nil
 	}
-	added, _, err := applyPicked(n, s.idx, sessions, page.items)
+	env, _ := newEnv() // without one, the agents are shared and their processes are not followed
+	added, _, err := applyPicked(s.cmd.Context(), n, env, s.idx, sessions, page.items)
 	if err != nil {
 		s.t.step("shared", "✗ Could not save the agents to share: "+oneLine(err))
 	} else if len(added) > 0 {

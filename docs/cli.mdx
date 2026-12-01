@@ -72,6 +72,8 @@ Put agents on this machine on the org's network. The org can then list and read 
 - A subagent follows the session it runs in.
 - `context-drop start AGENT --share` starts an agent already shared.
 
+A shared agent stays shared when it starts a new conversation. Claude Code's `/clear` gives the running agent a new session, with a new ID; `share` notes the agent's process as well as its session, and the daemon adds whatever session that process holds next. `unshare` stops that too. A process that serves several sessions at once (a Codex app-server, OpenCode's service) or runs inside an app is not followed, since its next session may be a different conversation.
+
 The added agents are kept in `~/.context-drop/shared.json` on this machine and enforced by its daemon, which reads the file every time it is asked, so sharing takes effect within a couple of seconds and survives restarts and updates. The server never hears of an agent that is not shared, and a read, message, or question for one gets the same `not found` as for an agent that does not exist. Nobody else in the org can add an agent, the console included. An added session that has ended is forgotten a month later.
 
 `--json` prints `{"org":…,"machine":…,"agents":[{"id":"laptop/cc-…","session":"cc-…","agent":"claude","cwd":…,"name":…,"by":"added"}]}`: every live agent of this machine that is on the network after the change, and why (`added`, `folder`, or `all`).

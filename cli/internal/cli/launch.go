@@ -179,11 +179,14 @@ func shareStarted(cmd *cobra.Command, id string) error {
 	if err != nil {
 		return fmt.Errorf("started %s, but did not share it: %w", id, err)
 	}
-	_, _, idx, err := discover(cmd.Context())
+	env, _, idx, err := discover(cmd.Context())
 	if err != nil {
 		return err
 	}
 	n.add(id)
+	if s, err := idx.Resolve(id); err == nil {
+		n.following(cmd.Context(), env, idx, s)
+	}
 	if err := n.save(idx); err != nil {
 		return err
 	}
