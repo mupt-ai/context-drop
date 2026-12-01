@@ -52,3 +52,25 @@ func TestListFiltersByTheAppHostingASession(t *testing.T) {
 		}
 	}
 }
+
+// This machine's codex cannot be handed a thread (there is none here to talk to), so the app is opened
+// for a person to send the prompt, and start says so.
+func TestStartInTheCodexDesktopAppFallsBackToTheComposer(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	_, said, err := executeRoot(t, "start", "codex", "--in", "desktop", "--cwd", t.TempDir(), "--prompt", "fix the build", "--timeout", "20ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"codex desktop could not be started without you", "the prompt is filled in; press Enter there"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("start did not say %q:\n%s", want, said)
+		}
+	}
+	if ran := f.commands(); !strings.Contains(ran, "open codex://threads/new?") || !strings.Contains(ran, "prompt=fix+the+build") {
+		t.Errorf("ran:\n%s", ran)
+	}
+	// With --wait there is no known message to wait on once a person may edit it.
+	if _, _, err := executeRoot(t, "start", "codex", "--in", "desktop", "--cwd", t.TempDir(), "--prompt", "x", "--wait"); err == nil || !strings.Contains(err.Error(), "--wait does not work") {
+		t.Errorf("--wait after falling back: %v", err)
+	}
+}

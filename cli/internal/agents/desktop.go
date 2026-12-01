@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -35,6 +36,26 @@ func LaunchApp(in string) string {
 // AppStarts reports whether `start --in` an app can start kind. The apps run
 // many agents, but only these two are found and messaged once they are up.
 func AppStarts(kind string) bool { return kind == Claude || kind == Codex }
+
+// AppSendsPrompt reports whether starting kind in the app (a LaunchApp value)
+// with prompt needs nobody at the app: T3 Code starts a thread from its
+// command line, and the Codex desktop app runs a message queued for a thread
+// when asked to wake it. The Claude desktop app and Conductor only fill the
+// prompt in, and a person sends it.
+func AppSendsPrompt(kind, app, prompt string) bool {
+	switch app {
+	case AppT3Code:
+		return true
+	case MuxDesktop:
+		return kind == Codex && strings.TrimSpace(prompt) != ""
+	}
+	return false
+}
+
+// ErrAppCannotSend is why an app that should have run a prompt by itself
+// could not be made to. Nothing has been started; starting again with
+// LaunchOptions.ByHand opens the app for a person to send the prompt.
+var ErrAppCannotSend = errors.New("the app could not be given the prompt to run by itself")
 
 // AppLabel names a desktop app for display, e.g. "claude desktop".
 func AppLabel(app string) string {
@@ -94,11 +115,13 @@ func DesktopApp(kind string) string {
 // LaunchInApp starts an agent in the app opts.Mux names (see LaunchApp) and,
 // when opts.Timeout is set, waits for its session to appear.
 //
-// The agent's own desktop app and Conductor are opened with a deep link that
-// fills the prompt in; they create the session only once the person sends it,
-// so the wait covers them pressing Enter (or typing a prompt). Conductor runs
-// the agent in a new worktree, so its session is not matched by directory.
-// T3 Code starts the thread by itself.
+// T3 Code starts the thread by itself, and so does the Codex desktop app when
+// there is a prompt (see AppSendsPrompt). The Claude desktop app and
+// Conductor, and either desktop app with opts.ByHand, are opened with a deep
+// link that fills the prompt in; they create the session only once the
+// person sends it, so the wait covers them pressing Enter (or typing a
+// prompt). Conductor runs the agent in a new worktree, so its session is not
+// matched by directory.
 func LaunchInApp(ctx context.Context, newEnv func() (*Env, error), providers []Provider, opts LaunchOptions) (LaunchResult, error) {
 	if !AppStarts(opts.Kind) {
 		return LaunchResult{}, fmt.Errorf("%s cannot be started in an app; --in desktop, t3, and conductor start claude and codex", opts.Kind)
@@ -111,6 +134,9 @@ func LaunchInApp(ctx context.Context, newEnv func() (*Env, error), providers []P
 	}
 	if len(opts.Args) > 0 {
 		return LaunchResult{}, fmt.Errorf("--in %s takes no agent arguments", opts.Mux)
+	}
+	if !opts.ByHand && AppSendsPrompt(opts.Kind, opts.Mux, opts.Prompt) {
+		return launchCodexDesktop(ctx, newEnv, providers, opts)
 	}
 	app, link, anyDir := AppConductor, conductorURL(opts.Dir, opts.Prompt), true
 	if opts.Mux != AppConductor {
@@ -140,6 +166,41 @@ func LaunchInApp(ctx context.Context, newEnv func() (*Env, error), providers []P
 	return awaitInApp(ctx, newEnv, provider, opts, res, app, before, launchedAt, anyDir)
 }
 
+// launchCodexDesktop starts a thread in the Codex desktop app with nobody at
+// the app. The app offers no way to start one from outside, but it runs a
+// message queued for a thread it is asked to wake (as Send relies on), and
+// that holds for a thread it has never opened. So the thread is made first,
+// empty, by a Codex app-server of our own that exits at once; the prompt is
+// queued for it; and the app is woken, which takes the thread over and runs
+// the prompt as its first turn. The app is started if it is not running, and
+// never brought forward.
+func launchCodexDesktop(ctx context.Context, newEnv func() (*Env, error), providers []Provider, opts LaunchOptions) (LaunchResult, error) {
+	env, err := newEnv()
+	if err != nil {
+		return LaunchResult{}, err
+	}
+	provider, err := ProviderFor(providers, Codex)
+	if err != nil {
+		return LaunchResult{}, err
+	}
+	thread := Session{Agent: Codex, App: AppCodexDesktop, Cwd: opts.Dir}
+	if thread.NativeID, err = codexNewThread(ctx, env, env.codexBin(ctx, thread), opts.Dir, oneLine(opts.Prompt, 60)); err != nil {
+		return LaunchResult{}, fmt.Errorf("%w: %v", ErrAppCannotSend, err)
+	}
+	res := LaunchResult{Mux: MuxDesktop, Pane: thread.NativeID, Command: "codex://threads/wake/" + thread.NativeID, Status: LaunchStarted}
+	if err := provider.Send(ctx, env, thread, opts.Prompt, SendOptions{}); err != nil {
+		return res, fmt.Errorf("thread %s is made, but the Codex desktop app was not given its prompt: %w", thread.NativeID, err)
+	}
+	return awaitSession(ctx, newEnv, provider, opts, res, func(sessions []Session) (Session, bool) {
+		for _, s := range sessions {
+			if s.NativeID == thread.NativeID {
+				return s, true
+			}
+		}
+		return Session{}, false
+	})
+}
+
 // liveIDs is the set of sessions a provider lists now.
 func liveIDs(ctx context.Context, env *Env, provider Provider) map[string]bool {
 	ids := map[string]bool{}
@@ -157,27 +218,11 @@ func liveIDs(ctx context.Context, env *Env, provider Provider) map[string]bool {
 // must run in opts.Dir or the project folder above it.
 func awaitInApp(ctx context.Context, newEnv func() (*Env, error), provider Provider, opts LaunchOptions, res LaunchResult,
 	app string, before map[string]bool, launchedAt time.Time, anyDir bool) (LaunchResult, error) {
-	if opts.Timeout <= 0 {
-		return res, nil
-	}
-	if opts.Interval <= 0 {
-		opts.Interval = 500 * time.Millisecond
-	}
 	dir := canonicalDir(opts.Dir)
-	deadline := time.Now().Add(opts.Timeout)
-	for {
-		select {
-		case <-ctx.Done():
-			return res, ctx.Err()
-		case <-time.After(opts.Interval):
-		}
-		env, err := newEnv() // a fresh Env: each one reads the process table once
-		if err != nil {
-			return res, err
-		}
+	return awaitSession(ctx, newEnv, provider, opts, res, func(sessions []Session) (Session, bool) {
 		var newest Session
 		var undated []Session
-		for _, s := range Discover(ctx, env, []Provider{provider}).Sessions {
+		for _, s := range sessions {
 			if before[s.ID] || s.Subagent || s.App != app || !(anyDir || dirWithin(dir, canonicalDir(s.Cwd))) {
 				continue
 			}
@@ -192,8 +237,33 @@ func awaitInApp(ctx context.Context, newEnv func() (*Env, error), provider Provi
 		if newest.ID == "" && len(undated) == 1 {
 			newest = undated[0]
 		}
-		if newest.ID != "" {
-			res.Session, res.Registered, res.Status = newest, true, LaunchRegistered
+		return newest, newest.ID != ""
+	})
+}
+
+// awaitSession polls the provider's sessions until pick finds the one that
+// was started, or opts.Timeout passes.
+func awaitSession(ctx context.Context, newEnv func() (*Env, error), provider Provider, opts LaunchOptions, res LaunchResult,
+	pick func([]Session) (Session, bool)) (LaunchResult, error) {
+	if opts.Timeout <= 0 {
+		return res, nil
+	}
+	if opts.Interval <= 0 {
+		opts.Interval = 500 * time.Millisecond
+	}
+	deadline := time.Now().Add(opts.Timeout)
+	for {
+		select {
+		case <-ctx.Done():
+			return res, ctx.Err()
+		case <-time.After(opts.Interval):
+		}
+		env, err := newEnv() // a fresh Env: each one reads the process table once
+		if err != nil {
+			return res, err
+		}
+		if s, ok := pick(Discover(ctx, env, []Provider{provider}).Sessions); ok {
+			res.Session, res.Registered, res.Status = s, true, LaunchRegistered
 			return res, nil
 		}
 		if time.Now().After(deadline) {

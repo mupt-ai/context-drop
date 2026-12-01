@@ -63,7 +63,7 @@ context-drop start claude --cwd /abs/path --prompt "the task and relevant contex
 
 Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
 
-It opens in a terminal multiplexer, or wherever your user set with `context-drop setup launcher`. To put a `claude` or `codex` agent in an app they watch, name it: `--in t3` starts a T3 Code thread with the prompt at once (`--wait` works), while `--in desktop` and `--in conductor` only fill the prompt in and wait for your user to send it there.
+It opens in a terminal multiplexer, or wherever your user set with `context-drop setup launcher`. To put a `claude` or `codex` agent in an app they watch, name it: `--in t3` (a T3 Code thread) and `codex --in desktop` (the Codex desktop app) run the prompt at once, and `--wait` works; `claude --in desktop` and `--in conductor` only fill the prompt in and wait for your user to send it there.
 
 ## Set up a machine
 

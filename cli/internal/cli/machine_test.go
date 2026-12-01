@@ -108,6 +108,9 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 					return []byte("%77\tcontext-drop\t1"), nil
 				case strings.HasPrefix(cmd, "tmux capture-pane"):
 					return []byte("> "), nil
+				case name == "open":
+					f.ran = append(f.ran, cmd)
+					return nil, nil
 				}
 				return nil, os.ErrNotExist
 			},

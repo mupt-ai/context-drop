@@ -152,6 +152,7 @@ context-drop start codex --in tmux --session work --window 2
 
 ```sh
 context-drop start claude --in t3 --cwd ~/code/app --prompt 'Fix the failing tests' --wait
+context-drop start codex --in desktop --cwd ~/code/app --prompt 'Fix the failing tests' --wait
 context-drop start claude --in desktop --cwd ~/code/app --prompt 'Fix the failing tests'
 context-drop start codex --in conductor --cwd ~/code/app --prompt 'Fix the failing tests'
 ```
@@ -159,10 +160,13 @@ context-drop start codex --in conductor --cwd ~/code/app --prompt 'Fix the faili
 | `--in` | Opens | Who sends the prompt |
 | --- | --- | --- |
 | `t3` | A new T3 Code thread in `--cwd`, which is added as a project if T3 Code does not have it | T3 Code, at once. `--prompt` is required and `--wait` works. |
-| `desktop` | A new session in the Claude Code or Codex desktop app, in `--cwd` | You: the prompt is filled in, press Enter in the app. |
+| `desktop`, for `codex` | A new thread in the Codex desktop app, in `--cwd` | The app, at once, without coming forward. `--wait` works. With no `--prompt`, its composer opens for you. |
+| `desktop`, for `claude` | A new session in the Claude desktop app, in `--cwd` | You: the prompt is filled in, press Enter in the app. |
 | `conductor` | Conductor's new-workspace composer for the repository at `--cwd` | You: the prompt is filled in, pick the agent and create the workspace. |
 
 Where you send the prompt yourself, `start` waits (5 minutes by default) for the session to appear, then prints its ID; `--wait` is not available, since you may edit the prompt first. From then on the session can be read and messaged like any other. Conductor shows another repository when the one at `--cwd` has not been added to it, so check before you create the workspace.
+
+The Codex desktop app has no way to start a thread from outside, so Context Drop makes the thread itself, empty, queues the prompt for it, and asks the app to wake it. The app then takes the thread over and runs the prompt, and is started first if it was closed. A Codex too old for this opens the composer for you instead, and `start` says so.
 
 T3 Code picks the model it lists first for the agent; pass another after `--`, as in `-- --model claude-haiku-5-5`, along with anything else `t3 thread start` takes. T3 Code ends a thread's agent once it has been idle a few minutes. The thread stays in `context-drop list`, and the next `send` wakes it through T3 Code. `stop` on a thread whose agent is not running only makes Context Drop forget it.
 
@@ -258,7 +262,7 @@ With an app as `launch_in`, agents the apps do not start (Pi, OpenCode, Muse Cod
 
 - Discovery uses `ps` and `lsof` and is tested on macOS. On Linux, only the unit tests run in CI.
 - Without the extension, a Pi session is identified by its process until it writes a session file, so its ID changes after its first message. `send --wait` and `start --wait` follow the change.
-- Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, `read --screen` does not apply, and the app waits for you to press Enter on the first prompt. A desktop session appears only once its first message is sent.
+- Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, and `read --screen` does not apply. The Claude desktop app waits for you to press Enter on the first prompt, and its session appears only once that message is sent; nothing outside the app can send it.
 - Codex desktop threads are found and sent to through the same `~/.codex` state as terminal Codex; delivery to them is new and less tested than other channels.
 - Conductor and T3 Code: listing a Conductor chat, and starting, reading, messaging, and waking a Claude Code thread in T3 Code, are checked against the apps. Codex in either app is tested only against Codex started the way they start it (as an app-server). Chats you start in the apps yourself are reachable only while their agent runs, and Conductor has no way to wake one from outside.
 - `daemon install` supports launchd (macOS) and systemd (Linux); elsewhere, keep `daemon` running yourself. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.

@@ -338,7 +338,8 @@ const codexTokenEnv = "CONTEXT_DROP_CODEX_REMOTE_TOKEN"
 // codexBin is the codex that queues a message for s: the one on PATH, or,
 // on a machine with none, the one running the thread. An app that hosts
 // Codex (Conductor, T3 Code with its own binary) brings a copy that is on
-// nobody's PATH.
+// nobody's PATH, and so does the Codex desktop app, whose copy also serves a
+// thread of its that nothing runs yet.
 func (e *Env) codexBin(ctx context.Context, s Session) string {
 	bin := e.Bin("codex")
 	if _, err := exec.LookPath(bin); err == nil {
@@ -347,7 +348,90 @@ func (e *Env) codexBin(ctx context.Context, s Session) string {
 	if own := e.executable(ctx, s.PID); strings.HasPrefix(filepath.Base(own), "codex") {
 		return own
 	}
+	if s.App == AppCodexDesktop {
+		for _, own := range codexDesktopBins {
+			if info, err := os.Stat(own); err == nil && !info.IsDir() {
+				return own
+			}
+		}
+	}
 	return bin
+}
+
+// codexDesktopBins are where the Codex desktop app keeps its own codex.
+var codexDesktopBins = []string{
+	"/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+	"/Applications/Codex.app/Contents/Resources/codex",
+}
+
+// codexNewThread makes a Codex thread in dir that has no turns yet, and
+// returns its ID. An app-server of our own starts it and names it, because
+// Codex saves a thread only once it has a turn or a name, and exits. The
+// thread is then on disk for whichever Codex is next asked for it.
+func codexNewThread(ctx context.Context, env *Env, bin, dir, name string) (string, error) {
+	if env.Converse == nil {
+		return "", fmt.Errorf("cannot run a Codex app-server here")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	server, err := env.Converse(ctx, bin, "app-server")
+	if err != nil {
+		return "", err
+	}
+	defer server.Close()
+	next := 0
+	// call sends a request and returns its result, passing over the notifications in between.
+	call := func(method string, params any) (map[string]any, error) {
+		next++
+		req, err := json.Marshal(map[string]any{"id": next, "method": method, "params": params})
+		if err != nil {
+			return nil, err
+		}
+		if err := server.Send(req); err != nil {
+			return nil, fmt.Errorf("codex app-server %s: %w", method, err)
+		}
+		for {
+			line, err := server.Recv()
+			if err != nil {
+				return nil, fmt.Errorf("codex app-server %s: no answer: %w", method, err)
+			}
+			var msg map[string]any
+			if json.Unmarshal(line, &msg) != nil {
+				continue
+			}
+			if id, ok := msg["id"].(float64); !ok || int(id) != next || msg["method"] != nil {
+				continue
+			}
+			if e := obj(msg, "error"); e != nil {
+				return nil, fmt.Errorf("codex app-server %s: %s", method, oneLine(str(e, "message"), 200))
+			}
+			return obj(msg, "result"), nil
+		}
+	}
+	if _, err := call("initialize", map[string]any{"clientInfo": map[string]any{"name": "context-drop", "title": "Context Drop", "version": "1"}}); err != nil {
+		return "", err
+	}
+	if err := server.Send([]byte(`{"method":"initialized"}`)); err != nil {
+		return "", err
+	}
+	started, err := call("thread/start", map[string]any{"cwd": dir})
+	if err != nil {
+		return "", err
+	}
+	id := str(started, "thread", "id")
+	if id == "" {
+		return "", fmt.Errorf("codex app-server started a thread but did not say which")
+	}
+	if _, err := call("thread/name/set", map[string]any{"threadId": id, "name": firstNonEmpty(name, "New thread")}); err != nil {
+		return "", err
+	}
+	if err := server.Close(); err != nil {
+		return "", err
+	}
+	if codexRolloutPath(env.codexHome(), id) == "" {
+		return "", fmt.Errorf("codex did not save thread %s", id)
+	}
+	return id, nil
 }
 
 // codexRemote extracts the websocket address and token file of a private
