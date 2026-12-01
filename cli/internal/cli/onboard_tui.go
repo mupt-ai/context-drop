@@ -56,6 +56,13 @@ func runSetupPages(cmd *cobra.Command, p *setupPlan) error {
 	}
 	s := &setupPages{cmd: cmd, p: p, t: newTUI(cmd, subtitle)}
 	defer s.t.close()
+	if p.found {
+		s.t.step("tailnet", "Found "+hostOf(p.server)+" on your tailnet")
+	}
+	// With no org to join on the tailnet, joining it is starting one.
+	if p.how == howTailnet && len(p.tailnet.Orgs) == 0 && p.tailnet.CanCreate {
+		p.how = howNewOrg
+	}
 	steps := s.steps()
 	for i, dir := 0, 1; i < len(steps); {
 		if i < 0 {
@@ -110,6 +117,9 @@ func (s *setupPages) steps() []pageStep {
 		{"welcome", before(func() bool { return !f.agentsOnly && !p.connected }), s.welcome},
 		{"how", before(func() bool { return joining() && !f.join && f.invite == "" && f.newOrg == "" }), s.how},
 		{"invite", before(func() bool { return joining() && p.how == howInvite && f.invite == "" }), s.askInvite},
+		{"tailnet-org", before(func() bool {
+			return joining() && p.how == howTailnet && f.org == "" && len(p.tailnet.Orgs) > 1
+		}), s.askTailnetOrg},
 		{"org", before(func() bool { return joining() && p.how == howNewOrg && f.newOrg == "" }), s.askOrg},
 		{"name", before(func() bool { return joining() && f.name == "" }), s.askName},
 		{"connect", before(joining), s.connect},
@@ -220,20 +230,37 @@ func hostOf(server string) string {
 func (s *setupPages) how(first bool) (nav, error) {
 	p := s.p
 	page := &choicePage{title: "Join an Org", esc: escFor(first)}
-	page.cursor = max(slices.Index([]string{howBrowser, howInvite, howNewOrg}, p.how), 0)
+	// The way in that needs nobody else comes first: the tailnet, on a server in one, else the browser.
+	ways := func() []string {
+		if p.tailnet != nil {
+			return []string{howTailnet, howInvite, howNewOrg}
+		}
+		return []string{howBrowser, howInvite, howNewOrg}
+	}
+	page.cursor = max(slices.Index(ways(), p.how), 0)
 	for {
 		page.problem, s.problem = s.problem, ""
-		page.options = []option{
-			{label: "Sign In with Your Browser", note: "Recommended"},
-			{label: "Use an Invite"},
-			{label: "Start a New Org"},
-			{label: "Use Another Server", desc: hostOf(p.server)},
+		first := option{label: "Sign In with Your Browser", note: "Recommended"}
+		if p.tailnet != nil {
+			first = option{label: "Use Your Tailnet", note: "as " + p.tailnetWho()}
 		}
+		page.options = []option{first, {label: "Use an Invite"}, {label: "Start a New Org"}, {label: "Use Another Server", desc: hostOf(p.server)}}
 		if n := s.t.run(page); n != navNext {
 			return n, nil
 		}
 		if page.cursor < 3 {
-			p.how = []string{howBrowser, howInvite, howNewOrg}[page.cursor]
+			how := ways()[page.cursor]
+			if how == howTailnet && len(p.tailnet.Orgs) == 0 {
+				if !p.tailnet.CanCreate {
+					page.problem = "No org on " + hostOf(p.server) + " lets you join. Ask whoever runs it."
+					continue
+				}
+				how = howNewOrg
+			}
+			if p.tailnet != nil && how != howInvite {
+				p.server = strings.TrimRight(firstNonEmptyString(p.tailnet.Server, p.server), "/")
+			}
+			p.how = how
 			return navNext, nil
 		}
 		in := &inputPage{title: "Which Server?", value: []rune(p.server), placeholder: pool.DefaultServer,
@@ -248,9 +275,28 @@ func (s *setupPages) how(first bool) (nav, error) {
 			return navQuit, nil
 		case navNext:
 			p.server = strings.TrimRight(in.text(), "/")
+			p.found = false
+			s.t.unstep("tailnet")
+			p.askTailnet(s.cmd.Context())
 		}
 		page.cursor = 0
 	}
+}
+
+// askTailnetOrg picks the org to join when the tailnet lets this device join several.
+func (s *setupPages) askTailnetOrg(bool) (nav, error) {
+	p := s.p
+	ids := p.tailnetOrgs()
+	page := &choicePage{title: "Which Org?", cursor: max(slices.Index(ids, p.joinOrg), 0)}
+	for _, o := range p.tailnet.Orgs {
+		page.options = append(page.options, option{label: o.ID, desc: o.Role})
+	}
+	page.problem, s.problem = s.problem, ""
+	n := s.t.run(page)
+	if n == navNext {
+		p.joinOrg = ids[page.cursor]
+	}
+	return n, nil
 }
 
 func (s *setupPages) askInvite(bool) (nav, error) {
@@ -271,6 +317,8 @@ func (s *setupPages) askInvite(bool) (nav, error) {
 		// The whole command names the server too.
 		if i := slices.Index(words, "--server"); i >= 0 && i+1 < len(words) {
 			p.server = strings.TrimRight(words[i+1], "/")
+		} else if p.found {
+			p.server = pool.DefaultServer
 		}
 	}
 	return n, nil
@@ -333,8 +381,11 @@ func (s *setupPages) connect(first bool) (nav, error) {
 		switch {
 		case p.how != howBrowser:
 			what := "Joining with your invite"
-			if p.how == howNewOrg {
+			switch p.how {
+			case howNewOrg:
 				what = "Starting org " + p.org
+			case howTailnet:
+				what = "Joining " + firstNonEmptyString(p.joinOrg, "over your tailnet")
 			}
 			return withHint(append(pageHead(what, nil, width), "", spin("Asking "+hostOf(p.server)+"…")), "", "esc "+escFor(first))
 		case req.Code == "":
@@ -385,6 +436,10 @@ func (s *setupPages) connect(first bool) (nav, error) {
 			s.backTo = "org"
 		case refused.Code == "exists" || refused.Code == "bad_name":
 			s.backTo = "name"
+		case p.how == howTailnet && (refused.Code == "choose_org" || refused.Code == "forbidden"):
+			s.backTo = "tailnet-org"
+		case p.how == howTailnet:
+			s.backTo = "how"
 		case p.how == howInvite:
 			s.backTo = "invite"
 		}

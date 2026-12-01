@@ -74,6 +74,7 @@ context-drop setup --join --yes    # --json for one JSON object a line
 It prints `To approve this machine, open URL and check that the page shows the code ABCD-EFGH.` Give your user that link and code, and keep the command running: it goes on by itself when they approve, and gives up after ten minutes. Each line after that starts with `✓` for a change made or `✗` for one that failed. If it stops and prints a command instead, something it needs was missing; run that command.
 
 - With an invite (`cdi_…`) use `--invite cdi_…` in place of `--join`, and add `--server URL` for a server other than contextdrop.dev.
+- If it prints `Found Context Drop on your tailnet`, it joins as this device with no link or code. If it says the device can join several orgs, rerun with the `--org` it prints; if there is none yet, ask your user before running the `init` it prints.
 - It changes harness config files (it lists them), which is what `--yes` agrees to. If your user did not ask for that, add `--no-agents`.
 - A connected machine shares no agents. Run `context-drop share self` to put yourself on the org's network, or `context-drop share TARGET` for another agent here, only when your user asks. `context-drop unshare` takes one off, and `context-drop list --local` shows which are on.
 - Don't pass `--share-all` or `--share DIR` unless your user asks: they put every agent on the machine, or under a folder, on the network.

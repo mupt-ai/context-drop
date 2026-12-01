@@ -12,7 +12,7 @@ An org is a pool of agents across many machines. Each machine joins once; from t
 
 ### `context-drop setup`
 
-`setup [--join | --invite INVITE | --new-org ORG] [--server URL] [--name NAME] [--share DIR... | --share-all | --share-none] [--accept org|mine|none] [--agents LIST] [--no-mcp] [--no-reply] [--no-daemon] [--no-agents] [--yes] [--json]`
+`setup [--join | --invite INVITE | --new-org ORG] [--org ORG] [--server URL] [--name NAME] [--share DIR... | --share-all | --share-none] [--accept org|mine|none] [--agents LIST] [--no-mcp] [--no-reply] [--no-daemon] [--no-agents] [--yes] [--json]`
 
 Set this machine up, or change how it is set up. It does three things:
 
@@ -22,6 +22,8 @@ Set this machine up, or change how it is set up. It does three things:
    - `--new-org ORG`: start an org with this machine as its first member. A server without open sign-up needs its `--admin-token` (default `$CONTEXT_DROP_ADMIN_TOKEN`).
 
    Each saves the machine's credential with mode 0600 in `~/.context-drop/org.json`. The machine's name defaults to its hostname (`Avyays-MBP.local` becomes `avyays-mbp`) and must be unique in the org. The server defaults to `https://contextdrop.dev`.
+
+   **On a tailnet.** A server running inside your Tailscale network knows which person and device each request comes from, so joining it needs no invite and no browser: setup asks the server who you are and joins the org the tailnet lets this device into. With several, the terminal asks which, and `--org ORG` names it without one; with none, `context-drop init ORG` starts one, with no admin token. Without `--server`, setup looks for a server named `context-drop` among the machine's tailnet peers (`tailscale status`, for at most 1.5 seconds) and uses it, saying `Found Context Drop on your tailnet: URL, signed in as LOGIN`; it finds nothing, silently, where Tailscale is missing or not running. An invite always goes to contextdrop.dev or the server it names.
 2. **Runs the daemon** as a background service (see [`daemon install`](#context-drop-daemon-install---share-dir----share-all---accept-orgminenone-daemon-uninstall-daemon-status)). A connected machine shares no agents: the org reaches only the ones you add with [`context-drop share`](#context-drop-share-target---json). `--share DIR` (repeatable) shares every agent working in DIR or below it as well, `--share-all` shares every agent on the machine, and `--share-none` goes back to only the added ones. `--accept` says who may message shared agents (see [`daemon`](#context-drop-daemon---share-dir----share-all---accept-orgminenone)).
 3. **Sets up every agent harness installed here**, which [`setup agents`](#context-drop-setup-agents---agents-list---no-mcp---no-reply---yes---json) does by itself.
 
@@ -35,9 +37,9 @@ Set this machine up, or change how it is set up. It does three things:
 context-drop setup --join --yes
 ```
 
-- It prints `To approve this machine, open URL and check that the page shows the code ABCD-EFGH.` An agent gives its person that link and code, and keeps the command running.
+- It prints `To approve this machine, open URL and check that the page shows the code ABCD-EFGH.` An agent gives its person that link and code, and keeps the command running. On a tailnet there is no link, code, or wait, and `--json` has no `approval` event.
 - Each line after that starts with `✓` for a change it made or `✗` for one that failed, in plain text, and it exits non-zero when any failed.
-- When it is not told something it needs, it changes nothing, exits non-zero, and prints the command to run instead. It needs a way into an org (`--join`, `--invite`, or `--new-org`) on a machine that is in none, and it needs `--yes` or `--agents` before it changes a harness's config.
+- When it is not told something it needs, it changes nothing, exits non-zero, and prints the command to run instead. It needs a way into an org (`--join`, `--invite`, or `--new-org`) on a machine that is in none, unless the server is on its tailnet, and it needs `--yes` or `--agents` before it changes a harness's config.
 - `--agents claude,codex` limits the harnesses changed (`all` is the default; `none` is `--no-agents`), `--no-mcp` and `--no-reply` leave a part out, and `--no-daemon` skips the daemon.
 - `--json` prints one JSON object a line on standard output, and what people read on standard error: `{"event":"approval","url":…,"code":…,"expires_in_seconds":600}` as soon as there is a link, then
 
