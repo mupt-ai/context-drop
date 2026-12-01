@@ -513,8 +513,9 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     machine shares no agents: the org reaches only the ones you add with `context-drop share`.\n" +
 	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
 	"     --accept says who may message shared agents: org (the default), mine, or none.\n" +
-	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi) Context Drop's tools (an MCP\n" +
-	"     server; for Pi, an extension) and lets agents run `context-drop reply` without asking.\n\n" +
+	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
+	"     Context Drop's tools (an MCP server; for Pi, an extension) and lets agents run `context-drop reply`\n" +
+	"     without asking.\n\n" +
 	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
 	"on the last one. On a machine that is set up, it opens on what is chosen now and changes only what you change.\n\n" +
 	"For agents and scripts: with no terminal, or with --yes, setup never asks. One command does it all:\n\n" +

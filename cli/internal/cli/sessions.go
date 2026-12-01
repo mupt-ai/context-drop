@@ -49,8 +49,8 @@ func newListCommand() *cobra.Command {
 		Long: "List every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine, including subagents.\n" +
 			"IDs are deterministic: the same session always gets the same ID.\n\n" +
 			"Sessions are found from their processes, wherever they run. WHERE shows the tmux, herdr, or rex pane a\n" +
-			"session runs in, or the desktop app (claude desktop, codex desktop) hosting it; --in, --session, --window,\n" +
-			"and --pane keep only the sessions in that place.\n\n" +
+			"session runs in, or the app (claude desktop, codex desktop, conductor, t3 code) hosting it; --in,\n" +
+			"--session, --window, and --pane keep only the sessions in that place.\n\n" +
 			"Once this machine is in an org (`context-drop setup`), list shows every agent the org's machines share,\n" +
 			"with IDs like <machine>/<session>; --machine and --cwd narrow it. --local shows every session on this\n" +
 			"machine as before, with a NETWORK column: `added` for the ones you put on the org's network with\n" +
