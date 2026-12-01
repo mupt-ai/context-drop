@@ -50,9 +50,19 @@ type Server struct {
 	ClientIP func(*http.Request) string
 	// Logins are the ways people sign in to the dashboard. With none, the server has no accounts: a
 	// machine opens the dashboard with `context-drop web` and joins with an invite.
-	Logins  []*Login
-	signups limiter
-	devices limiter
+	Logins []*Login
+	// Tailnet is set when the server runs inside a Tailscale network: requests that arrive over it
+	// carry who they come from (see tailnet.go), which stands in for sign-in and for invites.
+	Tailnet bool
+	// GrantsOnly takes people and their roles only from the tailnet's policy file: nobody starts an
+	// org or invites a person from the console.
+	GrantsOnly bool
+	// BoundCheck is how often a machine's standing connection is checked against the tailnet
+	// (default a minute).
+	BoundCheck   time.Duration
+	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
+	signups      limiter
+	devices      limiter
 
 	mu       sync.Mutex
 	machines map[key]*machine // the connections this server holds
@@ -194,6 +204,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerLogin(mux)
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
+	s.registerTailnet(mux)
 	if s == nil {
 		return
 	}
@@ -299,6 +310,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
+	s.bind(r, org, in.Machine)
 	s.log.Info("machine joined", "org", org, "machine", in.Machine)
 	if invitedBy != "" {
 		s.record(r, org, Event{Event: evMachineJoined, Actor: s.store.nameOf(invitedBy), Target: in.Machine, Detail: joinedByInvite})
@@ -311,7 +323,9 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 // caller is who made a request: a machine, or a running mod with the capabilities its token grants.
 type caller struct {
 	org, machine string
-	mod          *mods.Grant
+	// node is the tailnet device a machine is bound to, or empty.
+	node string
+	mod  *mods.Grant
 }
 
 // may reports whether the caller may use a capability; machines may use them all.
@@ -327,7 +341,11 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 				return
 			}
 		} else if m, ok := s.store.Authenticate(tok); ok && m.Org == r.PathValue("org") {
-			h(w, r, caller{org: m.Org, machine: m.Name})
+			if !s.boundTo(r, m) {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "this credential works only from the tailnet device "+m.Name+" joined from, while its person is in org "+m.Org)
+				return
+			}
+			h(w, r, caller{org: m.Org, machine: m.Name, node: m.Node})
 			return
 		}
 		writeError(w, http.StatusUnauthorized, "unauthorized", "this credential is not a member of org "+r.PathValue("org"))
@@ -433,7 +451,7 @@ func (s *Server) handleDeleteOrg(w http.ResponseWriter, r *http.Request, c calle
 				msg = fmt.Sprintf("%s chose whose messages they take, and only a machine added by the same person can remove each, so this machine cannot delete %s; run `context-drop leave` on them first",
 					strings.Join(kept, ", "), c.org)
 			}
-			if len(s.Logins) > 0 {
+			if s.accounts() {
 				msg += ", or open the console (`context-drop web`): the first person in becomes the org's owner, and can delete it there"
 			}
 			writeError(w, http.StatusForbidden, "forbidden", msg)
@@ -508,6 +526,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 
 	ctx := r.Context()
 	go s.keepAlive(ctx, conn)
+	if c.node != "" {
+		go s.keepBound(ctx, c)
+	}
 	for {
 		var f pool.Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {

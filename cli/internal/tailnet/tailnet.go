@@ -41,13 +41,33 @@ func (i Identity) Tagged() bool { return i.UserID == "" }
 
 type key struct{}
 
-// With returns a context that says the request came from id.
-func With(ctx context.Context, id Identity) context.Context {
-	return context.WithValue(ctx, key{}, id)
+// origin is who a request came from, and how to ask the tailnet again.
+type origin struct {
+	id    Identity
+	again func(context.Context) (Identity, bool)
+}
+
+// With returns a context that says the request came from id. again asks the tailnet who is at the
+// other end now, for a connection that outlives the answer; nil means the answer never changes.
+func With(ctx context.Context, id Identity, again func(context.Context) (Identity, bool)) context.Context {
+	return context.WithValue(ctx, key{}, origin{id, again})
 }
 
 // From returns who a request came from, when it came over the tailnet.
 func From(ctx context.Context) (Identity, bool) {
-	id, ok := ctx.Value(key{}).(Identity)
-	return id, ok
+	o, ok := ctx.Value(key{}).(origin)
+	return o.id, ok
+}
+
+// Again asks the tailnet who a long-lived connection comes from now: the device may have left the
+// tailnet, or the policy may grant it something else, since the connection was made.
+func Again(ctx context.Context) (Identity, bool) {
+	o, ok := ctx.Value(key{}).(origin)
+	if !ok {
+		return Identity{}, false
+	}
+	if o.again == nil {
+		return o.id, true
+	}
+	return o.again(ctx)
 }

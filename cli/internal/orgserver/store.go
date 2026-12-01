@@ -36,6 +36,9 @@ type Machine struct {
 	Name     string    `json:"name"`
 	CredHash string    `json:"cred_hash"`
 	JoinedAt time.Time `json:"joined_at"`
+	// Node is the tailnet device the machine joined from, on a server inside a tailnet: its
+	// credential works from nowhere else. Empty when it joined some other way.
+	Node string `json:"-"`
 }
 
 // Store keeps orgs, machines, extensions' state, and which server each machine is connected to, in a
@@ -127,6 +130,9 @@ var addedColumns = []struct{ table, column, def string }{
 	{"device_codes", "os", "TEXT NOT NULL DEFAULT ''"},
 	{"device_codes", "version", "TEXT NOT NULL DEFAULT ''"},
 	{"device_codes", "created", "BIGINT NOT NULL DEFAULT 0"},
+	{"machines", "node", "TEXT NOT NULL DEFAULT ''"},
+	{"machines", "node_name", "TEXT NOT NULL DEFAULT ''"},
+	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // migrate makes the tables and adds the columns they lack.
@@ -541,7 +547,7 @@ func (s *Store) Authenticate(credential string) (Machine, bool) {
 	}
 	var m Machine
 	var at string
-	err := s.db.QueryRow(`SELECT org, name, cred_hash, joined_at FROM machines WHERE cred_hash = ?`, hash(credential)).Scan(&m.Org, &m.Name, &m.CredHash, &at)
+	err := s.db.QueryRow(`SELECT org, name, cred_hash, joined_at, node FROM machines WHERE cred_hash = ?`, hash(credential)).Scan(&m.Org, &m.Name, &m.CredHash, &at, &m.Node)
 	if err != nil {
 		return Machine{}, false
 	}
