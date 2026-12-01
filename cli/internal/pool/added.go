@@ -16,6 +16,10 @@ type AddedAgent struct {
 	// ID is the session's ID on this machine, like cc-49901f7f.
 	ID    string    `json:"id"`
 	Added time.Time `json:"added"`
+	// From is the added session this one carries on, when the daemon added it for that (Follow): the
+	// session its agent held before, or the one it was forked from. Taking that session off the
+	// network takes this one off too. Empty for a session a person added.
+	From string `json:"from,omitempty"`
 }
 
 // AddedPath is where the added agents are kept under the Context Drop home. The daemon reads it on every
@@ -55,6 +59,25 @@ type SharedProcess struct {
 	// Started is when the process started, so a later process given the same PID is not taken for it.
 	Started time.Time `json:"started"`
 	Added   time.Time `json:"added"`
+	// Session is the added session the process holds, or held last.
+	Session string `json:"session,omitempty"`
+}
+
+// CarriedOn returns the IDs in list that the daemon added because they carry id on, directly or
+// through one another: what its agent held next after a /clear, and its forks.
+func CarriedOn(list []AddedAgent, id string) []string {
+	var out []string
+	for from := []string{id}; len(from) > 0; {
+		var next []string
+		for _, a := range list {
+			if a.From != "" && slices.Contains(from, a.From) && a.ID != id && !slices.Contains(out, a.ID) {
+				out = append(out, a.ID)
+				next = append(next, a.ID)
+			}
+		}
+		from = next
+	}
+	return out
 }
 
 // RemovedAgent is a session a person took off the network. It is kept so that nothing puts the session
@@ -86,50 +109,81 @@ func updateAdded(home string, fn func(f *addedFile) bool) error {
 	})
 }
 
-// SaveAdded writes the added agents, dropping those that are no longer live (live reports it) and were
-// added more than a month ago. The rest of the file stays as it is.
+// SaveAdded adds sessions to the added ones, as SaveShared does for a change that only adds.
 func SaveAdded(home string, list []AddedAgent, live func(id string) bool, now time.Time) error {
-	return SaveShared(home, list, live, now, SharedChange{})
+	return SaveShared(home, live, now, SharedChange{Add: list})
 }
 
-// SharedChange is what a `share` or `unshare` changes in shared.json besides the added list.
+// SharedChange is what a `share` or `unshare` changes in shared.json.
 type SharedChange struct {
+	// Add are sessions to add. One that is already added stays as it is.
+	Add []AddedAgent
+	// Remove are sessions to take off, each with the sessions that carry it on (CarriedOn), and
+	// RemoveAll takes off every one. What is taken off is remembered, so nothing adds it back.
+	Remove    []string
+	RemoveAll bool
 	// Follow are processes to start following, and Unfollow picks the ones to stop following.
 	Follow   []SharedProcess
 	Unfollow func(SharedProcess) bool
-	// Removed are sessions the person took off; Restored are ones they added again.
-	Removed, Restored []string
 }
 
-// SaveShared is SaveAdded for a command that changes more than the list. It is one write, so the
-// daemon never sees a session taken off the network while something still says to add it, and puts
-// it back.
-func SaveShared(home string, list []AddedAgent, live func(id string) bool, now time.Time, change SharedChange) error {
-	kept := []AddedAgent{}
-	for _, a := range list {
-		if live(a.ID) || now.Sub(a.Added) < addedKeep {
-			kept = append(kept, a)
-		}
-	}
+// SaveShared applies a change to shared.json as the file is when it is written, under its lock. A
+// command reads the file, asks a person, and writes some time later; the daemon adds sessions in
+// between (Follow), and those must not be written away with a list that was read before them. It is
+// one write, so the daemon never sees a session taken off while something still says to add it.
+//
+// It also drops added sessions that are no longer live (live reports it) and were added more than a
+// month ago.
+func SaveShared(home string, live func(id string) bool, now time.Time, change SharedChange) error {
 	return updateAdded(home, func(f *addedFile) bool {
-		f.Agents = kept
-		if change.Unfollow != nil {
-			f.Processes = slices.DeleteFunc(f.Processes, change.Unfollow)
+		gone := map[string]bool{}
+		for _, id := range change.Remove {
+			gone[id] = true
+			for _, also := range CarriedOn(f.Agents, id) {
+				gone[also] = true
+			}
 		}
+		if change.RemoveAll {
+			for _, a := range f.Agents {
+				gone[a.ID] = true
+			}
+		}
+		f.Agents = slices.DeleteFunc(f.Agents, func(a AddedAgent) bool { return gone[a.ID] })
+		back := map[string]bool{}
+		for _, a := range change.Add {
+			back[a.ID] = true
+			if slices.ContainsFunc(f.Agents, func(have AddedAgent) bool { return have.ID == a.ID }) {
+				continue
+			}
+			if a.Added.IsZero() {
+				a.Added = now
+			}
+			f.Agents = append(f.Agents, a)
+		}
+		f.Agents = slices.DeleteFunc(f.Agents, func(a AddedAgent) bool { return !live(a.ID) && now.Sub(a.Added) >= addedKeep })
+
+		f.Processes = slices.DeleteFunc(f.Processes, func(p SharedProcess) bool {
+			return change.RemoveAll || gone[p.Session] || (change.Unfollow != nil && change.Unfollow(p))
+		})
 		for _, p := range change.Follow {
 			if !slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
 				f.Processes = append(f.Processes, p)
 			}
 		}
+
 		// A session taken off is remembered as long as an added one is; added again, it is forgotten.
 		f.Removed = slices.DeleteFunc(f.Removed, func(r RemovedAgent) bool {
-			return slices.Contains(change.Restored, r.ID) || slices.Contains(change.Removed, r.ID) ||
-				(!live(r.ID) && now.Sub(r.Removed) >= addedKeep)
+			return back[r.ID] || gone[r.ID] || (!live(r.ID) && now.Sub(r.Removed) >= addedKeep)
 		})
-		for _, id := range change.Removed {
-			if !slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == id }) {
-				f.Removed = append(f.Removed, RemovedAgent{ID: id, Removed: now})
+		ids := make([]string, 0, len(gone))
+		for id := range gone {
+			if !back[id] {
+				ids = append(ids, id)
 			}
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			f.Removed = append(f.Removed, RemovedAgent{ID: id, Removed: now})
 		}
 		return true
 	})

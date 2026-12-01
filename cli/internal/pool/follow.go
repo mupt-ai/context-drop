@@ -58,47 +58,67 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 		for _, a := range f.Agents {
 			added[a.ID] = true
 		}
-		for _, s := range idx.Sessions {
-			if !added[s.ID] {
-				continue
-			}
-			proc, ok := agents.Holder(ctx, env, idx, s)
-			if ok && !slices.ContainsFunc(f.Processes, func(p SharedProcess) bool { return sameProcess(p, proc.PID, proc.Start) }) {
-				f.Processes = append(f.Processes, SharedProcess{PID: proc.PID, Started: proc.Start, Added: now})
-				changed = true
+		// note follows the process of each added session that is running, and says which session it holds.
+		note := func() {
+			for _, s := range idx.Sessions {
+				if !added[s.ID] {
+					continue
+				}
+				proc, ok := agents.Holder(ctx, env, idx, s)
+				if !ok {
+					continue
+				}
+				i := slices.IndexFunc(f.Processes, func(p SharedProcess) bool { return sameProcess(p, proc.PID, proc.Start) })
+				switch {
+				case i < 0:
+					f.Processes = append(f.Processes, SharedProcess{PID: proc.PID, Started: proc.Start, Added: now, Session: s.ID})
+					changed = true
+				case f.Processes[i].Session != s.ID:
+					f.Processes[i].Session = s.ID
+					changed = true
+				}
 			}
 		}
+		note()
 		removed := map[string]bool{}
 		for _, r := range f.Removed {
 			removed[r.ID] = true
 		}
-		// continues reports whether s carries on an added session: the nearest of the sessions it came
-		// from that a person added or took off decides.
-		continues := func(s agents.Session) bool {
+		// continues says which added session s carries on: the nearest of the sessions it came from
+		// that a person added or took off decides.
+		continues := func(s agents.Session) (from string, ok bool) {
 			for _, id := range agents.AncestorIDs(providers, env, s) {
 				if removed[id] {
-					return false
+					return "", false
 				}
 				if added[id] {
-					return true
+					return id, true
 				}
 			}
-			return false
+			return "", false
 		}
 		for _, s := range idx.Sessions {
 			if s.Subagent || added[s.ID] || removed[s.ID] {
 				continue
 			}
-			held := s.PID > 0 && slices.ContainsFunc(f.Processes, func(p SharedProcess) bool { return holds(p, s) })
-			if held || continues(s) {
-				f.Agents = append(f.Agents, AddedAgent{ID: s.ID, Added: now})
+			// From is the session this one carries on, so taking that one off takes this one off too.
+			from, ok := "", false
+			if i := slices.IndexFunc(f.Processes, func(p SharedProcess) bool { return s.PID > 0 && holds(p, s) }); i >= 0 {
+				from, ok = f.Processes[i].Session, true
+				f.Processes[i].Session = s.ID
+			} else {
+				from, ok = continues(s)
+			}
+			if ok {
+				f.Agents = append(f.Agents, AddedAgent{ID: s.ID, Added: now, From: from})
 				added[s.ID], changed = true, true
 			}
 		}
+		note() // the ones just added: a fork runs in a process of its own
 		return changed
 	}
 	// Most scans change nothing: find that out on a copy, without taking the lock.
-	probe := addedFile{Agents: slices.Clone(snapshot.Agents), Processes: slices.Clone(snapshot.Processes)}
+	probe := addedFile{Agents: slices.Clone(snapshot.Agents), Processes: slices.Clone(snapshot.Processes), Removed: snapshot.Removed}
 	if !follow(&probe) {
 		return nil
 	}

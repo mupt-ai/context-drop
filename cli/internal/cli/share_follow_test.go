@@ -149,3 +149,38 @@ func TestAForkOfASharedSessionIsSharedUntilSomeoneTakesItOff(t *testing.T) {
 	}
 	org.lists("laptop", "laptop/"+original, "laptop/"+fork)
 }
+
+// The ID a person shared is the one they know. Taking it off after the agent has moved on to another
+// session takes the agent off, not just the old ID.
+func TestUnsharingTheOriginalSessionTakesOffWhatCarriedItOn(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	runDaemon(t)
+	org := joinTeammate(t, server, token)
+	home := filepath.Join(f.home, ".context-drop")
+
+	first := f.claude(t, 50, "11111111-aaaa", "/work/app")
+	if _, _, err := executeRoot(t, "share", first); err != nil {
+		t.Fatal(err)
+	}
+	org.lists("laptop", "laptop/"+first)
+	second := f.claude(t, 50, "22222222-bbbb", "/work/app") // /clear
+	org.lists("laptop", "laptop/"+second)
+
+	out, _, err := executeRoot(t, "unshare", first)
+	if err != nil || out != "Took "+first+" off acme's network. Also took off "+second+", which carried it on.\n" {
+		t.Fatalf("unshare of the original ID: %q, %v", out, err)
+	}
+	org.lists("laptop")
+	if procs, _ := pool.LoadProcesses(home); len(procs) != 0 {
+		t.Fatalf("still following %+v", procs)
+	}
+	third := f.claude(t, 50, "33333333-cccc", "/work/app") // and /clear again
+	time.Sleep(3 * time.Second)                            // longer than the daemon's scan
+	if list, err := org.List(context.Background(), pool.Selector{Machine: "laptop"}); err != nil || len(list) != 0 {
+		t.Fatalf("after unshare the org lists %+v (%v); %s was never shared", list, err, third)
+	}
+}
