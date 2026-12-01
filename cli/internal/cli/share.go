@@ -30,6 +30,9 @@ type network struct {
 	follow   []pool.SharedProcess
 	unfollow []int
 	everyone bool
+	// removed and restored are the sessions this command takes off and puts back on, which the file
+	// remembers so that a session taken off is not added again as the fork of a shared one.
+	removed, restored []string
 }
 
 func readNetwork() (*network, error) {
@@ -64,6 +67,7 @@ func (n *network) by(s agents.Session) string {
 }
 
 func (n *network) add(id string) bool {
+	n.restored = append(n.restored, id)
 	if slices.Contains(n.ids(), id) {
 		return false
 	}
@@ -74,7 +78,11 @@ func (n *network) add(id string) bool {
 func (n *network) remove(id string) bool {
 	before := len(n.added)
 	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id })
-	return len(n.added) < before
+	if len(n.added) == before {
+		return false
+	}
+	n.removed = append(n.removed, id)
+	return true
 }
 
 // following notes the process a just-shared session runs in, when it is one to follow (agents.Holder).
@@ -110,7 +118,7 @@ func (n *network) save(idx agents.Index) error {
 	if n.everyone || len(n.unfollow) > 0 {
 		drop = func(p pool.SharedProcess) bool { return n.everyone || slices.Contains(n.unfollow, p.PID) }
 	}
-	return pool.SaveShared(n.home, n.added, live, time.Now(), n.follow, drop)
+	return pool.SaveShared(n.home, n.added, live, time.Now(), pool.SharedChange{Follow: n.follow, Unfollow: drop, Removed: n.removed, Restored: n.restored})
 }
 
 // sharedAgent is one of this machine's agents on the org's network, as `share --json` prints it.
@@ -179,7 +187,8 @@ func newShareCommand() *cobra.Command {
 			"prints the agents on the network now.\n\n" +
 			"A subagent follows the session it runs in. Sharing takes effect within a couple of seconds, and lasts\n" +
 			"until `context-drop unshare`: an agent that starts a new conversation (Claude Code's /clear) stays\n" +
-			"shared. `context-drop start AGENT --share` starts an agent already shared.",
+			"shared, and so does a fork of a shared Claude Code session. `context-drop start AGENT --share` starts\n" +
+			"an agent already shared.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runShare(cmd, args, true, false, asJSON)
 		},
@@ -194,7 +203,7 @@ func newUnshareCommand() *cobra.Command {
 		Use:   "unshare (TARGET... | --all)",
 		Short: "Take agents on this machine off the org's network",
 		Long: "Take back `context-drop share`: the org can no longer list, read, or message the agent, as if it were\n" +
-			"not there. TARGET is as for share, `self` included. An agent in a folder this machine shares, or on a\n" +
+			"not there, and it stays off until it is shared again. TARGET is as for share, `self` included. An agent in a folder this machine shares, or on a\n" +
 			"machine that shares every agent, stays shared; `context-drop setup` changes that.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) > 0) {
@@ -248,6 +257,8 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 				n.following(cmd.Context(), env, idx, s)
 			} else {
 				n.unfollowing(cmd.Context(), env, s)
+				// Named to be taken off, it stays off, even if nothing had added it yet.
+				n.removed = append(n.removed, s.ID)
 			}
 			switch {
 			case add && !n.add(s.ID):

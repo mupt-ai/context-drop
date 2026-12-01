@@ -24,7 +24,7 @@ func followEnv(procs ...agents.Process) *agents.Env {
 // followed writes a share file that follows these processes and has added no session.
 func followed(t *testing.T, home string, procs ...SharedProcess) {
 	t.Helper()
-	if err := SaveShared(home, nil, func(string) bool { return true }, time.Now(), procs, nil); err != nil {
+	if err := SaveShared(home, nil, func(string) bool { return true }, time.Now(), SharedChange{Follow: procs}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -42,7 +42,7 @@ func TestFollowKeepsAnAgentSharedWhenItTakesANewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, _ := LoadAdded(home)
-	if err := SaveShared(home, list, live, now, []SharedProcess{{PID: 42, Started: started, Added: started}}, nil); err != nil {
+	if err := SaveShared(home, list, live, now, SharedChange{Follow: []SharedProcess{{PID: 42, Started: started, Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started, Command: "claude"},
@@ -50,7 +50,7 @@ func TestFollowKeepsAnAgentSharedWhenItTakesANewSession(t *testing.T) {
 
 	// /clear: the same process now holds another session, and one nobody shared runs beside it.
 	idx := agents.Index{Sessions: []agents.Session{session("cc-0000000b", 42), session("cc-0000000c", 43)}}
-	if err := Follow(ctx, env, idx, home, now); err != nil {
+	if err := Follow(ctx, env, nil, idx, home, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a", "cc-0000000b"}) {
@@ -76,7 +76,7 @@ func TestFollowAddsTheSessionsOfWhatAFollowedProcessStarted(t *testing.T) {
 		agents.Process{PID: 20, PPID: 1})
 	idx := agents.Index{Sessions: []agents.Session{session("cc-0000000a", 12), session("cc-0000000b", 20),
 		{ID: "cc-0000000a/sub", Agent: agents.Claude, PID: 12, Subagent: true}}}
-	if err := Follow(ctx, env, idx, home, started); err != nil {
+	if err := Follow(ctx, env, nil, idx, home, started); err != nil {
 		t.Fatal(err)
 	}
 	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a"}) {
@@ -90,7 +90,7 @@ func TestFollowLeavesAProcessThatServesSeveralSessions(t *testing.T) {
 	followed(t, home, SharedProcess{PID: 42, Started: started, Added: started})
 	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started})
 	idx := agents.Index{Sessions: []agents.Session{session("cx-0000000a", 42), session("cx-0000000b", 42)}}
-	if err := Follow(ctx, env, idx, home, started); err != nil {
+	if err := Follow(ctx, env, nil, idx, home, started); err != nil {
 		t.Fatal(err)
 	}
 	if got := AddedIDs(home)(); len(got) != 0 {
@@ -105,7 +105,7 @@ func TestFollowForgetsAProcessThatEndedOrWhosePIDWasReused(t *testing.T) {
 	// 42 is gone; 43 is a later process that was given the same PID.
 	env := followEnv(agents.Process{PID: 43, PPID: 1, Start: started.Add(time.Hour)})
 	idx := agents.Index{Sessions: []agents.Session{session("cc-0000000a", 43)}}
-	if err := Follow(ctx, env, idx, home, started); err != nil {
+	if err := Follow(ctx, env, nil, idx, home, started); err != nil {
 		t.Fatal(err)
 	}
 	if got := AddedIDs(home)(); len(got) != 0 {
@@ -119,7 +119,7 @@ func TestFollowForgetsAProcessThatEndedOrWhosePIDWasReused(t *testing.T) {
 func TestFollowDoesNothingOnAMachineThatFollowsNoProcess(t *testing.T) {
 	home := t.TempDir()
 	idx := agents.Index{Sessions: []agents.Session{session("cc-0000000a", 42)}}
-	if err := Follow(context.Background(), followEnv(agents.Process{PID: 42}), idx, home, time.Now()); err != nil {
+	if err := Follow(context.Background(), followEnv(agents.Process{PID: 42}), nil, idx, home, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {
@@ -133,13 +133,13 @@ func TestSaveSharedTakesASessionOffAndStopsFollowingItInOneWrite(t *testing.T) {
 	p := SharedProcess{PID: 42, Started: started, Added: started}
 	live := func(string) bool { return true }
 	// The same process named twice is followed once.
-	if err := SaveShared(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, live, started, []SharedProcess{p, p, {PID: 43, Started: started, Added: started}}, nil); err != nil {
+	if err := SaveShared(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, live, started, SharedChange{Follow: []SharedProcess{p, p, {PID: 43, Started: started, Added: started}}}); err != nil {
 		t.Fatal(err)
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 2 {
 		t.Fatalf("processes = %+v, want 42 and 43 once each", procs)
 	}
-	if err := SaveShared(home, nil, live, started, nil, func(p SharedProcess) bool { return p.PID == 42 }); err != nil {
+	if err := SaveShared(home, nil, live, started, SharedChange{Unfollow: func(p SharedProcess) bool { return p.PID == 42 }}); err != nil {
 		t.Fatal(err)
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 1 || procs[0].PID != 43 || len(AddedIDs(home)()) != 0 {
@@ -156,14 +156,14 @@ func TestFollowNotesTheProcessOfASessionSharedEarlierOrResumed(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started, Command: "claude"})
-	if err := Follow(ctx, env, agents.Index{Sessions: []agents.Session{session("cc-0000000a", 42)}}, home, now); err != nil {
+	if err := Follow(ctx, env, nil, agents.Index{Sessions: []agents.Session{session("cc-0000000a", 42)}}, home, now); err != nil {
 		t.Fatal(err)
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 1 || procs[0].PID != 42 || !procs[0].Started.Equal(started) {
 		t.Fatalf("processes = %+v, want the running session's", procs)
 	}
 	// Then /clear in it.
-	if err := Follow(ctx, env, agents.Index{Sessions: []agents.Session{session("cc-0000000b", 42)}}, home, now); err != nil {
+	if err := Follow(ctx, env, nil, agents.Index{Sessions: []agents.Session{session("cc-0000000b", 42)}}, home, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a", "cc-0000000b"}) {
@@ -176,10 +176,90 @@ func TestFollowNotesTheProcessOfASessionSharedEarlierOrResumed(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := followEnv(agents.Process{PID: 50, PPID: 1, Start: started, Command: "codex app-server --listen ws://127.0.0.1:1"})
-	if err := Follow(ctx, server, agents.Index{Sessions: []agents.Session{session("cx-0000000a", 50)}}, home, now); err != nil {
+	if err := Follow(ctx, server, nil, agents.Index{Sessions: []agents.Session{session("cx-0000000a", 50)}}, home, now); err != nil {
 		t.Fatal(err)
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 0 {
 		t.Fatalf("following a server process: %+v", procs)
+	}
+}
+
+// lineage is a provider whose sessions came from the ones it is told, nearest first.
+type lineage struct {
+	agents.Provider
+	from map[string][]string
+}
+
+func (lineage) Kind() string { return agents.Claude }
+
+func (l lineage) Ancestors(_ *agents.Env, s agents.Session) []string { return l.from[s.NativeID] }
+
+func TestFollowAddsWhatContinuesAnAddedSessionUnlessItWasTakenOff(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	id := func(native string) string { return agents.MakeID(agents.Claude, native) }
+	live := func(native string, pid int) agents.Session {
+		return agents.Session{ID: id(native), NativeID: native, Agent: agents.Claude, PID: pid}
+	}
+	// "shared" was added. "took-off" was forked from it and taken off the network by hand.
+	change := SharedChange{Removed: []string{id("took-off")}}
+	if err := SaveShared(home, []AddedAgent{{ID: id("shared"), Added: now}}, func(string) bool { return true }, now, change); err != nil {
+		t.Fatal(err)
+	}
+	providers := []agents.Provider{lineage{from: map[string][]string{
+		"fork":            {"shared"},             // forked from the shared session
+		"fork-of-fork":    {"fork", "shared"},     // and a fork of that fork
+		"took-off":        {"shared"},             // taken off: stays off
+		"fork-of-private": {"took-off", "shared"}, // continues the one taken off, so it is not shared either
+		"cleared":         {"someone-else"},       // continues a session nobody shared
+		"fresh":           nil,                    // began from nothing
+		"sub":             {"shared"},             // a subagent follows its parent, not its own record
+	}}}
+	idx := agents.Index{Sessions: []agents.Session{
+		live("fork", 1), live("fork-of-fork", 2), live("took-off", 3), live("fork-of-private", 4), live("cleared", 5), live("fresh", 6),
+		{ID: id("fresh") + "/sub", NativeID: "sub", Agent: agents.Claude, PID: 6, Subagent: true},
+	}}
+	env := followEnv(agents.Process{PID: 1}, agents.Process{PID: 2}, agents.Process{PID: 3}, agents.Process{PID: 4}, agents.Process{PID: 5}, agents.Process{PID: 6})
+	if err := Follow(ctx, env, providers, idx, home, now); err != nil {
+		t.Fatal(err)
+	}
+	got := AddedIDs(home)()
+	slices.Sort(got)
+	want := []string{id("shared"), id("fork"), id("fork-of-fork")}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("added = %v, want %v", got, want)
+	}
+
+	// Added again by hand, the one taken off is shared, and so is what continues it.
+	list, _ := LoadAdded(home)
+	list = append(list, AddedAgent{ID: id("took-off"), Added: now})
+	if err := SaveShared(home, list, func(string) bool { return true }, now, SharedChange{Restored: []string{id("took-off")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Follow(ctx, env, providers, idx, home, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Contains(got, id("fork-of-private")) {
+		t.Fatalf("added = %v, want the fork of the session that was added again", got)
+	}
+}
+
+func TestSaveSharedForgetsASessionTakenOffAMonthAfterItEnds(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	nobody := func(string) bool { return false }
+	if err := SaveShared(home, nil, nobody, now, SharedChange{Removed: []string{"cc-0000000a", "cc-0000000a"}}); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := loadAddedFile(home)
+	if len(f.Removed) != 1 || f.Removed[0].ID != "cc-0000000a" {
+		t.Fatalf("removed = %+v, want it once", f.Removed)
+	}
+	if err := SaveShared(home, nil, nobody, now.Add(31*24*time.Hour), SharedChange{}); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := loadAddedFile(home); len(f.Removed) != 0 {
+		t.Fatalf("still remembers %+v a month after it ended", f.Removed)
 	}
 }

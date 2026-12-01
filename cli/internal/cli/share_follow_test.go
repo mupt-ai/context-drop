@@ -97,3 +97,55 @@ func TestUnshareAllStopsFollowingEveryProcess(t *testing.T) {
 		t.Fatalf("following %+v after unshare --all", procs)
 	}
 }
+
+// forkOf gives a Claude Code session the record Claude Code writes in a fork's transcript.
+func (f *fakeMachine) forkOf(t *testing.T, native, parent, cwd string) {
+	t.Helper()
+	slug := strings.NewReplacer("/", "-", ".", "-").Replace(cwd)
+	path := f.path(filepath.Join(".claude", "projects", slug, native+".jsonl"))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := fmt.Sprintf(`{"type":"mode","sessionId":%q}`+"\n"+
+		`{"type":"derived-from","v":1,"sessionId":%q,"sessions":[{"type":"claude_code_session","id":%q,"via":"fork"}]}`+"\n", native, native, parent)
+	if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAForkOfASharedSessionIsSharedUntilSomeoneTakesItOff(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	runDaemon(t)
+	org := joinTeammate(t, server, token)
+
+	original := f.claude(t, 50, "11111111-aaaa", "/work/app")
+	if _, _, err := executeRoot(t, "share", original); err != nil {
+		t.Fatal(err)
+	}
+	org.lists("laptop", "laptop/"+original)
+
+	// `claude --resume ... --fork-session` in another terminal: a new process and a new session,
+	// whose transcript says where it came from. A session beside it that came from nothing stays private.
+	f.forkOf(t, "22222222-bbbb", "11111111-aaaa", "/work/app")
+	fork := f.claude(t, 60, "22222222-bbbb", "/work/app")
+	f.claude(t, 70, "33333333-cccc", "/work/app")
+	org.lists("laptop", "laptop/"+original, "laptop/"+fork)
+
+	// Taken off, the fork stays off, though the session it came from is still shared.
+	if out, _, err := executeRoot(t, "unshare", fork); err != nil || !strings.HasPrefix(out, "Took "+fork+" ") {
+		t.Fatalf("unshare: %q, %v", out, err)
+	}
+	org.lists("laptop", "laptop/"+original)
+	time.Sleep(3 * time.Second) // longer than the daemon's scan
+	org.lists("laptop", "laptop/"+original)
+
+	// Added again by hand, it is back.
+	if _, _, err := executeRoot(t, "share", fork); err != nil {
+		t.Fatal(err)
+	}
+	org.lists("laptop", "laptop/"+original, "laptop/"+fork)
+}

@@ -57,10 +57,19 @@ type SharedProcess struct {
 	Added   time.Time `json:"added"`
 }
 
-// addedFile is shared.json: the sessions a person added, and the processes that hold them.
+// RemovedAgent is a session a person took off the network. It is kept so that nothing puts the session
+// back by itself: a fork of a shared session is shared, unless someone said this one is not.
+type RemovedAgent struct {
+	ID      string    `json:"id"`
+	Removed time.Time `json:"removed"`
+}
+
+// addedFile is shared.json: the sessions a person added, the processes that hold them, and the
+// sessions a person took off.
 type addedFile struct {
 	Agents    []AddedAgent    `json:"agents"`
 	Processes []SharedProcess `json:"processes,omitempty"`
+	Removed   []RemovedAgent  `json:"removed,omitempty"`
 }
 
 // updateAdded changes shared.json under its lock, so the daemon (which adds the sessions shared
@@ -78,15 +87,24 @@ func updateAdded(home string, fn func(f *addedFile) bool) error {
 }
 
 // SaveAdded writes the added agents, dropping those that are no longer live (live reports it) and were
-// added more than a month ago. The processes being followed stay as they are.
+// added more than a month ago. The rest of the file stays as it is.
 func SaveAdded(home string, list []AddedAgent, live func(id string) bool, now time.Time) error {
-	return SaveShared(home, list, live, now, nil, nil)
+	return SaveShared(home, list, live, now, SharedChange{})
 }
 
-// SaveShared is SaveAdded for a command that also changes which processes are followed: it stops
-// following those drop picks and starts following those in follow. It is one write, so the daemon
-// never sees a session taken off the network with its process still followed, and puts it back.
-func SaveShared(home string, list []AddedAgent, live func(id string) bool, now time.Time, follow []SharedProcess, drop func(SharedProcess) bool) error {
+// SharedChange is what a `share` or `unshare` changes in shared.json besides the added list.
+type SharedChange struct {
+	// Follow are processes to start following, and Unfollow picks the ones to stop following.
+	Follow   []SharedProcess
+	Unfollow func(SharedProcess) bool
+	// Removed are sessions the person took off; Restored are ones they added again.
+	Removed, Restored []string
+}
+
+// SaveShared is SaveAdded for a command that changes more than the list. It is one write, so the
+// daemon never sees a session taken off the network while something still says to add it, and puts
+// it back.
+func SaveShared(home string, list []AddedAgent, live func(id string) bool, now time.Time, change SharedChange) error {
 	kept := []AddedAgent{}
 	for _, a := range list {
 		if live(a.ID) || now.Sub(a.Added) < addedKeep {
@@ -95,12 +113,22 @@ func SaveShared(home string, list []AddedAgent, live func(id string) bool, now t
 	}
 	return updateAdded(home, func(f *addedFile) bool {
 		f.Agents = kept
-		if drop != nil {
-			f.Processes = slices.DeleteFunc(f.Processes, drop)
+		if change.Unfollow != nil {
+			f.Processes = slices.DeleteFunc(f.Processes, change.Unfollow)
 		}
-		for _, p := range follow {
+		for _, p := range change.Follow {
 			if !slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
 				f.Processes = append(f.Processes, p)
+			}
+		}
+		// A session taken off is remembered as long as an added one is; added again, it is forgotten.
+		f.Removed = slices.DeleteFunc(f.Removed, func(r RemovedAgent) bool {
+			return slices.Contains(change.Restored, r.ID) || slices.Contains(change.Removed, r.ID) ||
+				(!live(r.ID) && now.Sub(r.Removed) >= addedKeep)
+		})
+		for _, id := range change.Removed {
+			if !slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == id }) {
+				f.Removed = append(f.Removed, RemovedAgent{ID: id, Removed: now})
 			}
 		}
 		return true

@@ -46,13 +46,13 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 
 // Agents lists this machine's live sessions as org agents.
 func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
-	env, _, idx, err := m.discover(ctx)
+	env, providers, idx, err := m.discover(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if m.Home != "" {
 		// Before the caller reads what is shared: a session a shared agent just took up is in it.
-		_ = Follow(ctx, env, idx, m.Home, time.Now())
+		_ = Follow(ctx, env, providers, idx, m.Home, time.Now())
 	}
 	agents.Locate(ctx, env, idx.Sessions)
 	out := make([]Agent, 0, len(idx.Sessions))
