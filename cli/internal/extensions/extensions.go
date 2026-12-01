@@ -32,6 +32,16 @@ type Extension interface {
 	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error)
 }
 
+// Publisher is an extension that services outside the org call, such as the webhooks its provider
+// delivers. On a server with no public endpoint of its own (one on a tailnet, with only Funnel open to
+// the internet), the routes Public adds are the only ones the internet reaches: every route an
+// extension registers is private unless Public adds it.
+type Publisher interface {
+	// Public adds the routes outside services call to mux. Register adds them by calling it, so each is
+	// declared once. It adds none when Register failed, since they would run on state never loaded.
+	Public(mux *http.ServeMux)
+}
+
 // Summarizer is an extension that can say how an org is connected to it, for the dashboard.
 type Summarizer interface {
 	Summary(ctx context.Context, org string) Summary
