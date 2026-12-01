@@ -179,7 +179,7 @@ func (s *Store) CreateOrgFor(org, userID string) error {
 		if _, err := tx.Exec(`INSERT INTO orgs VALUES (?, ?, ?)`, org, hash("cdj_"+secret()), now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO org_members VALUES (?, ?, ?, ?)`, org, userID, roleOwner, now())
+		_, err := tx.Exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES (?, ?, ?, ?)`, org, userID, roleOwner, now())
 		return err
 	})
 	if db.Duplicate(err) {
@@ -197,11 +197,14 @@ type Person struct {
 	User
 	Role    string `json:"role"`
 	AddedAt string `json:"added_at"`
+	// Managed is set when the tailnet's policy put them in the org: it alone changes their role or
+	// takes them out.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // People lists an org's people, owners first.
 func (s *Store) People(org string) ([]Person, error) {
-	rows, err := s.db.Query(`SELECT u.id, u.email, u.name, m.role, m.added_at FROM org_members m JOIN users u ON u.id = m.user_id
+	rows, err := s.db.Query(`SELECT u.id, u.email, u.name, m.role, m.added_at, m.source FROM org_members m JOIN users u ON u.id = m.user_id
 		WHERE m.org = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.added_at`, org)
 	if err != nil {
 		return nil, err
@@ -210,9 +213,11 @@ func (s *Store) People(org string) ([]Person, error) {
 	out := []Person{}
 	for rows.Next() {
 		var p Person
-		if err := rows.Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.AddedAt); err != nil {
+		var source string
+		if err := rows.Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.AddedAt, &source); err != nil {
 			return nil, err
 		}
+		p.Managed = source == sourceGrant
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -244,7 +249,7 @@ func addPerson(tx *db.Tx, org, userID string) error {
 	if n == 0 {
 		role = roleOwner
 	}
-	_, err := tx.Exec(`INSERT INTO org_members VALUES (?, ?, ?, ?) ON CONFLICT (org, user_id) DO NOTHING`, org, userID, role, now())
+	_, err := tx.Exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES (?, ?, ?, ?) ON CONFLICT (org, user_id) DO NOTHING`, org, userID, role, now())
 	return err
 }
 
@@ -253,12 +258,13 @@ func addPerson(tx *db.Tx, org, userID string) error {
 // counting as one owner's (see pool.AcceptMine), and the invites they made that nobody used stop working.
 func (s *Store) RemovePerson(org, userID string) error {
 	return s.inOrg(org, func(tx *db.Tx) error {
-		res, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ? AND role = ?`, org, userID, roleMember)
-		if err != nil {
+		if role, _, err := roleIn(tx, org, userID); err != nil {
 			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		} else if role != roleMember {
 			return fmt.Errorf("member %w in org %s", ErrNotFound, org)
+		}
+		if _, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+			return err
 		}
 		return disown(tx, org, userID)
 	})
@@ -297,12 +303,20 @@ type refusedError struct{ Msg string }
 
 func (e *refusedError) Error() string { return e.Msg }
 
-// roleIn is a person's role in an org and how many owners the org has, read inside a change to its people.
+// errManaged refuses a change to someone the tailnet's policy put in an org.
+var errManaged = &refusedError{"their place in the org comes from the tailnet policy; change it there"}
+
+// roleIn is a person's role in an org and how many owners the org has, read inside a change to its
+// people. Someone the tailnet's policy put there is not the console's to change.
 func roleIn(tx *db.Tx, org, userID string) (role string, owners int, err error) {
-	if err := tx.QueryRow(`SELECT role FROM org_members WHERE org = ? AND user_id = ?`, org, userID).Scan(&role); db.NoRows(err) {
+	var source string
+	if err := tx.QueryRow(`SELECT role, source FROM org_members WHERE org = ? AND user_id = ?`, org, userID).Scan(&role, &source); db.NoRows(err) {
 		return "", 0, fmt.Errorf("person %w in org %s", ErrNotFound, org)
 	} else if err != nil {
 		return "", 0, err
+	}
+	if source == sourceGrant {
+		return "", 0, errManaged
 	}
 	err = tx.QueryRow(`SELECT count(*) FROM org_members WHERE org = ? AND role = ?`, org, roleOwner).Scan(&owners)
 	return role, owners, err

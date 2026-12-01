@@ -182,7 +182,7 @@ func deviceError(w http.ResponseWriter, err error) {
 
 // handleDeviceStart opens a request for the machine running `context-drop join`.
 func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
-	if len(s.Logins) == 0 {
+	if !s.accounts() {
 		writeError(w, http.StatusBadRequest, "unsupported", "this server has no sign-in, so nobody can approve a machine in the browser")
 		return
 	}
@@ -222,6 +222,7 @@ func (s *Server) handleDevicePoll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, pool.DevicePoll{})
 		return
 	}
+	s.bind(r, m.Org, m.Machine)
 	s.log.Info("machine joined", "org", m.Org, "machine", m.Machine, "by", "browser approval")
 	s.record(r, m.Org, Event{Event: evMachineJoined, Actor: s.store.nameOf(userID), Target: m.Machine, Detail: joinedByApproval})
 	writeJSON(w, http.StatusOK, pool.DevicePoll{Approved: true, JoinResponse: m})

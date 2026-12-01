@@ -39,6 +39,8 @@ type Ext struct {
 	TokenURL string
 
 	host extensions.Host
+	// ready is set once Register has loaded the extension's state.
+	ready bool
 }
 
 func (e *Ext) oauth() bool { return e.ClientID != "" }
@@ -109,13 +111,23 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	if err != nil {
 		return err
 	}
-	mux.HandleFunc("POST /v1/linear/events", e.handleEvents)
+	e.ready = true
+	e.Public(mux)
+	// A person's browser opens this, and that person can reach the server: on a tailnet, they are on it.
 	mux.HandleFunc("GET /v1/linear/oauth", e.handleOAuth)
 	mux.HandleFunc("POST /v1/{org}/linear/install", h.Authed(e.handleInstall))
 	mux.HandleFunc("POST /v1/{org}/linear/uninstall", h.Authed(e.handleUninstall))
 	mux.HandleFunc("POST /v1/{org}/linear/status", h.Authed(e.handleStatus))
 	mux.HandleFunc("POST /v1/{org}/linear/read", h.Authed(e.handleRead))
 	return nil
+}
+
+// Public implements extensions.Publisher: Linear's servers deliver comment webhooks.
+func (e *Ext) Public(mux *http.ServeMux) {
+	if !e.ready {
+		return
+	}
+	mux.HandleFunc("POST /v1/linear/events", e.handleEvents)
 }
 
 func (e *Ext) get(org string) (state, error) {

@@ -32,3 +32,5 @@ At https://linear.app/settings/api/applications, create an application:
 | Public | on, so other workspaces can install it |
 
 Then set `CONTEXT_DROP_LINEAR_CLIENT_ID`, `CONTEXT_DROP_LINEAR_CLIENT_SECRET`, and `CONTEXT_DROP_LINEAR_WEBHOOK_SECRET` (the app's webhook signing secret) on the server, with `CONTEXT_DROP_TOKEN_KEY`, and restart it. Access tokens last a day; the server refreshes them.
+
+A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only `/v1/linear/events` to the internet, for Linear's webhooks. Approving the app returns to `/v1/linear/oauth` in your browser, so do it on a device on the tailnet.
