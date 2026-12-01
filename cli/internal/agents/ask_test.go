@@ -4,82 +4,267 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 )
 
-// fakeClaude is a claude CLI that prints where it ran, its arguments, and its input.
-func fakeClaude(t *testing.T, script string) *Env {
+// printsItsRun is an agent CLI that prints where it ran, its arguments, and its input.
+const printsItsRun = `pwd; for a in "$@"; do printf '%s\n' "$a"; done; cat`
+
+// fakeCLIs is a machine where the only agent CLIs are the ones named, each a shell script. Every other
+// kind of agent has none, whatever is installed on the machine running the test.
+func fakeCLIs(t *testing.T, scripts map[string]string) *Env {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
-		t.Fatal(err)
+	dir := t.TempDir()
+	for kind, script := range scripts {
+		if err := os.WriteFile(filepath.Join(dir, kind), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return &Env{Getenv: func(k string) string {
-		if k == "CONTEXT_DROP_CLAUDE_BIN" {
-			return bin
+		if kind, ok := strings.CutPrefix(k, "CONTEXT_DROP_"); ok && strings.HasSuffix(kind, "_BIN") {
+			return filepath.Join(dir, strings.ToLower(strings.TrimSuffix(kind, "_BIN")))
 		}
 		return ""
 	}}
 }
 
+// fakeTranscript is a provider of one kind of agent whose sessions all have the same transcript.
 type fakeTranscript struct {
 	Provider
-	msgs []Message
+	kind     string
+	msgs     []Message
+	sessions []Session
 }
 
-func (fakeTranscript) Kind() string { return Codex }
+func (f fakeTranscript) Kind() string { return f.kind }
+func (f fakeTranscript) Discover(context.Context, *Env) ([]Session, error) {
+	return f.sessions, nil
+}
 func (f fakeTranscript) Transcript(context.Context, *Env, Session) ([]Message, error) {
 	return f.msgs, nil
 }
 
-func TestAskAnswersFromTheTranscriptWithReadOnlyTools(t *testing.T) {
-	env := fakeClaude(t, `pwd; for a in "$@"; do printf '%s\n' "$a"; done; cat`)
+// said is a provider of kind whose sessions have said something.
+func said(kind string) []Provider {
+	return []Provider{fakeTranscript{kind: kind, msgs: []Message{{Role: "user", Text: "make parse() keep the SQL text"}}}}
+}
+
+func wants(t *testing.T, got string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("lacks %q:\n%s", w, got)
+		}
+	}
+}
+
+func lacks(t *testing.T, got string, not ...string) {
+	t.Helper()
+	for _, n := range not {
+		if strings.Contains(got, n) {
+			t.Errorf("has %q:\n%s", n, got)
+		}
+	}
+}
+
+// An agent's own program answers as a copy of the session: it is given the question, not the
+// transcript, and can change nothing.
+func TestAskIsAnsweredByACopyOfTheSession(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
-	s := Session{ID: "cx-1a2b3c4d", Agent: Codex, Cwd: dir, Status: StatusWorking}
+	const question = "does parse() set stmt.sql_text?"
+	// A Codex that lists three MCP servers, one already off, and writes its answer to the file -o names.
+	const codex = `if [ "$1" = mcp ]; then echo '[{"name":"browser","enabled":true},{"name":"old","enabled":false},{"name":"my server","enabled":true}]'; exit; fi
+out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
+{ ` + printsItsRun + `; } > "$out"; echo "this is not the answer"`
+	for kind, tc := range map[string]struct {
+		script  string
+		session Session
+		want    []string
+	}{
+		Claude: {printsItsRun, Session{ID: "cc-1a2b3c4d", NativeID: "0000-claude"},
+			[]string{"--resume\n0000-claude\n--fork-session", "--no-session-persistence", "--tools\nRead,Grep,Glob", `{"disableAllHooks":true}`, "--strict-mcp-config"}},
+		Codex: {codex, Session{ID: "cx-1a2b3c4d", NativeID: "0000-codex", Subagent: true},
+			[]string{"exec\nfork\n0000-codex\n--ephemeral", `sandbox_mode="read-only"`, `approval_policy="never"`, "notify=[]", "features.apps=false",
+				"mcp_servers.browser.enabled=false", `mcp_servers."my server".enabled=false`}},
+		Pi: {printsItsRun, Session{ID: "pi-1a2b3c4d", Transcript: "/sessions/one.jsonl"},
+			[]string{"--fork\n/sessions/one.jsonl", "--no-mcp", "--tools\nread,grep,find,ls", "--session-dir\n"}},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			s := tc.session
+			s.Agent, s.Cwd = kind, dir
+			got, err := Ask(context.Background(), fakeCLIs(t, map[string]string{kind: tc.script}), said(kind), s, question, SendOptions{ReplyTo: "laptop/cc-99999999"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wants(t, got, append(tc.want, dir, askMark, "Agent laptop/cc-99999999 has a question for agent "+s.ID, "You are a copy of that agent",
+				"You may read files to check.", "Change nothing and message no one", "Question: "+question)...)
+			lacks(t, got, "<transcript>", "make parse() keep the SQL text", "this is not the answer", "mcp_servers.old")
+		})
+	}
+}
+
+// OpenCode answers from a session's context through its own service, for a subagent too.
+func TestAskIsAnsweredFromAnOpenCodeSessionsContext(t *testing.T) {
+	env := fakeCLIs(t, map[string]string{OpenCode: "exit 1"})
+	var ran []string
+	env.Run = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		ran = append([]string{filepath.Base(name)}, args...)
+		return []byte(`{"data":{"text":" It does. "}}`), nil
+	}
+	s := Session{ID: "oc-1a2b3c4d", Agent: OpenCode, NativeID: "ses_1", Subagent: true}
+	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{From: "avyay"})
+	if err != nil || got != "It does." {
+		t.Fatalf("answer = %q, %v", got, err)
+	}
+	call := strings.Join(ran, "\n")
+	wants(t, call, "opencode\napi\nPOST\n/api/session/ses_1/generate\n-d\n", "avyay has a question for agent oc-1a2b3c4d", "You are a copy of that agent")
+	// It has no tools there, so it is not told to read files.
+	lacks(t, call, "You may read files")
+}
+
+// A session that cannot be copied has its transcript read, by its own program when that can.
+func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	at := time.Date(2026, 11, 30, 9, 55, 0, 0, time.Local)
-	providers := []Provider{fakeTranscript{msgs: []Message{
+	msgs := []Message{
 		{Role: "compacted", Trigger: "auto", Text: "Summary: parse() drops the SQL text.", Time: at.Add(-time.Minute)},
 		{Role: "user", Text: "make parse() keep the SQL text", Time: at},
 		{Role: "assistant", Text: "Done: parse() now sets stmt.sql_text.", Time: at.Add(time.Minute)},
 		{Role: "tool", Time: at.Add(2 * time.Minute), Tool: &Tool{Name: "exec_command", Input: "go test ./parse", Result: "FAIL TestSQL", Failed: true}},
-	}}}
-	got, err := Ask(context.Background(), env, providers, s, "does parse() set stmt.sql_text?", SendOptions{ReplyTo: "laptop/cc-99999999"})
-	if err != nil {
-		t.Fatal(err)
 	}
-	for _, want := range []string{dir, "--tools\nRead,Grep,Glob", `{"disableAllHooks":true}`, "--strict-mcp-config", "--no-session-persistence",
-		"Agent laptop/cc-99999999 has a question for agent cx-1a2b3c4d", "The time now is ", "The agent is working", "It works in " + dir,
+	transcript := []string{"Agent laptop/cc-99999999 has a question for agent ", "The time now is ", "The agent is working", "It works in " + dir,
 		"[compacted 2026-11-30 09:54] The conversation was compacted here; this summary replaced what came before:\nSummary: parse() drops the SQL text.",
 		"[user 2026-11-30 09:55]\nmake parse() keep the SQL text", "[assistant 2026-11-30 09:56]\nDone: parse() now sets stmt.sql_text.",
-		"[tool 2026-11-30 09:57] exec_command: go test ./parse -> failed -> FAIL TestSQL", "Question: does parse() set stmt.sql_text?"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("answer lacks %q:\n%s", want, got)
-		}
+		"[tool 2026-11-30 09:57] exec_command: go test ./parse -> failed -> FAIL TestSQL", "Question: does parse() set stmt.sql_text?"}
+	// A program that fails to copy a session and prints its run otherwise.
+	failsToCopy := func(flag string) string {
+		return `for a in "$@"; do [ "$a" = ` + flag + ` ] && { echo "tool_removal blocks are not supported" >&2; exit 1; }; done; ` + printsItsRun
 	}
-	if strings.Contains(got, "--resume") {
-		t.Errorf("Ask resumed the session:\n%s", got)
+	// A Codex that writes its answer to the file -o names.
+	writes := func(script string) string {
+		return `[ "$1" = mcp ] && exit 1; out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done; { ` + script + `; } > "$out"`
+	}
+	// A Muse Code that answers the prompt in the file --prompt-file names.
+	const muse = `pwd; echo "update=$MUSE_NO_AUTO_UPDATE"; prev=; for a in "$@"; do printf '%s\n' "$a"; [ "$prev" = --prompt-file ] && cat "$a"; prev="$a"; done`
+	for name, tc := range map[string]struct {
+		clis    map[string]string
+		session Session
+		want    []string
+		not     []string
+	}{
+		"a Claude Code subagent": {
+			map[string]string{Claude: printsItsRun}, Session{Agent: Claude, NativeID: "0000-claude/agent-1", Subagent: true},
+			[]string{"--tools\nRead,Grep,Glob", `{"disableAllHooks":true}`, "--strict-mcp-config", "--no-session-persistence", "--model\n" + askModel}, []string{"--resume"},
+		},
+		"a Claude Code session whose copy fails": {
+			map[string]string{Claude: failsToCopy("--fork-session")}, Session{Agent: Claude, NativeID: "0000-claude"},
+			[]string{"--model\n" + askModel}, []string{"--resume"},
+		},
+		"a Codex thread whose copy fails": {
+			map[string]string{Codex: writes(failsToCopy("fork"))}, Session{Agent: Codex, NativeID: "0000-codex"},
+			[]string{"exec\n--ephemeral", `sandbox_mode="read-only"`}, nil,
+		},
+		"a Muse Code session": {
+			map[string]string{Muse: muse}, Session{Agent: Muse, NativeID: "0000-muse"},
+			[]string{"exec\n--prompt-file", "--workspace\n" + dir, "--disable-write", "--disable-shell", "--no-session-log", "update=1"}, nil,
+		},
+		"an Antigravity session": {
+			map[string]string{Antigravity: printsItsRun}, Session{Agent: Antigravity, NativeID: "0000-agy"},
+			[]string{"--mode\nplan", "--sandbox", "-p\n[context-drop] "}, nil,
+		},
+		// A machine answers with whichever program it has: no one kind has to be installed.
+		"an OpenCode session whose service cannot answer": {
+			map[string]string{Codex: writes(printsItsRun)}, Session{Agent: OpenCode, NativeID: "ses_1"},
+			[]string{"exec\n--ephemeral"}, []string{"fork"},
+		},
+		"a Codex thread on a machine with only Pi": {
+			map[string]string{Pi: printsItsRun}, Session{Agent: Codex, NativeID: "0000-codex"},
+			[]string{"-p\n--session-dir", "--no-mcp", "--tools\nread,grep,find,ls"}, []string{"--fork"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := fakeCLIs(t, tc.clis)
+			env.Run = func(context.Context, []byte, string, ...string) ([]byte, error) {
+				return nil, os.ErrNotExist // OpenCode's service is not there
+			}
+			s := tc.session
+			s.ID, s.Cwd, s.Status = "xx-1a2b3c4d", dir, StatusWorking
+			providers := []Provider{fakeTranscript{kind: s.Agent, msgs: msgs}}
+			got, err := Ask(context.Background(), env, providers, s, "does parse() set stmt.sql_text?", SendOptions{ReplyTo: "laptop/cc-99999999"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wants(t, got, append(append(tc.want, transcript...), dir)...)
+			lacks(t, got, append(tc.not, "You are a copy of that agent")...)
+		})
 	}
 }
 
 func TestAskKeepsTheEndOfALongTranscript(t *testing.T) {
 	old := Message{Role: "user", Text: "OLDEST " + strings.Repeat("x", askBudget)}
 	recent := Message{Role: "assistant", Text: "RECENT"}
-	got := askPrompt(Session{ID: "cc-1"}, "", time.Now(), []Message{old, old, recent}, "q", SendOptions{})
+	got := askPrompt(Session{ID: "cc-1"}, "", time.Now(), []Message{old, old, recent}, "q", SendOptions{}, askBudget)
 	if !strings.Contains(got, "RECENT") || strings.Count(got, "OLDEST") != 1 || !strings.Contains(got, "earlier parts are cut") {
 		t.Fatalf("prompt did not keep just the end (%d bytes)", len(got))
 	}
 }
 
-func TestAskReportsAFailedRun(t *testing.T) {
-	providers := []Provider{fakeTranscript{msgs: []Message{{Role: "user", Text: "hi"}}}}
-	failing := fakeClaude(t, "echo 'model not found' >&2; exit 1")
-	if _, err := Ask(context.Background(), failing, providers, Session{ID: "cx-3", Agent: Codex}, "hi", SendOptions{}); err == nil || !strings.Contains(err.Error(), "model not found") {
-		t.Fatalf("a failing run: %v", err)
+func TestAskSaysWhyThereIsNoAnswer(t *testing.T) {
+	ctx := context.Background()
+	// Every run that was made and failed is named, with the last thing it said.
+	banner := `echo "OpenAI Codex v0.172.0 workdir: /work/app" >&2; `
+	failing := fakeCLIs(t, map[string]string{Codex: `[ "$1" = mcp ] && exit 1; ` + banner + `echo 'model not found' >&2; exit 1`, Claude: "exit 0"})
+	_, err := Ask(ctx, failing, said(Codex), Session{ID: "cx-3", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{})
+	if err == nil {
+		t.Fatal("a failing run answered")
 	}
-	empty := []Provider{fakeTranscript{}}
-	if _, err := Ask(context.Background(), failing, empty, Session{ID: "cx-4", Agent: Codex}, "hi", SendOptions{}); err == nil {
-		t.Fatal("asked about a session with no transcript")
+	wants(t, err.Error(), "asking cx-3: a copy of it: ", "model not found", "codex reading its transcript: ", "claude reading its transcript: it gave no answer")
+	lacks(t, err.Error(), "pi reading") // a program that is not installed was never run
+	// With no program to run, it says so.
+	if _, err := Ask(ctx, fakeCLIs(t, nil), said(Codex), Session{ID: "cx-4", Agent: Codex, NativeID: "0000-codex"}, "hi", SendOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "asking cx-4: none of codex, claude, pi is installed on its machine") {
+		t.Fatalf("with no program installed: %v", err)
+	}
+	if _, err := Ask(ctx, failing, []Provider{fakeTranscript{kind: Codex}}, Session{ID: "cx-5", Agent: Codex}, "hi", SendOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "no transcript yet") {
+		t.Fatalf("a session with no transcript: %v", err)
+	}
+}
+
+// The run that answers a question is listed by its agent's program as a session while it lasts. It is
+// nobody's agent, so discovery leaves it out.
+func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
+	env := &Env{Processes: func(context.Context) (map[int]Process, error) {
+		return map[int]Process{
+			2:  {PID: 2, PPID: 1, Command: "/usr/local/bin/context-drop daemon --share-all"},
+			3:  {PID: 3, PPID: 1, Command: "tmux new-session -d"},
+			4:  {PID: 4, PPID: 3, Command: "muse"},
+			10: {PID: 10, PPID: 3, Command: "claude"},
+			// A copy started by `context-drop send --ask`, and Pi, which shows no arguments, under the daemon.
+			11: {PID: 11, PPID: 1, Command: "claude -p --resume 0000-claude --fork-session --mcp-config /tmp/" + askMark + "-123/mcp.json"},
+			12: {PID: 12, PPID: 2, Command: "pi"},
+			// Muse Code's launcher starts the program that runs the session.
+			13: {PID: 13, PPID: 4, Command: "muse-bin-1.4.25 exec --prompt-file /tmp/" + askMark + "-456/prompt.txt"},
+			14: {PID: 14, PPID: 3, Command: "pi"},
+		}, nil
+	}}
+	found := fakeTranscript{kind: Claude, sessions: []Session{
+		{Agent: Claude, NativeID: "a claude", PID: 10},
+		{Agent: Claude, NativeID: "its copy", PID: 11},
+		{Agent: Pi, NativeID: "a copy of pi", PID: 12},
+		{Agent: Muse, NativeID: "muse reading", PID: 13},
+		{Agent: Pi, NativeID: "a pi", PID: 14},
+		{Agent: OpenCode, NativeID: "an opencode"}, // OpenCode's sessions have no process of their own
+	}}
+	var listed []string
+	for _, s := range Discover(context.Background(), env, []Provider{found}).Sessions {
+		listed = append(listed, s.NativeID)
+	}
+	sort.Strings(listed)
+	if got := strings.Join(listed, ", "); got != "a claude, a pi, an opencode" {
+		t.Fatalf("listed %s", got)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -340,13 +339,7 @@ const codexTokenEnv = "CONTEXT_DROP_CODEX_REMOTE_TOKEN"
 // Codex (Conductor, T3 Code with its own binary) brings a copy that is on
 // nobody's PATH.
 func (e *Env) codexBin(ctx context.Context, s Session) string {
-	bin := e.Bin("codex")
-	if _, err := exec.LookPath(bin); err == nil {
-		return bin
-	}
-	if own := e.executable(ctx, s.PID); strings.HasPrefix(filepath.Base(own), "codex") {
-		return own
-	}
+	bin, _ := e.agentBin(ctx, Codex, s)
 	return bin
 }
 

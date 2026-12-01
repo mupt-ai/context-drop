@@ -263,7 +263,7 @@ func (c Client) SlackRead(ctx context.Context, req SlackReadRequest) (SlackReadR
 	return out, c.call(ctx, "slack/read", req, &out)
 }
 
-// Ask answers a question about one agent from its transcript, without interrupting it. An answer can take
+// Ask has a copy of one agent answer a question, without interrupting it. An answer can take
 // minutes to answer, so it waits as long as Post.
 func (c Client) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
 	var out AskResult
