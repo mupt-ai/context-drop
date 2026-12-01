@@ -9,47 +9,80 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/tailnet"
 )
 
-// A server in a tailnet, as the CLI sees it: whoami and join as pool/tailnet.go describes them, and
-// sign-up with no admin token. It stands in until the real handlers land.
+// Setup on a tailnet, against the real server running in tailnet mode. The tailnet is stood in for
+// at the two places the CLI meets it: `tailscale status`, which lists the server as a peer, and the
+// connection, which the tailnet says comes from the device the test is on.
+
+const (
+	tailnetName   = "context-drop.tail-test.ts.net"
+	tailnetOrigin = "https://" + tailnetName
+)
+
+var (
+	adaLaptop = tailnet.Identity{UserID: "101", Login: "ada@example.com", Name: "Ada", NodeID: "n-laptop", Node: "ada-laptop"}
+	adaDevbox = tailnet.Identity{UserID: "101", Login: "ada@example.com", Name: "Ada", NodeID: "n-devbox", Node: "ada-devbox"}
+	adaMini   = tailnet.Identity{UserID: "101", Login: "ada@example.com", Name: "Ada", NodeID: "n-mini", Node: "ada-mini"}
+)
+
+// tailnetServer is the org server inside a tailnet, and the device the machine under test is.
 type tailnetServer struct {
-	who     pool.TailnetWho
-	mu      sync.Mutex
-	joins   []pool.TailnetJoin
-	signups []string
+	mu     sync.Mutex
+	device tailnet.Identity
 }
 
-const tailnetOrigin = "https://context-drop.tail-test.ts.net"
-
-// onTailnet puts this machine on a tailnet with a Context Drop server on it: `tailscale status` lists
-// the server as a peer, and its name reaches the stand-in.
-func onTailnet(t *testing.T, who pool.TailnetWho) *tailnetServer {
+// machine is a new machine that is device id on the tailnet, where `tailscale status` lists the server.
+func (ts *tailnetServer) machine(t *testing.T, id tailnet.Identity) {
 	t.Helper()
-	ts := &tailnetServer{who: who}
-	ts.who.Server = tailnetOrigin
-	srv := httptest.NewTLSServer(ts)
-	t.Cleanup(srv.Close)
+	newFakeMachine(t, "darwin")
+	ts.mu.Lock()
+	ts.device = id
+	ts.mu.Unlock()
+	tailscale(t, `{"BackendState":"Running","MagicDNSSuffix":"tail-test.ts.net","Peer":{"nodekey:1":{"HostName":"context-drop","DNSName":"`+tailnetName+`."}}}`, 0)
+}
 
+// onTailnet starts a Context Drop server inside a tailnet, with no machine on it yet.
+func onTailnet(t *testing.T) *tailnetServer {
+	t.Helper()
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := orgserver.New(store, "", nil)
+	s.Tailnet, s.PublicURL = true, tailnetOrigin
+	mux := http.NewServeMux()
+	s.Register(mux)
+	ts := &tailnetServer{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ts.mu.Lock()
+		id := ts.device
+		ts.mu.Unlock()
+		mux.ServeHTTP(w, r.WithContext(tailnet.With(r.Context(), id, nil)))
+	}))
+	ctx, stop := context.WithCancel(context.Background())
+	go s.Run(ctx)
+	t.Cleanup(func() { srv.Close(); stop() })
+
+	// The server's tailnet name reaches it, with the certificate the tailnet would give it.
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
 	tr := old.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if addr == "context-drop.tail-test.ts.net:443" {
+		if addr == tailnetName+":443" {
 			addr = srv.Listener.Addr().String()
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
 	http.DefaultTransport = tr
-
-	tailscale(t, `{"BackendState":"Running","MagicDNSSuffix":"tail-test.ts.net","Peer":{"nodekey:1":{"HostName":"context-drop","DNSName":"context-drop.tail-test.ts.net."}}}`, 0)
 	return ts
 }
 
@@ -70,73 +103,36 @@ func tailscale(t *testing.T, out string, code int) {
 	}
 }
 
-func (ts *tailnetServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	fail := func(status int, code string) {
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": pool.Error{Code: code, Message: code}})
-	}
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	switch r.Method + " " + r.URL.Path {
-	case "GET /v1/tailnet/whoami":
-		_ = json.NewEncoder(w).Encode(ts.who)
-	case "POST /v1/tailnet/join":
-		var in pool.TailnetJoin
-		_ = json.NewDecoder(r.Body).Decode(&in)
-		var ids []string
-		for _, o := range ts.who.Orgs {
-			ids = append(ids, o.ID)
-		}
-		switch {
-		case in.Org == "" && len(ids) == 0:
-			fail(http.StatusForbidden, "no_org")
-			return
-		case in.Org == "" && len(ids) > 1:
-			fail(http.StatusConflict, "choose_org")
-			return
-		case in.Org == "":
-			in.Org = ids[0]
-		case !slices.Contains(ids, in.Org):
-			fail(http.StatusForbidden, "forbidden")
-			return
-		}
-		ts.joins = append(ts.joins, in)
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(pool.JoinResponse{Org: in.Org, Machine: in.Machine, Credential: "cdm_test"})
-	case "POST /v1/signup":
-		var in struct{ Org, Machine string }
-		_ = json.NewDecoder(r.Body).Decode(&in)
-		if !ts.who.CanCreate || r.Header.Get("Authorization") != "" {
-			fail(http.StatusForbidden, "forbidden")
-			return
-		}
-		ts.signups = append(ts.signups, in.Org)
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(pool.JoinResponse{Org: in.Org, Machine: in.Machine, Credential: "cdm_test"})
-	default:
-		http.NotFound(w, r)
-	}
-}
+func TestSetupOnATailnetStartsAnOrgThenJoinsItFromAnotherDevice(t *testing.T) {
+	ts := onTailnet(t)
+	ts.machine(t, adaLaptop)
 
-func alice(orgs ...string) pool.TailnetWho {
-	who := pool.TailnetWho{Login: "alice@acme.com", Node: "alice-mbp"}
-	for _, o := range orgs {
-		who.Orgs = append(who.Orgs, pool.TailnetOrg{ID: o, Role: "member"})
+	// Ada is in no org yet: setup says how to start one, and that works with no admin token and no --server.
+	_, _, err := executeRoot(t, "setup", "--name", "laptop", "--no-daemon", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "context-drop init ORG --server "+tailnetOrigin) {
+		t.Fatalf("setup with no org: %v", err)
 	}
-	return who
-}
+	if _, stderr, err := executeRoot(t, "init", "acme", "--name", "laptop", "--no-daemon"); err != nil {
+		t.Fatalf("init: %v\n%s", err, stderr)
+	}
+	if m, _, _ := joined(); m.Server != tailnetOrigin || m.Org != "acme" {
+		t.Errorf("joined %+v", m)
+	}
+	// Machines join by their device here, so there is no invite to make; it says what to run instead.
+	_, _, err = executeRoot(t, "invite")
+	if err == nil || !strings.Contains(err.Error(), "context-drop join --server "+tailnetOrigin) {
+		t.Errorf("invite: %v", err)
+	}
 
-func TestSetupFindsTheServerOnTheTailnetAndJoinsAsThisDevice(t *testing.T) {
-	newFakeMachine(t, "darwin")
-	ts := onTailnet(t, alice("acme"))
-	stdout, stderr, err := executeRoot(t, "setup", "--name", "laptop", "--no-daemon", "--json")
+	// Ada's other device joins her org by itself: no invite, no approval, and --json has only the result.
+	ts.machine(t, adaDevbox)
+	stdout, stderr, err := executeRoot(t, "setup", "--name", "devbox", "--no-daemon", "--json")
 	if err != nil {
-		t.Fatalf("setup: %v\n%s", err, stderr)
+		t.Fatalf("setup on the devbox: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(stderr, "Found Context Drop on your tailnet: "+tailnetOrigin+", signed in as alice@acme.com") {
+	if !strings.Contains(stderr, "Found Context Drop on your tailnet: "+tailnetOrigin+", signed in as ada@example.com") {
 		t.Errorf("setup did not say where it found the server:\n%s", stderr)
 	}
-	// No approval to wait for: the only line is the result.
 	var events []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		var e map[string]any
@@ -148,77 +144,70 @@ func TestSetupFindsTheServerOnTheTailnetAndJoinsAsThisDevice(t *testing.T) {
 	if len(events) != 1 || events[0]["event"] != "done" || events[0]["org"] != "acme" || events[0]["server"] != tailnetOrigin {
 		t.Errorf("--json printed %v", events)
 	}
-	if m, isJoined, _ := joined(); !isJoined || m.Server != tailnetOrigin || m.Org != "acme" || m.Machine != "laptop" {
-		t.Errorf("joined = %+v, %v", m, isJoined)
-	}
-	if len(ts.joins) != 1 || ts.joins[0].Machine != "laptop" || ts.joins[0].OS == "" {
-		t.Errorf("the server was asked to join %+v", ts.joins)
+	if m, _, _ := joined(); m.Server != tailnetOrigin || m.Org != "acme" || m.Machine != "devbox" {
+		t.Errorf("the devbox joined %+v", m)
 	}
 }
 
-func TestSetupOnATailnetWithSeveralOrgsJoinsTheOneNamed(t *testing.T) {
-	newFakeMachine(t, "darwin")
-	ts := onTailnet(t, alice("acme", "labs"))
-	_, _, err := executeRoot(t, "setup", "--name", "laptop", "--no-daemon", "--yes")
-	if err == nil || !strings.Contains(err.Error(), "alice@acme.com can join acme, labs") || !strings.Contains(err.Error(), "--org acme") {
+func TestSetupOnATailnetWhereYouCanJoinSeveralOrgsAsksWhich(t *testing.T) {
+	ts := onTailnet(t)
+	for _, start := range []struct {
+		org string
+		id  tailnet.Identity
+	}{{"acme", adaLaptop}, {"labs", adaDevbox}} {
+		ts.machine(t, start.id)
+		if _, stderr, err := executeRoot(t, "init", start.org, "--name", start.id.Node, "--no-daemon"); err != nil {
+			t.Fatalf("init %s: %v\n%s", start.org, err, stderr)
+		}
+	}
+
+	// From a third device, a script has to name the org; it is told which it can join.
+	ts.machine(t, adaMini)
+	_, _, err := executeRoot(t, "setup", "--name", "mini", "--no-daemon", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "ada@example.com can join acme, labs") || !strings.Contains(err.Error(), "--org acme") {
 		t.Fatalf("with no org named: %v", err)
 	}
-	if _, isJoined, _ := joined(); isJoined || len(ts.joins) != 0 {
-		t.Fatalf("joined an org nobody picked: %+v", ts.joins)
+	_, _, err = executeRoot(t, "setup", "--org", "nope", "--name", "mini", "--no-daemon", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "cannot join nope") || !strings.Contains(err.Error(), "it can join acme, labs") {
+		t.Fatalf("with an org it cannot join: %v", err)
 	}
-	if _, stderr, err := executeRoot(t, "join", "--org", "labs", "--name", "laptop", "--no-daemon"); err != nil {
-		t.Fatalf("join --org labs: %v\n%s", err, stderr)
+	if _, isJoined, _ := joined(); isJoined {
+		t.Fatal("joined an org nobody picked")
 	}
-	if m, _, _ := joined(); m.Org != "labs" {
-		t.Errorf("joined %q, want labs", m.Org)
-	}
-}
-
-func TestSetupOnATailnetWithNoOrgSaysHowToStartOne(t *testing.T) {
-	newFakeMachine(t, "darwin")
-	who := alice()
-	who.CanCreate = true
-	ts := onTailnet(t, who)
-	_, _, err := executeRoot(t, "setup", "--name", "laptop", "--no-daemon", "--yes")
-	if err == nil || !strings.Contains(err.Error(), "context-drop init ORG --server "+tailnetOrigin) {
-		t.Fatalf("setup: %v", err)
-	}
-	// What it says to run works, without the server's admin token, and so does leaving --server off.
-	if _, stderr, err := executeRoot(t, "init", "acme", "--name", "laptop", "--no-daemon"); err != nil {
-		t.Fatalf("init: %v\n%s", err, stderr)
-	}
-	if m, _, _ := joined(); m.Server != tailnetOrigin || m.Org != "acme" || !slices.Equal(ts.signups, []string{"acme"}) {
-		t.Errorf("joined %+v; signups %v", m, ts.signups)
-	}
-}
-
-func TestSetupPagesOnATailnetPickTheOrgAndAskForNoApproval(t *testing.T) {
-	newFakeMachine(t, "darwin")
-	ts := onTailnet(t, alice("acme", "labs"))
+	// At a terminal it asks, and nothing asks for an approval in a browser.
 	_, screen, err := atTerminal(t, []press{
 		{pageWelcome, enter},
 		{"Use Your Tailnet", enter}, // the first choice, which says who the tailnet signs in
 		{"Which Org?", down + enter},
-		{pageName, ctrlU + "laptop" + enter},
+		{pageName, ctrlU + "mini" + enter},
 		{pageNoChange, enter},
 		{pageDone, enter},
 	}, "setup", "--no-daemon")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
-	if !strings.Contains(screen, "Found context-drop.tail-test.ts.net on your tailnet") || !strings.Contains(screen, "as alice@acme.com") {
-		t.Errorf("the pages did not say where the server is and who it signs in:\n%s", screen)
+	if !strings.Contains(screen, "Found "+tailnetName+" on your tailnet") || !strings.Contains(screen, "as ada@example.com") || strings.Contains(screen, "Approve This Machine") {
+		t.Errorf("the pages:\n%s", screen)
 	}
-	if strings.Contains(screen, "Approve This Machine") {
-		t.Errorf("asked for an approval in the browser:\n%s", screen)
+	if m, _, _ := joined(); m.Org != "labs" || m.Server != tailnetOrigin {
+		t.Errorf("joined %+v", m)
 	}
-	if m, _, _ := joined(); m.Org != "labs" || len(ts.joins) != 1 {
-		t.Errorf("joined %+v; the server was asked %+v", m, ts.joins)
+}
+
+func TestSetupNamingATailnetServerByAddressSavesItsOwnName(t *testing.T) {
+	onTailnet(t).machine(t, adaLaptop)
+	// The address a person typed, rather than the name the server's certificate is for.
+	byAddress := "https://" + tailnetName + ":443/"
+	if _, stderr, err := executeRoot(t, "init", "acme", "--server", byAddress, "--name", "laptop", "--no-daemon"); err != nil {
+		t.Fatalf("init: %v\n%s", err, stderr)
+	}
+	if m, _, _ := joined(); m.Server != tailnetOrigin {
+		t.Errorf("saved server %q, want %q", m.Server, tailnetOrigin)
 	}
 }
 
 func TestSetupKeepsItsDefaultServerUnlessTheTailnetHasOne(t *testing.T) {
-	elsewhere := httptest.NewServer(http.NotFoundHandler()) // a server that is in no tailnet, like every one today
+	elsewhere := httptest.NewServer(http.NotFoundHandler()) // a server that is in no tailnet, like every one before it
 	t.Cleanup(elsewhere.Close)
 	for _, tc := range []struct {
 		name  string
@@ -229,18 +218,22 @@ func TestSetupKeepsItsDefaultServerUnlessTheTailnetHasOne(t *testing.T) {
 		{"tailscale runs but no server is on the tailnet", func(t *testing.T) {
 			tailscale(t, `{"BackendState":"Running","Peer":{"nodekey:1":{"DNSName":"build-box.tail-test.ts.net."}}}`, 0)
 		}, nil},
-		{"--server names another", func(t *testing.T) { onTailnet(t, alice("acme")) }, []string{"--server", elsewhere.URL}},
+		{"--server names another", func(t *testing.T) { onTailnet(t).machine(t, adaLaptop) }, []string{"--server", elsewhere.URL}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			newFakeMachine(t, "darwin")
+			newFakeMachine(t, "darwin") // and for the last case, another inside it
 			tc.setup(t)
+			start := time.Now()
 			_, stderr, err := executeRoot(t, append([]string{"setup", "--name", "laptop", "--no-daemon", "--yes"}, tc.args...)...)
 			// Not told how to join, it stops where it always has: nothing about Tailscale, nothing joined.
 			if err == nil || !strings.Contains(err.Error(), "this machine is not in an org yet") || strings.Contains(stderr, "tailnet") {
 				t.Fatalf("setup: %v\n%s", err, stderr)
 			}
-			if !strings.Contains(err.Error(), "--server "+elsewhere.URL) && tc.args != nil {
+			if tc.args != nil && !strings.Contains(err.Error(), "--server "+elsewhere.URL) {
 				t.Errorf("the command it prints dropped --server: %v", err)
+			}
+			if took := time.Since(start); took > 2*time.Second {
+				t.Errorf("took %v", took)
 			}
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -729,7 +730,8 @@ func newWebCommand() *cobra.Command {
 		Long: "Open the org's dashboard: every machine and agent, agents' latest messages, the people in the org,\n" +
 			"and Slack and Linear. Where people sign in (as on contextdrop.dev), you sign in, and join the org if\n" +
 			"you are not in it yet. On a server with no sign-in, the dashboard opens as this machine for 12 hours.\n" +
-			"Either way the link works once, and only for a few minutes.",
+			"Either way the link works once, and only for a few minutes. On a server in your tailnet, which knows who\n" +
+			"opens it, the link is the console's own address.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := membership()
@@ -748,7 +750,12 @@ func newWebCommand() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), link)
 				return nil
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard. If nothing opened, use this link in the next couple of minutes:\n", m.Org)
+			// A server in a tailnet knows who opens it, so its link is the console itself, and lasts.
+			if u, err := url.Parse(link); err == nil && u.Path == "/" && u.Fragment == "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard:\n", m.Org)
+			} else {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Opened the %s dashboard. If nothing opened, use this link in the next couple of minutes:\n", m.Org)
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), link)
 			return nil
 		},
