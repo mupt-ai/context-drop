@@ -40,9 +40,43 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"call", "daemon", "delete-org", "deploy", "init", "invite", "join", "leave", "linear", "list", "machines", "mcp", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "unshare", "update", "upload", "version", "web"}
+	want := []string{"briefing", "call", "daemon", "delete-org", "deploy", "init", "invite", "join", "leave", "linear", "list", "machines", "mcp", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "unshare", "update", "upload", "version", "web"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
+	}
+}
+
+func TestHelpListsOnlyTheCommandsPeopleRun(t *testing.T) {
+	cmd := NewRootCommand(BuildInfo{})
+	var names []string
+	for _, child := range cmd.Commands() {
+		if !child.Hidden {
+			names = append(names, child.Name())
+		}
+	}
+	sort.Strings(names)
+	// Not listed, and still run: harnesses run mcp and briefing, the service runs daemon, `context-drop
+	// MOD` runs call, and init is `setup --new-org`.
+	want := []string{"delete-org", "deploy", "invite", "join", "leave", "linear", "list", "machines", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "unshare", "update", "upload", "version", "web"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("listed commands = %v, want %v", names, want)
+	}
+}
+
+func TestVersionFlagPrintsWhatTheVersionCommandDoes(t *testing.T) {
+	flag, _, err := executeRoot(t, "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command, _, _ := executeRoot(t, "version"); flag != command || flag != "context-drop test (abc, 2026-05-23)\n" {
+		t.Fatalf("--version = %q, version = %q", flag, command)
+	}
+}
+
+func TestCallHelpIsHelpForCallNotAModNamedHelp(t *testing.T) {
+	out, _, err := executeRoot(t, "call", "--help")
+	if err != nil || !strings.Contains(out, "Run a mod and print what it returns") {
+		t.Fatalf("call --help: %v\n%s", err, out)
 	}
 }
 

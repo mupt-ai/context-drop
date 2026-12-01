@@ -59,7 +59,7 @@ context-drop setup
 
 1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page. Or paste an invite, or start an org on a server you host.
 2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `context-drop share`, unless you choose to share every agent, or the ones in some folders. You also choose who may message them.
-3. **Give your agents the tools.** For each harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity), setup adds Context Drop's tools (an MCP server; for Pi, an extension) and lets agents answer people with `context-drop reply` without asking. It lists every file it would change first.
+3. **Give your agents the tools.** For each harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity), setup adds Context Drop's tools (an MCP server; for Pi, an extension), lets agents answer people with `context-drop reply` without asking, and tells each session as it starts what Context Drop is for and which agents are running, so you never have to. It lists every file it would change first.
 
 Joining the org happens on its page. Nothing else on the machine changes until you confirm on the last one, and `esc` goes back a page. Run `context-drop setup` again any time: it opens on what is chosen now and changes only what you change.
 
@@ -249,7 +249,7 @@ Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the f
 - Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, `read --screen` does not apply, and the app waits for you to press Enter on the first prompt. A desktop session appears only once its first message is sent.
 - Codex desktop threads are found and sent to through the same `~/.codex` state as terminal Codex; delivery to them is new and less tested than other channels.
 - Sessions inside Conductor and T3 Code are tested against Claude Code and Codex started the way those apps start them (Claude Code through its SDK, Codex as an app-server), not against the apps themselves.
-- `daemon install` supports launchd (macOS) and systemd (Linux); elsewhere, keep `daemon` running yourself. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.
+- The daemon runs as a service under launchd (macOS) and systemd (Linux); elsewhere, keep `context-drop daemon` running yourself. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.
 - Mods need Deno on the server (`CONTEXT_DROP_DENO`); without it, mods are off.
 - A newly started agent may stop at first-run prompts, such as trusting a folder or logging in, before it reads messages. `start` detects and reports them; only folder-trust prompts can be answered for you (`--trust`).
 
