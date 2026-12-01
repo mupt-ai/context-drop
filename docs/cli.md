@@ -197,7 +197,9 @@ In an org with an owner, [an owner approves it](#changes-an-owner-approves); own
 
 ### `context-drop list [--json] [--agent KIND] [--top-level] [--in MUX] [--session S] [--window W] [--pane P]`
 
-List live sessions with ID, agent, status (`idle`, `working`, `blocked`, `unknown`), last activity, working directory, name, and where it runs. Subagents are listed under their parent. `--json` includes the native ID, parent, PID, TTY, transcript path, the delivery channel `send` will use, `location`, and `app` for a session an app runs in place of a terminal: `claude-desktop` or `codex-desktop` for the agent's own desktop app, or the app that hosts it (`conductor`, `t3-code`, an editor such as `zed`). Such a session shows the app under `WHERE` (`claude desktop`, `t3 code`), and `--in desktop` keeps only those.
+List live sessions with ID, agent, status (`idle`, `working`, `blocked`, `unknown`), last activity, working directory, name, and where it runs. Subagents are listed under their parent. `--json` includes the native ID, parent, PID, TTY, transcript path, the delivery channel `send` will use, `location`, and `app` for a session an app runs in place of a terminal: `claude-desktop` or `codex-desktop` for the agent's own desktop app, or the app that hosts it (`conductor`, `t3-code`, an editor such as `zed`). Such a session shows the app under `WHERE` (`claude desktop`, `t3 code`); `--in desktop` keeps only those, and `--in t3` or `--in conductor` only that app's.
+
+A T3 Code thread that `start --in t3` opened stays listed after T3 Code ends its agent's process: `idle`, with no PID, `host_thread` (the T3 Code thread ID), and the delivery channel `t3 code thread`. Context Drop keeps these in `~/.context-drop/hosted.json` and drops one after 14 days without a message, when T3 Code says the thread is gone, or on `stop`.
 
 A host app is named from the session's process: Conductor and T3 Code wherever they are among its ancestors, and any other installed macOS app when no process between it and the agent has a terminal, so an agent you start in a terminal tab is never taken for one its terminal app runs.
 
@@ -242,6 +244,7 @@ Delivery per agent:
 - **Codex**: `codex queue --thread ID`. Threads served by a private `codex app-server --listen ws://…` (for example a wrapper-launched Codex) are queued against that server using its token file. For a thread in the Codex desktop app, `send` then opens `codex://threads/wake/ID` in the background so the app picks the message up. On a machine with no `codex` on `PATH`, the message is queued with the program that runs the thread, which is how a thread in an app that brings its own Codex (Conductor) is reached.
 - **Pi**: the socket opened by the Context Drop Pi extension (`context-drop setup pi`). Without the extension, the text is typed into the tmux, herdr, or Rex pane the Pi process runs in. A Pi session without the extension is identified by its process until it writes a session file, then by that file, so its ID changes after its first message; `send --wait` and `start --wait` follow it.
 - **OpenCode**: `opencode api POST /api/session/ID/prompt` on the background service. Child sessions (subagents) accept messages directly.
+- **A T3 Code thread whose agent is not running** (one `start --in t3` opened): `t3 thread send THREAD -`, with the message on stdin. T3 Code resumes the same session, so the ID does not change and `--wait` works. While the agent runs, the message goes to it directly, as for any other session.
 
 ### `context-drop stop [TARGET...] [--all [filters]] [--force] [--timeout D]`
 
@@ -250,10 +253,11 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 - A session in a pane that `context-drop start` opened for it has that pane closed (`tmux kill-pane`, `herdr pane close`, `rex block close`). `start` records these panes in `~/.context-drop/launched.json`, keyed by the session and its process, so a record never applies to a later run of the session or to a reused pane ID. This also stops OpenCode sessions and Codex threads served by a shared app-server, as long as `start` opened them.
 - Any other session gets SIGTERM, so a pane or terminal you opened yourself keeps its shell.
 - A process that serves several sessions, a Codex `app-server` or `opencode serve`, is never signalled; close that session's terminal instead.
+- A T3 Code thread whose agent is not running has nothing to stop: Context Drop forgets it, so it leaves `list`, and the thread stays in T3 Code.
 - Sessions that are `working` or `blocked`, and your own session, are refused unless `--force`. Subagents cannot be stopped on their own.
 
 
-### `context-drop start AGENT [--cwd DIR] [--in tmux|herdr|rex|desktop] [--session S] [--window W] [--pane P] [--name NAME] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
+### `context-drop start AGENT [--cwd DIR] [--in tmux|herdr|rex|desktop|t3|conductor] [--session S] [--window W] [--pane P] [--name NAME] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
 Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `context-drop list`.
 
@@ -275,7 +279,11 @@ Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigra
 - While it waits, `start` reads the new pane. If the agent stops at a folder-trust prompt (Claude Code, Codex) or a first-run screen such as a login, `start` says so on stderr at once and keeps waiting, so you can answer it in the pane. If it is still there at the timeout, `start` reports it instead of timing out silently, and with `--prompt` it fails without typing the prompt into the dialog.
 - `--trust` answers a folder-trust prompt by choosing the option that trusts the folder (it presses Down until that option is selected, then Enter). It never answers login screens, and it never picks an option that also waives approvals.
 
-`--in desktop` opens a new session in the agent's desktop app instead of a terminal: `claude://code/new` for Claude Code, `codex://threads/new` for Codex, in `--cwd`, with `--prompt` filled into the composer. The apps fill the prompt in but never send it, and they create the session only when its first message is sent, so press Enter in the app. `start` waits for a new desktop session in that directory (`--timeout`, 5 minutes by default here) and prints its ID. `--wait` is refused, since the prompt may be edited before it is sent; follow the session with `read`. A Codex desktop thread runs in the app's shared server, so `stop` cannot end it. `--session`, `--window`, `--pane`, `--command`, and agent arguments do not apply. Other agents have no desktop app.
+`--in desktop`, `--in t3`, and `--in conductor` start `claude` or `codex` in an app instead of a terminal. `--session`, `--window`, `--pane`, and `--command` do not apply, and no other agent can be started this way. When one of them is the `launch_in` default, the other agents still open in a multiplexer.
+
+- `--in desktop` opens a new session in the agent's desktop app: `claude://code/new` for Claude Code, `codex://threads/new` for Codex, in `--cwd`, with `--prompt` filled into the composer. The apps fill the prompt in but never send it, and they create the session only when its first message is sent, so press Enter in the app. `start` waits for a new desktop session in that directory (`--timeout`, 5 minutes by default here) and prints its ID. `--wait` is refused, since the prompt may be edited before it is sent; follow the session with `read`. A Codex desktop thread runs in the app's shared server, so `stop` cannot end it. Agent arguments do not apply.
+- `--in conductor` opens Conductor's new-workspace composer with `conductor://path=…&prompt=…`, for the repository whose folder is `--cwd`, with `--prompt` filled in. Conductor shows another repository when that folder has not been added to it. Pick the agent and create the workspace; `start` waits (5 minutes by default) for a new session of the kind you named in Conductor and prints its ID. The agent runs in the new workspace's worktree, not in `--cwd`. `--wait` is refused and agent arguments do not apply.
+- `--in t3` (or `t3-code`) starts a thread in the running T3 Code app with its `t3` command (`~/.t3/bin/t3`, which the app installs; `CONTEXT_DROP_T3_BIN` overrides it, and `T3CODE_HOME` moves `~/.t3`): `t3 thread start --json --provider P --model M DIR -`, with `--prompt` on stdin. `--prompt` is required, since a T3 Code thread begins with its first message, and `--wait` prints the reply. A folder T3 Code does not know is added first with `t3 project add`. The model is the one T3 Code lists first for the agent; when T3 Code refuses it and suggests another name (as it does when your agent's models go by other names), that one is used. Arguments after `--` go to `t3 thread start`, and `--model` or `--provider` among them replace the defaults. `--json` has the T3 Code thread ID as `pane`.
 
 `--json` prints the launch result: `mux`, `pane`, `location`, `command`, `registered`, `session`, and `status`, one of `registered`, `waiting_for_trust`, `waiting_for_setup`, `not_registered`, or `started` (with `--timeout 0`).
 
@@ -296,7 +304,7 @@ The permission covers `reply` only, which posts to people on Slack and Linear an
 
 ### `context-drop setup launcher`
 
-Pages for how `start` opens agents (the multiplexer and the launch command) and where uploads go (the main server or one you run). It writes `~/.context-drop/config.toml` at the end; cancelling saves nothing. It needs a terminal.
+Pages for how `start` opens agents (a multiplexer, or an installed app that runs agents: the Claude or Codex desktop app, T3 Code, or Conductor; and the launch command, which an app does not use) and where uploads go (the main server or one you run). It writes `~/.context-drop/config.toml` at the end; cancelling saves nothing. It needs a terminal.
 
 ### `context-drop setup pi [--print]`
 
@@ -306,7 +314,7 @@ Install the Pi extension at `~/.pi/agent/extensions/context-drop.ts` (or under `
 
 - `CONTEXT_DROP_HOME` relocates `~/.context-drop`.
 - `CONTEXT_DROP_<AGENT>_BIN` overrides an executable, e.g. `CONTEXT_DROP_CODEX_BIN`, `CONTEXT_DROP_OPENCODE_BIN`, `CONTEXT_DROP_TMUX_BIN`, `CONTEXT_DROP_HERDR_BIN`, `CONTEXT_DROP_REX_BIN`. Rex is otherwise found through `REX_BIN_DIR`, `PATH`, or the Rex app bundle.
-- `CONTEXT_DROP_LAUNCH_IN` and `CONTEXT_DROP_LAUNCH_COMMAND` set the `start` defaults.
+- `CONTEXT_DROP_LAUNCH_IN` and `CONTEXT_DROP_LAUNCH_COMMAND` set the `start` defaults. `launch_in` is `tmux`, `herdr`, `rex`, `desktop`, `t3-code`, or `conductor`.
 - `CODEX_HOME` and `PI_CODING_AGENT_DIR` are honoured.
 
 Discovery uses `ps` and `lsof`.
