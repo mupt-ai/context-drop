@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -226,9 +227,10 @@ func withoutAskRuns(ctx context.Context, env *Env, sessions []Session) []Session
 	return kept
 }
 
-// isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent: the
-// ones it starts open in a multiplexer's pane. A run a launcher starts in turn (Muse Code's) is known by
-// the directory on its command line; one that hides its command line (Pi's) only by its parent.
+// isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent but
+// the one `context-drop claude` runs in its own terminal: the rest it starts open in a multiplexer's
+// pane. A run a launcher starts in turn (Muse Code's) is known by the directory on its command line;
+// one that hides its command line (Pi's) only by its parent.
 func isAskRun(procs map[int]Process, pid int) bool {
 	p, ok := procs[pid]
 	if !ok || pid <= 0 {
@@ -238,7 +240,15 @@ func isAskRun(procs map[int]Process, pid int) bool {
 		return true
 	}
 	parent, ok := procs[p.PPID]
-	return ok && commandBase(parent.Command) == "context-drop"
+	if !ok {
+		return false
+	}
+	// cdrop is the same program under its short name.
+	if base := commandBase(parent.Command); base != "context-drop" && base != "cdrop" {
+		return false
+	}
+	words := strings.Fields(parent.Command)
+	return len(words) < 2 || !slices.Contains(Kinds, words[1])
 }
 
 // sortSessions orders top-level sessions by agent then native ID, with each

@@ -138,7 +138,19 @@ A message you send starts a turn in that agent's conversation, and the app hears
 
 An app set to keep an agent's files somewhere else (its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`) hides those sessions from Context Drop.
 
-### Start an agent
+### Start an agent here, already shared
+
+```sh
+context-drop claude                              # Claude Code in this terminal, on the org's network
+context-drop claude --continue --fork-session    # everything after the name goes to the agent
+context-drop codex
+```
+
+`context-drop claude` (or `codex`, `pi`, `opencode`, `muse`, `agy`) runs that agent in the terminal you are in, as typing its name would, and the org can list, read, and message the session from the start. It stays shared when the agent starts a new conversation, and when you resume it later without this command, until `context-drop unshare`. On a machine in no org, or with its daemon stopped, the agent still starts and one line says it is not reachable.
+
+It runs the program, not your shell, so shell aliases do not apply; `launch_command` (below) says how agents are started here.
+
+### Start an agent somewhere else
 
 ```sh
 context-drop start claude --cwd ~/code/app --prompt 'Fix the failing tests' --wait

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,9 +19,22 @@ var (
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		exit(1)
+		code, say := exitFor(err)
+		if say {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		exit(code)
 	}
+}
+
+// exitFor is the exit status for an error, and whether to print it. A program run in this one's place
+// (`context-drop claude`) has said what it had to, and its status is this one's.
+func exitFor(err error) (code int, say bool) {
+	var status cli.ExitStatus
+	if errors.As(err, &status) {
+		return int(status), false
+	}
+	return 1, true
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
@@ -31,5 +45,5 @@ func run(args []string, stdout, stderr io.Writer) error {
 	cmd.SetOut(stdout)
 	cmd.SetErr(stderr)
 	cmd.SetContext(ctx)
-	return cmd.Execute()
+	return cli.WithAliasHint(cmd, args, cmd.Execute())
 }

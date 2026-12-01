@@ -57,7 +57,9 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
 		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
-			"`context-drop setup` connects this machine to your org, so the same commands reach every machine in it.",
+			"`context-drop setup` connects this machine to your org, so the same commands reach every machine in it.\n\n" +
+			"`context-drop claude` (or codex, pi, opencode, muse, agy) starts that agent in this terminal, already on\n" +
+			"your org's network; what follows the name goes to the agent. `context-drop help claude` says more.",
 		// `context-drop --version` prints what `context-drop version` does.
 		Version:           build.Version,
 		SilenceUsage:      true,
@@ -95,6 +97,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	section("More", newUpdateCommand(build), newVersionCommand(build))
 	cmd.SetHelpCommandGroupID("more")
 	cmd.AddCommand(newMCPCommand(), newBriefingCommand()) // hidden: harnesses run them, people don't
+	cmd.AddCommand(newHereCommands()...)
 	return cmd
 }
 
@@ -104,7 +107,7 @@ func Execute(build BuildInfo) error {
 	cmd := NewRootCommand(build)
 	cmd.SetContext(ctx)
 	cmd.SetArgs(ModCallArgs(cmd, os.Args[1:]))
-	return cmd.Execute()
+	return WithAliasHint(cmd, os.Args[1:], cmd.Execute())
 }
 
 func newUploadCommand() *cobra.Command {

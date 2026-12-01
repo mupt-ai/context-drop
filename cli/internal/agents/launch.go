@@ -86,6 +86,10 @@ func DefaultMux(env *Env) (string, error) {
 	return "", fmt.Errorf("no tmux, herdr, or rex found; install one or pass --in")
 }
 
+// AgentArgv is the command that starts an agent: its executable, or opts.Command with "{agent}" filled
+// in, followed by opts.Args. `context-drop claude` runs it in the caller's own terminal.
+func AgentArgv(env *Env, opts LaunchOptions) ([]string, error) { return agentArgv(env, opts) }
+
 // agentArgv builds the command that starts an agent.
 func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 	switch opts.Kind {
