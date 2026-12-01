@@ -2,8 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +21,7 @@ const (
 	ctrlC = "\x03"
 	ctrlU = "\x15"
 	down  = "\x1b[B"
+	tab   = "\t"
 )
 
 // Setup's pages, by their titles.
@@ -48,7 +51,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 		{pageShare, "3"},                  // the agents in some folders
 		{pageFolders, enter},              // ~/code is offered, because an agent works there, and checked
 		{pageAccept, "2"},                 // only my machines may message them
-		{pageHarness, down + " " + enter}, // not Codex
+		{pageHarness, down + tab + enter}, // not Codex
 	}
 	// Up to the last look, where the terminal goes away: the machine is in the org, as the page said it
 	// would be, and nothing else on it has changed.
@@ -77,7 +80,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// Again, now on a machine that is in its org: the same answers, and this time yes.
 	_, screen, err = atTerminal(t, append(append([]press{{"Context Drop on laptop", enter}}, answers...),
 		press{pageReview, enter},
-		press{"Add Agents to acme?", " " + down + " " + enter}, // the one in the shared folder is on the network already, and stays
+		press{"Add Agents to acme?", tab + down + tab + enter}, // the one in the shared folder is on the network already, and stays
 		press{pageDone, enter},
 	), "setup")
 	if err != nil {
@@ -194,6 +197,37 @@ func TestSetupPagesOpenOnWhatTheMachineSharesNow(t *testing.T) {
 	}
 }
 
+// Unchecking every folder is how a machine stops sharing by folder: it goes back to only the agents added.
+func TestSetupPagesWithNoFolderCheckedShareOnlyAddedAgents(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "box", "--invite", token, "--share", code, "--accept", "mine", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if got := daemonArgsIn(t); got != "--share "+code+" --accept mine" {
+		t.Fatalf("the daemon started with %q", got)
+	}
+	_, screen, err := atTerminal(t, []press{
+		{"Context Drop on box", enter},
+		{pageShare, enter},         // opens on the folders it shares now
+		{pageFolders, tab + enter}, // ~/code, unchecked
+		{pageAccept, enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, screen)
+	}
+	if got := daemonArgsIn(t); got != "--accept mine" {
+		t.Errorf("after unchecking every folder the daemon runs with %q", got)
+	}
+	if !strings.Contains(screen, "Sharing only agents you add") {
+		t.Errorf("the checklist does not say what the machine shares now:\n%s", screen)
+	}
+}
+
 func TestContextDropAloneIsSetupOnAMachineNobodySetUp(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	useTempCLIConfig(t)
@@ -211,7 +245,7 @@ func TestContextDropAloneIsSetupOnAMachineNobodySetUp(t *testing.T) {
 // A page taller than the terminal scrolls by itself: what is under the cursor and the keys stay in view.
 func TestATallPageKeepsTheCursorAndTheKeysInView(t *testing.T) {
 	var screen bytes.Buffer
-	p := &checkPage{title: "Which Agents?", cursor: 40}
+	p := &checkPage{title: "Which Agents?", noun: "Agent", cursor: 40}
 	for i := 0; i < 50; i++ {
 		p.items = append(p.items, &checkItem{label: "agent-" + string(rune('A'+i%26)) + string(rune('a'+i/26))})
 	}
@@ -221,10 +255,180 @@ func TestATallPageKeepsTheCursorAndTheKeysInView(t *testing.T) {
 	if n := strings.Count(drawn, "\n"); n > 16 {
 		t.Fatalf("drew %d lines on a terminal of 16", n)
 	}
-	for _, want := range []string{"❯ ○ " + p.items[40].label, "space select", "↑ more", "↓ more"} {
+	for _, want := range []string{"❯ [ ] " + p.items[40].label, "Submit 0 Agents →", "tab toggle", "enter submit", "↑ more", "↓ more"} {
 		if !strings.Contains(drawn, want) {
 			t.Errorf("the screen lacks %q:\n%s", want, drawn)
 		}
+	}
+}
+
+// tab checks and unchecks the line under the cursor, as space does, and enter submits the page from any
+// line. The page says what enter would submit, counting what is checked and not the options beside it.
+func TestACheckPageTogglesWithTabAndSaysWhatEnterSubmits(t *testing.T) {
+	p := &checkPage{title: "Set Up Your Agents", noun: "Agent", items: []*checkItem{
+		{label: "Claude Code", checked: true},
+		{label: "Codex", checked: true},
+		{label: "Context Drop's tools", checked: true, uncounted: true},
+	}}
+	screen := func() string { return stripANSI(strings.Join(p.lines(80), "\n")) }
+	for _, want := range []string{"❯ [✓] Claude Code", "  [✓] Codex", "Submit 2 Agents →", "tab toggle", "enter submit"} {
+		if !strings.Contains(screen(), want) {
+			t.Errorf("the page lacks %q:\n%s", want, screen())
+		}
+	}
+	if n := p.key(keyPress{name: "tab"}); n != navStay || p.items[0].checked || p.cursor != 0 {
+		t.Fatalf("tab: nav %v, checked %v, cursor %d", n, p.items[0].checked, p.cursor)
+	}
+	for _, want := range []string{"❯ [ ] Claude Code", "Submit 1 Agent →"} {
+		if !strings.Contains(screen(), want) {
+			t.Errorf("after tab the page lacks %q:\n%s", want, screen())
+		}
+	}
+	if p.key(keyPress{text: " "}); !p.items[0].checked {
+		t.Error("space did not check the line again")
+	}
+	p.cursor = 2
+	if p.key(keyPress{name: "tab"}); p.items[2].checked || !strings.Contains(screen(), "Submit 2 Agents →") {
+		t.Errorf("an option beside the list changed the count:\n%s", screen())
+	}
+	if n := p.key(keyPress{name: "enter"}); n != navNext || p.picked != -1 {
+		t.Errorf("enter: nav %v, picked %d", n, p.picked)
+	}
+}
+
+// A line that does something has no box, and tab and enter both do it without submitting the page.
+func TestACheckPageRunsAnActionLineOnTabAndEnter(t *testing.T) {
+	p := &checkPage{title: "Which Folders?", noun: "Folder", cursor: 1, items: []*checkItem{
+		{label: "~/code", checked: true},
+		{label: "Add a folder…", action: true},
+	}}
+	screen := stripANSI(strings.Join(p.lines(80), "\n"))
+	for _, want := range []string{"  [✓] ~/code", "❯  +  Add a folder…", "Submit 1 Folder →", "enter add a folder"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("the page lacks %q:\n%s", want, screen)
+		}
+	}
+	if strings.Contains(screen, "tab toggle") {
+		t.Errorf("the keys offer to toggle a line that has no box:\n%s", screen)
+	}
+	for _, k := range []keyPress{{name: "tab"}, {name: "enter"}} {
+		p.picked = -1
+		if n := p.key(k); n != navNext || p.picked != 1 {
+			t.Errorf("%+v on the action line: nav %v, picked %d", k, n, p.picked)
+		}
+	}
+}
+
+// What stays at the bottom of a page that scrolls is one blank line under the list: under "↓ more" while
+// more is below, and under the last line once the list has reached its end.
+func TestATallPageKeepsOneBlankLineAboveWhatEnterSubmits(t *testing.T) {
+	p := &checkPage{title: "Which Agents?", noun: "Agent"}
+	for i := 0; i < 30; i++ {
+		p.items = append(p.items, &checkItem{label: fmt.Sprintf("agent-%02d", i)})
+	}
+	draw := func(cursor int) []string {
+		p.cursor = cursor
+		var screen bytes.Buffer
+		ui := &tui{out: &screen, cols: 80, rows: 16, show: p.lines}
+		ui.draw()
+		var lines []string
+		for _, l := range strings.Split(stripANSI(screen.String()), "\n") {
+			lines = append(lines, strings.TrimSpace(l))
+		}
+		return lines
+	}
+	for _, c := range []struct {
+		cursor int
+		above  string
+	}{{0, "↓ more"}, {15, "↓ more"}, {29, "[ ] agent-29"}} {
+		lines := draw(c.cursor)
+		at := slices.Index(lines, "Submit 0 Agents →")
+		if at < 2 || lines[at-1] != "" || !strings.HasSuffix(lines[at-2], c.above) {
+			t.Errorf("with the cursor on line %d, above what enter submits is %q, then %q; want %q, then a blank line:\n%s",
+				c.cursor, lines[max(at-2, 0)], lines[max(at-1, 0)], c.above, strings.Join(lines, "\n"))
+		}
+	}
+}
+
+// A line that does something stands one blank line under the lines to check.
+func TestACheckPagePartsAnActionLineFromTheChecklist(t *testing.T) {
+	p := &checkPage{title: "Which Folders?", noun: "Folder", items: []*checkItem{
+		{label: "~/code", checked: true},
+		{label: "~/work"},
+		{label: "Add a folder…", action: true},
+	}}
+	var lines []string
+	for _, l := range p.lines(80) {
+		lines = append(lines, strings.TrimSpace(stripANSI(l)))
+	}
+	screen := strings.Join(lines, "\n")
+	if !strings.Contains(screen, "[ ] ~/work\n\n+  Add a folder…\n\nSubmit 1 Folder →") {
+		t.Errorf("the action line is not set apart:\n%s", screen)
+	}
+}
+
+// However short the terminal, the line under the cursor and the keys are drawn: where what enter submits
+// would crowd the list out, it scrolls with the list in place of staying put.
+func TestAShortTerminalStillShowsTheLineUnderTheCursor(t *testing.T) {
+	p := &checkPage{title: "Which Agents?", noun: "Agent"}
+	for i := 0; i < 30; i++ {
+		p.items = append(p.items, &checkItem{label: fmt.Sprintf("agent-%02d", i)})
+	}
+	// Under eight rows a page is drawn whole, as it always was.
+	for rows := 8; rows <= 20; rows++ {
+		for _, cursor := range []int{0, 14, 29} {
+			p.cursor = cursor
+			var screen bytes.Buffer
+			ui := &tui{out: &screen, cols: 80, rows: rows, show: p.lines}
+			ui.draw()
+			drawn := stripANSI(screen.String())
+			if n := strings.Count(drawn, "\n"); n > rows {
+				t.Errorf("on %d rows with the cursor on line %d, drew %d lines", rows, cursor, n)
+			}
+			for _, want := range []string{fmt.Sprintf("❯ [ ] agent-%02d", cursor), "enter submit"} {
+				if !strings.Contains(drawn, want) {
+					t.Errorf("on %d rows with the cursor on line %d, the screen lacks %q:\n%s", rows, cursor, want, drawn)
+				}
+			}
+		}
+	}
+}
+
+// After setup, the page that offers the agents running here opens with the ones already added checked.
+// It says how many enter would change, adds the ones checked and takes off the ones unchecked, and
+// leaves both in the checklist.
+func TestAddAgentsSaysHowManyItChangesAndTakesOffWhatIsUnchecked(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	before := f.agent(42, "/work/app")
+	other := f.agent(43, "/work/notes")
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "box", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "share", before); err != nil {
+		t.Fatal(err)
+	}
+	_, screen, err := atTerminal(t, []press{
+		{"Context Drop on box", enter},
+		{pageShare, enter},
+		{pageAccept, enter},
+		{pageNoChange, enter},
+		{"Add Agents to acme?", tab + down + tab + enter}, // tab on both: one comes off, the other goes on
+		{pageDone, enter},
+	}, "setup")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, screen)
+	}
+	page := screen[strings.Index(screen, "Add Agents to acme?"):]
+	for _, want := range []string{"Save 0 Changes →", "Save 1 Change →", "Save 2 Changes →", "enter save",
+		"Shared " + other + " with acme", "Took " + before + " off acme's network"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the screen lacks %q:\n%s", want, page)
+		}
+	}
+	added, _ := pool.LoadAdded(filepath.Join(f.home, ".context-drop"))
+	if len(added) != 1 || added[0].ID != other {
+		t.Errorf("added agents = %+v, want only %s", added, other)
 	}
 }
 
