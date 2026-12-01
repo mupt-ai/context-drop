@@ -17,6 +17,11 @@ import (
 //go:embed pi_extension.ts
 var PiExtension []byte
 
+// PiBriefing is the extension that tells a starting Pi session who else is running.
+//
+//go:embed pi_briefing.ts
+var PiBriefing []byte
+
 // piProvider finds Pi sessions through the registry the Context Drop Pi
 // extension publishes, and falls back to matching running `pi` processes to
 // their newest session file. Messages go through the extension's socket, or
@@ -43,6 +48,11 @@ func (e *Env) PiExtensionPath() string {
 		dir = e.path(".pi", "agent")
 	}
 	return filepath.Join(dir, "extensions", "context-drop.ts")
+}
+
+// PiBriefingPath is where `context-drop setup agents` installs the briefing extension.
+func (e *Env) PiBriefingPath() string {
+	return filepath.Join(filepath.Dir(e.PiExtensionPath()), "context-drop-briefing.ts")
 }
 
 func (e *Env) piSessionsDir() string {

@@ -52,9 +52,12 @@ func newListCommand() *cobra.Command {
 			"session runs in, or the app (claude desktop, codex desktop, conductor, t3 code) hosting it; --in,\n" +
 			"--session, --window, and --pane keep only the sessions in that place.\n\n" +
 			"Once this machine is in an org (`context-drop setup`), list shows every agent the org's machines share,\n" +
-			"with IDs like <machine>/<session>; --machine and --cwd narrow it. --local shows every session on this\n" +
-			"machine as before, with a NETWORK column: `added` for the ones you put on the org's network with\n" +
-			"`context-drop share`, `folder` or `all` where the machine shares them anyway, and `-` for the rest.",
+			"with IDs like <machine>/<session>, and every session on this machine, shared or not; --machine and --cwd\n" +
+			"narrow it. A session here that the org cannot reach (the machine does not share it, or its daemon is not\n" +
+			"connected) says `here only` under NETWORK: read, send, and --ask reach it from this machine, and\n" +
+			"`context-drop share` puts it on the network. --local shows only this machine's sessions, with their local\n" +
+			"IDs and why each is on the network: `added` for the ones you put there with `context-drop share`, `folder`\n" +
+			"or `all` where the machine shares them anyway, and `-` for the rest.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !org.local {
@@ -602,23 +605,7 @@ func sendAsk(cmd *cobra.Command, target, question, from string) error {
 	if isOrg {
 		target = session
 	}
-	env, providers, idx, err := discover(cmd.Context())
-	if err != nil {
-		return err
-	}
-	s, err := idx.Resolve(target)
-	if err != nil {
-		return err
-	}
-	opts := agents.SendOptions{From: from}
-	me, selfErr := agents.Self(cmd.Context(), env, idx, selfPID())
-	if selfErr == nil {
-		opts.ReplyTo = me.ID
-	}
-	answer, err := agents.Ask(cmd.Context(), env, providers, s, question, opts)
-	if selfErr == nil {
-		reportSent(cmd.Context(), me, "ask", question, answer, []sentTo{{session: s, err: err}})
-	}
+	answer, err := localAsk(cmd.Context(), target, question, from)
 	if err != nil {
 		return err
 	}

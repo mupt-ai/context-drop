@@ -45,7 +45,7 @@ func LoadMembership(home string) (Membership, error) {
 		return m, fmt.Errorf("read %s: %w", MembershipPath(home), err)
 	}
 	if m.Server == "" || m.Org == "" || m.Machine == "" || m.Credential == "" {
-		return m, fmt.Errorf("%s is incomplete; run `context-drop join` again", MembershipPath(home))
+		return m, fmt.Errorf("%s is incomplete; remove it, then run `context-drop setup`", MembershipPath(home))
 	}
 	return m, nil
 }
