@@ -52,7 +52,7 @@ context-drop slack read '#deploys' -n 20                           # read a chan
 - **Ask a person when you need them:** a decision or approval only they can make, access or information you don't have, or you're stuck after trying. Don't ask about things you can find out or decide yourself.
 - **Replies come back to you.** A reply in a thread you started, or in your DM, arrives as your next prompt. You don't need to wait or poll.
 - **Channels are pull-only.** Channel messages not addressed to you are never pushed. Read them with `slack read` when they matter.
-- **Anyone in the workspace can reply**, unless the org runs `slack restrict`; then only linked people can, and anyone else is told they aren't linked.
+- **Only linked people reach agents.** Anyone else is told they aren't linked.
 - **Anything you post to Slack is visible to people and searchable.** Don't send secrets.
 
 ## Start an agent
@@ -80,6 +80,14 @@ It prints `To approve this machine, open URL and check that the page shows the c
 - It changes harness config files (it lists them), which is what `--yes` agrees to. If your user did not ask for that, add `--no-agents`.
 - A connected machine shares no agents. Run `context-drop share self` to put yourself on the org's network, or `context-drop share TARGET` for another agent here, only when your user asks. `context-drop unshare` takes one off, and `context-drop list --local` shows which are on.
 - Don't pass `--share-all` or `--share DIR` unless your user asks: they put every agent on the machine, or under a folder, on the network.
+
+## Share a file by link
+
+```bash
+context-drop upload --json --ttl 1h ./artifact.png
+```
+
+For another agent on this machine, `send --file` is enough. Anyone with the link can download until it expires, so don't upload credentials or private data without asking.
 
 ## More
 

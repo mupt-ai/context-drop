@@ -435,7 +435,7 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 		t.Fatalf("the link after a member opened it: %d", code)
 	}
 	// And it does not wait around: ten minutes.
-	if _, err := laptop.WebLogin(ctx); err != nil {
+	if link, err = laptop.WebLogin(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var expires int64
@@ -474,7 +474,8 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	}
 }
 
-// TestTheConsoleCanHaveAHostOfItsOwn serves the dashboard at one host and the API at another: here the same server as localhost and as 127.0.0.1.
+// TestTheConsoleCanHaveAHostOfItsOwn serves the dashboard at one host and the home page and API at
+// another: here the same server as localhost and as 127.0.0.1.
 func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	o, p := newAccounts(t)
 	ctx := context.Background()
@@ -494,23 +495,22 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		return resp.StatusCode, string(body)
 	}
 
-	// The base host's front page sends people to the console.
-	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := noFollow.Get(base + "/")
-	if err != nil {
-		t.Fatal(err)
+	// The base host has the home page, which sends people to the console, and the files it uses.
+	code, home := get(base + "/")
+	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "context-drop join --server "+base) ||
+		!strings.Contains(home, "curl -fsSL "+base+"/install.sh | bash") {
+		t.Fatalf("home page: %d\n%s", code, home)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != console+"/" {
-		t.Fatalf("GET / on the base host: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	// Only the home page may ask GitHub for the repository's stars; the console reaches this server alone.
+	if !strings.Contains(policy, "connect-src 'self' https://api.github.com;") {
+		t.Errorf("the home page's policy does not let it read the star count: %s", policy)
 	}
-	// The console reaches this server alone.
 	if get(console + "/"); !strings.Contains(policy, "connect-src 'self';") {
 		t.Errorf("the console's policy reaches past this server: %s", policy)
 	}
 	// What it says to pipe into bash is the installer itself: no redirect, which curl without -L
 	// would print instead of following.
-	resp, err = http.Get(base + "/install.sh")
+	resp, err := http.Get(base + "/install.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,6 +523,11 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Request.URL.String() != base+"/install.sh" || string(script) != string(want) ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("GET /install.sh: %d from %s, %s, %d bytes", resp.StatusCode, resp.Request.URL, resp.Header.Get("Content-Type"), len(script))
+	}
+	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(home, -1) {
+		if code, _ := get(base + m[1]); code != http.StatusOK {
+			t.Errorf("the home page's %s: %d", m[1], code)
+		}
 	}
 	// The dashboard is only on the console.
 	for _, path := range []string{"/new", "/join/cdv_x", "/auth/github/start"} {

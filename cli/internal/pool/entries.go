@@ -1,7 +1,6 @@
 package pool
 
 import (
-	"cmp"
 	"strings"
 	"time"
 
@@ -17,7 +16,7 @@ func FromSession(machine string, s agents.Session) Agent {
 		Role:       RoleMain,
 		Status:     s.Status,
 		Cwd:        s.Cwd,
-		Name:       cmp.Or(s.Name, s.Title),
+		Name:       firstNonEmpty(s.Name, s.Title),
 		StartedAt:  stamp(s.StartedAt),
 		LastActive: stamp(s.UpdatedAt),
 	}
@@ -54,6 +53,15 @@ func stamp(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // FromMessages turns a transcript into entries.
@@ -145,7 +153,7 @@ func CollapseTools(entries []Entry, keep int) []Entry {
 		}
 		run := entries[i:j]
 		if hidden := len(run) - keep; hidden > 0 {
-			earlier, since := hidden+run[0].Earlier, cmp.Or(run[0].Since, run[0].Time)
+			earlier, since := hidden+run[0].Earlier, firstNonEmpty(run[0].Since, run[0].Time)
 			run = append([]Entry(nil), run[hidden:]...)
 			run[0].Earlier, run[0].Since = run[0].Earlier+earlier, since
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -90,23 +91,28 @@ func (s *Store) endWebSession(tok string) error {
 
 func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/web/login", s.authed(s.handleWebLogin))
-	// The front page is the dashboard. On the base host of a server whose dashboard has a host of its
-	// own, it sends people there.
+	// The front page is the dashboard, except on the base host of a server whose dashboard has a host
+	// of its own, where it is the home page.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if s.onConsole(r) {
 			s.webFile("web/index.html", "text/html; charset=utf-8")(w, r)
 			return
 		}
-		http.Redirect(w, r, s.ConsoleURL+"/", http.StatusFound)
+		s.handleHome(w, r)
 	})
 	// One page serves every view; its script reads the address.
 	for _, path := range []string{"/new", "/device", "/join/{code}"} {
 		mux.HandleFunc("GET "+path, s.console(s.webFile("web/index.html", "text/html; charset=utf-8")))
 	}
-	// The files the pages use.
+	// The files the pages use, on every host: the home page shares the dashboard's look.
 	mux.HandleFunc("GET /app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /chat.js", s.webFile("web/chat.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /chat.css", s.webFile("web/chat.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /home.css", s.webFile("web/home.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /mark.svg", handleWebAsset("web/mark.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /logos/{name}", handleWebLogo)
 	mux.HandleFunc("GET /fonts/{name}", handleWebFont)
 	mux.HandleFunc("GET /install.sh", handleInstallScript)
 	mux.HandleFunc("GET /api/me", s.webAPI(anyone, s.handleWebMe))
@@ -127,6 +133,11 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
 	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(signedIn, s.handleWebRemoveMachine))
 	mux.HandleFunc("GET /api/activity", s.webAPI(signedIn, s.handleWebActivity))
+	mux.HandleFunc("GET /api/chat", s.webAPI(signedIn, s.handleWebChat))
+	mux.HandleFunc("GET /api/chat/messages", s.webAPI(signedIn, s.handleWebChatMessages))
+	mux.HandleFunc("GET /api/chat/message", s.webAPI(signedIn, s.handleWebChatMessage))
+	mux.HandleFunc("GET /api/chat/batch", s.webAPI(signedIn, s.handleWebChatBatch))
+	mux.HandleFunc("GET /api/chat/search", s.webAPI(signedIn, s.handleWebChatSearch))
 }
 
 // onConsole reports whether a request is for the dashboard's host: its own host when it has one, else
@@ -158,6 +169,24 @@ func (s *Server) consoleOrigin(r *http.Request) string {
 	return s.origin(r)
 }
 
+// handleHome serves the home page, with its links to this server's dashboard, its install command,
+// and its join command.
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	page, err := webFiles.ReadFile("web/home.html")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	webHeaders(w)
+	// The home page alone reaches past this server: it reads the repository's star count from GitHub.
+	w.Header().Set("Content-Security-Policy", contentPolicy("https://api.github.com"))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = strings.NewReplacer("{{console}}", html.EscapeString(s.ConsoleURL),
+		"{{install}}", html.EscapeString(installCommand(s.origin(r))),
+		"{{join}}", html.EscapeString(joinCommand(s.origin(r), ""))).
+		WriteString(w, string(page))
+}
+
 // installCommand installs the CLI from a server's own copy of the installer.
 func installCommand(origin string) string {
 	return "curl -fsSL " + origin + "/install.sh | bash"
@@ -176,15 +205,19 @@ func handleInstallScript(w http.ResponseWriter, _ *http.Request) {
 // webHeaders keep the dashboard to its own files and out of frames and caches: it shows transcripts.
 func webHeaders(w http.ResponseWriter) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", contentPolicy)
+	h.Set("Content-Security-Policy", contentPolicy())
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
 }
 
-// contentPolicy keeps a page to this server's own files, and its requests to this server.
-const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; " +
-	"img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+// contentPolicy keeps a page to this server's own files, and its requests to this server and the
+// origins named.
+func contentPolicy(connect ...string) string {
+	return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src " +
+		strings.Join(append([]string{"'self'"}, connect...), " ") +
+		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+}
 
 func (s *Server) webFile(name, contentType string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -207,6 +240,16 @@ func handleWebFont(w http.ResponseWriter, r *http.Request) {
 		contentType = "text/plain; charset=utf-8"
 	}
 	handleWebAsset("web/fonts/"+name, contentType)(w, r)
+}
+
+// handleWebLogo serves the marks of the agents, terminals, and services the home page names.
+func handleWebLogo(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	contentType := "image/svg+xml"
+	if strings.HasSuffix(name, ".png") {
+		contentType = "image/png"
+	}
+	handleWebAsset("web/logos/"+name, contentType)(w, r)
 }
 
 // handleWebAsset serves a file that says nothing about an org, so unlike the page it may be cached.
@@ -662,6 +705,8 @@ type webState struct {
 	Agents       []pool.Agent         `json:"agents"`
 	Integrations []extensions.Summary `json:"integrations"`
 	ModsOn       bool                 `json:"mods_on"`
+	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
+	ChatDays int `json:"chat_days"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -684,7 +729,8 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
-		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil}
+		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil,
+		ChatDays: max(0, int(s.ChatKept/(24*time.Hour)))}
 	if role == roleOwner {
 		if out.Invites, err = s.store.PendingInvites(org); err != nil {
 			storeError(w, err)

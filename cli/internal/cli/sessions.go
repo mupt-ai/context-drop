@@ -32,6 +32,12 @@ func discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index
 	return env, providers, agents.Discover(ctx, env, providers), nil
 }
 
+func printWarnings(w io.Writer, idx agents.Index) {
+	for _, warning := range idx.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warning)
+	}
+}
+
 func newListCommand() *cobra.Command {
 	var asJSON, topLevelOnly bool
 	var filter sessionFilter
@@ -74,9 +80,7 @@ func newListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, warning := range idx.Warnings {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
-			}
+			printWarnings(cmd.ErrOrStderr(), idx)
 			agents.Locate(cmd.Context(), env, idx.Sessions)
 			sessions := filter.apply(cmd.Context(), env, idx.Sessions)
 			if org.cwd != "" {
@@ -258,11 +262,15 @@ func newReplyCommand() *cobra.Command {
 			if !pool.IsPeopleTarget(args[0]) {
 				return fmt.Errorf("reply is for people: #channel, @person, slack:CHANNEL/TS, or linear:ISSUE; use `context-drop send` for %s", args[0])
 			}
-			text, err := messageText(cmd, args[1:])
-			if err != nil {
-				return err
+			text := strings.Join(args[1:], " ")
+			if text == "-" {
+				data, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				text = string(data)
 			}
-			return sendToPeople(cmd, args[0], text, "", wait, timeout)
+			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "", wait, timeout)
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, "on Slack, wait for a reply and print it")
@@ -287,7 +295,7 @@ func newSendCommand() *cobra.Command {
 			"the Context Drop Pi extension (see `context-drop setup pi`), or for Pi sessions without it, the tmux, herdr,\n" +
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
-			"agent reads it in place and nothing is uploaded.\n\n" +
+			"agent reads it in place and nothing is uploaded. Use `context-drop upload` for a link to share elsewhere.\n\n" +
 			"--ask answers QUESTION for the agent instead: a copy of its session answers, made by the agent's own program\n" +
 			"(or, for a session that cannot be copied, its transcript is read). The copy may read files in the agent's\n" +
 			"directory, never change them, and the agent never sees the question and keeps working. Use it for what the\n" +
@@ -304,13 +312,18 @@ func newSendCommand() *cobra.Command {
 			if !all {
 				words = args[1:]
 			}
-			text, err := messageText(cmd, words)
-			if err != nil {
-				return err
+			text := strings.Join(words, " ")
+			if text == "-" {
+				data, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				text = string(data)
 			}
+			text = strings.TrimSpace(text)
 			if !all && pool.IsPeopleTarget(args[0]) {
 				if ask || len(files) > 0 || filter.set() || org.set() {
-					return fmt.Errorf("a person's target takes a message, and --wait on Slack; not --ask, --file, or filters")
+					return fmt.Errorf("a person's target takes a message, and --wait on Slack; not --ask, --file, or filters (use `context-drop upload` for a link)")
 				}
 				return sendToPeople(cmd, args[0], text, from, wait, timeout)
 			}
@@ -349,7 +362,7 @@ func newSendCommand() *cobra.Command {
 				}
 				if !target.IsZero() {
 					if len(files) > 0 {
-						return fmt.Errorf("--file works only for agents on this machine")
+						return fmt.Errorf("--file works only for agents on this machine; use `context-drop upload` for a link")
 					}
 					if wait && target.ID == "" {
 						return fmt.Errorf("--wait across an org works for one agent at a time")
@@ -364,7 +377,7 @@ func newSendCommand() *cobra.Command {
 			if org.set() {
 				return fmt.Errorf("--machine and --cwd work with --all across an org")
 			}
-			text, err = withFiles(text, files)
+			text, err := withFiles(text, files)
 			if err != nil {
 				return err
 			}
@@ -373,8 +386,11 @@ func newSendCommand() *cobra.Command {
 				return err
 			}
 			opts := agents.SendOptions{From: from}
+			// report tells the org's console what an agent here said to other agents here.
+			report := func([]sentTo) {}
 			if me, err := agents.Self(cmd.Context(), env, idx, selfPID()); err == nil {
 				opts.ReplyTo = me.ID
+				report = func(to []sentTo) { reportSent(cmd.Context(), me, "send", text, "", to) }
 			}
 			var targets []agents.Session
 			if all {
@@ -395,6 +411,7 @@ func newSendCommand() *cobra.Command {
 				prior int
 			}
 			var delivered []sent
+			var outcomes []sentTo
 			var failed int
 			for _, target := range targets {
 				since := time.Now().Add(-5 * time.Second)
@@ -403,8 +420,10 @@ func newSendCommand() *cobra.Command {
 					prior = priorMatches(cmd.Context(), env, providers, idx, target, text, since)
 				}
 				got, err := agents.Send(cmd.Context(), env, providers, idx, target, text, opts)
+				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, err: err})
 				if err != nil {
 					if !all {
+						report(outcomes)
 						return err
 					}
 					fmt.Fprintf(cmd.ErrOrStderr(), "failed to send to %s: %v\n", target.ID, err)
@@ -418,6 +437,7 @@ func newSendCommand() *cobra.Command {
 				}
 				delivered = append(delivered, sent{got, since, prior})
 			}
+			report(outcomes)
 			if wait {
 				type reply struct {
 					msgs  []agents.Message
@@ -470,19 +490,6 @@ func newSendCommand() *cobra.Command {
 	filter.register(cmd, "with --all, only send to")
 	org.register(cmd, "with --all, only send to")
 	return cmd
-}
-
-// messageText is a command's MESSAGE words as one message; - alone reads it from stdin.
-func messageText(cmd *cobra.Command, words []string) (string, error) {
-	text := strings.Join(words, " ")
-	if text == "-" {
-		data, err := io.ReadAll(cmd.InOrStdin())
-		if err != nil {
-			return "", err
-		}
-		text = string(data)
-	}
-	return strings.TrimSpace(text), nil
 }
 
 // priorMatches counts messages in the receiving transcript that already look

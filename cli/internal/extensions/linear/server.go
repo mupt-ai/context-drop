@@ -279,11 +279,7 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		return
 	}
 	if in.Key == "" {
-		state, err := extensions.SealState(e.host, time.Now().Add(30*time.Minute), c.Org, c.Machine)
-		if err != nil {
-			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-			return
-		}
+		state := e.state(c.Org, c.Machine, time.Now().Add(30*time.Minute))
 		extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": AuthorizeURL(e.ClientID, e.redirect(), state)})
 		return
 	}

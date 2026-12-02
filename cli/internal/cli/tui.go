@@ -404,6 +404,9 @@ const lockupRows = 30
 // draw lays the page out for the terminal's size and writes it from the top of the screen. Raw mode
 // turns off output processing, so lines end in \r\n. No line runs past the terminal's edge.
 func (t *tui) draw() {
+	if t.show == nil {
+		return
+	}
 	cells := t.cols - 2*len(pageMargin)
 	panel := panelWidth(cells)
 	width := cells // the width the page lays itself out in
@@ -1060,7 +1063,15 @@ func (t *tui) choose(title, desc string, options []string, def int) (int, error)
 	return p.cursor, nil
 }
 
-func (t *tui) ask(title, desc, def string, validate func(string) error, masked bool) (string, error) {
+func (t *tui) ask(title, desc, def string, validate func(string) error) (string, error) {
+	return t.askFor(title, desc, def, validate, false)
+}
+
+func (t *tui) secret(title, desc string, validate func(string) error) (string, error) {
+	return t.askFor(title, desc, "", validate, true)
+}
+
+func (t *tui) askFor(title, desc, def string, validate func(string) error, masked bool) (string, error) {
 	p := &inputPage{title: title, value: []rune(def), masked: masked}
 	if validate != nil {
 		p.validate = func(v string) string {

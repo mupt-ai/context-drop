@@ -603,7 +603,7 @@ func onThisMachine(m pool.Membership, id string) (session string, ok bool) {
 }
 
 // localSend delivers text to a session on this machine as the agent this command runs under, if it
-// runs under one, as `send` does.
+// runs under one, and tells the org's console, as `send` does.
 func localSend(ctx context.Context, m pool.Membership, session, text string) (pool.SendResult, error) {
 	env, providers, idx, err := discover(ctx)
 	if err != nil {
@@ -619,6 +619,9 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 		opts.ReplyTo = me.ID
 	}
 	got, err := agents.Send(ctx, env, providers, idx, target, text, opts)
+	if selfErr == nil {
+		reportSent(ctx, me, "send", text, "", []sentTo{{session: target, via: got.Delivery, err: err}})
+	}
 	if err != nil {
 		return pool.SendResult{}, err
 	}
@@ -640,7 +643,11 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 	if selfErr == nil {
 		opts.ReplyTo = me.ID
 	}
-	return agents.Ask(ctx, env, providers, s, question, opts)
+	answer, err := agents.Ask(ctx, env, providers, s, question, opts)
+	if selfErr == nil {
+		reportSent(ctx, me, "ask", question, answer, []sentTo{{session: s, err: err}})
+	}
+	return answer, err
 }
 
 // printEntries prints a transcript: each prompt and reply in full, and each run of tool calls between them

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/localhome"
 )
@@ -15,6 +16,10 @@ import (
 const AppName = "context-drop"
 
 type CLIConfig struct {
+	Endpoint    string
+	UploadToken string
+	DefaultTTL  time.Duration
+	Clipboard   bool
 	// LaunchIn is where `context-drop start` opens agents by default: a multiplexer (tmux, herdr, rex) or
 	// an app (desktop, t3-code, conductor).
 	LaunchIn string
@@ -27,7 +32,10 @@ type CLIConfig struct {
 }
 
 func DefaultCLIConfig() CLIConfig {
-	return CLIConfig{}
+	return CLIConfig{
+		DefaultTTL: 24 * time.Hour,
+		Clipboard:  false,
+	}
 }
 
 func CLIConfigPath() (string, error) {
@@ -51,6 +59,12 @@ func LoadCLIConfig() (CLIConfig, error) {
 		return cfg, err
 	}
 
+	if v := os.Getenv("CONTEXT_DROP_ENDPOINT"); v != "" {
+		cfg.Endpoint = v
+	}
+	if v := os.Getenv("CONTEXT_DROP_UPLOAD_TOKEN"); v != "" {
+		cfg.UploadToken = v
+	}
 	for key, dst := range map[string]*string{
 		"CONTEXT_DROP_LAUNCH_IN":      &cfg.LaunchIn,
 		"CONTEXT_DROP_LAUNCH_COMMAND": &cfg.LaunchCommand,
@@ -58,6 +72,13 @@ func LoadCLIConfig() (CLIConfig, error) {
 		if v := os.Getenv(key); v != "" {
 			*dst = v
 		}
+	}
+	if v := os.Getenv("CONTEXT_DROP_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return cfg, fmt.Errorf("parse CONTEXT_DROP_TTL: %w", err)
+		}
+		cfg.DefaultTTL = d
 	}
 	return cfg, nil
 }
@@ -85,6 +106,22 @@ func loadCLIConfigFile(path string, cfg *CLIConfig) error {
 		key = strings.TrimSpace(key)
 		value = unquote(strings.TrimSpace(value))
 		switch key {
+		case "endpoint":
+			cfg.Endpoint = value
+		case "upload_token":
+			cfg.UploadToken = value
+		case "default_ttl":
+			d, err := time.ParseDuration(value)
+			if err != nil {
+				return fmt.Errorf("parse default_ttl: %w", err)
+			}
+			cfg.DefaultTTL = d
+		case "clipboard":
+			b, err := strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("parse clipboard: %w", err)
+			}
+			cfg.Clipboard = b
 		case "launch_in":
 			cfg.LaunchIn = value
 		case "launch_command":
@@ -101,10 +138,20 @@ func SaveCLIConfig(cfg CLIConfig) error {
 	if err != nil {
 		return err
 	}
+	cfg, err = withoutRuntimeEnvOverrides(path, cfg)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	content := ""
+	content := fmt.Sprintf(
+		"endpoint = %q\nupload_token = %q\ndefault_ttl = %q\nclipboard = %t\n",
+		cfg.Endpoint,
+		cfg.UploadToken,
+		cfg.DefaultTTL.String(),
+		cfg.Clipboard,
+	)
 	for _, kv := range [][2]string{
 		{"launch_in", cfg.LaunchIn},
 		{"launch_command", cfg.LaunchCommand},
@@ -119,13 +166,50 @@ func SaveCLIConfig(cfg CLIConfig) error {
 	return os.WriteFile(path, []byte(content), 0o600)
 }
 
+func withoutRuntimeEnvOverrides(path string, cfg CLIConfig) (CLIConfig, error) {
+	persisted := DefaultCLIConfig()
+	if err := loadCLIConfigFile(path, &persisted); err != nil {
+		return cfg, err
+	}
+	cfg.Endpoint = preserveEnvString(cfg.Endpoint, persisted.Endpoint, "CONTEXT_DROP_ENDPOINT")
+	cfg.UploadToken = preserveEnvString(cfg.UploadToken, persisted.UploadToken, "CONTEXT_DROP_UPLOAD_TOKEN")
+	cfg.DefaultTTL = preserveEnvDuration(cfg.DefaultTTL, persisted.DefaultTTL, "CONTEXT_DROP_TTL")
+	return cfg, nil
+}
+
+func preserveEnvString(value, persisted, key string) string {
+	if env := os.Getenv(key); env != "" && value == env {
+		return persisted
+	}
+	return value
+}
+
+func preserveEnvDuration(value, persisted time.Duration, key string) time.Duration {
+	env := os.Getenv(key)
+	if env == "" {
+		return value
+	}
+	parsed, err := time.ParseDuration(env)
+	if err == nil && value == parsed {
+		return persisted
+	}
+	return value
+}
+
 type ServerConfig struct {
-	Addr      string
-	BaseURL   string
-	Storage   string
-	DataDir   string
-	GCSBucket string
-	GCSPrefix string
+	Addr        string
+	BaseURL     string
+	Storage     string
+	DataDir     string
+	GCSBucket   string
+	GCSPrefix   string
+	UploadToken string
+	DefaultTTL  time.Duration
+	MaxTTL      time.Duration
+	MaxBytes    int64
+	// UploadsPerHour and UploadBytesPerHour cap anonymous uploads per client IP; 0 disables.
+	UploadsPerHour     int
+	UploadBytesPerHour int64
 	// ProxyHops is the number of trusted proxies appending to X-Forwarded-For.
 	ProxyHops int
 	// AdminToken guards org creation; empty disables it, unless OpenSignup.
@@ -160,8 +244,11 @@ type ServerConfig struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
-	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves the API, and its front page redirects here.
+	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
 	ConsoleURL string
+	// MessageDays is how many days the server keeps what agents said to each other, for the console's
+	// Messages page; 0 keeps none.
+	MessageDays int
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -183,18 +270,20 @@ func envBool(key string) bool {
 
 func LoadServerConfig() (ServerConfig, error) {
 	cfg := ServerConfig{
-		Addr:       envString("CONTEXT_DROP_ADDR", ":8080"),
-		BaseURL:    strings.TrimRight(envString("CONTEXT_DROP_BASE_URL", "http://localhost:8080"), "/"),
-		Storage:    envString("CONTEXT_DROP_STORAGE", "local"),
-		DataDir:    envString("CONTEXT_DROP_DATA_DIR", ".data"),
-		GCSBucket:  os.Getenv("CONTEXT_DROP_GCS_BUCKET"),
-		GCSPrefix:  strings.Trim(os.Getenv("CONTEXT_DROP_GCS_PREFIX"), "/"),
-		AdminToken: strings.TrimSpace(os.Getenv("CONTEXT_DROP_ADMIN_TOKEN")),
-		OpenSignup: os.Getenv("CONTEXT_DROP_OPEN_SIGNUP") == "true",
-		OrgState:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_ORG_STATE")),
-		Database:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
-		Deno:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
-		ModsDir:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
+		Addr:        envString("CONTEXT_DROP_ADDR", ":8080"),
+		BaseURL:     strings.TrimRight(envString("CONTEXT_DROP_BASE_URL", "http://localhost:8080"), "/"),
+		Storage:     envString("CONTEXT_DROP_STORAGE", "local"),
+		DataDir:     envString("CONTEXT_DROP_DATA_DIR", ".data"),
+		GCSBucket:   os.Getenv("CONTEXT_DROP_GCS_BUCKET"),
+		GCSPrefix:   strings.Trim(os.Getenv("CONTEXT_DROP_GCS_PREFIX"), "/"),
+		UploadToken: strings.TrimSpace(os.Getenv("CONTEXT_DROP_UPLOAD_TOKEN")),
+		AdminToken:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_ADMIN_TOKEN")),
+		OpenSignup:  os.Getenv("CONTEXT_DROP_OPEN_SIGNUP") == "true",
+		OrgState:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_ORG_STATE")),
+		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
+		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
+		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
+		MaxBytes:    envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
 		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),
@@ -211,6 +300,9 @@ func LoadServerConfig() (ServerConfig, error) {
 		ConsoleURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")), "/"),
 		// CONTEXT_DROP_SLACK_KEY is the token key's older name.
 		TokenKey: strings.TrimSpace(firstEnv("CONTEXT_DROP_TOKEN_KEY", "CONTEXT_DROP_SLACK_KEY")),
+
+		UploadsPerHour:     int(envInt64("CONTEXT_DROP_UPLOADS_PER_HOUR", 60)),
+		UploadBytesPerHour: envInt64("CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR", 250*1024*1024),
 
 		Tailscale:           envBool("CONTEXT_DROP_TAILSCALE"),
 		TailscaleHostname:   envString("CONTEXT_DROP_TAILSCALE_HOSTNAME", "context-drop"),
@@ -242,6 +334,12 @@ func LoadServerConfig() (ServerConfig, error) {
 		return cfg, fmt.Errorf("CONTEXT_DROP_TAILSCALE_FUNNEL and CONTEXT_DROP_TAILSCALE_GRANTS_ONLY need CONTEXT_DROP_TAILSCALE=true")
 	}
 	var err error
+	cfg.MessageDays = 30
+	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MESSAGE_DAYS")); v != "" {
+		if cfg.MessageDays, err = strconv.Atoi(v); err != nil || cfg.MessageDays < 0 {
+			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
+		}
+	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_PROXY_HOPS must be a whole number of proxies, got %q", v)
@@ -257,6 +355,14 @@ func LoadServerConfig() (ServerConfig, error) {
 			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL")
 		}
 	}
+	cfg.DefaultTTL, err = envDuration("CONTEXT_DROP_DEFAULT_TTL", 24*time.Hour)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.MaxTTL, err = envDuration("CONTEXT_DROP_MAX_TTL", 7*24*time.Hour)
+	if err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }
 
@@ -265,6 +371,26 @@ func envString(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envInt64(key string, fallback int64) int64 {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
+
+func envDuration(key string, fallback time.Duration) (time.Duration, error) {
+	if v := os.Getenv(key); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return 0, fmt.Errorf("parse %s: %w", key, err)
+		}
+		return d, nil
+	}
+	return fallback, nil
 }
 
 // unquote accepts TOML-style basic ("...") and literal ('...') strings and bare values.

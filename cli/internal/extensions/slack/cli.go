@@ -27,7 +27,7 @@ func Send(cmd *cobra.Command, env extensions.CLI, target, text, from string, wai
 		return err
 	}
 	if len(out.Results) == 0 {
-		return errors.New("no result from Slack")
+		return errors.New("Slack returned no result")
 	}
 	ref := out.Results[0].ID
 	fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via slack\n", ref)

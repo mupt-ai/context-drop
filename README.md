@@ -21,7 +21,7 @@
 Context Drop does three things for the agents on your machine:
 
 - **Talk.** Any agent (or you) can message any other session, or a whole group, as its next prompt, and wait for the reply.
-- **Share files.** Hand another agent a local file with `send --file`.
+- **Share files.** Hand another agent a local file with `send --file`, or upload one for an expiring link to give a person.
 - **Oversee.** An orchestrator agent can list every session, read its transcript, and start or stop agents.
 
 Join several machines to an **org** and the same commands reach agents on all of them. An org can also add its own commands, called **mods**: one TypeScript file each, run on the org's server, called from the CLI or by agents as tools.
@@ -212,6 +212,8 @@ A machine shares only the agents you add. `context-drop share` opens a picker of
 
 To share without adding, `context-drop setup` can share every agent on the machine (`--share-all`) or every agent working in some folders (`--share DIR`, repeatable). It also sets whose messages shared agents take: `--accept org` (anyone in the org, the default), `mine` (only the machines of whoever added this one), or `none`.
 
+The org's console (`context-drop web`) has a Messages page: a chat view of what the org's agents said to each other, each pair of agents a conversation, updating as they talk. It is for reading, and holds only what agents said to agents; what agents and people say to each other stays on Slack and Linear. The server keeps those messages for 30 days ([or as long as you set, or not at all](https://docs.contextdrop.dev/server#the-messages-page)).
+
 A team that would rather nothing left its network can run the server [inside its Tailscale network](https://docs.contextdrop.dev/server#on-a-tailnet): no public endpoint, people signed in by the tailnet's own identity provider, machines joined with no invite and tied to their device, and roles in the tailnet policy file.
 
 The server stamps every message with the machine it came from, so no machine can speak as another, and a message from an agent arrives opening with `[context-drop] Agent laptop/cc-6a79295a, not your user.` so the recipient treats it as information rather than as its user's instructions. The [server guide](https://docs.contextdrop.dev/server#orgs) says who may start an org. The [CLI reference](https://docs.contextdrop.dev/cli#orgs) covers `setup`, `share`, `invite`, `web`, `machines`, `daemon`, `leave`, `delete-org`, what an org's owners approve, and how each command behaves across the org.
@@ -253,9 +255,17 @@ context-drop send linear:ENG-123 'Fixed in #412. OK to close?'
 
 `slack setup` asks for one token you generate at api.slack.com/apps, creates the org's own Slack app with your name for it, and installs it; there is nothing to configure on the server, contextdrop.dev or your own. An org can connect one Slack workspace, and `send` then reaches people too: a channel, a person's DM, or a thread. A linked person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt; other channel messages are never pushed, and agents read them on demand. Agents decide on their own when a person is needed. Mods with `slack` in their `can` list can post, read, and react with the org's bot token. A new comment on a Linear issue an agent commented on comes back to that agent the same way. See [extensions](https://docs.contextdrop.dev/extensions), the [Slack guide](https://docs.contextdrop.dev/slack), and the [Linear guide](https://docs.contextdrop.dev/linear).
 
+### Upload a file
+
+```sh
+context-drop upload ./report.txt --ttl 1h
+```
+
+Uploads go to the public server (`https://contextdrop.dev`) by default, or set `CONTEXT_DROP_ENDPOINT` for your own; `CONTEXT_DROP_UPLOAD_TOKEN` is only needed for private servers. To run the bundled server, see the [server guide](https://docs.contextdrop.dev/server). Anyone with a download link can open the file until it expires. Use `upload` to share with a person or another machine; between agents on this machine, `send --file` is enough.
+
 ## Configuration
 
-`context-drop setup` (and `setup agents`) asks where new agents open on this machine: tmux, herdr, or Rex, or an app you have installed (the Claude or Codex desktop app, T3 Code, or Conductor). `context-drop setup launcher` asks only that, and how agents start (directly or through a wrapper such as `dari {agent}`), and writes the answers to `~/.context-drop/config.toml`. You can also edit the file directly:
+`context-drop setup` (and `setup agents`) asks where new agents open on this machine: tmux, herdr, or Rex, or an app you have installed (the Claude or Codex desktop app, T3 Code, or Conductor). `context-drop setup launcher` asks only that, how agents start (directly or through a wrapper such as `dari {agent}`), and where uploads go, and writes the answers to `~/.context-drop/config.toml`. You can also edit the file directly:
 
 ```toml
 launch_in = "rex"                               # tmux, herdr, rex, desktop, t3-code, or conductor

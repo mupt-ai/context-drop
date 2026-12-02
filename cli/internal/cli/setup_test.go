@@ -15,6 +15,8 @@ const (
 	askLauncher = "Set Up the Agent Launcher?"
 	askOpenIn   = "Open new agents in"
 	askStartBy  = "Start agents by"
+	askUploads  = "Set Up Uploads?"
+	askServer   = "Which upload server?"
 )
 
 // runWizard runs `setup launcher` at a terminal with what a person answers on each page, and returns
@@ -52,7 +54,8 @@ func TestSetupRexThroughDari(t *testing.T) {
 	saved, _ := runWizard(t,
 		press{askLauncher, "\r"}, // yes
 		press{askOpenIn, "4"},    // Rex block (options: whichever, tmux, herdr, rex)
-		press{askStartBy, "2"})   // through dari
+		press{askStartBy, "2"},   // through dari
+		press{askUploads, "2"})   // no
 	for _, want := range []string{`launch_in = "rex"`, `launch_command = "dari {agent}"`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("config missing %s:\n%s", want, saved)
@@ -71,13 +74,13 @@ func TestSetupOffersTheInstalledAppsThatStartAgents(t *testing.T) {
 		"t3-code":   {[]string{"tmux", "t3", conductor}, "3"},
 		"conductor": {[]string{"tmux", "t3", conductor}, "4"},
 	} {
-		saved, _ := runWizardWith(t, c.installed, press{askLauncher, "\r"}, press{askOpenIn, c.key})
+		saved, _ := runWizardWith(t, c.installed, press{askLauncher, "\r"}, press{askOpenIn, c.key}, press{askUploads, "2"})
 		if !strings.Contains(saved, `launch_in = "`+app+`"`) {
 			t.Errorf("%s: config = %s", app, saved)
 		}
 	}
 	// None of them is offered on a machine without it.
-	_, screen := runWizard(t, press{askLauncher, "\r"}, press{askOpenIn, "\r"}, press{askStartBy, "\r"})
+	_, screen := runWizard(t, press{askLauncher, "\r"}, press{askOpenIn, "\r"}, press{askStartBy, "\r"}, press{askUploads, "2"})
 	for _, app := range []string{"desktop app", "T3 Code", "Conductor"} {
 		if strings.Contains(screen, app) {
 			t.Errorf("%s offered without being installed:\n%s", app, screen)
@@ -105,7 +108,8 @@ func TestSetupWithAllDefaultsIsNotOfferedAgain(t *testing.T) {
 	saved, _ := runWizard(t,
 		press{askLauncher, "\r"},
 		press{askOpenIn, "\r"},  // whichever I'm running in
-		press{askStartBy, "\r"}) // run agents directly
+		press{askStartBy, "\r"}, // run agents directly
+		press{askUploads, "2"})
 	if !strings.Contains(saved, "setup_done = true") {
 		t.Fatalf("config = %s", saved)
 	}
@@ -131,5 +135,44 @@ func TestMuxInstalledHonoursBinOverride(t *testing.T) {
 	getenv = func(k string) string { return map[string]string{"CONTEXT_DROP_TMUX_BIN": "/opt/tmux-x"}[k] }
 	if !muxInstalled("tmux") {
 		t.Fatal("CONTEXT_DROP_TMUX_BIN was ignored")
+	}
+}
+
+func TestSetupUploadsToMainServerWithoutToken(t *testing.T) {
+	oldCheck := checkEndpoint
+	t.Cleanup(func() { checkEndpoint = oldCheck })
+	checkEndpoint = func(endpoint string) error {
+		if endpoint != mainServer {
+			t.Errorf("checked %s", endpoint)
+		}
+		return nil
+	}
+	saved, screen := runWizard(t, press{askLauncher, "2"}, press{askUploads, "1"}, press{askServer, "1"}) // the main server
+	for _, want := range []string{`endpoint = "https://contextdrop.dev"`, `upload_token = ""`} {
+		if !strings.Contains(saved, want) {
+			t.Errorf("config missing %s:\n%s", want, saved)
+		}
+	}
+	if !strings.Contains(screen, "✓ Checking https://contextdrop.dev") {
+		t.Errorf("screen = %s", screen)
+	}
+}
+
+func TestSetupGeneratesTokenForSelfHostedServer(t *testing.T) {
+	oldCheck, oldGen := checkEndpoint, newUploadToken
+	t.Cleanup(func() { checkEndpoint, newUploadToken = oldCheck, oldGen })
+	checkEndpoint = func(string) error { return errors.New("connection refused") }
+	newUploadToken = func() (string, error) { return "generated-123", nil }
+	saved, screen := runWizard(t, press{askLauncher, "2"}, press{askUploads, "1"},
+		press{askServer, "2"},                               // a server I run
+		press{"Server URL", "https://files.example.com/\r"}, // the trailing slash is trimmed
+		press{"Generate a token for this server?", "1"})
+	for _, want := range []string{`endpoint = "https://files.example.com"`, `upload_token = "generated-123"`} {
+		if !strings.Contains(saved, want) {
+			t.Errorf("config missing %s:\n%s", want, saved)
+		}
+	}
+	if !strings.Contains(screen, "CONTEXT_DROP_UPLOAD_TOKEN=generated-123") || !strings.Contains(screen, "Saved anyway") {
+		t.Errorf("screen = %s", screen)
 	}
 }

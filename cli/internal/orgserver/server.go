@@ -37,8 +37,8 @@ type Server struct {
 	Extensions []extensions.Extension
 	// PublicURL is the server's public origin, which extensions give out for OAuth and webhooks.
 	PublicURL string
-	// ConsoleURL is the origin of the dashboard when it has a host of its own; PublicURL's front page
-	// then redirects there. Empty serves the dashboard at the root of every host.
+	// ConsoleURL is the origin of the dashboard when it has a host of its own; PublicURL's host then
+	// serves the home page. Empty serves the dashboard at the root of every host.
 	ConsoleURL string
 
 	// ID names this server among the servers sharing the database.
@@ -61,8 +61,11 @@ type Server struct {
 	// (default a minute).
 	BoundCheck   time.Duration
 	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
-	signups      limiter
-	devices      limiter
+	// ChatKept is how long messages between agents are kept for the console's Messages page (default
+	// DefaultChatKept); zero or less keeps none.
+	ChatKept time.Duration
+	signups  limiter
+	devices  limiter
 
 	mu       sync.Mutex
 	machines map[key]*machine // the connections this server holds
@@ -86,7 +89,7 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID()}
+	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), ChatKept: DefaultChatKept}
 	s.relay.s = s
 	if store.db.PG {
 		s.relay.dsn = store.db.DSN
@@ -122,6 +125,9 @@ func (s *Server) Run(ctx context.Context) {
 			}
 		case <-sweep.C:
 			if err := s.store.Sweep(); err != nil {
+				s.log.Warn("sweep", "err", err)
+			}
+			if err := s.store.sweepChat(s.ChatKept); err != nil {
 				s.log.Warn("sweep", "err", err)
 			}
 		}
@@ -196,6 +202,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
+	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
@@ -205,6 +212,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerConnect(mux)
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
+	if s == nil {
+		return
+	}
 	s.registerTailnet(mux)
 	for _, e := range s.Extensions {
 		if err := e.Register(mux, host{s}); err != nil {
@@ -768,7 +778,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	machine, session, ok := pool.SplitID(in.ID)
 	if !ok {
-		badAgentID(w, in.ID)
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.ID))
 		return
 	}
 	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions})
@@ -796,21 +806,40 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	machine, session, ok := pool.SplitID(in.ID)
 	if !ok {
-		badAgentID(w, in.ID)
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.ID))
 		return
 	}
 	from := sender(in.From, c.machine)
 	if c.mod != nil {
 		from, in.Agent = "mod "+c.mod.Mod, ""
 	}
-	replyTo := c.replyTo(in.Agent)
+	replyTo := ""
+	if in.Agent != "" {
+		if _, _, ok := pool.SplitID(c.machine + "/" + in.Agent); ok {
+			replyTo = c.machine + "/" + in.Agent
+		}
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
-	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: from, ReplyTo: replyTo, Origin: s.messageOrigin(c, machine)})
+	origin := &pool.Origin{}
+	if c.mod == nil {
+		origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+	}
+	// An agent's question shows in the console while it is being answered, then with its answer.
+	kept := ""
+	if replyTo != "" && c.mod == nil && s.keepsChat() {
+		describe := s.chatAgents(c.org)
+		kept = s.keepMessage(c.org, ChatMessage{Kind: chatAsk, From: describe(replyTo), To: describe(in.ID), Text: in.Question})
+	}
+	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: from, ReplyTo: replyTo, Origin: origin})
 	s.recordMessage(r, c.org, c.actor(replyTo), in.ID, "ask", perr)
 	if perr != nil {
+		s.answerMessage(c.org, kept, "", perr)
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
 	}
+	var res pool.AskResult
+	_ = json.Unmarshal(out, &res)
+	s.answerMessage(c.org, kept, res.Answer, nil)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }
@@ -826,7 +855,10 @@ func (s *Server) agentName(org, id string) string {
 		if a.ID != id {
 			continue
 		}
-		if name := agentLabel(a.Name); name != "" {
+		if name := strings.Join(strings.Fields(a.Name), " "); name != "" {
+			if r := []rune(name); len(r) > 64 {
+				name = string(r[:64])
+			}
 			return name
 		}
 		if a.Kind != "" {
@@ -839,44 +871,15 @@ func (s *Server) agentName(org, id string) string {
 // sender is the name a message is delivered under. The machine comes from the
 // caller's credential, so no machine can speak as another; a name the caller
 // gives is only a label in front of it.
-func sender(name, machine string) string {
-	name = agentLabel(name)
-	if name == "" || name == machine {
+func sender(label, machine string) string {
+	label = strings.Join(strings.Fields(label), " ")
+	if label == "" || label == machine {
 		return machine
 	}
-	return name + "@" + machine
-}
-
-// agentLabel collapses a name's whitespace and keeps its first 64 characters.
-func agentLabel(name string) string {
-	name = strings.Join(strings.Fields(name), " ")
-	if r := []rune(name); len(r) > 64 {
-		name = string(r[:64])
+	if r := []rune(label); len(r) > 64 {
+		label = string(r[:64])
 	}
-	return name
-}
-
-func badAgentID(w http.ResponseWriter, id string) {
-	writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", id))
-}
-
-// replyTo is the caller's agent that a reply goes back to, if it named a valid one.
-func (c caller) replyTo(agent string) string {
-	if agent == "" {
-		return ""
-	}
-	if _, _, ok := pool.SplitID(c.machine + "/" + agent); !ok {
-		return ""
-	}
-	return c.machine + "/" + agent
-}
-
-// messageOrigin tells the receiving machine where a message came from; a mod's carries nothing.
-func (s *Server) messageOrigin(c caller, machine string) *pool.Origin {
-	if c.mod != nil {
-		return &pool.Origin{}
-	}
-	return &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+	return label + "@" + machine
 }
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
@@ -909,7 +912,12 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.mod != nil {
 		from = "mod " + c.mod.Mod
 	}
-	replyTo := c.replyTo(in.Agent)
+	replyTo := ""
+	if in.Agent != "" {
+		if _, _, ok := pool.SplitID(c.machine + "/" + in.Agent); ok {
+			replyTo = c.machine + "/" + in.Agent
+		}
+	}
 	if ext != nil {
 		if replyTo != "" {
 			from = s.agentName(c.org, replyTo)
@@ -934,7 +942,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	var targets []string
 	if in.Target.ID != "" {
 		if _, _, ok := pool.SplitID(in.Target.ID); !ok {
-			badAgentID(w, in.Target.ID)
+			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.Target.ID))
 			return
 		}
 		targets = []string{in.Target.ID}
@@ -958,7 +966,11 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		go func() {
 			defer wg.Done()
 			machine, session, _ := pool.SplitID(id)
-			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo, Origin: s.messageOrigin(c, machine)})
+			origin := &pool.Origin{}
+			if c.mod == nil {
+				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+			}
+			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo, Origin: origin})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "send", perr)
 			res := pool.SendResult{ID: id, Error: perr}
 			if perr == nil {
@@ -970,6 +982,21 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		}()
 	}
 	wg.Wait()
+	// What one agent said to others is kept for the console; a group send is kept once for each of them.
+	if replyTo != "" && c.mod == nil && s.keepsChat() {
+		describe := s.chatAgents(c.org)
+		batch := ""
+		if len(targets) > 1 {
+			batch = newID()
+		}
+		for i, id := range targets {
+			m := ChatMessage{Kind: chatSend, From: describe(replyTo), To: describe(id), Text: in.Text, Via: results[i].Via, Error: results[i].Error}
+			if batch != "" {
+				m.Batch, m.BatchSize = batch, len(targets)
+			}
+			s.keepMessage(c.org, m)
+		}
+	}
 	if len(results) == 1 && results[0].Error != nil && in.Target.ID != "" {
 		writeError(w, statusFor(results[0].Error), results[0].Error.Code, results[0].Error.Message)
 		return

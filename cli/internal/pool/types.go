@@ -196,6 +196,21 @@ type SendResponse struct {
 	Results []SendResult `json:"results"`
 }
 
+// SentReport tells the org what one of this machine's agents sent to others on the same machine. Those
+// messages are delivered here without passing through the server, so the CLI reports them afterwards
+// for the console's Messages page. Only agents the machine shares with the org are reported.
+type SentReport struct {
+	// Agent is the sending agent's session on this machine, like cc-1234abcd.
+	Agent string `json:"agent"`
+	// Kind is "send", or "ask" for a question a copy of the other agent answered.
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+	// Answer is what an ask came back with.
+	Answer string `json:"answer,omitempty"`
+	// To is each agent it went to, by its session on this machine, and how that went.
+	To []SendResult `json:"to"`
+}
+
 // Error is a command failure.
 type Error struct {
 	Code    string `json:"code"` // offline, not_found, ended, unsupported, timeout, ...

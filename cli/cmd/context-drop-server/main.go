@@ -53,11 +53,17 @@ Usage:
 
 Configuration is provided with environment variables:
   CONTEXT_DROP_ADDR                  listen address (default :8080)
-  CONTEXT_DROP_BASE_URL              public base URL of the server
-  CONTEXT_DROP_STORAGE               local, or gcs to back the SQLite database up to a GCS bucket (default local)
-  CONTEXT_DROP_DATA_DIR              data directory (default .data)
+  CONTEXT_DROP_BASE_URL              public base URL for generated drop links
+  CONTEXT_DROP_STORAGE               storage backend: local or gcs (default local)
+  CONTEXT_DROP_DATA_DIR              data directory for local storage (default .data)
   CONTEXT_DROP_GCS_BUCKET            GCS bucket for gcs storage
   CONTEXT_DROP_GCS_PREFIX            optional GCS object prefix
+  CONTEXT_DROP_UPLOAD_TOKEN          optional bearer token (unset allows public uploads)
+  CONTEXT_DROP_DEFAULT_TTL           default drop TTL (default 24h)
+  CONTEXT_DROP_MAX_TTL               maximum drop TTL (default 168h)
+  CONTEXT_DROP_MAX_BYTES             maximum upload size in bytes (default 26214400)
+  CONTEXT_DROP_UPLOADS_PER_HOUR      anonymous uploads per client IP per hour (default 60, 0 = off)
+  CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR anonymous upload bytes per client IP per hour (default 262144000, 0 = off)
   CONTEXT_DROP_PROXY_HOPS            trusted proxies in front appending X-Forwarded-For (Cloud Run: 1; GCP HTTPS LB: 2)
   CONTEXT_DROP_ADMIN_TOKEN           bearer token for creating orgs (unset disables org creation)
   CONTEXT_DROP_OPEN_SIGNUP           true lets anyone create an org with context-drop init (5 an hour per address)
@@ -71,8 +77,10 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_GOOGLE_CLIENT_ID      Google OAuth client for the same, and its
   CONTEXT_DROP_GOOGLE_CLIENT_SECRET    secret (callback: <console URL>/auth/google/callback)
                                      With neither, there are no accounts: machines join with invites
+  CONTEXT_DROP_MESSAGE_DAYS          days the console's Messages page keeps what agents said to each other
+                                     (default 30; 0 keeps none)
   CONTEXT_DROP_CONSOLE_URL           origin the dashboard is served at, on its own host (default: the
-                                     root of the base URL); set, the base URL serves the API and redirects / there
+                                     root of the base URL); set, the base URL serves a home page and the API
   CONTEXT_DROP_TAILSCALE             true runs the server inside your Tailscale network, at
                                      https://context-drop.<tailnet>.ts.net and nowhere public: the tailnet
                                      says who people and machines are, so there are no accounts or invites
@@ -112,15 +120,15 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 			return fmt.Errorf("the tailnet gives its devices no HTTPS names: turn on MagicDNS and HTTPS certificates in its DNS settings (https://tailscale.com/s/https)")
 		}
 	}
-	backup, err := newBackup(ctx, cfg)
+	store, err := newStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	orgs, err := newOrgServer(ctx, cfg, backup)
+	orgs, err := newOrgServer(ctx, cfg, store)
 	if err != nil {
 		return err
 	}
-	httpServer := newHTTPServer(cfg, orgs)
+	httpServer := newHTTPServer(cfg, store, orgs)
 	var onTailnet []listening
 	if node != nil {
 		if onTailnet, err = listenOnTailnet(node, cfg, httpServer.Handler, orgs); err != nil {
@@ -130,6 +138,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	startCleanup(ctx, store, cfg)
 	go orgs.Run(ctx)
 
 	return serve(ctx, httpServer, cfg, onTailnet...)
@@ -178,13 +187,17 @@ type stateBackup interface {
 // backupEvery is how often the org database is copied to the bucket, when it changed.
 const backupEvery = 5 * time.Minute
 
-func newOrgServer(ctx context.Context, cfg config.ServerConfig, backup stateBackup) (*orgserver.Server, error) {
+func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.Store) (*orgserver.Server, error) {
 	path := cfg.OrgState
 	if path == "" {
 		path = filepath.Join(cfg.DataDir, "orgs.db")
 	}
 	if cfg.Database != "" {
-		path, backup = cfg.Database, nil // Postgres keeps its own backups
+		path = cfg.Database
+	}
+	backup, _ := drops.(stateBackup)
+	if cfg.Database != "" {
+		backup = nil // Postgres keeps its own backups
 	}
 	if backup != nil {
 		if err := restoreState(ctx, backup, path); err != nil {
@@ -223,6 +236,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, backup stateBack
 	}
 	s.PublicURL = cfg.BaseURL
 	s.ConsoleURL = cfg.ConsoleURL
+	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	if s.Logins, err = logins(cfg); err != nil {
 		return nil, err
 	}
@@ -257,10 +271,10 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, backup stateBack
 func logins(cfg config.ServerConfig) ([]*orgserver.Login, error) {
 	var out []*orgserver.Login
 	if (cfg.GitHubClientID == "") != (cfg.GitHubClientSecret == "") {
-		return nil, fmt.Errorf("github sign-in needs both CONTEXT_DROP_GITHUB_CLIENT_ID and CONTEXT_DROP_GITHUB_CLIENT_SECRET")
+		return nil, fmt.Errorf("GitHub sign-in needs both CONTEXT_DROP_GITHUB_CLIENT_ID and CONTEXT_DROP_GITHUB_CLIENT_SECRET")
 	}
 	if (cfg.GoogleClientID == "") != (cfg.GoogleClientSecret == "") {
-		return nil, fmt.Errorf("google sign-in needs both CONTEXT_DROP_GOOGLE_CLIENT_ID and CONTEXT_DROP_GOOGLE_CLIENT_SECRET")
+		return nil, fmt.Errorf("Google sign-in needs both CONTEXT_DROP_GOOGLE_CLIENT_ID and CONTEXT_DROP_GOOGLE_CLIENT_SECRET")
 	}
 	if cfg.GitHubClientID != "" {
 		out = append(out, orgserver.GitHubLogin(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubURL, cfg.GitHubAPIURL))
@@ -356,8 +370,20 @@ func loopback(addr string) string {
 	return "http://127.0.0.1:" + port
 }
 
-func newHTTPServer(cfg config.ServerConfig, orgs *orgserver.Server) *http.Server {
-	apiServer := api.NewServer(api.Options{Orgs: orgs})
+func newHTTPServer(cfg config.ServerConfig, store storage.Store, orgs *orgserver.Server) *http.Server {
+	apiServer := api.NewServer(api.Options{
+		BaseURL:     cfg.BaseURL,
+		Store:       store,
+		UploadToken: cfg.UploadToken,
+		DefaultTTL:  cfg.DefaultTTL,
+		MaxTTL:      cfg.MaxTTL,
+		MaxBytes:    cfg.MaxBytes,
+
+		UploadsPerHour:     cfg.UploadsPerHour,
+		UploadBytesPerHour: cfg.UploadBytesPerHour,
+		ProxyHops:          cfg.ProxyHops,
+		Orgs:               orgs,
+	})
 
 	return &http.Server{
 		Addr:              cfg.Addr,
@@ -411,15 +437,54 @@ func serve(ctx context.Context, httpServer *http.Server, cfg config.ServerConfig
 	return err
 }
 
-// newBackup is where the org database is backed up: a GCS bucket with gcs storage, or nowhere.
-func newBackup(ctx context.Context, cfg config.ServerConfig) (stateBackup, error) {
+func newStore(ctx context.Context, cfg config.ServerConfig) (storage.Store, error) {
 	switch cfg.Storage {
 	case "", "local":
-		return nil, nil
+		return storage.NewLocal(cfg.DataDir), nil
 	case "gcs":
 		return storage.NewGCS(ctx, cfg.GCSBucket, cfg.GCSPrefix)
 	default:
 		return nil, fmt.Errorf("unknown CONTEXT_DROP_STORAGE %q", cfg.Storage)
+	}
+}
+
+// startCleanup deletes expired drops. Local storage is swept hourly; on GCS the
+// bucket's lifecycle rule deletes objects, so the server only checks one exists.
+func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerConfig) {
+	switch s := store.(type) {
+	case *storage.LocalStore:
+		go func() {
+			sweep := func() {
+				if n, err := s.DeleteExpired(ctx, time.Now()); err != nil {
+					slog.Warn("delete expired drops", "err", err)
+				} else if n > 0 {
+					slog.Info("deleted expired drops", "count", n)
+				}
+			}
+			sweep()
+			t := time.NewTicker(time.Hour)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					sweep()
+				}
+			}
+		}()
+	case *storage.GCSStore:
+		go func() {
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			ok, err := s.HasDeleteLifecycle(ctx, cfg.MaxTTL)
+			switch {
+			case err != nil:
+				slog.Warn("could not read the bucket lifecycle; make sure a delete rule removes expired drops", "bucket", cfg.GCSBucket, "err", err)
+			case !ok:
+				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired drops will never be deleted. See https://docs.contextdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
+			}
+		}()
 	}
 }
 
