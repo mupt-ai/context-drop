@@ -35,8 +35,8 @@ func newStartCommand() *cobra.Command {
 			"--command (or launch_command in config) is the command line that starts the agent instead of its bare\n" +
 			"executable; {agent} becomes the agent name, so launch_command = \"dari {agent}\" runs `dari claude`,\n" +
 			"`dari codex`, and so on. The agent kind still decides how the session is found.\n\n" +
-			"--prompt sends a first message once the agent is up (OpenCode receives it on its command line, because it\n" +
-			"only creates a session when it gets one). --share puts the agent on the org's network as soon as it is\n" +
+			"--prompt sends a first message once the agent is up (OpenCode and Codex receive it on their command line,\n" +
+			"because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
 			"up, as `context-drop share` does.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
@@ -84,6 +84,8 @@ func newStartCommand() *cobra.Command {
 					Prompt: prompt, Timeout: timeout,
 				}, cmd.Flags().Changed("timeout"), wait, waitTimeout, asJSON, share)
 			}
+			// atLaunch: the prompt goes on the agent's command line, not to its session once it is up.
+			atLaunch := agents.PromptAtLaunch(kind, agentArgs)
 			res, err := agents.Launch(cmd.Context(), newEnv, allProviders(), agents.LaunchOptions{
 				Kind: kind, Dir: abs, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
 				Prompt: prompt, Trust: trust, Timeout: timeout,
@@ -115,10 +117,10 @@ func newStartCommand() *cobra.Command {
 			}
 			if !res.Registered {
 				msg := fmt.Sprintf("started %s in %s, but it has not appeared in `context-drop list` after %s", kind, where, timeout)
-				if kind == agents.OpenCode && prompt == "" {
-					msg += "; OpenCode creates its session when it gets its first message"
+				if prompt == "" && agents.PromptAtLaunch(kind, agentArgs) {
+					msg += "; " + harnessNames[kind] + " creates its session when it gets its first message, so pass --prompt, or type one in the pane"
 				}
-				if prompt != "" && kind != agents.OpenCode {
+				if prompt != "" && !atLaunch {
 					return fmt.Errorf("%s; the prompt was not sent", msg)
 				}
 				fmt.Fprintln(cmd.ErrOrStderr(), msg)
@@ -133,8 +135,8 @@ func newStartCommand() *cobra.Command {
 					return err
 				}
 			}
-			if prompt != "" && kind == agents.OpenCode && wait {
-				// OpenCode got the prompt on its command line; wait for its reply.
+			if prompt != "" && atLaunch && wait {
+				// It got the prompt on its command line; wait for its reply.
 				// A brand-new session has no earlier copy of the prompt.
 				final, err := waitForPrompt(cmd, res.Session, prompt, time.Now().Add(-timeout), 0, waitTimeout)
 				if err != nil {
@@ -142,7 +144,7 @@ func newStartCommand() *cobra.Command {
 				}
 				res.Session = final
 			}
-			if prompt != "" && kind != agents.OpenCode {
+			if prompt != "" && !atLaunch {
 				final, err := sendPrompt(cmd, res.Session, prompt, wait, waitTimeout)
 				if err != nil {
 					return err

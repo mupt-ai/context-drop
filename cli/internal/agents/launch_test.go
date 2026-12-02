@@ -116,6 +116,12 @@ func TestAgentArgv(t *testing.T) {
 		{LaunchOptions{Kind: Pi, Command: "dari {agent}"}, "dari|pi"},
 		{LaunchOptions{Kind: Claude, Command: `env FOO='a b' claude`, Args: []string{"--x"}}, "env|FOO=a b|claude|--x"},
 		{LaunchOptions{Kind: OpenCode, Prompt: "fix it"}, "opencode|--prompt|fix it"},
+		// Codex makes its session from its first message too, and takes that as its last argument.
+		{LaunchOptions{Kind: Codex, Prompt: "fix it"}, "codex|fix it"},
+		{LaunchOptions{Kind: Codex, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "codex|--model|fast|fix it"},
+		// A Codex command of its own reads a trailing word as its own argument, so the prompt is sent later.
+		{LaunchOptions{Kind: Codex, Args: []string{"resume", "--last"}, Prompt: "fix it"}, "codex|resume|--last"},
+		{LaunchOptions{Kind: Claude, Prompt: "fix it"}, "claude"},
 	}
 	for _, c := range cases {
 		argv, err := agentArgv(env, c.opts)
