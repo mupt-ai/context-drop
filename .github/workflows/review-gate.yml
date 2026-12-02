@@ -37,7 +37,7 @@ jobs:
   post-review-gate:
     name: post-review-gate
     if: github.event_name != 'check_run' || github.event.check_run.app.slug == 'cursor'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
       - name: Post review-gate status
