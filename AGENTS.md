@@ -23,3 +23,11 @@ Muse Code's rules name one tool each and take no wildcard, so its rules are writ
 themselves: `builtinTools` in `cli/internal/cli/mcp.go` is the one list of built-in tools, and the MCP
 server adds a rule for every tool it lists, mods included (`museAllowListed`). Do not write the tool
 names out anywhere else.
+
+## Each harness in its own file
+
+What setup gives a harness and what `uninstall` takes back sit side by side in
+`cli/internal/cli/harness_<kind>.go`: `<kind>Steps` and `<kind>Removals`, with that harness's rules,
+paths and file formats. `harnesses` in `harness.go` lists them in setup's order. A change to one of the
+pair goes with a change to the other. Editing shared by several harnesses (JSON settings, allow lists,
+session-start hooks, marked blocks) is in `harness_files.go`.
