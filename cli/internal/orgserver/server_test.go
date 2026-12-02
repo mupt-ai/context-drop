@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -72,6 +73,9 @@ func (f *fakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResul
 func (f *fakeMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !slices.ContainsFunc(f.agents, func(a pool.Agent) bool { return a.ID == f.name+"/"+in.ID }) {
+		return pool.SendResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	}
 	f.sent = append(f.sent, in)
 	return pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}, nil
 }

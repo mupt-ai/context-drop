@@ -231,6 +231,64 @@ func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 	}
 }
 
+func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
+	o, fs, laptop, c := slackOrg(t)
+	ctx := context.Background()
+	laptop.mu.Lock()
+	laptop.agents = append(laptop.agents, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
+	laptop.mu.Unlock()
+	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := out.Results[0].ID
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
+		t.Fatal(err)
+	}
+	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
+	// The first agent ends.
+	laptop.mu.Lock()
+	laptop.agents = laptop.agents[1:]
+	laptop.mu.Unlock()
+
+	notices := func() []string {
+		var out []string
+		for _, m := range fs.called("chat.postMessage") {
+			if text := m["text"].(string); strings.Contains(text, "ended") {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "how's it going?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000040.000000", "thread_ts": ts})
+	waitFor(t, "the notice that the agent ended", func() bool { return len(notices()) == 1 })
+	if got := notices()[0]; !strings.Contains(got, "laptop/cc-00000001") || !strings.Contains(got, "other agents") {
+		t.Fatalf("notice %q, want it to name the ended agent and say the others still hear", got)
+	}
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "almost done?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000041.000000", "thread_ts": ts})
+	waitFor(t, "both replies to reach the live agent", func() bool { return laptop.sentCount() == 2 })
+	waitFor(t, "both replies to get a reaction", func() bool { return len(fs.called("reactions.add")) == 2 })
+	if n := len(notices()); n != 1 {
+		t.Fatalf("%d ended notices, want one", n)
+	}
+
+	// The last agent ends: the thread is told once, then goes quiet.
+	laptop.mu.Lock()
+	laptop.agents = nil
+	laptop.mu.Unlock()
+	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000AVY", "text": "hello?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000042.000000", "thread_ts": ts})
+	waitFor(t, "the notice that no agent is left", func() bool { return len(notices()) == 2 })
+	if got := notices()[1]; !strings.Contains(got, "laptop/cc-00000002") || !strings.Contains(got, "no agent") {
+		t.Fatalf("notice %q, want it to say no agent is left", got)
+	}
+	posts := len(fs.called("chat.postMessage"))
+	o.slackEvent(t, "E4", map[string]any{"type": "message", "user": "U0000AVY", "text": "anyone?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000043.000000", "thread_ts": ts})
+	time.Sleep(200 * time.Millisecond)
+	if n := len(fs.called("chat.postMessage")); n != posts {
+		t.Fatalf("a reply to a thread with no agents left posted %d more messages", n-posts)
+	}
+}
+
 func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()

@@ -958,12 +958,15 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	dm := ev.ChannelType == "im"
 	var agents []string
 	replyRef := ref(ev.Channel, "")
+	routeTS := "" // the conversation the agents were found under: the thread, or the DM itself
 	if threaded {
 		agents = e.routed(org, ev.Channel, ev.ThreadTS)
 		replyRef = ref(ev.Channel, ev.ThreadTS)
+		routeTS = ev.ThreadTS
 	}
 	if len(agents) == 0 && dm {
 		agents = e.routed(org, ev.Channel, "")
+		routeTS = ""
 	}
 	if len(agents) == 0 && !dm {
 		return // a channel message no agent is waiting on: pull only
@@ -996,17 +999,29 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
-	var failed []string
+	var failed, gone []string
 	for _, id := range agents {
-		if perr := e.host.Deliver(ctx, org, id, text, member.Name+" on Slack"); perr != nil {
+		perr := e.host.Deliver(ctx, org, id, text, member.Name+" on Slack")
+		switch {
+		case perr == nil:
+		case perr.Code == "not_found":
+			// The agent has ended. Say so once and stop routing here, rather than on every reply.
+			gone = append(gone, id)
+		default:
 			e.host.Log().Info("slack delivery failed", "org", org, "agent", id, "err", perr.Message)
 			failed = append(failed, fmt.Sprintf("`%s` (%s)", id, perr.Message))
 		}
 	}
+	if len(gone) > 0 {
+		if err := e.unroute(org, ev.Channel, routeTS, gone); err != nil {
+			e.host.Log().Warn("slack unroute", "err", err)
+		}
+		notice(endedNotice(gone, len(gone) == len(agents)))
+	}
 	if len(failed) > 0 {
 		notice("Not delivered to " + strings.Join(failed, ", ") + ".")
 	}
-	if len(failed) < len(agents) {
+	if len(failed)+len(gone) < len(agents) {
 		_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": "eyes"})
 	}
 }
@@ -1086,4 +1101,21 @@ func notInstalled(app, team string) string {
 		return fmt.Sprintf("“%s” isn't installed in a workspace yet.", app)
 	}
 	return fmt.Sprintf("“%s” isn't installed in %s yet.", app, team)
+}
+
+// endedNotice tells a person, once, that agents in their conversation have ended; all is set when
+// no agent is left there to hear them.
+func endedNotice(gone []string, all bool) string {
+	names := make([]string, len(gone))
+	for i, id := range gone {
+		names[i] = "`" + id + "`"
+	}
+	who, verb := strings.Join(names, ", "), "has"
+	if len(gone) > 1 {
+		verb = "have"
+	}
+	if all {
+		return fmt.Sprintf("%s %s ended, so no agent will see replies here.", who, verb)
+	}
+	return fmt.Sprintf("%s %s ended and won't see replies here; the other agents still will.", who, verb)
 }

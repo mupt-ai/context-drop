@@ -336,6 +336,29 @@ func (e *Ext) route(org, channel, ts, agent string) error {
 	})
 }
 
+// unroute stops a conversation's replies going to agents that have ended, and forgets the
+// conversation once none are left. An agent that posts there again joins it again.
+func (e *Ext) unroute(org, channel, ts string, gone []string) error {
+	err := e.update(org, func(st *state) error {
+		for i := range st.Routes {
+			r := &st.Routes[i]
+			if r.Channel != channel || r.TS != ts {
+				continue
+			}
+			r.Agents = slices.DeleteFunc(r.Agents, func(a string) bool { return slices.Contains(gone, a) })
+			if len(r.Agents) == 0 {
+				st.Routes = slices.Delete(st.Routes, i, i+1)
+			}
+			return nil
+		}
+		return errNoChange
+	})
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	return err
+}
+
 // routed returns the agents a conversation's replies go to.
 func (e *Ext) routed(org, channel, ts string) []string {
 	st, _ := e.get(org)
