@@ -88,12 +88,10 @@ function status(kind, label) {
   return el("span", { class: "status st-" + k }, el("span", { class: "dot" }), label || STATUSES[k]);
 }
 
-// agentLogo is an agent's own mark, named for screen readers.
-// AGENT_MARKS are the kinds with their own mark; the rest show the generic bot.
-const AGENT_MARKS = ["claude", "codex", "pi", "opencode"];
-
+// agentLogo is an agent's own mark, named for screen readers. A kind this page does not know shows
+// the generic bot.
 function agentLogo(kind) {
-  const marked = AGENT_MARKS.includes(kind);
+  const marked = Object.hasOwn(KINDS, kind);
   const svg = icon(marked ? kind : "bot", marked ? "agent-logo" : "icon agent-logo");
   svg.removeAttribute("aria-hidden");
   svg.setAttribute("role", "img");

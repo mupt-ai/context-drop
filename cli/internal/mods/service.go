@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,10 @@ import (
 
 // Capabilities a mod may list in `can`.
 var capabilities = []string{"list", "read", "send", "call", "kv", "slack", "linear"}
+
+// Reserved are names no mod can take: `context-drop claude` and the rest start that agent, and a
+// built-in command always wins over a mod, so a mod by one of these names could never be run by it.
+var Reserved = []string{"claude", "codex", "pi", "opencode", "muse", "agy"}
 
 // Caller is who a mod call is for.
 type Caller struct {
@@ -75,6 +80,9 @@ func errf(code, format string, args ...any) error {
 func check(m Meta) error {
 	if !ValidName(m.Name) {
 		return errf("bad_request", "mod name %q: use lowercase letters, digits, and dashes, starting with a letter", m.Name)
+	}
+	if slices.Contains(Reserved, m.Name) {
+		return errf("bad_request", "a mod can't be called %s: `context-drop %s` starts that agent. Give it another name.", m.Name, m.Name)
 	}
 	for _, c := range m.Can {
 		known := false

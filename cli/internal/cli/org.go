@@ -310,7 +310,7 @@ func newDaemonCommand() *cobra.Command {
 			default:
 				log.Info("sharing only added agents (context-drop share)", "accept", accept)
 			}
-			local := pool.Shared{Local: pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders}, All: share.all, Dirs: dirs, Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept}
+			local := pool.Shared{Local: pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}, All: share.all, Dirs: dirs, Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept}
 			err = pool.Daemon{Membership: m, Local: local, Accept: accept, Log: log}.Run(ctx)
 			if !errors.Is(err, pool.ErrRevoked) {
 				return err
