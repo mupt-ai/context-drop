@@ -75,7 +75,7 @@ func (s *mcpServer) write(msg rpcMessage) {
 
 var builtinTools = []map[string]any{
 	{"name": "list", "description": "List the coding-agent sessions already running on the org's machines, and every one on this machine, with their IDs, status, working directory, and name. " +
-		"Start here when your user mentions another agent or session, or asks you to coordinate with, hand off to, or check on one: those sessions have their own work and context, which a subagent you start does not.",
+		"Start here when your user mentions another agent or session, or asks you to coordinate with, hand off to, or check on one.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"machine": map[string]any{"type": "string", "description": "only agents on this machine"},
 			"cwd":     map[string]any{"type": "string", "description": "only agents working in this directory or below"},
