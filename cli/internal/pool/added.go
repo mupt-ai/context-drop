@@ -203,6 +203,12 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 	})
 }
 
+// LoadRemoved reads the sessions a person took off the network; none when the file is not there.
+func LoadRemoved(home string) ([]RemovedAgent, error) {
+	f, err := loadAddedFile(home)
+	return f.Removed, err
+}
+
 // LoadProcesses reads the processes whose sessions are shared; none when the file is not there.
 func LoadProcesses(home string) ([]SharedProcess, error) {
 	f, err := loadAddedFile(home)

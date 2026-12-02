@@ -252,6 +252,11 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	}
 	providers := []agents.Provider{provider}
 	idx := agents.Discover(ctx, env, providers)
+	// Once a person has taken this agent's session off the network, this command shares nothing more:
+	// not its next conversation, nor a session it would claim.
+	if l.takenOff() {
+		return ""
+	}
 	// This command's entry, written again: a daemon from v0.19.0 removes one written while it scans,
 	// taking it for a process that has ended. Writing it back before this look's Follow keeps the
 	// agent's session shared whichever daemon runs.
@@ -269,6 +274,7 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	self := selfPID()
 	for _, s := range idx.Sessions {
 		if !s.Subagent && slices.Contains(added, s.ID) && runsUnder(table, s.PID, self) {
+			l.saw(s.ID)
 			return s.ID
 		}
 	}
@@ -306,6 +312,34 @@ type launch struct {
 	mine []string
 	// why is the reason a new session that appeared here was not claimed, in words for the last line.
 	why string
+	// seen are the sessions found under this command, as the agent moved from one to the next.
+	seen []string
+}
+
+// saw notes a session found under this command.
+func (l *launch) saw(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !slices.Contains(l.seen, id) {
+		l.seen = append(l.seen, id)
+	}
+}
+
+// takenOff reports whether a person took one of this agent's sessions off the network while it ran
+// (`unshare`). A file that cannot be read is taken for that too, so nothing is shared against a
+// choice that could not be read.
+func (l *launch) takenOff() bool {
+	l.mu.Lock()
+	mine := append(slices.Clone(l.seen), l.mine...)
+	l.mu.Unlock()
+	if len(mine) == 0 {
+		return false
+	}
+	removed, err := pool.LoadRemoved(l.home)
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(removed, func(r pool.RemovedAgent) bool { return slices.Contains(mine, r.ID) })
 }
 
 func newLaunch(ctx context.Context, kind, home string) *launch {
@@ -354,14 +388,19 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 			own++
 		}
 	}
+	unseen := "this command could not find its own " + name + " in this folder, so it could not tell which session is its. Add it with `context-drop share`."
 	switch {
-	case err != nil || own == 0:
-		// This command's own interface was not seen in the folder (its directory could not be read,
-		// or it has not settled there yet). The next look may see it, so the session is left to claim.
-		l.why = "this command could not find its own " + name + " in this folder, so it could not tell which session is its. Add it with `context-drop share`."
+	case err != nil:
+		// The folders could not be read: the next look may read them, so the session is left to claim.
+		l.why = unseen
 		return last
 	case len(clients) > own:
+		// Another interface is in the folder, whether or not this command's own is seen yet.
 		l.pass(fresh, "another "+name+" is open in this folder, so this one's session could not be told from that one's. Add it with `context-drop share`.")
+		return last
+	case own == 0:
+		// None is here yet: this command's own has not settled in the folder. The next look may see it.
+		l.why = unseen
 		return last
 	case len(fresh) > 1 || own > 1:
 		l.pass(fresh, "more than one new "+name+" session appeared in this folder at once, so this one's could not be told from the others. Add it with `context-drop share`.")

@@ -244,6 +244,25 @@ func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
 		t.Fatalf("added %v, want only cx-later", got)
 	}
 
+	// Another Codex is in the folder before this command's own is seen there: the new session is
+	// passed over at once, not left to claim once the other has closed.
+	l, env = serverHeld(t, "/work/app", other)
+	table, _ = env.Procs(ctx)
+	cwds := map[int]string{77: "/work/app"}
+	seenNow := env.Cwds
+	env.Cwds = func(context.Context, []int) (map[int]string, error) { return cwds, nil }
+	if id := l.claim(ctx, env, threads("/work/app", "cx-theirs"), table); id != "" {
+		t.Fatalf("claimed %q beside another Codex", id)
+	}
+	if why := l.whyNot(); !strings.Contains(why, "another Codex is open") {
+		t.Fatalf("whyNot = %q", why)
+	}
+	env.Cwds = seenNow
+	delete(table, 77)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-theirs"), table); id != "" {
+		t.Fatalf("claimed %q once the other Codex had closed", id)
+	}
+
 	// Two new sessions at once are no better, even alone in the folder.
 	l, env = serverHeld(t, "/work/app")
 	table, _ = env.Procs(ctx)
@@ -422,6 +441,67 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 	}
 	if !slices.Contains(pool.AddedIDs(home)(), session) {
 		t.Fatalf("after the run: added %v, want %s", pool.AddedIDs(home)(), session)
+	}
+}
+
+// A person who takes the agent's session off the network while it runs has decided: its next
+// conversation is not put back on, though this command writes its own entry again at each look.
+func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon, oldLater := hereFollowSoon, hereFollowLater
+	hereFollowSoon, hereFollowLater = 5*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { hereFollowSoon, hereFollowLater = oldSoon, oldLater })
+
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	var first, next string
+	agentRuns(t, 0, func() {
+		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		waitFor := func(id string) bool {
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				if slices.Contains(pool.AddedIDs(home)(), id) {
+					return true
+				}
+			}
+			return false
+		}
+		if !waitFor(first) {
+			t.Errorf("first session not added: %v", pool.AddedIDs(home)())
+			return
+		}
+		// `unshare`: the session goes, and so does every process that held it.
+		gone := func(pool.SharedProcess) bool { return true }
+		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone}); err != nil {
+			t.Error(err)
+		}
+		// Then a /clear: the same agent, a new session.
+		next = f.claude(t, 51, "22222222-bbbb", "/work/app")
+		f.mu.Lock()
+		p = f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		if waitFor(next) {
+			t.Errorf("%s was shared after %s was taken off", next, first)
+		}
+	})
+	if _, _, err := executeRoot(t, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.AddedIDs(home)(); slices.Contains(got, next) || slices.Contains(got, first) {
+		t.Fatalf("added %v after the run", got)
 	}
 }
 
