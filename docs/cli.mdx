@@ -287,6 +287,25 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 - Sessions that are `working` or `blocked`, and your own session, are refused unless `--force`. Subagents cannot be stopped on their own.
 
 
+### `context-drop claude [ARGS...]`, and `codex`, `pi`, `opencode`, `muse`, `agy`
+
+Start that agent in this terminal, in this directory, as typing its name would, with the session on the org's network from the start. Every argument after the name is the agent's, flags included, so there is no `--`:
+
+```bash
+context-drop claude --continue --fork-session
+context-drop codex resume --last
+context-drop pi --model fast
+```
+
+- **What is shared.** The agent has no session when it starts, so this command shares its own process, and whatever session runs under it is added: the first one, and the next when the agent starts a new conversation. The command adds the first itself, as soon as it exists, so a run that is over in a second (`-p`) is recorded even before the daemon looks (Claude Code's `/clear`). The session stays on the network after the agent exits, so resuming it later with plain `claude --resume` is still shared. `context-drop unshare` takes it off.
+- **Who may message it** is the machine's choice, as for any shared agent (`setup --accept`).
+- **What runs.** `launch_command` in `~/.context-drop/config.toml`, with `{agent}` filled in (`"dari {agent}"` runs `dari claude`), else the agent's executable. It runs the program, not your shell, so shell aliases do not apply. If you want them to, `alias cdrop='cdrop '` makes your shell expand an alias for the word after `cdrop`; that works for an alias that begins with the agent's name (`claude --some-flag`), and one that does not (a wrapper, a variable, `cd dir && claude`) leaves a command line this cannot run, which the error then explains.
+- **Its output and exit status are the agent's.** One line, `Sharing with ORG as MACHINE`, goes to standard error first, so it stays out of output you pipe or save (`context-drop claude -p '...' > out.txt`).
+- **When it cannot share.** On a machine in no org, or with the daemon not running, the agent still starts, and a line says it is not reachable. OpenCode keeps its sessions in a background service, not under this command, so `context-drop opencode` starts it and tells you to add the session with `context-drop share`.
+- **Help.** `--help` goes to the agent like any other argument; `context-drop help claude` is this command's.
+
+These six names are commands, so an org's mod cannot be called one of them: `deploy` refuses it.
+
 ### `context-drop start AGENT [--cwd DIR] [--in tmux|herdr|rex|desktop|t3|conductor] [--session S] [--window W] [--pane P] [--name NAME] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
 Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `context-drop list`.

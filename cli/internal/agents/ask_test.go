@@ -257,6 +257,14 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 			// Muse Code's launcher starts the program that runs the session.
 			13: {PID: 13, PPID: 4, Command: "muse-bin-1.4.25 exec --prompt-file /tmp/" + askMark + "-456/prompt.txt"},
 			14: {PID: 14, PPID: 3, Command: "pi"},
+			// `context-drop pi` (or `cdrop claude`) runs an agent in its own terminal: that one is a
+			// session, though Context Drop is its parent. A copy under `cdrop send --ask` is not.
+			20: {PID: 20, PPID: 3, Command: "/usr/local/bin/context-drop pi --model fast"},
+			21: {PID: 21, PPID: 20, Command: "pi"},
+			22: {PID: 22, PPID: 3, Command: "/usr/local/bin/cdrop claude --continue"},
+			23: {PID: 23, PPID: 22, Command: "claude --continue"},
+			24: {PID: 24, PPID: 3, Command: "cdrop send --ask pi-1 what changed"},
+			25: {PID: 25, PPID: 24, Command: "pi"},
 		}, nil
 	}}
 	found := fakeTranscript{kind: Claude, sessions: []Session{
@@ -265,6 +273,9 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 		{Agent: Pi, NativeID: "a copy of pi", PID: 12},
 		{Agent: Muse, NativeID: "muse reading", PID: 13},
 		{Agent: Pi, NativeID: "a pi", PID: 14},
+		{Agent: Pi, NativeID: "a pi started here", PID: 21},
+		{Agent: Claude, NativeID: "a claude started here", PID: 23},
+		{Agent: Pi, NativeID: "a copy under cdrop", PID: 25},
 		{Agent: OpenCode, NativeID: "an opencode"}, // OpenCode's sessions have no process of their own
 	}}
 	var listed []string
@@ -272,7 +283,7 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 		listed = append(listed, s.NativeID)
 	}
 	sort.Strings(listed)
-	if got := strings.Join(listed, ", "); got != "a claude, a pi, an opencode" {
+	if got := strings.Join(listed, ", "); got != "a claude, a claude started here, a pi, a pi started here, an opencode" {
 		t.Fatalf("listed %s", got)
 	}
 }
