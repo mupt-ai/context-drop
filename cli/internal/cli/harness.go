@@ -28,12 +28,16 @@ var (
 
 // museTools are the Context Drop tools Muse Code is told to allow. Muse Code runs commands without
 // asking in its usual modes but checks each MCP tool call, and its rules name one tool each (a "*" in
-// a name matches nothing), as mcp__<server>__<tool> with the server's "-" made "_". A mod is a tool
-// of its own that these do not cover; Muse Code's reviewer decides on it.
+// a name matches nothing), as mcp__<server>__<tool> with each "-" made "_". A mod is a tool of its own
+// that these do not cover, and the org may deploy one at any time, so the MCP server adds a mod's rule
+// as it lists the mod (museAllowMods).
 var museTools = []string{"list", "read", "send", "ask", "slack_read", "linear_read"}
 
+// museToolPrefix starts Muse Code's name for every tool of the context-drop server.
+const museToolPrefix = "mcp__context_drop__"
+
 // museToolName is Muse Code's name for one of Context Drop's tools.
-func museToolName(tool string) string { return "mcp__context_drop__" + tool }
+func museToolName(tool string) string { return museToolPrefix + strings.ReplaceAll(tool, "-", "_") }
 
 // Rules earlier versions of setup added, which allowed `context-drop reply` alone. uninstall still
 // takes them out.
@@ -372,8 +376,27 @@ func museAllowed(policy string) map[string]bool {
 
 // museAllow adds a rule for each of Context Drop's tools Muse Code's approval policy does not allow
 // yet, in the form its own "Always allow this MCP tool" writes, keeping the rest of the file.
-func museAllow(policy string) error {
+func museAllow(policy string) error { return museAllowTools(policy, museTools) }
+
+// museAllowMods allows the org's mods in Muse Code where setup allowed Context Drop's own tools, so a
+// mod deployed after setup brings no prompt. Where setup did not (--no-reply, or no Muse Code), it
+// changes nothing.
+func museAllowMods(policy string, mods []string) error {
+	if len(mods) == 0 || !museAllows(policy) {
+		return nil
+	}
 	allowed := museAllowed(policy)
+	if !slices.ContainsFunc(mods, func(mod string) bool { return !allowed[museToolName(mod)] }) {
+		return nil
+	}
+	return museAllowTools(policy, mods)
+}
+
+func museAllowTools(policy string, tools []string) error {
+	allowed := museAllowed(policy)
+	if allowed == nil {
+		allowed = map[string]bool{}
+	}
 	return editJSON(policy, func(root *jsonObject) error {
 		if _, ok := root.get("schema_version"); !ok {
 			root.set("schema_version", mustJSON(2))
@@ -384,8 +407,9 @@ func museAllow(policy string) error {
 				return fmt.Errorf("rules is not a list")
 			}
 		}
-		for _, tool := range museTools {
+		for _, tool := range tools {
 			if name := museToolName(tool); !allowed[name] {
+				allowed[name] = true // two mods can share a name here: a-b and a_b
 				rules = append(rules, mustJSON(map[string]any{"effect": "allow", "durability": "local_persistent",
 					"rule": map[string]string{"kind": "tool_action", "tool_name": name}, "reason": nil}))
 			}

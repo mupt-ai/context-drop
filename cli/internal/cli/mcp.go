@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -115,6 +116,7 @@ func (s *mcpServer) modList(ctx context.Context) ([]mods.Summary, error) {
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	tools := append([]map[string]any{}, builtinTools...)
 	list, _ := s.modList(ctx)
+	var names []string
 	for _, m := range list {
 		if m.Name == "list" || m.Name == "read" || m.Name == "send" || m.Name == "ask" || m.Name == "slack_read" || m.Name == "linear_read" {
 			continue // a built-in name always wins
@@ -125,6 +127,14 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
 		tools = append(tools, map[string]any{"name": m.Name, "description": "Mod: " + m.Description, "inputSchema": schema})
+		names = append(names, m.Name)
+	}
+	// Muse Code's rules name one tool each, so each mod needs its own. It reads them at every call:
+	// one written now is in place before the agent can call the mod.
+	if home, err := userHome(); err == nil {
+		if err := museAllowMods(musePolicy(home), names); err != nil {
+			fmt.Fprintln(os.Stderr, "context-drop: allowing mods in Muse Code:", err)
+		}
 	}
 	return tools
 }

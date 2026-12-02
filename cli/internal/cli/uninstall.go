@@ -380,9 +380,8 @@ func dropJSONKey(path, outer, key string) error {
 
 // museAllowsAny reports whether Muse Code's approval policy allows any of Context Drop's tools.
 func museAllowsAny(policy string) bool {
-	allowed := museAllowed(policy)
-	for _, tool := range museTools {
-		if allowed[museToolName(tool)] {
+	for name := range museAllowed(policy) {
+		if strings.HasPrefix(name, museToolPrefix) {
 			return true
 		}
 	}
@@ -399,10 +398,6 @@ func museDisallow(policy string) error {
 				return fmt.Errorf("rules is not a list")
 			}
 		}
-		ours := map[string]bool{}
-		for _, tool := range museTools {
-			ours[museToolName(tool)] = true
-		}
 		rules = slices.DeleteFunc(rules, func(raw json.RawMessage) bool {
 			var r struct {
 				Rule struct {
@@ -410,7 +405,7 @@ func museDisallow(policy string) error {
 					ToolName string `json:"tool_name"`
 				} `json:"rule"`
 			}
-			return json.Unmarshal(raw, &r) == nil && r.Rule.Kind == "tool_action" && ours[r.Rule.ToolName]
+			return json.Unmarshal(raw, &r) == nil && r.Rule.Kind == "tool_action" && strings.HasPrefix(r.Rule.ToolName, museToolPrefix)
 		})
 		if len(rules) == 0 {
 			root.del("rules")
