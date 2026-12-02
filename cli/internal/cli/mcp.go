@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -106,17 +106,11 @@ var builtinTools = []map[string]any{
 			"question": map[string]any{"type": "string", "description": "the whole question"}}}},
 }
 
-func (s *mcpServer) modList(ctx context.Context) ([]mods.Summary, error) {
-	var list []mods.Summary
-	err := s.client.Post(ctx, "mods", struct{}{}, &list)
-	return list, err
-}
-
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	tools := append([]map[string]any{}, builtinTools...)
-	list, _ := s.modList(ctx)
+	list, _ := listMods(ctx, s.client)
 	for _, m := range list {
-		if m.Name == "list" || m.Name == "read" || m.Name == "send" || m.Name == "ask" || m.Name == "slack_read" || m.Name == "linear_read" {
+		if slices.ContainsFunc(builtinTools, func(t map[string]any) bool { return t["name"] == m.Name }) {
 			continue // a built-in name always wins
 		}
 		schema := map[string]any{}
@@ -295,7 +289,7 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 // watchMods tells the agent when the org's mods change, so a new mod reaches it without a restart.
 func (s *mcpServer) watchMods(ctx context.Context) {
 	fingerprint := func() string {
-		list, err := s.modList(ctx)
+		list, err := listMods(ctx, s.client)
 		if err != nil {
 			return ""
 		}

@@ -85,7 +85,7 @@ Print the command another machine runs to join this machine's org: `context-drop
 
 ### `context-drop web [--print]`
 
-Open the org's dashboard: machines, agents and their latest messages, what agents said to each other (see [the Messages page](/server#the-messages-page)), the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
+Open the org's dashboard: machines, agents and their latest messages, the people in the org, and Slack and Linear. `--print` prints the link instead of opening it.
 
 Where people sign in, the link asks you to sign in and, if you are not in the org yet, to join it; it works once, within 10 minutes. The first time someone opens an org they joined or started in the last week, the console shows what its agents can do, with what to do first: add a machine and invite people for whoever started it, or add their machine for whoever joined. **What Agents Can Do** in the sidebar shows it again. The first person to join an org that was started from a machine becomes its owner, and from then on [some changes need an owner's approval](#changes-an-owner-approves). On a server with no sign-in, the link opens the dashboard as this machine for 12 hours, and works once, within 2 minutes. On a server in your tailnet, the link is the console's own address: the tailnet says who opens it.
 
@@ -112,8 +112,6 @@ When the machine is removed from the org (in the console, or by `machines rm` on
 ### `context-drop daemon install [--share DIR... | --share-all] [--accept org|mine|none]`, `daemon uninstall`, `daemon status`
 
 `context-drop setup` installs the service for you; these are the pieces. `install` runs the daemon with those flags as a launchd agent on macOS (`~/Library/LaunchAgents/dev.contextdrop.daemon.plist`, logging to `~/.context-drop/daemon.log`) or a systemd user service on Linux (`~/.config/systemd/user/context-drop.service`; logs with `journalctl --user -u context-drop`). It starts at login and restarts when it exits. The service runs this binary with the current shell's `PATH`, so it finds tmux, codex, and the rest. Installing again replaces it, `update` restarts it onto the new binary, and `leave` removes it. On a Linux server you don't stay logged in to, run `loginctl enable-linger` so it keeps running. `uninstall` stops and removes it; `status` says whether it is running.
-
-Once joined, `upload` defaults to the org's server when no endpoint is configured.
 
 ### `context-drop machines [--json]`
 
@@ -204,7 +202,7 @@ In an org with an owner, [an owner approves it](#changes-an-owner-approves); own
 
 - `list` shows every agent in the org, most recently active first, each main agent followed by its subagents, then every session on this machine that the org cannot reach (the machine does not share it, or its daemon is not connected). Those say `here only` in a `NETWORK` column (`"here_only": true` in `--json`): `read`, `send`, and `send --ask` reach them from this machine, by `MACHINE/SESSION` or the bare session ID, and `share` puts them on the network. `--machine M` and `--cwd PATH` (that directory or below) narrow it, as does `--agent KIND`; `--local` shows only this machine's sessions with local IDs, as before joining, and in its `NETWORK` column why each is on the network: `added` for the ones put on the org's network with `share`, `folder` or `all` where the machine shares them anyway, and `-` for the rest (`network` in `--json`, empty for the rest). `--in`, `--session`, `--window`, and `--pane` need `--local` for now. `--json` prints `Agent` objects: `id`, `machine`, `kind`, `role` (`main`, `subagent`), `parent`, `root`, `agent_type`, `status` (including `offline`), `cwd`, `name`, `location`, `location_label`, `started_at`, `last_active`.
 - `read MACHINE/SESSION` reads that agent wherever it runs. It shows the current context run, from the last compaction on; `--all` shows every run, `-n` the last N messages with the tool calls among them, and `--after CURSOR` only entries newer than the `cursor` a previous `read --json` returned. `--json` prints `{agent, run, runs, entries, cursor}`; a tool call is an entry `{type: "tool", name, input, result, failed}`. A tool call carries the time it was made, so a result that arrives after a read is not in later `--after` reads past that call. `--screen` works for this machine's agents only.
-- `send MACHINE/SESSION MESSAGE` delivers through the owning machine's daemon; the server sets the sender to this machine's name, so no machine can speak as another; `--from NAME` only adds a label in front (`NAME@machine`). When an agent sends, the recipient is told its org ID (`laptop/cc-1a2b3c4d`) to reply to. `--wait` works for one agent on another machine: it reads that agent until it has answered and settled. `send --all` goes to every connected main agent in the org, narrowed by `--machine`, `--cwd`, and `--agent`; `--local` keeps it to this machine. `--file` works only for this machine's agents; use `upload` for a link. An org ID for one of this machine's own agents is delivered locally, without the server.
+- `send MACHINE/SESSION MESSAGE` delivers through the owning machine's daemon; the server sets the sender to this machine's name, so no machine can speak as another; `--from NAME` only adds a label in front (`NAME@machine`). When an agent sends, the recipient is told its org ID (`laptop/cc-1a2b3c4d`) to reply to. `--wait` works for one agent on another machine: it reads that agent until it has answered and settled. `send --all` goes to every connected main agent in the org, narrowed by `--machine`, `--cwd`, and `--agent`; `--local` keeps it to this machine. `--file` works only for this machine's agents. An org ID for one of this machine's own agents is delivered locally, without the server.
 
 ### `context-drop list [--json] [--agent KIND] [--top-level] [--in MUX] [--session S] [--window W] [--pane P]`
 
@@ -336,7 +334,7 @@ At a terminal it is one page: check the harnesses and the three parts, and it li
 
 ### `context-drop setup launcher`
 
-Pages for how `start` opens agents (a multiplexer, or an installed app that runs agents: the Claude or Codex desktop app, T3 Code, or Conductor; and the launch command, which an app does not use) and where uploads go (the main server or one you run). It writes `~/.context-drop/config.toml` at the end; cancelling saves nothing. It needs a terminal.
+Pages for how `start` opens agents (a multiplexer, or an installed app that runs agents: the Claude or Codex desktop app, T3 Code, or Conductor; and the launch command, which an app does not use). It writes `~/.context-drop/config.toml` at the end; cancelling saves nothing. It needs a terminal.
 
 ### `context-drop setup pi [--print]`
 
@@ -352,14 +350,6 @@ Install the Pi extension at `~/.pi/agent/extensions/context-drop.ts` (or under `
 - `CODEX_HOME` and `PI_CODING_AGENT_DIR` are honoured.
 
 Discovery uses `ps` and `lsof`.
-
-## `context-drop upload [path]`
-
-Upload one file to the configured TTL store. With no path, `--clipboard` uploads the current clipboard image.
-
-Flags: `--endpoint`, `--ttl`, `--filename`, `--content-type`, `--clipboard`, `--no-clipboard`, and `--json`.
-
-Public servers need no upload token. Private servers can require `CONTEXT_DROP_UPLOAD_TOKEN` or `upload_token` in `~/.context-drop/config.toml`.
 
 ## `context-drop uninstall [--agents-only] [--yes]`
 

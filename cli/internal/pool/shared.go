@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"cmp"
 	"context"
 	"strings"
 )
@@ -51,7 +52,7 @@ func (s Shared) sharedBy(a Agent, added []string) string {
 		}
 	}
 	// A subagent follows the session it runs in.
-	_, session, _ := strings.Cut(firstNonEmpty(a.Root, a.ID), "/")
+	_, session, _ := strings.Cut(cmp.Or(a.Root, a.ID), "/")
 	for _, id := range added {
 		if id == session {
 			return SharedAdded

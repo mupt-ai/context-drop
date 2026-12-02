@@ -7,8 +7,9 @@
 # passes it in IMAGE; without IMAGE, this builds it with Cloud Build.
 #
 # State lives in Cloud SQL (Postgres), so servers come and go freely: a deploy starts new ones, and
-# daemons reconnect within seconds. Secrets come from Secret Manager; Slack, Linear, and sign-in with
-# GitHub or Google are on only when their client ID secrets exist.
+# daemons reconnect within seconds. Secrets come from Secret Manager: the token key turns on Slack and
+# Linear, and the shared Slack app, the Linear app, and GitHub or Google sign-in are on only when their
+# client ID secrets exist.
 set -euo pipefail
 
 PROJECT=${PROJECT:-context-drop}

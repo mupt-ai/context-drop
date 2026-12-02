@@ -8,12 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -142,7 +140,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 					m.Org, before.AppName, before.AppID)
 			}
 			in := bufio.NewReader(cmd.InOrStdin())
-			interactive := token == "" && stdinIsTerminal(cmd)
+			interactive := token == "" && extensions.StdinIsTerminal(cmd)
 			if token == "" && !interactive {
 				return errors.New("pass the app configuration token with --token, or run this in a terminal")
 			}
@@ -157,7 +155,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 				if !noOpen {
 					_ = extensions.OpenBrowser(configTokensPage)
 				}
-				if token, err = readSecret(cmd, in, "Paste the access token: "); err != nil {
+				if token, err = extensions.ReadSecret(cmd, in, "Paste the access token: "); err != nil && !errors.Is(err, io.EOF) {
 					return err
 				}
 			}
@@ -166,12 +164,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(errOut, "\nCreated the Slack app %q. Approve installing it in your browser:\n", made.Name)
-			fmt.Fprintln(out, made.InstallURL)
-			if !noOpen {
-				if err := extensions.OpenBrowser(made.InstallURL); err != nil {
-					fmt.Fprintf(errOut, "Open the link above yourself: %v\n", err)
-				}
-			}
+			extensions.ShowLink(cmd, made.InstallURL, !noOpen)
 			st, err := waitForInstall(ctx, c, made.AppID, before.InstalledAt)
 			if err != nil {
 				return err
@@ -203,24 +196,4 @@ func waitForInstall(ctx context.Context, c pool.Client, appID string, since time
 		case <-time.After(connectEvery):
 		}
 	}
-}
-
-func stdinIsTerminal(cmd *cobra.Command) bool {
-	f, ok := cmd.InOrStdin().(*os.File)
-	return ok && term.IsTerminal(int(f.Fd()))
-}
-
-// readSecret reads a line without echoing it when stdin is a terminal.
-func readSecret(cmd *cobra.Command, in *bufio.Reader, prompt string) (string, error) {
-	fmt.Fprint(cmd.ErrOrStderr(), prompt)
-	if f, ok := cmd.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		b, err := term.ReadPassword(int(f.Fd()))
-		fmt.Fprintln(cmd.ErrOrStderr())
-		return strings.TrimSpace(string(b)), err
-	}
-	s, err := in.ReadString('\n')
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
-	return strings.TrimSpace(s), err
 }

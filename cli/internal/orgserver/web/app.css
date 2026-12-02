@@ -1,6 +1,6 @@
 /* Dari's look (dari.dev): charcoal, Geist, mint as the one accent. What sits on the page grid is square;
    what is pressed or floats is rounded. Two weights, 450 and 550. Colors are HSL triples, so
-   hsl(var(--x) / a) gives any of them at an opacity. The home page and the dashboard share this file. */
+   hsl(var(--x) / a) gives any of them at an opacity. */
 @font-face { font-family: "Geist"; src: url("/fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
@@ -88,8 +88,7 @@ a { color: inherit; }
 .icon-btn:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
 .icon-btn.sm { width: 24px; height: 24px; border-radius: 4px; color: hsl(var(--faint)); }
 .btn:focus-visible, .icon-btn:focus-visible, .help button:focus-visible, .text-btn:focus-visible, .trigger:focus-visible,
-.nav-item:focus-visible, .link:focus-visible, .wordmark:focus-visible, .command:focus-visible, .chip-btn:focus-visible,
-.site-nav a:focus-visible, .site-foot a:focus-visible { box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.nav-item:focus-visible, .link:focus-visible, .wordmark:focus-visible, .command:focus-visible { box-shadow: 0 0 0 1px hsl(var(--brand)); }
 /* A quiet action under a form: Cancel, Back. */
 .text-btn { display: inline-flex; padding: 2px 4px; border: 0; border-radius: 4px; background: none; color: hsl(var(--muted-foreground)); font: 450 13px/20px var(--sans); text-decoration: none; cursor: pointer; }
 .text-btn:hover { color: hsl(var(--foreground)); }

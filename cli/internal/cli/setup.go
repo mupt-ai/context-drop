@@ -1,17 +1,12 @@
 package cli
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/config"
@@ -23,9 +18,8 @@ var (
 	isInteractive = func(cmd *cobra.Command) bool {
 		return isTerminal(cmd.InOrStdin()) && isTerminal(cmd.OutOrStdout())
 	}
-	lookPath  = exec.LookPath
-	getenv    = os.Getenv
-	runOutput = func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).Output() }
+	lookPath = exec.LookPath
+	getenv   = os.Getenv
 )
 
 func isTerminal(v any) bool {
@@ -39,10 +33,10 @@ func isTerminal(v any) bool {
 
 var errAborted = errors.New("setup cancelled; nothing was saved")
 
-// runLauncherSetup walks through how `start` opens agents and where uploads go, and saves the result.
+// runLauncherSetup walks through how `start` opens agents, and saves the result.
 // Cancelling at any point saves nothing.
 func runLauncherSetup(cmd *cobra.Command) error {
-	ui := newTUI(cmd, "The launcher and uploads")
+	ui := newTUI(cmd, "The launcher")
 	defer ui.close()
 	cfg, err := config.LoadCLIConfigFile()
 	if err != nil {
@@ -52,13 +46,6 @@ func runLauncherSetup(cmd *cobra.Command) error {
 		return err
 	} else if ok {
 		if cfg.LaunchIn, cfg.LaunchCommand, err = setupLauncher(ui, cfg.LaunchIn, cfg.LaunchCommand); err != nil {
-			return err
-		}
-	}
-	if ok, err := ui.confirm("Set Up Uploads?", "For `context-drop upload` links. Uses the main server by default.", true); err != nil {
-		return err
-	} else if ok {
-		if err := setupUploads(ui, &cfg); err != nil {
 			return err
 		}
 	}
@@ -74,11 +61,10 @@ func runLauncherSetup(cmd *cobra.Command) error {
 func newSetupLauncherCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "launcher",
-		Short: "Choose how `start` opens agents, and where uploads go",
+		Short: "Choose how `start` opens agents",
 		Long: "Walks through how `context-drop start` opens agents (in tmux, herdr, or Rex, or in an installed app: the\n" +
-			"Claude or Codex desktop app, T3 Code, or Conductor; directly or through a wrapper such as `dari {agent}`)\n" +
-			"and which server `context-drop upload` uses. Saves the answers to ~/.context-drop/config.toml; cancelling\n" +
-			"saves nothing.",
+			"Claude or Codex desktop app, T3 Code, or Conductor; directly or through a wrapper such as `dari {agent}`).\n" +
+			"Saves the answers to ~/.context-drop/config.toml; cancelling saves nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !hasTerminal(cmd) {
@@ -121,101 +107,6 @@ func newSetupPiCommand() *cobra.Command {
 	return cmd
 }
 
-// mainServer is the hosted Context Drop server uploads default to.
-const mainServer = "https://contextdrop.dev"
-
-// setupUploads uses the public main server without credentials. Private servers
-// can optionally use a shared upload token.
-func setupUploads(ui *tui, cfg *config.CLIConfig) error {
-	def := 0
-	if cfg.Endpoint != "" && cfg.Endpoint != mainServer {
-		def = 1
-	}
-	choice, err := ui.choose("Which upload server?", "", []string{"The main server (" + mainServer + ")", "A server I run"}, def)
-	if err != nil {
-		return err
-	}
-	endpoint := mainServer
-	if choice == 1 {
-		endpoint, err = ui.ask("Server URL", "For example https://files.example.com.", cfg.Endpoint, func(v string) error {
-			u, err := url.Parse(strings.TrimSpace(v))
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-				return errors.New("enter a full URL such as https://files.example.com")
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
-	if err := ui.runWork("Checking "+endpoint, func() error { return checkEndpoint(endpoint) }); err != nil {
-		ui.note(gray("  Saved anyway; uploads will fail until it responds."))
-	}
-	previousEndpoint := cfg.Endpoint
-	cfg.Endpoint = endpoint
-	if endpoint == mainServer {
-		cfg.UploadToken = ""
-		return nil
-	}
-
-	if endpoint == strings.TrimRight(previousEndpoint, "/") && cfg.UploadToken != "" {
-		keep, err := ui.confirm("Keep the saved upload token?", "Choose No to replace it or switch to public uploads.", true)
-		if err != nil {
-			return err
-		}
-		if keep {
-			return nil
-		}
-	}
-
-	if endpoint != mainServer {
-		generate, err := ui.confirm("Generate a token for this server?", "Choose No if you already have a token for it.", false)
-		if err != nil {
-			return err
-		}
-		if generate {
-			token, err := newUploadToken()
-			if err != nil {
-				return err
-			}
-			cfg.UploadToken = token
-			ui.step("token", "Generated a token. Start your server with this value:")
-			ui.note("    CONTEXT_DROP_UPLOAD_TOKEN=" + token)
-			return nil
-		}
-	}
-	token, err := ui.secret("Upload token (optional)", "Leave blank for a public server. Saved in ~/.context-drop/config.toml.", func(v string) error { return nil })
-	if err != nil {
-		return err
-	}
-	cfg.UploadToken = token
-	return nil
-}
-
-// checkEndpoint reports whether the server answers its health check.
-var checkEndpoint = func(endpoint string) error {
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(endpoint + "/health")
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s/health returned %s", endpoint, resp.Status)
-	}
-	return nil
-}
-
-// newUploadToken returns 256 random bits as hex.
-var newUploadToken = func() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
-}
-
 // launchChoices are the places `start` can open new agents on this machine, as labels and the
 // launch_in values they save: the multiplexer you are in, each installed multiplexer, then each
 // installed app. hint is set when an app is among them.
@@ -239,7 +130,7 @@ func launchChoices() (labels, values []string, hint string) {
 
 func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
 	options, values, hint := launchChoices()
-	i, err := ui.choose("Open new agents in", hint, options, max(indexOf(values, curIn), 0))
+	i, err := ui.choose("Open new agents in", hint, options, indexOf(values, curIn))
 	if err != nil {
 		return curIn, curCmd, err
 	}
@@ -272,7 +163,7 @@ func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
 				return errors.New("a command is required")
 			}
 			return nil
-		})
+		}, false)
 	}
 	return in, command, err
 }
@@ -308,24 +199,12 @@ func anyInstalled(paths ...string) bool {
 
 func muxInstalled(m string) bool {
 	if bin := getenv("CONTEXT_DROP_" + strings.ToUpper(m) + "_BIN"); bin != "" {
-		_, err := lookPath(bin)
-		return err == nil
+		return anyInstalled(bin)
 	}
-	switch m {
-	case agents.MuxRex:
-		if getenv("REX_BIN_DIR") != "" {
-			return true
-		}
-		for _, p := range []string{"rex", "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex", "/Applications/Rex Beta.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"} {
-			if _, err := lookPath(p); err == nil {
-				return true
-			}
-		}
-		return false
-	default:
-		_, err := lookPath(m)
-		return err == nil
+	if m == agents.MuxRex {
+		return getenv("REX_BIN_DIR") != "" || anyInstalled("rex", "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex", "/Applications/Rex Beta.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex")
 	}
+	return anyInstalled(m)
 }
 
 // indexOf returns v's position in list, or 0.
@@ -337,5 +216,3 @@ func indexOf(list []string, v string) int {
 	}
 	return 0
 }
-
-func gray(s string) string { return ansiGray + s + ansiReset }

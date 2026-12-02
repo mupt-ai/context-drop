@@ -28,7 +28,7 @@ func TestInATailnetTheServerIsReachedThereAndTheHostsOwnListenerKnowsNobody(t *t
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	cfg := config.ServerConfig{Addr: addr, Storage: "local", DataDir: t.TempDir(), DefaultTTL: time.Hour, MaxTTL: 24 * time.Hour, MaxBytes: 1024,
+	cfg := config.ServerConfig{Addr: addr, Storage: "local", DataDir: t.TempDir(),
 		Tailscale: true, TailscaleHostname: "context-drop", TailscaleDir: filepath.Join(t.TempDir(), "tailscale")}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

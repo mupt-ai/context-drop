@@ -2,17 +2,11 @@ package cli
 
 import (
 	"bytes"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
-	"time"
-
-	"contextdrop.dev/context-drop/internal/config"
 )
 
 func executeRoot(t *testing.T, args ...string) (string, string, error) {
@@ -40,7 +34,7 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"briefing", "call", "daemon", "delete-org", "deploy", "init", "invite", "join", "leave", "linear", "list", "machines", "mcp", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web"}
+	want := []string{"briefing", "call", "daemon", "delete-org", "deploy", "init", "invite", "join", "leave", "linear", "list", "machines", "mcp", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "version", "web"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
 	}
@@ -57,7 +51,7 @@ func TestHelpListsOnlyTheCommandsPeopleRun(t *testing.T) {
 	sort.Strings(names)
 	// Not listed, and still run: harnesses run mcp and briefing, the service runs daemon, `context-drop
 	// MOD` runs call, and init is `setup --new-org`.
-	want := []string{"delete-org", "deploy", "invite", "join", "leave", "linear", "list", "machines", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web"}
+	want := []string{"delete-org", "deploy", "invite", "join", "leave", "linear", "list", "machines", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "version", "web"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("listed commands = %v, want %v", names, want)
 	}
@@ -80,13 +74,13 @@ func TestCallHelpIsHelpForCallNotAModNamedHelp(t *testing.T) {
 	}
 }
 
-func TestRootShowsHelpAndUploadIsExplicit(t *testing.T) {
+func TestRootShowsHelp(t *testing.T) {
 	useTempCLIConfig(t)
 	stdout, _, err := executeRoot(t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout, "Agents:") || !strings.Contains(stdout, "upload") {
+	if !strings.Contains(stdout, "Agents:") {
 		t.Fatalf("root help = %q", stdout)
 	}
 	// A command without a section lands under cobra's "Additional Commands", out of place. Hidden
@@ -103,47 +97,5 @@ func TestRootShowsHelpAndUploadIsExplicit(t *testing.T) {
 	}
 	if _, _, err := executeRoot(t, file); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Fatalf("root shorthand error = %v", err)
-	}
-}
-
-func TestUploadAndVersionCommands(t *testing.T) {
-	useTempCLIConfig(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/drops" || r.Method != http.MethodPost {
-			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
-		}
-		if got := r.Header.Get("Authorization"); got != "Bearer secret" {
-			t.Fatalf("authorization = %q", got)
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop-1","url":"http://example.test/d/drop-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
-	}))
-	defer server.Close()
-	if err := config.SaveCLIConfig(config.CLIConfig{Endpoint: server.URL, UploadToken: "secret", DefaultTTL: time.Hour}); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "hello.txt")
-	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	stdout, _, err := executeRoot(t, "upload", file)
-	if err != nil || !strings.Contains(stdout, "http://example.test/d/drop-1") {
-		t.Fatalf("upload = %q, %v", stdout, err)
-	}
-	stdout, _, err = executeRoot(t, "version")
-	if err != nil || !strings.Contains(stdout, "context-drop test") {
-		t.Fatalf("version = %q, %v", stdout, err)
-	}
-}
-
-func TestUploadRequiresEndpoint(t *testing.T) {
-	useTempCLIConfig(t)
-	file := filepath.Join(t.TempDir(), "hello.txt")
-	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err := executeRoot(t, "upload", file)
-	if err == nil || !strings.Contains(err.Error(), "endpoint is required") {
-		t.Fatalf("error = %v", err)
 	}
 }

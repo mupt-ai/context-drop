@@ -13,10 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"contextdrop.dev/context-drop/internal/config"
-	"contextdrop.dev/context-drop/internal/storage"
 )
 
 type serverExitPanic int
@@ -35,12 +33,6 @@ func TestWantsHelp(t *testing.T) {
 		if got := wantsHelp(tt.args); got != tt.want {
 			t.Fatalf("wantsHelp(%v) = %v, want %v", tt.args, got, tt.want)
 		}
-	}
-}
-
-func TestServerHelpDocumentsConfig(t *testing.T) {
-	if !strings.Contains(serverHelp, "CONTEXT_DROP_UPLOAD_TOKEN") || strings.Contains(serverHelp, "JOIN_TOKEN") || strings.Contains(serverHelp, "SUPABASE") {
-		t.Fatalf("serverHelp = %q", serverHelp)
 	}
 }
 
@@ -70,10 +62,10 @@ func TestMainPrintsHelp(t *testing.T) {
 	}
 }
 
-func TestRunRejectsInvalidTTL(t *testing.T) {
-	t.Setenv("CONTEXT_DROP_DEFAULT_TTL", "bad")
+func TestRunRejectsInvalidConfig(t *testing.T) {
+	t.Setenv("CONTEXT_DROP_PROXY_HOPS", "bad")
 	err := run()
-	if err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_DEFAULT_TTL") {
+	if err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_PROXY_HOPS") {
 		t.Fatalf("run() error = %v", err)
 	}
 }
@@ -86,7 +78,7 @@ func TestMainErrorExits(t *testing.T) {
 	}
 	exit = func(code int) { panic(serverExitPanic(code)) }
 	os.Stderr = writer
-	t.Setenv("CONTEXT_DROP_DEFAULT_TTL", "bad")
+	t.Setenv("CONTEXT_DROP_PROXY_HOPS", "bad")
 	defer func() {
 		exit, os.Stderr = oldExit, oldStderr
 		_ = reader.Close()
@@ -106,7 +98,7 @@ func TestRunWithConfigReturnsServeError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	cfg := config.ServerConfig{Addr: listener.Addr().String(), Storage: "local", DataDir: t.TempDir(), UploadToken: "token", DefaultTTL: time.Hour, MaxTTL: 24 * time.Hour, MaxBytes: 1024}
+	cfg := config.ServerConfig{Addr: listener.Addr().String(), Storage: "local", DataDir: t.TempDir()}
 	err = runWithConfig(context.Background(), cfg)
 	if err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Fatalf("runWithConfig() error = %v", err)
@@ -114,33 +106,18 @@ func TestRunWithConfigReturnsServeError(t *testing.T) {
 }
 
 func TestRunWithConfigReturnsStoreError(t *testing.T) {
-	cfg := config.ServerConfig{Storage: "unknown", UploadToken: "token", DefaultTTL: time.Hour, MaxTTL: 24 * time.Hour, MaxBytes: 1024}
+	cfg := config.ServerConfig{Storage: "unknown"}
 	if err := runWithConfig(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "unknown CONTEXT_DROP_STORAGE") {
 		t.Fatalf("runWithConfig() error = %v", err)
 	}
 }
 
-func TestNewStore(t *testing.T) {
-	local, err := newStore(context.Background(), config.ServerConfig{Storage: "local", DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
+func TestNewBackup(t *testing.T) {
+	if b, err := newBackup(context.Background(), config.ServerConfig{Storage: "local"}); err != nil || b != nil {
+		t.Fatalf("newBackup(local) = %v, %v", b, err)
 	}
-	if _, ok := local.(*storage.LocalStore); !ok {
-		t.Fatalf("newStore(local) = %T", local)
-	}
-	if _, err = newStore(context.Background(), config.ServerConfig{Storage: "gcs"}); err == nil || !strings.Contains(err.Error(), "gcs bucket is required") {
-		t.Fatalf("newStore(gcs) error = %v", err)
-	}
-}
-
-func TestNewHTTPServerConfiguresServer(t *testing.T) {
-	cfg := config.ServerConfig{Addr: "127.0.0.1:0", BaseURL: "http://example.test", UploadToken: "token", DefaultTTL: time.Hour, MaxTTL: 24 * time.Hour, MaxBytes: 1024}
-	server := newHTTPServer(cfg, storage.NewLocal(t.TempDir()), nil)
-	if server.Addr != cfg.Addr || server.Handler == nil {
-		t.Fatalf("server = %+v", server)
-	}
-	if server.ReadHeaderTimeout != 10*time.Second || server.ReadTimeout != 70*time.Second || server.WriteTimeout != 70*time.Second || server.IdleTimeout != 120*time.Second {
-		t.Fatalf("unexpected timeouts: %+v", server)
+	if _, err := newBackup(context.Background(), config.ServerConfig{Storage: "gcs"}); err == nil || !strings.Contains(err.Error(), "gcs bucket is required") {
+		t.Fatalf("newBackup(gcs) error = %v", err)
 	}
 }
 
@@ -184,11 +161,7 @@ func TestSignInIsOnForTheConfiguredApps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		drops, err := newStore(context.Background(), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err := newOrgServer(context.Background(), cfg, drops)
+		s, err := newOrgServer(context.Background(), cfg, nil)
 		if err != nil {
 			return "", err
 		}
@@ -226,11 +199,7 @@ func TestASelfHostedServerTurnsSlackOnWithNoSecrets(t *testing.T) {
 	cfg := config.ServerConfig{Storage: "local", DataDir: dir}
 	keys := make([]string, 2)
 	for i := range keys {
-		drops, err := newStore(context.Background(), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err := newOrgServer(context.Background(), cfg, drops)
+		s, err := newOrgServer(context.Background(), cfg, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

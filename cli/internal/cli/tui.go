@@ -262,7 +262,7 @@ func (t *tui) close() {
 	signal.Stop(t.stopped)
 	close(t.stopped)
 	t.giveBack()
-	for _, line := range t.checklist(t.cols - 2) {
+	for _, line := range slices.Concat(t.entries(t.cols - 2)...) {
 		fmt.Fprintln(t.out, line)
 	}
 	for _, line := range t.after {
@@ -302,10 +302,6 @@ func (t *tui) entries(width int) [][]string {
 		entries = append(entries, checkLines(s.text, width))
 	}
 	return entries
-}
-
-func (t *tui) checklist(width int) []string {
-	return slices.Concat(t.entries(width)...)
 }
 
 // checkLines is one checklist entry, "✓ done" or "✗ failed: why", wrapped under itself.
@@ -401,15 +397,6 @@ func panelWidth(cells int) int {
 	return panel
 }
 
-// pageWidth is the width a page lays itself out in.
-func (t *tui) pageWidth() int {
-	cells := t.cols - 2*len(pageMargin)
-	if panel := panelWidth(cells); panel > 0 {
-		return cells - panel - panelGap - 1
-	}
-	return cells
-}
-
 // lockupRows is how tall a terminal has to be for the mark to sit over a page; a shorter one gets the
 // title on one line, and the rows go to the page.
 const lockupRows = 30
@@ -417,13 +404,13 @@ const lockupRows = 30
 // draw lays the page out for the terminal's size and writes it from the top of the screen. Raw mode
 // turns off output processing, so lines end in \r\n. No line runs past the terminal's edge.
 func (t *tui) draw() {
-	if t.show == nil {
-		return
-	}
 	cells := t.cols - 2*len(pageMargin)
-	width := t.pageWidth()
-	rows := t.rows - 2 // a blank line above the page, and the cursor's line below it
 	panel := panelWidth(cells)
+	width := cells // the width the page lays itself out in
+	if panel > 0 {
+		width = cells - panel - panelGap - 1
+	}
+	rows := t.rows - 2 // a blank line above the page, and the cursor's line below it
 	page := t.show(width)
 	var head []string
 	switch lockup := titleLockup(t.subtitle); {
@@ -1073,15 +1060,7 @@ func (t *tui) choose(title, desc string, options []string, def int) (int, error)
 	return p.cursor, nil
 }
 
-func (t *tui) ask(title, desc, def string, validate func(string) error) (string, error) {
-	return t.askFor(title, desc, def, validate, false)
-}
-
-func (t *tui) secret(title, desc string, validate func(string) error) (string, error) {
-	return t.askFor(title, desc, "", validate, true)
-}
-
-func (t *tui) askFor(title, desc, def string, validate func(string) error, masked bool) (string, error) {
+func (t *tui) ask(title, desc, def string, validate func(string) error, masked bool) (string, error) {
 	p := &inputPage{title: title, value: []rune(def), masked: masked}
 	if validate != nil {
 		p.validate = func(v string) string {

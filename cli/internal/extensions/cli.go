@@ -1,12 +1,17 @@
 package extensions
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -35,9 +40,6 @@ func (c CLI) Client(cmd *cobra.Command) (pool.Client, pool.Membership, error) {
 	return client, m, err
 }
 
-// Command is an extension's `context-drop NAME` command.
-type Command func(CLI) *cobra.Command
-
 // OpenBrowser opens a link in the person's default browser. The caller prints the link as well.
 func OpenBrowser(link string) error {
 	name := "xdg-open"
@@ -45,4 +47,33 @@ func OpenBrowser(link string) error {
 		name = "open"
 	}
 	return exec.Command(name, link).Start()
+}
+
+// ShowLink prints a link and, when open is set, opens it in the browser too.
+func ShowLink(cmd *cobra.Command, link string, open bool) {
+	fmt.Fprintln(cmd.OutOrStdout(), link)
+	if !open {
+		return
+	}
+	if err := OpenBrowser(link); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Open the link above yourself: %v\n", err)
+	}
+}
+
+// StdinIsTerminal reports whether cmd reads from a terminal.
+func StdinIsTerminal(cmd *cobra.Command) bool {
+	f, ok := cmd.InOrStdin().(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// ReadSecret prompts for a line and reads it from in, without echoing it when stdin is a terminal.
+func ReadSecret(cmd *cobra.Command, in *bufio.Reader, prompt string) (string, error) {
+	fmt.Fprint(cmd.ErrOrStderr(), prompt)
+	if StdinIsTerminal(cmd) {
+		b, err := term.ReadPassword(int(cmd.InOrStdin().(*os.File).Fd()))
+		fmt.Fprintln(cmd.ErrOrStderr())
+		return strings.TrimSpace(string(b)), err
+	}
+	s, err := in.ReadString('\n')
+	return strings.TrimSpace(s), err
 }

@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func useTempConfig(t *testing.T) string {
@@ -26,38 +25,9 @@ func TestCLIConfigPathDefault(t *testing.T) {
 	}
 }
 
-func TestLoadCLIConfigDefaults(t *testing.T) {
-	useTempConfig(t)
-	cfg, err := LoadCLIConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Endpoint != "" || cfg.DefaultTTL != 24*time.Hour || cfg.Clipboard {
-		t.Fatalf("defaults = %+v", cfg)
-	}
-}
-
-func TestLoadCLIConfigFileAndEnvOverrides(t *testing.T) {
-	path := useTempConfig(t)
-	content := "endpoint = \"https://file.example\"\nupload_token = \"upload-file\"\ndefault_ttl = \"1h\"\nclipboard = true\n"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CONTEXT_DROP_ENDPOINT", "https://env.example")
-	t.Setenv("CONTEXT_DROP_UPLOAD_TOKEN", "upload-env")
-	t.Setenv("CONTEXT_DROP_TTL", "30m")
-	cfg, err := LoadCLIConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Endpoint != "https://env.example" || cfg.UploadToken != "upload-env" || cfg.DefaultTTL != 30*time.Minute || !cfg.Clipboard {
-		t.Fatalf("config = %+v", cfg)
-	}
-}
-
 func TestLoadCLIConfigIgnoresRemovedKeys(t *testing.T) {
 	path := useTempConfig(t)
-	if err := os.WriteFile(path, []byte("chain_id = \"old\"\nmachine_id = \"old\"\nchain_session_token = \"old\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("chain_id = \"old\"\nendpoint = \"https://old.example\"\nupload_token = \"old\"\ndefault_ttl = \"bad\"\nclipboard = \"maybe\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadCLIConfig(); err != nil {
@@ -68,9 +38,7 @@ func TestLoadCLIConfigIgnoresRemovedKeys(t *testing.T) {
 func TestLoadCLIConfigValidationErrors(t *testing.T) {
 	path := useTempConfig(t)
 	for content, want := range map[string]string{
-		"default_ttl = \"bad\"\n": "parse default_ttl",
-		"clipboard = \"maybe\"\n": "parse clipboard",
-		"not a config line\n":     "invalid config line",
+		"not a config line\n": "invalid config line",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -78,38 +46,6 @@ func TestLoadCLIConfigValidationErrors(t *testing.T) {
 		if _, err := LoadCLIConfig(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("content %q error = %v", content, err)
 		}
-	}
-	if err := os.WriteFile(path, []byte(""), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CONTEXT_DROP_TTL", "bad")
-	if _, err := LoadCLIConfig(); err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_TTL") {
-		t.Fatalf("env ttl error = %v", err)
-	}
-}
-
-func TestSaveCLIConfigPreservesRuntimeEnvOverrides(t *testing.T) {
-	path := useTempConfig(t)
-	persisted := CLIConfig{Endpoint: "https://file.example", UploadToken: "upload-file", DefaultTTL: time.Hour, Clipboard: true}
-	if err := SaveCLIConfig(persisted); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CONTEXT_DROP_ENDPOINT", "https://env.example")
-	t.Setenv("CONTEXT_DROP_UPLOAD_TOKEN", "upload-env")
-	runtimeCfg, err := LoadCLIConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtimeCfg.Clipboard = false
-	if err := SaveCLIConfig(runtimeCfg); err != nil {
-		t.Fatal(err)
-	}
-	loaded := DefaultCLIConfig()
-	if err := loadCLIConfigFile(path, &loaded); err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Endpoint != persisted.Endpoint || loaded.UploadToken != persisted.UploadToken || loaded.Clipboard {
-		t.Fatalf("persisted config = %+v", loaded)
 	}
 }
 
@@ -122,9 +58,6 @@ func TestSaveCLIConfigErrors(t *testing.T) {
 	if err := SaveCLIConfig(DefaultCLIConfig()); err == nil {
 		t.Fatal("expected parent error")
 	}
-	if _, err := withoutRuntimeEnvOverrides(t.TempDir(), DefaultCLIConfig()); err == nil {
-		t.Fatal("expected directory error")
-	}
 }
 
 func TestLoadServerConfig(t *testing.T) {
@@ -134,41 +67,12 @@ func TestLoadServerConfig(t *testing.T) {
 	t.Setenv("CONTEXT_DROP_DATA_DIR", ".data-test")
 	t.Setenv("CONTEXT_DROP_GCS_BUCKET", "bucket")
 	t.Setenv("CONTEXT_DROP_GCS_PREFIX", "/prefix/")
-	t.Setenv("CONTEXT_DROP_UPLOAD_TOKEN", "upload-secret")
-	t.Setenv("CONTEXT_DROP_DEFAULT_TTL", "2h")
-	t.Setenv("CONTEXT_DROP_MAX_TTL", "24h")
-	t.Setenv("CONTEXT_DROP_MAX_BYTES", "1234")
 	cfg, err := LoadServerConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != ":9999" || cfg.BaseURL != "https://drop.example.com" || cfg.Storage != "gcs" || cfg.DataDir != ".data-test" || cfg.GCSBucket != "bucket" || cfg.GCSPrefix != "prefix" || cfg.UploadToken != "upload-secret" || cfg.DefaultTTL != 2*time.Hour || cfg.MaxTTL != 24*time.Hour || cfg.MaxBytes != 1234 {
+	if cfg.Addr != ":9999" || cfg.BaseURL != "https://drop.example.com" || cfg.Storage != "gcs" || cfg.DataDir != ".data-test" || cfg.GCSBucket != "bucket" || cfg.GCSPrefix != "prefix" {
 		t.Fatalf("server config = %+v", cfg)
-	}
-}
-
-func TestConfigHelpersAndServerErrors(t *testing.T) {
-	if got := preserveEnvDuration(time.Hour, 2*time.Hour, "MISSING_ENV"); got != time.Hour {
-		t.Fatalf("duration = %s", got)
-	}
-	t.Setenv("DURATION_ENV", "1h")
-	if got := preserveEnvDuration(time.Hour, 2*time.Hour, "DURATION_ENV"); got != 2*time.Hour {
-		t.Fatalf("duration = %s", got)
-	}
-	if got := envString("MISSING_STRING_ENV", "fallback"); got != "fallback" {
-		t.Fatalf("string = %q", got)
-	}
-	if got := envInt64("MISSING_INT_ENV", 42); got != 42 {
-		t.Fatalf("int = %d", got)
-	}
-	t.Setenv("CONTEXT_DROP_UPLOAD_TOKEN", "")
-	if cfg, err := LoadServerConfig(); err != nil || cfg.UploadToken != "" {
-		t.Fatalf("public server config = %+v, error = %v", cfg, err)
-	}
-	t.Setenv("CONTEXT_DROP_UPLOAD_TOKEN", "secret")
-	t.Setenv("CONTEXT_DROP_DEFAULT_TTL", "bad")
-	if _, err := LoadServerConfig(); err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_DEFAULT_TTL") {
-		t.Fatalf("duration error = %v", err)
 	}
 }
 

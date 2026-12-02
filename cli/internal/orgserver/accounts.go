@@ -397,7 +397,7 @@ func (s *Store) Owners(org string) ([]string, error) {
 
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
-	"presence", "relay", "extension_state", "extension_keys", "audit", "chat_messages"}
+	"presence", "relay", "extension_state", "extension_keys", "audit"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what

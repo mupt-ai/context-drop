@@ -13,4 +13,4 @@ Extensions connect an org to where its people already talk. Each one owns a kind
 
 Everything else stays where it is, and agents read it on demand (`slack read`, `linear read`). A mod uses an extension when its name is in the mod's `can` list.
 
-The server turns extensions on with `CONTEXT_DROP_TOKEN_KEY`, which seals the tokens they store. Each lives in its own package under `cli/internal/extensions/`, behind the `Extension` interface in `extensions.go`: a name, the targets it owns, its routes, and `Send`.
+Extensions seal the tokens they store with the server's token key (`CONTEXT_DROP_TOKEN_KEY`; a server on its own disk makes one on first start, see [the server guide](/server#server-environment)). Each lives in its own package under `cli/internal/extensions/`, behind the `Extension` interface in `extensions.go`: a name, the targets it owns, its routes, and `Send`.

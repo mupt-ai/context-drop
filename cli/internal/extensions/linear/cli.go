@@ -3,13 +3,13 @@ package linear
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -51,8 +51,8 @@ func installCommand(env extensions.CLI) *cobra.Command {
 				if err == nil && start.URL != "" {
 					return approveInBrowser(cmd, c, m.Org, start.URL)
 				}
-				if key, err = readKey(cmd); err != nil {
-					return err
+				if key, err = extensions.ReadSecret(cmd, bufio.NewReader(cmd.InOrStdin()), "Linear API key: "); err != nil && key == "" {
+					return errors.New("no API key given")
 				}
 			}
 			var out struct{ Workspace, User string }
@@ -65,21 +65,6 @@ func installCommand(env extensions.CLI) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&key, "key", "", "the Linear API key (default: $LINEAR_API_KEY, or a prompt)")
 	return cmd
-}
-
-// readKey prompts for the API key, without echoing it when the input is a terminal.
-func readKey(cmd *cobra.Command) (string, error) {
-	fmt.Fprint(cmd.ErrOrStderr(), "Linear API key: ")
-	if f, ok := cmd.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		b, err := term.ReadPassword(int(f.Fd()))
-		fmt.Fprintln(cmd.ErrOrStderr())
-		return strings.TrimSpace(string(b)), err
-	}
-	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-	if err != nil && line == "" {
-		return "", fmt.Errorf("no API key given")
-	}
-	return strings.TrimSpace(line), nil
 }
 
 func statusCommand(env extensions.CLI) *cobra.Command {
@@ -172,10 +157,7 @@ var installWait, installEvery = 10 * time.Minute, 2 * time.Second
 // approveInBrowser opens Linear's approval page and waits until the org shows as connected.
 func approveInBrowser(cmd *cobra.Command, c pool.Client, org, link string) error {
 	fmt.Fprintf(cmd.ErrOrStderr(), "Approve Context Drop in Linear to connect org %s:\n", org)
-	fmt.Fprintln(cmd.OutOrStdout(), link)
-	if err := extensions.OpenBrowser(link); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Open the link above yourself: %v\n", err)
-	}
+	extensions.ShowLink(cmd, link, true)
 	var before Status
 	_ = c.Post(cmd.Context(), "linear/status", struct{}{}, &before)
 	ctx, cancel := context.WithTimeout(cmd.Context(), installWait)

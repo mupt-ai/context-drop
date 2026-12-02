@@ -32,12 +32,6 @@ func discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index
 	return env, providers, agents.Discover(ctx, env, providers), nil
 }
 
-func printWarnings(w io.Writer, idx agents.Index) {
-	for _, warning := range idx.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", warning)
-	}
-}
-
 func newListCommand() *cobra.Command {
 	var asJSON, topLevelOnly bool
 	var filter sessionFilter
@@ -80,7 +74,9 @@ func newListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printWarnings(cmd.ErrOrStderr(), idx)
+			for _, warning := range idx.Warnings {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
+			}
 			agents.Locate(cmd.Context(), env, idx.Sessions)
 			sessions := filter.apply(cmd.Context(), env, idx.Sessions)
 			if org.cwd != "" {
@@ -262,15 +258,11 @@ func newReplyCommand() *cobra.Command {
 			if !pool.IsPeopleTarget(args[0]) {
 				return fmt.Errorf("reply is for people: #channel, @person, slack:CHANNEL/TS, or linear:ISSUE; use `context-drop send` for %s", args[0])
 			}
-			text := strings.Join(args[1:], " ")
-			if text == "-" {
-				data, err := io.ReadAll(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				text = string(data)
+			text, err := messageText(cmd, args[1:])
+			if err != nil {
+				return err
 			}
-			return sendToPeople(cmd, args[0], strings.TrimSpace(text), "", wait, timeout)
+			return sendToPeople(cmd, args[0], text, "", wait, timeout)
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, "on Slack, wait for a reply and print it")
@@ -312,15 +304,10 @@ func newSendCommand() *cobra.Command {
 			if !all {
 				words = args[1:]
 			}
-			text := strings.Join(words, " ")
-			if text == "-" {
-				data, err := io.ReadAll(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				text = string(data)
+			text, err := messageText(cmd, words)
+			if err != nil {
+				return err
 			}
-			text = strings.TrimSpace(text)
 			if !all && pool.IsPeopleTarget(args[0]) {
 				if ask || len(files) > 0 || filter.set() || org.set() {
 					return fmt.Errorf("a person's target takes a message, and --wait on Slack; not --ask, --file, or filters (use `context-drop upload` for a link)")
@@ -377,7 +364,7 @@ func newSendCommand() *cobra.Command {
 			if org.set() {
 				return fmt.Errorf("--machine and --cwd work with --all across an org")
 			}
-			text, err := withFiles(text, files)
+			text, err = withFiles(text, files)
 			if err != nil {
 				return err
 			}
@@ -386,11 +373,8 @@ func newSendCommand() *cobra.Command {
 				return err
 			}
 			opts := agents.SendOptions{From: from}
-			// report tells the org's console what an agent here said to other agents here.
-			report := func([]sentTo) {}
 			if me, err := agents.Self(cmd.Context(), env, idx, selfPID()); err == nil {
 				opts.ReplyTo = me.ID
-				report = func(to []sentTo) { reportSent(cmd.Context(), me, "send", text, "", to) }
 			}
 			var targets []agents.Session
 			if all {
@@ -411,7 +395,6 @@ func newSendCommand() *cobra.Command {
 				prior int
 			}
 			var delivered []sent
-			var outcomes []sentTo
 			var failed int
 			for _, target := range targets {
 				since := time.Now().Add(-5 * time.Second)
@@ -420,10 +403,8 @@ func newSendCommand() *cobra.Command {
 					prior = priorMatches(cmd.Context(), env, providers, idx, target, text, since)
 				}
 				got, err := agents.Send(cmd.Context(), env, providers, idx, target, text, opts)
-				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, err: err})
 				if err != nil {
 					if !all {
-						report(outcomes)
 						return err
 					}
 					fmt.Fprintf(cmd.ErrOrStderr(), "failed to send to %s: %v\n", target.ID, err)
@@ -437,7 +418,6 @@ func newSendCommand() *cobra.Command {
 				}
 				delivered = append(delivered, sent{got, since, prior})
 			}
-			report(outcomes)
 			if wait {
 				type reply struct {
 					msgs  []agents.Message
@@ -490,6 +470,19 @@ func newSendCommand() *cobra.Command {
 	filter.register(cmd, "with --all, only send to")
 	org.register(cmd, "with --all, only send to")
 	return cmd
+}
+
+// messageText is a command's MESSAGE words as one message; - alone reads it from stdin.
+func messageText(cmd *cobra.Command, words []string) (string, error) {
+	text := strings.Join(words, " ")
+	if text == "-" {
+		data, err := io.ReadAll(cmd.InOrStdin())
+		if err != nil {
+			return "", err
+		}
+		text = string(data)
+	}
+	return strings.TrimSpace(text), nil
 }
 
 // priorMatches counts messages in the receiving transcript that already look

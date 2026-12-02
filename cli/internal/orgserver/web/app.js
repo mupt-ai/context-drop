@@ -51,6 +51,7 @@ const show = (id, on) => { $(id).hidden = !on; };
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const day = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
 const dayTime = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 // since says how long ago something happened, in words.
 function since(ms) {
@@ -113,11 +114,7 @@ const CONNECTIONS = {
   Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear" },
 };
 
-const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
-
-// The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
-// when the page on screen changes, and reset when the session ends.
-const chatHooks = { render() {}, page() {}, reset() {} };
+const PAGES = { agents: "Agents", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
 
 // Whose messages a machine's agents take, as its daemon chose.
 const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
@@ -151,7 +148,7 @@ function solo(id) {
   $("solo-signout").previousElementSibling.hidden = onTailnet();
 }
 
-// page is the app's page the address names. What follows a slash is the page's own: a conversation.
+// page is the app's page the address names.
 function page() {
   const p = location.hash.slice(1).split("/")[0];
   if (p === "people" && !me.user) return "agents";
@@ -167,9 +164,6 @@ function showPage() {
   }
   if (state) document.title = PAGES[p] + " · " + state.org + " · context-drop";
   if (p === "activity" && state) loadActivity();
-  // Messages fills the window and scrolls inside itself.
-  $("content").classList.toggle("fill", p === "messages");
-  if (state) chatHooks.page(p === "messages");
 }
 
 function fail(message) {
@@ -388,10 +382,10 @@ function toolRun(tools) {
   const lines = tools.map((t) => {
     const what = (t.name || "") + (t.input ? ": " + t.input : "");
     const result = t.failed ? "✗ " + (t.result || "failed") : t.result ? "→ " + t.result : "";
-    const clock = t.time ? new Date(t.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+    const at = t.time ? clock(t.time) : "";
     // The result gets its own line, so a long command never hides what came back.
     return el("div", { class: "tool-line", title: [what, result].filter(Boolean).join("\n") },
-      el("span", { class: "tool-time" }, clock),
+      el("span", { class: "tool-time" }, at),
       el("span", { class: "tool-text" }, what),
       result && el("span", { class: t.failed ? "tool-text tool-result failed" : "tool-text tool-result" }, result));
   });
@@ -401,7 +395,7 @@ function toolRun(tools) {
 }
 
 function stamp(time) {
-  return time ? new Date(time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  return time ? dayTime(time) : "";
 }
 
 function renderTiles() {
@@ -663,7 +657,6 @@ function render() {
   renderMachines();
   renderPeople();
   renderIntegrations();
-  chatHooks.render();
   showPage();
 }
 
@@ -704,7 +697,6 @@ function drawOrgs() {
 function signedOut(why) {
   state = null;
   open.clear();
-  chatHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
   const logins = me ? me.logins : [];
