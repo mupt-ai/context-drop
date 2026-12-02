@@ -180,13 +180,15 @@ func LinkShortName(target string) (bool, error) {
 	if info, err := os.Lstat(link); err == nil {
 		there, statErr := os.Stat(link)
 		switch {
-		case statErr != nil && info.Mode()&os.ModeSymlink != 0:
-			// A link to a binary that is gone: ours from an install since moved, so point it here.
+		case errors.Is(statErr, os.ErrNotExist) && info.Mode()&os.ModeSymlink != 0 && linksTo(link, "context-drop"):
+			// A link to a context-drop that is gone: ours from an install since moved, so point it here.
 			if err := os.Remove(link); err != nil {
 				return false, err
 			}
 		case statErr != nil:
-			return false, statErr
+			// It is there and cannot be followed (to another program that is gone, a permission, a loop
+			// of links): whose it is cannot be told, so it is not replaced.
+			return false, fmt.Errorf("%s was left as it is: %w", link, statErr)
 		default:
 			if here, err := os.Stat(target); err == nil && os.SameFile(here, there) {
 				return false, nil
@@ -200,6 +202,12 @@ func LinkShortName(target string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// linksTo reports whether the symbolic link at path names a file called name.
+func linksTo(path, name string) bool {
+	dest, err := os.Readlink(path)
+	return err == nil && filepath.Base(dest) == name
 }
 
 // Replace swaps the file at target for newBin. The new file is written beside
