@@ -136,16 +136,19 @@ var addedColumns = []struct{ table, column, def string }{
 }
 
 // migrate makes the tables and adds the columns they lack.
+// Servers sharing Postgres take turns, so several starting at once don't trip on each other.
 func migrate(d *db.DB, schema string) error {
-	if err := d.Migrate(schema); err != nil {
-		return err
-	}
-	for _, c := range addedColumns {
-		if err := d.AddColumn(c.table, c.column, c.def); err != nil {
-			return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+	return d.Migrating(func() error {
+		if err := d.ExecSchema(schema); err != nil {
+			return err
 		}
-	}
-	return nil
+		for _, c := range addedColumns {
+			if err := d.AddColumn(c.table, c.column, c.def); err != nil {
+				return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+			}
+		}
+		return nil
+	})
 }
 
 // pgSchema changes tables made by earlier versions; Postgres only, where servers share the relay.

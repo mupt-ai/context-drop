@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -162,8 +163,40 @@ func (d *DB) AddColumn(table, column, def string) error {
 	return err
 }
 
-// Migrate runs each statement of a schema; every statement must be safe to run again.
+// Migrate runs each statement of a schema while holding the migration lock; every statement must be
+// safe to run again.
 func (d *DB) Migrate(schema string) error {
+	return d.Migrating(func() error { return d.ExecSchema(schema) })
+}
+
+// migrationLock is the Postgres advisory lock key that servers sharing a database hold while they
+// change its tables ("cdmigrat" in ASCII).
+const migrationLock int64 = 0x63646d6967726174
+
+// Migrating runs fn while no other server sharing the database is changing its tables. On Postgres,
+// CREATE TABLE IF NOT EXISTS and ADD COLUMN IF NOT EXISTS are not safe to run at once from two
+// sessions: one of them fails with a duplicate key in the catalog, as when several servers start
+// together on a new release. SQLite has one writer, so there it runs fn as it is.
+func (d *DB) Migrating(fn func() error) error {
+	if !d.PG {
+		return fn()
+	}
+	ctx := context.Background()
+	conn, err := d.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, migrationLock); err != nil {
+		return fmt.Errorf("wait for the migration lock: %w", err)
+	}
+	// The lock is the session's: it goes with the connection if unlocking fails.
+	defer conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, migrationLock) //nolint:errcheck
+	return fn()
+}
+
+// ExecSchema runs each statement of a schema. Call it inside Migrating.
+func (d *DB) ExecSchema(schema string) error {
 	for _, stmt := range strings.Split(schema, ";") {
 		if strings.TrimSpace(stmt) == "" {
 			continue
