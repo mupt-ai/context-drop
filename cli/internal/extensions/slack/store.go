@@ -168,6 +168,14 @@ func (e *Ext) index() error {
 	})
 }
 
+// taken is a workspace another org has connected.
+type taken struct{ team string }
+
+func (t taken) Error() string {
+	return "Slack workspace " + t.team + " is already connected to another org"
+}
+func (taken) Unwrap() error { return extensions.ErrTaken }
+
 // install connects an org to a workspace, replacing any earlier connection. A workspace belongs to
 // one org at a time, since its events must reach exactly one org.
 func (e *Ext) install(in Workspace, token string) error {
@@ -179,7 +187,7 @@ func (e *Ext) install(in Workspace, token string) error {
 		return err
 	}
 	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensions.ErrTaken) {
-		return fmt.Errorf("Slack workspace %s is already connected to another org", in.TeamName)
+		return taken{in.TeamName}
 	} else if err != nil {
 		return err
 	}

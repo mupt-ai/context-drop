@@ -56,6 +56,18 @@ type Disconnecter interface {
 	Disconnect(ctx context.Context, org string) (bool, error)
 }
 
+// Connecter is an extension an owner connects from the dashboard in one click: the server sends them
+// to the provider's consent screen, and the provider sends them back to the extension's OAuth callback,
+// which passes the request to Host.HandOff before anything else.
+type Connecter interface {
+	// ConnectURL is where the owner approves connecting the org, carrying state; ok is false when the
+	// org can't be connected this way just now, such as on a server with no app at the provider.
+	ConnectURL(org, state string) (link string, ok bool)
+	// FinishConnect trades the code the provider sent back for the org's connection, which by, a
+	// person, made. An error that wraps ErrTaken means another org has the workspace.
+	FinishConnect(r *http.Request, org, by, code string) error
+}
+
 // Summary is one extension's connection, as the dashboard shows it.
 type Summary struct {
 	// Name is the extension's name, which the server fills in.
@@ -64,9 +76,24 @@ type Summary struct {
 	Connected bool   `json:"connected"`
 	Detail    string `json:"detail,omitempty"`
 	// Setup is the command that finishes connecting it, when something is left to do.
-	Setup    string `json:"setup,omitempty"`
+	Setup string `json:"setup,omitempty"`
+	// Connect is set when an owner can do what Setup does from the dashboard instead (see Connecter).
+	Connect  bool   `json:"connect,omitempty"`
 	Link     string `json:"link,omitempty"`
 	LinkText string `json:"link_text,omitempty"`
+	// SetupNote says in a sentence what Setup is for, when Connected alone doesn't.
+	SetupNote string `json:"setup_note,omitempty"`
+	// Facts are what the dashboard lists about a connection that is on, such as its workspace; Since
+	// and By are when it was connected and by whom, a person or a machine.
+	Facts []Fact    `json:"facts,omitempty"`
+	Since time.Time `json:"since,omitzero"`
+	By    string    `json:"by,omitempty"`
+}
+
+// Fact is one thing about a connection, under a label.
+type Fact struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // Caller is who made a request: a machine in an org, or a running mod.
@@ -125,6 +152,10 @@ type Host interface {
 	Unseal(sealed string) (string, error)
 	// PublicURL is the server's public origin, for OAuth redirects and webhooks.
 	PublicURL() string
+	// HandOff takes an OAuth callback for a connection an owner started in the dashboard (see
+	// Connecter) and sends the browser on to the dashboard, which finishes it; it reports whether it
+	// did. A callback for an install a machine started is left to the extension.
+	HandOff(w http.ResponseWriter, r *http.Request) bool
 	Log() *slog.Logger
 }
 
