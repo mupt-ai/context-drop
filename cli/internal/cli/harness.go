@@ -61,13 +61,10 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	var steps []harnessStep
 	if claude, err := harnessBin("claude"); err == nil {
 		// CLAUDE_CONFIG_DIR moves both files; by default .claude.json sits beside ~/.claude, not in it.
-		dir, state := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
-		if d := getenv("CLAUDE_CONFIG_DIR"); d != "" {
-			dir, state = d, filepath.Join(d, ".claude.json")
-		}
-		settings := filepath.Join(dir, "settings.json")
+		state := mcpFile("claude", home)
+		settings := filepath.Join(firstNonEmptyString(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "settings.json")
 		steps = append(steps, harnessStep{
-			Kind: "claude", Part: partTools, What: "MCP server (user scope, in " + shortPath(state) + ")", Done: hasKey(state, "mcpServers", "context-drop"),
+			Kind: "claude", Part: partTools, What: "MCP server (user scope, in " + shortPath(state) + ")", Done: hasMCP("claude", home),
 			apply: func() error {
 				return runTool(claude, "mcp", "add", "--scope", "user", "context-drop", "--", exe, "mcp")
 			},
@@ -81,9 +78,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	}
 	if codex, err := harnessBin("codex"); err == nil {
 		dir := firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
-		config, rules, hooks := filepath.Join(dir, "config.toml"), filepath.Join(dir, "rules", "context-drop.rules"), filepath.Join(dir, "hooks.json")
+		config, rules, hooks := mcpFile("codex", home), filepath.Join(dir, "rules", "context-drop.rules"), filepath.Join(dir, "hooks.json")
 		steps = append(steps, harnessStep{
-			Kind: "codex", Part: partTools, What: "MCP server in " + shortPath(config), Done: codexHasMCP(config),
+			Kind: "codex", Part: partTools, What: "MCP server in " + shortPath(config), Done: hasMCP("codex", home),
 			apply: func() error { return runTool(codex, "mcp", "add", "context-drop", "--", exe, "mcp") },
 		}, harnessStep{
 			Kind: "codex", Part: partReply, What: "allow `context-drop reply` in " + shortPath(rules), Done: fileHas(rules, codexRules),
@@ -101,9 +98,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	}
 	if _, err := harnessBin("opencode"); err == nil {
 		dir := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
-		cfg, rules := filepath.Join(dir, "opencode", "opencode.json"), filepath.Join(dir, "opencode", "AGENTS.md")
+		cfg, rules := mcpFile("opencode", home), filepath.Join(dir, "opencode", "AGENTS.md")
 		steps = append(steps, harnessStep{
-			Kind: "opencode", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcp", "context-drop"),
+			Kind: "opencode", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("opencode", home),
 			apply: func() error { return addOpenCodeMCP(cfg, exe) },
 		}, harnessStep{
 			// OpenCode runs nothing as a session starts, and does not show its model an MCP server's
@@ -133,10 +130,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		plugins = filepath.Join(root, "plugins")
 	}
 	if muse, err := harnessBin("muse"); err == nil {
-		dir := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
-		cfg := filepath.Join(dir, "muse", "settings.json")
+		cfg := mcpFile("muse", home)
 		steps = append(steps, harnessStep{
-			Kind: "muse", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcpServers", "context-drop"),
+			Kind: "muse", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("muse", home),
 			apply: func() error { return runTool(muse, "mcp", "add", "context-drop", "--", exe, "mcp") },
 		})
 		if plugins != "" {
@@ -156,9 +152,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}
 	}
 	if agy, err := harnessBin("agy"); err == nil {
-		cfg := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		cfg := mcpFile("agy", home)
 		steps = append(steps, harnessStep{
-			Kind: "agy", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcpServers", "context-drop"),
+			Kind: "agy", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("agy", home),
 			// agy takes flags only before the name, so the command and its argument follow it bare.
 			apply: func() error { return runTool(agy, "mcp", "add", "context-drop", exe, "mcp") },
 		})
@@ -177,6 +173,39 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}
 	}
 	return steps, nil
+}
+
+// mcpFile is the file a harness keeps its MCP servers in; "" for Pi, which takes an extension instead.
+func mcpFile(kind, home string) string {
+	xdg := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
+	switch kind {
+	case "claude":
+		// CLAUDE_CONFIG_DIR moves it; by default .claude.json sits beside ~/.claude, not in it.
+		return filepath.Join(firstNonEmptyString(getenv("CLAUDE_CONFIG_DIR"), home), ".claude.json")
+	case "codex":
+		return filepath.Join(firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex")), "config.toml")
+	case "opencode":
+		return filepath.Join(xdg, "opencode", "opencode.json")
+	case "muse":
+		return filepath.Join(xdg, "muse", "settings.json")
+	case "agy":
+		return filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	}
+	return ""
+}
+
+// hasMCP reports whether the harness's config has Context Drop's MCP server.
+func hasMCP(kind, home string) bool {
+	file := mcpFile(kind, home)
+	switch kind {
+	case "claude", "muse", "agy":
+		return hasKey(file, "mcpServers", "context-drop")
+	case "codex":
+		return codexHasMCP(file)
+	case "opencode":
+		return hasKey(file, "mcp", "context-drop")
+	}
+	return false
 }
 
 // pluginName is the plugin Muse Code and Antigravity are given.
