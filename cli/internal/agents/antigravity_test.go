@@ -46,7 +46,19 @@ func agyReplyStep(reply, callID, name, args string) []byte {
 	return pbBytes(20, body)
 }
 
-func agyConversation(t *testing.T, path string, steps [][]byte, types []int) {
+// agyStep is one row of a conversation: the step's type, its state, and what it holds.
+type agyStep struct {
+	kind, state int
+	payload     []byte
+}
+
+// The step types and states Antigravity CLI writes, as it numbers them.
+const (
+	agyUser, agyReply, agyTool = 14, 15, 132
+	agyDone, agyWaiting        = 3, 9
+)
+
+func agyConversation(t *testing.T, path string, steps ...agyStep) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -56,19 +68,47 @@ func agyConversation(t *testing.T, path string, steps [][]byte, types []int) {
 	if _, err := db.Exec("create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)"); err != nil {
 		t.Fatal(err)
 	}
-	for i, p := range steps {
-		if _, err := db.Exec("insert into steps (idx, step_type, status, step_payload) values (?, ?, 3, ?)", i, types[i], p); err != nil {
+	for i, st := range steps {
+		if _, err := db.Exec("insert into steps (idx, step_type, status, step_payload) values (?, ?, ?, ?)", i, st.kind, st.state, st.payload); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
+// agyHome is Antigravity CLI's directory with one conversation in it, and, when run is not "", the
+// summary Antigravity keeps of that conversation's run.
+func agyHome(t *testing.T, id, run string, steps ...agyStep) string {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), ".gemini", "antigravity-cli")
+	for _, d := range []string{"presence", "conversations"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agyConversation(t, filepath.Join(home, "conversations", id+".db"), steps...)
+	db, err := sql.Open("sqlite", filepath.Join(home, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("create table conversation_summaries (conversation_id text primary key, status text)"); err != nil {
+		t.Fatal(err)
+	}
+	if run != "" {
+		if _, err := db.Exec("insert into conversation_summaries values (?, ?)", id, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home
+}
+
 func TestAntigravityMessagesReadPromptsRepliesAndToolCalls(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "conv.db")
 	agyConversation(t, path,
-		[][]byte{agyUserStep("list the files"), agyReplyStep("Listing.", "call_9", "run_command", `{"CommandLine":"ls"}`), pbVarintField(1, 7)},
-		[]int{14, 15, 132})
-	msgs, err := antigravityMessages(context.Background(), path)
+		agyStep{agyUser, agyDone, agyUserStep("list the files")},
+		agyStep{agyReply, agyDone, agyReplyStep("Listing.", "call_9", "run_command", `{"CommandLine":"ls"}`)},
+		agyStep{agyTool, agyDone, pbVarintField(1, 7)})
+	msgs, _, err := antigravityRead(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +126,37 @@ func TestAntigravityMessagesReadPromptsRepliesAndToolCalls(t *testing.T) {
 	}
 }
 
+func TestAntigravityStatusIsItsRunsStateAndBlockedAtAPrompt(t *testing.T) {
+	const running, idle = "CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_IDLE"
+	prompt, reply := agyStep{kind: agyUser, state: agyDone}, agyStep{kind: agyReply, state: agyDone}
+	done, asking := agyStep{kind: agyTool, state: agyDone}, agyStep{kind: agyTool, state: agyWaiting}
+	for _, tc := range []struct {
+		name  string
+		run   string
+		steps []agyStep
+		want  string
+	}{
+		// Between two steps of a turn none is unfinished: only the run says the turn goes on.
+		{"between steps of a turn", running, []agyStep{prompt, reply, done}, StatusWorking},
+		{"asking to use a tool", running, []agyStep{prompt, reply, asking}, StatusBlocked},
+		{"a new turn after one that stopped while asking", running, []agyStep{prompt, reply, asking, prompt, reply}, StatusWorking},
+		{"turn over", idle, []agyStep{prompt, reply, done, reply}, StatusIdle},
+		{"stopped while asking", idle, []agyStep{prompt, reply, asking}, StatusIdle},
+		{"no summary yet", "", []agyStep{prompt}, StatusUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := agyHome(t, "conv", tc.run, tc.steps...)
+			_, waiting, err := antigravityRead(context.Background(), filepath.Join(home, "conversations", "conv.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := antigravityStatus(context.Background(), home, "conv", waiting); got != tc.want {
+				t.Fatalf("status = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPbFieldsDistinguishesStringsFromMessages(t *testing.T) {
 	if _, ok := pbFields([]byte("plain text")); ok {
 		t.Fatal("plain text parsed as a protobuf message")
@@ -96,15 +167,9 @@ func TestPbFieldsDistinguishesStringsFromMessages(t *testing.T) {
 }
 
 func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
-	home := t.TempDir()
 	id := "8ef53423-6559-4963-9e9b-0b1274425706"
-	presence := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
-	convs := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
-	for _, d := range []string{presence, convs} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	agy := agyHome(t, id, "CASCADE_RUN_STATUS_RUNNING", agyStep{agyUser, agyDone, agyUserStep("hello")})
+	home, presence := filepath.Dir(filepath.Dir(agy)), filepath.Join(agy, "presence")
 	// One live lock held by agy, one stale lock nobody holds.
 	lock := filepath.Join(presence, id+".lock")
 	stale := filepath.Join(presence, "00000000-0000-0000-0000-000000000000.lock")
@@ -113,7 +178,6 @@ func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	agyConversation(t, filepath.Join(convs, id+".db"), [][]byte{agyUserStep("hello")}, []int{14})
 
 	env := &Env{
 		Home:   home,
@@ -137,7 +201,7 @@ func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
 		t.Fatalf("sessions = %+v", sessions)
 	}
 	s := sessions[0]
-	if s.NativeID != id || s.PID != 4242 || s.Cwd != "/work/repo" || s.Title != "hello" || s.Status != StatusUnknown {
+	if s.NativeID != id || s.PID != 4242 || s.Cwd != "/work/repo" || s.Title != "hello" || s.Status != StatusWorking {
 		t.Fatalf("session = %+v", s)
 	}
 	if !strings.HasPrefix(s.ID, "ag-") || KindOf(s.ID) != Antigravity {
