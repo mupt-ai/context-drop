@@ -143,10 +143,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 		add(kind, what+" in "+shortPath(path), err == nil, func() error { return os.Remove(path) })
 	}
 
-	dir, state := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
-	if d := getenv("CLAUDE_CONFIG_DIR"); d != "" {
-		dir, state = d, filepath.Join(d, ".claude.json")
-	}
+	dir, state := firstNonEmptyString(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), mcpFile("claude", home)
 	settings := filepath.Join(dir, "settings.json")
 	mcp("claude", state, "mcpServers", "mcp", "remove", "--scope", "user", "context-drop")
 	claudeAll := append(append([]string{}, claudeRules...), oldClaudeRules...)
@@ -154,7 +151,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	hook("claude", settings)
 
 	codex := firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
-	codexConfig := filepath.Join(codex, "config.toml")
+	codexConfig := mcpFile("codex", home)
 	add("codex", "MCP server in "+shortPath(codexConfig), codexHasMCP(codexConfig), func() error {
 		if bin, err := harnessBin("codex"); err == nil {
 			return runTool(bin, "mcp", "remove", "context-drop")
@@ -169,7 +166,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	}
 
 	xdg := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
-	opencode, rules := filepath.Join(xdg, "opencode", "opencode.json"), filepath.Join(xdg, "opencode", "AGENTS.md")
+	opencode, rules := mcpFile("opencode", home), filepath.Join(xdg, "opencode", "AGENTS.md")
 	add("opencode", "MCP server in "+shortPath(opencode), hasKey(opencode, "mcp", "context-drop"), func() error { return dropJSONKey(opencode, "mcp", "context-drop") })
 	add("opencode", "note in "+shortPath(rules), fileMentions(rules, blockStart), func() error { return removeBlock(rules) })
 
@@ -194,11 +191,11 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 			return nil
 		})
 	}
-	mcp("muse", filepath.Join(xdg, "muse", "settings.json"), "mcpServers", "mcp", "remove", "context-drop")
+	mcp("muse", mcpFile("muse", home), "mcpServers", "mcp", "remove", "context-drop")
 	data := firstNonEmptyString(getenv("XDG_DATA_HOME"), filepath.Join(home, ".local", "share"))
 	plugin("muse", museInstalledPlugin(filepath.Join(data, "muse")), "plugins", "remove", pluginName)
 
-	mcp("agy", filepath.Join(home, ".gemini", "config", "mcp_config.json"), "mcpServers", "mcp", "remove", "context-drop")
+	mcp("agy", mcpFile("agy", home), "mcpServers", "mcp", "remove", "context-drop")
 	agySet := agySettings(home)
 	for _, rule := range append(append([]string{}, agyRules...), oldAgyRules...) {
 		add("agy", "permission `"+rule+"` in "+shortPath(agySet), allows(agySet, rule), func() error { return disallow(agySet, rule) })

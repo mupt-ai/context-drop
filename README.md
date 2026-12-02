@@ -131,7 +131,7 @@ cx-146f9436  codex   idle    1m      ~/code/app                             t3 c
 
 A message you send starts a turn in that agent's conversation, and the app hears of it on the same stream as the turns it starts itself. Two things differ from a terminal:
 
-- A session is listed only while the app keeps its agent process running. T3 Code, for one, ends an idle agent after a couple of minutes and starts it again on the next message in the app, so a thread comes and goes from `list`.
+- A session is listed only while the app keeps its agent process running. Both apps end an idle agent after a few minutes and start it again on the next message in the app, so a chat comes and goes from `list`. A T3 Code thread that Context Drop started is the exception: it stays listed as `idle`, and a message wakes it through T3 Code.
 - One Codex process serves all of an app's Codex threads, so `stop` refuses them: close the thread in the app.
 
 An app set to keep an agent's files somewhere else (its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`) hides those sessions from Context Drop.
@@ -148,13 +148,29 @@ context-drop start codex --in tmux --session work --window 2
 
 `start` opens the agent in a tmux window (in a `context-drop` session), a herdr tab, or a Rex block. `--session`, `--window`, and `--pane` put it somewhere specific instead: a new window in that session (a tab in that herdr workspace), or a new pane split beside that window or pane (a Rex block). It waits until the agent appears in `context-drop list` and prints its ID. `--prompt` sends a first message, and `--wait` prints the reply. Arguments after `--` go to the agent.
 
-`--in desktop` opens a new session in the Claude Code or Codex desktop app instead, in `--cwd` with `--prompt` filled into the composer:
+`--in` also takes an app, which starts `claude` or `codex` there instead of in a terminal:
 
 ```sh
+context-drop start claude --in t3 --cwd ~/code/app --prompt 'Fix the failing tests' --wait
+context-drop start codex --in desktop --cwd ~/code/app --prompt 'Fix the failing tests' --wait
 context-drop start claude --in desktop --cwd ~/code/app --prompt 'Fix the failing tests'
+context-drop start codex --in conductor --cwd ~/code/app --prompt 'Fix the failing tests'
 ```
 
-The desktop apps never send a prompt on their own, so press Enter in the app. `start` waits (5 minutes by default) for the session to appear, then prints its ID. From then on it can be read and messaged like any other; `--wait` is not available, since you may edit the prompt before sending. `stop` can end a Claude Code desktop session, but not a Codex desktop thread, which runs inside the app's shared server: close it in the app.
+| `--in` | Opens | Who sends the prompt |
+| --- | --- | --- |
+| `t3` | A new T3 Code thread in `--cwd`, which is added as a project if T3 Code does not have it | T3 Code, at once. `--prompt` is required and `--wait` works. |
+| `desktop`, for `codex` | A new thread in the Codex desktop app, in `--cwd` | The app, at once, without coming forward. `--wait` works. With no `--prompt`, its composer opens for you. |
+| `desktop`, for `claude` | A new session in the Claude desktop app, in `--cwd` | You: the prompt is filled in, press Enter in the app. |
+| `conductor` | Conductor's new-workspace composer for the repository at `--cwd` | You: the prompt is filled in, pick the agent and create the workspace. |
+
+Where you send the prompt yourself, `start` waits (5 minutes by default) for the session to appear, then prints its ID; `--wait` is not available, since you may edit the prompt first. From then on the session can be read and messaged like any other. Conductor shows another repository when the one at `--cwd` has not been added to it, so check before you create the workspace.
+
+The Codex desktop app has no way to start a thread from outside, so Context Drop makes the thread itself, empty, queues the prompt for it, and asks the app to wake it. The app then takes the thread over and runs the prompt, and is started first if it was closed. A Codex too old for this opens the composer for you instead, and `start` says so.
+
+T3 Code picks the model it lists first for the agent; pass another after `--`, as in `-- --model claude-haiku-5-5`, along with anything else `t3 thread start` takes. T3 Code ends a thread's agent once it has been idle a few minutes. The thread stays in `context-drop list`, and the next `send` wakes it through T3 Code. `stop` ends the agent if it is running and makes Context Drop forget the thread, which stays in T3 Code.
+
+`stop` can end a Claude Code session in any of these apps, but not a Codex thread, which runs inside a server the app shares between threads: close it in the app.
 
 If the new agent stops at a folder-trust prompt or a login screen, `start` says so and keeps waiting for you to answer it, and it never types `--prompt` into the dialog. `--trust` answers a folder-trust prompt by trusting the folder.
 
@@ -235,14 +251,14 @@ Uploads go to the public server (`https://contextdrop.dev`) by default, or set `
 
 ## Configuration
 
-`context-drop setup launcher` asks how `start` opens agents (tmux, herdr, or Rex; directly or through a wrapper such as `dari {agent}`) and where uploads go, and writes the answers to `~/.context-drop/config.toml`. You can also edit the file directly:
+`context-drop setup` (and `setup agents`) asks where new agents open on this machine: tmux, herdr, or Rex, or an app you have installed (the Claude or Codex desktop app, T3 Code, or Conductor). `context-drop setup launcher` asks only that, how agents start (directly or through a wrapper such as `dari {agent}`), and where uploads go, and writes the answers to `~/.context-drop/config.toml`. You can also edit the file directly:
 
 ```toml
-launch_in = "rex"                               # tmux, herdr, rex, or desktop
+launch_in = "rex"                               # tmux, herdr, rex, desktop, t3-code, or conductor
 launch_command = "dari {agent}"                 # {agent} becomes claude, codex, pi, or opencode
 ```
 
-Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the file. The [CLI reference](https://docs.contextdrop.dev/cli) covers every command, flag, and variable.
+With an app as `launch_in`, agents the apps do not start (Pi, OpenCode, Muse Code, Antigravity) still open in a multiplexer. Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the file. The [CLI reference](https://docs.contextdrop.dev/cli) covers every command, flag, and variable.
 
 ## Uninstall
 
@@ -256,9 +272,9 @@ One command undoes `setup`. It lists what it will remove and asks once. In each 
 
 - Discovery uses `ps` and `lsof` and is tested on macOS. On Linux, only the unit tests run in CI.
 - Without the extension, a Pi session is identified by its process until it writes a session file, so its ID changes after its first message. `send --wait` and `start --wait` follow the change.
-- Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, `read --screen` does not apply, and the app waits for you to press Enter on the first prompt. A desktop session appears only once its first message is sent.
+- Desktop-app sessions have no pane: `start --in desktop` cannot place them with `--session`, `--window`, or `--pane`, and `read --screen` does not apply. The Claude desktop app waits for you to press Enter on the first prompt, and its session appears only once that message is sent; nothing outside the app can send it.
 - Codex desktop threads are found and sent to through the same `~/.codex` state as terminal Codex; delivery to them is new and less tested than other channels.
-- Sessions inside Conductor and T3 Code are tested against Claude Code and Codex started the way those apps start them (Claude Code through its SDK, Codex as an app-server), not against the apps themselves.
+- Conductor and T3 Code: listing a Conductor chat, and starting, reading, messaging, and waking a Claude Code thread in T3 Code, are checked against the apps. Codex in either app is tested only against Codex started the way they start it (as an app-server). Chats you start in the apps yourself are reachable only while their agent runs, and Conductor has no way to wake one from outside.
 - The daemon runs as a service under launchd (macOS) and systemd (Linux); elsewhere, keep `context-drop daemon` running yourself. Across an org, `--file`, `read --screen`, and the `--in`/`--session`/`--window`/`--pane` filters work only for this machine's agents.
 - Mods need Deno on the server (`CONTEXT_DROP_DENO`); without it, mods are off.
 - A newly started agent may stop at first-run prompts, such as trusting a folder or logging in, before it reads messages. `start` detects and reports them; only folder-trust prompts can be answered for you (`--trust`).
