@@ -532,38 +532,3 @@ func TestAConversationStaysWholeThroughASessionTheDaemonNeverSaw(t *testing.T) {
 		}
 	}
 }
-
-// The daemon reads the process table, then spends seconds finding sessions before it reads the share
-// file. A command that starts an agent in that time notes its own process, which the table does not
-// have. It has not ended, and its entry stays; one that was there before the table was read and is
-// not in it has ended.
-func TestFollowKeepsAProcessNotedAfterTheTableWasRead(t *testing.T) {
-	home, ctx := t.TempDir(), context.Background()
-	env := followEnv(agents.Process{PID: 42, PPID: 1, Command: "claude"})
-	ended := SharedProcess{PID: 77, Started: time.Now().Add(-time.Hour), Added: time.Now().Add(-time.Minute)}
-	followed(t, home, ended)
-	if _, err := env.Procs(ctx); err != nil { // the scan reads the table, and finds sessions
-		t.Fatal(err)
-	}
-	time.Sleep(2 * time.Millisecond)
-	launcher := SharedProcess{PID: 900, Started: time.Now(), Added: time.Now().UTC()}
-	if err := FollowProcess(home, launcher); err != nil { // a command starts an agent meanwhile
-		t.Fatal(err)
-	}
-	if err := Follow(ctx, env, nil, agents.Index{}, home, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := LoadProcesses(home)
-	if len(got) != 1 || got[0].PID != 900 {
-		t.Fatalf("following %+v, want only the command noted after the table was read", got)
-	}
-
-	// The next scan reads a table without it: it has ended.
-	env = followEnv(agents.Process{PID: 42, PPID: 1, Command: "claude"})
-	if err := Follow(ctx, env, nil, agents.Index{}, home, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := LoadProcesses(home); len(got) != 0 {
-		t.Fatalf("following %+v after it ended", got)
-	}
-}

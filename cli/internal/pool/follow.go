@@ -63,13 +63,9 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 	}
 	follow := func(f *addedFile) bool {
 		changed := false
-		// The table was read before the sessions were found, which takes seconds on a busy machine.
-		// A process noted after that, a command that has just started an agent, is not in it, and has
-		// not ended: it is left for the next scan.
-		takenAt := env.ProcsAt()
 		f.Processes = slices.DeleteFunc(f.Processes, func(p SharedProcess) bool {
 			proc, ok := table[p.PID]
-			gone := ok && !sameProcess(p, proc.PID, proc.Start) || !ok && !p.Added.After(takenAt)
+			gone := !ok || !sameProcess(p, proc.PID, proc.Start)
 			changed = changed || gone
 			return gone
 		})
