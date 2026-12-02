@@ -1,0 +1,210 @@
+package orgserver
+
+import (
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/tailnet"
+)
+
+// An owner connects Slack or Linear from the dashboard in one click, the way any app connects
+// another: the Connect button sends them to the provider's consent screen, and the provider sends them
+// back to the extension's OAuth callback. That callback is at the server's public URL, which the
+// provider has on file, so it hands the browser on to the dashboard's host (HandOff), and the
+// dashboard finishes the connection and shows it.
+//
+// The state sent to the provider is sealed: it names the extension, the org, the owner, the browser
+// that started it, and when it expires. Off a tailnet, the browser is a nonce in a cookie set when the
+// owner clicked Connect, so a link someone else opens, or one opened again, finishes nothing. On a
+// tailnet, where the console keeps no cookies, it is the owner's device.
+
+const (
+	// connectCookie holds the nonce while the owner is at the provider. It is Lax, not Strict, so the
+	// browser sends it when the provider redirects back, and goes only to the path that finishes.
+	connectCookie = "cd_connect"
+	connectPath   = "/connect/done"
+	connectTTL    = 10 * time.Minute
+	// connectState starts every state the dashboard sends a provider. Sealed text is standard base64,
+	// which has no "_", so no state an extension makes for a machine starts with it.
+	connectState = "cdc_"
+	connectKind  = "connect"
+)
+
+// What the dashboard is told of a connection that came back: connectDone's #connections/NAME=OUTCOME.
+const (
+	connectOK        = "connected"
+	connectCancelled = "cancelled" // the person said no at the provider
+	connectExpired   = "expired"   // too late, or not the browser that started it
+	connectNotOwner  = "owner"     // they are no longer an owner of the org
+	connectTaken     = "taken"     // another org has the workspace
+	connectFailed    = "failed"
+)
+
+func (s *Server) registerConnect(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/connections/{name}/connect", s.webAPI(person, s.handleWebConnect))
+	mux.HandleFunc("GET "+connectPath, s.console(s.handleConnectDone))
+}
+
+// connecter is the extension named name, if an owner can connect it from the dashboard.
+func (s *Server) connecter(name string) (extensions.Extension, extensions.Connecter) {
+	for _, e := range s.Extensions {
+		if x, ok := e.(extensions.Connecter); ok && e.Name() == name {
+			return e, x
+		}
+	}
+	return nil, nil
+}
+
+// connectGrant is what a state says.
+type connectGrant struct {
+	ext, org, user string
+	// browser is a hash of the cookie's nonce, or on a tailnet the device's node ID.
+	browser string
+	expires time.Time
+}
+
+func (s *Server) sealConnect(g connectGrant) (string, error) {
+	sealed, err := s.store.Seal(strings.Join([]string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10)}, "\n"))
+	return connectState + sealed, err
+}
+
+func (s *Server) openConnect(state string) (connectGrant, bool) {
+	sealed, ok := strings.CutPrefix(state, connectState)
+	if !ok {
+		return connectGrant{}, false
+	}
+	raw, err := s.store.Unseal(sealed)
+	if err != nil {
+		return connectGrant{}, false
+	}
+	p := strings.Split(raw, "\n")
+	if len(p) != 6 || p[0] != connectKind {
+		return connectGrant{}, false
+	}
+	exp, err := strconv.ParseInt(p[5], 10, 64)
+	if err != nil {
+		return connectGrant{}, false
+	}
+	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0)}, true
+}
+
+func (s *Server) connectCookie(r *http.Request, value string, age int) *http.Cookie {
+	return &http.Cookie{Name: connectCookie, Value: value, Path: connectPath, MaxAge: age,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(r)}
+}
+
+// handleWebConnect answers an owner's click on Connect with where to approve it at the provider.
+func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "connects it")
+	if !ok {
+		return
+	}
+	e, x := s.connecter(r.PathValue("name"))
+	if x == nil {
+		writeError(w, http.StatusNotFound, "not_found", "this server cannot connect "+r.PathValue("name")+" from the console")
+		return
+	}
+	g := connectGrant{ext: e.Name(), org: org, user: c.user.ID, expires: time.Now().Add(connectTTL)}
+	nonce := ""
+	if s.Tailnet {
+		t, err := s.fromTailnet(r)
+		if err != nil || t.user == nil || t.user.ID != c.user.ID {
+			unavailable(w)
+			return
+		}
+		g.browser = t.id.NodeID
+	} else {
+		nonce = secret()
+		g.browser = hash(nonce)
+	}
+	state, err := s.sealConnect(g)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	link, ok := x.ConnectURL(org, state)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "unsupported", "this server cannot connect "+e.Name()+" from the console; use the command instead")
+		return
+	}
+	if nonce != "" {
+		http.SetCookie(w, s.connectCookie(r, nonce, int(connectTTL.Seconds())))
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"url": link})
+}
+
+// handOff sends a provider's callback for a connection started in the dashboard on to the dashboard's
+// host, with its query (the code, the state, or the provider's error) as it came.
+func (s *Server) handOff(w http.ResponseWriter, r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Query().Get("state"), connectState) {
+		return false
+	}
+	webHeaders(w)
+	http.Redirect(w, r, s.consoleOrigin(r)+connectPath+"?"+r.URL.RawQuery, http.StatusFound)
+	return true
+}
+
+// handleConnectDone finishes a connection an owner started in the dashboard, and goes back to the
+// org's Connections page with how it went.
+func (s *Server) handleConnectDone(w http.ResponseWriter, r *http.Request) {
+	webHeaders(w)
+	http.SetCookie(w, s.connectCookie(r, "", -1))
+	q := r.URL.Query()
+	g, sealed := s.openConnect(q.Get("state"))
+	back := func(outcome string) {
+		to := "/#connections"
+		if sealed {
+			to = "/?org=" + url.QueryEscape(g.org) + "#connections/" + url.PathEscape(g.ext) + "=" + outcome
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+	}
+	if !sealed || time.Now().After(g.expires) || !s.sameBrowser(r, g) {
+		back(connectExpired)
+		return
+	}
+	if s.store.Role(g.org, g.user) != roleOwner {
+		back(connectNotOwner)
+		return
+	}
+	if q.Get("error") != "" || q.Get("code") == "" {
+		back(connectCancelled)
+		return
+	}
+	_, x := s.connecter(g.ext)
+	if x == nil {
+		back(connectFailed)
+		return
+	}
+	if err := x.FinishConnect(r, g.org, s.store.nameOf(g.user), q.Get("code")); err != nil {
+		if errors.Is(err, extensions.ErrTaken) {
+			back(connectTaken)
+			return
+		}
+		s.log.Warn("connection not made", "org", g.org, "extension", g.ext, "user", g.user, "err", err)
+		back(connectFailed)
+		return
+	}
+	s.log.Info("connected from the console", "org", g.org, "extension", g.ext, "user", g.user)
+	back(connectOK)
+}
+
+// sameBrowser reports whether the callback came to the browser, or on a tailnet the device, that
+// started the connection, as the person who started it.
+func (s *Server) sameBrowser(r *http.Request, g connectGrant) bool {
+	if s.Tailnet {
+		id, ok := tailnet.From(r.Context())
+		if !ok || id.NodeID != g.browser {
+			return false
+		}
+		t, err := s.tailnetCaller(r, id)
+		return err == nil && t.user != nil && t.user.ID == g.user
+	}
+	ck, err := r.Cookie(connectCookie)
+	return err == nil && subtle.ConstantTimeCompare([]byte(hash(ck.Value)), []byte(g.browser)) == 1
+}

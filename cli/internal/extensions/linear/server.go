@@ -572,7 +572,9 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	in, ok := e.install(org)
 	if !ok {
-		return extensions.Summary{Title: "Linear", Setup: "context-drop linear install"}
+		// With the server's Linear app, an owner connects it from the dashboard; without one, the CLI
+		// asks for an API key.
+		return extensions.Summary{Title: "Linear", Setup: "context-drop linear install", Connect: e.oauth()}
 	}
 	detail := in.Name
 	if in.UserName != "" {

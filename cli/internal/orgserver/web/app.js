@@ -642,11 +642,56 @@ function renderIntegrations() {
         el("div", { class: "conn-links" },
           i.link ? out(i.link, i.link_text || "Open") : null,
           known.docs ? out(known.docs, "Docs") : null,
-          i.connected && state.role === "owner" ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnect(i) }, "Disconnect") : null)),
+          i.connected && state.role === "owner" ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnect(i) }, "Disconnect") : null,
+          oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: (e) => connectIntegration(i, e.currentTarget) }, i.connected ? "Install App" : "Connect") : null)),
       known.about ? el("p", { class: "conn-about" }, known.about) : null,
       i.detail ? el("p", { class: "conn-detail" }, i.detail) : null,
-      i.setup ? copyRow(i.setup) : null);
+      i.setup && !oneClick(i) ? copyRow(i.setup) : null);
   }));
+}
+
+// oneClick is whether the person looking connects i with a click: an owner, where the server can.
+// Anyone else sees the command, which asks an owner to approve it.
+const oneClick = (i) => !!i.connect && !!state && state.role === "owner";
+
+// connectIntegration sends an owner to approve the connection at its provider, which sends them back
+// to this page (see connectReturned).
+function connectIntegration(i, button) {
+  return working(button, async () => {
+    try {
+      const out = await api("POST", inOrg("connections/" + encodeURIComponent(i.name) + "/connect"));
+      location.assign(out.url);
+    } catch (e) {
+      fail("Couldn't connect " + i.title + ": " + e.message);
+    }
+  });
+}
+
+// CONNECT_REFUSED says why a connection an owner started didn't come back connected.
+const CONNECT_REFUSED = {
+  cancelled: (t) => t + " wasn't connected: the approval was cancelled.",
+  expired: () => "That approval took too long, or came back to another browser. Click Connect to try again.",
+  owner: (t) => "Only an owner of " + state.org + " can connect " + t + ".",
+  taken: (t) => "That " + t + " workspace is already connected to another org. Disconnect it there first.",
+  failed: (t) => t + " couldn't be connected. Try again; if it keeps failing, the server's log says why.",
+};
+
+// connectReturned takes the address the server sends an owner back to after approving a connection,
+// #connections/NAME=OUTCOME, and leaves #connections/NAME. It returns what to tell them once the org
+// is drawn, or null when it simply worked: then the page shows it connected.
+function connectReturned() {
+  const back = /^#connections\/(\w+)=(\w+)$/.exec(location.hash);
+  if (!back) return null;
+  const [, name, outcome] = back;
+  history.replaceState(null, "", location.pathname + location.search + "#connections/" + name);
+  if (outcome === "connected") return null;
+  return () => {
+    const i = state.integrations.find((x) => x.name === name);
+    const title = i ? i.title : "The connection";
+    openDialog(title + " Not Connected", "",
+      el("p", { class: "dialog-text" }, (CONNECT_REFUSED[outcome] || CONNECT_REFUSED.failed)(title)),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
+  };
 }
 
 function render() {
@@ -1027,8 +1072,10 @@ async function start() {
   if (me.user && path === "/approve") return approveView(new URLSearchParams(location.search).get("code") || "");
   if (me.user && !me.orgs.length && grantsOnly()) return message("You're in No Org Yet", policy);
   if (me.user && (path === "/new" || !me.orgs.length) && !grantsOnly()) return createView();
+  const refused = connectReturned();
   pickOrg();
   await refresh();
+  if (state && refused) refused();
   if (state) maybeIntro();
   setInterval(() => { if (!document.hidden && state) refresh(); }, 5000);
 }
