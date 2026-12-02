@@ -501,6 +501,26 @@ func TestSetupOnAMachineThatSharesEveryAgentKeepsAFolderSharedByHand(t *testing.
 	}
 }
 
+// A folder shared on a machine with no daemon installed yet is still shared once setup installs one.
+func TestSetupThatInstallsTheDaemonKeepsAFolderSharedBeforeIt(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--no-daemon", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "share", code); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := executeRoot(t, "setup", "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "" || !slices.Equal(folders, []string{code}) {
+		t.Errorf("the service runs with %q and the file holds %v", got, folders)
+	}
+}
+
 // A shared folder that has since been deleted does not stop setup, which leaves it shared.
 func TestSetupGoesThroughWhenASharedFolderIsGone(t *testing.T) {
 	f := newFakeMachine(t, "darwin")

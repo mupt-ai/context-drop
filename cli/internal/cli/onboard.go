@@ -197,6 +197,9 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 		if acceptGiven {
 			p.share.accept = f.share.acceptance()
 		}
+	} else if len(st.folders) > 0 {
+		// Folders shared by hand need no service to be kept, so they are there before one is installed.
+		p.share.dirs, p.share.none = st.share.dirs, false
 	}
 	if f.share.set() {
 		p.shareFromFlags = true
