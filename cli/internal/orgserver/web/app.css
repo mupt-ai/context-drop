@@ -358,15 +358,16 @@ tr.agent.open .agent-id .icon-btn .icon { transform: rotate(90deg); color: hsl(v
    rail, its kind and time above what it said. Prompts sit in a quiet box; tool calls read as code. */
 tr.transcript td { height: auto; padding: 0; background: hsl(var(--background)); white-space: normal; }
 .entries {
-  --rail: 20px; position: relative; display: grid; gap: 14px; max-height: 480px; overflow-y: auto;
-  padding: 16px 24px 18px calc(var(--rail) + 20px); font-size: 13px; line-height: 20px;
+  /* --rail is where the line runs, and --to-text how far the text starts past it; the squares sit on the line. */
+  --rail: 20px; --to-text: 20px; position: relative; display: grid; gap: 14px; max-height: 480px; overflow-y: auto;
+  padding: 16px 24px 18px calc(var(--rail) + var(--to-text)); font-size: 13px; line-height: 20px;
   /* The rail is drawn as the box's own background, fixed to its content ("local"), so it runs the whole
      scrolled length of the transcript, not just the part first in view. */
   background: linear-gradient(hsl(var(--border)), hsl(var(--border))) calc(var(--rail) - 0.5px) 0 / 1px 100% no-repeat local;
 }
 .entry { position: relative; min-width: 0; }
 .entry::before {
-  content: ""; position: absolute; top: 6px; left: calc(-20px - 3px); width: 6px; height: 6px;
+  content: ""; position: absolute; top: 6px; left: calc(-1 * var(--to-text) - 3px); width: 6px; height: 6px;
   background: hsl(var(--faint)); box-shadow: 0 0 0 3px hsl(var(--background));
 }
 .entry.user::before { background: hsl(var(--foreground)); }
@@ -496,7 +497,7 @@ dialog.intro-dialog { max-width: 680px; }
   .agents thead th:nth-child(1) { width: 46%; }
   .agents thead th:nth-child(2) { width: 22%; }
   .agents thead th:nth-child(4) { width: 32%; }
-  .entries { padding-left: 16px; }
+  .entries { --rail: 12px; --to-text: 14px; }
 }
 @media (max-width: 560px) {
   .tile { padding: 10px 12px; }
