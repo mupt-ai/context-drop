@@ -101,6 +101,10 @@ func TestAnOwnerConnectsLinearFromTheConsoleInOneClick(t *testing.T) {
 		t.Fatalf("Connect: %d %s, want Linear's consent screen acting as the app", code, at)
 	}
 	state := q.Get("state")
+	// The state comes back as it went, even from a provider that doesn't escape it.
+	if strings.ContainsAny(state, "+/= ") {
+		t.Fatalf("state %q has characters a query string changes", state)
+	}
 	approved := url.Values{"code": {"c1"}, "state": {state}}
 
 	// The approval comes back to the browser that started it, and only there: a link someone forwards
