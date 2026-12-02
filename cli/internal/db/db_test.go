@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 // freshPostgres is a new, empty database on CONTEXT_DROP_TEST_POSTGRES, dropped when the test ends.
@@ -51,12 +52,12 @@ CREATE TABLE IF NOT EXISTS b (id TEXT PRIMARY KEY, a TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS c (org TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (org, name))`
 
 func migrateTest(d *DB) error {
-	return d.Migrating(func() error {
-		if err := d.ExecSchema(testSchema); err != nil {
+	return d.Migrating(func(m Migration) error {
+		if err := m.Exec(testSchema); err != nil {
 			return err
 		}
 		for _, col := range []string{"x", "y", "z"} {
-			if err := d.AddColumn("b", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			if err := m.AddColumn("b", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
 				return fmt.Errorf("add b.%s: %w", col, err)
 			}
 		}
@@ -105,6 +106,26 @@ func TestServersMigratingAtOnceAllSucceed(t *testing.T) {
 	// The lock is let go: another migration runs straight after.
 	if err := migrateTest(d); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A server allowed one connection (CONTEXT_DROP_DATABASE_CONNS=1) migrates on the one that holds the lock.
+func TestMigratingWithOneConnection(t *testing.T) {
+	d, err := Open(freshPostgres(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	d.SetMaxOpenConns(1)
+	done := make(chan error, 1)
+	go func() { done <- migrateTest(d) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("migrating with one connection never finished")
 	}
 }
 

@@ -138,12 +138,12 @@ var addedColumns = []struct{ table, column, def string }{
 // migrate makes the tables and adds the columns they lack.
 // Servers sharing Postgres take turns, so several starting at once don't trip on each other.
 func migrate(d *db.DB, schema string) error {
-	return d.Migrating(func() error {
-		if err := d.ExecSchema(schema); err != nil {
+	return d.Migrating(func(m db.Migration) error {
+		if err := m.Exec(schema); err != nil {
 			return err
 		}
 		for _, c := range addedColumns {
-			if err := d.AddColumn(c.table, c.column, c.def); err != nil {
+			if err := m.AddColumn(c.table, c.column, c.def); err != nil {
 				return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
 			}
 		}
