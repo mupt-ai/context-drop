@@ -159,6 +159,13 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 	if b.call("GET", "chat/search?q=lead", true, nil, &found); len(found.Messages) != 4 {
 		t.Fatalf("search for the lead = %d messages", len(found.Messages))
 	}
+	other := conversationID("laptop/cc-00000002", "devbox/cx-00000003")
+	if b.call("GET", "chat/search?q=parser&conv="+main.ID, true, nil, &found); len(found.Messages) != 1 || found.Messages[0].Conv != main.ID {
+		t.Fatalf("search the conversation containing the match = %+v", found.Messages)
+	}
+	if b.call("GET", "chat/search?q=parser&conv="+other, true, nil, &found); len(found.Messages) != 0 {
+		t.Fatalf("search a different conversation = %+v", found.Messages)
+	}
 
 	// Another org's console sees none of it, and neither does anyone signed out.
 	if code := newBrowser(t, o.srv.URL).call("GET", "chat", true, nil, nil); code != http.StatusUnauthorized {

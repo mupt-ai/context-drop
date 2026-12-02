@@ -208,6 +208,9 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if err != nil {
 		return nil, err
 	}
+	if objects, ok := drops.(storage.Objects); ok {
+		st.SetObjects(objects) // photos go where drops do: the bucket, or the data directory
+	}
 	if backup != nil {
 		go backUpState(ctx, backup, st)
 	}

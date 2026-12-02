@@ -237,7 +237,7 @@ func TestOnATailnetReachingTheConsoleIsTheSignIn(t *testing.T) {
 	if me.User == nil || me.User.Email != "ada@example.com" || me.User.Name != "Ada Lovelace" || !me.Tailnet {
 		t.Fatalf("who the console says Ada is: %+v", me)
 	}
-	if len(me.Orgs) != 1 || me.Orgs[0] != (OrgRole{ID: "lab", Role: roleOwner}) {
+	if len(me.Orgs) != 1 || me.Orgs[0] != (OrgRole{ID: "lab", Role: roleOwner, Name: "lab"}) {
 		t.Fatalf("Ada's orgs: %+v", me.Orgs)
 	}
 	// There is no session to steal: the server hands the browser nothing to keep.

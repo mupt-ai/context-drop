@@ -27,7 +27,10 @@
 
 * { box-sizing: border-box; border-color: hsl(var(--border)); scrollbar-color: hsl(var(--foreground) / 0.24) transparent; scrollbar-width: thin; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; }
+/* No rubber-band at the window's edges: a hard scroll would pull the whole page, sidebar included,
+   away from the top. Panels that scroll inside themselves keep their own behaviour. */
+html { -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+body { overscroll-behavior: none; }
 body {
   margin: 0;
   background: hsl(var(--background));
@@ -46,7 +49,8 @@ code, pre { font-family: var(--mono); }
 a { color: inherit; }
 .muted { color: hsl(var(--muted-foreground)); }
 .faint { color: hsl(var(--faint)); }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The negative margin keeps the hidden pixel from adding to what its page or panel can scroll. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Not display: none, which would also hide the gradient the Codex mark is filled with. */
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .icon { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -95,15 +99,15 @@ a { color: inherit; }
 .text-btn:hover { color: hsl(var(--foreground)); }
 
 /* Fields */
-.input, .select select {
+.input, .select select, .select .select-button {
   height: 36px; border: 1px solid hsl(var(--input)); border-radius: 6px; background: hsl(var(--background));
   color: inherit; font: 450 14px var(--sans); transition: border-color .15s;
 }
 .input { width: 100%; padding: 0 12px; }
 .input::placeholder { color: hsl(var(--faint)); }
-.input:focus-visible, .select select:focus-visible { border-color: hsl(var(--brand)); box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.input:focus-visible, .select select:focus-visible, .select .select-button:focus-visible { border-color: hsl(var(--brand)); box-shadow: 0 0 0 1px hsl(var(--brand)); }
 .select { position: relative; display: flex; align-items: center; min-width: 0; }
-.select select { appearance: none; width: 100%; padding: 0 32px 0 12px; text-overflow: ellipsis; cursor: pointer; }
+.select select, .select .select-button { appearance: none; width: 100%; padding: 0 32px 0 12px; text-overflow: ellipsis; cursor: pointer; }
 .select .icon { position: absolute; right: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
 .field { display: grid; gap: 6px; }
 .field > span { font-size: 13px; font-weight: 550; }
@@ -233,7 +237,7 @@ a { color: inherit; }
   border-right: 1px solid hsl(var(--border)); background: hsl(var(--background));
 }
 .sb-head { display: flex; align-items: center; height: 56px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
-.sb-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 8px; }
+.sb-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 8px; }
 .sb-group + .sb-group { margin-top: 16px; }
 .sb-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: 12px; font-weight: 550; color: hsl(var(--sage)); }
 .sb-group ul { display: grid; gap: 2px; }
@@ -309,12 +313,35 @@ td .btn.sm { height: 28px; margin: -4px 0; }
 
 /* The messages row spans all five columns, so the widths of the columns shown must add up to 100%:
    a fixed-layout table hands any remainder to the hidden ones. The last column takes what is left. */
+.agents-head .heading { flex-shrink: 0; }
+.agent-filters { display: flex; flex: 1; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.agent-filter { flex: 1 1 100px; min-width: 0; }
+.agent-filter.agent-search { flex: 2 1 148px; }
+.agent-filter .input, .agent-filter select, .agent-filter .select-button { height: 32px; font-size: 13px; }
+@media (max-width: 1050px) {
+  .agents-head { flex-wrap: wrap; }
+  .agents-head .agent-filters { order: 1; flex-basis: 100%; }
+}
+.agent-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; min-height: 30px; color: hsl(var(--muted-foreground)); font-size: 12px; font-variant-numeric: tabular-nums; }
+.agent-summary .btn { margin-left: auto; }
 .agents { table-layout: fixed; }
-.agents th:nth-child(1) { width: 34%; }
-.agents th:nth-child(2) { width: 12%; }
-.agents th:nth-child(3) { width: 8%; }
-.agents th:nth-child(4) { width: 24%; }
+.agents thead th:nth-child(1) { width: 34%; }
+.agents thead th:nth-child(2) { width: 12%; }
+.agents thead th:nth-child(3) { width: 8%; }
+.agents thead th:nth-child(4) { width: 24%; }
 .agents td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-groups { display: grid; gap: 16px; }
+.agent-card { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+/* A group's first column heading is its machine: picture, name, and how many agents it runs. */
+.agents th.agent-group-head { overflow: hidden; text-overflow: ellipsis; padding-left: 12px; }
+.agent-group-head > span { vertical-align: middle; }
+.agent-group-avatar { display: inline-flex; margin-inline-end: 10px; }
+.agent-group-avatar .agent-group-photo { width: 22px; height: 22px; border-radius: 4px; }
+.agent-group-avatar .icon.agent-group-photo { width: 18px; height: 18px; color: hsl(var(--muted-foreground)); }
+.agent-group-name { margin-inline-end: 8px; color: hsl(var(--foreground)); font-size: 13px; font-weight: 600; }
+.agent-group-detail { font-weight: 450; font-variant-numeric: tabular-nums; }
+.agent-active { font-variant-numeric: tabular-nums; }
+.agent-harness { display: inline-flex; flex: none; color: hsl(var(--muted-foreground)); }
 tr.agent { cursor: pointer; }
 tr.agent td { transition: background-color .15s; }
 tr.agent:hover td, tr.agent.open td { background: hsl(var(--accent)); }
@@ -322,15 +349,31 @@ tr.agent td:first-child { padding-left: 8px; }
 tr.agent.sub td:first-child { padding-left: 32px; }
 .agent-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .agent-id .chip { margin: 0; }
-.agent-id .icon { transition: transform .15s; }
-tr.agent.open .agent-id .icon { transform: rotate(90deg); color: hsl(var(--foreground)); }
+.agent-id .icon-btn .icon { transition: transform .15s; }
+tr.agent.open .agent-id .icon-btn .icon { transform: rotate(90deg); color: hsl(var(--foreground)); }
 .id { overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; }
 .path { font-family: var(--mono); font-size: 12px; color: hsl(var(--muted-foreground)); }
 /* An open agent's latest messages. */
+/* An open agent's latest messages hang from a rail under its row's chevron: each entry is a small square on the
+   rail, its kind and time above what it said. Prompts sit in a quiet box; tool calls read as code. */
 tr.transcript td { height: auto; padding: 0; background: hsl(var(--background)); white-space: normal; }
-.entries { display: grid; gap: 12px; max-height: 480px; padding: 14px 16px 14px 40px; overflow-y: auto; font-size: 13px; }
-.entry-meta { font-size: 12px; color: hsl(var(--faint)); }
-.entry-body { max-width: 96ch; margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.entries {
+  --rail: 20px; position: relative; display: grid; gap: 14px; max-height: 480px; overflow-y: auto;
+  padding: 16px 24px 18px calc(var(--rail) + 20px); font-size: 13px; line-height: 20px;
+  /* The rail is drawn as the box's own background, fixed to its content ("local"), so it runs the whole
+     scrolled length of the transcript, not just the part first in view. */
+  background: linear-gradient(hsl(var(--border)), hsl(var(--border))) calc(var(--rail) - 0.5px) 0 / 1px 100% no-repeat local;
+}
+.entry { position: relative; min-width: 0; }
+.entry::before {
+  content: ""; position: absolute; top: 6px; left: calc(-20px - 3px); width: 6px; height: 6px;
+  background: hsl(var(--faint)); box-shadow: 0 0 0 3px hsl(var(--background));
+}
+.entry.user::before { background: hsl(var(--foreground)); }
+.entry.error::before { background: hsl(var(--destructive)); }
+.entry-meta { font-size: 12px; line-height: 18px; color: hsl(var(--faint)); }
+.entry-body { max-width: 96ch; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+.entry.user .entry-body { width: fit-content; padding: 8px 12px; border-radius: 8px; background: hsl(var(--accent)); }
 /* A run of tool calls: its last few, a line each, cut at the edge (the full line is the tooltip). */
 .entry.tool .entry-body { display: grid; gap: 6px; max-width: none; font-family: var(--mono); font-size: 12px; white-space: normal; color: hsl(var(--muted-foreground)); }
 .tool-more { color: hsl(var(--faint)); }
@@ -362,7 +405,9 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 .event .chip { margin: 0 0 0 8px; }
 .chip.refused { background: hsl(var(--warning) / 0.12); color: hsl(var(--warning)); }
 /* A table too wide for a phone scrolls inside its panel, not the page. */
-.panel.scroll { overflow-x: auto; }
+/* Positioned, so a visually hidden label inside the table (position: absolute) scrolls with it instead of
+   widening the page. */
+.panel.scroll { position: relative; overflow-x: auto; }
 .panel.scroll td, .panel.scroll th { white-space: nowrap; }
 
 /* Connections: a row each. */
@@ -394,7 +439,7 @@ td.acts { padding-right: 6px; white-space: nowrap; }
 td.acts .icon-btn { margin: -4px 0; vertical-align: middle; }
 /* A role picked in its row: its text sits where a plain role's does. */
 .select.sm { display: inline-flex; }
-.select.sm select { width: 96px; height: 28px; padding: 0 26px 0 8px; font-size: 13px; }
+.select.sm select, .select.sm .select-button { width: 96px; height: 28px; padding: 0 26px 0 8px; font-size: 13px; }
 .select.sm .icon { right: 8px; width: 12px; height: 12px; }
 td .select.sm { margin: -4px 0 -4px -9px; vertical-align: middle; }
 .icon-btn[data-tip] { position: relative; }
@@ -445,20 +490,21 @@ dialog.intro-dialog { max-width: 680px; }
   .content > .notice { margin: 16px 16px 0; }
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   /* Under 16px, phones zoom the page when a field takes focus. */
-  .input, .select select { font-size: 16px; }
-  .select.sm select { width: 112px; font-size: 16px; }
+  .input, .select select, .select .select-button { font-size: 16px; }
+  .select.sm select, .select.sm .select-button { width: 112px; font-size: 16px; }
   .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(5), .agents td:nth-child(5), .agent-id .chip { display: none; }
-  .agents th:nth-child(1) { width: 46%; }
-  .agents th:nth-child(2) { width: 22%; }
-  .agents th:nth-child(4) { width: 32%; }
+  .agents thead th:nth-child(1) { width: 46%; }
+  .agents thead th:nth-child(2) { width: 22%; }
+  .agents thead th:nth-child(4) { width: 32%; }
   .entries { padding-left: 16px; }
 }
 @media (max-width: 560px) {
   .tile { padding: 10px 12px; }
   .tile dd { font-size: 20px; line-height: 28px; }
   .agents th:nth-child(4), .agents td:nth-child(4) { display: none; }
-  .agents th:nth-child(1) { width: 68%; }
-  .agents th:nth-child(2) { width: 32%; }
+  .agents thead th:nth-child(1) { width: 68%; }
+  .agents thead th:nth-child(2) { width: 32%; }
+  tr.agent.sub td:first-child { padding-left: 20px; }
   .wide { display: none; }
   .page-head { flex-wrap: wrap; }
   .solo { padding-top: 32px; }

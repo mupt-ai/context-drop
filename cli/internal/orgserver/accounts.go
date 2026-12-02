@@ -67,6 +67,8 @@ type User struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
 	Name  string `json:"name"`
+	// Photo is where the console's page finds their photo; empty when they have none.
+	Photo string `json:"photo,omitempty"`
 }
 
 // SignIn returns the person a provider's account belongs to, making them the first time. The email
@@ -140,6 +142,10 @@ func (s *Store) userSession(tok string) (User, bool) {
 type OrgRole struct {
 	ID   string `json:"id"`
 	Role string `json:"role"`
+	// Photo is where the console's page finds the org's photo; empty when it has none.
+	Photo string `json:"photo,omitempty"`
+	// Name is what the org is called: the name its owners gave it, else its ID.
+	Name string `json:"name"`
 }
 
 // OrgsOf lists the orgs a person belongs to.
@@ -204,7 +210,8 @@ type Person struct {
 
 // People lists an org's people, owners first.
 func (s *Store) People(org string) ([]Person, error) {
-	rows, err := s.db.Query(`SELECT u.id, u.email, u.name, m.role, m.added_at, m.source FROM org_members m JOIN users u ON u.id = m.user_id
+	rows, err := s.db.Query(`SELECT u.id, u.email, u.name, m.role, m.added_at, m.source, COALESCE(p.version, '')
+		FROM org_members m JOIN users u ON u.id = m.user_id LEFT JOIN user_photos p ON p.user_id = u.id
 		WHERE m.org = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.added_at`, org)
 	if err != nil {
 		return nil, err
@@ -213,10 +220,11 @@ func (s *Store) People(org string) ([]Person, error) {
 	out := []Person{}
 	for rows.Next() {
 		var p Person
-		var source string
-		if err := rows.Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.AddedAt, &source); err != nil {
+		var source, photo string
+		if err := rows.Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.AddedAt, &source, &photo); err != nil {
 			return nil, err
 		}
+		p.Photo = personPhotoURL(p.ID, photo)
 		p.Managed = source == sourceGrant
 		out = append(out, p)
 	}
@@ -273,6 +281,9 @@ func (s *Store) RemovePerson(org, userID string) error {
 // disown ends what a person who is no longer in an org vouched for there.
 func disown(tx *db.Tx, org, userID string) error {
 	if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+		return err
+	}
+	if err := forgetPhotoOf(tx, org, userID); err != nil {
 		return err
 	}
 	return revokeInvitesBy(tx, org, userID)
@@ -397,13 +408,18 @@ func (s *Store) Owners(org string) ([]string, error) {
 
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
-	"presence", "relay", "extension_state", "extension_keys", "audit", "chat_messages"}
+	"presence", "relay", "extension_state", "extension_keys", "audit", "chat_messages", "machine_photos", "org_photos", "org_names"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what
 // others keep for the org in this database. It returns the machines that were in it.
 func (s *Store) DeleteOrg(org string, also ...func(tx *db.Tx, org string) error) (machines []string, err error) {
+	var photos []string
 	err = s.inOrg(org, func(tx *db.Tx) error {
+		var err error
+		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ? UNION ALL SELECT ref FROM org_photos WHERE org = ?`, org, org); err != nil {
+			return err
+		}
 		rows, err := tx.Query(`SELECT name FROM machines WHERE org = ? ORDER BY name`, org)
 		if err != nil {
 			return err
@@ -433,6 +449,9 @@ func (s *Store) DeleteOrg(org string, also ...func(tx *db.Tx, org string) error)
 		_, err = tx.Exec(`DELETE FROM orgs WHERE id = ?`, org)
 		return err
 	})
+	if err == nil {
+		s.dropPhotos(photos...)
+	}
 	return machines, err
 }
 
