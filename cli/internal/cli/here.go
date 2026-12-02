@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // ExitStatus is the exit status of a program this one ran in its place: `context-drop claude` ends
@@ -124,8 +127,14 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		return fmt.Errorf("%s isn't installed here: no `%s` on your PATH", harnessNames[kind], argv[0])
 	}
 	argv[0] = path
-	if home, shared := shareHere(cmd, env, kind); shared {
-		defer followHere(cmd.Context(), kind, home)()
+	var said *saidID
+	if home, machine, shared := shareHere(cmd, env, kind); shared {
+		said = &saidID{out: cmd.ErrOrStderr(), machine: machine, now: !errIsTerminal(cmd)}
+		stop := followHere(cmd.Context(), kind, home, said.found)
+		defer func() {
+			stop()
+			said.finish(home)
+		}()
 	}
 	status, err := runForeground(cmd.Context(), argv)
 	if err != nil {
@@ -141,23 +150,23 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 // error, where it stays out of output that is piped or saved. The agent has no session yet, so what
 // is shared is this process: whatever session runs under it is added (pool.Follow), by followHere
 // first and by the daemon from then on. Nothing here stops the agent from starting. It returns the
-// Context Drop home when the process is being followed.
-func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, shared bool) {
+// Context Drop home and this machine's name in the org when the process is being followed.
+func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine string, shared bool) {
 	errOut := cmd.ErrOrStderr()
 	m, isJoined, err := joined()
 	switch {
 	case err != nil:
 		// In an org, perhaps, with a membership file that cannot be read: say that, not "join one".
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
-		return "", false
+		return "", "", false
 	case !isJoined:
 		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `context-drop setup` to join one.")
-		return "", false
+		return "", "", false
 	}
 	if kind == agents.OpenCode {
 		// Its sessions live in a background service, not under this process, so none can be told to be this one.
 		fmt.Fprintf(errOut, "Not shared yet: OpenCode keeps its sessions in a background service. Once this one is up, add it with `context-drop share`.\n")
-		return "", false
+		return "", "", false
 	}
 	home, err = localhome.Ensure()
 	if err == nil {
@@ -172,11 +181,11 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, s
 	}
 	if err != nil {
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
-		return "", false
+		return "", "", false
 	}
 	fmt.Fprintf(errOut, "Sharing with %s as %s\n", m.Org, m.Machine)
 	warnDaemon(cmd, true)
-	return home, true
+	return home, m.Machine, true
 }
 
 // How often followHere looks for the agent's session: quickly while it is coming up, then at the
@@ -198,7 +207,7 @@ var (
 // each look ends, and a look that has begun is finished even when the agent has just exited. What
 // is left is a run over in less than one look, about a quarter of a second: shorter than an agent
 // takes to answer anything.
-func followHere(ctx context.Context, kind, home string) (stop func()) {
+func followHere(ctx context.Context, kind, home string, found func(id string)) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -210,8 +219,12 @@ func followHere(ctx context.Context, kind, home string) (stop func()) {
 				return
 			case <-time.After(wait):
 			}
-			if followHereOnce(context.WithoutCancel(ctx), kind, home) && daemonRunning() {
-				return
+			id := followHereOnce(context.WithoutCancel(ctx), kind, home)
+			if id != "" {
+				found(id)
+				if daemonRunning() {
+					return
+				}
 			}
 			wait = hereFollowSoon
 			if look >= hereFollowQuick {
@@ -225,25 +238,25 @@ func followHere(ctx context.Context, kind, home string) (stop func()) {
 	}
 }
 
-// followHereOnce runs pool.Follow over this kind's sessions, and reports whether a session that runs
-// under this command is now added.
-func followHereOnce(ctx context.Context, kind, home string) bool {
+// followHereOnce runs pool.Follow over this kind's sessions, and returns the session that runs under
+// this command, once it is added; "" until then.
+func followHereOnce(ctx context.Context, kind, home string) string {
 	env, err := newEnv()
 	if err != nil {
-		return false
+		return ""
 	}
 	provider, err := agents.ProviderFor(allProviders(), kind)
 	if err != nil {
-		return false
+		return ""
 	}
 	providers := []agents.Provider{provider}
 	idx := agents.Discover(ctx, env, providers)
 	if pool.Follow(ctx, env, providers, idx, home, time.Now()) != nil {
-		return false
+		return ""
 	}
 	table, err := env.Procs(ctx)
 	if err != nil {
-		return false
+		return ""
 	}
 	added := pool.AddedIDs(home)()
 	self := selfPID()
@@ -253,11 +266,83 @@ func followHereOnce(ctx context.Context, kind, home string) bool {
 		}
 		for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
 			if pid == self {
-				return true
+				return s.ID
 			}
 		}
 	}
-	return false
+	return ""
+}
+
+// saidID says which session the agent this command started is, in one line on standard error:
+// "Shared as laptop/cc-9b2e11c7". Whoever started the run needs it to read, message, or resume that
+// session later; anyone else finds it with `context-drop list`. When a person is at the terminal the
+// line comes at the end, under the agent's last output, since printing while an agent draws its
+// interface would draw over it. When the output is captured (an agent or a script ran this), it comes
+// as soon as the session is known, so a caller that put the run in the background has it while the
+// agent works, and again at the end if the agent has moved on to another session since.
+type saidID struct {
+	out     io.Writer
+	machine string
+	// now says to print as soon as the session is known, rather than only at the end.
+	now bool
+
+	mu          sync.Mutex
+	first, said string
+}
+
+// found is told the agent's session each time it is seen.
+func (s *saidID) found(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.first == "" {
+		s.first = id
+	}
+	if s.now && s.said == "" {
+		s.say(id)
+	}
+}
+
+// finish prints the session the agent ended on, if it was not the last thing said: the newest session
+// of the conversation it started as, since a /clear gives it a new ID. Nothing is printed when no
+// session was ever found.
+func (s *saidID) finish(home string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.first == "" {
+		return
+	}
+	if last := latestInChat(home, s.first); last != s.said {
+		s.say(last)
+	}
+}
+
+func (s *saidID) say(id string) {
+	fmt.Fprintf(s.out, "Shared as %s/%s\n", s.machine, id)
+	s.said = id
+}
+
+// latestInChat follows a conversation from id to the newest session the daemon added for it: the one
+// its agent moved on to after each /clear, and not its forks.
+func latestInChat(home, id string) string {
+	list, err := pool.LoadAdded(home)
+	if err != nil {
+		return id
+	}
+	for seen := map[string]bool{id: true}; ; {
+		i := slices.IndexFunc(list, func(a pool.AddedAgent) bool { return a.From == id && !a.Fork && !seen[a.ID] })
+		if i < 0 {
+			return id
+		}
+		id = list[i].ID
+		seen[id] = true
+	}
+}
+
+// errIsTerminal reports whether standard error is a terminal, so a person is reading it. A seam for
+// tests.
+var errIsTerminal = func(cmd *cobra.Command) bool {
+	f, ok := cmd.ErrOrStderr().(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // daemonRunning reports whether this machine's daemon service is up, to take over following.

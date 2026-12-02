@@ -13,6 +13,7 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
+	"github.com/spf13/cobra"
 )
 
 // agentRuns stands in for the agent `context-drop claude` runs in the terminal: it records the
@@ -327,5 +328,90 @@ func TestAHarnessStartedHereIsNotFollowedWithoutItsStartTime(t *testing.T) {
 	}
 	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 0 {
 		t.Fatalf("following %+v with no start time to know the process by", procs)
+	}
+}
+
+// runHereWithClear starts `context-drop claude` with no daemon, gives its agent a session, then a
+// /clear, and returns the two sessions and what the command said on standard error.
+func runHereWithClear(t *testing.T, atTerminal bool) (first, second, stderr string) {
+	t.Helper()
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon, oldTerminal := hereFollowSoon, errIsTerminal
+	hereFollowSoon = 5 * time.Millisecond
+	errIsTerminal = func(*cobra.Command) bool { return atTerminal }
+	t.Cleanup(func() { hereFollowSoon, errIsTerminal = oldSoon, oldTerminal })
+
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	under := func() {
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+	}
+	waitAdded := func(id string) {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), id) {
+				return
+			}
+		}
+		t.Errorf("%s was not added: %v", id, pool.AddedIDs(home)())
+	}
+	agentRuns(t, 0, func() {
+		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
+		under()
+		waitAdded(first)
+		second = f.claude(t, 51, "22222222-bbbb", "/work/app") // /clear
+		under()
+		waitAdded(second)
+	})
+	_, stderr, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return first, second, stderr
+}
+
+// A person at the terminal gets one line at the end, naming the session the agent ended on.
+func TestAHarnessStartedHereNamesItsSessionAtTheEndForAPerson(t *testing.T) {
+	first, second, stderr := runHereWithClear(t, true)
+	if strings.Count(stderr, "Shared as ") != 1 || !strings.HasSuffix(stderr, "Shared as laptop/"+second+"\n") || strings.Contains(stderr, first) {
+		t.Fatalf("stderr = %q, want one line at the end naming %s", stderr, second)
+	}
+}
+
+// An agent or script capturing the output gets the session as soon as it is known, and the newer one
+// at the end when the agent has moved on.
+func TestAHarnessStartedHereNamesItsSessionAtOnceWhenCaptured(t *testing.T) {
+	first, second, stderr := runHereWithClear(t, false)
+	i, j := strings.Index(stderr, "Shared as laptop/"+first+"\n"), strings.Index(stderr, "Shared as laptop/"+second+"\n")
+	if i < 0 || j < i || strings.Count(stderr, "Shared as ") != 2 {
+		t.Fatalf("stderr = %q, want %s, then %s", stderr, first, second)
+	}
+}
+
+// With no session found, nothing is named: a guess would be worse than nothing.
+func TestAHarnessStartedHereNamesNothingWithoutASession(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	agentRuns(t, 0, nil)
+	_, stderr, err := executeRoot(t, "claude")
+	if err != nil || strings.Contains(stderr, "Shared as ") {
+		t.Fatalf("stderr = %q, %v", stderr, err)
 	}
 }
