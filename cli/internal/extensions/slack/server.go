@@ -958,15 +958,12 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	dm := ev.ChannelType == "im"
 	var agents []string
 	replyRef := ref(ev.Channel, "")
-	routeTS := "" // the conversation the agents were found under: the thread, or the DM itself
 	if threaded {
 		agents = e.routed(org, ev.Channel, ev.ThreadTS)
 		replyRef = ref(ev.Channel, ev.ThreadTS)
-		routeTS = ev.ThreadTS
 	}
 	if len(agents) == 0 && dm {
 		agents = e.routed(org, ev.Channel, "")
-		routeTS = ""
 	}
 	if len(agents) == 0 && !dm {
 		return // a channel message no agent is waiting on: pull only
@@ -1013,7 +1010,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		}
 	}
 	if len(gone) > 0 {
-		if err := e.unroute(org, ev.Channel, routeTS, gone); err != nil {
+		if err := e.unroute(org, ev.Channel, ev.ThreadTS, dm, gone); err != nil {
 			e.host.Log().Warn("slack unroute", "err", err)
 		}
 		notice(endedNotice(gone, len(gone) == len(agents)))

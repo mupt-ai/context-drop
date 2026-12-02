@@ -289,6 +289,42 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	}
 }
 
+func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
+	o, fs, laptop, c := slackOrg(t)
+	out, err := c.Send(context.Background(), pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000AVY/")
+	laptop.mu.Lock()
+	laptop.agents = nil
+	laptop.mu.Unlock()
+	ended := func() int {
+		n := 0
+		for _, m := range fs.called("chat.postMessage") {
+			if strings.Contains(m["text"].(string), "has ended") {
+				n++
+			}
+		}
+		return n
+	}
+	// A reply in the thread the agent started, then one at the top of the DM: told once, not twice.
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000050.000000", "thread_ts": ts})
+	waitFor(t, "the notice that the agent ended", func() bool { return ended() == 1 })
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "hello?", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000051.000000"})
+	waitFor(t, "the DM to say no agent is waiting", func() bool {
+		for _, m := range fs.called("chat.postMessage") {
+			if strings.Contains(m["text"].(string), "No agent is waiting") {
+				return true
+			}
+		}
+		return false
+	})
+	if n := ended(); n != 1 {
+		t.Fatalf("%d ended notices, want one", n)
+	}
+}
+
 func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
