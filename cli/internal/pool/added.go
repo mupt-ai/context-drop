@@ -61,6 +61,9 @@ type SharedProcess struct {
 	Added   time.Time `json:"added"`
 	// Session is the added session the process holds, or held last.
 	Session string `json:"session,omitempty"`
+	// Launcher marks a command that started an agent itself (FollowProcess), not an agent: what is
+	// shared is the agent it started, the nearest session running under it.
+	Launcher bool `json:"launcher,omitempty"`
 }
 
 // CarriedOn returns the IDs in list that the daemon added because they carry id on, directly or
@@ -196,8 +199,10 @@ func LoadProcesses(home string) ([]SharedProcess, error) {
 }
 
 // FollowProcess starts following one process, leaving everything else in the file as it is: for a
-// command that starts an agent itself, before the agent has a session to add.
+// command that starts an agent itself, before the agent has a session to add. The process is that
+// command's own, a launcher, and the agent it starts is shared.
 func FollowProcess(home string, p SharedProcess) error {
+	p.Launcher = true
 	return updateAdded(home, func(f *addedFile) bool {
 		if slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
 			return false
