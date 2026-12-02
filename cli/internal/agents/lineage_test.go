@@ -200,6 +200,9 @@ func TestForksOfCodexPiMuseAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
 
 	// OpenCode: fork.sessionID in the session's info. Discover remembers what the list said; a
 	// session not in it is asked for. A subagent has parentID and no fork.
+	// openCodeForks is process-wide; start and end this case with it empty.
+	openCodeForks.Clear()
+	t.Cleanup(openCodeForks.Clear)
 	var asked []string
 	ocEnv := &Env{Home: home, Getenv: func(string) string { return "" },
 		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
