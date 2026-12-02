@@ -425,6 +425,55 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 	}
 }
 
+// A daemon from v0.19.0 removes a launcher's entry written while it scans, taking the launcher for a
+// process that has ended. The launcher writes it back before each look, so its agent is still shared.
+func TestAHarnessStartedHereIsSharedWhenADaemonDropsItsEntry(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon := hereFollowSoon
+	hereFollowSoon = 5 * time.Millisecond
+	t.Cleanup(func() { hereFollowSoon = oldSoon })
+
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	var session string
+	agentRuns(t, 0, func() {
+		// The old daemon's scan takes the entry away before the agent has a session.
+		dropped := func(p pool.SharedProcess) bool { return p.Launcher }
+		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Unfollow: dropped}); err != nil {
+			t.Error(err)
+		}
+		if procs, _ := pool.LoadProcesses(home); len(procs) != 0 {
+			t.Errorf("entry not dropped: %+v", procs)
+		}
+		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), session) {
+				return
+			}
+		}
+		t.Errorf("the session was not added after the entry was dropped: added %v", pool.AddedIDs(home)())
+	})
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(pool.AddedIDs(home)(), session) || !strings.Contains(errOut, "Shared as laptop/"+session) {
+		t.Fatalf("added %v, stderr %q; want %s shared and named", pool.AddedIDs(home)(), errOut, session)
+	}
+}
+
 func TestAHarnessStartedHereSaysWhyWhenMembershipCannotBeRead(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "claude")
 	path := filepath.Join(f.home, ".context-drop", "org.json")

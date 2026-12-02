@@ -127,9 +127,10 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		return fmt.Errorf("%s isn't installed here: no `%s` on your PATH", harnessNames[kind], argv[0])
 	}
 	argv[0] = path
-	if home, machine, shared := shareHere(cmd, env, kind); shared {
+	if home, machine, self, shared := shareHere(cmd, env, kind); shared {
 		said := &saidID{out: cmd.ErrOrStderr(), machine: machine, now: !errIsTerminal(cmd)}
 		l := newLaunch(cmd.Context(), kind, home)
+		l.self = self
 		stop := followHere(cmd.Context(), l, said.found)
 		defer func() {
 			stop()
@@ -153,17 +154,17 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 // none under this process; followHere finds those another way (launch.claim). Nothing here stops the
 // agent from starting. It returns the Context Drop home and this machine's name in the org when the
 // agent's session is to be shared.
-func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine string, shared bool) {
+func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine string, self pool.SharedProcess, shared bool) {
 	errOut := cmd.ErrOrStderr()
 	m, isJoined, err := joined()
 	switch {
 	case err != nil:
 		// In an org, perhaps, with a membership file that cannot be read: say that, not "join one".
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
-		return "", "", false
+		return "", "", self, false
 	case !isJoined:
 		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `context-drop setup` to join one.")
-		return "", "", false
+		return "", "", self, false
 	}
 	home, err = localhome.Ensure()
 	if err == nil {
@@ -173,18 +174,19 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine 
 		if !ok || proc.Start.IsZero() {
 			err = errors.New("could not read when this command started, so its agent cannot be told from a later process")
 		} else {
-			err = pool.FollowProcess(home, pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()})
+			self = pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()}
+			err = pool.FollowProcess(home, self)
 		}
 	}
 	if err != nil {
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
-		return "", "", false
+		return "", "", self, false
 	}
 	// What is about to happen, not what has: the line that says it is shared names the session, once
 	// there is one (saidID), and if there never is, the last line says so.
 	fmt.Fprintf(errOut, "This session will be shared with %s as %s.\n", m.Org, m.Machine)
 	warnDaemon(cmd, true)
-	return home, m.Machine, true
+	return home, m.Machine, self, true
 }
 
 // How often followHere looks for the agent's session: quickly while it is coming up, then at the
@@ -250,6 +252,12 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	}
 	providers := []agents.Provider{provider}
 	idx := agents.Discover(ctx, env, providers)
+	// This command's entry, written again: a daemon from v0.19.0 removes one written while it scans,
+	// taking it for a process that has ended. Writing it back before this look's Follow keeps the
+	// agent's session shared whichever daemon runs.
+	if l.self.PID != 0 && pool.FollowProcess(l.home, l.self) != nil {
+		return ""
+	}
 	if pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
 		return ""
 	}
@@ -285,7 +293,9 @@ func runsUnder(table map[int]agents.Process, pid, ancestor int) bool {
 // Codex's app-server, and OpenCode's to its service.
 type launch struct {
 	kind, home, dir string
-	at              time.Time
+	// self is this command's entry in shared.json, which the agent it starts is shared through.
+	self pool.SharedProcess
+	at   time.Time
 	// before are the sessions that are not this agent's to claim: those of its kind that were there
 	// already, and any that appeared while it could not be told whose they were.
 	before map[string]bool
