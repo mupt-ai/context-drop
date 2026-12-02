@@ -116,6 +116,10 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, opts.Args) {
 		if opts.Kind == OpenCode {
 			argv = append(argv, "--prompt")
+		} else {
+			// After "--" the prompt is read as the prompt even when it is a word Codex knows as a
+			// command (help, resume) or starts with "-".
+			argv = append(argv, "--")
 		}
 		argv = append(argv, opts.Prompt)
 	}

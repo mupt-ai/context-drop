@@ -106,8 +106,12 @@ func newStartCommand() *cobra.Command {
 					started = res.Session.ID
 				}
 				msg := fmt.Sprintf("started %s in %s, but it is %s", started, where, screenAdvice(screen, trust))
-				if prompt != "" {
+				if prompt != "" && !atLaunch {
 					return fmt.Errorf("%s; the prompt was not sent", msg)
+				}
+				if prompt != "" {
+					// It is on the agent's command line, and goes once the screen is answered.
+					msg += "; the prompt is sent once that is answered"
 				}
 				fmt.Fprintln(cmd.ErrOrStderr(), msg)
 				if asJSON {
