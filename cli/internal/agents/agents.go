@@ -130,11 +130,14 @@ type SendOptions struct {
 }
 
 // senderLine opens a message with who sent it, so an agent of any kind knows
-// the message is not from its user and where to answer.
+// the message is not from its user and where to answer. It says a reply is only
+// for something to say: agents told how to reply answered every message, even
+// an acknowledgement, and each answer can cost the other agent a turn.
 func senderLine(opts SendOptions) string {
 	switch {
 	case strings.TrimSpace(opts.ReplyTo) != "":
-		return fmt.Sprintf("[context-drop] Agent %s, not your user. Reply: context-drop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
+		return fmt.Sprintf("[context-drop] Agent %s, not your user. Reply only if you have something it needs (an answer, a result, a question), "+
+			"not to acknowledge: context-drop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
 	case strings.TrimSpace(opts.From) != "":
 		return fmt.Sprintf("[context-drop] From %s.", strings.TrimSpace(opts.From))
 	}
