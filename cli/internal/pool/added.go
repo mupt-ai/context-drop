@@ -16,10 +16,13 @@ type AddedAgent struct {
 	// ID is the session's ID on this machine, like cc-49901f7f.
 	ID    string    `json:"id"`
 	Added time.Time `json:"added"`
-	// From is the added session this one carries on, when the daemon added it for that (Follow): the
-	// session its agent held before, or the one it was forked from. Taking that session off the
-	// network takes this one off too. Empty for a session a person added.
+	// From is the added session this one came from, when the daemon added it for that (Follow): the
+	// session its agent held before a /clear, or the one it was forked from. Empty for a session a
+	// person added.
 	From string `json:"from,omitempty"`
+	// Fork says it was forked from From: a separate conversation, which is taken on and off the network
+	// on its own. Without it, it and From are one conversation under two IDs (SameChat).
+	Fork bool `json:"fork,omitempty"`
 }
 
 // AddedPath is where the added agents are kept under the Context Drop home. The daemon reads it on every
@@ -66,19 +69,27 @@ type SharedProcess struct {
 	Launcher bool `json:"launcher,omitempty"`
 }
 
-// CarriedOn returns the IDs in list that the daemon added because they carry id on, directly or
-// through one another: what its agent held next after a /clear, and its forks.
-func CarriedOn(list []AddedAgent, id string) []string {
+// SameChat returns the other IDs in list that are the same conversation as id: the sessions its agent
+// held before and after each /clear, which the daemon added for it, in either direction. A fork is a
+// conversation of its own, and is not among them, nor is anything reached only through one.
+func SameChat(list []AddedAgent, id string) []string {
 	var out []string
-	for from := []string{id}; len(from) > 0; {
-		var next []string
+	seen := map[string]bool{id: true}
+	for next := []string{id}; len(next) > 0; {
+		var more []string
 		for _, a := range list {
-			if a.From != "" && slices.Contains(from, a.From) && a.ID != id && !slices.Contains(out, a.ID) {
-				out = append(out, a.ID)
-				next = append(next, a.ID)
+			if a.From == "" || a.Fork {
+				continue
+			}
+			for _, pair := range [][2]string{{a.From, a.ID}, {a.ID, a.From}} {
+				if slices.Contains(next, pair[0]) && !seen[pair[1]] {
+					seen[pair[1]] = true
+					out = append(out, pair[1])
+					more = append(more, pair[1])
+				}
 			}
 		}
-		from = next
+		next = more
 	}
 	return out
 }
@@ -130,7 +141,7 @@ func SaveAdded(home string, list []AddedAgent, live func(id string) bool, now ti
 type SharedChange struct {
 	// Add are sessions to add. One that is already added stays as it is.
 	Add []AddedAgent
-	// Remove are sessions to take off, each with the sessions that carry it on (CarriedOn), and
+	// Remove are sessions to take off, each with the rest of its conversation (SameChat), and
 	// RemoveAll takes off every one. What is taken off is remembered, so nothing adds it back.
 	Remove    []string
 	RemoveAll bool
@@ -153,7 +164,7 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		gone := map[string]bool{}
 		for _, id := range change.Remove {
 			gone[id] = true
-			for _, also := range CarriedOn(f.Agents, id) {
+			for _, also := range SameChat(f.Agents, id) {
 				gone[also] = true
 			}
 		}

@@ -221,11 +221,11 @@ func (n *network) add(id string) bool {
 	return true
 }
 
-// remove takes a session off, with the sessions the daemon added because they carry it on (its agent's
-// next conversation after a /clear, its forks): a person who shared one session and takes it back means
-// the work, whatever ID it has now. also lists those.
+// remove takes a session off with the rest of its conversation: the sessions its agent held before and
+// after each /clear. A person who shared a chat and takes it back means the chat, whichever of its IDs
+// they name. Its forks are chats of their own and stay. also lists the others taken off.
 func (n *network) remove(id string) bool {
-	also := pool.CarriedOn(n.added, id)
+	also := pool.SameChat(n.added, id)
 	before := len(n.added)
 	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id || slices.Contains(also, a.ID) })
 	if len(n.added) == before {
@@ -243,7 +243,7 @@ func (n *network) alsoTook() string {
 	}
 	also := strings.Join(n.also, ", ")
 	n.also = nil
-	return " Also took off " + also + ", which carried it on."
+	return " Also took off " + also + ", the same conversation under another ID."
 }
 
 // following notes the process a just-shared session runs in, when it is one to follow (agents.Holder).
@@ -381,11 +381,11 @@ func newUnshareCommand() *cobra.Command {
 		Use:   "unshare (TARGET | DIR)... | --all-agents | --all-folders",
 		Short: "Take agents on this machine, or a shared folder, off the org's network",
 		Long: "Take back `context-drop share`: the org can no longer list, read, or message the agent, as if it were\n" +
-			"not there, and it stays off until it is shared again. The sessions that carry it on go with it: the one\n" +
-			"its agent moved to after a /clear, and its forks. TARGET is as for share, `self` included. An agent in\n" +
-			"a folder this machine shares stays shared until the folder is taken off: `context-drop unshare DIR`,\n" +
-			"with the folder written as a path. On a machine that shares every agent, `context-drop setup` changes\n" +
-			"that.\n\n" +
+			"not there, and it stays off until it is shared again. The whole conversation goes, whichever of its IDs\n" +
+			"you name: the sessions before and after each /clear. Its forks are their own and stay. TARGET is as\n" +
+			"for share, `self` included. An agent in a folder this machine shares stays shared until the folder is\n" +
+			"taken off: `context-drop unshare DIR`, with the folder written as a path. On a machine that shares\n" +
+			"every agent, `context-drop setup` changes that.\n\n" +
 			"--all-agents takes off every agent added by hand and leaves shared folders as they are; --all-folders\n" +
 			"takes off every shared folder and leaves the added agents. Give both to share nothing by hand.",
 		RunE: func(cmd *cobra.Command, args []string) error {

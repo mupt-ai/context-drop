@@ -13,15 +13,32 @@ import (
 // Lineage is a provider that can tell which sessions a session continues: the one it was forked
 // from, or the one it replaced when its agent cleared, compacted, or resumed into a new ID.
 type Lineage interface {
-	// Ancestors returns those sessions' native IDs, nearest first; none for a session that began
-	// from nothing, or whose record cannot be read.
-	Ancestors(env *Env, s Session) []string
+	// Ancestors returns those sessions, nearest first; none for a session that began from nothing,
+	// or whose record cannot be read.
+	Ancestors(env *Env, s Session) []Ancestor
 }
 
-// AncestorIDs returns the IDs of the sessions s continues, nearest first, when its provider records
-// them. `share` adds one session, and a fork of it opened in another terminal is a new session: this
-// is how the fork is known to be the same work.
-func AncestorIDs(providers []Provider, env *Env, s Session) []string {
+// Ancestor is one session another came from.
+type Ancestor struct {
+	NativeID string
+	// Fork says the next session along was forked from this one: a new conversation that starts with
+	// its history. Otherwise the next one is the same conversation under a new ID (a /clear, a
+	// compaction, a resume).
+	Fork bool
+}
+
+// Link is a session that s came from, as AncestorIDs gives it.
+type Link struct {
+	ID string
+	// Fork says the next session towards s (s itself, for the nearest) was forked from this one, as
+	// Ancestor.Fork does.
+	Fork bool
+}
+
+// AncestorIDs returns the sessions s continues, nearest first, when its provider records them.
+// `share` adds one session, and a fork of it opened in another terminal is a new session: this is how
+// the fork is known to have come from it.
+func AncestorIDs(providers []Provider, env *Env, s Session) []Link {
 	p, err := ProviderFor(providers, s.Agent)
 	if err != nil {
 		return nil
@@ -30,11 +47,11 @@ func AncestorIDs(providers []Provider, env *Env, s Session) []string {
 	if !ok {
 		return nil
 	}
-	var ids []string
-	for _, native := range l.Ancestors(env, s) {
-		ids = append(ids, MakeID(s.Agent, native))
+	var links []Link
+	for _, a := range l.Ancestors(env, s) {
+		links = append(links, Link{ID: MakeID(s.Agent, a.NativeID), Fork: a.Fork})
 	}
-	return ids
+	return links
 }
 
 // Claude Code writes, near the top of a session's transcript, one "derived-from" record that lists
@@ -59,10 +76,10 @@ type claudeLineage struct {
 	lines  int
 	// final is set once the record is found, or enough lines have gone by that there is none.
 	final     bool
-	ancestors []string
+	ancestors []Ancestor
 }
 
-func (claudeProvider) Ancestors(_ *Env, s Session) []string {
+func (claudeProvider) Ancestors(_ *Env, s Session) []Ancestor {
 	if s.Subagent || s.Transcript == "" {
 		return nil
 	}
@@ -138,8 +155,9 @@ func claudeLineageScan(path, own string, seen claudeLineage) claudeLineage {
 			continue
 		}
 		for i := len(record.Sessions) - 1; i >= 0; i-- {
+			// Each entry's via says how the session after it came from it.
 			if from := record.Sessions[i]; claudeLineageVia[from.Via] && from.ID != "" && from.ID != own {
-				seen.ancestors = append(seen.ancestors, from.ID)
+				seen.ancestors = append(seen.ancestors, Ancestor{NativeID: from.ID, Fork: from.Via == "fork"})
 			}
 		}
 		seen.final = true
