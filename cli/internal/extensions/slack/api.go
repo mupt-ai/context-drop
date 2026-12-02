@@ -116,11 +116,8 @@ type Install struct {
 
 // Exchange trades an OAuth code for the workspace's bot token.
 func Exchange(ctx context.Context, base, clientID, clientSecret, code, redirect string) (Install, error) {
-	if base == "" {
-		base = DefaultAPI
-	}
 	form := url.Values{"code": {code}, "redirect_uri": {redirect}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/oauth.v2.access", strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, Client{Base: base}.base()+"/oauth.v2.access", strings.NewReader(form.Encode()))
 	if err != nil {
 		return Install{}, err
 	}
@@ -187,10 +184,7 @@ type Person struct {
 // ExchangeUser trades a sign-in code for the signed-in person's identity: their user ID, workspace, and
 // name, from Slack's OpenID Connect token and userInfo endpoints. The access token is used once and not kept.
 func ExchangeUser(ctx context.Context, base, clientID, clientSecret, code, redirect string) (Person, error) {
-	if base == "" {
-		base = DefaultAPI
-	}
-	base = strings.TrimRight(base, "/")
+	base = Client{Base: base}.base()
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirect}, "client_id": {clientID}, "client_secret": {clientSecret}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/openid.connect.token", strings.NewReader(form.Encode()))
 	if err != nil {
@@ -244,24 +238,25 @@ func Verify(secret string, h http.Header, body []byte, now time.Time) error {
 	if d := now.Sub(time.Unix(sec, 0)); d > MaxSkew || d < -MaxSkew {
 		return errors.New("request timestamp is too old")
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	fmt.Fprintf(mac, "v0:%s:%s", ts, body)
-	want := "v0=" + hex.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(want), []byte(h.Get("X-Slack-Signature"))) {
+	if !hmac.Equal([]byte(signature(secret, ts, body)), []byte(h.Get("X-Slack-Signature"))) {
 		return errors.New("bad signature")
 	}
 	return nil
 }
 
-// Sign makes the signature headers Verify accepts, for tests and local tools.
+// Sign makes the signature headers Verify accepts, for tests.
 func Sign(secret string, body []byte, now time.Time) http.Header {
 	ts := strconv.FormatInt(now.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(secret))
-	fmt.Fprintf(mac, "v0:%s:%s", ts, body)
 	h := http.Header{}
 	h.Set("X-Slack-Request-Timestamp", ts)
-	h.Set("X-Slack-Signature", "v0="+hex.EncodeToString(mac.Sum(nil)))
+	h.Set("X-Slack-Signature", signature(secret, ts, body))
 	return h
+}
+
+func signature(secret, ts string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	fmt.Fprintf(mac, "v0:%s:%s", ts, body)
+	return "v0=" + hex.EncodeToString(mac.Sum(nil))
 }
 
 // Manifest is the Slack app manifest for a Context Drop server at base. Slack sends events to

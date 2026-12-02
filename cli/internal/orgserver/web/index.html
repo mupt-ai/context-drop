@@ -11,6 +11,10 @@
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/chat.css">
+<link rel="stylesheet" href="/select.css">
+<link rel="stylesheet" href="/avatar.css">
+<script src="/select.js" defer></script>
+<script src="/avatar.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/chat.js" defer></script>
 </head>
@@ -27,7 +31,13 @@
   <symbol id="i-updown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
   <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="m4 16-2 4h20l-2-4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 7h.01M7 17h.01M12 7h5m-5 10h5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.2 6.8a2.6 2.6 0 0 0-3.7-3.7L4 16.6V20h3.4z"/><path d="m15 5 4 4"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
   <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
   <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></symbol>
   <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
@@ -124,11 +134,10 @@
           <div class="row" id="device-runs-row"><span class="faint">Runs</span><strong id="device-runs"></strong></div>
           <div class="row"><span class="faint">Requested</span><strong id="device-when"></strong></div>
           <div class="row"><span class="faint" id="device-org-label">Org</span>
-            <label class="select" id="device-pick">
-              <span class="sr-only">Org</span>
+            <div class="select" id="device-pick">
               <select id="device-org" aria-labelledby="device-org-label"></select>
               <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
-            </label>
+            </div>
             <strong id="device-only-new" hidden>A New Org</strong>
           </div>
         </div>
@@ -216,6 +225,7 @@
           <li id="nav-people"><a class="nav-item" href="#people" data-view="people"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>People</span><span class="count" id="n-people"></span></a></li>
           <li><a class="nav-item" href="#connections" data-view="connections"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connections</span><span class="count" id="n-conn"></span></a></li>
           <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
+          <li id="nav-org-settings" hidden><a class="nav-item" href="#org-settings" data-view="org-settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a></li>
         </ul>
       </div>
       <div class="sb-group">
@@ -223,7 +233,7 @@
         <ul>
           <li><button type="button" class="nav-item" id="intro-open"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span>What Agents Can Do</span></button></li>
           <li><a class="nav-item" href="https://docs.contextdrop.dev" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>Documentation</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
-          <li><a class="nav-item" href="https://github.com/mupt-ai/context-drop" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
+          <li><a class="nav-item" href="https://github.com/mupt-ai/context-drop" target="_blank" rel="noopener noreferrer"><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span><svg class="icon out" aria-hidden="true"><use href="#i-out"/></svg></a></li>
         </ul>
       </div>
     </nav>
@@ -236,6 +246,7 @@
         </button>
         <div class="menu up" id="account-menu" role="menu" aria-label="Account" hidden>
           <div class="menu-label" id="account-tailnet" hidden>Signed In Through Tailscale</div>
+          <a class="menu-item" role="menuitem" href="#settings/profile" id="account-settings" hidden><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
           <a class="menu-item" role="menuitem" href="/new" id="account-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create an Org</span></a>
           <button class="menu-item" role="menuitem" type="button" id="account-signout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign Out</span></button>
         </div>
@@ -247,13 +258,36 @@
     <div id="error" class="notice error" role="alert" hidden></div>
 
     <section id="v-agents" class="page" hidden>
-      <div class="page-head">
+      <div class="page-head agents-head">
         <div class="heading">
           <h1>Agents</h1>
-          <span class="help">
-            <button type="button" aria-label="About Agents" aria-describedby="tip-agents"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-agents">Every agent the org's machines share. Select one to read its transcript.</span>
-          </span>
+        </div>
+        <div id="agents-filters" class="agent-filters" role="search" aria-label="Agents" hidden>
+          <div class="agent-filter agent-search">
+            <label class="sr-only" for="agents-search">Search agents</label>
+            <input id="agents-search" class="input" type="search" placeholder="Search agents">
+          </div>
+          <div class="agent-filter">
+            <label class="sr-only" for="agents-machine">Machine</label>
+            <div class="select">
+              <select id="agents-machine"><option value="">All machines</option></select>
+              <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+            </div>
+          </div>
+          <div class="agent-filter">
+            <label class="sr-only" for="agents-harness">Harness</label>
+            <div class="select">
+              <select id="agents-harness"><option value="">All harnesses</option></select>
+              <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+            </div>
+          </div>
+          <div class="agent-filter">
+            <label class="sr-only" for="agents-status">Status</label>
+            <div class="select">
+              <select id="agents-status"><option value="">All statuses</option></select>
+              <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+            </div>
+          </div>
         </div>
         <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label"></span></button></div>
       </div>
@@ -262,12 +296,17 @@
         <div class="tile"><dt>Working Now</dt><dd id="t-working"></dd><div class="detail" id="t-working-d"></div></div>
         <div class="tile"><dt>Machines Online</dt><dd id="t-machines"></dd><div class="detail" id="t-machines-d"></div></div>
       </dl>
-      <div class="panel" id="agents-panel">
-        <table id="agents-table" class="agents">
-          <thead><tr><th>Agent</th><th>Status</th><th>Active</th><th>Folder</th><th>Name</th></tr></thead>
-          <tbody id="agents-rows"></tbody>
-        </table>
+      <div id="agents-summary" class="agent-summary" hidden>
+        <span id="agents-count" role="status"></span>
+        <button id="agents-clear" type="button" class="btn sm" hidden>Clear filters</button>
       </div>
+      <div id="agents-panel" class="agent-groups"></div>
+      <template id="agents-table-template">
+        <table class="agents">
+          <thead><tr><th scope="col" class="agent-group-head"><span class="agent-group-avatar"></span><span class="agent-group-name"></span><span class="agent-group-detail"></span></th><th scope="col">Status</th><th scope="col">Active</th><th scope="col">Folder</th><th scope="col">Name</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </template>
       <div id="agents-empty" class="empty" hidden></div>
     </section>
 
@@ -287,13 +326,8 @@
       </div>
       <div class="chat-list">
         <div class="chat-list-head">
-          <div class="heading">
-            <h1>Messages</h1>
-            <span class="help">
-              <button type="button" aria-label="About Messages" aria-describedby="tip-messages"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-              <span class="tip tip-messages" role="tooltip" id="tip-messages"></span>
-            </span>
-          </div>
+          <h1 class="sr-only">Messages</h1>
+          <div class="chat-all-band" id="chat-all-band"></div>
           <label class="chat-search">
             <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
             <input id="chat-search" class="input" type="search" placeholder="Search" aria-label="Search agents and messages" autocomplete="off" spellcheck="false">
@@ -303,15 +337,24 @@
         <nav class="chat-rows" id="chat-rows" aria-label="Conversations"></nav>
       </div>
       <div class="chat-main">
+        <div class="chat-head">
+          <a class="icon-btn chat-back" href="#messages" aria-label="Back to Conversations"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></a>
+          <div class="chat-day" id="chat-day" aria-hidden="true" hidden></div>
+        </div>
         <div id="chat-error" class="notice error" role="alert" hidden></div>
-        <header class="chat-head" id="chat-head"></header>
-        <div class="chat-day" id="chat-day" aria-hidden="true"><span></span></div>
         <div class="chat-scroll" id="chat-scroll" tabindex="-1">
           <div class="chat-thread" id="chat-thread" role="log" aria-label="Messages"></div>
         </div>
         <button type="button" class="chat-jump" id="chat-jump" hidden><svg class="icon" aria-hidden="true"><use href="#i-latest"/></svg><span id="chat-jump-text"></span></button>
       </div>
-      <aside class="chat-side" id="chat-side" aria-label="About This Conversation" hidden></aside>
+      <button type="button" class="icon-btn chat-details-toggle" id="chat-details-toggle" aria-label="Show Details" aria-expanded="false" aria-controls="chat-side" hidden><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
+      <aside class="chat-side" id="chat-side" aria-label="About This Conversation" hidden>
+        <div class="side-head" id="chat-side-head">
+          <input type="search" id="chat-side-search" class="input" placeholder="Search messages" aria-label="Search this conversation" aria-controls="chat-side-results" autocomplete="off">
+          <div id="chat-side-results" role="group" aria-label="Messages Found" hidden></div>
+        </div>
+        <div id="chat-side-agents"></div>
+      </aside>
     </section>
 
     <section id="v-machines" class="page" hidden>
@@ -377,16 +420,6 @@
           <tbody id="person-invite-rows"></tbody>
         </table></div>
       </section>
-      <section class="section" id="delete-org" hidden>
-        <div class="heading">
-          <h2>Delete Org</h2>
-          <span class="help">
-            <button type="button" aria-label="About Delete Org" aria-describedby="tip-delete-org"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-delete-org">Removes the org for everyone. Its machines stop working, and its people, invites, mods, connections, and activity are deleted. This can't be undone.</span>
-          </span>
-        </div>
-        <button type="button" class="btn outline sm" id="delete-org-btn"></button>
-      </section>
     </section>
 
     <section id="v-connections" class="page" hidden>
@@ -399,7 +432,7 @@
           </span>
         </div>
       </div>
-      <div class="panel" id="integrations"></div>
+      <div class="panel conns" id="integrations"></div>
       <div id="conn-empty" class="empty" hidden>
         <h3>Slack and Linear Are Off</h3>
         <p>Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on.</p>
@@ -427,6 +460,63 @@
         <p>Machines joining, people signing in, and messages between agents show here.</p>
       </div>
       <div class="more" id="activity-more-wrap" hidden><button type="button" class="btn outline sm" id="activity-more">Show Older</button></div>
+    </section>
+    <section id="v-org-settings" class="page" hidden>
+      <div class="page-head"><div class="heading"><h1>Settings</h1></div></div>
+      <div class="settings-stack">
+        <section class="settings-card org-card" aria-label="Org">
+          <div class="org-card-top" id="org-name-view">
+            <button type="button" class="org-photo-btn" id="org-photo-upload" aria-label="Change the org's photo" title="Change Photo"><span class="org-letter" id="org-photo-mark" aria-hidden="true"></span></button>
+            <div class="org-card-name">
+              <p class="clip" id="org-name-text"></p>
+            </div>
+            <button type="button" class="icon-btn" id="org-name-edit" aria-label="Edit Org Name" title="Edit Org Name"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg></button>
+          </div>
+          <form class="org-card-edit" id="org-name-form" hidden>
+            <label class="sr-only" for="org-name-input">Org Name</label>
+            <p class="org-card-sub">This name appears throughout the console and in the org switcher.</p>
+            <input class="input" id="org-name-input" maxlength="64" autocomplete="off" spellcheck="false" required>
+            <div class="org-card-actions">
+              <button type="submit" class="btn primary sm" id="org-name-save">Save Changes</button>
+              <button type="button" class="btn ghost sm" id="org-name-cancel">Cancel</button>
+            </div>
+          </form>
+          <div id="org-photo-error" class="notice error" role="alert" hidden></div>
+          <dl class="org-facts">
+            <div><dt>ID</dt><dd><code id="org-id-text"></code></dd></div>
+            <div><dt>Your Role</dt><dd>Owner</dd></div>
+            <div><dt>Photo</dt><dd class="org-photo-acts"><button type="button" class="link-btn" id="org-photo-change">Upload</button><button type="button" class="link-btn" id="org-photo-remove" hidden>Remove</button></dd></div>
+          </dl>
+        </section>
+        <section class="settings-card danger-card" id="delete-org" hidden>
+          <div class="heading">
+            <h2>Danger Zone</h2>
+            <span class="help">
+              <button type="button" aria-label="About Danger Zone" aria-describedby="tip-delete-org"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+              <span class="tip" role="tooltip" id="tip-delete-org">Removes the org for everyone. Its machines stop working, and its people, invites, mods, connections, and activity are deleted. This can't be undone.</span>
+            </span>
+          </div>
+          <button type="button" class="btn danger-outline sm" id="delete-org-btn">Delete Org</button>
+        </section>
+      </div>
+    </section>
+    </section>
+
+    <section id="v-settings" class="page personal-settings" hidden>
+      <div class="page-head"><h1>Personal Settings</h1></div>
+      <nav class="settings-nav" aria-label="Personal settings"><a href="#settings/profile" aria-current="page">Profile</a></nav>
+      <section class="settings-profile" aria-labelledby="settings-profile-title">
+        <h2 id="settings-profile-title">Profile Photo</h2>
+        <div class="photo-now">
+          <span class="avatar xl" id="settings-avatar" aria-hidden="true"></span>
+          <div class="photo-now-text"><strong id="settings-profile-name"></strong><p class="dialog-text">Shown beside your name and on machines assigned to you.</p></div>
+        </div>
+        <div id="settings-photo-error" class="notice error" role="alert" hidden></div>
+        <div class="settings-photo-actions">
+          <button type="button" class="btn primary" id="settings-photo-upload">Upload Photo</button>
+          <button type="button" class="btn ghost" id="settings-photo-remove" hidden>Remove Photo</button>
+        </div>
+      </section>
     </section>
   </main>
 </div>

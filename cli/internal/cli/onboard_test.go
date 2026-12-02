@@ -55,7 +55,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 		"✓ Joined acme as laptop\n",
 		"✓ Daemon running, sharing only agents you add, taking messages from anyone in the org\n",
 		"✓ Claude Code: MCP server (user scope, in ~/.claude.json)\n",
-		"✓ Codex: allow `context-drop reply` in ~/.codex/rules/context-drop.rules\n",
+		"✓ Codex: allow its commands in ~/.codex/rules/context-drop.rules\n",
 		"✓ Pi: extension in ~/.pi/agent/extensions/context-drop.ts\n",
 		"`context-drop share`",
 	} {
@@ -76,7 +76,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 			t.Errorf("did not run %q; ran:\n%s", want, ran)
 		}
 	}
-	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+	if !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[1]) {
 		t.Errorf("Claude Code does not allow reply")
 	}
 	if f.read(t, ".pi/agent/extensions/context-drop.ts") != string(agents.PiExtension) {
@@ -198,7 +198,7 @@ func TestSetupWithNoTerminalAndSomethingMissingChangesNothingAndPrintsTheCommand
 
 	// Changing a person's harness config takes their say-so, and the changes are listed for them.
 	_, _, err = executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token)
-	if err == nil || !strings.Contains(err.Error(), "  - Claude Code: allow `context-drop reply` in ~/.claude/settings.json\n") ||
+	if err == nil || !strings.Contains(err.Error(), "  - Claude Code: allow its tools and commands in ~/.claude/settings.json\n") ||
 		!strings.HasSuffix(err.Error(), "\n  context-drop setup --invite "+token+" --server "+server+" --name laptop --yes") {
 		t.Fatalf("setup with harness changes nobody agreed to: %v", err)
 	}

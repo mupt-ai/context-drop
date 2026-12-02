@@ -471,6 +471,10 @@ func (s *Store) ChatBatch(org, batch string) ([]ChatMessage, error) {
 // SearchChat returns the newest messages that hold q in what was said or in who said it, newest first.
 // Each comes back as the part of it around the first match.
 func (s *Store) SearchChat(org, q string) ([]ChatMessage, error) {
+	return s.searchChat(org, q, "")
+}
+
+func (s *Store) searchChat(org, q, conv string) ([]ChatMessage, error) {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {
 		return []ChatMessage{}, nil
@@ -482,7 +486,12 @@ func (s *Store) SearchChat(org, q string) ([]ChatMessage, error) {
 		where = append(where, `lower(`+col+`) LIKE ? ESCAPE '\'`)
 		args = append(args, like)
 	}
-	rows, err := s.db.Query(`SELECT `+chatColumns("")+` FROM chat_messages WHERE org = ? AND (`+strings.Join(where, " OR ")+`)
+	scope := ""
+	if conv != "" {
+		scope = " AND conv = ?"
+		args = append(args, conv)
+	}
+	rows, err := s.db.Query(`SELECT `+chatColumns("")+` FROM chat_messages WHERE org = ? AND (`+strings.Join(where, " OR ")+`)`+scope+`
 		ORDER BY id DESC LIMIT ?`, append(args, chatFound)...)
 	if err != nil {
 		return nil, err
@@ -625,7 +634,7 @@ func (s *Server) handleWebChatSearch(w http.ResponseWriter, r *http.Request, c w
 	if !ok {
 		return
 	}
-	msgs, err := s.store.SearchChat(org, r.URL.Query().Get("q"))
+	msgs, err := s.store.searchChat(org, r.URL.Query().Get("q"), r.URL.Query().Get("conv"))
 	if err != nil {
 		storeError(w, err)
 		return
