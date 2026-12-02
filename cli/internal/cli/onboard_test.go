@@ -94,8 +94,8 @@ func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 		// ran and wrote are the harness commands run and the files written, each "!" for must not.
 		ran, wrote []string
 	}{
-		"every agent, from my machines only, into Claude Code alone, without the reply rule or the briefing": {
-			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply", "--no-briefing"},
+		"every agent, from my machines only, into Claude Code alone, with nothing but the tools": {
+			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply", "--no-briefing", "--no-deliver"},
 			daemon: "--share-all --accept mine",
 			ran:    []string{"claude mcp add", "!codex mcp add"},
 			wrote:  []string{"!.claude/settings.json", "!.codex/rules/context-drop.rules"},
@@ -236,7 +236,7 @@ func TestSetupJSONGivesTheApprovalLinkAsSoonAsThereIsOneThenTheResult(t *testing
 	if d := done.Daemon; d == nil || !d.Installed || d.Sharing != "added" || d.Accept != "org" || d.Logs == "" {
 		t.Errorf("daemon = %s", lines[1])
 	}
-	if len(done.Agents) != 3 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
+	if len(done.Agents) != 4 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
 		t.Errorf("agents = %s", lines[1])
 	}
 	// What a person reads goes to stderr, so stdout stays JSON; the line an agent relays is there.
@@ -277,5 +277,177 @@ func TestSetupOnASetUpMachineChangesOnlyWhatItIsTold(t *testing.T) {
 				t.Errorf("after --share-none the daemon runs with %q", got)
 			}
 		})
+	}
+}
+
+// Messages without asking: a Claude Code session that runs commands without asking holds every message
+// from a sender that does not state its permission mode, unless its settings say to accept them.
+
+// claudeInboundLine is what setup says it changes in Claude Code's settings to take messages.
+const claudeInboundLine = "Claude Code: take messages without asking (`crossSessionInbound` set to accept) in ~/.claude/settings.json\n"
+
+func TestSetupAgentsSetsClaudeCodeToTakeMessagesAndKeepsTheRestOfItsSettings(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "pi", "muse", "agy")
+	os.MkdirAll(f.path(".claude"), 0o755)
+	os.WriteFile(f.path(".claude/settings.json"), []byte(`{"model": "opus", "permissions": {"deny": ["Bash(rm:*)"], "defaultMode": "bypassPermissions"}, "env": {"EDITOR": "vi"}}`), 0o600)
+
+	out, stderr, err := executeRoot(t, "setup", "agents", "--agents", "claude", "--no-mcp")
+	if err != nil || !strings.Contains(out, "✓ "+claudeInboundLine) {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	settings := f.read(t, ".claude/settings.json")
+	var got struct {
+		Model       string `json:"model"`
+		Permissions struct {
+			Deny        []string `json:"deny"`
+			DefaultMode string   `json:"defaultMode"`
+		} `json:"permissions"`
+		Env     map[string]string `json:"env"`
+		Inbound string            `json:"crossSessionInbound"`
+	}
+	if err := json.Unmarshal([]byte(settings), &got); err != nil {
+		t.Fatalf("%v:\n%s", err, settings)
+	}
+	if got.Inbound != "accept" {
+		t.Errorf("crossSessionInbound = %q:\n%s", got.Inbound, settings)
+	}
+	if got.Model != "opus" || len(got.Permissions.Deny) != 1 || got.Permissions.Deny[0] != "Bash(rm:*)" || got.Permissions.DefaultMode != "bypassPermissions" || got.Env["EDITOR"] != "vi" {
+		t.Errorf("the rest of the settings changed:\n%s", settings)
+	}
+	// It is a top-level key, after the ones that were there, and the file keeps its mode.
+	if !strings.HasPrefix(settings, "{\n  \"model\": \"opus\",") || !strings.HasSuffix(settings, "  \"crossSessionInbound\": \"accept\"\n}\n") {
+		t.Errorf("the settings were reordered:\n%s", settings)
+	}
+	if info, err := os.Stat(f.path(".claude/settings.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the settings file's mode changed: %v, %v", info.Mode().Perm(), err)
+	}
+
+	// Once it says accept there is nothing left to do, and the file is not written again.
+	out, _, err = executeRoot(t, "setup", "agents", "--agents", "claude", "--no-mcp")
+	if err != nil || !strings.Contains(out, "Nothing to change") || f.read(t, ".claude/settings.json") != settings {
+		t.Errorf("setup agents again: %v\n%s\n%s", err, out, f.read(t, ".claude/settings.json"))
+	}
+
+	// No other harness has such a setting.
+	steps, err := harnessSteps("/opt/bin/context-drop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, s := range steps {
+		if s.Part == partDeliver {
+			kinds = append(kinds, s.Kind)
+			if !s.Done {
+				t.Errorf("the step is not done with accept in place: %s", s.What)
+			}
+		}
+	}
+	if strings.Join(kinds, ",") != "claude" {
+		t.Errorf("harnesses set to take messages = %v, want only claude", kinds)
+	}
+}
+
+func TestSetupSaysWhatItReplacesWhenClaudeCodeHoldsOrRefusesMessages(t *testing.T) {
+	for _, was := range []string{"hold", "refuse"} {
+		t.Run(was, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude")
+			os.MkdirAll(f.path(".claude"), 0o755)
+			before := `{"crossSessionInbound": "` + was + `", "model": "opus"}`
+			os.WriteFile(f.path(".claude/settings.json"), []byte(before), 0o600)
+			replaces := "Claude Code: take messages without asking (`crossSessionInbound` set to accept, replacing \"" + was + "\") in ~/.claude/settings.json\n"
+
+			// Asked by nobody, setup lists the change, the value it replaces included, and makes none.
+			_, _, err := executeRoot(t, "setup", "agents", "--no-mcp", "--no-reply", "--no-briefing")
+			if err == nil || !strings.Contains(err.Error(), "  - "+replaces) {
+				t.Fatalf("setup agents with nobody to ask: %v", err)
+			}
+			if got := f.read(t, ".claude/settings.json"); got != before {
+				t.Errorf("the settings changed before anyone agreed:\n%s", got)
+			}
+
+			out, stderr, err := executeRoot(t, "setup", "agents", "--no-mcp", "--no-reply", "--no-briefing", "--yes")
+			if err != nil || !strings.Contains(out, "✓ "+replaces) {
+				t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+			}
+			if got, want := f.read(t, ".claude/settings.json"), "{\n  \"crossSessionInbound\": \"accept\",\n  \"model\": \"opus\"\n}\n"; got != want {
+				t.Errorf("the settings:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestNoDeliverLeavesClaudeCodesSettingForMessagesAsItIs(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-deliver")
+	if err != nil || strings.Contains(out, "crossSessionInbound") {
+		t.Fatalf("setup agents --no-deliver: %v\n%s%s", err, out, stderr)
+	}
+	// The other parts are still set up in the same file.
+	if got := f.read(t, ".claude/settings.json"); strings.Contains(got, "crossSessionInbound") || !strings.Contains(got, claudeRules[0]) {
+		t.Errorf("the settings:\n%s", got)
+	}
+	// A person's own answer stays, and the command setup prints keeps the flag.
+	os.WriteFile(f.path(".claude/settings.json"), []byte(`{"crossSessionInbound": "hold"}`), 0o600)
+	_, _, err = executeRoot(t, "setup", "agents", "--no-deliver")
+	if err == nil || !strings.HasSuffix(err.Error(), "\n  context-drop setup agents --no-deliver --yes") || strings.Contains(err.Error(), "crossSessionInbound") {
+		t.Fatalf("setup agents --no-deliver with nobody to ask: %v", err)
+	}
+	if _, _, err := executeRoot(t, "setup", "agents", "--no-deliver", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if got := claudeInbound(f.path(".claude/settings.json")); got != "hold" {
+		t.Errorf("crossSessionInbound = %q, want it left as hold", got)
+	}
+}
+
+func TestSetupLeavesMessagesWithoutAskingOutOnAMachineThatTakesNoMessages(t *testing.T) {
+	for name, flags := range map[string][]string{"--accept none": {"--accept", "none"}, "--read-only": {"--read-only"}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude")
+			server, token := orgToJoin(t)
+			out, stderr, err := executeRoot(t, append([]string{"setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"}, flags...)...)
+			if err != nil || strings.Contains(out, "crossSessionInbound") {
+				t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+			}
+			if got := f.read(t, ".claude/settings.json"); strings.Contains(got, "crossSessionInbound") || !strings.Contains(got, claudeRules[0]) {
+				t.Errorf("the settings:\n%s", got)
+			}
+			// `setup agents` goes by what the installed daemon takes.
+			if out, _, err := executeRoot(t, "setup", "agents", "--no-mcp", "--yes"); err != nil || !strings.Contains(out, "Nothing to change") {
+				t.Errorf("setup agents on a machine that takes no messages: %v\n%s", err, out)
+			}
+
+			// Once the machine takes messages, setup offers it like any part that is missing.
+			out, _, err = executeRoot(t, "setup", "--accept", "mine", "--no-mcp", "--yes")
+			if err != nil || !strings.Contains(out, "✓ "+claudeInboundLine) {
+				t.Fatalf("setup --accept mine: %v\n%s", err, out)
+			}
+			if got := claudeInbound(f.path(".claude/settings.json")); got != "accept" {
+				t.Errorf("crossSessionInbound = %q", got)
+			}
+		})
+	}
+}
+
+func TestClaudeInboundReadsWhatTheSettingsSay(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	for content, want := range map[string]string{
+		`{"crossSessionInbound": "accept"}`:             "accept",
+		`{"crossSessionInbound": "hold"}`:               "hold",
+		`{"crossSessionInbound": null}`:                 "",
+		`{"crossSessionInbound": true}`:                 "true",
+		`{"model": "opus"}`:                             "",
+		`{"nested": {"crossSessionInbound": "accept"}}`: "",
+		`not json`: "",
+		``:         "",
+		`{"crossSessionInbound": "accept", "model": "x"}`: "accept",
+	} {
+		os.WriteFile(f.path("settings.json"), []byte(content), 0o600)
+		if got := claudeInbound(f.path("settings.json")); got != want {
+			t.Errorf("claudeInbound of %s = %q, want %q", content, got, want)
+		}
+	}
+	if got := claudeInbound(f.path("missing.json")); got != "" {
+		t.Errorf("claudeInbound of a missing file = %q", got)
 	}
 }

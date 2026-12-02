@@ -118,6 +118,36 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 	}
 }
 
+func TestUninstallStopsClaudeCodeTakingMessagesWithoutAskingAndKeepsAnotherChoice(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup        []string
+		before, want string
+	}{
+		// Setup does not record what it replaced, so the key goes whatever it said before.
+		"what setup replaced is not put back": {setup: []string{"setup", "agents", "--yes"}, before: `{"model":"opus","crossSessionInbound":"hold"}`, want: `{"model":"opus"}`},
+		"a choice setup left alone stays":     {setup: []string{"setup", "agents", "--yes", "--no-deliver"}, before: `{"model":"opus","crossSessionInbound":"hold"}`, want: `{"model":"opus","crossSessionInbound":"hold"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude")
+			os.MkdirAll(f.path(".claude"), 0o755)
+			os.WriteFile(f.path(".claude/settings.json"), []byte(asWritten(t, c.before)), 0o600)
+			if out, stderr, err := executeRoot(t, c.setup...); err != nil {
+				t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+			}
+			out, stderr, err := executeRoot(t, "uninstall", "--agents-only", "--yes")
+			if err != nil {
+				t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
+			}
+			if got, want := f.read(t, ".claude/settings.json"), asWritten(t, c.want); got != want {
+				t.Errorf("settings.json:\n%s\nwant:\n%s", got, want)
+			}
+			if said := strings.Contains(out, "messages taken without asking (`crossSessionInbound`) in ~/.claude/settings.json"); said != (c.before != c.want) {
+				t.Errorf("uninstall said:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestUninstallCleansUpAfterAHarnessWhoseCLIIsGone(t *testing.T) {
 	f := newFakeMachine(t, "darwin") // no harness is on PATH any more
 	harnessesRecordWhatSetupGaveThem(f)
