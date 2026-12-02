@@ -58,7 +58,10 @@ function machineAvatar(machine, cls) {
 // machineMark is the drawing a machine shows without a photo: the laptop or server chosen for it, else a computer.
 function machineMark(m) {
   const preset = m && m.photo_source;
-  return preset === "laptop" || preset === "server" ? icon(preset) : computerMark();
+  if (preset !== "laptop" && preset !== "server") return computerMark();
+  const svg = icon(preset);
+  svg.setAttribute("data-fallback", preset); // so fillAvatar tells a laptop from a server, and redraws on a switch
+  return svg;
 }
 
 window.fillAvatar = fillAvatar;
