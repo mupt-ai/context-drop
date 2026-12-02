@@ -232,6 +232,13 @@ func (f *fakeMachine) commands() string {
 
 func orgToJoin(t *testing.T) (server, token string) {
 	t.Helper()
+	srv, _, token := orgServer(t)
+	return srv.URL, token
+}
+
+// orgServer runs a server with one org, acme, and returns it with its store and an invite to the org.
+func orgServer(t *testing.T) (srv *httptest.Server, store *orgserver.Store, token string) {
+	t.Helper()
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -242,9 +249,9 @@ func orgToJoin(t *testing.T) (server, token string) {
 	}
 	mux := http.NewServeMux()
 	orgserver.New(store, "", nil).Register(mux)
-	srv := httptest.NewServer(mux)
+	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv.URL, token
+	return srv, store, token
 }
 
 func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {

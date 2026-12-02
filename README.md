@@ -260,6 +260,14 @@ launch_command = "dari {agent}"                 # {agent} becomes claude, codex,
 
 With an app as `launch_in`, agents the apps do not start (Pi, OpenCode, Muse Code, Antigravity) still open in a multiplexer. Flags such as `--in`, and `CONTEXT_DROP_*` environment variables, override the file. The [CLI reference](https://docs.contextdrop.dev/cli) covers every command, flag, and variable.
 
+## Uninstall
+
+```sh
+context-drop uninstall
+```
+
+One command undoes `setup`. It lists what it will remove and asks once. In each agent harness that is the MCP server, the `reply` permission, and the session-start briefing that setup added, and the rest of your config stays as you had it. Then it takes this machine out of its org, removes the daemon's service, and deletes `~/.context-drop` and the binary. `context-drop uninstall --agents-only` stops after the harnesses: your agents go back to how they were, and the CLI stays.
+
 ## Limitations
 
 - Discovery uses `ps` and `lsof` and is tested on macOS. On Linux, only the unit tests run in CI.

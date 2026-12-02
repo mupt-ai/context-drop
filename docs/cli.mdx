@@ -32,7 +32,7 @@ Set this machine up, or change how it is set up. It does three things:
 3. **Sets up every agent harness installed here**, which [`setup agents`](#context-drop-setup-agents---agents-list---no-mcp---no-reply---no-briefing---yes---json) does by itself.
 4. **Sets where new agents open** at a terminal, when there is more than one choice: the multiplexer you are in, tmux, herdr, Rex, or an installed app that runs agents (the Claude or Codex desktop app, T3 Code, Conductor). It is saved as `launch_in` for `start` on the last page, with the rest. `setup agents` asks it too; `setup launcher` asks it with how agents start.
 
-**At a terminal** (standard input and standard error are both one), setup is a page for each of these, in the terminal's alternate screen. On a machine in no org its welcome page lists what agents can do once they are in one; then come how to join, the machine's name, the code to approve, which agents the org can reach (only the ones you add, every agent, or the ones in folders you check, offered from where agents run now), who may message them, and the harnesses, with every file it would change listed under them. `↑↓` move, `space` checks, `enter` confirms, `esc` goes back a page, and `ctrl+c` leaves. Joining the org happens on its page, which says so; nothing else on the machine changes until you confirm on the last page, so leaving before it leaves the machine as it was. After that it offers to add the agents running now to the org, and to connect Slack, invite a teammate's machine, or open the console. It leaves a checklist of what it did on the terminal, with commands to try. A flag answers its page, which is then not shown.
+**At a terminal** (standard input and standard error are both one), setup is a page for each of these, in the terminal's alternate screen. On a machine in no org its welcome page lists what agents can do once they are in one; then come how to join, the machine's name, the code to approve, which agents the org can reach (only the ones you add, every agent, or the ones in folders you check, offered from where agents run now), who may message them, and the harnesses, with every file it would change listed under them. `↑↓` move, `tab` checks or unchecks, `enter` confirms or submits the page, `esc` goes back a page, and `ctrl+c` leaves. Joining the org happens on its page, which says so; nothing else on the machine changes until you confirm on the last page, so leaving before it leaves the machine as it was. After that it offers to add the agents running now to the org, and to connect Slack, invite a teammate's machine, or open the console. It leaves a checklist of what it did on the terminal, with commands to try. A flag answers its page, which is then not shown.
 
 **On a machine that is set up**, `setup` opens every page on what is chosen now, and changes only what you change. Without a terminal, a flag changes that one thing and the rest stays: `context-drop setup --accept mine --yes` keeps what the machine shares.
 
@@ -332,6 +332,8 @@ The briefing is why nobody has to tell an agent that context-drop exists. A sess
 
 At a terminal it is one page: check the harnesses and the three parts, and it lists each file it would change before you confirm. With no terminal it needs `--yes`. `--agents claude,codex` limits the harnesses, `--no-mcp` leaves the tools out (Pi's extension included), `--no-reply` leaves the permission out, and `--no-briefing` the briefing. Restart running agents to pick the changes up.
 
+[`context-drop uninstall --agents-only`](#context-drop-uninstall---agents-only---yes) takes all three back out.
+
 ### `context-drop setup launcher`
 
 Pages for how `start` opens agents (a multiplexer, or an installed app that runs agents: the Claude or Codex desktop app, T3 Code, or Conductor; and the launch command, which an app does not use) and where uploads go (the main server or one you run). It writes `~/.context-drop/config.toml` at the end; cancelling saves nothing. It needs a terminal.
@@ -358,6 +360,29 @@ Upload one file to the configured TTL store. With no path, `--clipboard` uploads
 Flags: `--endpoint`, `--ttl`, `--filename`, `--content-type`, `--clipboard`, `--no-clipboard`, and `--json`.
 
 Public servers need no upload token. Private servers can require `CONTEXT_DROP_UPLOAD_TOKEN` or `upload_token` in `~/.context-drop/config.toml`.
+
+## `context-drop uninstall [--agents-only] [--yes]`
+
+Undo everything [`setup`](#context-drop-setup) did, and remove Context Drop from this machine. It lists what it found and asks once (`Remove all of it? [y/N]`); `--yes` skips the question, and is needed where there is no terminal. Without either it prints the list and removes nothing.
+
+First the agent harnesses. It looks at each harness's config, whether or not the harness is still installed, and takes out only what setup put there:
+
+| Harness | What it removes |
+| --- | --- |
+| Claude Code | The MCP server (`claude mcp remove --scope user context-drop`), `Bash(context-drop reply:*)` from `permissions.allow`, and the `SessionStart` hook that runs `context-drop briefing --hook`. |
+| Codex | The MCP server (`codex mcp remove context-drop`), `~/.codex/rules/context-drop.rules`, and the hook in `~/.codex/hooks.json`. A hook you added to `config.toml` by hand is yours to delete: it says so on a `!` line and leaves the file alone. |
+| OpenCode | `mcp.context-drop` in `~/.config/opencode/opencode.json`, and the note between its two marker lines in `~/.config/opencode/AGENTS.md`. |
+| Pi | Both extensions, `context-drop.ts` and `context-drop-briefing.ts`. |
+| Muse Code | The MCP server (`muse mcp remove context-drop`) and the plugin (`muse plugins remove context-drop`). |
+| Antigravity | The MCP server (`agy mcp remove context-drop`) and the plugin (`agy plugin uninstall context-drop`). |
+
+Everything else in those files stays as you had it: your own permissions, your own hooks (also one that shares a group with the briefing), your own rules around the note. A file that setup started and that is left with nothing in it is deleted; one with anything left in it, even only a `$schema` line, stays. Where a harness's CLI is gone, the MCP server is taken out of the file that CLI wrote.
+
+Then the machine: it leaves the org as [`leave`](#context-drop-leave---force) does, stops and removes the daemon's service, and deletes `~/.context-drop` (the config, this machine's credential, and logs) and the `context-drop` binary. `--agents-only` skips this part, so your agents go back to how they were and the CLI, the org, and the daemon stay; `context-drop setup agents` puts the harness changes back.
+
+It keeps going past anything it cannot remove, marks it `✗` with what to do, and exits non-zero. If the server cannot be reached, or this machine's membership cannot be read, the machine is still cleaned up, and the org lists it until someone removes it in the console or with [`machines rm`](#context-drop-machines-rm-name---yes). A binary you cannot delete (one in a root-owned directory) is named with the `sudo rm` that does.
+
+Agent sessions that are already running keep what they loaded until they restart.
 
 ## `context-drop version`, `context-drop --version`
 
