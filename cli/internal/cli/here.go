@@ -161,11 +161,14 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, s
 	}
 	home, err = localhome.Ensure()
 	if err == nil {
-		self := pool.SharedProcess{PID: selfPID(), Added: time.Now().UTC()}
-		if proc, ok := env.Alive(cmd.Context(), self.PID); ok {
-			self.Started = proc.Start
+		// A process is known by its PID and when it started. Without the start time, a later process
+		// given this PID would be taken for this command, and its sessions shared.
+		proc, ok := env.Alive(cmd.Context(), selfPID())
+		if !ok || proc.Start.IsZero() {
+			err = errors.New("could not read when this command started, so its agent cannot be told from a later process")
+		} else {
+			err = pool.FollowProcess(home, pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()})
 		}
-		err = pool.FollowProcess(home, self)
 	}
 	if err != nil {
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)

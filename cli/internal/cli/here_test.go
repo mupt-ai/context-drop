@@ -45,7 +45,7 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 	// This command is process 900; the agent it starts is its child, and nobody shares it by hand.
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude"}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	var first string
 	argv := agentRuns(t, 0, func() {
@@ -166,11 +166,15 @@ func TestOpenCodeStartedHereSaysHowToShareIt(t *testing.T) {
 }
 
 func TestAHarnessStartedHereSaysWhenTheDaemonIsNotRunning(t *testing.T) {
-	newFakeMachine(t, "darwin", "claude")
+	f := newFakeMachine(t, "darwin", "claude")
 	server, token := orgToJoin(t)
 	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
 	argv := agentRuns(t, 0, nil)
 	_, errOut, err := executeRoot(t, "claude")
 	if err != nil || len(*argv) != 1 || !strings.Contains(errOut, "Sharing with acme as laptop") || !strings.Contains(errOut, "The daemon is not installed here") {
@@ -222,7 +226,7 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi"}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	var session string
 	agentRuns(t, 0, func() {
@@ -283,7 +287,7 @@ func TestAHarnessStartedHereLooksForItsSessionAtOnce(t *testing.T) {
 	selfPID = func() int { return 900 }
 	session := f.claude(t, 51, "11111111-aaaa", "/work/app")
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi"}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	p := f.procs[51]
 	p.PPID = 900
 	f.procs[51] = p
@@ -298,5 +302,30 @@ func TestAHarnessStartedHereLooksForItsSessionAtOnce(t *testing.T) {
 	})
 	if _, _, err := executeRoot(t, "claude", "-p", "hi"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A process is told from a later one with the same PID by when it started. A command that cannot
+// read its own start time does not put itself on the list, where a later process could pass for it.
+func TestAHarnessStartedHereIsNotFollowedWithoutItsStartTime(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude"} // no start time
+	f.mu.Unlock()
+	argv := agentRuns(t, 0, nil)
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil || len(*argv) != 1 {
+		t.Fatalf("the agent still starts: ran %q, %v", *argv, err)
+	}
+	if !strings.Contains(errOut, "Not shared: could not read when this command started") || strings.Contains(errOut, "Sharing with") {
+		t.Fatalf("stderr = %q", errOut)
+	}
+	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 0 {
+		t.Fatalf("following %+v with no start time to know the process by", procs)
 	}
 }
