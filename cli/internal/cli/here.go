@@ -133,7 +133,7 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		stop := followHere(cmd.Context(), kind, home, said.found)
 		defer func() {
 			stop()
-			said.finish(home)
+			said.finish()
 		}()
 	}
 	status, err := runForeground(cmd.Context(), argv)
@@ -199,9 +199,9 @@ var (
 // followHere adds the session of the agent this command started to the added ones, itself, as soon
 // as there is one. The daemon would on its next scan, but a short run (`context-drop claude -p ...`)
 // can be over before that, or the daemon may not be running: then nothing would have recorded the
-// session, and resuming it later would not be shared. It stops once the session is added and the
-// daemon is there to follow it from then on; with no daemon it keeps on, so a new conversation in
-// the agent is added too. The returned function ends it.
+// session, and resuming it later would not be shared. It goes on looking, at the daemon's pace, for
+// as long as the agent runs, and tells found the session under this command each time, so the one
+// the agent ends on is known after a /clear. The returned function ends it.
 //
 // A session can only be found while its agent runs, so it looks at once and then again a moment after
 // each look ends, and a look that has begun is finished even when the agent has just exited. What
@@ -222,12 +222,11 @@ func followHere(ctx context.Context, kind, home string, found func(id string)) (
 			id := followHereOnce(context.WithoutCancel(ctx), kind, home)
 			if id != "" {
 				found(id)
-				if daemonRunning() {
-					return
-				}
 			}
+			// Quickly until the session is known, then at the daemon's pace for as long as the agent
+			// runs, to see the session it holds after a /clear.
 			wait = hereFollowSoon
-			if look >= hereFollowQuick {
+			if look >= hereFollowQuick || id != "" {
 				wait = hereFollowLater
 			}
 		}
@@ -286,33 +285,28 @@ type saidID struct {
 	// now says to print as soon as the session is known, rather than only at the end.
 	now bool
 
-	mu          sync.Mutex
-	first, said string
+	mu sync.Mutex
+	// last is the session last seen under this command; said, the one last printed.
+	last, said string
 }
 
-// found is told the agent's session each time it is seen.
+// found is told the session under this command each time it is seen: a /clear changes it.
 func (s *saidID) found(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.first == "" {
-		s.first = id
-	}
+	s.last = id
 	if s.now && s.said == "" {
 		s.say(id)
 	}
 }
 
-// finish prints the session the agent ended on, if it was not the last thing said: the newest session
-// of the conversation it started as, since a /clear gives it a new ID. Nothing is printed when no
-// session was ever found.
-func (s *saidID) finish(home string) {
+// finish prints the session the agent ended on, if it was not the last thing said. Nothing is printed
+// when no session was ever found.
+func (s *saidID) finish() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.first == "" {
-		return
-	}
-	if last := latestInChat(home, s.first); last != s.said {
-		s.say(last)
+	if s.last != "" && s.last != s.said {
+		s.say(s.last)
 	}
 }
 
@@ -321,34 +315,11 @@ func (s *saidID) say(id string) {
 	s.said = id
 }
 
-// latestInChat follows a conversation from id to the newest session the daemon added for it: the one
-// its agent moved on to after each /clear, and not its forks.
-func latestInChat(home, id string) string {
-	list, err := pool.LoadAdded(home)
-	if err != nil {
-		return id
-	}
-	for seen := map[string]bool{id: true}; ; {
-		i := slices.IndexFunc(list, func(a pool.AddedAgent) bool { return a.From == id && !a.Fork && !seen[a.ID] })
-		if i < 0 {
-			return id
-		}
-		id = list[i].ID
-		seen[id] = true
-	}
-}
-
 // errIsTerminal reports whether standard error is a terminal, so a person is reading it. A seam for
 // tests.
 var errIsTerminal = func(cmd *cobra.Command) bool {
 	f, ok := cmd.ErrOrStderr().(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
-}
-
-// daemonRunning reports whether this machine's daemon service is up, to take over following.
-func daemonRunning() bool {
-	st, ok, err := readService()
-	return err == nil && ok && st.Running
 }
 
 // WithAliasHint adds, to the error of a command line whose first word is no command, what probably
