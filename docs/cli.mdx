@@ -4,6 +4,8 @@ description: "Every command, flag, and environment variable."
 icon: "terminal"
 ---
 
+`cdrop` is `context-drop` under a shorter name: the installer puts a link to it beside the binary, `update` adds one to an older install, `uninstall` removes it with the binary, and every command here works under either (`cdrop list`, `cdrop send ...`). The service and the harness configs that `setup` writes always name `context-drop`.
+
 ## Sessions
 
 context-drop indexes live Claude Code, Codex, Pi, and OpenCode sessions, plus Claude Code subagents. A session is live while the agent process that owns it runs. Each session gets a deterministic ID: a two-letter agent prefix (`cc`, `cx`, `pi`, `oc`) and the first eight hex digits of `sha256("<agent>:<native id>")`. Claude Code subagents use `<parent native id>/<subagent id>` as their native ID.

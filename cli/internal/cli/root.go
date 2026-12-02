@@ -15,6 +15,7 @@ import (
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/drop"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -38,10 +39,21 @@ type options struct {
 // version is this build's version, which a machine asking to join tells the person approving it.
 var version string
 
+// invokedAs is the name this process was run by. A seam for tests.
+var invokedAs = func() string { return filepath.Base(os.Args[0]) }
+
+// programName is what help calls the CLI: cdrop when it was run by its short name, else context-drop.
+func programName() string {
+	if invokedAs() == update.ShortName {
+		return update.ShortName
+	}
+	return "context-drop"
+}
+
 func NewRootCommand(build BuildInfo) *cobra.Command {
 	version = build.Version
 	cmd := &cobra.Command{
-		Use:   "context-drop",
+		Use:   programName(),
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
 		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
