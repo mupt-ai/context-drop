@@ -368,6 +368,15 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	if got := f.read(t, config); got != "[mcp_servers.\"context-drop\"]\n"+codexApprove+"\ncommand = \"x\"\n" {
 		t.Fatalf("with a mode already set:\n%s", got)
 	}
+	// A mode set in another server's table after Context Drop's is that server's, and stays.
+	other := "[mcp_servers.context-drop]\ndefault_tools_approval_mode = \"prompt\"\n\n[mcp_servers.linear]\ndefault_tools_approval_mode = \"prompt\"\n"
+	os.WriteFile(f.path(config), []byte(other), 0o600)
+	if err := approveCodexTools(f.path(config)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t, config); got != "[mcp_servers.context-drop]\n"+codexApprove+"\n\n[mcp_servers.linear]\ndefault_tools_approval_mode = \"prompt\"\n" || !codexApprovesTools(f.path(config)) {
+		t.Fatalf("with another server's mode after it:\n%s", got)
+	}
 	// With no table for the server there is nothing to approve, and nothing is written.
 	os.WriteFile(f.path(config), []byte("model = \"gpt-5\"\n"), 0o600)
 	if err := approveCodexTools(f.path(config)); err != nil || f.read(t, config) != "model = \"gpt-5\"\n" || codexApprovesTools(f.path(config)) {

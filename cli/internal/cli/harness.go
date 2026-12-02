@@ -253,7 +253,7 @@ func approveCodexTools(config string) error {
 		case codexMCPHeader.MatchString(line):
 			header = i
 		case strings.HasPrefix(trimmed, "["):
-			if header >= 0 && set < 0 {
+			if header >= 0 {
 				goto done
 			}
 		case header >= 0 && codexApprovalLine.MatchString(line):
