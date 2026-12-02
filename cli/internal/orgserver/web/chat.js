@@ -146,7 +146,7 @@
 
   // harness is the small mark of what an agent is: Claude Code, Codex, and so on.
   function harness(kind) {
-    const marked = AGENT_MARKS.includes(kind);
+    const marked = Object.hasOwn(KINDS, kind);
     return icon(marked ? kind : "bot", marked ? "agent-logo" : "icon agent-logo");
   }
 
