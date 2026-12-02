@@ -51,3 +51,47 @@ func TestDaemonExeNamesTheBinaryNotItsShortLink(t *testing.T) {
 		t.Fatalf("daemonExe() = %q (%v), want %q", exe, err, link)
 	}
 }
+
+// uninstall removes this binary, and with it the cdrop link beside it, whichever name it was run by.
+// A cdrop that is some other program is not Context Drop's to remove.
+func TestUninstallRemovesTheShortNameWithTheBinary(t *testing.T) {
+	f, _, _ := joinedMachine(t)
+	if err := os.Symlink("context-drop", f.path("bin/cdrop")); err != nil {
+		t.Fatal(err)
+	}
+	if out, stderr, err := executeRoot(t, "uninstall", "--yes"); err != nil {
+		t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
+	}
+	for _, file := range []string{"bin/context-drop", "bin/cdrop"} {
+		if _, err := os.Lstat(f.path(file)); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", file, err)
+		}
+	}
+
+	// Run as cdrop, the same: the link and what it points at.
+	f, _, _ = joinedMachine(t)
+	if err := os.Symlink("context-drop", f.path("bin/cdrop")); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	if out, stderr, err := executeRoot(t, "uninstall", "--yes"); err != nil {
+		t.Fatalf("uninstall as cdrop: %v\n%s%s", err, out, stderr)
+	}
+	for _, file := range []string{"bin/context-drop", "bin/cdrop"} {
+		if _, err := os.Lstat(f.path(file)); !os.IsNotExist(err) {
+			t.Errorf("run as cdrop, %s is still there: %v", file, err)
+		}
+	}
+
+	// Another program named cdrop stays.
+	f, _, _ = joinedMachine(t)
+	if err := os.WriteFile(f.path("bin/cdrop"), []byte("someone else's cdrop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, stderr, err := executeRoot(t, "uninstall", "--yes"); err != nil {
+		t.Fatalf("uninstall beside another cdrop: %v\n%s%s", err, out, stderr)
+	}
+	if got, err := os.ReadFile(f.path("bin/cdrop")); err != nil || string(got) != "someone else's cdrop" {
+		t.Fatalf("the other program was removed or changed: %q, %v", got, err)
+	}
+}
