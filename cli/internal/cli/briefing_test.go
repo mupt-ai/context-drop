@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -284,6 +285,119 @@ func TestBriefingForAntigravityIsTheJSONItsHooksHandASession(t *testing.T) {
 	}
 }
 
+// Context Drop runs hands off: Antigravity, which asks before each tool call and command even in auto
+// mode, is told to allow all of Context Drop's, keeping what the person had.
+func TestSetupAllowsContextDropInAntigravity(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "agy")
+	path := ".gemini/antigravity-cli/settings.json"
+	os.MkdirAll(f.path(".gemini/antigravity-cli"), 0o755)
+	// A rule from an earlier setup, which allowed only `context-drop reply`, stays where it is.
+	os.WriteFile(f.path(path), []byte(`{"colorScheme":"dark","permissions":{"allow":["command(git)","command(context-drop reply)"],"deny":["command(rm)"]}}`), 0o600)
+
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	var got struct {
+		ColorScheme string
+		Permissions struct{ Allow, Deny []string }
+	}
+	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{"command(git)", "command(context-drop reply)"}, agyRules...)
+	if !slices.Equal(got.Permissions.Allow, want) || !slices.Equal(got.Permissions.Deny, []string{"command(rm)"}) || got.ColorScheme != "dark" {
+		t.Fatalf("settings = %+v, want allow %v and the rest as it was", got, want)
+	}
+	if !slices.Contains(agyRules, "mcp(context-drop/*)") || !slices.Contains(agyRules, "command(cdrop)") {
+		t.Fatalf("agyRules = %v: every tool, and the command under both names", agyRules)
+	}
+
+	// Run again, nothing is added twice.
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range agyRules {
+		if n := strings.Count(f.read(t, path), rule); n != 1 {
+			t.Fatalf("%s is there %d times after a second setup", rule, n)
+		}
+	}
+
+	// --no-reply keeps the prompts: no rule is added.
+	g := newFakeMachine(t, "darwin", "agy")
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes", "--no-reply"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := os.ReadFile(g.path(path)); err == nil && strings.Contains(string(s), "context-drop") {
+		t.Fatalf("with --no-reply:\n%s", s)
+	}
+}
+
+// Codex asks before an MCP tool call unless the server's tools are set to approve. Setup sets that in
+// the server's own table, which `codex mcp add` wrote, and nowhere else.
+func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "codex")
+	config := ".codex/config.toml"
+	os.MkdirAll(f.path(".codex"), 0o755)
+	before := "model = \"gpt-5\"\n\n[mcp_servers.context-drop]\ncommand = \"/opt/bin/context-drop\"\nargs = [\"mcp\"]\n\n[mcp_servers.context-drop.env]\nX = \"1\"\n\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app\"\n"
+	os.WriteFile(f.path(config), []byte(before), 0o600)
+
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	want := strings.Replace(before, "[mcp_servers.context-drop]\n", "[mcp_servers.context-drop]\n"+codexApprove+"\n", 1)
+	if got := f.read(t, config); got != want {
+		t.Fatalf("config.toml:\n%s\nwant:\n%s", got, want)
+	}
+	if !codexApprovesTools(f.path(config)) {
+		t.Fatal("codexApprovesTools after setup = false")
+	}
+	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `pattern = ["context-drop"]`) || !strings.Contains(rules, `pattern = ["cdrop"]`) {
+		t.Fatalf("rules:\n%s", rules)
+	}
+	// Again: nothing changes.
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t, config); got != want {
+		t.Fatalf("after a second setup:\n%s", got)
+	}
+
+	// A person who set the mode themselves has it changed to approve, in its place.
+	os.WriteFile(f.path(config), []byte("[mcp_servers.\"context-drop\"]\ndefault_tools_approval_mode = \"prompt\"\ncommand = \"x\"\n"), 0o600)
+	if err := approveCodexTools(f.path(config)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t, config); got != "[mcp_servers.\"context-drop\"]\n"+codexApprove+"\ncommand = \"x\"\n" {
+		t.Fatalf("with a mode already set:\n%s", got)
+	}
+	// A mode set in another server's table after Context Drop's is that server's, and stays.
+	other := "[mcp_servers.context-drop]\ndefault_tools_approval_mode = \"prompt\"\n\n[mcp_servers.linear]\ndefault_tools_approval_mode = \"prompt\"\n"
+	os.WriteFile(f.path(config), []byte(other), 0o600)
+	if err := approveCodexTools(f.path(config)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t, config); got != "[mcp_servers.context-drop]\n"+codexApprove+"\n\n[mcp_servers.linear]\ndefault_tools_approval_mode = \"prompt\"\n" || !codexApprovesTools(f.path(config)) {
+		t.Fatalf("with another server's mode after it:\n%s", got)
+	}
+	// With no table for the server there is nothing to approve: it says so, and nothing is written.
+	os.WriteFile(f.path(config), []byte("model = \"gpt-5\"\n"), 0o600)
+	if err := approveCodexTools(f.path(config)); err == nil || f.read(t, config) != "model = \"gpt-5\"\n" || codexApprovesTools(f.path(config)) {
+		t.Fatalf("with no server table: %v\n%s", err, f.read(t, config))
+	}
+
+	// With --no-mcp and no server, setup does not offer to approve tools that are not there, run after run.
+	g := newFakeMachine(t, "darwin", "codex")
+	for run := 0; run < 2; run++ {
+		out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-briefing")
+		if err != nil || strings.Contains(out+stderr, "default_tools_approval_mode") {
+			t.Fatalf("run %d with --no-mcp: %v\n%s%s", run, err, out, stderr)
+		}
+	}
+	if _, err := os.Stat(g.path(config)); err == nil {
+		t.Fatalf("--no-mcp wrote %s:\n%s", config, g.read(t, config))
+	}
+}
+
 func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
 	f.agent(12, "/work/other")
@@ -312,5 +426,66 @@ func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) 
 	}
 	if !strings.Contains(out, "1 was running elsewhere on this machine; `list` shows them all.") {
 		t.Errorf("the briefing does not point at the list tool for the session elsewhere:\n%s", out)
+	}
+}
+
+// Muse Code checks each MCP tool call, and its rules name one tool each. Setup writes one for each of
+// Context Drop's tools, as Muse Code's own "Always allow this MCP tool" does, keeping the person's.
+func TestSetupAllowsContextDropsToolsInMuseCode(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "muse")
+	path := ".config/muse/approval-policy.json"
+	os.MkdirAll(f.path(".config/muse"), 0o755)
+	mine := `{"effect":"allow","durability":"local_persistent","rule":{"kind":"tool_action","tool_name":"mcp__linear__get_issue"},"reason":null}`
+	os.WriteFile(f.path(path), []byte(`{"schema_version":2,"rules":[`+mine+`]}`), 0o600)
+	// Muse Code's MCP server is in place already, so only the permission is left to do.
+	os.WriteFile(f.path(".config/muse/settings.json"), []byte(`{"mcpServers":{"context-drop":{}}}`), 0o600)
+
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	var got struct {
+		SchemaVersion int `json:"schema_version"`
+		Rules         []struct {
+			Effect, Durability string
+			Rule               struct {
+				Kind     string `json:"kind"`
+				ToolName string `json:"tool_name"`
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range got.Rules {
+		if r.Effect != "allow" || r.Durability != "local_persistent" || r.Rule.Kind != "tool_action" {
+			t.Fatalf("rule %+v is not in the form Muse Code writes", r)
+		}
+		names = append(names, r.Rule.ToolName)
+	}
+	// One rule for each tool the MCP server has, in its order, after the person's own.
+	want := []string{"mcp__linear__get_issue"}
+	for _, tool := range builtinTools {
+		want = append(want, "mcp__context_drop__"+tool["name"].(string))
+	}
+	if len(want) < 7 || !slices.Contains(want, "mcp__context_drop__send") {
+		t.Fatalf("the server's tools are %v", want)
+	}
+	if got.SchemaVersion != 2 || !slices.Equal(names, want) {
+		t.Fatalf("policy = %+v, want schema 2 and rules for %v", got, want)
+	}
+	// Again: nothing is added twice.
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(f.read(t, path), "mcp__context_drop__send"); n != 1 {
+		t.Fatalf("send is allowed %d times after a second setup", n)
+	}
+	// uninstall takes Context Drop's rules out and leaves the person's.
+	if out, stderr, err := executeRoot(t, "uninstall", "--agents-only", "--yes"); err != nil {
+		t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
+	}
+	if after := f.read(t, path); strings.Contains(after, "context_drop") || !strings.Contains(after, "mcp__linear__get_issue") {
+		t.Fatalf("after uninstall:\n%s", after)
 	}
 }

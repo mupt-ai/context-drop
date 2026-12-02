@@ -148,7 +148,8 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	dir, state := firstNonEmptyString(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), mcpFile("claude", home)
 	settings := filepath.Join(dir, "settings.json")
 	mcp("claude", state, "mcpServers", "mcp", "remove", "--scope", "user", "context-drop")
-	add("claude", "permission to run `context-drop reply` in "+shortPath(settings), claudeAllows(settings), func() error { return disallowInClaude(settings) })
+	claudeAll := append(append([]string{}, claudeRules...), oldClaudeRules...)
+	add("claude", "permission to use Context Drop without asking in "+shortPath(settings), anyAllowed(settings, claudeAll), func() error { return disallowAll(settings, claudeAll) })
 	hook("claude", settings)
 	// Setup does not record what the setting said before it, so the key goes and Claude Code decides as
 	// it does with none set. One that says anything but accept is the person's, and stays.
@@ -180,6 +181,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	add("opencode", "note in "+shortPath(rules), fileMentions(rules, blockStart), func() error { return removeBlock(rules) })
 
 	if env, err := newEnv(); err == nil {
+		mcp("pi", mcpFile("pi", home), "mcpServers", "mcp", "remove", "context-drop")
 		file("pi", "extension", env.PiExtensionPath())
 		file("pi", "briefing extension", env.PiBriefingPath())
 	}
@@ -205,6 +207,12 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	plugin("muse", museInstalledPlugin(filepath.Join(data, "muse")), "plugins", "remove", pluginName)
 
 	mcp("agy", mcpFile("agy", home), "mcpServers", "mcp", "remove", "context-drop")
+	policy := musePolicy(home)
+	add("muse", "permission for its tools in "+shortPath(policy), len(museAllowed(policy)) > 0 && museAllowsAny(policy), func() error { return museDisallow(policy) })
+	agySet := agySettings(home)
+	for _, rule := range append(append([]string{}, agyRules...), oldAgyRules...) {
+		add("agy", "permission `"+rule+"` in "+shortPath(agySet), allows(agySet, rule), func() error { return disallow(agySet, rule) })
+	}
 	agyPlugin := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
 	if _, err := os.Stat(agyPlugin); err != nil {
 		agyPlugin = ""
@@ -395,27 +403,87 @@ func dropJSONKey(path, outer, key string) error {
 	})
 }
 
-// disallowInClaude takes the reply rule back out of Claude Code's permissions.allow.
-func disallowInClaude(settings string) error {
+// museAllowsAny reports whether Muse Code's approval policy allows any of Context Drop's tools.
+func museAllowsAny(policy string) bool {
+	for name := range museAllowed(policy) {
+		if strings.HasPrefix(name, museToolPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// museDisallow takes the rules for Context Drop's tools out of Muse Code's approval policy, and the
+// file with them when nothing else is left in it.
+func museDisallow(policy string) error {
+	return trimJSON(policy, func(root *jsonObject) error {
+		var rules []json.RawMessage
+		if raw, ok := root.get("rules"); ok {
+			if err := json.Unmarshal(raw, &rules); err != nil {
+				return fmt.Errorf("rules is not a list")
+			}
+		}
+		rules = slices.DeleteFunc(rules, func(raw json.RawMessage) bool {
+			var r struct {
+				Rule struct {
+					Kind     string `json:"kind"`
+					ToolName string `json:"tool_name"`
+				} `json:"rule"`
+			}
+			return json.Unmarshal(raw, &r) == nil && r.Rule.Kind == "tool_action" && strings.HasPrefix(r.Rule.ToolName, museToolPrefix)
+		})
+		if len(rules) == 0 {
+			root.del("rules")
+			root.del("schema_version")
+		} else {
+			root.set("rules", mustJSON(rules))
+		}
+		return nil
+	})
+}
+
+// disallowAll takes each of rules out of a settings file's permissions.allow.
+func disallowAll(settings string, rules []string) error {
+	for _, rule := range rules {
+		if err := disallow(settings, rule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// anyAllowed reports whether a settings file allows any of rules: an install from before a rule's cdrop
+// twin existed has only the first, and uninstall still takes it out.
+func anyAllowed(settings string, rules []string) bool {
+	for _, rule := range rules {
+		if allows(settings, rule) {
+			return true
+		}
+	}
+	return false
+}
+
+// disallow takes rule back out of a settings file's permissions.allow.
+func disallow(settings, rule string) error {
 	return trimJSON(settings, func(root *jsonObject) error {
 		perms, err := root.object("permissions")
 		if err != nil {
 			return err
 		}
-		var allow []json.RawMessage
+		var list []json.RawMessage
 		if raw, ok := perms.get("allow"); ok {
-			if err := json.Unmarshal(raw, &allow); err != nil {
+			if err := json.Unmarshal(raw, &list); err != nil {
 				return fmt.Errorf("permissions.allow is not a list")
 			}
 		}
-		allow = slices.DeleteFunc(allow, func(raw json.RawMessage) bool {
-			var rule string
-			return json.Unmarshal(raw, &rule) == nil && rule == replyRule
+		list = slices.DeleteFunc(list, func(raw json.RawMessage) bool {
+			var have string
+			return json.Unmarshal(raw, &have) == nil && have == rule
 		})
-		if len(allow) == 0 {
+		if len(list) == 0 {
 			perms.del("allow")
 		} else {
-			perms.set("allow", mustJSON(allow))
+			perms.set("allow", mustJSON(list))
 		}
 		root.put("permissions", perms)
 		return nil

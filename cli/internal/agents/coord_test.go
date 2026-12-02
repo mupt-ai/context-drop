@@ -110,11 +110,9 @@ func TestLaunchRecordsSurviveConcurrentStarts(t *testing.T) {
 	env := newFakeHost(t).env()
 	var wg sync.WaitGroup
 	for i := 1; i <= 20; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
+		wg.Go(func() {
 			_ = env.recordLaunch(Session{ID: fmt.Sprint("s", i), PID: i}, Location{Mux: MuxTmux, Pane: fmt.Sprint("%", i)})
-		}(i)
+		})
 	}
 	wg.Wait()
 	for i := 1; i <= 20; i++ {

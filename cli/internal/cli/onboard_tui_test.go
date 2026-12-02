@@ -103,7 +103,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// What is left on the terminal: what was done, and what to try.
 	left := screen[strings.LastIndex(screen, pageDone):]
 	left = left[strings.Index(left, "✓"):]
-	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, replies without asking, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
+	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -293,7 +293,7 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 	if !strings.Contains(screen, "[ ] Messages without asking      for Claude Code sessions that run") {
 		t.Errorf("the page does not offer messages without asking, unchecked:\n%s", screen)
 	}
-	if strings.Contains(screen, change) || inbound() != "" || !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+	if strings.Contains(screen, change) || inbound() != "" || !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[0]) {
 		t.Errorf("a machine that takes no messages was set to take them (crossSessionInbound %q):\n%s", inbound(), screen)
 	}
 	// Claude Code records the server it was given, as the real `claude mcp add` does.
@@ -354,7 +354,7 @@ func TestSetupPagesAskAboutMessagesOnlyWhereClaudeCodeIs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup agents: %v\n%s", err, screen)
 	}
-	if strings.Contains(screen, "Messages without asking") || !strings.Contains(screen, "Replies without asking") {
+	if strings.Contains(screen, "Messages without asking") || !strings.Contains(screen, "No approval prompts") {
 		t.Errorf("a machine with only Codex was asked about messages:\n%s", screen)
 	}
 	if _, err := os.Stat(f.path(".codex/rules/context-drop.rules")); err != nil {

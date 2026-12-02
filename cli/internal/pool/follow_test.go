@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,6 +200,7 @@ func TestFollowNotesTheProcessOfASessionSharedEarlierOrResumed(t *testing.T) {
 }
 
 // lineage is a provider whose sessions came from the ones it is told, nearest first.
+// Every link in it is a fork unless its name says it is the same conversation under a new ID.
 type lineage struct {
 	agents.Provider
 	from map[string][]string
@@ -206,7 +208,13 @@ type lineage struct {
 
 func (lineage) Kind() string { return agents.Claude }
 
-func (l lineage) Ancestors(_ *agents.Env, s agents.Session) []string { return l.from[s.NativeID] }
+func (l lineage) Ancestors(_ *agents.Env, s agents.Session) []agents.Ancestor {
+	var out []agents.Ancestor
+	for _, native := range l.from[s.NativeID] {
+		out = append(out, agents.Ancestor{NativeID: native, Fork: !strings.HasPrefix(native, "cleared-")})
+	}
+	return out
+}
 
 func TestFollowAddsWhatContinuesAnAddedSessionUnlessItWasTakenOff(t *testing.T) {
 	home, ctx := t.TempDir(), context.Background()
@@ -317,16 +325,24 @@ func TestFollowRecordsWhatEachAddedSessionCarriesOn(t *testing.T) {
 		t.Fatalf("processes = %+v, want 42 holding the third session, and the fork's own", procs)
 	}
 
-	// Taking the first one off means all of it.
-	got := CarriedOn(list, id("first"))
-	slices.Sort(got)
-	all := []string{id("second"), id("third"), id("fork")}
-	slices.Sort(all)
-	if !slices.Equal(got, all) {
-		t.Fatalf("CarriedOn(first) = %v, want %v", got, all)
+	if forked := slices.IndexFunc(list, func(a AddedAgent) bool { return a.ID == id("fork") }); forked < 0 || !list[forked].Fork {
+		t.Fatalf("the fork is not marked as one: %+v", list)
 	}
-	if got := CarriedOn(list, id("third")); len(got) != 0 {
-		t.Fatalf("CarriedOn(third) = %v, want nothing: it is the newest", got)
+
+	// first, second and third are one conversation: taking any of them off means all three. The fork
+	// is its own.
+	chat := []string{id("first"), id("second"), id("third")}
+	for _, one := range chat {
+		got := append(SameChat(list, one), one)
+		slices.Sort(got)
+		want := slices.Clone(chat)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("SameChat(%s) and itself = %v, want %v", one, got, want)
+		}
+	}
+	if got := SameChat(list, id("fork")); len(got) != 0 {
+		t.Fatalf("SameChat(fork) = %v, want nothing: a fork is a conversation of its own", got)
 	}
 }
 
@@ -400,5 +416,119 @@ func TestFollowDoesNotShareTheAgentsASharedAgentStarts(t *testing.T) {
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 1 || procs[0].PID != 12 || procs[0].Launcher {
 		t.Fatalf("processes = %+v, want the shared agent's own, not a launcher", procs)
+	}
+}
+
+// Taking any ID of a conversation off takes all of it off, in either direction, and leaves its forks.
+func TestTakingOffAnyIDOfAConversationTakesItAllAndLeavesItsForks(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	ended := func(string) bool { return false }
+	// a was shared; the agent cleared into b, then c; f was forked from b.
+	seed := []AddedAgent{{ID: "a", Added: now}, {ID: "b", Added: now, From: "a"}, {ID: "c", Added: now, From: "b"}, {ID: "f", Added: now, From: "b", Fork: true}}
+	for _, take := range []string{"a", "b", "c"} {
+		home := t.TempDir()
+		if err := updateAdded(home, func(f *addedFile) bool { f.Agents = slices.Clone(seed); return true }); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveShared(home, ended, now, SharedChange{Remove: []string{take}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := AddedIDs(home)(); !slices.Equal(got, []string{"f"}) {
+			t.Errorf("unshare %s: added = %v, want only the fork", take, got)
+		}
+		f, _ := loadAddedFile(home)
+		var removed []string
+		for _, r := range f.Removed {
+			removed = append(removed, r.ID)
+		}
+		slices.Sort(removed)
+		if !slices.Equal(removed, []string{"a", "b", "c"}) {
+			t.Errorf("unshare %s: remembered as taken off %v, want a, b and c", take, removed)
+		}
+	}
+	// And the fork taken off leaves the conversation it came from.
+	home := t.TempDir()
+	if err := updateAdded(home, func(f *addedFile) bool { f.Agents = slices.Clone(seed); return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveShared(home, ended, now, SharedChange{Remove: []string{"f"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("unshare f: added = %v, want a, b and c", got)
+	}
+}
+
+// A fork cleared before the daemon saw it: the session it cleared into records the fork it came from,
+// not the shared session further back, so the fork resumed later is known to be the same conversation.
+func TestAClearedForkTheDaemonNeverSawIsStillOneConversation(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	id := func(native string) string { return agents.MakeID(agents.Claude, native) }
+	live := func(native string, pid int) agents.Session {
+		return agents.Session{ID: id(native), NativeID: native, Agent: agents.Claude, PID: pid}
+	}
+	if err := SaveAdded(home, []AddedAgent{{ID: id("shared"), Added: now}}, func(string) bool { return true }, now); err != nil {
+		t.Fatal(err)
+	}
+	// "cleared-fork" was forked from "shared", then cleared into "g", between two scans. The test's
+	// lineage reads an ancestor named "cleared-" as one the next session was cleared from.
+	providers := []agents.Provider{lineage{from: map[string][]string{
+		"g":            {"cleared-fork", "shared"},
+		"cleared-fork": {"shared"},
+	}}}
+	env := followEnv(agents.Process{PID: 1}, agents.Process{PID: 2})
+	if err := Follow(ctx, env, providers, agents.Index{Sessions: []agents.Session{live("g", 1)}}, home, now); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := LoadAdded(home)
+	i := slices.IndexFunc(list, func(a AddedAgent) bool { return a.ID == id("g") })
+	j := slices.IndexFunc(list, func(a AddedAgent) bool { return a.ID == id("cleared-fork") })
+	if i < 0 || list[i].From != id("cleared-fork") || list[i].Fork || j < 0 || list[j].From != id("shared") || !list[j].Fork {
+		t.Fatalf("added = %+v, want g the same conversation as the fork, and the fork a fork of the shared session", list)
+	}
+	// Unsharing g takes the fork with it, though the fork was never added: resumed later, it stays off.
+	if err := SaveShared(home, func(string) bool { return false }, now, SharedChange{Remove: []string{id("g")}}); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := loadAddedFile(home)
+	if !slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == id("cleared-fork") }) {
+		t.Fatalf("removed = %+v, want the fork remembered as taken off", f.Removed)
+	}
+	if err := Follow(ctx, env, providers, agents.Index{Sessions: []agents.Session{live("cleared-fork", 2)}}, home, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{id("shared")}) {
+		t.Fatalf("after the fork was resumed, added = %v, want only the shared session", got)
+	}
+}
+
+// Two /clears, the middle one never seen by the daemon: the three are still one conversation, so
+// unsharing the first or the last takes off all of it.
+func TestAConversationStaysWholeThroughASessionTheDaemonNeverSaw(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	id := func(native string) string { return agents.MakeID(agents.Claude, native) }
+	// "c" was cleared from "cleared-b", which was cleared from "cleared-a"; the daemon saw only a and c.
+	providers := []agents.Provider{lineage{from: map[string][]string{"c": {"cleared-b", "cleared-a"}}}}
+	env := followEnv(agents.Process{PID: 1})
+	c := agents.Session{ID: id("c"), NativeID: "c", Agent: agents.Claude, PID: 1}
+	for _, take := range []string{id("cleared-a"), id("c")} {
+		home := t.TempDir()
+		if err := SaveAdded(home, []AddedAgent{{ID: id("cleared-a"), Added: now}}, func(string) bool { return true }, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := Follow(ctx, env, providers, agents.Index{Sessions: []agents.Session{c}}, home, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := AddedIDs(home)(); len(got) != 3 {
+			t.Fatalf("added = %v, want a, the b between, and c", got)
+		}
+		if err := SaveShared(home, func(string) bool { return false }, now, SharedChange{Remove: []string{take}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := AddedIDs(home)(); len(got) != 0 {
+			t.Errorf("unshare %s: added = %v, want nothing", take, got)
+		}
 	}
 }

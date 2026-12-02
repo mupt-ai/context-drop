@@ -1,0 +1,21 @@
+/* Lists that open from a field: a select's options, the people a machine can be assigned to. They float
+   in the top layer, over whatever they opened from; select.js places them against their control. */
+.float-list {
+  display: none; position: fixed; inset: auto; z-index: var(--z-menu); width: max-content; margin: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--popover)); color: hsl(var(--foreground));
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4);
+}
+.float-list.open { display: block; }
+.float-options { margin: 0; padding: 0; list-style: none; }
+.float-option { display: flex; align-items: center; gap: 10px; min-width: 0; height: 36px; padding: 0 8px; border-radius: 4px; font: 450 14px/20px var(--sans); text-align: left; white-space: nowrap; cursor: pointer; }
+.float-option.active { background: hsl(var(--foreground) / 0.1); }
+.float-option-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.float-option > .check { width: 14px; height: 14px; margin-left: auto; color: hsl(var(--foreground)); }
+/* On a phone the fields are 16px (app.css), and their lists with them. */
+@media (max-width: 860px) { .float-option { font-size: 16px; } }
+
+/* A select's button: it looks as the field always has (app.css), and shows the chosen option. */
+.select .select-button { display: flex; align-items: center; min-width: 0; text-align: left; }
+.select .select-button[aria-expanded="true"] { border-color: hsl(var(--foreground) / 0.4); }
+.select .select-button:disabled { opacity: .5; cursor: default; }
+.select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

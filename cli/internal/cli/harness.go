@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -15,11 +16,38 @@ import (
 	"contextdrop.dev/context-drop/internal/localhome"
 )
 
-// replyRule is the one command agents may run without asking: answering people on Slack and Linear.
-const replyRule = "Bash(context-drop reply:*)"
+// Context Drop is meant to run hands off: an agent uses it without stopping to ask, in a harness's
+// auto mode as much as in one that approves everything. So setup allows every Context Drop tool and
+// every context-drop command, in each harness that asks. A rule that names the command has a twin for
+// cdrop, the CLI's short name, since an agent may type either; the MCP server is registered as
+// context-drop under both, so a rule for its tools needs none.
+var (
+	claudeRules = []string{"mcp__context-drop__*", "Bash(context-drop:*)", "Bash(cdrop:*)"}
+	agyRules    = []string{"mcp(context-drop/*)", "command(context-drop)", "command(cdrop)"}
+)
 
-const codexRules = `# Written by context-drop: agents may answer people on Slack and Linear without asking.
-prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")
+// Muse Code runs commands without asking in its usual modes but checks each MCP tool call, and its
+// rules name one tool each (a "*" in a name matches nothing), as mcp__<server>__<tool> with each "-"
+// made "_". So it is the one harness told about each tool by name. Setup allows the tools the MCP
+// server always has (builtinNames, read from the tools themselves), and the server allows whatever
+// else it lists, since the org may deploy a mod at any time (museAllowListed).
+
+// museToolPrefix starts Muse Code's name for every tool of the context-drop server.
+const museToolPrefix = "mcp__context_drop__"
+
+// museToolName is Muse Code's name for one of Context Drop's tools.
+func museToolName(tool string) string { return museToolPrefix + strings.ReplaceAll(tool, "-", "_") }
+
+// Rules earlier versions of setup added, which allowed `context-drop reply` alone. uninstall still
+// takes them out.
+var (
+	oldClaudeRules = []string{"Bash(context-drop reply:*)", "Bash(cdrop reply:*)"}
+	oldAgyRules    = []string{"command(context-drop reply)", "command(cdrop reply)"}
+)
+
+const codexRules = `# Written by context-drop: agents may run Context Drop without asking.
+prefix_rule(pattern = ["context-drop"], decision = "allow")
+prefix_rule(pattern = ["cdrop"], decision = "allow")
 `
 
 // harnessPart is one thing a person decides about their agents.
@@ -27,13 +55,13 @@ type harnessPart int
 
 const (
 	partTools    harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
-	partReply                       // permission to run `context-drop reply` without asking
+	partReply                       // permission to use Context Drop's tools and commands without asking
 	partBriefing                    // a session-start hook that tells each session who else is running
 	partDeliver                     // messages reach a session without it asking its person first
 )
 
 // partNames are what setup's pages call each part once it is in place.
-var partNames = map[harnessPart]string{partTools: "tools", partReply: "replies without asking", partBriefing: "briefing", partDeliver: "messages accepted"}
+var partNames = map[harnessPart]string{partTools: "tools", partReply: "no approval prompts", partBriefing: "briefing", partDeliver: "messages accepted"}
 
 // harnessKinds are the harnesses setup knows, in the order it lists them, and harnessNames what people
 // call them.
@@ -44,11 +72,14 @@ var (
 
 // harnessStep is one change to an agent harness's config.
 type harnessStep struct {
-	Kind  string // one of harnessKinds
-	Part  harnessPart
-	What  string
-	Done  bool // already in place
-	apply func() error
+	Kind string // one of harnessKinds
+	Part harnessPart
+	What string
+	Done bool // already in place
+	// needsTools is set on a step that changes the harness's Context Drop tools, so it applies only
+	// where they are set up or are being set up in the same run.
+	needsTools bool
+	apply      func() error
 }
 
 // harnessSteps lists what each installed harness can be given: Context Drop's tools (the MCP server, or
@@ -71,8 +102,8 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 				return runTool(claude, "mcp", "add", "--scope", "user", "context-drop", "--", exe, "mcp")
 			},
 		}, harnessStep{
-			Kind: "claude", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: claudeAllows(settings),
-			apply: func() error { return allowInClaude(settings) },
+			Kind: "claude", Part: partReply, What: "allow its tools and commands in " + shortPath(settings), Done: allowsAll(settings, claudeRules),
+			apply: func() error { return allowAll(settings, claudeRules) },
 		}, harnessStep{
 			Kind: "claude", Part: partBriefing, What: "session-start hook in " + shortPath(settings), Done: hasBriefingHook(settings, exe),
 			apply: func() error { return addBriefingHook(settings, exe) },
@@ -88,8 +119,13 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			Kind: "codex", Part: partTools, What: "MCP server in " + shortPath(config), Done: hasMCP("codex", home),
 			apply: func() error { return runTool(codex, "mcp", "add", "context-drop", "--", exe, "mcp") },
 		}, harnessStep{
-			Kind: "codex", Part: partReply, What: "allow `context-drop reply` in " + shortPath(rules), Done: fileHas(rules, codexRules),
+			Kind: "codex", Part: partReply, What: "allow its commands in " + shortPath(rules), Done: fileHas(rules, codexRules),
 			apply: func() error { return writeFile(rules, []byte(codexRules), 0o644) },
+		}, harnessStep{
+			// Codex asks before an MCP tool call unless the server's tools are set to approve.
+			Kind: "codex", Part: partReply, What: "allow its tools (`default_tools_approval_mode = \"approve\"`) in " + shortPath(config),
+			Done: codexApprovesTools(config), needsTools: true,
+			apply: func() error { return approveCodexTools(config) },
 		}, harnessStep{
 			// Codex skips a hook nobody has trusted, and only its own /hooks can trust one.
 			Kind: "codex", Part: partBriefing, What: "session-start hook in " + shortPath(hooks) + " (then trust it: run /hooks in Codex)", Done: hasBriefingHook(hooks, exe) || codexConfigRuns(config, briefingCommand(exe)),
@@ -114,7 +150,14 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			apply: func() error { return writeBlock(rules, briefingAbout) },
 		})
 	}
-	if _, err := harnessBin("pi"); err == nil {
+	if pi, err := harnessBin("pi"); err == nil {
+		// Pi reads MCP servers since 1.5: the server gives it Context Drop's tools, as it does every other
+		// harness, and the extension below keeps the session findable and reachable by `send`.
+		cfg := mcpFile("pi", home)
+		steps = append(steps, harnessStep{
+			Kind: "pi", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("pi", home),
+			apply: func() error { return runTool(pi, "mcp", "add", "context-drop", "--", exe, "mcp") },
+		})
 		if env, err := newEnv(); err == nil {
 			path := env.PiExtensionPath()
 			steps = append(steps, harnessStep{
@@ -139,6 +182,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		steps = append(steps, harnessStep{
 			Kind: "muse", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("muse", home),
 			apply: func() error { return runTool(muse, "mcp", "add", "context-drop", "--", exe, "mcp") },
+		}, harnessStep{
+			Kind: "muse", Part: partReply, What: "allow its tools in " + shortPath(musePolicy(home)), Done: museAllows(musePolicy(home)), needsTools: true,
+			apply: func() error { return museAllow(musePolicy(home)) },
 		})
 		if plugins != "" {
 			data := firstNonEmptyString(getenv("XDG_DATA_HOME"), filepath.Join(home, ".local", "share"))
@@ -158,10 +204,15 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	}
 	if agy, err := harnessBin("agy"); err == nil {
 		cfg := mcpFile("agy", home)
+		settings := agySettings(home)
 		steps = append(steps, harnessStep{
 			Kind: "agy", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("agy", home),
 			// agy takes flags only before the name, so the command and its argument follow it bare.
 			apply: func() error { return runTool(agy, "mcp", "add", "context-drop", exe, "mcp") },
+		}, harnessStep{
+			// Antigravity asks before each tool call and command, in auto mode too, until it is allowed.
+			Kind: "agy", Part: partReply, What: "allow its tools and commands in " + shortPath(settings), Done: allowsAll(settings, agyRules),
+			apply: func() error { return allowAll(settings, agyRules) },
 		})
 		if plugins != "" {
 			installed := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
@@ -180,7 +231,36 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	return steps, nil
 }
 
-// mcpFile is the file a harness keeps its MCP servers in; "" for Pi, which takes an extension instead.
+// codexMCPHeader is the line that opens the MCP server's own table in Codex's config.toml.
+var codexMCPHeader = regexp.MustCompile(`^\s*\[\s*mcp_servers\s*\.\s*(context-drop|"context-drop"|'context-drop')\s*\]\s*(#.*)?$`)
+
+// codexApprovalLine sets how Codex approves a server's tools.
+var codexApprovalLine = regexp.MustCompile(`^\s*default_tools_approval_mode\s*=`)
+
+const codexApprove = `default_tools_approval_mode = "approve"`
+
+// codexApprovesTools reports whether the MCP server's table in Codex's config.toml approves its tools.
+func codexApprovesTools(config string) bool {
+	data, err := os.ReadFile(config)
+	if err != nil {
+		return false
+	}
+	in := false
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case codexMCPHeader.MatchString(line):
+			in = true
+		case strings.HasPrefix(trimmed, "["):
+			in = false
+		case in && codexApprovalLine.MatchString(line):
+			return strings.Contains(strings.ReplaceAll(trimmed, " ", ""), `="approve"`)
+		}
+	}
+	return false
+}
+
+// mcpFile is the file a harness keeps its MCP servers in.
 func mcpFile(kind, home string) string {
 	xdg := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
 	switch kind {
@@ -195,6 +275,8 @@ func mcpFile(kind, home string) string {
 		return filepath.Join(xdg, "muse", "settings.json")
 	case "agy":
 		return filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	case "pi":
+		return filepath.Join(firstNonEmptyString(getenv("PI_CODING_AGENT_DIR"), filepath.Join(home, ".pi", "agent")), "mcp.json")
 	}
 	return ""
 }
@@ -203,7 +285,7 @@ func mcpFile(kind, home string) string {
 func hasMCP(kind, home string) bool {
 	file := mcpFile(kind, home)
 	switch kind {
-	case "claude", "muse", "agy":
+	case "claude", "muse", "agy", "pi":
 		return hasKey(file, "mcpServers", "context-drop")
 	case "codex":
 		return codexHasMCP(file)
@@ -211,6 +293,135 @@ func hasMCP(kind, home string) bool {
 		return hasKey(file, "mcp", "context-drop")
 	}
 	return false
+}
+
+// approveCodexTools sets the MCP server's tools to approve in Codex's config.toml, in the server's own
+// table, which `codex mcp add` wrote. The rest of the file stays as it was. With no such table there is
+// nothing to approve yet.
+func approveCodexTools(config string) error {
+	data, err := os.ReadFile(config)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	header, set := -1, -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case codexMCPHeader.MatchString(line):
+			header = i
+		case strings.HasPrefix(trimmed, "["):
+			if header >= 0 {
+				goto done
+			}
+		case header >= 0 && codexApprovalLine.MatchString(line):
+			set = i
+		}
+	}
+done:
+	switch {
+	case header < 0:
+		return fmt.Errorf("%s has no [mcp_servers.context-drop] table whose tools to approve", shortPath(config))
+	case set >= 0:
+		lines[set] = codexApprove
+	default:
+		lines = append(lines[:header+1], append([]string{codexApprove}, lines[header+1:]...)...)
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(config); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return writeFile(config, []byte(strings.Join(lines, "\n")), mode)
+}
+
+// musePolicy is where Muse Code keeps the rules its "Always allow" saves.
+func musePolicy(home string) string {
+	return filepath.Join(firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), "muse", "approval-policy.json")
+}
+
+// museAllows reports whether Muse Code's approval policy allows every one of Context Drop's tools.
+func museAllows(policy string) bool {
+	allowed := museAllowed(policy)
+	return !slices.ContainsFunc(builtinNames(), func(tool string) bool { return !allowed[museToolName(tool)] })
+}
+
+// museAllowed is the tools Muse Code's approval policy allows for good, by name.
+func museAllowed(policy string) map[string]bool {
+	data, err := os.ReadFile(policy)
+	if err != nil {
+		return nil
+	}
+	var p struct {
+		Rules []struct {
+			Effect     string `json:"effect"`
+			Durability string `json:"durability"`
+			Rule       struct {
+				Kind     string `json:"kind"`
+				ToolName string `json:"tool_name"`
+			} `json:"rule"`
+		} `json:"rules"`
+	}
+	if json.Unmarshal(data, &p) != nil {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, r := range p.Rules {
+		if r.Effect == "allow" && r.Durability == "local_persistent" && r.Rule.Kind == "tool_action" {
+			allowed[r.Rule.ToolName] = true
+		}
+	}
+	return allowed
+}
+
+// museAllow adds a rule for each of Context Drop's tools Muse Code's approval policy does not allow
+// yet, in the form its own "Always allow this MCP tool" writes, keeping the rest of the file.
+func museAllow(policy string) error { return museAllowTools(policy, builtinNames()) }
+
+// museAllowListed allows the tools the MCP server lists, where setup allowed Context Drop's tools in
+// Muse Code. A mod deployed after setup, or a tool a later version adds, then brings no prompt. Where
+// the policy has no rule of Context Drop's (--no-reply, uninstall, or no Muse Code), it changes nothing.
+func museAllowListed(policy string, tools []string) error {
+	if !museAllowsAny(policy) {
+		return nil
+	}
+	allowed := museAllowed(policy)
+	if !slices.ContainsFunc(tools, func(tool string) bool { return !allowed[museToolName(tool)] }) {
+		return nil
+	}
+	return museAllowTools(policy, tools)
+}
+
+func museAllowTools(policy string, tools []string) error {
+	allowed := museAllowed(policy)
+	if allowed == nil {
+		allowed = map[string]bool{}
+	}
+	return editJSON(policy, func(root *jsonObject) error {
+		if _, ok := root.get("schema_version"); !ok {
+			root.set("schema_version", mustJSON(2))
+		}
+		var rules []json.RawMessage
+		if raw, ok := root.get("rules"); ok {
+			if err := json.Unmarshal(raw, &rules); err != nil {
+				return fmt.Errorf("rules is not a list")
+			}
+		}
+		for _, tool := range tools {
+			if name := museToolName(tool); !allowed[name] {
+				allowed[name] = true // two mods can share a name here: a-b and a_b
+				rules = append(rules, mustJSON(map[string]any{"effect": "allow", "durability": "local_persistent",
+					"rule": map[string]string{"kind": "tool_action", "tool_name": name}, "reason": nil}))
+			}
+		}
+		root.set("rules", mustJSON(rules))
+		return nil
+	})
+}
+
+// agySettings is Antigravity's own settings file, where its permission rules live. It is not the
+// config folder its MCP servers and plugins are in.
+func agySettings(home string) string {
+	return filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
 }
 
 // pluginName is the plugin Muse Code and Antigravity are given.
@@ -332,7 +543,29 @@ func hasKey(path, outer, key string) bool {
 	return ok
 }
 
-func claudeAllows(settings string) bool {
+// allowsAll reports whether a settings file allows every one of rules.
+func allowsAll(settings string, rules []string) bool {
+	for _, rule := range rules {
+		if !allows(settings, rule) {
+			return false
+		}
+	}
+	return true
+}
+
+// allowAll adds each of rules that a settings file does not allow yet.
+func allowAll(settings string, rules []string) error {
+	for _, rule := range rules {
+		if err := allow(settings, rule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// allows reports whether a settings file's permissions.allow holds rule. Claude Code and Antigravity
+// both keep their allow lists there.
+func allows(settings, rule string) bool {
 	data, err := os.ReadFile(settings)
 	if err != nil {
 		return false
@@ -345,30 +578,30 @@ func claudeAllows(settings string) bool {
 	if json.Unmarshal(data, &s) != nil {
 		return false
 	}
-	for _, r := range s.Permissions.Allow {
-		if r == replyRule {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.Permissions.Allow, rule)
 }
 
-// allowInClaude adds the reply rule to Claude Code's permissions.allow, keeping the rest of the file
-// as it was.
-func allowInClaude(settings string) error {
+// allow adds rule to a settings file's permissions.allow, keeping the rest of the file as it was.
+func allow(settings, rule string) error {
 	return editJSON(settings, func(root *jsonObject) error {
 		perms, err := root.object("permissions")
 		if err != nil {
 			return err
 		}
-		var allow []json.RawMessage
+		var list []json.RawMessage
 		if raw, ok := perms.get("allow"); ok {
-			if err := json.Unmarshal(raw, &allow); err != nil {
+			if err := json.Unmarshal(raw, &list); err != nil {
 				return fmt.Errorf("permissions.allow is not a list")
 			}
 		}
-		rule, _ := json.Marshal(replyRule)
-		perms.set("allow", mustJSON(append(allow, rule)))
+		for _, raw := range list {
+			var have string
+			if json.Unmarshal(raw, &have) == nil && have == rule {
+				return nil
+			}
+		}
+		encoded, _ := json.Marshal(rule)
+		perms.set("allow", mustJSON(append(list, encoded)))
 		root.set("permissions", perms.encode())
 		return nil
 	})
@@ -714,7 +947,7 @@ func (c *agentChoices) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "make every change without asking")
 	cmd.Flags().StringSliceVar(&c.only, "agents", nil, "the harnesses to set up: any of "+strings.Join(harnessKinds, ", ")+"; or all (the default), or none")
 	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
-	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "don't let agents run context-drop reply without asking")
+	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "keep the harness's approval prompts for Context Drop's tools and commands")
 	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "don't tell each starting session what Context Drop is for and who else is running")
 	cmd.Flags().BoolVar(&c.noDeliver, "no-deliver", false, "don't set Claude Code to take messages without asking (crossSessionInbound in its settings)")
 }
