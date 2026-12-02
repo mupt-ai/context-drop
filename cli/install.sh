@@ -100,7 +100,7 @@ echo "context-drop ${version} installed at ${install_dir}/context-drop"
 
 # cdrop is the same program under a shorter name: a link beside it. One that is some other program stays.
 short="${install_dir}/cdrop"
-if [[ ! -e "$short" ]] || [[ -L "$short" && "$(readlink "$short")" == *context-drop ]]; then
+if [[ ! -e "$short" && ! -L "$short" ]] || [[ -L "$short" && "$(basename "$(readlink "$short")")" == context-drop ]]; then
   ln -sfn context-drop "$short"
   echo "cdrop runs it too: the same command under a shorter name"
 else

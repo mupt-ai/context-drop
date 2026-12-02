@@ -132,7 +132,7 @@ func TestLinkShortNameLinksCdropBesideTheBinary(t *testing.T) {
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(dir, "moved-away"), link); err != nil {
+	if err := os.Symlink(filepath.Join(dir, "moved-away", "context-drop"), link); err != nil {
 		t.Fatal(err)
 	}
 	if made, err := LinkShortName(bin); err != nil || !made {
@@ -159,5 +159,40 @@ func TestLinkShortNameLeavesAnotherProgramAlone(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(other); string(got) != "someone else's cdrop" {
 		t.Fatalf("the other program was changed: %q", got)
+	}
+}
+
+// A cdrop link that is there and cannot be followed is not known to be stale, so it is not replaced.
+func TestLinkShortNameLeavesALinkItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "context-drop")
+	if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Two links that point at each other: following cdrop fails, and not because its target is gone.
+	link, other := filepath.Join(dir, ShortName), filepath.Join(dir, "loop")
+	if err := os.Symlink("loop", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(ShortName, other); err != nil {
+		t.Fatal(err)
+	}
+	made, err := LinkShortName(bin)
+	if err == nil || made || !strings.Contains(err.Error(), "was left as it is") {
+		t.Fatalf("made=%v err=%v, want the link left alone with the reason", made, err)
+	}
+	if dest, _ := os.Readlink(link); dest != "loop" {
+		t.Fatalf("the link now points at %q", dest)
+	}
+
+	// Nor is a link to some other program that is gone.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "gone", "other-tool"), link); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := LinkShortName(bin); err == nil || made {
+		t.Fatalf("a dangling link to another program: made=%v err=%v", made, err)
 	}
 }

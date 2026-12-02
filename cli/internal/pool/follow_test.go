@@ -98,7 +98,10 @@ func TestFollowAddsTheSessionsOfWhatAFollowedProcessStarted(t *testing.T) {
 func TestFollowLeavesAProcessThatServesSeveralSessions(t *testing.T) {
 	home, ctx := t.TempDir(), context.Background()
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	followed(t, home, SharedProcess{PID: 42, Started: started, Added: started})
+	agent := SharedChange{Follow: []SharedProcess{{PID: 42, Started: started, Added: started}}}
+	if err := SaveShared(home, func(string) bool { return true }, started, agent); err != nil {
+		t.Fatal(err)
+	}
 	env := followEnv(agents.Process{PID: 42, PPID: 1, Start: started})
 	idx := agents.Index{Sessions: []agents.Session{session("cx-0000000a", 42), session("cx-0000000b", 42)}}
 	if err := Follow(ctx, env, nil, idx, home, started); err != nil {
@@ -359,5 +362,43 @@ func TestSaveSharedKeepsWhatWasAddedSinceTheCommandReadTheFile(t *testing.T) {
 	f, _ := loadAddedFile(home)
 	if len(f.Removed) != 2 {
 		t.Fatalf("removed = %+v, want a and b remembered", f.Removed)
+	}
+}
+
+// An agent that a shared agent starts, from its shell say, is another piece of work that nobody added.
+func TestFollowDoesNotShareTheAgentsASharedAgentStarts(t *testing.T) {
+	ctx := context.Background()
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	// 10 is `context-drop claude`; 12 the agent it started, through a wrapper (11); 14 an agent that
+	// one started from its shell (13).
+	env := followEnv(agents.Process{PID: 10, PPID: 1, Start: started}, agents.Process{PID: 11, PPID: 10}, agents.Process{PID: 12, PPID: 11, Start: started},
+		agents.Process{PID: 13, PPID: 12}, agents.Process{PID: 14, PPID: 13})
+	idx := agents.Index{Sessions: []agents.Session{session("cc-0000000a", 12), session("cx-0000000b", 14)}}
+
+	// Under a launcher: the agent it started, and not the one that agent started.
+	home := t.TempDir()
+	followed(t, home, SharedProcess{PID: 10, Started: started, Added: started})
+	if err := Follow(ctx, env, nil, idx, home, started); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a"}) {
+		t.Fatalf("under a launcher, added = %v, want only the agent it started", got)
+	}
+
+	// Under an agent a person shared: its own session, which is already added, and nothing below it.
+	home = t.TempDir()
+	if err := SaveAdded(home, []AddedAgent{{ID: "cc-0000000a", Added: started}}, func(string) bool { return true }, started); err != nil {
+		t.Fatal(err)
+	}
+	for scan := 0; scan < 2; scan++ {
+		if err := Follow(ctx, env, nil, idx, home, started); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a"}) {
+		t.Fatalf("under a shared agent, added = %v, want it alone", got)
+	}
+	if procs, _ := LoadProcesses(home); len(procs) != 1 || procs[0].PID != 12 || procs[0].Launcher {
+		t.Fatalf("processes = %+v, want the shared agent's own, not a launcher", procs)
 	}
 }

@@ -14,7 +14,8 @@ import (
 //   - An agent takes a new session without ending: Claude Code's /clear starts a conversation with a
 //     new ID in the same process. So the process of every added session that is running is noted
 //     (`share` notes it at once; here it is noted for one shared earlier, or resumed in a new
-//     process), and whatever session a noted process holds now is added.
+//     process), and whatever session a noted process holds now is added. A command that starts an
+//     agent itself notes its own process, and the agent it started is added.
 //   - A session is forked, or resumed into a new ID, in another terminal. Where the agent records
 //     what a session came from (agents.Lineage), one that continues an added session is added.
 //
@@ -31,17 +32,29 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 	if err != nil {
 		return err
 	}
-	// holds reports whether the followed process p is the one session s runs in, or one that started it.
+	// agentPIDs are the processes that are themselves an agent's.
+	agentPIDs := map[int]bool{}
+	for _, s := range idx.Sessions {
+		if !s.Subagent && s.PID > 0 {
+			agentPIDs[s.PID] = true
+		}
+	}
+	// holds reports whether the followed process p holds session s. An agent's own process holds the
+	// one conversation it runs. A launcher holds the agent it started: the nearest session below it.
+	// Neither holds an agent that a shared agent starts in turn, from its shell say: that one is not
+	// the same work, and nobody added it.
 	holds := func(p SharedProcess, s agents.Session) bool {
-		if s.PID == p.PID {
-			// Its own process, as long as that still holds a single conversation.
-			return !slices.ContainsFunc(idx.Sessions, func(other agents.Session) bool {
+		if !p.Launcher {
+			return s.PID == p.PID && !slices.ContainsFunc(idx.Sessions, func(other agents.Session) bool {
 				return other.PID == s.PID && !other.Subagent && other.ID != s.ID
 			})
 		}
 		for pid, seen := table[s.PID].PPID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
 			if pid == p.PID {
 				return true
+			}
+			if agentPIDs[pid] {
+				return false
 			}
 		}
 		return false
