@@ -131,6 +131,8 @@ func (s *setupPages) steps() []pageStep {
 		{"agents", before(func() bool {
 			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
+		// With one multiplexer and no app there is nothing to choose: "whichever I'm in" is that one.
+		{"launch", before(func() bool { _, values, apps := launchChoices(); return len(values) > 2 || apps != "" }), s.askLaunch},
 		{"review", before(func() bool { return true }), s.review},
 		{"add", func() bool {
 			return p.state.joined && !f.noDaemon && !f.agentsOnly && !p.share.all && len(s.live()) > 0
@@ -677,6 +679,28 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 	return n, nil
 }
 
+// askLaunch asks where `context-drop start` opens new agents on this machine: a multiplexer, or an
+// app that runs agents. Like everything else, it is saved on the last page.
+func (s *setupPages) askLaunch(first bool) (nav, error) {
+	p := s.p
+	labels, values, hint := launchChoices()
+	page := &choicePage{title: "Where Should New Agents Open?", esc: escFor(first), cursor: max(slices.Index(values, p.launchIn), 0),
+		details: []string{"When you or an agent runs `context-drop start` on this machine."}}
+	if hint != "" {
+		page.details = append(page.details, hint)
+	}
+	for _, l := range labels {
+		page.options = append(page.options, option{label: l})
+	}
+	s.t.unstep("launch")
+	n := s.t.run(page)
+	if n == navNext {
+		p.launchIn = values[page.cursor]
+		s.t.step("launch", "New agents open: "+launchLabel(p.launchIn))
+	}
+	return n, nil
+}
+
 // readHarnesses takes what is checked on the harness page into the plan.
 func (s *setupPages) readHarnesses(kinds []string) {
 	items := s.harness.items
@@ -711,6 +735,9 @@ func (s *setupPages) changeLines(width int) []string {
 		}
 		rows = append(rows, [2]string{name, st.What})
 	}
+	if p.launchChange() {
+		rows = append(rows, [2]string{"New agents", "open: " + launchLabel(p.launchIn)})
+	}
 	return table(rows, width)
 }
 
@@ -725,7 +752,7 @@ func (s *setupPages) review(first bool) (nav, error) {
 	todo := len(p.harnessTodo())
 	page := &infoPage{title: "Ready to Set Up", button: "Set Up", esc: escFor(first),
 		body: s.changeLines}
-	if !daemonChange && todo == 0 {
+	if !daemonChange && todo == 0 && !p.launchChange() {
 		page.title, page.button, page.body = "Nothing to Change", "Continue", nil
 	}
 	if n := s.t.run(page); n != navNext {
@@ -793,7 +820,8 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 	case navBack:
 		return navNext, nil
 	}
-	added, removed, err := applyPicked(n, s.idx, sessions, page.items)
+	env, _ := newEnv() // without one, the agents are shared and their processes are not followed
+	added, removed, err := applyPicked(s.cmd.Context(), n, env, s.idx, sessions, page.items)
 	if err != nil {
 		s.t.step("shared", "✗ Could not save the agents to share: "+oneLine(err))
 		return navNext, nil

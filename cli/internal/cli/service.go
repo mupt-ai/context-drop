@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/localhome"
+	"contextdrop.dev/context-drop/internal/update"
 )
 
 // The daemon runs as a launchd agent on macOS and a systemd user service on Linux, so it starts at login
@@ -74,7 +75,24 @@ func daemonExe() (string, error) {
 	if strings.Contains(exe, string(filepath.Separator)+"go-build") {
 		return "", fmt.Errorf("%s is a temporary `go run` build; install context-drop and run it from there", exe)
 	}
-	return exe, nil
+	return fullNameExe(exe), nil
+}
+
+// fullNameExe is the binary under its own name when exe is its cdrop link, so the service and every
+// harness config name one path whichever name set them up, and a second setup finds the first's work.
+func fullNameExe(exe string) string {
+	if filepath.Base(exe) != update.ShortName {
+		return exe
+	}
+	full := filepath.Join(filepath.Dir(exe), "context-drop")
+	short, err := os.Stat(exe)
+	if err != nil {
+		return exe
+	}
+	if long, err := os.Stat(full); err != nil || !os.SameFile(short, long) {
+		return exe
+	}
+	return full
 }
 
 // serviceEnv is the environment the daemon needs: this shell's PATH, so it finds tmux, codex, and the

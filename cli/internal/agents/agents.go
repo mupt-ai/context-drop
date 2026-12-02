@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -79,6 +80,10 @@ type Session struct {
 	App string `json:"app,omitempty"`
 	// Location is the tmux, herdr, or rex pane the agent runs in, when known.
 	Location *Location `json:"location,omitempty"`
+	// HostThread is the T3 Code thread the session belongs to, when Context
+	// Drop started it there. Such a session stays listed, idle and with no
+	// PID, after T3 Code ends its process: a message wakes it through the app.
+	HostThread string `json:"host_thread,omitempty"`
 
 	// internal routing details, not part of the public JSON.
 	socket string
@@ -168,7 +173,8 @@ func Providers() []Provider {
 	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}, museProvider{}, antigravityProvider{}}
 }
 
-// Discover runs every provider and returns live sessions in a deterministic order.
+// Discover runs every provider and returns live sessions in a deterministic order, with the T3 Code
+// threads Context Drop started whose agent is not running now (see addHosted).
 func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 	type result struct {
 		sessions []Session
@@ -203,6 +209,7 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 			s.Status = StatusUnknown
 		}
 	}
+	idx.Sessions = addHosted(env, providers, idx.Sessions)
 	sortSessions(idx.Sessions)
 	return idx
 }
@@ -226,9 +233,10 @@ func withoutAskRuns(ctx context.Context, env *Env, sessions []Session) []Session
 	return kept
 }
 
-// isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent: the
-// ones it starts open in a multiplexer's pane. A run a launcher starts in turn (Muse Code's) is known by
-// the directory on its command line; one that hides its command line (Pi's) only by its parent.
+// isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent but
+// the one `context-drop claude` runs in its own terminal: the rest it starts open in a multiplexer's
+// pane. A run a launcher starts in turn (Muse Code's) is known by the directory on its command line;
+// one that hides its command line (Pi's) only by its parent.
 func isAskRun(procs map[int]Process, pid int) bool {
 	p, ok := procs[pid]
 	if !ok || pid <= 0 {
@@ -238,7 +246,15 @@ func isAskRun(procs map[int]Process, pid int) bool {
 		return true
 	}
 	parent, ok := procs[p.PPID]
-	return ok && commandBase(parent.Command) == "context-drop"
+	if !ok {
+		return false
+	}
+	// cdrop is the same program under its short name.
+	if base := commandBase(parent.Command); base != "context-drop" && base != "cdrop" {
+		return false
+	}
+	words := strings.Fields(parent.Command)
+	return len(words) < 2 || !slices.Contains(Kinds, words[1])
 }
 
 // sortSessions orders top-level sessions by agent then native ID, with each
@@ -378,6 +394,9 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	}
 	if line := senderLine(opts); line != "" {
 		text = line + "\n\n" + text
+	}
+	if asleep(s) {
+		return s, sendT3(ctx, env, s, text)
 	}
 	if s.Subagent && s.Agent == Claude {
 		parent, ok := idx.Parent(s)

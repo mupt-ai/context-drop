@@ -197,6 +197,8 @@ func TestMachinesListTheOrgRemoveOtherMachinesAndDeleteIt(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	// run is the command at a terminal, with what the person types.
+	oldInteractive := isInteractive
+	t.Cleanup(func() { isInteractive = oldInteractive })
 	isInteractive = func(*cobra.Command) bool { return true }
 	run := func(typed string, args ...string) (string, error) {
 		t.Helper()

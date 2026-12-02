@@ -169,6 +169,47 @@ func ExtractBinary(archive, dir string) (string, error) {
 	}
 }
 
+// ShortName is the CLI's second name: a link beside the binary, so `cdrop list` is `context-drop list`.
+const ShortName = "cdrop"
+
+// LinkShortName makes a link named cdrop beside the binary at target, and says whether it made one.
+// A cdrop that already runs this binary is left alone, and so is one that is some other program, which
+// is an error naming it.
+func LinkShortName(target string) (bool, error) {
+	link := filepath.Join(filepath.Dir(target), ShortName)
+	if info, err := os.Lstat(link); err == nil {
+		there, statErr := os.Stat(link)
+		switch {
+		case errors.Is(statErr, os.ErrNotExist) && info.Mode()&os.ModeSymlink != 0 && linksTo(link, "context-drop"):
+			// A link to a context-drop that is gone: ours from an install since moved, so point it here.
+			if err := os.Remove(link); err != nil {
+				return false, err
+			}
+		case statErr != nil:
+			// It is there and cannot be followed (to another program that is gone, a permission, a loop
+			// of links): whose it is cannot be told, so it is not replaced.
+			return false, fmt.Errorf("%s was left as it is: %w", link, statErr)
+		default:
+			if here, err := os.Stat(target); err == nil && os.SameFile(here, there) {
+				return false, nil
+			}
+			return false, fmt.Errorf("%s is another program, so it was left as it is", link)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err := os.Symlink(filepath.Base(target), link); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// linksTo reports whether the symbolic link at path names a file called name.
+func linksTo(path, name string) bool {
+	dest, err := os.Readlink(path)
+	return err == nil && filepath.Base(dest) == name
+}
+
 // Replace swaps the file at target for newBin. The new file is written beside
 // target and renamed over it, so an interrupted update never leaves a partial binary.
 func Replace(newBin, target string) error {

@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 )
@@ -22,6 +23,9 @@ type Machine struct {
 	// NewEnv and Providers default to the agents package's.
 	NewEnv    func() (*agents.Env, error)
 	Providers func() []agents.Provider
+	// Home is the Context Drop home of a machine whose shared agents stay shared as their sessions
+	// change (Follow). Empty leaves shared.json alone.
+	Home string
 }
 
 func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index, error) {
@@ -42,9 +46,13 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 
 // Agents lists this machine's live sessions as org agents.
 func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
-	env, _, idx, err := m.discover(ctx)
+	env, providers, idx, err := m.discover(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if m.Home != "" {
+		// Before the caller reads what is shared: a session a shared agent just took up is in it.
+		_ = Follow(ctx, env, providers, idx, m.Home, time.Now())
 	}
 	agents.Locate(ctx, env, idx.Sessions)
 	out := make([]Agent, 0, len(idx.Sessions))

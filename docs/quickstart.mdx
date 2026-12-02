@@ -11,13 +11,15 @@ curl -fsSL https://contextdrop.dev/install.sh | bash
 context-drop setup
 ```
 
+`cdrop` is the same command under a shorter name: the installer links it beside `context-drop`, and every command in these docs works under either.
+
 `setup` takes a machine from nothing to working, one page per question:
 
 1. **Join your org.** Your browser opens [console.contextdrop.dev](https://console.contextdrop.dev): sign in with GitHub or Google, pick your org or name a new one, and check the code against the one on the page.
 2. **Stay connected.** A small daemon runs in the background from login on. Connecting shares no agents: the org reaches only the ones you add with `context-drop share`, unless you choose to share every agent, or the ones in some folders.
 3. **Give your agents the tools.** For each harness you have, setup adds context-drop's tools (an MCP server; for Pi, an extension). It lists every file it would change first.
 
-Run `context-drop setup` again any time; it changes only what you change. An agent can run it too: `context-drop setup --join --yes` prints a link and a code for you to approve, then does the rest.
+Run `context-drop setup` again any time; it changes only what you change. `context-drop uninstall` undoes all of it: your agents' config goes back to how it was, and Context Drop comes off the machine. An agent can run it too: `context-drop setup --join --yes` prints a link and a code for you to approve, then does the rest.
 
 ## 2. Find your agents
 

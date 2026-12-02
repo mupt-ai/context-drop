@@ -34,7 +34,7 @@ Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree
 
 | Field | What it is |
 |---|---|
-| `name` | The command name: lowercase letters, digits, and dashes. A built-in name always wins over a mod's. |
+| `name` | The command name: lowercase letters, digits, and dashes. A built-in name always wins over a mod's, and a mod cannot be called `claude`, `codex`, `pi`, `opencode`, `muse`, or `agy`: those start an agent. |
 | `description` | One line, shown in `context-drop mods` and to agents. |
 | `input` | A schema built with `z` (below). The CLI turns flags into this input; agents see it as the tool's parameters. |
 | `can` | The capabilities it uses. Anything not listed fails. |
