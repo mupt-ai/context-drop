@@ -890,7 +890,7 @@ function showWho() {
     $("account-sub").textContent = me.user.email;
   } else {
     const mine = state && state.machines.find((m) => m.name === me.machine);
-    fillAvatar(avatar, mine && mine.photo, computerMark());
+    fillAvatar(avatar, mine && mine.photo, machineMark(mine));
     $("account-name").textContent = me.machine;
     $("account-sub").textContent = "Signed In as This Machine";
   }

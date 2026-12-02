@@ -52,13 +52,19 @@ function machineAvatar(machine, cls) {
     ? ((typeof state !== "undefined" && state && state.machines) || []).find((x) => x.name === machine) || { name: machine }
     : machine || {};
   const node = el("span", { class: "avatar machine-avatar" + (cls ? " " + cls : ""), "aria-hidden": "true" });
-  const preset = m.photo_source;
-  return fillAvatar(node, m.photo, preset === "laptop" || preset === "server" ? icon(preset) : computerMark());
+  return fillAvatar(node, m.photo, machineMark(m));
+}
+
+// machineMark is the drawing a machine shows without a photo: the laptop or server chosen for it, else a computer.
+function machineMark(m) {
+  const preset = m && m.photo_source;
+  return preset === "laptop" || preset === "server" ? icon(preset) : computerMark();
 }
 
 window.fillAvatar = fillAvatar;
 window.personAvatar = personAvatar;
 window.machineAvatar = machineAvatar;
+window.machineMark = machineMark;
 
 // ———— Sending a photo ————
 
