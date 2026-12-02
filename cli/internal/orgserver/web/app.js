@@ -120,7 +120,7 @@ const CONNECTIONS = {
   },
 };
 
-const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
+const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", "org-settings": "Settings", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
@@ -161,7 +161,9 @@ function solo(id) {
 // page is the app's page the address names. What follows a slash is the page's own: a conversation.
 function page() {
   const p = location.hash.slice(1).split("/")[0];
-  if (p === "people" && !me.user) return "agents";
+  if ((p === "people" || p === "settings") && !me.user) return "agents";
+  // Org settings change what only owners may; everyone else has no such page.
+  if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
   return PAGES[p] ? p : "agents";
 }
 
@@ -247,43 +249,143 @@ const note = (text) => el("p", { class: "note" }, text);
 
 // ———— The org ————
 
-function renderAgents() {
+const agentMachine = (a) => a.machine || a.id.split("/")[0];
+const agentHarness = (kind) => KINDS[kind] || kind;
+const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
+const agentFilters = {
+  "agents-machine": [agentMachine, (name) => name],
+  "agents-harness": [(a) => a.kind, agentHarness],
+  "agents-status": [agentStatus, (key) => STATUSES[key]],
+};
+
+function agentMatches() {
+  const query = $("agents-search").value.trim().toLowerCase();
+  const words = query ? query.split(/\s+/) : [];
+  const filters = Object.entries(agentFilters).map(([id, [key]]) => [$(id).value, key]);
+  return (a) => {
+    if (!filters.every(([value, key]) => !value || key(a) === value)) return false;
+    if (!words.length) return true;
+    const text = [a.id, agentMachine(a), a.kind, agentHarness(a.kind), STATUSES[agentStatus(a)],
+      a.cwd, shortPath(a.cwd), a.name, a.agent_type].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+}
+
+function updateAgentFilters(agents) {
+  for (const [id, [key, label]] of Object.entries(agentFilters)) {
+    const select = $(id);
+    const value = select.value;
+    const values = new Set(agents.map(key).filter(Boolean));
+    // A disappearing result shouldn't silently clear the person's filter.
+    if (value) values.add(value);
+    const options = new Map([...select.options].map((option) => [option.value, option]));
+    const sorted = [...values].sort((a, b) => label(a).localeCompare(label(b)));
+    sync(select, [options.get(""), ...sorted.map((key) => options.get(key) || el("option", { value: key }, label(key)))]);
+    if (select.value !== value) select.value = value;
+  }
+}
+
+function clearAgentFilters() {
+  for (const id of ["agents-search", ...Object.keys(agentFilters)]) $(id).value = "";
+}
+
+function bindAgentFilters() {
+  for (const id of Object.keys(agentFilters)) pageSelect($(id));
+  $("agents-search").addEventListener("input", () => renderAgents(false));
+  for (const id of Object.keys(agentFilters)) $(id).addEventListener("change", () => renderAgents(false));
+  $("agents-clear").addEventListener("click", () => {
+    clearAgentFilters();
+    renderAgents(false);
+    if (!$("agents-filters").hidden) $("agents-search").focus();
+    else $("v-agents").querySelector(".add-machine").focus();
+  });
+}
+
+const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]")].find((b) => b.dataset.agent === id);
+
+function agentRow(a) {
+  const isOpen = open.has(a.id);
+  const toggle = el("button", { type: "button", class: "icon-btn sm", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id,
+    onclick: (e) => { e.stopPropagation(); toggleAgent(a.id); } }, icon("chevron"));
+  if (isOpen) toggle.setAttribute("aria-controls", open.get(a.id).id);
+  // The machine is named once, in its group's heading; a row shows only what the agent is.
+  const harness = el("span", { class: "agent-harness", "aria-hidden": "true" }, agentLogo(a.kind));
+  return el("tr", {
+    class: "agent" + (a.role === "main" ? "" : " sub") + (isOpen ? " open" : ""),
+    // Dragging to select an ID is not a click on the row.
+    onclick: (e) => {
+      const sel = getSelection();
+      if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(a.id);
+    },
+  },
+    el("td", { title: agentHarness(a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, agentHarness(a.kind)), el("span", { class: "id" }, a.id))),
+    el("td", {}, status(a.status)),
+    el("td", { class: "muted agent-active" }, ago(when(a.last_active))),
+    el("td", { class: "path", title: a.cwd }, shortPath(a.cwd)),
+    el("td", { title: a.name || "" }, a.agent_type || a.name || ""),
+  );
+}
+
+function renderAgents(loadTranscripts = true) {
+  const focused = document.activeElement?.dataset.agent;
   // A subagent shows while it is recent; finished ones would bury the sessions people care about.
-  const recent = (a) => a.role === "main" || open.has(a.id) || Date.now() - when(a.last_active) < 3600e3;
-  const shown = state.agents.filter(recent);
-  for (const id of open.keys()) if (!shown.some((a) => a.id === id)) open.delete(id);
+  const now = Date.now();
+  const eligible = state.agents.filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3);
+  const ids = new Set(eligible.map((a) => a.id));
+  for (const id of open.keys()) if (!ids.has(id)) open.delete(id);
+  updateAgentFilters(eligible);
+  const shown = eligible.filter(agentMatches());
+  const filtered = !!$("agents-search").value.trim() || Object.keys(agentFilters).some((id) => $(id).value);
+  show("agents-filters", eligible.length > 0 || filtered);
+  // The count shows only while a search or filter hides some agents; each group names its own.
+  show("agents-summary", filtered);
+  show("agents-clear", filtered);
+  const count = (filtered ? shown.length + " of " + eligible.length : shown.length) + (eligible.length === 1 ? " agent" : " agents");
+  if ($("agents-count").textContent !== count) $("agents-count").textContent = count;
   show("agents-panel", shown.length > 0);
   show("agents-empty", shown.length === 0);
-  if (!shown.length) renderAgentsEmpty();
+  if (!shown.length) {
+    if (filtered) fillEmpty("agents-empty", "filtered", el("h3", {}, "No matching agents"), el("p", {}, "Try a different search or clear the filters."));
+    else renderAgentsEmpty();
+  }
 
-  const focused = document.activeElement && document.activeElement.getAttribute("data-agent");
-  const rows = [];
+  const groups = new Map();
+  const working = (a) => Number(a.status === "working");
+  const active = (a) => when(a.last_active) || 0;
   for (const a of shown) {
-    const isOpen = open.has(a.id);
-    const toggle = el("button", { type: "button", class: "icon-btn sm", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id }, icon("chevron"));
-    rows.push(el("tr", {
-      class: "agent" + (a.role === "main" ? "" : " sub") + (isOpen ? " open" : ""),
-      // Dragging to select an ID is not a click on the row.
-      onclick: (e) => {
-        const sel = getSelection();
-        if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(a.id);
-      },
-    },
-      el("td", { title: (KINDS[a.kind] || a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, agentLogo(a.kind), el("span", { class: "id" }, a.id))),
-      el("td", {}, status(a.status)),
-      el("td", { class: "muted" }, ago(when(a.last_active))),
-      el("td", { class: "path", title: a.cwd }, shortPath(a.cwd)),
-      el("td", { title: a.name || "" }, a.agent_type || a.name || ""),
-    ));
-    if (isOpen) rows.push(open.get(a.id));
+    const name = agentMachine(a);
+    if (!groups.has(name)) groups.set(name, { name, rows: [], working: 0, latest: 0 });
+    const group = groups.get(name);
+    group.rows.push(a);
+    group.working += working(a);
+    group.latest = Math.max(group.latest, active(a));
   }
-  sync($("agents-rows"), rows);
+  const panel = $("agents-panel");
+  const cards = new Map([...panel.children].map((card) => [card.dataset.machine, card]));
+  const machines = new Map(state.machines.map((machine) => [machine.name, machine]));
+  const ordered = [...groups.values()].sort((a, b) => Number(b.working > 0) - Number(a.working > 0) || b.latest - a.latest || a.name.localeCompare(b.name));
+  sync(panel, ordered.map(({ name, rows, working: running }) => {
+    const card = cards.get(name) || el("div", { class: "agent-card", "data-machine": name }, $("agents-table-template").content.cloneNode(true));
+    const machine = machines.get(name);
+    const face = card.querySelector(".agent-group-avatar");
+    const faceKey = JSON.stringify([machine && machine.photo, machine && machine.photo_source]);
+    if (face.dataset.key !== faceKey) {
+      face.dataset.key = faceKey;
+      face.replaceChildren((machine && window.machineAvatar?.(machine, "agent-group-photo")) || icon("monitor", "icon agent-group-photo"));
+    }
+    card.querySelector(".agent-group-name").textContent = name;
+    card.querySelector(".agent-group-detail").textContent = rows.length + (rows.length === 1 ? " agent" : " agents") + (running ? " · " + running + " working" : "");
+    card.querySelector("table").setAttribute("aria-label", "Agents on " + name);
+    rows.sort((a, b) => working(b) - working(a) || active(b) - active(a) || a.id.localeCompare(b.id));
+    sync(card.querySelector("tbody"), rows.flatMap((a) => [agentRow(a), ...(open.has(a.id) ? [open.get(a.id)] : [])]));
+    return card;
+  }));
   if (focused) {
-    const again = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === focused);
+    const again = agentToggle(focused) || ($("agents-filters").hidden ? $("v-agents").querySelector(".add-machine") : $("agents-search"));
     // Without scrolling: the reader may have moved on down the page.
-    if (again) again.focus({ preventScroll: true });
+    again.focus({ preventScroll: true });
   }
-  for (const id of open.keys()) loadMessages(id);
+  if (loadTranscripts) for (const a of shown) if (open.has(a.id)) loadMessages(a.id);
 }
 
 // fillEmpty keeps an empty state in place across refreshes while it says the same thing, so a copy
@@ -331,18 +433,18 @@ function renderAgentsEmpty() {
 
 // showAgent opens the Agents page on one agent's transcript.
 function showAgent(id) {
-  if (!state.agents.some((a) => a.id === id)) return;
+  const agent = state.agents.find((a) => a.id === id);
+  if (!agent) return;
+  if (!agentMatches()(agent)) clearAgentFilters();
   if (!open.has(id)) toggleAgent(id);
+  else renderAgents();
   location.hash = "#agents";
-  requestAnimationFrame(() => {
-    const row = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === id);
-    if (row) row.closest("tr").scrollIntoView({ block: "center" });
-  });
+  requestAnimationFrame(() => agentToggle(id)?.closest("tr").scrollIntoView({ block: "center" }));
 }
 
 function toggleAgent(id) {
   if (open.has(id)) open.delete(id);
-  else open.set(id, el("tr", { class: "transcript" }, el("td", { colspan: "5" }, el("div", { class: "entries" }, el("p", { class: "muted" }, "Loading…")))));
+  else open.set(id, el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "5" }, el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
   renderAgents();
 }
 
@@ -385,7 +487,7 @@ function transcript(entries) {
 function entry(e) {
   const label = { user: "Prompt", assistant: "Agent", compacted: "Compacted", recap: "Recap", error: "Error" }[e.type] || e.type;
   const text = e.type === "compacted" ? "The conversation was compacted; what came before was summarized." : e.text || "";
-  const kind = e.type === "error" ? " error" : "";
+  const kind = e.type === "error" ? " error" : e.type === "user" ? " user" : "";
   return el("div", { class: "entry" + kind }, el("div", { class: "entry-meta" }, [label, e.from, stamp(e.time)].filter(Boolean).join(" · ")), el("div", { class: "entry-body" }, text));
 }
 
@@ -441,9 +543,14 @@ function renderMachines() {
   // and a machine's session the ones that take messages from the whole org or share its owner.
   const anyRemovable = state.machines.some((m) => m.removable);
   show("th-machine-actions", anyRemovable);
+  // Rebuilt only when they change, so a refresh doesn't take a button out from under the pointer or
+  // the keyboard, or load the machines' photos again.
+  const drawn = JSON.stringify([state.org, state.machine, me.user && me.user.id, state.machines.map(({ last_seen, ...m }) => m)]);
+  if ($("machines-rows").dataset.key === drawn) return renderInvites("machine-invites", "machine-invite-rows", (i) => i.kind !== "person");
+  $("machines-rows").dataset.key = drawn;
   $("machines-rows").replaceChildren(...state.machines.map((m) =>
     el("tr", {},
-      el("td", { class: "name-cell" }, m.name, m.name === state.machine ? el("span", { class: "chip" }, "This Session") : null,
+      el("td", { class: "name-cell" }, el("span", { class: "machine-cell" }, machinePhotoButton(m), m.name), m.name === state.machine ? el("span", { class: "chip" }, "This Session") : null,
         m.node && m.node !== m.name ? el("span", { class: "chip", title: "Bound to the tailnet device " + m.node }, m.node) : null),
       el("td", {}, status(m.online ? "online" : "offline")),
       el("td", { class: "num wide" }, String(m.agents)),
@@ -493,7 +600,7 @@ function renderPeople() {
     $("people-rows").replaceChildren(...state.people.map((p) =>
       el("tr", {},
         el("td", { class: "person-td" }, el("div", { class: "person-cell" },
-          el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
+          personAvatar(p),
           el("div", { class: "person-text" },
             el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
             el("div", { class: "person-email clip", title: p.email }, p.email)))),
@@ -503,7 +610,6 @@ function renderPeople() {
   }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
-  $("delete-org-btn").textContent = "Delete " + state.org;
 }
 
 // roleCell is a person's role. An owner changes it right there, after saying yes; the only owner
@@ -520,7 +626,9 @@ function roleCell(p) {
     confirmRole(p, role);
   } }, el("option", { value: "owner" }, "Owner"), el("option", { value: "member" }, "Member"));
   pick.value = p.role;
-  return el("td", {}, el("label", { class: "select sm" }, pick, icon("down")));
+  const box = el("div", { class: "select sm" }, pick, icon("down"));
+  pageSelect(pick);
+  return el("td", {}, box);
 }
 
 // personAction is the way out of the org on a person's row, as an icon that says what it does on
@@ -618,6 +726,7 @@ function describe(e) {
       return [a, e.event === "change.approved" ? " approved " : " turned down ", t, "'s request to ", ...change(action, subject || "")];
     }
     case "console.signin": return [a, " signed in to the console"];
+    case "org.renamed": return e.detail ? [a, " renamed the org to ", e.detail] : [a, " reset the org's name"];
     case "connection.added": return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
     case "connection.removed": return [a, " disconnected ", t];
     case "message": {
@@ -746,16 +855,20 @@ function connectReturned() {
 function render() {
   show("solo", false);
   show("app", true);
-  $("org-name").textContent = state.org;
-  $("org-letter").textContent = state.org.charAt(0).toUpperCase();
-  $("topbar-org").textContent = state.org;
+  $("org-name").textContent = state.org_name || state.org;
+  orgMark($("org-letter"), state.org, state.org_photo);
+  $("topbar-org").textContent = state.org_name || state.org;
   for (const b of document.querySelectorAll(".add-machine-label")) b.textContent = me.user ? "Add a Machine" : "Invite a Machine";
   renderTiles();
   renderAgents();
   renderMachines();
   renderPeople();
   renderIntegrations();
+  myPhoto();
+  showWho();
   chatHooks.render();
+  renderProfileSettings();
+  renderOrgSettings();
   showPage();
 }
 
@@ -765,16 +878,19 @@ function showWho() {
   show("account-signout", !onTailnet());
   show("account-tailnet", onTailnet());
   // With nothing in it to choose, the menu does not open.
-  $("account-btn").disabled = onTailnet() && grantsOnly();
+  $("account-btn").disabled = onTailnet() && grantsOnly() && !me.user;
   $("account-btn").querySelector(".icon").toggleAttribute("hidden", $("account-btn").disabled);
   if (onTailnet()) $("account-btn").title = "Signed in through Tailscale";
   const avatar = $("avatar");
+  show("account-settings", !!me.user);
+  avatar.classList.toggle("machine-avatar", !me.user);
   if (me.user) {
-    avatar.replaceChildren(initials(me.user.name));
+    fillAvatar(avatar, me.user.photo, initials(me.user.name));
     $("account-name").textContent = me.user.name;
     $("account-sub").textContent = me.user.email;
   } else {
-    avatar.replaceChildren(icon("monitor"));
+    const mine = state && state.machines.find((m) => m.name === me.machine);
+    fillAvatar(avatar, mine && mine.photo, machineMark(mine));
     $("account-name").textContent = me.machine;
     $("account-sub").textContent = "Signed In as This Machine";
   }
@@ -787,7 +903,7 @@ function drawOrgs() {
   $("org-btn").querySelector(".icon").toggleAttribute("hidden", !me.user);
   if (!me.user) return;
   const items = ids.map((id) => el("a", { class: "menu-item", role: "menuitemradio", "aria-checked": String(id === org), href: dashboard(id) + location.hash },
-    el("span", { class: "org-letter", "aria-hidden": "true" }, id.charAt(0).toUpperCase()), el("span", {}, id), id === org ? icon("check", "icon check") : null));
+    orgMark(el("span", { class: "org-letter", "aria-hidden": "true" }), id, (me.orgs.find((o) => o.id === id) || {}).photo), el("span", {}, (me.orgs.find((o) => o.id === id) || {}).name || id), id === org ? icon("check", "icon check") : null));
   $("org-menu").replaceChildren(el("div", { class: "menu-label" }, "Orgs"), ...items, ...(grantsOnly() ? [] : [el("div", { class: "menu-sep" }),
     el("a", { class: "menu-item", role: "menuitem", href: "/new" }, icon("plus"), el("span", {}, "Create an Org"))]));
 }
@@ -957,7 +1073,7 @@ async function deviceView(code) {
     return fail(sentence(e.message) + ".");
   }
   const orgs = me.orgs.map((o) => o.id);
-  const pick = $("device-org");
+  const pick = pageSelect($("device-org"));
   const drawPick = (chosen) => {
     pick.replaceChildren(...orgs.map((id) => el("option", { value: id }, id)), el("option", { value: NEW_ORG }, "New Org…"));
     pick.value = chosen || orgs[0] || NEW_ORG;
@@ -1087,6 +1203,7 @@ function pickOrg() {
 }
 
 async function start() {
+  bindAgentFilters();
   let why = await machineSignIn();
   const refusedSignIn = /^#signin=(\w+)$/.exec(location.hash);
   if (refusedSignIn) {
