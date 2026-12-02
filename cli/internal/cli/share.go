@@ -376,7 +376,7 @@ func newShareCommand() *cobra.Command {
 }
 
 func newUnshareCommand() *cobra.Command {
-	var asJSON, all, allAgents, allFolders bool
+	var asJSON, allAgents, allFolders bool
 	cmd := &cobra.Command{
 		Use:   "unshare (TARGET | DIR)... | --all-agents | --all-folders",
 		Short: "Take agents on this machine, or a shared folder, off the org's network",
@@ -389,9 +389,6 @@ func newUnshareCommand() *cobra.Command {
 			"--all-agents takes off every agent added by hand and leaves shared folders as they are; --all-folders\n" +
 			"takes off every shared folder and leaves the added agents. Give both to share nothing by hand.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if all {
-				return fmt.Errorf("--all is gone, since folders can be shared here too: use --all-agents for every added agent, --all-folders for every shared folder, or both")
-			}
 			if (allAgents || allFolders) == (len(args) > 0) {
 				return fmt.Errorf("name the agents or folders to take off the network, or pass --all-agents for every added agent, --all-folders for every shared folder")
 			}
@@ -400,10 +397,6 @@ func newUnshareCommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&allAgents, "all-agents", false, "take every added agent off the network")
 	cmd.Flags().BoolVar(&allFolders, "all-folders", false, "take every shared folder off the network")
-	// --all meant the agents before folders could be shared here. It is refused with what to use in its
-	// place, where an unknown flag would only say that it is unknown.
-	cmd.Flags().BoolVar(&all, "all", false, "replaced by --all-agents and --all-folders")
-	_ = cmd.Flags().MarkHidden("all")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print this machine's agents on the network as JSON")
 	return cmd
 }

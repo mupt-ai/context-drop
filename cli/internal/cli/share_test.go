@@ -354,14 +354,13 @@ func TestShareAFolderPutsItsAgentsOnTheNetworkWithoutARestart(t *testing.T) {
 	if out, _, _ := executeRoot(t, "unshare", code); !strings.Contains(out, "is not a shared folder") {
 		t.Errorf("taking it off again: %q", out)
 	}
-	// --all-agents and --all-folders each take off their own kind. --all, which meant the agents, is
-	// refused with what to use in its place.
+	// --all-agents and --all-folders each take off their own kind. There is no --all: it does not say which.
 	for _, target := range []string{code, inCode, elsewhere} {
 		if _, _, err := executeRoot(t, "share", target); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := executeRoot(t, "unshare", "--all"); err == nil || !strings.Contains(err.Error(), "--all-agents") || !strings.Contains(err.Error(), "--all-folders") {
+	if _, _, err := executeRoot(t, "unshare", "--all"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
 		t.Fatalf("unshare --all: %v", err)
 	}
 	if out, _, err := executeRoot(t, "unshare", "--all-agents"); err != nil || !slices.Equal(foldersIn(t, f), []string{code}) {
