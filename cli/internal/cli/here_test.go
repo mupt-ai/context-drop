@@ -266,3 +266,37 @@ func TestAHarnessStartedHereSaysWhyWhenMembershipCannotBeRead(t *testing.T) {
 		t.Fatalf("stderr = %q, want the reason the membership could not be read", errOut)
 	}
 }
+
+// The first look does not wait: a session that is there when the command starts looking is added at
+// once, however long the pause between looks.
+func TestAHarnessStartedHereLooksForItsSessionAtOnce(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon := hereFollowSoon
+	hereFollowSoon = time.Hour
+	t.Cleanup(func() { hereFollowSoon = oldSoon })
+
+	selfPID = func() int { return 900 }
+	session := f.claude(t, 51, "11111111-aaaa", "/work/app")
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi"}
+	p := f.procs[51]
+	p.PPID = 900
+	f.procs[51] = p
+	f.mu.Unlock()
+	agentRuns(t, 0, func() {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), session) {
+				return
+			}
+		}
+		t.Errorf("the first look did not add the session: added %v", pool.AddedIDs(home)())
+	})
+	if _, _, err := executeRoot(t, "claude", "-p", "hi"); err != nil {
+		t.Fatal(err)
+	}
+}

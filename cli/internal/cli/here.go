@@ -179,9 +179,9 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, s
 // How often followHere looks for the agent's session: quickly while it is coming up, then at the
 // daemon's own pace. Seams for tests.
 var (
-	hereFollowSoon  = 250 * time.Millisecond
+	hereFollowSoon  = 100 * time.Millisecond
 	hereFollowLater = 2 * time.Second
-	hereFollowQuick = 20 // looks at the quick pace before slowing down
+	hereFollowQuick = 30 // looks at the quick pace before slowing down
 )
 
 // followHere adds the session of the agent this command started to the added ones, itself, as soon
@@ -190,23 +190,29 @@ var (
 // session, and resuming it later would not be shared. It stops once the session is added and the
 // daemon is there to follow it from then on; with no daemon it keeps on, so a new conversation in
 // the agent is added too. The returned function ends it.
+//
+// A session can only be found while its agent runs, so it looks at once and then again a moment after
+// each look ends, and a look that has begun is finished even when the agent has just exited. What
+// is left is a run over in less than one look, about a quarter of a second: shorter than an agent
+// takes to answer anything.
 func followHere(ctx context.Context, kind, home string) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		wait := hereFollowSoon
+		wait := time.Duration(0)
 		for look := 1; ; look++ {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(wait):
 			}
+			if followHereOnce(context.WithoutCancel(ctx), kind, home) && daemonRunning() {
+				return
+			}
+			wait = hereFollowSoon
 			if look >= hereFollowQuick {
 				wait = hereFollowLater
-			}
-			if followHereOnce(ctx, kind, home) && daemonRunning() {
-				return
 			}
 		}
 	}()
