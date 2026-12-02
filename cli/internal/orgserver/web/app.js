@@ -105,10 +105,19 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-// What each connection does and its mark, beside what the server says of its state.
+// What each connection does, its mark, and the commands agents run once it is on, beside what the
+// server says of its state.
 const CONNECTIONS = {
-  Slack: { about: "Channels, DMs, and threads. Replies come back to the agent.", logo: "slack", docs: DOCS + "slack" },
-  Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear" },
+  Slack: {
+    about: "Agents message people in channels, DMs, and threads, and the reply arrives as their next prompt.", logo: "slack", docs: DOCS + "slack",
+    does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
+    runs: [["Post in a channel", "context-drop reply '#deploys' 'v2 is ready. Ship to prod?'"], ["DM a person", "context-drop reply @sam 'Which region for the bucket?'"]],
+  },
+  Linear: {
+    about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
+    does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
+    runs: [["Comment on an issue", "context-drop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "context-drop linear read ENG-123"]],
+  },
 };
 
 const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
@@ -621,32 +630,117 @@ function describe(e) {
   return [a, " ", e.event, " ", t];
 }
 
+// openConnection is the connection the address names (#connections/slack), else the first.
+function openConnection(list) {
+  const named = (location.hash.slice(1).split("/")[1] || "").split("=")[0];
+  return list.find((i) => encodeURIComponent(i.name) === named) || list[0];
+}
+
+// The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
   const list = state.integrations;
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
   const box = $("integrations");
+  if (!list.length) return;
+  const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
-  const key = JSON.stringify([list, state.role]);
+  const key = JSON.stringify([list, state.role, at.name]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.replaceChildren(...list.map((i) => {
-    const known = CONNECTIONS[i.title] || {};
-    const out = (href, text) => el("a", { class: "docs", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
-    return el("div", { class: "conn" },
-      el("div", { class: "conn-head" },
-        known.logo ? icon(known.logo, "conn-logo") : null,
-        el("h2", {}, i.title),
-        i.connected ? status("online", "Connected") : status("offline", "Not Connected"),
-        el("div", { class: "conn-links" },
-          i.link ? out(i.link, i.link_text || "Open") : null,
-          known.docs ? out(known.docs, "Docs") : null,
-          i.connected && state.role === "owner" ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnect(i) }, "Disconnect") : null)),
-      known.about ? el("p", { class: "conn-about" }, known.about) : null,
-      i.detail ? el("p", { class: "conn-detail" }, i.detail) : null,
-      i.setup ? copyRow(i.setup) : null);
+  const owner = state.role === "owner";
+  const mark = (i) => (CONNECTIONS[i.title] || {}).logo;
+  const picks = el("nav", { class: "conn-list", "aria-label": "Connections" }, list.map((i) => {
+    const a = el("a", { class: "conn-pick" + (i.connected ? " on" : ""), href: "#connections/" + encodeURIComponent(i.name) },
+      mark(i) ? icon(mark(i), "conn-logo") : null, el("span", { class: "clip" }, i.title),
+      el("span", { class: "dot" }), el("span", { class: "sr-only" }, i.connected ? "Connected" : "Not Connected"));
+    if (i === at) a.setAttribute("aria-current", "true");
+    return a;
   }));
+  box.replaceChildren(picks, connection(at, owner));
+}
+
+// connection is everything about one connection: what it is, its state, and what to do next.
+function connection(i, owner) {
+  const known = CONNECTIONS[i.title] || {};
+  const out = (href, text) => el("a", { class: "btn outline sm", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
+  const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
+  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
+  const top = el("div", { class: "conn-top" },
+    known.logo ? el("span", { class: "conn-mark" }, icon(known.logo, "conn-logo")) : null,
+    el("div", { class: "conn-name" }, el("h2", {}, i.title), i.connected ? status("online", "Connected") : status("offline", "Not Connected")),
+    el("div", { class: "conn-acts" },
+      known.docs ? out(known.docs, "Docs") : null,
+      i.link ? out(i.link, i.link_text || "Open") : null,
+      i.connected ? null : connect));
+  const about = known.about ? el("p", { class: "conn-about" }, known.about) : null;
+  // What the server lists about it, then when it was connected and by whom; an older server says it
+  // all in one line.
+  const listed = (i.facts || []).map((f) => [f.label, f.value]);
+  if (listed.length && i.since) listed.push(["Connected", day(i.since) + (i.by ? " by " + i.by : "")]);
+  const facts = listed.length
+    ? el("div", { class: "rows" }, listed.map(([label, value]) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))))
+    : i.detail ? el("p", { class: "conn-line" }, i.detail) : null;
+  if (!i.connected) {
+    return el("div", { class: "conn-open" }, top, about,
+      known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
+      facts,
+      i.setup ? block(connect ? "Or From a Terminal" : "Connect From a Terminal", copyRow(i.setup)) : null);
+  }
+  // Connected, with something still to run: the server's sentence says what for.
+  const next = !i.setup ? null : el("div", { class: "conn-next" },
+    el("p", {}, i.setup_note || "One step is left."),
+    connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
+  return el("div", { class: "conn-open" }, top, about, next, facts,
+    known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
+    owner ? el("div", { class: "conn-off" },
+      el("p", {}, "Disconnecting stops agents in " + state.org + " from reaching " + i.title + "."),
+      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
+}
+
+// oneClick is whether the person looking connects i with a click: an owner, where the server can.
+// Anyone else sees the command, which asks an owner to approve it.
+const oneClick = (i) => !!i.connect && !!state && state.role === "owner";
+
+// connectIntegration sends an owner to approve the connection at its provider, which sends them back
+// to this page (see connectReturned).
+function connectIntegration(i, button) {
+  return working(button, async () => {
+    try {
+      const out = await api("POST", inOrg("connections/" + encodeURIComponent(i.name) + "/connect"));
+      location.assign(out.url);
+    } catch (e) {
+      fail("Couldn't connect " + i.title + ": " + e.message);
+    }
+  });
+}
+
+// CONNECT_REFUSED says why a connection an owner started didn't come back connected.
+const CONNECT_REFUSED = {
+  cancelled: (t) => t + " wasn't connected: the approval was cancelled.",
+  expired: () => "That approval took too long, or came back to another browser. Click Connect to try again.",
+  owner: (t) => "Only an owner of " + state.org + " can connect " + t + ".",
+  taken: (t) => "That " + t + " workspace is already connected to another org. Disconnect it there first.",
+  failed: (t) => t + " couldn't be connected. Try again; if it keeps failing, the server's log says why.",
+};
+
+// connectReturned takes the address the server sends an owner back to after approving a connection,
+// #connections/NAME=OUTCOME, and leaves #connections/NAME. It returns what to tell them once the org
+// is drawn, or null when it simply worked: then the page shows it connected.
+function connectReturned() {
+  const back = /^#connections\/(\w+)=(\w+)$/.exec(location.hash);
+  if (!back) return null;
+  const [, name, outcome] = back;
+  history.replaceState(null, "", location.pathname + location.search + "#connections/" + name);
+  if (outcome === "connected") return null;
+  return () => {
+    const i = state.integrations.find((x) => x.name === name);
+    const title = i ? i.title : "The connection";
+    openDialog(title + " Not Connected", "",
+      el("p", { class: "dialog-text" }, (CONNECT_REFUSED[outcome] || CONNECT_REFUSED.failed)(title)),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
+  };
 }
 
 function render() {
@@ -1005,6 +1099,7 @@ async function start() {
     if (state) {
       const was = [...document.querySelectorAll("#content > section")].find((s) => !s.hidden);
       showPage();
+      renderIntegrations();
       drawOrgs();
       if (was && was.hidden) scrollTo(0, 0); // a new page starts at its top
     }
@@ -1027,8 +1122,10 @@ async function start() {
   if (me.user && path === "/approve") return approveView(new URLSearchParams(location.search).get("code") || "");
   if (me.user && !me.orgs.length && grantsOnly()) return message("You're in No Org Yet", policy);
   if (me.user && (path === "/new" || !me.orgs.length) && !grantsOnly()) return createView();
+  const refused = connectReturned();
   pickOrg();
   await refresh();
+  if (state && refused) refused();
   if (state) maybeIntro();
   setInterval(() => { if (!document.hidden && state) refresh(); }, 5000);
 }
