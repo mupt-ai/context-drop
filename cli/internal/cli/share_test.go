@@ -412,6 +412,27 @@ func TestTheDaemonTakesNoFoldersAsFlags(t *testing.T) {
 	}
 }
 
+// A service written by a version whose daemon took folders as flags cannot start on this one. Setup
+// writes it again without them.
+func TestSetupWritesAgainAServiceWithAFlagTheDaemonNoLongerTakes(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installService([]string{"--share", code, "--accept", "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := executeRoot(t, "setup", "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	if got := daemonArgsIn(t); got != "--accept mine" {
+		t.Errorf("the service runs with %q", got)
+	}
+}
+
 // Setup says so when it cannot save the folders it was asked to share.
 func TestSetupSaysSoWhenTheFoldersCannotBeSaved(t *testing.T) {
 	f := newFakeMachine(t, "darwin")

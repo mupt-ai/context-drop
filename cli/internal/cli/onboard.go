@@ -95,9 +95,11 @@ func (f *machineFlags) check(cmd *cobra.Command) error {
 type machineState struct {
 	member pool.Membership
 	joined bool
-	// service reports whether a daemon service is installed, and installed the flags it runs with.
+	// service reports whether a daemon service is installed, installed the choices it runs with, and
+	// args its arguments as the service file has them.
 	service   bool
 	installed shareFlags
+	args      []string
 	// share is what the machine shares now: the service's flags, with the shared folders (folders,
 	// kept in shared.json).
 	share   shareFlags
@@ -116,6 +118,7 @@ func readMachineState(f *machineFlags) (machineState, error) {
 		return st, fmt.Errorf("this machine is already in org %s as %s; run `context-drop leave` first", st.member.Org, st.member.Machine)
 	}
 	st.installed, st.service = installedShare()
+	st.args, _, _ = serviceArgs()
 	st.share = st.installed
 	if st.joined {
 		if home, err := localhome.Root(); err == nil {
@@ -246,8 +249,9 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 	if !p.state.service {
 		return args, true, nil
 	}
-	now, err := p.state.installed.daemonArgs()
-	return args, err != nil || !slices.Equal(args, now), nil
+	// The arguments the service file has, not the choices read back from them: one written by an older
+	// version, with a flag the daemon no longer takes, is written again.
+	return args, !slices.Equal(args, p.state.args), nil
 }
 
 // sharedFolders are the folders the machine should share, as absolute paths, and whether that is a
