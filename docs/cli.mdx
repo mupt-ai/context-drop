@@ -313,7 +313,7 @@ The harness step of [`setup`](#context-drop-setup) by itself. For the agent harn
 | OpenCode | The MCP server in `~/.config/opencode/opencode.json`. | Nothing: OpenCode runs commands without asking unless you set `permission.bash`; if you have, allow `context-drop reply *` there. | OpenCode has no session-start hook, so: a note in `~/.config/opencode/AGENTS.md`, between two marker lines, that says what context-drop is for. It has no list of sessions. |
 | Pi | The context-drop extension (as `setup pi`), which is how Pi gets context-drop. | Nothing: Pi does not ask before running commands. | A second extension, `context-drop-briefing.ts`, beside the first. It runs `context-drop briefing` before a new session's first turn, so `context-drop` has to be on Pi's `PATH`. |
 | Muse Code | `muse mcp add context-drop -- context-drop mcp`, which writes `~/.config/muse/settings.json`. | Nothing yet: allow `context-drop reply` in Muse Code yourself. | A plugin, `context-drop`, with the same hook, installed with `muse plugins install` from `~/.context-drop/plugins/muse/context-drop`. Muse Code runs a plugin's hook only after you approve it: `muse plugins approve context-drop`. |
-| Antigravity | `agy mcp add context-drop context-drop mcp`, which writes `~/.gemini/config/mcp_config.json`. | Nothing yet: allow `context-drop reply` in Antigravity yourself. | A plugin, `context-drop`, installed with `agy plugin install` into `~/.gemini/config/plugins/context-drop`. Its hook runs `context-drop briefing --as antigravity --hook`, which prints the lines as the JSON Antigravity's hooks hand a session. |
+| Antigravity | `agy mcp add context-drop context-drop mcp`, which writes `~/.gemini/config/mcp_config.json`, and `mcp(context-drop/*)` in `permissions.allow` of `~/.gemini/antigravity-cli/settings.json`: without it Antigravity asks before every call of a Context Drop tool, in auto mode too. | `command(context-drop reply)` in the same `permissions.allow`. | A plugin, `context-drop`, installed with `agy plugin install` into `~/.gemini/config/plugins/context-drop`. Its hook runs `context-drop briefing --as antigravity --hook`, which prints the lines as the JSON Antigravity's hooks hand a session. |
 
 The permission covers `reply` only, which posts to people on Slack and Linear and never reaches an agent, so agents answer people without stopping to ask; everything else still asks as before.
 
@@ -363,7 +363,7 @@ First the agent harnesses. It looks at each harness's config, whether or not the
 | OpenCode | `mcp.context-drop` in `~/.config/opencode/opencode.json`, and the note between its two marker lines in `~/.config/opencode/AGENTS.md`. |
 | Pi | Both extensions, `context-drop.ts` and `context-drop-briefing.ts`. |
 | Muse Code | The MCP server (`muse mcp remove context-drop`) and the plugin (`muse plugins remove context-drop`). |
-| Antigravity | The MCP server (`agy mcp remove context-drop`) and the plugin (`agy plugin uninstall context-drop`). |
+| Antigravity | The MCP server (`agy mcp remove context-drop`), the two rules in `~/.gemini/antigravity-cli/settings.json`, and the plugin (`agy plugin uninstall context-drop`). |
 
 Everything else in those files stays as you had it: your own permissions, your own hooks (also one that shares a group with the briefing), your own rules around the note. A file that setup started and that is left with nothing in it is deleted; one with anything left in it, even only a `$schema` line, stays. Where a harness's CLI is gone, the MCP server is taken out of the file that CLI wrote.
 

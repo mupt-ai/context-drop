@@ -18,6 +18,14 @@ import (
 // replyRule is the one command agents may run without asking: answering people on Slack and Linear.
 const replyRule = "Bash(context-drop reply:*)"
 
+// Antigravity's rules, in its settings.json's permissions.allow. Without the first it asks before every
+// call of a Context Drop tool, in every mode but the one that approves everything; the second is
+// replyRule's counterpart.
+const (
+	agyToolsRule = "mcp(context-drop/*)"
+	agyReplyRule = "command(context-drop reply)"
+)
+
 const codexRules = `# Written by context-drop: agents may answer people on Slack and Linear without asking.
 prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")
 `
@@ -157,10 +165,18 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	}
 	if agy, err := harnessBin("agy"); err == nil {
 		cfg := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		settings := agySettings(home)
 		steps = append(steps, harnessStep{
 			Kind: "agy", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasKey(cfg, "mcpServers", "context-drop"),
 			// agy takes flags only before the name, so the command and its argument follow it bare.
 			apply: func() error { return runTool(agy, "mcp", "add", "context-drop", exe, "mcp") },
+		}, harnessStep{
+			// Antigravity asks before each call of an MCP tool, even in auto mode, until it is allowed.
+			Kind: "agy", Part: partTools, What: "allow its tools (`" + agyToolsRule + "`) in " + shortPath(settings), Done: allows(settings, agyToolsRule),
+			apply: func() error { return allow(settings, agyToolsRule) },
+		}, harnessStep{
+			Kind: "agy", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: allows(settings, agyReplyRule),
+			apply: func() error { return allow(settings, agyReplyRule) },
 		})
 		if plugins != "" {
 			installed := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
@@ -177,6 +193,12 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}
 	}
 	return steps, nil
+}
+
+// agySettings is Antigravity's own settings file, where its permission rules live. It is not the
+// config folder its MCP servers and plugins are in.
+func agySettings(home string) string {
+	return filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
 }
 
 // pluginName is the plugin Muse Code and Antigravity are given.
@@ -298,7 +320,15 @@ func hasKey(path, outer, key string) bool {
 	return ok
 }
 
-func claudeAllows(settings string) bool {
+func claudeAllows(settings string) bool { return allows(settings, replyRule) }
+
+// allowInClaude adds the reply rule to Claude Code's permissions.allow, keeping the rest of the file
+// as it was.
+func allowInClaude(settings string) error { return allow(settings, replyRule) }
+
+// allows reports whether a settings file's permissions.allow holds rule. Claude Code and Antigravity
+// both keep their allow lists there.
+func allows(settings, rule string) bool {
 	data, err := os.ReadFile(settings)
 	if err != nil {
 		return false
@@ -311,30 +341,30 @@ func claudeAllows(settings string) bool {
 	if json.Unmarshal(data, &s) != nil {
 		return false
 	}
-	for _, r := range s.Permissions.Allow {
-		if r == replyRule {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.Permissions.Allow, rule)
 }
 
-// allowInClaude adds the reply rule to Claude Code's permissions.allow, keeping the rest of the file
-// as it was.
-func allowInClaude(settings string) error {
+// allow adds rule to a settings file's permissions.allow, keeping the rest of the file as it was.
+func allow(settings, rule string) error {
 	return editJSON(settings, func(root *jsonObject) error {
 		perms, err := root.object("permissions")
 		if err != nil {
 			return err
 		}
-		var allow []json.RawMessage
+		var list []json.RawMessage
 		if raw, ok := perms.get("allow"); ok {
-			if err := json.Unmarshal(raw, &allow); err != nil {
+			if err := json.Unmarshal(raw, &list); err != nil {
 				return fmt.Errorf("permissions.allow is not a list")
 			}
 		}
-		rule, _ := json.Marshal(replyRule)
-		perms.set("allow", mustJSON(append(allow, rule)))
+		for _, raw := range list {
+			var have string
+			if json.Unmarshal(raw, &have) == nil && have == rule {
+				return nil
+			}
+		}
+		encoded, _ := json.Marshal(rule)
+		perms.set("allow", mustJSON(append(list, encoded)))
 		root.set("permissions", perms.encode())
 		return nil
 	})

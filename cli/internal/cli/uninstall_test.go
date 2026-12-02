@@ -39,7 +39,8 @@ func harnessesRecordWhatSetupGaveThem(f *fakeMachine) {
 func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 	// Every file setup writes or edits in a harness's config.
 	files := []string{".claude/settings.json", ".codex/hooks.json", ".codex/rules/context-drop.rules", ".config/opencode/opencode.json",
-		".config/opencode/AGENTS.md", ".pi/agent/extensions/context-drop.ts", ".pi/agent/extensions/context-drop-briefing.ts"}
+		".config/opencode/AGENTS.md", ".pi/agent/extensions/context-drop.ts", ".pi/agent/extensions/context-drop-briefing.ts",
+		".gemini/antigravity-cli/settings.json"}
 	mine := `{"hooks":[{"type":"command","command":"~/mine.sh"}]}`
 	for name, c := range map[string]struct{ before, want map[string]string }{
 		"a person with config of their own keeps all of it": {
@@ -47,9 +48,10 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 				".claude/settings.json": `{"model":"opus","permissions":{"allow":["Read"],"deny":["Bash(rm:*)"]},` +
 					`"hooks":{"Stop":[` + mine + `],"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"~/notes.sh"}]}]}}`,
 				// A briefing hook from an earlier binary, which the person moved in beside their own.
-				".codex/hooks.json":              `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/context-drop briefing --hook"}]}]}}`,
-				".config/opencode/opencode.json": `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
-				".config/opencode/AGENTS.md":     "Use tabs.\n\nNever force-push.\n",
+				".codex/hooks.json":                     `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/context-drop briefing --hook"}]}]}}`,
+				".config/opencode/opencode.json":        `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
+				".config/opencode/AGENTS.md":            "Use tabs.\n\nNever force-push.\n",
+				".gemini/antigravity-cli/settings.json": `{"colorScheme":"dark","permissions":{"allow":["command(git)"]},"trustedWorkspaces":["/work"]}`,
 			},
 			want: map[string]string{".codex/hooks.json": `{"hooks":{"SessionStart":[` + mine + `]}}`},
 		},

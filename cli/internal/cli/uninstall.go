@@ -198,6 +198,10 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	plugin("muse", museInstalledPlugin(filepath.Join(data, "muse")), "plugins", "remove", pluginName)
 
 	mcp("agy", filepath.Join(home, ".gemini", "config", "mcp_config.json"), "mcpServers", "mcp", "remove", "context-drop")
+	agySet := agySettings(home)
+	for _, rule := range []string{agyToolsRule, agyReplyRule} {
+		add("agy", "permission `"+rule+"` in "+shortPath(agySet), allows(agySet, rule), func() error { return disallow(agySet, rule) })
+	}
 	agyPlugin := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
 	if _, err := os.Stat(agyPlugin); err != nil {
 		agyPlugin = ""
@@ -374,26 +378,29 @@ func dropJSONKey(path, outer, key string) error {
 }
 
 // disallowInClaude takes the reply rule back out of Claude Code's permissions.allow.
-func disallowInClaude(settings string) error {
+func disallowInClaude(settings string) error { return disallow(settings, replyRule) }
+
+// disallow takes rule back out of a settings file's permissions.allow.
+func disallow(settings, rule string) error {
 	return trimJSON(settings, func(root *jsonObject) error {
 		perms, err := root.object("permissions")
 		if err != nil {
 			return err
 		}
-		var allow []json.RawMessage
+		var list []json.RawMessage
 		if raw, ok := perms.get("allow"); ok {
-			if err := json.Unmarshal(raw, &allow); err != nil {
+			if err := json.Unmarshal(raw, &list); err != nil {
 				return fmt.Errorf("permissions.allow is not a list")
 			}
 		}
-		allow = slices.DeleteFunc(allow, func(raw json.RawMessage) bool {
-			var rule string
-			return json.Unmarshal(raw, &rule) == nil && rule == replyRule
+		list = slices.DeleteFunc(list, func(raw json.RawMessage) bool {
+			var have string
+			return json.Unmarshal(raw, &have) == nil && have == rule
 		})
-		if len(allow) == 0 {
+		if len(list) == 0 {
 			perms.del("allow")
 		} else {
-			perms.set("allow", mustJSON(allow))
+			perms.set("allow", mustJSON(list))
 		}
 		root.put("permissions", perms)
 		return nil

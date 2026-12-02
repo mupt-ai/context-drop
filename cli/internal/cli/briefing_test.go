@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -279,5 +280,46 @@ func TestBriefingForAntigravityIsTheJSONItsHooksHandASession(t *testing.T) {
 	}
 	if text := got.InjectSteps[0].SystemMessage.SystemMessage; !strings.HasPrefix(text, briefingAbout) || !strings.Contains(text, other) || !strings.Contains(text, "all in this directory") {
 		t.Errorf("the text Antigravity gives the session:\n%s", text)
+	}
+}
+
+// Antigravity asks before every call of a Context Drop tool, even in auto mode, until its settings allow
+// them. Setup allows them, and `context-drop reply`, keeping what the person had.
+func TestSetupAllowsContextDropsToolsInAntigravity(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "agy")
+	path := ".gemini/antigravity-cli/settings.json"
+	os.MkdirAll(f.path(".gemini/antigravity-cli"), 0o755)
+	os.WriteFile(f.path(path), []byte(`{"colorScheme":"dark","permissions":{"allow":["command(git)"],"deny":["command(rm)"]}}`), 0o600)
+
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	var got struct {
+		ColorScheme string
+		Permissions struct{ Allow, Deny []string }
+	}
+	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"command(git)", agyToolsRule, agyReplyRule}
+	if !slices.Equal(got.Permissions.Allow, want) || !slices.Equal(got.Permissions.Deny, []string{"command(rm)"}) || got.ColorScheme != "dark" {
+		t.Fatalf("settings = %+v, want allow %v and the rest as it was", got, want)
+	}
+
+	// Run again, nothing is added twice.
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if again := f.read(t, path); strings.Count(again, agyToolsRule) != 1 || strings.Count(again, agyReplyRule) != 1 {
+		t.Fatalf("after a second setup:\n%s", again)
+	}
+
+	// --no-reply leaves the reply rule out, and the tools are still allowed.
+	g := newFakeMachine(t, "darwin", "agy")
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes", "--no-reply"); err != nil {
+		t.Fatal(err)
+	}
+	if s := g.read(t, path); !strings.Contains(s, agyToolsRule) || strings.Contains(s, agyReplyRule) {
+		t.Fatalf("with --no-reply:\n%s", s)
 	}
 }
