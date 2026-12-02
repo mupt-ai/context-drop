@@ -619,3 +619,14 @@ func TestASetupSlackCannotFinishLeavesTheOrgOnItsApp(t *testing.T) {
 		t.Fatalf("status %+v %v, want the org still on its first app", st, err)
 	}
 }
+
+// A workspace whose token the server can no longer read is not shown as never connected, with a
+// command that would not help.
+func TestTheConsoleSaysWhenTheSlackTokenCannotBeRead(t *testing.T) {
+	o, _, _, _, ext := slackOrgExt(t)
+	o.server.store.SetSealKey("another-key")
+	sum := ext.Summary(context.Background(), "acme")
+	if sum.Connected || sum.Setup != "" || sum.Connect || !strings.Contains(sum.Detail, "can't read its Slack token") {
+		t.Fatalf("summary with an unreadable token: %+v", sum)
+	}
+}

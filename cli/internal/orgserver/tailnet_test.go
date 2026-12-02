@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
@@ -40,12 +41,13 @@ var (
 	ciRunner  = tailnet.Identity{NodeID: "n-ci", Node: "ci-runner", Tags: []string{"tag:ci"}}
 )
 
-func newTailnet(t *testing.T) *fakeTailnet {
+func newTailnet(t *testing.T, exts ...extensions.Extension) *fakeTailnet {
 	t.Helper()
 	store := testStore(t)
 	s := New(store, "admin-secret", nil)
 	s.CallTimeout = 5 * time.Second
 	s.Tailnet = true
+	s.Extensions = exts
 	f := &fakeTailnet{devices: map[string]tailnet.Identity{}}
 	mux := http.NewServeMux()
 	s.Register(mux)
