@@ -294,7 +294,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	perms := settings["permissions"].(map[string]any)
-	if got := perms["allow"]; len(got.([]any)) != 2 || got.([]any)[1] != replyRule {
+	if got := perms["allow"]; len(got.([]any)) != 3 || got.([]any)[1] != replyRule || got.([]any)[2] != cdropReplyRule {
 		t.Errorf("allow = %v", got)
 	}
 	if settings["model"] != "opus" || settings["theme"] != "dark" || len(perms["deny"].([]any)) != 1 {
@@ -321,7 +321,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if again := f.read(t, ".claude/settings.json"); strings.Count(again, replyRule) != 1 {
+	if again := f.read(t, ".claude/settings.json"); strings.Count(again, replyRule) != 1 || strings.Count(again, cdropReplyRule) != 1 {
 		t.Errorf("rule added twice:\n%s", again)
 	}
 

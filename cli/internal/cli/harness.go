@@ -16,18 +16,32 @@ import (
 )
 
 // replyRule is the one command agents may run without asking: answering people on Slack and Linear.
-const replyRule = "Bash(context-drop reply:*)"
+// cdropReplyRule is the same for cdrop, the CLI's short name: an agent may type either, so every rule
+// that names the command has a cdrop twin.
+const (
+	replyRule      = "Bash(context-drop reply:*)"
+	cdropReplyRule = "Bash(cdrop reply:*)"
+)
+
+// replyRules are the Claude Code rules setup adds, the command under both its names.
+var replyRules = []string{replyRule, cdropReplyRule}
 
 // Antigravity's rules, in its settings.json's permissions.allow. Without the first it asks before every
 // call of a Context Drop tool, in every mode but the one that approves everything; the second is
 // replyRule's counterpart.
+// The MCP server is always registered as context-drop, so its rule needs no cdrop twin.
 const (
-	agyToolsRule = "mcp(context-drop/*)"
-	agyReplyRule = "command(context-drop reply)"
+	agyToolsRule      = "mcp(context-drop/*)"
+	agyReplyRule      = "command(context-drop reply)"
+	agyCdropReplyRule = "command(cdrop reply)"
 )
+
+// agyReplyRules are Antigravity's reply rules, the command under both its names.
+var agyReplyRules = []string{agyReplyRule, agyCdropReplyRule}
 
 const codexRules = `# Written by context-drop: agents may answer people on Slack and Linear without asking.
 prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")
+prefix_rule(pattern = ["cdrop", "reply"], decision = "allow")
 `
 
 // harnessPart is one thing a person decides about their agents.
@@ -175,8 +189,8 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			Kind: "agy", Part: partTools, What: "allow its tools (`" + agyToolsRule + "`) in " + shortPath(settings), Done: allows(settings, agyToolsRule),
 			apply: func() error { return allow(settings, agyToolsRule) },
 		}, harnessStep{
-			Kind: "agy", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: allows(settings, agyReplyRule),
-			apply: func() error { return allow(settings, agyReplyRule) },
+			Kind: "agy", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: allowsAll(settings, agyReplyRules),
+			apply: func() error { return allowAll(settings, agyReplyRules) },
 		})
 		if plugins != "" {
 			installed := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
@@ -320,11 +334,31 @@ func hasKey(path, outer, key string) bool {
 	return ok
 }
 
-func claudeAllows(settings string) bool { return allows(settings, replyRule) }
+func claudeAllows(settings string) bool { return allowsAll(settings, replyRules) }
 
-// allowInClaude adds the reply rule to Claude Code's permissions.allow, keeping the rest of the file
+// allowInClaude adds the reply rules to Claude Code's permissions.allow, keeping the rest of the file
 // as it was.
-func allowInClaude(settings string) error { return allow(settings, replyRule) }
+func allowInClaude(settings string) error { return allowAll(settings, replyRules) }
+
+// allowsAll reports whether a settings file allows every one of rules.
+func allowsAll(settings string, rules []string) bool {
+	for _, rule := range rules {
+		if !allows(settings, rule) {
+			return false
+		}
+	}
+	return true
+}
+
+// allowAll adds each of rules that a settings file does not allow yet.
+func allowAll(settings string, rules []string) error {
+	for _, rule := range rules {
+		if err := allow(settings, rule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // allows reports whether a settings file's permissions.allow holds rule. Claude Code and Antigravity
 // both keep their allow lists there.

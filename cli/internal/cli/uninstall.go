@@ -149,7 +149,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	}
 	settings := filepath.Join(dir, "settings.json")
 	mcp("claude", state, "mcpServers", "mcp", "remove", "--scope", "user", "context-drop")
-	add("claude", "permission to run `context-drop reply` in "+shortPath(settings), claudeAllows(settings), func() error { return disallowInClaude(settings) })
+	add("claude", "permission to run `context-drop reply` in "+shortPath(settings), anyAllowed(settings, replyRules), func() error { return disallowInClaude(settings) })
 	hook("claude", settings)
 
 	codex := firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
@@ -199,7 +199,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 
 	mcp("agy", filepath.Join(home, ".gemini", "config", "mcp_config.json"), "mcpServers", "mcp", "remove", "context-drop")
 	agySet := agySettings(home)
-	for _, rule := range []string{agyToolsRule, agyReplyRule} {
+	for _, rule := range append([]string{agyToolsRule}, agyReplyRules...) {
 		add("agy", "permission `"+rule+"` in "+shortPath(agySet), allows(agySet, rule), func() error { return disallow(agySet, rule) })
 	}
 	agyPlugin := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
@@ -377,8 +377,27 @@ func dropJSONKey(path, outer, key string) error {
 	})
 }
 
-// disallowInClaude takes the reply rule back out of Claude Code's permissions.allow.
-func disallowInClaude(settings string) error { return disallow(settings, replyRule) }
+// disallowInClaude takes the reply rules, under both the command's names, back out of Claude Code's
+// permissions.allow.
+func disallowInClaude(settings string) error {
+	for _, rule := range replyRules {
+		if err := disallow(settings, rule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// anyAllowed reports whether a settings file allows any of rules: an install from before a rule's cdrop
+// twin existed has only the first, and uninstall still takes it out.
+func anyAllowed(settings string, rules []string) bool {
+	for _, rule := range rules {
+		if allows(settings, rule) {
+			return true
+		}
+	}
+	return false
+}
 
 // disallow takes rule back out of a settings file's permissions.allow.
 func disallow(settings, rule string) error {

@@ -634,7 +634,8 @@ func newSetupAgentsCommand() *cobra.Command {
 			"and messages its sessions. Antigravity gets the server and `" + agyToolsRule + "` in its settings'\n" +
 			"permissions.allow, since it otherwise asks before every call of one of the tools, in auto mode too.\n\n" +
 			"Answering people without asking: Claude Code gets `" + replyRule + "` in its settings'\n" +
-			"permissions.allow, Codex gets ~/.codex/rules/context-drop.rules, and Antigravity `" + agyReplyRule + "`.\n" +
+			"permissions.allow, Codex gets ~/.codex/rules/context-drop.rules, and Antigravity `" + agyReplyRule + "`,\n" +
+			"each with its twin for cdrop, the CLI's short name.\n" +
 			"OpenCode and Pi run commands without asking by default.\n\n" +
 			"A briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
 			"~/.codex/hooks.json, and Pi a second extension. Each runs `context-drop briefing`, which tells the starting\n" +

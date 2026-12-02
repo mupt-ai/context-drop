@@ -301,7 +301,7 @@ func TestSetupAllowsContextDropsToolsInAntigravity(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"command(git)", agyToolsRule, agyReplyRule}
+	want := []string{"command(git)", agyToolsRule, agyReplyRule, agyCdropReplyRule}
 	if !slices.Equal(got.Permissions.Allow, want) || !slices.Equal(got.Permissions.Deny, []string{"command(rm)"}) || got.ColorScheme != "dark" {
 		t.Fatalf("settings = %+v, want allow %v and the rest as it was", got, want)
 	}
@@ -310,7 +310,7 @@ func TestSetupAllowsContextDropsToolsInAntigravity(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if again := f.read(t, path); strings.Count(again, agyToolsRule) != 1 || strings.Count(again, agyReplyRule) != 1 {
+	if again := f.read(t, path); strings.Count(again, agyToolsRule) != 1 || strings.Count(again, agyReplyRule) != 1 || strings.Count(again, agyCdropReplyRule) != 1 {
 		t.Fatalf("after a second setup:\n%s", again)
 	}
 
@@ -319,7 +319,7 @@ func TestSetupAllowsContextDropsToolsInAntigravity(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes", "--no-reply"); err != nil {
 		t.Fatal(err)
 	}
-	if s := g.read(t, path); !strings.Contains(s, agyToolsRule) || strings.Contains(s, agyReplyRule) {
+	if s := g.read(t, path); !strings.Contains(s, agyToolsRule) || strings.Contains(s, agyReplyRule) || strings.Contains(s, agyCdropReplyRule) {
 		t.Fatalf("with --no-reply:\n%s", s)
 	}
 }
