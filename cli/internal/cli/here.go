@@ -286,15 +286,16 @@ func runsUnder(table map[int]agents.Process, pid, ancestor int) bool {
 type launch struct {
 	kind, home, dir string
 	at              time.Time
-	// before are the sessions of this kind that were there already.
+	// before are the sessions that are not this agent's to claim: those of its kind that were there
+	// already, and any that appeared while it could not be told whose they were.
 	before map[string]bool
 
 	mu sync.Mutex
 	// mine are the sessions claimed for this agent, oldest first: its first, and each one it started
 	// after that (a new conversation).
 	mine []string
-	// unsure is set when a new session appeared here that could have been someone else's.
-	unsure bool
+	// why is the reason a new session that appeared here was not claimed, in words for the last line.
+	why string
 }
 
 func newLaunch(ctx context.Context, kind, home string) *launch {
@@ -335,9 +336,25 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 	if len(fresh) == 0 {
 		return last
 	}
+	name := harnessNames[l.kind]
 	clients, err := agents.ClientsIn(ctx, env, l.kind, l.dir)
-	if err != nil || len(fresh) != 1 || len(clients) != 1 || !runsUnder(table, clients[0].PID, selfPID()) {
-		l.unsure = true
+	own := 0
+	for _, c := range clients {
+		if runsUnder(table, c.PID, selfPID()) {
+			own++
+		}
+	}
+	switch {
+	case err != nil || own == 0:
+		// This command's own interface was not seen in the folder (its directory could not be read,
+		// or it has not settled there yet). The next look may see it, so the session is left to claim.
+		l.why = "this command could not find its own " + name + " in this folder, so it could not tell which session is its. Add it with `context-drop share`."
+		return last
+	case len(clients) > own:
+		l.pass(fresh, "another "+name+" is open in this folder, so this one's session could not be told from that one's. Add it with `context-drop share`.")
+		return last
+	case len(fresh) > 1 || own > 1:
+		l.pass(fresh, "more than one new "+name+" session appeared in this folder at once, so this one's could not be told from the others. Add it with `context-drop share`.")
 		return last
 	}
 	id := fresh[0].ID
@@ -350,8 +367,17 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		return last
 	}
 	l.mine = append(l.mine, id)
-	l.unsure = false
 	return id
+}
+
+// pass gives up on sessions that could be someone else's, for good. Were they left to claim, a later
+// look, after the other interface had closed, would find one new session beside one interface and
+// share it, though the interface that left may have made it.
+func (l *launch) pass(fresh []agents.Session, why string) {
+	for _, s := range fresh {
+		l.before[s.ID] = true
+	}
+	l.why = why
 }
 
 // freshSessions are the top-level sessions that could be this launch's: in its directory, not there
@@ -378,8 +404,8 @@ func (l *launch) whyNot() string {
 	switch {
 	case len(l.mine) > 0:
 		return ""
-	case l.unsure:
-		return "another " + harnessNames[l.kind] + " is open in this folder, so this one's session could not be told from that one's. Add it with `context-drop share`."
+	case l.why != "":
+		return l.why
 	case time.Since(l.at) >= notSharedAfter:
 		return "no session of this agent was found while it ran."
 	}

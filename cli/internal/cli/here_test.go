@@ -231,12 +231,48 @@ func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
 	if why := l.whyNot(); !strings.Contains(why, "another Codex is open in this folder") || !strings.Contains(why, "context-drop share") {
 		t.Fatalf("whyNot = %q", why)
 	}
+	// The other Codex closes. The session it may have made is still not this agent's: a later look
+	// must not share it. A session that appears after that, alone, is.
+	delete(table, 77)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-new"), table); id != "" {
+		t.Fatalf("claimed %q once the other Codex had closed", id)
+	}
+	if id := l.claim(ctx, env, threads("/work/app", "cx-new", "cx-later"), table); id != "cx-later" {
+		t.Fatalf("claimed %q, want cx-later", id)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-later" {
+		t.Fatalf("added %v, want only cx-later", got)
+	}
 
 	// Two new sessions at once are no better, even alone in the folder.
 	l, env = serverHeld(t, "/work/app")
 	table, _ = env.Procs(ctx)
 	if id := l.claim(ctx, env, threads("/work/app", "cx-a", "cx-b"), table); id != "" {
 		t.Fatalf("claimed %q out of two new sessions", id)
+	}
+	if why := l.whyNot(); !strings.Contains(why, "more than one new Codex session appeared") || strings.Contains(why, "another Codex is open") {
+		t.Fatalf("whyNot for two new sessions = %q", why)
+	}
+	// Nor is either claimed later, when one has gone.
+	if id := l.claim(ctx, env, threads("/work/app", "cx-a"), table); id != "" {
+		t.Fatalf("claimed %q, one of two that could not be told apart", id)
+	}
+
+	// Its own interface not yet seen in the folder: said as that, and the session is claimed on the
+	// look that does see it.
+	l, env = serverHeld(t, "/work/app")
+	table, _ = env.Procs(ctx)
+	seen := env.Cwds
+	env.Cwds = func(context.Context, []int) (map[int]string, error) { return map[int]string{}, nil }
+	if id := l.claim(ctx, env, threads("/work/app", "cx-mine"), table); id != "" {
+		t.Fatalf("claimed %q without seeing its own Codex", id)
+	}
+	if why := l.whyNot(); !strings.Contains(why, "could not find its own Codex") {
+		t.Fatalf("whyNot with its own Codex unseen = %q", why)
+	}
+	env.Cwds = seen
+	if id := l.claim(ctx, env, threads("/work/app", "cx-mine"), table); id != "cx-mine" {
+		t.Fatalf("claimed %q, want cx-mine once its own Codex was seen", id)
 	}
 
 	// A session that began before the launch, and only now shows, is not new.
