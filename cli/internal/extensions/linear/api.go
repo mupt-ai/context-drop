@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -192,16 +193,8 @@ func (c Client) Comments(ctx context.Context, issueID string, limit int) ([]Comm
 		}
 		list = append(list, cm)
 	}
-	sortOldestFirst(list)
+	slices.SortStableFunc(list, func(a, b Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return list, nil
-}
-
-func sortOldestFirst(list []Comment) {
-	for i := 1; i < len(list); i++ {
-		for j := i; j > 0 && list[j].CreatedAt.Before(list[j-1].CreatedAt); j-- {
-			list[j], list[j-1] = list[j-1], list[j]
-		}
-	}
 }
 
 // CreateWebhook asks Linear to send every comment in the workspace's public teams to url, signed with
@@ -237,9 +230,7 @@ func Verify(secret string, h http.Header, body []byte, now time.Time) error {
 	if secret == "" {
 		return errors.New("no webhook secret")
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	if !hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(h.Get("Linear-Signature"))) {
+	if !hmac.Equal([]byte(signature(secret, body)), []byte(h.Get("Linear-Signature"))) {
 		return errors.New("bad signature")
 	}
 	var ts struct {
@@ -256,11 +247,15 @@ func Verify(secret string, h http.Header, body []byte, now time.Time) error {
 
 // Sign makes the signature header Verify accepts, for tests.
 func Sign(secret string, body []byte) http.Header {
+	h := http.Header{}
+	h.Set("Linear-Signature", signature(secret, body))
+	return h
+}
+
+func signature(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
-	h := http.Header{}
-	h.Set("Linear-Signature", hex.EncodeToString(mac.Sum(nil)))
-	return h
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // TokenURL is where Linear's OAuth codes and refresh tokens are exchanged.

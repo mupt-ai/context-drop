@@ -146,23 +146,15 @@ func asPoolError(err error) *pool.Error {
 // state seals what an OAuth round trip is for ("install" a workspace, or "connect" a person), the org
 // and machine that asked, and when the request expires, so Slack hands it back unchanged and unread.
 func (e *Ext) state(kind, org, machine string, exp time.Time) (string, error) {
-	return e.host.Seal(kind + "\n" + org + "\n" + machine + "\n" + strconv.FormatInt(exp.Unix(), 10))
+	return extensions.SealState(e.host, exp, kind, org, machine)
 }
 
 func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
-	raw, err := e.host.Unseal(state)
-	if err != nil {
+	f, ok := extensions.OpenState(e.host, state, 3)
+	if !ok {
 		return "", "", "", false
 	}
-	parts := strings.Split(raw, "\n")
-	if len(parts) != 4 {
-		return "", "", "", false
-	}
-	exp, err := strconv.ParseInt(parts[3], 10, 64)
-	if err != nil || time.Now().After(time.Unix(exp, 0)) {
-		return "", "", "", false
-	}
-	return parts[0], parts[1], parts[2], true
+	return f[0], f[1], f[2], true
 }
 
 // installURL is where a person approves installing the org's app into its workspace.

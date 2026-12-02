@@ -2,7 +2,6 @@ package slack
 
 import (
 	"context"
-
 	"encoding/json"
 	"errors"
 	"fmt"

@@ -153,12 +153,9 @@ func locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 func Locate(ctx context.Context, env *Env, sessions []Session) {
 	// Read the three multiplexers at once; each caches its panes on env.
 	var wg sync.WaitGroup
-	for _, scan := range []func(){
-		func() { env.tmuxPanes(ctx) }, func() { env.herdrPanes(ctx) }, func() { env.rexPanes(ctx) },
-	} {
-		wg.Add(1)
-		go func(scan func()) { defer wg.Done(); scan() }(scan)
-	}
+	wg.Go(func() { env.tmuxPanes(ctx) })
+	wg.Go(func() { env.herdrPanes(ctx) })
+	wg.Go(func() { env.rexPanes(ctx) })
 	wg.Wait()
 	found := map[int]*Location{}
 	for i := range sessions {

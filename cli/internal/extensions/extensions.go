@@ -14,6 +14,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/pool"
@@ -214,6 +216,29 @@ func Allowed(w http.ResponseWriter, c Caller, capability string) bool {
 		return false
 	}
 	return true
+}
+
+// SealState seals fields and an expiry into an OAuth state parameter, so the provider hands them back
+// unchanged and unread.
+func SealState(h Host, exp time.Time, fields ...string) (string, error) {
+	return h.Seal(strings.Join(append(fields, strconv.FormatInt(exp.Unix(), 10)), "\n"))
+}
+
+// OpenState returns the n fields SealState sealed into state, or false when it is not one or has expired.
+func OpenState(h Host, state string, n int) ([]string, bool) {
+	raw, err := h.Unseal(state)
+	if err != nil {
+		return nil, false
+	}
+	parts := strings.Split(raw, "\n")
+	if len(parts) != n+1 {
+		return nil, false
+	}
+	exp, err := strconv.ParseInt(parts[n], 10, 64)
+	if err != nil || time.Now().After(time.Unix(exp, 0)) {
+		return nil, false
+	}
+	return parts[:n], true
 }
 
 // Page writes a small HTML page for a person in a browser. body is HTML; escape what goes in it.

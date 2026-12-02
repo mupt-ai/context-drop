@@ -11,11 +11,9 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// connectTimeout is how long `slack connect` waits for the sign-in to finish.
-var connectTimeout = 10 * time.Minute
-
-// connectEvery is how often `slack connect` checks whether the sign-in finished.
-var connectEvery = 2 * time.Second
+// connectTimeout is how long `slack connect` and `slack setup` wait for the browser, and connectEvery
+// how often they check.
+var connectTimeout, connectEvery = 10 * time.Minute, 2 * time.Second
 
 func connectCommand(env extensions.CLI) *cobra.Command {
 	var noOpen bool
@@ -35,15 +33,14 @@ func connectCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Sign in with Slack to link your account to org %s:\n", m.Org)
-			fmt.Fprintln(cmd.OutOrStdout(), start.URL)
-			if !noOpen {
-				if err := extensions.OpenBrowser(start.URL); err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "Open the link above yourself: %v\n", err)
-				}
-			}
-			before, err := memberAddedAt(cmd, c)
+			extensions.ShowLink(cmd, start.URL, !noOpen)
+			linked, err := memberList(cmd.Context(), c)
 			if err != nil {
 				return err
+			}
+			before := map[string]time.Time{} // when each person was last linked
+			for _, p := range linked {
+				before[p.UserID] = p.AddedAt
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), connectTimeout)
 			defer cancel()
@@ -74,17 +71,4 @@ func memberList(ctx context.Context, c pool.Client) ([]memberRow, error) {
 	var list []memberRow
 	err := c.Post(ctx, "slack/members", map[string]string{"op": "list"}, &list)
 	return list, err
-}
-
-// memberAddedAt maps each linked user to when they were last linked.
-func memberAddedAt(cmd *cobra.Command, c pool.Client) (map[string]time.Time, error) {
-	list, err := memberList(cmd.Context(), c)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]time.Time{}
-	for _, p := range list {
-		out[p.UserID] = p.AddedAt
-	}
-	return out, nil
 }

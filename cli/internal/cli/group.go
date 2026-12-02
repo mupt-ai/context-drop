@@ -74,15 +74,6 @@ func topLevel(sessions []agents.Session) []agents.Session {
 	return out
 }
 
-// self finds the session the caller runs in: the one named by as, or the
-// nearest agent session among the caller's ancestor processes.
-func self(ctx context.Context, env *agents.Env, idx agents.Index, as string) (agents.Session, error) {
-	if as != "" {
-		return idx.Resolve(as)
-	}
-	return agents.Self(ctx, env, idx, selfPID())
-}
-
 // selves returns the IDs the caller may be: its own session, or every
 // session of a shared process it runs under, since it cannot tell which.
 func selves(ctx context.Context, env *agents.Env, idx agents.Index) map[string]bool {
