@@ -221,23 +221,39 @@ func TestAThreadStartedInT3CodeStaysReachableWhileItsAgentIsNotRunning(t *testin
 	}
 }
 
-func TestStopForgetsAT3CodeThreadWhoseAgentIsNotRunning(t *testing.T) {
-	h := newT3Host(t)
-	h.projects[h.dir] = true
-	id := h.start(t).Session.ID
-	h.sleep()
-	env := h.env()
-	env.Signal = func(int, syscall.Signal) error { return errors.New("nothing runs it, so nothing is signalled") }
-	s, err := Discover(context.Background(), env, []Provider{claudeProvider{}}).Resolve(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	did, err := Stop(context.Background(), env, s)
-	if err != nil || !strings.Contains(did, "forgot t3 code thread "+t3Thread) {
-		t.Fatalf("stop = %q, %v", did, err)
-	}
-	if _, err := Discover(context.Background(), h.env(), []Provider{claudeProvider{}}).Resolve(id); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("still listed after stop: %v", err)
+// Stopping a thread started in T3 Code takes it out of the list for good, whether its agent is running
+// (it is signalled) or not (there is nothing to signal).
+func TestStopTakesAT3CodeThreadOutOfTheList(t *testing.T) {
+	for name, running := range map[string]bool{"while its agent runs": true, "while its agent is not running": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newT3Host(t)
+			h.projects[h.dir] = true
+			id := h.start(t).Session.ID
+			if !running {
+				h.sleep()
+			}
+			env := h.env()
+			signalled := 0
+			env.Signal = func(pid int, _ syscall.Signal) error {
+				signalled = pid
+				h.sleep() // the agent exits
+				return nil
+			}
+			s, err := Discover(context.Background(), env, []Provider{claudeProvider{}}).Resolve(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			did, err := Stop(context.Background(), env, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if running && signalled != 900 || !running && (signalled != 0 || !strings.Contains(did, "forgot t3 code thread "+t3Thread)) {
+				t.Fatalf("stop = %q, signalled pid %d", did, signalled)
+			}
+			if _, err := Discover(context.Background(), h.env(), []Provider{claudeProvider{}}).Resolve(id); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("still listed after stop: %v", err)
+			}
+		})
 	}
 }
 

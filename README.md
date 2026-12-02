@@ -168,7 +168,7 @@ Where you send the prompt yourself, `start` waits (5 minutes by default) for the
 
 The Codex desktop app has no way to start a thread from outside, so Context Drop makes the thread itself, empty, queues the prompt for it, and asks the app to wake it. The app then takes the thread over and runs the prompt, and is started first if it was closed. A Codex too old for this opens the composer for you instead, and `start` says so.
 
-T3 Code picks the model it lists first for the agent; pass another after `--`, as in `-- --model claude-haiku-5-5`, along with anything else `t3 thread start` takes. T3 Code ends a thread's agent once it has been idle a few minutes. The thread stays in `context-drop list`, and the next `send` wakes it through T3 Code. `stop` on a thread whose agent is not running only makes Context Drop forget it.
+T3 Code picks the model it lists first for the agent; pass another after `--`, as in `-- --model claude-haiku-5-5`, along with anything else `t3 thread start` takes. T3 Code ends a thread's agent once it has been idle a few minutes. The thread stays in `context-drop list`, and the next `send` wakes it through T3 Code. `stop` ends the agent if it is running and makes Context Drop forget the thread, which stays in T3 Code.
 
 `stop` can end a Claude Code session in any of these apps, but not a Codex thread, which runs inside a server the app shares between threads: close it in the app.
 

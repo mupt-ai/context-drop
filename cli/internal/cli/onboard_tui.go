@@ -129,7 +129,8 @@ func (s *setupPages) steps() []pageStep {
 		{"agents", before(func() bool {
 			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief
 		}), s.askHarnesses},
-		{"launch", before(func() bool { _, values, _ := launchChoices(); return len(values) > 2 }), s.askLaunch},
+		// With one multiplexer and no app there is nothing to choose: "whichever I'm in" is that one.
+		{"launch", before(func() bool { _, values, apps := launchChoices(); return len(values) > 2 || apps != "" }), s.askLaunch},
 		{"review", before(func() bool { return true }), s.review},
 		{"add", func() bool {
 			return p.state.joined && !f.noDaemon && !f.agentsOnly && !p.share.all && len(s.live()) > 0

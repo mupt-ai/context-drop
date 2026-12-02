@@ -133,6 +133,22 @@ func TestSetupAsksWhereNewAgentsOpenAndSavesItOnTheLastPage(t *testing.T) {
 	}
 }
 
+// With no multiplexer, an app is the only place `start` can open an agent, so setup still asks.
+func TestSetupAsksWhereNewAgentsOpenWhenAnAppIsTheOnlyPlace(t *testing.T) {
+	newFakeMachine(t, "darwin", "claude", "t3")
+	for _, v := range []string{"REX_BIN_DIR", "CONTEXT_DROP_REX_BIN", "CONTEXT_DROP_TMUX_BIN", "CONTEXT_DROP_T3_BIN", "T3CODE_HOME"} {
+		t.Setenv(v, "")
+	}
+	path := useTempCLIConfig(t)
+	steps := []press{{pageHarness, enter}, {pageLaunch, "2"}, {pageReview, enter}} // whichever I'm in, T3 Code
+	if _, screen, err := atTerminal(t, steps, "setup", "agents"); err != nil {
+		t.Fatalf("setup agents: %v\n%s", err, screen)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `launch_in = "t3-code"`) {
+		t.Fatalf("config = %s", data)
+	}
+}
+
 func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
 	server, token := orgToJoin(t)

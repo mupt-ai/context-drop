@@ -81,18 +81,22 @@ func (e *Env) takeLaunch(ctx context.Context, s Session) (Location, bool) {
 // process does not lead to it (OpenCode, a Codex app-server thread). Any
 // other session gets SIGTERM, so a pane the user opened keeps its shell.
 // Processes that serve several sessions (a Codex app-server, `opencode
-// serve`) are never signalled. A T3 Code thread with no process is only
-// forgotten. It returns what it did.
+// serve`) are never signalled. A T3 Code thread that Context Drop started is
+// forgotten too, so it does not stay listed; with no process, that is all
+// there is to do. It returns what it did.
 func Stop(ctx context.Context, env *Env, s Session) (string, error) {
 	if s.Subagent {
 		return "", fmt.Errorf("%s is a subagent; stop its parent %s instead", s.ID, s.ParentID)
 	}
-	if asleep(s) {
-		// Nothing runs it; all Context Drop holds is the way to wake it.
+	if s.HostThread != "" {
+		// Forget the thread first, or the session would be listed again, asleep, the moment its process ends.
 		if err := env.forgetThread(s.ID); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("forgot %s thread %s; it stays in the app", AppLabel(s.App), s.HostThread), nil
+		if asleep(s) {
+			// Nothing runs it; all Context Drop held was the way to wake it.
+			return fmt.Sprintf("forgot %s thread %s; it stays in the app", AppLabel(s.App), s.HostThread), nil
+		}
 	}
 	if at, ok := env.takeLaunch(ctx, s); ok {
 		m, err := muxFor(at.Mux)

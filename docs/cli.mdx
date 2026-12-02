@@ -277,7 +277,7 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 - A session in a pane that `context-drop start` opened for it has that pane closed (`tmux kill-pane`, `herdr pane close`, `rex block close`). `start` records these panes in `~/.context-drop/launched.json`, keyed by the session and its process, so a record never applies to a later run of the session or to a reused pane ID. This also stops OpenCode sessions and Codex threads served by a shared app-server, as long as `start` opened them.
 - Any other session gets SIGTERM, so a pane or terminal you opened yourself keeps its shell.
 - A process that serves several sessions, a Codex `app-server` or `opencode serve`, is never signalled; close that session's terminal instead.
-- A T3 Code thread whose agent is not running has nothing to stop: Context Drop forgets it, so it leaves `list`, and the thread stays in T3 Code.
+- A T3 Code thread that `start --in t3` opened is forgotten as well as stopped, so it leaves `list` and is not woken again; the thread stays in T3 Code. One whose agent is not running has nothing to stop, and is only forgotten.
 - Sessions that are `working` or `blocked`, and your own session, are refused unless `--force`. Subagents cannot be stopped on their own.
 
 
