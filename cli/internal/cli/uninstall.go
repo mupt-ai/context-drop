@@ -171,6 +171,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	add("opencode", "note in "+shortPath(rules), fileMentions(rules, blockStart), func() error { return removeBlock(rules) })
 
 	if env, err := newEnv(); err == nil {
+		mcp("pi", mcpFile("pi", home), "mcpServers", "mcp", "remove", "context-drop")
 		file("pi", "extension", env.PiExtensionPath())
 		file("pi", "briefing extension", env.PiBriefingPath())
 	}

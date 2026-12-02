@@ -299,6 +299,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 		"codex mcp add context-drop -- /opt/bin/context-drop mcp",
 		"muse mcp add context-drop -- /opt/bin/context-drop mcp",
 		"agy mcp add context-drop /opt/bin/context-drop mcp",
+		"pi mcp add context-drop -- /opt/bin/context-drop mcp",
 	} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("did not run %q; ran:\n%s", want, ran)

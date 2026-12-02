@@ -28,6 +28,7 @@ func harnessesRecordWhatSetupGaveThem(f *fakeMachine) {
 		".codex/config.toml":                              "[mcp_servers.context-drop]\ncommand = \"/opt/bin/context-drop\"\n",
 		".config/muse/settings.json":                      `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/mcp_config.json":                  `{"mcpServers":{"context-drop":{}}}`,
+		".pi/agent/mcp.json":                              `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/plugins/context-drop/plugin.json": `{}`,
 		".local/share/muse/plugins/installed.json":        `{"version":1,"plugins":{"context-drop":{"cache_path":"plugins/cache/local/context-drop/abc/package"}}}`,
 	} {
@@ -104,7 +105,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 			}
 			// What a harness's own CLI added, that CLI removes.
 			for _, want := range []string{"claude mcp remove --scope user context-drop", "codex mcp remove context-drop", "muse mcp remove context-drop",
-				"muse plugins remove context-drop", "agy mcp remove context-drop", "agy plugin uninstall context-drop"} {
+				"muse plugins remove context-drop", "agy mcp remove context-drop", "agy plugin uninstall context-drop", "pi mcp remove context-drop"} {
 				if !strings.Contains(f.commands(), want) {
 					t.Errorf("did not run %q; ran:\n%s", want, f.commands())
 				}

@@ -577,8 +577,8 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
 	"     --accept says who may message shared agents: org (the default), mine, or none.\n" +
 	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
-	"     Context Drop's tools (an MCP server; for Pi, an extension), lets agents run `context-drop reply`\n" +
-	"     without asking, and tells each session as it starts what Context Drop is for and who else is running.\n\n" +
+	"     Context Drop's tools (an MCP server, and for Pi an extension too), lets agents use them without\n" +
+	"     asking, and tells each session as it starts what Context Drop is for and who else is running.\n\n" +
 	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
 	"on the last one. On a machine that is set up, it opens on what is chosen now and changes only what you change.\n\n" +
 	"For agents and scripts: with no terminal, or with --yes, setup never asks. One command does it all:\n\n" +
@@ -664,9 +664,9 @@ func newSetupAgentsCommand() *cobra.Command {
 		Short: "Only the agent harnesses: add Context Drop's tools, let agents answer people, brief each session",
 		Long: "The last step of `context-drop setup`, by itself. For each harness installed here it shows what it would\n" +
 			"change, and changes nothing until you confirm.\n\n" +
-			"Context Drop's tools: Claude Code, Codex, and OpenCode get the context-drop MCP server, which gives agents\n" +
-			"list, read, send, ask, and every mod the org has deployed. Pi gets the Context Drop extension, which lists\n" +
-			"and messages its sessions.\n\n" +
+			"Context Drop's tools: every harness gets the context-drop MCP server, which gives agents list, read, send,\n" +
+			"ask, and every mod the org has deployed. Pi also gets the Context Drop extension, which lets other agents\n" +
+			"find its sessions and message them.\n\n" +
 			"No approval prompts: Context Drop is meant to run hands off, so its tools and the context-drop and cdrop\n" +
 			"commands are allowed wherever a harness would ask, auto mode included. Claude Code gets rules in its\n" +
 			"settings' permissions.allow, Codex ~/.codex/rules/context-drop.rules and its MCP server's tools set to\n" +

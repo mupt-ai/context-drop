@@ -142,7 +142,14 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			apply: func() error { return writeBlock(rules, briefingAbout) },
 		})
 	}
-	if _, err := harnessBin("pi"); err == nil {
+	if pi, err := harnessBin("pi"); err == nil {
+		// Pi reads MCP servers since 1.5: the server gives it Context Drop's tools, as it does every other
+		// harness, and the extension below keeps the session findable and reachable by `send`.
+		cfg := mcpFile("pi", home)
+		steps = append(steps, harnessStep{
+			Kind: "pi", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("pi", home),
+			apply: func() error { return runTool(pi, "mcp", "add", "context-drop", "--", exe, "mcp") },
+		})
 		if env, err := newEnv(); err == nil {
 			path := env.PiExtensionPath()
 			steps = append(steps, harnessStep{
@@ -245,7 +252,7 @@ func codexApprovesTools(config string) bool {
 	return false
 }
 
-// mcpFile is the file a harness keeps its MCP servers in; "" for Pi, which takes an extension instead.
+// mcpFile is the file a harness keeps its MCP servers in.
 func mcpFile(kind, home string) string {
 	xdg := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
 	switch kind {
@@ -260,6 +267,8 @@ func mcpFile(kind, home string) string {
 		return filepath.Join(xdg, "muse", "settings.json")
 	case "agy":
 		return filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	case "pi":
+		return filepath.Join(firstNonEmptyString(getenv("PI_CODING_AGENT_DIR"), filepath.Join(home, ".pi", "agent")), "mcp.json")
 	}
 	return ""
 }
@@ -268,7 +277,7 @@ func mcpFile(kind, home string) string {
 func hasMCP(kind, home string) bool {
 	file := mcpFile(kind, home)
 	switch kind {
-	case "claude", "muse", "agy":
+	case "claude", "muse", "agy", "pi":
 		return hasKey(file, "mcpServers", "context-drop")
 	case "codex":
 		return codexHasMCP(file)
