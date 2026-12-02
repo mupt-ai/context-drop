@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -27,5 +28,43 @@ func TestAddedAgentsAreForgottenAMonthAfterTheyEnd(t *testing.T) {
 	// A machine nobody added anything on shares nothing, and that is not an error.
 	if list, err := LoadAdded(t.TempDir()); err != nil || len(list) != 0 {
 		t.Fatalf("with no file: %v, %v", list, err)
+	}
+}
+
+// Shared folders live beside the added agents: setting them keeps when each was first shared, leaves the
+// agents alone, and a write of the agents leaves them alone.
+func TestSharedFoldersAreKeptBesideTheAddedAgents(t *testing.T) {
+	home := t.TempDir()
+	day := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	live := func(string) bool { return true }
+	if err := SaveAdded(home, []AddedAgent{{ID: "cc-00000001", Added: day}}, live, day); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetFolders(home, []string{"/work/app/", "/work/app", "/srv/notes"}, day); err != nil {
+		t.Fatal(err)
+	}
+	later := day.Add(time.Hour)
+	if err := SetFolders(home, []string{"/srv/notes", "/work/site"}, later); err != nil {
+		t.Fatal(err)
+	}
+	// The agents are written again, by a command that knows nothing of folders.
+	if err := SaveAdded(home, []AddedAgent{{ID: "cc-00000002", Added: later}}, live, later); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := LoadFolders(home)
+	want := []AddedFolder{{Path: "/srv/notes", Added: day}, {Path: "/work/site", Added: later}}
+	if err != nil || !slices.Equal(folders, want) {
+		t.Fatalf("folders = %+v, %v; want %+v", folders, err, want)
+	}
+	if added, _ := LoadAdded(home); len(added) != 2 || added[0].ID != "cc-00000001" || added[1].ID != "cc-00000002" {
+		t.Fatalf("added agents = %+v", added)
+	}
+	// A command that changes the agents and the folders does it in one write.
+	none := []string{}
+	if err := SaveShared(home, live, later, SharedChange{Folders: &none}); err != nil {
+		t.Fatal(err)
+	}
+	if folders, _ := LoadFolders(home); len(folders) != 0 {
+		t.Fatalf("folders after clearing = %+v", folders)
 	}
 }

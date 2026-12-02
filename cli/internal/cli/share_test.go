@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -275,5 +277,191 @@ func TestStartWithShareStartsAnAgentAlreadyOnTheNetwork(t *testing.T) {
 	}
 	if out, _, _ := executeRoot(t, "list", "--local"); !rowHas(out, id, "added") {
 		t.Fatalf("the started agent is not on the network:\n%s", out)
+	}
+}
+
+// online waits until the org sees a machine connected.
+func (c teammate) online(machine string) {
+	c.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		machines, err := c.Machines(context.Background())
+		if err != nil || time.Now().After(deadline) {
+			c.t.Fatalf("%s never connected: %+v, %v", machine, machines, err)
+		}
+		if i := indexOfMachine(machines, machine); i >= 0 && machines[i].Online {
+			return
+		}
+	}
+}
+
+// A folder is shared like an agent: `share DIR` puts every agent working in it on the network, and
+// `unshare DIR` takes them off, with the daemon left running as it was.
+func TestShareAFolderPutsItsAgentsOnTheNetworkWithoutARestart(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(filepath.Join(code, "app"), 0o755)
+	inCode, elsewhere := f.agent(42, filepath.Join(code, "app")), f.agent(43, "/srv/notes")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	defer runDaemon(t)()
+	org := joinTeammate(t, server, token)
+	org.online("laptop")
+	service := daemonArgsIn(t)
+	installs := strings.Count(f.commands(), "launchctl bootstrap")
+
+	out, _, err := executeRoot(t, "share", code)
+	if err != nil || !strings.HasPrefix(out, "Shared "+shortPath(code)+" with acme") || !strings.Contains(out, "1 agent there now") {
+		t.Fatalf("share DIR: %q, %v", out, err)
+	}
+	org.lists("laptop", "laptop/"+inCode)
+	if !org.reaches("laptop/"+inCode) || org.reaches("laptop/"+elsewhere) {
+		t.Fatal("after sharing a folder the org reaches the wrong agents")
+	}
+	if out, _, _ := executeRoot(t, "list", "--local"); !rowHas(out, inCode, "folder") || !rowHas(out, elsewhere, "-") {
+		t.Fatalf("list --local:\n%s", out)
+	}
+	var shared struct {
+		Folders []string
+		Agents  []sharedAgent
+	}
+	out, _, _ = executeRoot(t, "share", "--json")
+	if err := json.Unmarshal([]byte(out), &shared); err != nil || !slices.Equal(shared.Folders, []string{code}) || len(shared.Agents) != 1 || shared.Agents[0].By != "folder" {
+		t.Fatalf("share --json: %v\n%s", err, out)
+	}
+	if out, _, _ := executeRoot(t, "share", code); !strings.Contains(out, "is already shared with acme") {
+		t.Errorf("sharing it again: %q", out)
+	}
+
+	// An agent in it stays on the network when taken off by itself, and is told how to take the folder off.
+	out, _, err = executeRoot(t, "unshare", inCode)
+	if err != nil || !strings.Contains(out, "is still on acme's network: this machine shares "+shortPath(code)) || !strings.Contains(out, "context-drop unshare "+shortPath(code)) {
+		t.Fatalf("unshare an agent in a shared folder: %q, %v", out, err)
+	}
+	if !org.reaches("laptop/" + inCode) {
+		t.Fatal("an agent in a shared folder went off the network")
+	}
+
+	out, _, err = executeRoot(t, "unshare", code)
+	if err != nil || !strings.HasPrefix(out, "Took "+shortPath(code)+" off acme's network") {
+		t.Fatalf("unshare DIR: %q, %v", out, err)
+	}
+	org.lists("laptop")
+	if org.reaches("laptop/" + inCode) {
+		t.Fatal("the org still reaches an agent whose folder was taken off")
+	}
+	if out, _, _ := executeRoot(t, "unshare", code); !strings.Contains(out, "is not a shared folder") {
+		t.Errorf("taking it off again: %q", out)
+	}
+	if _, _, err := executeRoot(t, "share", filepath.Join(code, "nope")); err == nil || !strings.Contains(err.Error(), "there is no folder at") {
+		t.Errorf("sharing a folder that is not there: %v", err)
+	}
+	if daemonArgsIn(t) != service || strings.Count(f.commands(), "launchctl bootstrap") != installs {
+		t.Errorf("sharing a folder changed or restarted the daemon's service: %q", daemonArgsIn(t))
+	}
+}
+
+// A service installed with folders of its own (by a setup from before folders were kept in the file)
+// still shares them. The first change to the folders moves them into the file and restarts the daemon
+// without them, once; after that a change needs no restart.
+func TestFoldersTheServiceWasInstalledWithMoveToTheFileOnTheirFirstChange(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code, work := f.path("code"), f.path("work")
+	os.MkdirAll(filepath.Join(code, "app"), 0o755)
+	os.MkdirAll(work, 0o755)
+	inCode := f.agent(42, filepath.Join(code, "app"))
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "daemon", "install", "--share", code, "--accept", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if got := daemonArgsIn(t); got != "--share "+code+" --accept mine" {
+		t.Fatalf("the service runs with %q", got)
+	}
+	if out, _, _ := executeRoot(t, "list", "--local"); !rowHas(out, inCode, "folder") {
+		t.Fatalf("a folder the service was installed with is not shared:\n%s", out)
+	}
+
+	out, _, err := executeRoot(t, "share", work)
+	if err != nil || !strings.Contains(out, movedNote) {
+		t.Fatalf("share DIR: %q, %v", out, err)
+	}
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || !slices.Equal(folders, []string{code, work}) {
+		t.Fatalf("the service runs with %q and the file holds %v", got, folders)
+	}
+	installs := strings.Count(f.commands(), "launchctl bootstrap")
+	out, _, err = executeRoot(t, "unshare", code)
+	if err != nil || strings.Contains(out, movedNote) || strings.Count(f.commands(), "launchctl bootstrap") != installs {
+		t.Fatalf("a later change restarted the daemon: %q, %v", out, err)
+	}
+	if folders := foldersIn(t, f); !slices.Equal(folders, []string{work}) {
+		t.Errorf("the file holds %v", folders)
+	}
+	if out, _, _ := executeRoot(t, "list", "--local"); !rowHas(out, inCode, "-") {
+		t.Errorf("an agent whose folder was taken off is still shared:\n%s", out)
+	}
+}
+
+// Setup moves them too: run again on such a machine, it keeps what is shared and takes the folders out
+// of the service.
+func TestSetupMovesTheFoldersAServiceWasInstalledWithIntoTheFile(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "daemon", "install", "--share", code); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := executeRoot(t, "setup", "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "" || !slices.Equal(folders, []string{code}) {
+		t.Errorf("the service runs with %q and the file holds %v", got, folders)
+	}
+}
+
+// The picker lists the shared folders above the agents. A folder added there shows its agents as shared
+// at once, and saving shares it.
+func TestSharePickerSharesAFolderAndShowsItsAgentsAsShared(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(filepath.Join(code, "app"), 0o755)
+	inCode, taxes := f.agent(42, filepath.Join(code, "app")), f.agent(43, "/home/me/taxes")
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	_, screen, err := atTerminal(t, []press{
+		{"Which Agents Can acme Reach?", up + enter}, // from the first agent up to "Add a folder…"
+		{"Add a Folder", code + enter},
+		{"its folder is shared", enter},
+	}, "share")
+	if err != nil {
+		t.Fatalf("share: %v\n%s", err, screen)
+	}
+	for _, want := range []string{"Folders", "+  Add a folder…", "Agents", "[✓] " + shortPath(code), "1 agent here now", "Save 1 Change →", "Shared " + shortPath(code) + " with acme"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("the screen lacks %q:\n%s", want, screen)
+		}
+	}
+	if folders := foldersIn(t, f); !slices.Equal(folders, []string{code}) {
+		t.Fatalf("the file holds %v", folders)
+	}
+	if out, _, _ := executeRoot(t, "list", "--local"); !rowHas(out, inCode, "folder") || !rowHas(out, taxes, "-") {
+		t.Fatalf("after the picker:\n%s", out)
+	}
+	// Unchecking the folder there takes it off, and its agent is its own line again.
+	_, screen, err = atTerminal(t, []press{{"Which Agents Can acme Reach?", up + up + tab + enter}}, "share")
+	if err != nil {
+		t.Fatalf("share: %v\n%s", err, screen)
+	}
+	if !strings.Contains(screen, "Took "+shortPath(code)+" off acme's network") || len(foldersIn(t, f)) != 0 {
+		t.Errorf("unchecking the folder did not take it off: %v\n%s", foldersIn(t, f), screen)
 	}
 }

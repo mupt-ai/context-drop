@@ -277,10 +277,14 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	}
 
 	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
-	for _, want := range []string{"<string>/opt/bin/context-drop</string>", "<string>daemon</string>", "<string>--share</string>", "<string>" + code + "</string>", "<string>/opt/bin:/usr/bin</string>", "<key>KeepAlive</key>"} {
+	for _, want := range []string{"<string>/opt/bin/context-drop</string>", "<string>daemon</string>", "<string>/opt/bin:/usr/bin</string>", "<key>KeepAlive</key>"} {
 		if !strings.Contains(plist, want) {
 			t.Errorf("plist lacks %s:\n%s", want, plist)
 		}
+	}
+	// The shared folder is kept with the added agents, not in the service.
+	if folders := foldersIn(t, f); len(folders) != 1 || folders[0] != code || strings.Contains(plist, "--share") {
+		t.Errorf("the machine shares the folders %v, and the plist:\n%s", folders, plist)
 	}
 	ran := f.commands()
 	for _, want := range []string{

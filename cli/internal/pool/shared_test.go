@@ -106,3 +106,26 @@ func (m subagentStub) Agents(ctx context.Context) ([]Agent, error) {
 		Agent{ID: "laptop/cc-00000005", Role: RoleSubagent, Root: "laptop/cc-00000004", Cwd: "/home/me/taxes"},
 		Agent{ID: "laptop/cc-00000006", Role: RoleSubagent, Root: "laptop/cc-00000001", Cwd: "/tmp/scratch"}), nil
 }
+
+// A folder shared by hand is asked for every time, so it takes effect at once, beside the folders the
+// daemon was started with.
+func TestSharedExposesFoldersSharedByHandAtOnce(t *testing.T) {
+	var folders []string
+	s := Shared{Local: &machineStub{}, Dirs: []string{"/srv/notes"}, Folders: func() []string { return folders }}
+	ctx := context.Background()
+	if list, _ := s.Agents(ctx); len(list) != 0 {
+		t.Fatalf("with no folder shared, agents = %+v", list)
+	}
+	folders = []string{"/work/app"}
+	list, _ := s.Agents(ctx)
+	if len(list) != 2 || list[0].ID != "laptop/cc-00000001" || list[1].ID != "laptop/cc-00000002" {
+		t.Fatalf("with /work/app shared, agents = %+v", list)
+	}
+	if by := s.SharedBy(list[0]); by != SharedFolder {
+		t.Errorf("shared by %q, want %q", by, SharedFolder)
+	}
+	folders = nil
+	if _, err := s.Read(ctx, LocalRead{ID: "cc-00000001"}); errCode(err) != "not_found" {
+		t.Fatalf("read after the folder was taken off: %v", err)
+	}
+}

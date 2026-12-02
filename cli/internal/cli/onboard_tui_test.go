@@ -21,6 +21,7 @@ const (
 	ctrlC = "\x03"
 	ctrlU = "\x15"
 	down  = "\x1b[B"
+	up    = "\x1b[A"
 	tab   = "\t"
 )
 
@@ -87,8 +88,10 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
-	if got := daemonArgsIn(t); got != "--share "+code+" --accept mine" {
-		t.Errorf("the daemon runs with %q", got)
+	// The folder is kept with the added agents, where the daemon reads it on every scan: its flags
+	// carry only whose messages it takes.
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || !slices.Equal(folders, []string{code}) {
+		t.Errorf("the daemon runs with %q and the machine shares %v", got, folders)
 	}
 	if ran := f.commands(); !strings.Contains(ran, "claude mcp add") || strings.Contains(ran, "codex mcp add") {
 		t.Errorf("ran:\n%s", ran)
@@ -249,8 +252,8 @@ func TestSetupPagesWithNoFolderCheckedShareOnlyAddedAgents(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "box", "--invite", token, "--share", code, "--accept", "mine", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if got := daemonArgsIn(t); got != "--share "+code+" --accept mine" {
-		t.Fatalf("the daemon started with %q", got)
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || !slices.Equal(folders, []string{code}) {
+		t.Fatalf("the daemon started with %q and the machine shares %v", got, folders)
 	}
 	_, screen, err := atTerminal(t, []press{
 		{"Context Drop on box", enter},
@@ -263,8 +266,8 @@ func TestSetupPagesWithNoFolderCheckedShareOnlyAddedAgents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
-	if got := daemonArgsIn(t); got != "--accept mine" {
-		t.Errorf("after unchecking every folder the daemon runs with %q", got)
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || len(folders) != 0 {
+		t.Errorf("after unchecking every folder the daemon runs with %q and the machine shares %v", got, folders)
 	}
 	if !strings.Contains(screen, "Sharing only agents you add") {
 		t.Errorf("the checklist does not say what the machine shares now:\n%s", screen)
