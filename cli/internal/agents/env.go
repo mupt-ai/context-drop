@@ -52,6 +52,7 @@ type Env struct {
 	procOnce sync.Once
 	procs    map[int]Process
 	procErr  error
+	procsAt  time.Time
 
 	tmuxOnce sync.Once
 	tmux     map[string]Location
@@ -86,8 +87,18 @@ func NewEnv() (*Env, error) {
 
 // Procs returns the process table, read once per Env.
 func (e *Env) Procs(ctx context.Context) (map[int]Process, error) {
-	e.procOnce.Do(func() { e.procs, e.procErr = e.Processes(ctx) })
+	e.procOnce.Do(func() {
+		e.procsAt = time.Now()
+		e.procs, e.procErr = e.Processes(ctx)
+	})
 	return e.procs, e.procErr
+}
+
+// ProcsAt is when the process table Procs returns began to be read: a process started after it may
+// be missing from that table though it runs. Zero before Procs is called.
+func (e *Env) ProcsAt() time.Time {
+	e.procOnce.Do(func() {}) // orders this read after the one in Procs, if it ran
+	return e.procsAt
 }
 
 // Alive reports whether pid is in the process table.
