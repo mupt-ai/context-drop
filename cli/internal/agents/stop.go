@@ -110,7 +110,7 @@ func Stop(ctx context.Context, env *Env, s Session) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%s has no running process to stop", s.ID)
 	}
-	if sharedServer(proc.Command) {
+	if s.daemonPID == 0 && sharedServer(proc.Command) {
 		return "", fmt.Errorf("%s is served by a shared process (pid %d, %s) that other sessions use; close its terminal instead",
 			s.ID, proc.PID, oneLine(proc.Command, 60))
 	}

