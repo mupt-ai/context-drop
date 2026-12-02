@@ -453,6 +453,75 @@ func TestSetupMovesTheFoldersAServiceWasInstalledWithIntoTheFile(t *testing.T) {
 	}
 }
 
+// When the folders cannot be saved, the service keeps the ones it was installed with: they are nowhere else.
+func TestSetupLeavesAServicesFoldersWhereTheyAreWhenTheyCannotBeSaved(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "daemon", "install", "--share", code); err != nil {
+		t.Fatal(err)
+	}
+	// A folder where the file belongs: nothing can be written there.
+	file := pool.AddedPath(filepath.Join(f.home, ".context-drop"))
+	os.RemoveAll(file)
+	if err := os.Mkdir(file, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "setup", "--yes"); err == nil {
+		t.Error("setup said nothing of the folders it could not save")
+	}
+	if got := daemonArgsIn(t); got != "--share "+code {
+		t.Errorf("the service runs with %q", got)
+	}
+}
+
+// A machine that shares every agent can have a folder shared by hand as well, which changes nothing
+// while it does. Setup goes through, and leaves both as they are.
+func TestSetupOnAMachineThatSharesEveryAgentKeepsAFolderSharedByHand(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--share-all", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "share", code); err != nil {
+		t.Fatal(err)
+	}
+	before := f.commands()
+	if out, _, err := executeRoot(t, "setup", "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--share-all" || !slices.Equal(folders, []string{code}) || f.commands() != before {
+		t.Errorf("the service runs with %q and the file holds %v; ran:\n%s", got, folders, strings.TrimPrefix(f.commands(), before))
+	}
+}
+
+// A shared folder that has since been deleted does not stop setup, which leaves it shared.
+func TestSetupGoesThroughWhenASharedFolderIsGone(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
+	server, token := orgToJoin(t)
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeRoot(t, "share", code); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(code)
+	if out, _, err := executeRoot(t, "setup", "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	if folders := foldersIn(t, f); !slices.Equal(folders, []string{code}) {
+		t.Errorf("the file holds %v", folders)
+	}
+}
+
 // The picker lists the shared folders above the agents. A folder added there shows its agents as shared
 // at once, and saving shares it.
 func TestSharePickerSharesAFolderAndShowsItsAgentsAsShared(t *testing.T) {

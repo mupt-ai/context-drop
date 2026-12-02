@@ -223,10 +223,24 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 	}
 	// The folders are checked here and kept in shared.json (sharedFolders), where the daemon reads them
 	// on every scan: its flags say only whether it shares every agent, and whose messages it takes.
-	if _, err = p.share.daemonArgs(); err != nil {
+	// A machine that shares every agent may have folders in the file too, which do nothing while it does:
+	// only flags that ask for both are refused. A folder that is shared already is not looked for again,
+	// so one that has since been deleted does not stop setup.
+	flags := p.share
+	if flags.all && !p.shareFromFlags {
+		flags.dirs = nil
+	}
+	if err = flags.check(); err != nil {
 		return nil, false, err
 	}
-	flags := p.share
+	for _, d := range flags.dirs {
+		if slices.Contains(p.state.share.dirs, absFolder(d)) {
+			continue
+		}
+		if _, err = expandDir(d); err != nil {
+			return nil, false, err
+		}
+	}
 	flags.dirs = nil
 	if args, err = flags.daemonArgs(); err != nil {
 		return nil, false, err
@@ -244,11 +258,13 @@ func (p *setupPlan) sharedFolders() (dirs []string, change bool) {
 	if p.flags.noDaemon || p.flags.agentsOnly {
 		return nil, false
 	}
-	if !p.share.all {
-		for _, d := range p.share.dirs {
-			if abs := absFolder(d); !slices.Contains(dirs, abs) {
-				dirs = append(dirs, abs)
-			}
+	if p.share.all {
+		// Every agent is shared whatever the folders are, so they stay as they are.
+		return p.state.folders, false
+	}
+	for _, d := range p.share.dirs {
+		if abs := absFolder(d); !slices.Contains(dirs, abs) {
+			dirs = append(dirs, abs)
 		}
 	}
 	return dirs, !slices.Equal(dirs, p.state.folders)
@@ -373,8 +389,7 @@ func (p *setupPlan) apply(report func(setupChange)) {
 		case len(p.share.dirs) > 0:
 			d.Sharing = "folders"
 			for _, dir := range p.share.dirs {
-				abs, _ := expandDir(dir) // daemonArgs checked them
-				d.Folders = append(d.Folders, abs)
+				d.Folders = append(d.Folders, absFolder(dir)) // daemonArgs checked them
 			}
 		}
 		p.result.Daemon = d
@@ -388,6 +403,8 @@ func (p *setupPlan) apply(report func(setupChange)) {
 			switch {
 			case err != nil:
 				fail(setupChange{Text: "the shared folders", Err: err})
+				// The service keeps the folders it was installed with, which were not saved anywhere else.
+				change = change && len(p.state.installed.dirs) == 0
 			case !change:
 				report(setupChange{Text: "Sharing " + p.share.sharing()})
 			}
