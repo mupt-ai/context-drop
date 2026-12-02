@@ -25,10 +25,11 @@ const (
 	// both, so a rule for its tools needs none.
 	partReply
 	partBriefing // a session-start hook that tells each session who else is running
+	partDeliver  // messages reach a session without it asking its person first
 )
 
 // partNames are what setup's pages call each part once it is in place.
-var partNames = map[harnessPart]string{partTools: "tools", partReply: "no approval prompts", partBriefing: "briefing"}
+var partNames = map[harnessPart]string{partTools: "tools", partReply: "no approval prompts", partBriefing: "briefing", partDeliver: "messages accepted"}
 
 // harness is one agent harness setup knows. What setup gives it and what uninstall takes back sit side
 // by side in its own file, harness_<kind>.go, so a change to one is made beside the other.
@@ -66,7 +67,8 @@ func init() {
 
 // harnessSteps lists what each installed harness can be given: Context Drop's tools (an MCP server, and
 // for Pi an extension), permission to use them and its commands without asking where the harness would
-// ask, and, where the harness runs something as a session starts, the briefing.
+// ask, where the harness runs something as a session starts, the briefing, and, where the harness holds
+// messages for its person to let in, the setting that takes them.
 func harnessSteps(exe string) ([]harnessStep, error) {
 	home, err := userHome()
 	if err != nil {
@@ -211,11 +213,12 @@ func parseObject(data []byte) (*jsonObject, error) {
 
 // agentChoices are what to change in the agent harnesses, as flags.
 type agentChoices struct {
-	yes     bool     // make the changes without asking
-	noMCP   bool     // leave Context Drop's tools (MCP, and Pi's extension) out
-	noReply bool     // leave the permission to run `context-drop reply` out
-	noBrief bool     // leave the session-start briefing out
-	only    []string // --agents: the harnesses to change; all of them when empty
+	yes       bool     // make the changes without asking
+	noMCP     bool     // leave Context Drop's tools (MCP, and Pi's extension) out
+	noReply   bool     // leave the permission to run `context-drop reply` out
+	noBrief   bool     // leave the session-start briefing out
+	noDeliver bool     // leave Claude Code's setting for messages from other sessions as it is
+	only      []string // --agents: the harnesses to change; all of them when empty
 }
 
 func (c *agentChoices) register(cmd *cobra.Command) {
@@ -224,6 +227,7 @@ func (c *agentChoices) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
 	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "keep the harness's approval prompts for Context Drop's tools and commands")
 	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "don't tell each starting session what Context Drop is for and who else is running")
+	cmd.Flags().BoolVar(&c.noDeliver, "no-deliver", false, "don't set Claude Code to take messages without asking (crossSessionInbound in its settings)")
 }
 
 func (c agentChoices) check() error {

@@ -100,8 +100,9 @@ func newUninstallCommand() *cobra.Command {
 		Short: "Take Context Drop off this machine, and out of your agents' config",
 		Long: "Undo everything `context-drop setup` did, and remove Context Drop.\n\n" +
 			"In each agent harness it takes out what setup put in and nothing else: the context-drop MCP server, the\n" +
-			"permission to run `context-drop reply`, the session-start briefing (a hook, a plugin, or the note in\n" +
-			"OpenCode's AGENTS.md), and Pi's extensions. The rest of each file stays as you had it.\n\n" +
+			"permission to run `context-drop reply`, Claude Code's setting to take messages without asking, the\n" +
+			"session-start briefing (a hook, a plugin, or the note in OpenCode's AGENTS.md), and Pi's extensions. The\n" +
+			"rest of each file stays as you had it.\n\n" +
 			"Then it removes this machine from its org, stops and removes the daemon's service, and deletes\n" +
 			"~/.context-drop and this binary. --agents-only stops before that: your agents go back to how they were,\n" +
 			"and the CLI, the org, and the daemon stay.\n\n" +

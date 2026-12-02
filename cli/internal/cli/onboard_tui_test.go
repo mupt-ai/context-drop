@@ -103,7 +103,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// What is left on the terminal: what was done, and what to try.
 	left := screen[strings.LastIndex(screen, pageDone):]
 	left = left[strings.Index(left, "✓"):]
-	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
+	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -268,6 +268,97 @@ func TestSetupPagesWithNoFolderCheckedShareOnlyAddedAgents(t *testing.T) {
 	}
 	if !strings.Contains(screen, "Sharing only agents you add") {
 		t.Errorf("the checklist does not say what the machine shares now:\n%s", screen)
+	}
+}
+
+// Messages without asking is one more line under "Give them", checked on a machine that takes messages.
+func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	const change = "take messages without asking (`crossSessionInbound` set to" // the page wraps the rest
+	inbound := func() string { return claudeInbound(f.path(".claude/settings.json")) }
+
+	// Nobody may message this machine, so the line opens unchecked and setup leaves the setting alone.
+	_, screen, err := atTerminal(t, []press{
+		{pageWelcome, enter},
+		{pageShare, "1"},
+		{pageAccept, "3"},
+		{pageHarness, enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "join", "--server", server, "--name", "laptop", token)
+	if err != nil {
+		t.Fatalf("join: %v\n%s", err, screen)
+	}
+	if !strings.Contains(screen, "[ ] Messages without asking      for Claude Code sessions that run") {
+		t.Errorf("the page does not offer messages without asking, unchecked:\n%s", screen)
+	}
+	if strings.Contains(screen, change) || inbound() != "" || !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[0]) {
+		t.Errorf("a machine that takes no messages was set to take them (crossSessionInbound %q):\n%s", inbound(), screen)
+	}
+	// Claude Code records the server it was given, as the real `claude mcp add` does.
+	os.WriteFile(f.path(".claude.json"), []byte(`{"mcpServers":{"context-drop":{}}}`), 0o600)
+
+	// The line follows who may message the machine: going back to say nobody unchecks it again.
+	_, screen, err = atTerminal(t, []press{
+		{"Context Drop on laptop", enter},
+		{pageShare, enter},
+		{pageAccept, "1"},
+		{pageHarness, esc},
+		{pageAccept, "3"},
+		{pageHarness, enter},
+		{pageNoChange, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil || inbound() != "" {
+		t.Fatalf("setup, back to nobody: %v, crossSessionInbound %q\n%s", err, inbound(), screen)
+	}
+
+	// On a machine that takes messages it opens checked, and unchecking it leaves the setting alone.
+	_, screen, err = atTerminal(t, []press{
+		{"Context Drop on laptop", enter},
+		{pageShare, enter},
+		{pageAccept, "2"},
+		{pageHarness, down + down + down + down + tab + enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil || inbound() != "" || strings.Contains(screen, change) || daemonArgsIn(t) != "--accept mine" {
+		t.Fatalf("setup with the line unchecked: %v, crossSessionInbound %q, daemon %q\n%s", err, inbound(), daemonArgsIn(t), screen)
+	}
+
+	// Left checked, the last look lists the change before it is made, and the checklist names it after.
+	_, screen, err = atTerminal(t, []press{
+		{"Context Drop on laptop", enter},
+		{pageShare, enter},
+		{pageAccept, enter},
+		{pageHarness, enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil || inbound() != "accept" {
+		t.Fatalf("setup: %v, crossSessionInbound %q\n%s", err, inbound(), screen)
+	}
+	if lastLook := screen[strings.LastIndex(screen, pageReview):]; !strings.Contains(lastLook, change) {
+		t.Errorf("the last look does not list the change:\n%s", lastLook)
+	}
+	if left := screen[strings.LastIndex(screen, pageDone):]; !strings.Contains(left, "✓ Claude Code: messages accepted\n") {
+		t.Errorf("the checklist does not name it:\n%s", left)
+	}
+}
+
+// A machine without Claude Code is not asked: no other harness holds messages for its person.
+func TestSetupPagesAskAboutMessagesOnlyWhereClaudeCodeIs(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "codex")
+	_, screen, err := atTerminal(t, []press{{pageHarness, enter}, {pageReview, enter}}, "setup", "agents")
+	if err != nil {
+		t.Fatalf("setup agents: %v\n%s", err, screen)
+	}
+	if strings.Contains(screen, "Messages without asking") || !strings.Contains(screen, "No approval prompts") {
+		t.Errorf("a machine with only Codex was asked about messages:\n%s", screen)
+	}
+	if _, err := os.Stat(f.path(".codex/rules/context-drop.rules")); err != nil {
+		t.Errorf("Codex did not get the reply rule: %v", err)
 	}
 }
 

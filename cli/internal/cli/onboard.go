@@ -134,9 +134,9 @@ type setupPlan struct {
 	server, invite, org, name       string
 	share                           shareFlags
 	acceptFromFlags, shareFromFlags bool
-	// kinds are the harnesses to change; tools, reply, and briefing what to give them.
-	kinds                  map[string]bool
-	tools, reply, briefing bool
+	// kinds are the harnesses to change; tools, reply, briefing, and deliver what to give them.
+	kinds                           map[string]bool
+	tools, reply, briefing, deliver bool
 	// launchIn is where `start` opens new agents (launch_in), as the launch page left it; launchWas
 	// is what the config says now.
 	launchIn, launchWas string
@@ -187,12 +187,19 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 			p.kinds[k] = f.agents.wants(k)
 		}
 	}
-	p.tools, p.reply, p.briefing = !f.agents.noMCP, !f.agents.noReply, !f.agents.noBrief
+	p.tools, p.reply, p.briefing, p.deliver = !f.agents.noMCP, !f.agents.noReply, !f.agents.noBrief, p.deliverDefault()
 	if cfg, err := config.LoadCLIConfigFile(); err == nil {
 		p.launchIn, p.launchWas = cfg.LaunchIn, cfg.LaunchIn
 	}
 	return p, nil
 }
+
+// takesMessages reports whether this machine's agents take messages from anyone.
+func (p *setupPlan) takesMessages() bool { return p.share.acceptance() != pool.AcceptNone }
+
+// deliverDefault is whether Claude Code is set to take messages without asking when nobody says: yes on
+// a machine that takes messages, which is what the setting is for, and never with --no-deliver.
+func (p *setupPlan) deliverDefault() bool { return !p.flags.agents.noDeliver && p.takesMessages() }
 
 // daemonArgs are the arguments the daemon should run with, and whether the service has to be
 // (re)installed to make it so.
@@ -221,7 +228,7 @@ func (p *setupPlan) harnessTodo() []harnessStep {
 	}
 	var todo []harnessStep
 	for _, s := range p.state.steps {
-		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing)
+		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing) || (s.Part == partDeliver && p.deliver)
 		if s.needsTools && !tools[s.Kind] {
 			wanted = false // nothing to change until the tools are there
 		}
@@ -306,7 +313,7 @@ func (p *setupPlan) joinedLine() string {
 
 // setupChange is one change setup made to this machine, or failed to (Err).
 type setupChange struct {
-	// Kind is the harness it changed, or "" for the daemon; Part which of a harness's two parts.
+	// Kind is the harness it changed, or "" for the daemon; Part which of a harness's parts.
 	Kind string
 	Part harnessPart
 	Text string
@@ -477,7 +484,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 				lines = append(lines, "  - "+harnessNames[s.Kind]+": "+s.What)
 			}
 			return fmt.Errorf("setup would change these agent harnesses, and has no terminal to ask first:\n%s\n\n"+
-				"--agents claude,codex names the harnesses to change, --no-mcp, --no-reply, and --no-briefing leave a part out, and --no-agents changes none. "+
+				"--agents claude,codex names the harnesses to change, --no-mcp, --no-reply, --no-briefing, and --no-deliver leave a part out, and --no-agents changes none. "+
 				"To make the changes above, run:\n\n  %s", strings.Join(lines, "\n"), p.command(false))
 		}
 		p.kinds = map[string]bool{}
@@ -563,6 +570,7 @@ func (p *setupPlan) command(join bool) string {
 	add(f.agents.noMCP, "--no-mcp")
 	add(f.agents.noReply, "--no-reply")
 	add(f.agents.noBrief, "--no-briefing")
+	add(f.agents.noDeliver, "--no-deliver")
 	add(f.noAgents, "--no-agents")
 	add(f.noDaemon && !f.agentsOnly, "--no-daemon")
 	add(f.asJSON, "--json")
@@ -578,7 +586,9 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     --accept says who may message shared agents: org (the default), mine, or none.\n" +
 	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
 	"     Context Drop's tools (an MCP server, and for Pi an extension too), lets agents use them without\n" +
-	"     asking, and tells each session as it starts what Context Drop is for and who else is running.\n\n" +
+	"     asking, and tells each session as it starts what Context Drop is for and who else is running.\n" +
+	"     On a machine that takes messages it also sets Claude Code to take them without asking, so they\n" +
+	"     reach sessions that run commands without asking; `setup agents --help` says what that lets in.\n\n" +
 	"At a terminal, setup is a page for each of these, and nothing but joining the org changes until you confirm\n" +
 	"on the last one. On a machine that is set up, it opens on what is chosen now and changes only what you change.\n\n" +
 	"For agents and scripts: with no terminal, or with --yes, setup never asks. One command does it all:\n\n" +
@@ -591,9 +601,9 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"if any failed. --json prints one JSON object a line instead: {\"event\":\"approval\",\"url\":…,\"code\":…} as soon\n" +
 	"as there is a link, then {\"event\":\"done\",\"org\":…,\"machine\":…,\"daemon\":{…},\"agents\":[…]}. When setup is not\n" +
 	"told something it needs, it changes nothing, exits non-zero, and prints the command to run instead.\n" +
-	"--agents claude,codex limits the harnesses changed (all, none), --no-mcp, --no-reply, and --no-briefing\n" +
-	"leave a part out, and --no-daemon and --no-agents skip a whole step. Running it again changes only what is\n" +
-	"missing.\n\n" +
+	"--agents claude,codex limits the harnesses changed (all, none), --no-mcp, --no-reply, --no-briefing, and\n" +
+	"--no-deliver leave a part out, and --no-daemon and --no-agents skip a whole step. Running it again changes\n" +
+	"only what is missing.\n\n" +
 	"Then add agents to the org: `context-drop share` (from inside an agent, `context-drop share self`)."
 
 func newInitCommand() *cobra.Command {
@@ -680,8 +690,16 @@ func newSetupAgentsCommand() *cobra.Command {
 			"own `plugin install`; Muse Code runs it once you approve it (`muse plugins approve context-drop`). OpenCode\n" +
 			"has no such hook, so it gets the first half as a note in ~/.config/opencode/AGENTS.md, between two marker\n" +
 			"lines and without the list.\n\n" +
-			"With no terminal it needs --yes. --agents claude,codex limits the harnesses, and --no-mcp, --no-reply, and\n" +
-			"--no-briefing leave a part out. Running it again changes only what is missing.",
+			"Messages without asking: Claude Code gets `\"" + inboundKey + "\": \"" + inboundAccept + "\"` in its settings, in place of\n" +
+			"hold or refuse if it says one of those. Without it, a session that runs commands without asking\n" +
+			"(bypassPermissions) holds every message Context Drop sends it behind a dialog, and drops the message if\n" +
+			"nobody answers. With it, any program running as you on this computer, and anything that relays messages\n" +
+			"into a session (Context Drop, from whoever --accept allows; Claude Code's Remote Control), reaches every\n" +
+			"Claude Code session without review, including the ones that run commands without asking. Setup leaves it\n" +
+			"out on a machine that takes no messages (--accept none); --accept mine narrows who Context Drop lets\n" +
+			"through, and --no-deliver leaves the setting alone. No other harness has such a setting.\n\n" +
+			"With no terminal it needs --yes. --agents claude,codex limits the harnesses, and --no-mcp, --no-reply,\n" +
+			"--no-briefing, and --no-deliver leave a part out. Running it again changes only what is missing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runMachineSetup(cmd, &f) },
 	}
