@@ -29,10 +29,11 @@ const (
 	partTools    harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
 	partReply                       // permission to run `context-drop reply` without asking
 	partBriefing                    // a session-start hook that tells each session who else is running
+	partDeliver                     // messages reach a session without it asking its person first
 )
 
 // partNames are what setup's pages call each part once it is in place.
-var partNames = map[harnessPart]string{partTools: "tools", partReply: "replies without asking", partBriefing: "briefing"}
+var partNames = map[harnessPart]string{partTools: "tools", partReply: "replies without asking", partBriefing: "briefing", partDeliver: "messages accepted"}
 
 // harnessKinds are the harnesses setup knows, in the order it lists them, and harnessNames what people
 // call them.
@@ -52,7 +53,8 @@ type harnessStep struct {
 
 // harnessSteps lists what each installed harness can be given: Context Drop's tools (the MCP server, or
 // Pi's extension), where the harness asks before running commands, permission to run
-// `context-drop reply`, and, where the harness runs something as a session starts, the briefing.
+// `context-drop reply`, where the harness runs something as a session starts, the briefing, and, where
+// the harness holds messages for its person to let in, the setting that takes them.
 func harnessSteps(exe string) ([]harnessStep, error) {
 	home, err := userHome()
 	if err != nil {
@@ -77,6 +79,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}, harnessStep{
 			Kind: "claude", Part: partBriefing, What: "session-start hook in " + shortPath(settings), Done: hasBriefingHook(settings, exe),
 			apply: func() error { return addBriefingHook(settings, exe) },
+		}, harnessStep{
+			Kind: "claude", Part: partDeliver, What: claudeAcceptWhat(settings), Done: claudeInbound(settings) == inboundAccept,
+			apply: func() error { return acceptInClaude(settings) },
 		})
 	}
 	if codex, err := harnessBin("codex"); err == nil {
@@ -336,6 +341,57 @@ func allowInClaude(settings string) error {
 		rule, _ := json.Marshal(replyRule)
 		perms.set("allow", mustJSON(append(allow, rule)))
 		root.set("permissions", perms.encode())
+		return nil
+	})
+}
+
+// Claude Code's crossSessionInbound setting says what a session does with a message another program
+// hands it: "accept" takes it as the next prompt, "hold" asks the person first, and "refuse" drops it.
+// Unset, a session that asks before running commands takes messages, and one that bypasses permission
+// prompts holds every message whose sender does not state its own permission mode, as Context Drop's
+// does not, and drops it when nobody answers.
+const (
+	inboundKey    = "crossSessionInbound"
+	inboundAccept = "accept"
+)
+
+// claudeInbound is what Claude Code's settings say to do with such a message, or "" when they do not
+// say. A value that is not text comes back as it is written.
+func claudeInbound(settings string) string {
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		return ""
+	}
+	var root map[string]json.RawMessage
+	if json.Unmarshal(data, &root) != nil {
+		return ""
+	}
+	raw := bytes.TrimSpace(root[inboundKey])
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return string(raw)
+	}
+	return value
+}
+
+// claudeAcceptWhat says what taking messages changes in Claude Code's settings, and what it replaces
+// when the person chose otherwise there.
+func claudeAcceptWhat(settings string) string {
+	what := "take messages without asking (`" + inboundKey + "` set to " + inboundAccept
+	if was := claudeInbound(settings); was != "" && was != inboundAccept {
+		what += fmt.Sprintf(", replacing %q", was)
+	}
+	return what + ") in " + shortPath(settings)
+}
+
+// acceptInClaude sets crossSessionInbound to accept in Claude Code's settings, keeping the rest of the
+// file as it was.
+func acceptInClaude(settings string) error {
+	return editJSON(settings, func(root *jsonObject) error {
+		root.set(inboundKey, mustJSON(inboundAccept))
 		return nil
 	})
 }
@@ -617,11 +673,12 @@ func mustJSON(v any) json.RawMessage {
 
 // agentChoices are what to change in the agent harnesses, as flags.
 type agentChoices struct {
-	yes     bool     // make the changes without asking
-	noMCP   bool     // leave Context Drop's tools (MCP, and Pi's extension) out
-	noReply bool     // leave the permission to run `context-drop reply` out
-	noBrief bool     // leave the session-start briefing out
-	only    []string // --agents: the harnesses to change; all of them when empty
+	yes       bool     // make the changes without asking
+	noMCP     bool     // leave Context Drop's tools (MCP, and Pi's extension) out
+	noReply   bool     // leave the permission to run `context-drop reply` out
+	noBrief   bool     // leave the session-start briefing out
+	noDeliver bool     // leave Claude Code's setting for messages from other sessions as it is
+	only      []string // --agents: the harnesses to change; all of them when empty
 }
 
 func (c *agentChoices) register(cmd *cobra.Command) {
@@ -630,6 +687,7 @@ func (c *agentChoices) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
 	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "don't let agents run context-drop reply without asking")
 	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "don't tell each starting session what Context Drop is for and who else is running")
+	cmd.Flags().BoolVar(&c.noDeliver, "no-deliver", false, "don't set Claude Code to take messages without asking (crossSessionInbound in its settings)")
 }
 
 func (c agentChoices) check() error {

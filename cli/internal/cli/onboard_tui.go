@@ -34,6 +34,8 @@ type setupPages struct {
 	applied bool
 	// The pages that keep what was checked when setup comes back to them.
 	folders, harness *checkPage
+	// deliver is the harness page's line for messages without asking, on a machine with Claude Code.
+	deliver *checkItem
 	// sessions are the agents running here now; found once, when a page first needs them.
 	sessions []agents.Session
 	idx      agents.Index
@@ -127,7 +129,7 @@ func (s *setupPages) steps() []pageStep {
 		{"folders", func() bool { return daemon() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
 		{"accept", func() bool { return daemon() && !p.acceptFromFlags }, s.accept},
 		{"agents", before(func() bool {
-			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief
+			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
 		{"review", before(func() bool { return true }), s.review},
 		{"add", func() bool {
@@ -630,7 +632,16 @@ func (s *setupPages) accept(first bool) (nav, error) {
 	s.t.unstep("accept")
 	n := s.t.run(page)
 	if n == navNext {
+		took := p.takesMessages()
 		p.share.accept, p.share.readOnly = choices[page.cursor], false
+		// Messages without asking follows the answer when it changes whether the machine takes any, in
+		// place of what was checked for the other answer.
+		if p.takesMessages() != took {
+			p.deliver = p.deliverDefault()
+			if s.deliver != nil {
+				s.deliver.checked = p.deliver
+			}
+		}
 		s.t.step("accept", "Taking "+acceptPhrases[p.share.acceptance()])
 	}
 	return n, nil
@@ -654,6 +665,11 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools, uncounted: true},
 			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply, uncounted: true},
 			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing, uncounted: true})
+		// Only Claude Code holds messages for its person to let in, so only a machine with it is asked.
+		if slices.Contains(kinds, "claude") {
+			s.deliver = &checkItem{label: "Messages without asking", note: "for Claude Code sessions that run commands without asking", checked: p.deliver, uncounted: true}
+			s.harness.items = append(s.harness.items, s.deliver)
+		}
 	}
 	s.harness.leaves = escFor(first)
 	n := s.t.run(s.harness)
@@ -668,6 +684,9 @@ func (s *setupPages) readHarnesses(kinds []string) {
 		s.p.kinds[k] = items[i].checked
 	}
 	s.p.tools, s.p.reply, s.p.briefing = items[len(kinds)].checked, items[len(kinds)+1].checked, items[len(kinds)+2].checked
+	if s.deliver != nil {
+		s.p.deliver = s.deliver.checked
+	}
 }
 
 // changeLines list what the plan would change: the daemon, then the harnesses, file by file.
