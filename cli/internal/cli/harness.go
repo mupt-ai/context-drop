@@ -59,11 +59,14 @@ var (
 
 // harnessStep is one change to an agent harness's config.
 type harnessStep struct {
-	Kind  string // one of harnessKinds
-	Part  harnessPart
-	What  string
-	Done  bool // already in place
-	apply func() error
+	Kind string // one of harnessKinds
+	Part harnessPart
+	What string
+	Done bool // already in place
+	// needsTools is set on a step that changes the harness's Context Drop tools, so it applies only
+	// where they are set up or are being set up in the same run.
+	needsTools bool
+	apply      func() error
 }
 
 // harnessSteps lists what each installed harness can be given: Context Drop's tools (the MCP server, or
@@ -104,7 +107,7 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}, harnessStep{
 			// Codex asks before an MCP tool call unless the server's tools are set to approve.
 			Kind: "codex", Part: partReply, What: "allow its tools (`default_tools_approval_mode = \"approve\"`) in " + shortPath(config),
-			Done:  codexApprovesTools(config),
+			Done: codexApprovesTools(config), needsTools: true,
 			apply: func() error { return approveCodexTools(config) },
 		}, harnessStep{
 			// Codex skips a hook nobody has trusted, and only its own /hooks can trust one.
@@ -269,9 +272,6 @@ func hasMCP(kind, home string) bool {
 func approveCodexTools(config string) error {
 	data, err := os.ReadFile(config)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
 	lines := strings.Split(string(data), "\n")
@@ -292,7 +292,7 @@ func approveCodexTools(config string) error {
 done:
 	switch {
 	case header < 0:
-		return nil
+		return fmt.Errorf("%s has no [mcp_servers.context-drop] table whose tools to approve", shortPath(config))
 	case set >= 0:
 		lines[set] = codexApprove
 	default:

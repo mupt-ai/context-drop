@@ -212,9 +212,19 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 
 // harnessTodo are the harness changes the plan makes: those chosen that are not in place.
 func (p *setupPlan) harnessTodo() []harnessStep {
+	// A harness has Context Drop's tools after this run if they are in place, or the plan adds them.
+	tools := map[string]bool{}
+	for _, s := range p.state.steps {
+		if s.Part == partTools {
+			tools[s.Kind] = tools[s.Kind] || s.Done || p.tools
+		}
+	}
 	var todo []harnessStep
 	for _, s := range p.state.steps {
 		wanted := (s.Part == partTools && p.tools) || (s.Part == partReply && p.reply) || (s.Part == partBriefing && p.briefing)
+		if s.needsTools && !tools[s.Kind] {
+			wanted = false // nothing to change until the tools are there
+		}
 		if p.kinds[s.Kind] && wanted && !s.Done {
 			todo = append(todo, s)
 		}

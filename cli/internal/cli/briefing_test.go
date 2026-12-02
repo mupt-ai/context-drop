@@ -379,10 +379,22 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	if got := f.read(t, config); got != "[mcp_servers.context-drop]\n"+codexApprove+"\n\n[mcp_servers.linear]\ndefault_tools_approval_mode = \"prompt\"\n" || !codexApprovesTools(f.path(config)) {
 		t.Fatalf("with another server's mode after it:\n%s", got)
 	}
-	// With no table for the server there is nothing to approve, and nothing is written.
+	// With no table for the server there is nothing to approve: it says so, and nothing is written.
 	os.WriteFile(f.path(config), []byte("model = \"gpt-5\"\n"), 0o600)
-	if err := approveCodexTools(f.path(config)); err != nil || f.read(t, config) != "model = \"gpt-5\"\n" || codexApprovesTools(f.path(config)) {
+	if err := approveCodexTools(f.path(config)); err == nil || f.read(t, config) != "model = \"gpt-5\"\n" || codexApprovesTools(f.path(config)) {
 		t.Fatalf("with no server table: %v\n%s", err, f.read(t, config))
+	}
+
+	// With --no-mcp and no server, setup does not offer to approve tools that are not there, run after run.
+	g := newFakeMachine(t, "darwin", "codex")
+	for run := 0; run < 2; run++ {
+		out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-briefing")
+		if err != nil || strings.Contains(out+stderr, "default_tools_approval_mode") {
+			t.Fatalf("run %d with --no-mcp: %v\n%s%s", run, err, out, stderr)
+		}
+	}
+	if _, err := os.Stat(g.path(config)); err == nil {
+		t.Fatalf("--no-mcp wrote %s:\n%s", config, g.read(t, config))
 	}
 }
 

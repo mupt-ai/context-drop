@@ -55,6 +55,16 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 		if name == "launchctl" && args[0] == "print" {
 			return []byte("\tstate = running\n\tpid = 4242\n\tendpoints = {\n\t\tstate = active\n\t}\n"), nil
 		}
+		// `codex mcp add` writes the server's table into config.toml, as the real one does; the steps
+		// after it edit that table.
+		if filepath.Base(name) == "codex" && len(args) > 2 && args[0] == "mcp" && args[1] == "add" {
+			config := filepath.Join(f.home, ".codex", "config.toml")
+			os.MkdirAll(filepath.Dir(config), 0o755)
+			data, _ := os.ReadFile(config)
+			if !strings.Contains(string(data), "[mcp_servers."+args[2]+"]") {
+				os.WriteFile(config, append(data, []byte("\n[mcp_servers."+args[2]+"]\ncommand = \""+args[len(args)-2]+"\"\nargs = [\"mcp\"]\n")...), 0o600)
+			}
+		}
 		return nil, nil
 	}
 	lookPath = func(name string) (string, error) {
