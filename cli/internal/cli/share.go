@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -30,6 +32,9 @@ type network struct {
 	change pool.SharedChange
 	// unfollow are the PIDs of the agent processes this command stops following.
 	unfollow []int
+	// stop are those processes, with when each started, to stop following for as long as they run:
+	// the command that started the agent, if one did, does not follow itself again.
+	stop []pool.SharedProcess
 	// also are sessions that went with the ones named, because they carried them on.
 	also []string
 }
@@ -122,6 +127,11 @@ func (n *network) unfollowing(ctx context.Context, env *agents.Env, s agents.Ses
 	}
 	for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
 		n.unfollow = append(n.unfollow, pid)
+		// Only the agent and a command that started it would follow themselves again; the shell and
+		// terminal above them never do.
+		if p, ok := table[pid]; ok && !p.Start.IsZero() && (pid == s.PID || isLauncher(p.Command)) {
+			n.stop = append(n.stop, pool.SharedProcess{PID: pid, Started: p.Start, Added: time.Now().UTC()})
+		}
 	}
 }
 
@@ -131,6 +141,7 @@ func (n *network) save(idx agents.Index) error {
 	}
 	if len(n.unfollow) > 0 {
 		n.change.Unfollow = func(p pool.SharedProcess) bool { return slices.Contains(n.unfollow, p.PID) }
+		n.change.Stop = n.stop
 	}
 	return pool.SaveShared(n.home, live, time.Now(), n.change)
 }
@@ -417,4 +428,15 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 	t.close()
 	warnDaemon(cmd, len(added) > 0)
 	return nil
+}
+
+// isLauncher reports whether command is `context-drop <harness>` or `cdrop <harness>`: a command that
+// starts an agent and follows itself so the agent is shared.
+func isLauncher(command string) bool {
+	fields := strings.Fields(command)
+	if len(fields) < 2 {
+		return false
+	}
+	name := filepath.Base(fields[0])
+	return (name == "context-drop" || name == update.ShortName) && slices.Contains(agents.Kinds, fields[1])
 }

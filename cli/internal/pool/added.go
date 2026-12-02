@@ -107,6 +107,9 @@ type addedFile struct {
 	Agents    []AddedAgent    `json:"agents"`
 	Processes []SharedProcess `json:"processes,omitempty"`
 	Removed   []RemovedAgent  `json:"removed,omitempty"`
+	// Stopped are processes a person stopped following while they run (`unshare`): a command that
+	// started an agent does not follow itself again (FollowProcess). Each is forgotten once it ends.
+	Stopped []SharedProcess `json:"stopped,omitempty"`
 }
 
 // updateAdded changes shared.json under its lock, so the daemon (which adds the sessions shared
@@ -139,6 +142,8 @@ type SharedChange struct {
 	// Follow are processes to start following, and Unfollow picks the ones to stop following.
 	Follow   []SharedProcess
 	Unfollow func(SharedProcess) bool
+	// Stop are processes to stop following for as long as they run, whether followed now or not.
+	Stop []SharedProcess
 }
 
 // SaveShared applies a change to shared.json as the file is when it is written, under its lock. A
@@ -177,8 +182,14 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		f.Agents = slices.DeleteFunc(f.Agents, func(a AddedAgent) bool { return !live(a.ID) && now.Sub(a.Added) >= addedKeep })
 
 		f.Processes = slices.DeleteFunc(f.Processes, func(p SharedProcess) bool {
-			return change.RemoveAll || gone[p.Session] || (change.Unfollow != nil && change.Unfollow(p))
+			return change.RemoveAll || gone[p.Session] || (change.Unfollow != nil && change.Unfollow(p)) ||
+				slices.ContainsFunc(change.Stop, func(q SharedProcess) bool { return sameProcess(p, q.PID, q.Started) })
 		})
+		for _, p := range change.Stop {
+			if !slices.ContainsFunc(f.Stopped, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
+				f.Stopped = append(f.Stopped, p)
+			}
+		}
 		for _, p := range change.Follow {
 			if !slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
 				f.Processes = append(f.Processes, p)
@@ -215,18 +226,31 @@ func LoadProcesses(home string) ([]SharedProcess, error) {
 	return f.Processes, err
 }
 
+// ErrStopped is FollowProcess's answer for a process a person stopped following (`unshare`).
+var ErrStopped = errors.New("a session of this process was taken off the network")
+
 // FollowProcess starts following one process, leaving everything else in the file as it is: for a
 // command that starts an agent itself, before the agent has a session to add. The process is that
-// command's own, a launcher, and the agent it starts is shared.
+// command's own, a launcher, and the agent it starts is shared. A process a person stopped following
+// is not followed again: ErrStopped.
 func FollowProcess(home string, p SharedProcess) error {
 	p.Launcher = true
-	return updateAdded(home, func(f *addedFile) bool {
+	stopped := false
+	err := updateAdded(home, func(f *addedFile) bool {
+		if slices.ContainsFunc(f.Stopped, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
+			stopped = true
+			return false
+		}
 		if slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
 			return false
 		}
 		f.Processes = append(f.Processes, p)
 		return true
 	})
+	if err == nil && stopped {
+		return ErrStopped
+	}
+	return err
 }
 
 // sameProcess reports whether p is the process with this PID and start time. A start time that was

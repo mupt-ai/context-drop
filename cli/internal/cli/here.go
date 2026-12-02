@@ -252,26 +252,42 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	}
 	providers := []agents.Provider{provider}
 	idx := agents.Discover(ctx, env, providers)
+	table, err := env.Procs(ctx)
+	if err != nil {
+		return ""
+	}
+	self := selfPID()
 	// Once a person has taken this agent's session off the network, this command shares nothing more:
-	// not its next conversation, nor a session it would claim.
-	if l.takenOff() {
+	// not its next conversation, nor a session it would claim. The session may be one this command has
+	// not seen yet (the daemon added it, and it was taken off before this look), so the sessions under
+	// this command now count too.
+	var under []string
+	for _, s := range idx.Sessions {
+		if !s.Subagent && runsUnder(table, s.PID, self) {
+			under = append(under, s.ID)
+		}
+	}
+	if l.takenOff(under...) {
 		return ""
 	}
 	// This command's entry, written again: a daemon from v0.19.0 removes one written while it scans,
 	// taking it for a process that has ended. Writing it back before this look's Follow keeps the
 	// agent's session shared whichever daemon runs.
-	if l.self.PID != 0 && pool.FollowProcess(l.home, l.self) != nil {
-		return ""
+	if l.self.PID != 0 {
+		if err := pool.FollowProcess(l.home, l.self); err != nil {
+			if errors.Is(err, pool.ErrStopped) {
+				// `unshare` took off a session of this agent and stopped following this command.
+				l.mu.Lock()
+				l.off = true
+				l.mu.Unlock()
+			}
+			return ""
+		}
 	}
 	if pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
 		return ""
 	}
-	table, err := env.Procs(ctx)
-	if err != nil {
-		return ""
-	}
 	added := pool.AddedIDs(l.home)()
-	self := selfPID()
 	for _, s := range idx.Sessions {
 		if !s.Subagent && slices.Contains(added, s.ID) && runsUnder(table, s.PID, self) {
 			l.saw(s.ID)
@@ -314,6 +330,8 @@ type launch struct {
 	why string
 	// seen are the sessions found under this command, as the agent moved from one to the next.
 	seen []string
+	// off is set once one of them was taken off the network while this command ran; it stays set.
+	off bool
 }
 
 // saw notes a session found under this command.
@@ -326,20 +344,25 @@ func (l *launch) saw(id string) {
 }
 
 // takenOff reports whether a person took one of this agent's sessions off the network while it ran
-// (`unshare`). A file that cannot be read is taken for that too, so nothing is shared against a
-// choice that could not be read.
-func (l *launch) takenOff() bool {
+// (`unshare`): one this command found or claimed, or one of now, the sessions under it at this look.
+// Only what was taken off after the launch counts, so resuming a session taken off last week with
+// this command is not that. A file that cannot be read is taken for it too, so nothing is shared
+// against a choice that could not be read. Once true it stays true.
+func (l *launch) takenOff(now ...string) bool {
 	l.mu.Lock()
-	mine := append(slices.Clone(l.seen), l.mine...)
-	l.mu.Unlock()
-	if len(mine) == 0 {
+	defer l.mu.Unlock()
+	if l.off {
+		return true
+	}
+	ids := append(append(slices.Clone(l.seen), l.mine...), now...)
+	if len(ids) == 0 {
 		return false
 	}
 	removed, err := pool.LoadRemoved(l.home)
-	if err != nil {
-		return true
-	}
-	return slices.ContainsFunc(removed, func(r pool.RemovedAgent) bool { return slices.Contains(mine, r.ID) })
+	l.off = err != nil || slices.ContainsFunc(removed, func(r pool.RemovedAgent) bool {
+		return slices.Contains(ids, r.ID) && !r.Removed.Before(l.at)
+	})
+	return l.off
 }
 
 func newLaunch(ctx context.Context, kind, home string) *launch {

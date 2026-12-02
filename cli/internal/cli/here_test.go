@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -489,9 +490,12 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 			t.Errorf("first session not added: %v", pool.AddedIDs(home)())
 			return
 		}
-		// `unshare`: the session goes, and so does every process that held it.
+		// `unshare`: the session goes, and every process above it is stopped following, as it records.
 		gone := func(pool.SharedProcess) bool { return true }
-		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone}); err != nil {
+		f.mu.Lock()
+		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start}, {PID: 900, Started: f.procs[900].Start}}
+		f.mu.Unlock()
+		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil {
 			t.Error(err)
 		}
 		// Then a /clear: the same agent, a new session.
@@ -513,6 +517,102 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 		t.Fatalf("added %v after the run", got)
 	}
 	if !strings.HasSuffix(errOut, "Not shared: laptop/"+first+" was taken off the network while it ran.\n") {
+		t.Fatalf("stderr = %q", errOut)
+	}
+}
+
+// launchedClaude sets up a joined machine where this command is process 900 and looks for its
+// session every gap, and returns a function that runs Claude Code session native as its child.
+func launchedClaude(t *testing.T, gap time.Duration) (f *fakeMachine, home string, run func(native string) string) {
+	t.Helper()
+	f = newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home = filepath.Join(f.home, ".context-drop")
+	oldSoon, oldLater := hereFollowSoon, hereFollowLater
+	hereFollowSoon, hereFollowLater = gap, gap
+	t.Cleanup(func() { hereFollowSoon, hereFollowLater = oldSoon, oldLater })
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	return f, home, func(native string) string {
+		id := f.claude(t, 51, native, "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		return id
+	}
+}
+
+// The daemon can add the agent's session, and a person take it off, between two of this command's
+// looks: it never saw the session as its own. That is still the person's decision about this agent.
+func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLooks(t *testing.T) {
+	f, home, run := launchedClaude(t, 300*time.Millisecond)
+	var first, next string
+	agentRuns(t, 0, func() {
+		time.Sleep(50 * time.Millisecond) // the first look has been, and found nothing
+		first = run("11111111-aaaa")
+		live := func(string) bool { return true }
+		if err := pool.SaveShared(home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{{ID: first}}}); err != nil { // the daemon
+			t.Error(err)
+		}
+		gone := func(pool.SharedProcess) bool { return true }
+		f.mu.Lock()
+		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start}, {PID: 900, Started: f.procs[900].Start}}
+		f.mu.Unlock()
+		if err := pool.SaveShared(home, live, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil { // unshare
+			t.Error(err)
+		}
+		next = run("22222222-bbbb") // a /clear
+		time.Sleep(time.Second)
+	})
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.AddedIDs(home)(); slices.Contains(got, next) {
+		t.Fatalf("%s shared after %s was taken off: added %v", next, first, got)
+	}
+	if strings.Contains(errOut, "Shared as") {
+		t.Fatalf("stderr = %q", errOut)
+	}
+}
+
+// Resuming, with this command, a session taken off before is not taking it off while it ran: the
+// agent's next conversation is shared as with any other launch.
+func TestAHarnessStartedHereSharesAgainAfterAnEarlierUnshare(t *testing.T) {
+	f, home, run := launchedClaude(t, 5*time.Millisecond)
+	earlier := agents.MakeID(agents.Claude, "11111111-aaaa")
+	live := func(string) bool { return true }
+	if err := pool.SaveShared(home, live, time.Now().Add(-time.Hour), pool.SharedChange{Add: []pool.AddedAgent{{ID: earlier}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.SaveShared(home, live, time.Now().Add(-time.Hour), pool.SharedChange{Remove: []string{earlier}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = f
+	var next string
+	agentRuns(t, 0, func() {
+		run("11111111-aaaa") // claude --resume
+		time.Sleep(50 * time.Millisecond)
+		next = run("22222222-bbbb") // then a /clear
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), next) {
+				return
+			}
+		}
+		t.Errorf("%s not shared: added %v", next, pool.AddedIDs(home)())
+	})
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(errOut, "taken off") || !strings.Contains(errOut, "Shared as laptop/"+next) {
 		t.Fatalf("stderr = %q", errOut)
 	}
 }
@@ -726,5 +826,56 @@ func TestAHarnessStartedHereNamesNothingWithoutASession(t *testing.T) {
 	_, stderr, err := executeRoot(t, "claude")
 	if err != nil || strings.Contains(stderr, "Shared as ") {
 		t.Fatalf("stderr = %q, %v", stderr, err)
+	}
+}
+
+// `unshare` of the agent's session stops following the command that started it, for as long as it
+// runs, so that command does not put itself back.
+func TestUnshareStopsFollowingTheCommandThatStartedTheAgent(t *testing.T) {
+	f, home, run := launchedClaude(t, 5*time.Millisecond)
+	id := run("11111111-aaaa")
+	if _, errOut, err := executeRoot(t, "share", id); err != nil {
+		t.Fatalf("share: %v\n%s", err, errOut)
+	}
+	if _, errOut, err := executeRoot(t, "unshare", id); err != nil {
+		t.Fatalf("unshare: %v\n%s", err, errOut)
+	}
+	f.mu.Lock()
+	launcher := pool.SharedProcess{PID: 900, Started: f.procs[900].Start, Added: time.Now().UTC()}
+	f.mu.Unlock()
+	if err := pool.FollowProcess(home, launcher); !errors.Is(err, pool.ErrStopped) {
+		t.Fatalf("FollowProcess of the launcher after unshare = %v, want ErrStopped", err)
+	}
+	// Only the agent and the command that started it are recorded, not the shell or terminal above.
+	raw, _ := os.ReadFile(pool.AddedPath(home))
+	var file struct {
+		Stopped []pool.SharedProcess `json:"stopped"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	for _, p := range file.Stopped {
+		pids = append(pids, p.PID)
+	}
+	slices.Sort(pids)
+	if !slices.Equal(pids, []int{51, 900}) {
+		t.Fatalf("stopped %v, want the agent and the launcher", pids)
+	}
+}
+
+func TestALauncherIsKnownByItsCommand(t *testing.T) {
+	for command, want := range map[string]bool{
+		"context-drop claude --resume x":       true,
+		"/Users/me/.local/bin/cdrop agy":       true,
+		"/opt/bin/context-drop codex":          true,
+		"context-drop list":                    false,
+		"cdrop":                                false,
+		"/bin/zsh -l":                          false,
+		"/Applications/Rex.app/Contents/MacOS": false,
+	} {
+		if got := isLauncher(command); got != want {
+			t.Errorf("isLauncher(%q) = %v, want %v", command, got, want)
+		}
 	}
 }
