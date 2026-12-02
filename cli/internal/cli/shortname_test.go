@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,5 +95,45 @@ func TestUninstallRemovesTheShortNameWithTheBinary(t *testing.T) {
 	}
 	if got, err := os.ReadFile(f.path("bin/cdrop")); err != nil || string(got) != "someone else's cdrop" {
 		t.Fatalf("the other program was removed or changed: %q, %v", got, err)
+	}
+}
+
+// A binary from before cdrop updates itself to one that has it, and restarts the daemon onto the new
+// one. The daemon adds the short name, so the person does not have to run update a second time.
+func TestTheDaemonGivesAnUpdatedBinaryItsShortName(t *testing.T) {
+	old := selfExe
+	t.Cleanup(func() { selfExe = old })
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "context-drop")
+	if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return bin, nil }
+	var logged bytes.Buffer
+	giveShortName(slog.New(slog.NewTextHandler(&logged, nil)))
+	if dest, err := os.Readlink(filepath.Join(dir, "cdrop")); err != nil || dest != "context-drop" {
+		t.Fatalf("cdrop -> %q (%v), want a link to the binary", dest, err)
+	}
+	if !strings.Contains(logged.String(), "added the short name") {
+		t.Fatalf("log = %q", logged.String())
+	}
+	// At the next login it is there already, and nothing is said.
+	logged.Reset()
+	giveShortName(slog.New(slog.NewTextHandler(&logged, nil)))
+	if logged.Len() != 0 {
+		t.Fatalf("log = %q, want nothing", logged.String())
+	}
+	// Another program named cdrop stays, and nothing is said.
+	other := t.TempDir()
+	bin = filepath.Join(other, "context-drop")
+	if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "cdrop"), []byte("someone else's"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	giveShortName(slog.New(slog.NewTextHandler(&logged, nil)))
+	if got, _ := os.ReadFile(filepath.Join(other, "cdrop")); string(got) != "someone else's" || logged.Len() != 0 {
+		t.Fatalf("the other program became %q; log %q", got, logged.String())
 	}
 }
