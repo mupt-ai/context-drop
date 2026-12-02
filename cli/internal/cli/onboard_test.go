@@ -11,6 +11,8 @@ import (
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/orgserver"
+
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // Setup with nobody to ask: every answer is a flag, and it never waits for a key.
@@ -25,6 +27,20 @@ func daemonArgsIn(t *testing.T) string {
 		t.Fatalf("no daemon service: %v", err)
 	}
 	return strings.Join(args, " ")
+}
+
+// foldersIn are the folders the machine shares by hand, as shared.json holds them.
+func foldersIn(t *testing.T, f *fakeMachine) []string {
+	t.Helper()
+	list, err := pool.LoadFolders(filepath.Join(f.home, ".context-drop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, folder := range list {
+		paths = append(paths, folder.Path)
+	}
+	return paths
 }
 
 func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T) {
@@ -71,8 +87,10 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 	for name, c := range map[string]struct {
 		flags []string
-		// daemon is the daemon's arguments, with CODE for the shared folder; "none" when no service is installed.
+		// daemon is the daemon's arguments; "none" when no service is installed. folder is set when the
+		// shared folder (CODE in the flags) should be kept with the added agents.
 		daemon string
+		folder bool
 		// ran and wrote are the harness commands run and the files written, each "!" for must not.
 		ran, wrote []string
 	}{
@@ -84,9 +102,9 @@ func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 		},
 		"a folder, read-only, no harnesses": {
 			flags:  []string{"--share", "CODE", "--accept", "none", "--no-agents"},
-			daemon: "--share CODE --accept none",
-			ran:    []string{"!mcp add"},
-			wrote:  []string{"!.codex/rules/context-drop.rules"},
+			daemon: "--accept none", folder: true,
+			ran:   []string{"!mcp add"},
+			wrote: []string{"!.codex/rules/context-drop.rules"},
 		},
 		"no daemon, and only the reply rule": {
 			flags:  []string{"--no-daemon", "--no-mcp"},
@@ -111,8 +129,11 @@ func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 				if !os.IsNotExist(err) {
 					t.Errorf("a daemon service was installed: %v", err)
 				}
-			} else if got := daemonArgsIn(t); got != strings.ReplaceAll(c.daemon, "CODE", code) {
+			} else if got := daemonArgsIn(t); got != c.daemon {
 				t.Errorf("the daemon runs with %q, want %q", got, c.daemon)
+			}
+			if folders := foldersIn(t, f); c.folder != (len(folders) == 1 && folders[0] == code) || !c.folder && len(folders) > 0 {
+				t.Errorf("the machine shares the folders %v; want the one given: %v", folders, c.folder)
 			}
 			for _, want := range c.ran {
 				if cmd, not := strings.CutPrefix(want, "!"); strings.Contains(f.commands(), cmd) == not {

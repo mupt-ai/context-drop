@@ -101,12 +101,21 @@ type RemovedAgent struct {
 	Removed time.Time `json:"removed"`
 }
 
-// addedFile is shared.json: the sessions a person added, the processes that hold them, and the
-// sessions a person took off.
+// AddedFolder is a folder a person shared by hand (`context-drop share DIR`): every agent working in it, or
+// below it, is on the network while it is.
+type AddedFolder struct {
+	// Path is absolute.
+	Path  string    `json:"path"`
+	Added time.Time `json:"added"`
+}
+
+// addedFile is shared.json: the sessions a person added, the processes that hold them, the sessions a
+// person took off, and the folders a person shared.
 type addedFile struct {
 	Agents    []AddedAgent    `json:"agents"`
 	Processes []SharedProcess `json:"processes,omitempty"`
 	Removed   []RemovedAgent  `json:"removed,omitempty"`
+	Folders   []AddedFolder   `json:"folders,omitempty"`
 }
 
 // updateAdded changes shared.json under its lock, so the daemon (which adds the sessions shared
@@ -139,6 +148,8 @@ type SharedChange struct {
 	// Follow are processes to start following, and Unfollow picks the ones to stop following.
 	Follow   []SharedProcess
 	Unfollow func(SharedProcess) bool
+	// Folders, when set, are the folders the machine shares from now on, as absolute paths.
+	Folders *[]string
 }
 
 // SaveShared applies a change to shared.json as the file is when it is written, under its lock. A
@@ -199,8 +210,69 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		for _, id := range ids {
 			f.Removed = append(f.Removed, RemovedAgent{ID: id, Removed: now})
 		}
+		if change.Folders != nil {
+			f.Folders = keepFolders(f.Folders, *change.Folders, now)
+		}
 		return true
 	})
+}
+
+// keepFolders is the folder list for these paths: one that was shared already keeps when it was.
+func keepFolders(have []AddedFolder, paths []string, now time.Time) []AddedFolder {
+	var out []AddedFolder
+	for _, path := range paths {
+		path = filepath.Clean(path)
+		if slices.ContainsFunc(out, func(f AddedFolder) bool { return f.Path == path }) {
+			continue
+		}
+		folder := AddedFolder{Path: path, Added: now.UTC()}
+		if i := slices.IndexFunc(have, func(f AddedFolder) bool { return f.Path == path }); i >= 0 {
+			folder = have[i]
+		}
+		out = append(out, folder)
+	}
+	return out
+}
+
+// LoadFolders reads the folders a person shared; none when the file is not there.
+func LoadFolders(home string) ([]AddedFolder, error) {
+	f, err := loadAddedFile(home)
+	return f.Folders, err
+}
+
+// SetFolders makes these the folders the machine shares, leaving everything else in the file as it is.
+func SetFolders(home string, paths []string, now time.Time) error {
+	return updateAdded(home, func(f *addedFile) bool {
+		kept := keepFolders(f.Folders, paths, now)
+		if slices.Equal(kept, f.Folders) {
+			return false
+		}
+		f.Folders = kept
+		return true
+	})
+}
+
+// AddedFolders is the Folders of a Shared that reads the file each time it is asked, so sharing a
+// folder takes effect without restarting anything. Each folder is given with the path its symlinks
+// lead to, since an agent reports the one it was started in. A file that cannot be read shares none.
+func AddedFolders(home string) func() []string {
+	return func() []string {
+		list, _ := LoadFolders(home)
+		var dirs []string
+		for _, f := range list {
+			dirs = append(dirs, FolderPaths(f.Path)...)
+		}
+		return dirs
+	}
+}
+
+// FolderPaths is a shared folder's path, and the one its symlinks lead to when that differs.
+func FolderPaths(path string) []string {
+	paths := []string{path}
+	if real, err := filepath.EvalSymlinks(path); err == nil && real != path {
+		paths = append(paths, real)
+	}
+	return paths
 }
 
 // LoadProcesses reads the processes whose sessions are shared; none when the file is not there.

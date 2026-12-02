@@ -585,16 +585,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 			return n, nil
 		}
 		if page.picked >= 0 {
-			in := &inputPage{title: "Add a Folder", placeholder: "~/work",
-				validate: func(v string) string {
-					if v == "" {
-						return "Type a folder, or press esc to go back."
-					}
-					if _, err := expandDir(v); err != nil {
-						return "There is no folder at " + v + "."
-					}
-					return ""
-				}}
+			in := addFolderPage()
 			switch s.t.run(in) {
 			case navQuit:
 				return navQuit, nil
@@ -727,6 +718,17 @@ func (s *setupPages) changeLines(width int) []string {
 		}
 		rows = append(rows, [2]string{"Daemon", what})
 	}
+	if folders, change := p.sharedFolders(); change {
+		what := "share none"
+		if len(folders) > 0 {
+			short := make([]string, len(folders))
+			for i, dir := range folders {
+				short[i] = shortPath(dir)
+			}
+			what = "share " + strings.Join(short, ", ")
+		}
+		rows = append(rows, [2]string{"Folders", what})
+	}
 	last := ""
 	for _, st := range p.harnessTodo() {
 		name := ""
@@ -752,7 +754,7 @@ func (s *setupPages) review(first bool) (nav, error) {
 	todo := len(p.harnessTodo())
 	page := &infoPage{title: "Ready to Set Up", button: "Set Up", esc: escFor(first),
 		body: s.changeLines}
-	if !daemonChange && todo == 0 && !p.launchChange() {
+	if _, foldersChange := p.sharedFolders(); !daemonChange && !foldersChange && todo == 0 && !p.launchChange() {
 		page.title, page.button, page.body = "Nothing to Change", "Continue", nil
 	}
 	if n := s.t.run(page); n != navNext {
@@ -783,6 +785,9 @@ func (s *setupPages) review(first bool) (nav, error) {
 		switch {
 		case c.Err != nil:
 			s.t.step(fmt.Sprintf("failed %d", i), c.line())
+		case c.Kind == "" && strings.HasPrefix(c.Text, "Sharing "):
+			// The folders, saved with no change to the daemon: the line the folders page left already.
+			s.t.step("share", c.Text)
 		case c.Kind == "":
 			// Its sharing was on the page before; a daemon left to run by hand says so in full.
 			text, _, _ := strings.Cut(c.Text, ", ")
