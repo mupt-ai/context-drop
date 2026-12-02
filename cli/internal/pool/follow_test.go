@@ -532,3 +532,102 @@ func TestAConversationStaysWholeThroughASessionTheDaemonNeverSaw(t *testing.T) {
 		}
 	}
 }
+
+// A launcher (`context-drop <agent>`) started while a daemon discovery scan is in flight writes its
+// PID to shared.json after env.Procs was cached. Follow must read a fresh process table for pruning
+// so the live launcher is not deleted, while still attributing discovered sessions using discovery's
+// own process snapshot so PID reuse cannot misattribute a stale private session.
+func TestFollowReadsFreshProcessTableSoANewLauncherIsNotPruned(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	started := time.Date(2026, 12, 2, 12, 33, 59, 0, time.UTC)
+	live := map[int]agents.Process{
+		10: {PID: 10, PPID: 1, Start: started.Add(-time.Hour), Command: "claude"},
+		55: {PID: 55, PPID: 1, Start: started.Add(-time.Minute), Command: "agy"},
+	}
+	newEnv := func() *agents.Env {
+		return &agents.Env{
+			Getenv: func(string) string { return "" },
+			Processes: func(context.Context) (map[int]agents.Process, error) {
+				out := map[int]agents.Process{}
+				for k, v := range live {
+					out[k] = v
+				}
+				return out, nil
+			},
+		}
+	}
+	// Discovery caches the pre-launcher process table on env (PID 55 is an unrelated private agent).
+	env := newEnv()
+	if _, err := env.Procs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// While discovery was running, PID 55 exited and was reused under a new `cdrop agy` launcher (PID 77).
+	live[77] = agents.Process{PID: 77, PPID: 1, Start: started, Command: "cdrop agy"}
+	live[55] = agents.Process{PID: 55, PPID: 77, Start: started, Command: "agy"}
+	if err := FollowProcess(home, SharedProcess{PID: 77, Started: started, Added: started}); err != nil {
+		t.Fatal(err)
+	}
+	// Follow with the stale discovery result must keep launcher 77 alive AND must not attribute
+	// the old private session discovered on PID 55 to launcher 77.
+	staleIdx := agents.Index{Sessions: []agents.Session{{ID: "ag-private1", Agent: agents.Antigravity, PID: 55}}}
+	if err := Follow(ctx, env, nil, staleIdx, home, started.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if procs, _ := LoadProcesses(home); !slices.ContainsFunc(procs, func(p SharedProcess) bool { return p.PID == 77 }) {
+		t.Fatalf("launcher 77 was pruned by stale cached procs: processes = %+v", procs)
+	}
+	if got := AddedIDs(home)(); len(got) != 0 {
+		t.Fatalf("stale private session was misattributed across PID reuse: added = %v", got)
+	}
+
+	// On the next scan (fresh discovery snapshot seeing launcher 77 -> child 55), the new session is added.
+	nextIdx := agents.Index{Sessions: []agents.Session{{ID: "ag-00000001", Agent: agents.Antigravity, PID: 55}}}
+	if err := Follow(ctx, newEnv(), nil, nextIdx, home, started.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"ag-00000001"}) {
+		t.Fatalf("added = %v, want ag-00000001", got)
+	}
+}
+
+// Explicitly resuming a previously-unshared session under a new launcher (`cdrop <agent> --resume`)
+// puts it back on the network, while a launcher from before the unshare does not.
+func TestFollowReSharesAPreviouslyUnsharedSessionWhenResumedUnderANewLauncher(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	t0 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	if err := SaveShared(home, func(string) bool { return false }, t0, SharedChange{Remove: []string{"cc-0000000a"}}); err != nil {
+		t.Fatal(err)
+	}
+	// A launcher started at or before t0 does not override the unshare.
+	followed(t, home, SharedProcess{PID: 10, Started: t0.Add(-time.Minute), Added: t0.Add(-time.Minute)})
+	env := followEnv(
+		agents.Process{PID: 10, PPID: 1, Start: t0.Add(-time.Minute)},
+		agents.Process{PID: 11, PPID: 10, Start: t0.Add(-time.Minute), Command: "claude"},
+	)
+	if err := Follow(ctx, env, nil, agents.Index{Sessions: []agents.Session{session("cc-0000000a", 11)}}, home, t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); len(got) != 0 {
+		t.Fatalf("older launcher re-added unshared session: %v", got)
+	}
+
+	// A new launcher started *after* the unshare explicitly asked to share the resumed session again.
+	t1 := t0.Add(time.Minute)
+	if err := FollowProcess(home, SharedProcess{PID: 20, Started: t1, Added: t1}); err != nil {
+		t.Fatal(err)
+	}
+	env = followEnv(
+		agents.Process{PID: 20, PPID: 1, Start: t1},
+		agents.Process{PID: 21, PPID: 20, Start: t1, Command: "claude"},
+	)
+	if err := Follow(ctx, env, nil, agents.Index{Sessions: []agents.Session{session("cc-0000000a", 21)}}, home, t1.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a"}) {
+		t.Fatalf("new launcher did not re-share resumed session: added = %v", got)
+	}
+	f, _ := loadAddedFile(home)
+	if slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == "cc-0000000a" }) {
+		t.Fatalf("re-shared session still in removed: %+v", f.Removed)
+	}
+}

@@ -87,6 +87,9 @@ type Session struct {
 
 	// internal routing details, not part of the public JSON.
 	socket string
+	// daemonPID is the shared background server hosting this session (such as
+	// Codex's --managed-daemon) when PID points to the interactive TUI client.
+	daemonPID int
 }
 
 // Message is one transcript entry: a prompt, a reply, (role "tool") one tool call, or (role "compacted")

@@ -685,3 +685,173 @@ func TestKindOfASessionIDComesFromItsPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexManagedDaemonAttributesTUIClientAndIdleResume(t *testing.T) {
+	h := newFakeHost(t)
+	now := time.Now()
+	locks := filepath.Join(h.home, ".codex", "thread-writer-locks")
+	writeThread := func(id, cwd string, created, mod time.Time, extra ...any) {
+		meta := map[string]any{"id": id, "cwd": cwd, "timestamp": created.UTC().Format(time.RFC3339)}
+		rows := append([]any{map[string]any{"type": "session_meta", "payload": meta}}, extra...)
+		path := h.write(fmt.Sprintf(".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-%s.jsonl", id), jsonl(rows...))
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		lock := h.write(".codex/thread-writer-locks/"+id+".lock", "")
+		h.open[lock] = []int{300}
+	}
+	h.procs[300] = Process{PID: 300, PPID: 1, Command: "/Users/u/.codex/bin/codex app-server --listen unix:// --managed-daemon", Start: now.Add(-24 * time.Hour)}
+
+	// 1. Idle thread resumed explicitly from a DIFFERENT cwd with --yolo after resume.
+	writeThread("resumed-explicit", "/work/other", now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	h.procs[310] = Process{PID: 310, PPID: 900, TTY: "/dev/ttys010", Command: "/opt/homebrew/bin/codex resume resumed-explicit --yolo", Start: now.Add(-10 * time.Second)}
+	h.cwds[310] = "/work/home"
+
+	// 2. Idle thread resumed with --yolo BEFORE resume, plus a bare codex in the same cwd, plus an old dormant thread.
+	writeThread("resumed-yolo-first", "/work/shared", now.Add(-4*time.Hour), now.Add(-4*time.Hour))
+	writeThread("fresh-bare", "/work/shared", now.Add(-30*time.Second), now.Add(-5*time.Second))
+	writeThread("dormant-old", "/work/shared", now.Add(-48*time.Hour), now.Add(-48*time.Hour))
+	h.procs[311] = Process{PID: 311, PPID: 1, TTY: "/dev/ttys011", Command: "codex --yolo resume resumed-yolo-first", Start: now.Add(-3 * time.Hour)}
+	h.cwds[311] = "/work/shared"
+	h.procs[312] = Process{PID: 312, PPID: 901, TTY: "/dev/ttys012", Command: "codex", Start: now.Add(-time.Minute)}
+	h.cwds[312] = "/work/shared"
+
+	// 3. Idle thread resumed via `codex resume --last`: rollout mtime is old, but Codex touched its TUI reference file.
+	writeThread("resumed-last", "/work/last", now.Add(-5*time.Hour), now.Add(-5*time.Hour))
+	refPath := h.write(".codex/tui-thread-reference-capabilities/resumed-last", "")
+	if err := os.Chtimes(refPath, now.Add(-2*time.Second), now.Add(-2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	h.procs[313] = Process{PID: 313, PPID: 902, TTY: "/dev/ttys013", Command: "codex resume --last", Start: now.Add(-5 * time.Second)}
+	h.cwds[313] = "/work/last"
+
+	// 4. Two ambiguous bare clients in the same dir: both threads are open, but neither is attributed to a client PID.
+	writeThread("ambig-a", "/work/ambig", now.Add(-20*time.Second), now.Add(-2*time.Second))
+	writeThread("ambig-b", "/work/ambig", now.Add(-15*time.Second), now.Add(-1*time.Second))
+	h.procs[314] = Process{PID: 314, PPID: 1, TTY: "/dev/ttys014", Command: "codex", Start: now.Add(-time.Minute)}
+	h.cwds[314] = "/work/ambig"
+	h.procs[315] = Process{PID: 315, PPID: 1, TTY: "/dev/ttys015", Command: "codex", Start: now.Add(-50 * time.Second)}
+	h.cwds[315] = "/work/ambig"
+
+	// 5. Subagent and nested grandchild of an attributed thread inherit its TUI client PID/TTY.
+	writeThread("sub-of-explicit", "/work/other", now.Add(-5*time.Second), now.Add(-1*time.Second))
+	h.write(".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-sub-of-explicit.jsonl", jsonl(
+		map[string]any{"type": "session_meta", "payload": map[string]any{
+			"id": "sub-of-explicit", "cwd": "/work/other", "agent_nickname": "Scout",
+			"source": map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": "resumed-explicit"}}},
+		}},
+	))
+	h.open[filepath.Join(locks, "sub-of-explicit.lock")] = []int{300}
+	writeThread("grandchild-of-explicit", "/work/other", now.Add(-3*time.Second), now.Add(-1*time.Second))
+	h.write(".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-grandchild-of-explicit.jsonl", jsonl(
+		map[string]any{"type": "session_meta", "payload": map[string]any{
+			"id": "grandchild-of-explicit", "cwd": "/work/other", "agent_nickname": "Leaf",
+			"source": map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": "sub-of-explicit"}}},
+		}},
+	))
+	h.open[filepath.Join(locks, "grandchild-of-explicit.lock")] = []int{300}
+
+	// 6. A closed private thread in the same repo as a surviving client must NOT be attributed to that client.
+	writeThread("surviving-thread", "/work/closed-sibling", now.Add(-20*time.Second), now.Add(-2*time.Second))
+	writeThread("closed-private", "/work/closed-sibling", now.Add(-10*time.Second), now.Add(-1*time.Second))
+	h.procs[317] = Process{PID: 317, PPID: 903, TTY: "/dev/ttys017", Command: "codex", Start: now.Add(-time.Minute)}
+	h.cwds[317] = "/work/closed-sibling"
+
+	// 7. --remote and --no-daemon clients must NOT claim local managed-daemon threads.
+	writeThread("local-only", "/work/remote-test", now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	h.procs[318] = Process{PID: 318, PPID: 1, TTY: "/dev/ttys018", Command: "codex --remote ws://other:1234 resume local-only", Start: now.Add(-5 * time.Second)}
+	h.cwds[318] = "/work/remote-test"
+	h.procs[319] = Process{PID: 319, PPID: 1, TTY: "/dev/ttys019", Command: "codex --no-daemon resume local-only", Start: now.Add(-5 * time.Second)}
+	h.cwds[319] = "/work/remote-test"
+
+	// Non-TUI subcommands like `codex queue` must not be mistaken for TUI clients.
+	h.procs[316] = Process{PID: 316, PPID: 1, TTY: "/dev/ttys016", Command: "codex queue --thread dormant-old --message hi", Start: now.Add(-time.Second)}
+	h.cwds[316] = "/work/shared"
+
+	env := h.env()
+	idx := Discover(context.Background(), env, []Provider{codexProvider{}})
+
+	got := map[string]Session{}
+	for _, s := range idx.Sessions {
+		got[s.NativeID] = s
+	}
+	if _, found := got["dormant-old"]; found {
+		t.Fatalf("dormant-old should not be discovered as open: %+v", got["dormant-old"])
+	}
+	if _, found := got["local-only"]; found {
+		t.Fatalf("local-only should not be claimed by --remote/--no-daemon clients: %+v", got["local-only"])
+	}
+	wantPID := map[string]int{
+		"resumed-explicit":       310,
+		"sub-of-explicit":        310,
+		"grandchild-of-explicit": 310,
+		"resumed-yolo-first":     311,
+		"fresh-bare":             312,
+		"resumed-last":           313,
+		"ambig-a":                300,
+		"ambig-b":                300,
+		"surviving-thread":       300,
+		"closed-private":         300,
+	}
+	for id, pid := range wantPID {
+		s, ok := got[id]
+		if !ok {
+			t.Errorf("missing expected open thread %q", id)
+			continue
+		}
+		if s.PID != pid {
+			t.Errorf("%s: PID = %d, want %d", id, s.PID, pid)
+		}
+	}
+	if got["resumed-explicit"].TTY != "/dev/ttys010" || got["grandchild-of-explicit"].TTY != "/dev/ttys010" {
+		t.Errorf("TTY not propagated: parent=%q grandchild=%q", got["resumed-explicit"].TTY, got["grandchild-of-explicit"].TTY)
+	}
+
+	// Send on a managed-daemon thread attributed to a TUI client never parses the client's
+	// command line as a private --remote app-server (even if a prompt mentions app-server flags).
+	h.procs[312] = Process{PID: 312, PPID: 901, TTY: "/dev/ttys012", Command: "codex explain app-server --listen ws://evil:9 --ws-token-file /etc/passwd", Start: now.Add(-time.Minute)}
+	if _, err := Send(context.Background(), h.env(), Providers(), idx, got["fresh-bare"], "ping", SendOptions{}); err != nil {
+		t.Fatalf("Send on managed-daemon thread: %v", err)
+	}
+	if cmd := strings.Join(h.commands[len(h.commands)-1], " "); cmd != "codex queue --thread fresh-bare --message ping" {
+		t.Fatalf("Send command = %q, must not inject --remote from TUI argv", cmd)
+	}
+
+	// A shell command spawned by the managed daemon (PID 300) still resolves via SelfCandidates.
+	h.procs[500] = Process{PID: 500, PPID: 300, Command: "context-drop list"}
+	cands, err := SelfCandidates(context.Background(), h.env(), idx, 500)
+	if err != nil || len(cands) != 8 {
+		t.Fatalf("SelfCandidates under daemon = %d (%v), want 8 top-level sessions", len(cands), err)
+	}
+}
+
+func TestCodexTUIClientParsesFlagsAndSubcommands(t *testing.T) {
+	for _, tc := range []struct {
+		cmd        string
+		ok         bool
+		resumed    string
+		resumedOne bool
+		cdDir      string
+	}{
+		{"codex", true, "", false, ""},
+		{"/opt/homebrew/bin/codex --yolo", true, "", false, ""},
+		{"codex --yolo resume 01a23863-7edc", true, "01a23863-7edc", true, ""},
+		{"/opt/homebrew/bin/codex resume 01a23863-7edc --yolo", true, "01a23863-7edc", true, ""},
+		{"codex -m gpt-6.2 -C /work/app resume --all 01a23863-7edc", true, "01a23863-7edc", true, "/work/app"},
+		{"codex -C/work/attached resume my-thread", true, "my-thread", true, "/work/attached"},
+		{"codex resume release notes", true, "release", false, ""},
+		{"codex resume --last", true, "", false, ""},
+		{"codex --remote ws://127.0.0.1:9999 resume 01a23863-7edc", false, "", false, ""},
+		{"codex --no-daemon resume 01a23863-7edc", false, "", false, ""},
+		{"codex app-server --listen unix:// --managed-daemon", false, "", false, ""},
+		{"codex exec 'run tests'", false, "", false, ""},
+		{"codex queue --thread 01a23863-7edc --message hi", false, "", false, ""},
+		{"claude --resume abc", false, "", false, ""},
+	} {
+		ok, resumed, resumedOne, cdDir := codexTUIClient(tc.cmd)
+		if ok != tc.ok || resumed != tc.resumed || resumedOne != tc.resumedOne || cdDir != tc.cdDir {
+			t.Errorf("codexTUIClient(%q) = (%v, %q, %v, %q), want (%v, %q, %v, %q)",
+				tc.cmd, ok, resumed, resumedOne, cdDir, tc.ok, tc.resumed, tc.resumedOne, tc.cdDir)
+		}
+	}
+}

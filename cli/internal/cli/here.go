@@ -225,18 +225,18 @@ func followHere(ctx context.Context, kind, home string) (stop func()) {
 	}
 }
 
-// followHereOnce runs pool.Follow over this kind's sessions, and reports whether a session that runs
-// under this command is now added.
+// followHereOnce runs pool.Follow over all discovered sessions (so an intervening
+// agent of another harness still stops a launcher's ancestry walk), and reports
+// whether a session of kind running under this command is now added.
 func followHereOnce(ctx context.Context, kind, home string) bool {
 	env, err := newEnv()
 	if err != nil {
 		return false
 	}
-	provider, err := agents.ProviderFor(allProviders(), kind)
-	if err != nil {
+	providers := allProviders()
+	if _, err := agents.ProviderFor(providers, kind); err != nil {
 		return false
 	}
-	providers := []agents.Provider{provider}
 	idx := agents.Discover(ctx, env, providers)
 	if pool.Follow(ctx, env, providers, idx, home, time.Now()) != nil {
 		return false
@@ -248,7 +248,7 @@ func followHereOnce(ctx context.Context, kind, home string) bool {
 	added := pool.AddedIDs(home)()
 	self := selfPID()
 	for _, s := range idx.Sessions {
-		if s.Subagent || !slices.Contains(added, s.ID) {
+		if s.Subagent || s.Agent != kind || !slices.Contains(added, s.ID) {
 			continue
 		}
 		for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {

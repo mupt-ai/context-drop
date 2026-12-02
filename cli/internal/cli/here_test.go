@@ -329,3 +329,60 @@ func TestAHarnessStartedHereIsNotFollowedWithoutItsStartTime(t *testing.T) {
 		t.Fatalf("following %+v with no start time to know the process by", procs)
 	}
 }
+
+// Resuming an idle Codex thread hosted by the shared managed daemon with `cdrop codex --yolo resume <id>`
+// passes every flag through and puts the thread on the org's network.
+func TestCodexResumedHereOnTheManagedDaemonIsShared(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "codex")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	runDaemon(t)
+	org := joinTeammate(t, server, token)
+
+	threadID := "01a23863-7edc-77c1-b234-c025e464361e"
+	sessionID := agents.MakeID(agents.Codex, threadID)
+	old := time.Now().Add(-time.Hour)
+	rollout := f.path(filepath.Join(".codex", "sessions", "2026", "12", "02", "rollout-2026-12-02T11-00-00-"+threadID+".jsonl"))
+	if err := os.MkdirAll(filepath.Dir(rollout), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rollout, []byte(`{"type":"session_meta","payload":{"id":"`+threadID+`","cwd":"/work/app","timestamp":"`+old.UTC().Format(time.RFC3339)+`"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(rollout, old, old); err != nil {
+		t.Fatal(err)
+	}
+	lock := f.path(filepath.Join(".codex", "thread-writer-locks", threadID+".lock"))
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Truncate(time.Second)
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[300] = agents.Process{PID: 300, PPID: 1, Command: "/Users/u/.codex/bin/codex app-server --listen unix:// --managed-daemon", Start: old}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, TTY: "/dev/ttys002", Command: "cdrop codex --yolo resume " + threadID, Start: now}
+	f.open[lock] = []int{300}
+	f.mu.Unlock()
+
+	argv := agentRuns(t, 0, func() {
+		f.mu.Lock()
+		f.procs[901] = agents.Process{PID: 901, PPID: 900, TTY: "/dev/ttys002", Command: "/opt/bin/codex --yolo resume " + threadID, Start: now}
+		f.cwds[901] = "/work/app"
+		f.mu.Unlock()
+		org.lists("laptop", "laptop/"+sessionID)
+	})
+
+	_, errOut, err := executeRoot(t, "codex", "--yolo", "resume", threadID)
+	if err != nil {
+		t.Fatalf("codex: %v\n%s", err, errOut)
+	}
+	if want := []string{"/opt/bin/codex", "--yolo", "resume", threadID}; !slices.Equal(*argv, want) {
+		t.Fatalf("ran %q, want %q", *argv, want)
+	}
+}
