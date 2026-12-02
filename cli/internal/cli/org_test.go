@@ -30,6 +30,12 @@ func TestMain(m *testing.M) {
 	// No test may reach this computer's own service manager or home: `leave` alone would remove the
 	// developer's real daemon service.
 	userHome = func() (string, error) { return home, nil }
+	// A harness's files are found under that home unless one of these says otherwise. A developer who
+	// has one set would have tests write the real file: listing the MCP server's tools alone edits
+	// Muse Code's approval policy.
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"} {
+		os.Unsetenv(k)
+	}
 	runCombined = func(name string, _ ...string) ([]byte, error) { return nil, errors.New("tests do not run " + name) }
 	code := m.Run()
 	os.RemoveAll(home)
