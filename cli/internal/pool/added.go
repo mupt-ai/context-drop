@@ -226,8 +226,22 @@ func LoadProcesses(home string) ([]SharedProcess, error) {
 	return f.Processes, err
 }
 
-// ErrStopped is FollowProcess's answer for a process a person stopped following (`unshare`).
+// ErrStopped is FollowProcess's answer for a process a person stopped following (`unshare`); the
+// error is a *StoppedError, which names the session taken off.
 var ErrStopped = errors.New("a session of this process was taken off the network")
+
+// StoppedError is ErrStopped with the session whose `unshare` stopped following the process, when
+// it was recorded.
+type StoppedError struct{ Session string }
+
+func (e *StoppedError) Error() string {
+	if e.Session == "" {
+		return ErrStopped.Error()
+	}
+	return e.Session + " was taken off the network"
+}
+
+func (e *StoppedError) Is(target error) bool { return target == ErrStopped }
 
 // FollowProcess starts following one process, leaving everything else in the file as it is: for a
 // command that starts an agent itself, before the agent has a session to add. The process is that
@@ -235,10 +249,10 @@ var ErrStopped = errors.New("a session of this process was taken off the network
 // is not followed again: ErrStopped.
 func FollowProcess(home string, p SharedProcess) error {
 	p.Launcher = true
-	stopped := false
+	var stopped *StoppedError
 	err := updateAdded(home, func(f *addedFile) bool {
-		if slices.ContainsFunc(f.Stopped, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
-			stopped = true
+		if i := slices.IndexFunc(f.Stopped, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }); i >= 0 {
+			stopped = &StoppedError{Session: f.Stopped[i].Session}
 			return false
 		}
 		if slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
@@ -247,8 +261,8 @@ func FollowProcess(home string, p SharedProcess) error {
 		f.Processes = append(f.Processes, p)
 		return true
 	})
-	if err == nil && stopped {
-		return ErrStopped
+	if err == nil && stopped != nil {
+		return stopped
 	}
 	return err
 }

@@ -134,7 +134,8 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		stop := followHere(cmd.Context(), l, said.found)
 		defer func() {
 			stop()
-			said.finish(l.whyNot(), l.takenOff())
+			offID, off := l.offSession()
+			said.finish(l.whyNot(), off, offID)
 		}()
 	}
 	status, err := runForeground(cmd.Context(), argv)
@@ -275,10 +276,14 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	// agent's session shared whichever daemon runs.
 	if l.self.PID != 0 {
 		if err := pool.FollowProcess(l.home, l.self); err != nil {
-			if errors.Is(err, pool.ErrStopped) {
+			var stopped *pool.StoppedError
+			if errors.As(err, &stopped) {
 				// `unshare` took off a session of this agent and stopped following this command.
 				l.mu.Lock()
 				l.off = true
+				if l.offID == "" {
+					l.offID = stopped.Session
+				}
 				l.mu.Unlock()
 			}
 			return ""
@@ -331,7 +336,9 @@ type launch struct {
 	// seen are the sessions found under this command, as the agent moved from one to the next.
 	seen []string
 	// off is set once one of them was taken off the network while this command ran; it stays set.
-	off bool
+	// offID is that session, when it is known.
+	off   bool
+	offID string
 }
 
 // saw notes a session found under this command.
@@ -359,10 +366,24 @@ func (l *launch) takenOff(now ...string) bool {
 		return false
 	}
 	removed, err := pool.LoadRemoved(l.home)
-	l.off = err != nil || slices.ContainsFunc(removed, func(r pool.RemovedAgent) bool {
-		return slices.Contains(ids, r.ID) && !r.Removed.Before(l.at)
-	})
+	if err != nil {
+		l.off = true
+		return true
+	}
+	for _, r := range removed {
+		if slices.Contains(ids, r.ID) && !r.Removed.Before(l.at) {
+			l.off, l.offID = true, r.ID
+		}
+	}
 	return l.off
+}
+
+// offSession says whether a session of this agent was taken off while it ran, and which, if known.
+func (l *launch) offSession() (id string, off bool) {
+	off = l.takenOff()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.offID, off
 }
 
 func newLaunch(ctx context.Context, kind, home string) *launch {
@@ -519,12 +540,17 @@ func (s *saidID) found(id string) {
 // was ever found it says so, with why, unless there is nothing to say (whyNot). When a person took the
 // agent's session off the network while it ran (takenOff), it says that instead: the session is not
 // shared, whatever was printed while it was.
-func (s *saidID) finish(whyNot string, takenOff bool) {
+func (s *saidID) finish(whyNot string, takenOff bool, offID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if offID == "" {
+		offID = s.last
+	}
 	switch {
+	case takenOff && offID != "":
+		fmt.Fprintf(s.out, "Not shared: %s/%s was taken off the network while it ran.\n", s.machine, offID)
 	case takenOff:
-		fmt.Fprintf(s.out, "Not shared: %s/%s was taken off the network while it ran.\n", s.machine, s.last)
+		fmt.Fprintln(s.out, "Not shared: this agent's session was taken off the network while it ran.")
 	case s.last != "" && s.last != s.said:
 		s.say(s.last)
 	case s.last == "" && whyNot != "":

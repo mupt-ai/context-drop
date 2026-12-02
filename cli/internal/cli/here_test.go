@@ -308,19 +308,19 @@ func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
 // The line that ends a run says what happened: the session's ID, or why there is none to name.
 func TestTheLastLineSaysWhenNothingWasShared(t *testing.T) {
 	var out strings.Builder
-	(&saidID{out: &out, machine: "laptop"}).finish("no session of this agent was found while it ran.", false)
+	(&saidID{out: &out, machine: "laptop"}).finish("no session of this agent was found while it ran.", false, "")
 	if out.String() != "Not shared: no session of this agent was found while it ran.\n" {
 		t.Fatalf("with nothing found: %q", out.String())
 	}
 	out.Reset()
-	(&saidID{out: &out, machine: "laptop"}).finish("", false)
+	(&saidID{out: &out, machine: "laptop"}).finish("", false, "")
 	if out.String() != "" {
 		t.Fatalf("with nothing to say: %q", out.String())
 	}
 	out.Reset()
 	said := &saidID{out: &out, machine: "laptop"}
 	said.found("cx-first")
-	said.finish("ignored once a session was found", false)
+	said.finish("ignored once a session was found", false, "")
 	if out.String() != "Shared as laptop/cx-first\n" {
 		t.Fatalf("with a session: %q", out.String())
 	}
@@ -328,9 +328,20 @@ func TestTheLastLineSaysWhenNothingWasShared(t *testing.T) {
 	out.Reset()
 	said = &saidID{out: &out, machine: "laptop", now: true}
 	said.found("cc-first")
-	said.finish("", true)
+	said.finish("", true, "")
 	if out.String() != "Shared as laptop/cc-first\nNot shared: laptop/cc-first was taken off the network while it ran.\n" {
 		t.Fatalf("taken off: %q", out.String())
+	}
+	// Taken off before this command saw it: the session named is the one taken off, or none.
+	out.Reset()
+	(&saidID{out: &out, machine: "laptop"}).finish("", true, "cc-unseen")
+	if out.String() != "Not shared: laptop/cc-unseen was taken off the network while it ran.\n" {
+		t.Fatalf("taken off unseen: %q", out.String())
+	}
+	out.Reset()
+	(&saidID{out: &out, machine: "laptop"}).finish("", true, "")
+	if out.String() != "Not shared: this agent's session was taken off the network while it ran.\n" {
+		t.Fatalf("taken off, unknown: %q", out.String())
 	}
 
 	// An agent that was gone at once (it printed its help) had no session to miss.
@@ -493,7 +504,7 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 		// `unshare`: the session goes, and every process above it is stopped following, as it records.
 		gone := func(pool.SharedProcess) bool { return true }
 		f.mu.Lock()
-		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start}, {PID: 900, Started: f.procs[900].Start}}
+		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
 		f.mu.Unlock()
 		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil {
 			t.Error(err)
@@ -563,7 +574,7 @@ func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLook
 		}
 		gone := func(pool.SharedProcess) bool { return true }
 		f.mu.Lock()
-		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start}, {PID: 900, Started: f.procs[900].Start}}
+		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
 		f.mu.Unlock()
 		if err := pool.SaveShared(home, live, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil { // unshare
 			t.Error(err)
@@ -578,7 +589,7 @@ func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLook
 	if got := pool.AddedIDs(home)(); slices.Contains(got, next) {
 		t.Fatalf("%s shared after %s was taken off: added %v", next, first, got)
 	}
-	if strings.Contains(errOut, "Shared as") {
+	if strings.Contains(errOut, "Shared as") || !strings.Contains(errOut, "Not shared: laptop/"+first+" was taken off the network while it ran.") {
 		t.Fatalf("stderr = %q", errOut)
 	}
 }
@@ -843,8 +854,9 @@ func TestUnshareStopsFollowingTheCommandThatStartedTheAgent(t *testing.T) {
 	f.mu.Lock()
 	launcher := pool.SharedProcess{PID: 900, Started: f.procs[900].Start, Added: time.Now().UTC()}
 	f.mu.Unlock()
-	if err := pool.FollowProcess(home, launcher); !errors.Is(err, pool.ErrStopped) {
-		t.Fatalf("FollowProcess of the launcher after unshare = %v, want ErrStopped", err)
+	var stopped *pool.StoppedError
+	if err := pool.FollowProcess(home, launcher); !errors.As(err, &stopped) || stopped.Session != id {
+		t.Fatalf("FollowProcess of the launcher after unshare = %v, want it stopped by %s", err, id)
 	}
 	// Only the agent and the command that started it are recorded, not the shell or terminal above.
 	raw, _ := os.ReadFile(pool.AddedPath(home))

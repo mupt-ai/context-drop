@@ -130,7 +130,7 @@ func (n *network) unfollowing(ctx context.Context, env *agents.Env, s agents.Ses
 		// Only the agent and a command that started it would follow themselves again; the shell and
 		// terminal above them never do.
 		if p, ok := table[pid]; ok && !p.Start.IsZero() && (pid == s.PID || isLauncher(p.Command)) {
-			n.stop = append(n.stop, pool.SharedProcess{PID: pid, Started: p.Start, Added: time.Now().UTC()})
+			n.stop = append(n.stop, pool.SharedProcess{PID: pid, Started: p.Start, Added: time.Now().UTC(), Session: s.ID})
 		}
 	}
 }
