@@ -354,6 +354,34 @@ func TestShareAFolderPutsItsAgentsOnTheNetworkWithoutARestart(t *testing.T) {
 	if out, _, _ := executeRoot(t, "unshare", code); !strings.Contains(out, "is not a shared folder") {
 		t.Errorf("taking it off again: %q", out)
 	}
+	// --all-agents and --all-folders each take off their own kind. --all, which meant the agents, is
+	// refused with what to use in its place.
+	for _, target := range []string{code, inCode, elsewhere} {
+		if _, _, err := executeRoot(t, "share", target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := executeRoot(t, "unshare", "--all"); err == nil || !strings.Contains(err.Error(), "--all-agents") || !strings.Contains(err.Error(), "--all-folders") {
+		t.Fatalf("unshare --all: %v", err)
+	}
+	if out, _, err := executeRoot(t, "unshare", "--all-agents"); err != nil || !slices.Equal(foldersIn(t, f), []string{code}) {
+		t.Fatalf("unshare --all-agents: %q, %v; folders %v", out, err, foldersIn(t, f))
+	}
+	org.lists("laptop", "laptop/"+inCode)
+	if _, _, err := executeRoot(t, "share", elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := executeRoot(t, "unshare", "--all-folders"); err != nil || !strings.Contains(out, "Took "+shortPath(code)+" off") || len(foldersIn(t, f)) != 0 {
+		t.Fatalf("unshare --all-folders: %q, %v; folders %v", out, err, foldersIn(t, f))
+	}
+	org.lists("laptop", "laptop/"+elsewhere)
+	if out, _, err := executeRoot(t, "unshare", "--all-agents", "--all-folders"); err != nil || !strings.Contains(out, "This machine shares no folders.") {
+		t.Fatalf("unshare --all-agents --all-folders: %q, %v", out, err)
+	}
+	org.lists("laptop")
+	if _, _, err := executeRoot(t, "unshare"); err == nil || !strings.Contains(err.Error(), "--all-agents") {
+		t.Errorf("unshare with nothing named: %v", err)
+	}
 	if _, _, err := executeRoot(t, "share", filepath.Join(code, "nope")); err == nil || !strings.Contains(err.Error(), "there is no folder at") {
 		t.Errorf("sharing a folder that is not there: %v", err)
 	}

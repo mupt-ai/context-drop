@@ -368,7 +368,7 @@ func newShareCommand() *cobra.Command {
 			"shared, and so does a fork of a shared Claude Code session. `context-drop start AGENT --share` starts\n" +
 			"an agent already shared.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runShare(cmd, args, true, false, asJSON)
+			return runShare(cmd, args, true, false, false, asJSON)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print this machine's agents on the network as JSON")
@@ -376,29 +376,39 @@ func newShareCommand() *cobra.Command {
 }
 
 func newUnshareCommand() *cobra.Command {
-	var asJSON, all bool
+	var asJSON, all, allAgents, allFolders bool
 	cmd := &cobra.Command{
-		Use:   "unshare (TARGET | DIR)... | --all",
+		Use:   "unshare (TARGET | DIR)... | --all-agents | --all-folders",
 		Short: "Take agents on this machine, or a shared folder, off the org's network",
 		Long: "Take back `context-drop share`: the org can no longer list, read, or message the agent, as if it were\n" +
 			"not there, and it stays off until it is shared again. The sessions that carry it on go with it: the one\n" +
 			"its agent moved to after a /clear, and its forks. TARGET is as for share, `self` included. An agent in\n" +
 			"a folder this machine shares stays shared until the folder is taken off: `context-drop unshare DIR`,\n" +
 			"with the folder written as a path. On a machine that shares every agent, `context-drop setup` changes\n" +
-			"that. --all takes off the added agents and leaves shared folders as they are.",
+			"that.\n\n" +
+			"--all-agents takes off every agent added by hand and leaves shared folders as they are; --all-folders\n" +
+			"takes off every shared folder and leaves the added agents. Give both to share nothing by hand.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if all == (len(args) > 0) {
-				return fmt.Errorf("name the agents to take off the network, or pass --all for every added one")
+			if all {
+				return fmt.Errorf("--all is gone, since folders can be shared here too: use --all-agents for every added agent, --all-folders for every shared folder, or both")
 			}
-			return runShare(cmd, args, false, all, asJSON)
+			if (allAgents || allFolders) == (len(args) > 0) {
+				return fmt.Errorf("name the agents or folders to take off the network, or pass --all-agents for every added agent, --all-folders for every shared folder")
+			}
+			return runShare(cmd, args, false, allAgents, allFolders, asJSON)
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "take every added agent off the network")
+	cmd.Flags().BoolVar(&allAgents, "all-agents", false, "take every added agent off the network")
+	cmd.Flags().BoolVar(&allFolders, "all-folders", false, "take every shared folder off the network")
+	// --all meant the agents before folders could be shared here. It is refused with what to use in its
+	// place, where an unknown flag would only say that it is unknown.
+	cmd.Flags().BoolVar(&all, "all", false, "replaced by --all-agents and --all-folders")
+	_ = cmd.Flags().MarkHidden("all")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print this machine's agents on the network as JSON")
 	return cmd
 }
 
-func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error {
+func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, asJSON bool) error {
 	n, err := readNetwork()
 	if err != nil {
 		return err
@@ -407,7 +417,7 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 	if err != nil {
 		return err
 	}
-	org, out := n.member.Org, cmd.OutOrStdout()
+	org, out, all := n.member.Org, cmd.OutOrStdout(), allAgents || allFolders
 	if asJSON {
 		out = cmd.ErrOrStderr()
 	}
@@ -417,10 +427,21 @@ func runShare(cmd *cobra.Command, targets []string, add, all, asJSON bool) error
 	case add && len(targets) == 0:
 		// Nobody to ask: say what is on the network.
 	case all:
-		n.change.RemoveAll = true
-		for _, a := range slices.Clone(n.added) {
-			n.remove(a.ID)
-			fmt.Fprintf(out, "Took %s off %s's network.\n", a.ID, org)
+		if allAgents {
+			n.change.RemoveAll = true
+			for _, a := range slices.Clone(n.added) {
+				n.remove(a.ID)
+				fmt.Fprintf(out, "Took %s off %s's network.\n", a.ID, org)
+			}
+		}
+		if allFolders {
+			if len(n.folders) == 0 {
+				fmt.Fprintln(out, "This machine shares no folders.")
+			}
+			for _, dir := range slices.Clone(n.folders) {
+				n.unshareFolder(dir)
+				fmt.Fprintf(out, "Took %s off %s's network.\n", shortPath(dir), org)
+			}
 		}
 	default:
 		for _, target := range targets {

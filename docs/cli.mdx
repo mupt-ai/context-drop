@@ -82,9 +82,9 @@ The added agents and the shared folders are kept in `~/.context-drop/shared.json
 
 `--json` prints `{"org":…,"machine":…,"folders":["/Users/me/code"],"agents":[{"id":"laptop/cc-…","session":"cc-…","agent":"claude","cwd":…,"name":…,"by":"added"}]}`: the folders this machine shares, and every live agent of it that is on the network after the change, with why (`added`, `folder`, or `all`).
 
-### `context-drop unshare (TARGET... | --all) [--json]`
+### `context-drop unshare (TARGET... | --all-agents | --all-folders) [--json]`
 
-Take agents off the org's network; `--all` takes off every added one, and leaves shared folders as they are. A `TARGET` written as a path takes that folder off: its agents leave the network, except the ones added by hand. An agent in a folder the machine shares stays shared when it is named by itself, and `unshare` says which folder to take off. On a machine that shares every agent, `context-drop setup` changes that.
+Take agents off the org's network. `--all-agents` takes off every agent added by hand and leaves shared folders as they are; `--all-folders` takes off every shared folder and leaves the added agents; both together share nothing by hand. A `TARGET` written as a path takes that folder off: its agents leave the network, except the ones added by hand. An agent in a folder the machine shares stays shared when it is named by itself, and `unshare` says which folder to take off. On a machine that shares every agent, `context-drop setup` changes that.
 
 ### `context-drop invite [--json]`
 
