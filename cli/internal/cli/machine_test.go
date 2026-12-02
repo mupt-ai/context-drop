@@ -111,6 +111,10 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 				case name == "open":
 					f.ran = append(f.ran, cmd)
 					return nil, nil
+				case name == "t3":
+					// T3 Code takes the thread, and on this machine never gets as far as running its agent.
+					f.ran = append(f.ran, cmd)
+					return []byte(`{"threadId":"t-1"}`), nil
 				}
 				return nil, os.ErrNotExist
 			},

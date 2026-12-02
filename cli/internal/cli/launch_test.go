@@ -74,3 +74,23 @@ func TestStartInTheCodexDesktopAppFallsBackToTheComposer(t *testing.T) {
 		t.Errorf("--wait after falling back: %v", err)
 	}
 }
+
+// T3 Code took the prompt, but no agent of it ever showed up: start has no session to print, and says so
+// with a failing exit instead of passing for a start that worked.
+func TestStartFailsWhenTheAppTakesThePromptButNoSessionAppears(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	t3Home := t.TempDir()
+	t.Setenv("CONTEXT_DROP_T3_BIN", "t3")
+	t.Setenv("T3CODE_HOME", t3Home)
+	manifest := filepath.Join(t3Home, "userdata", "model-manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte(`{"manifest":{"currentModels":{"claudeAgent":["claude-opus-5-5"]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := executeRoot(t, "start", "claude", "--in", "t3", "--cwd", t.TempDir(), "--prompt", "fix the build", "--wait", "--timeout", "20ms")
+	if err == nil || !strings.Contains(err.Error(), "started t3 code thread t-1, but its claude session has not appeared") || strings.TrimSpace(id) != "" {
+		t.Fatalf("start = %q, %v\n%s", id, err, f.commands())
+	}
+}

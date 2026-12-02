@@ -94,6 +94,40 @@ func (h *t3Host) start(t *testing.T, args ...string) LaunchResult {
 	return res
 }
 
+// A stop that is refused, or fails, has stopped nothing: the thread must still be there to wake.
+func TestAStopThatFailsKeepsTheT3CodeThread(t *testing.T) {
+	for name, c := range map[string]struct {
+		command string // what runs the thread's agent
+		signal  error
+		want    string
+	}{
+		"its process serves other threads too": {command: "claude app-server", want: "shared process"},
+		"the signal fails":                     {command: "claude --resume=in-t3", signal: errors.New("operation not permitted"), want: "operation not permitted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newT3Host(t)
+			h.projects[h.dir] = true
+			id := h.start(t).Session.ID
+			p := h.procs[900]
+			p.Command = c.command
+			h.procs[900] = p
+			env := h.env()
+			env.Signal = func(int, syscall.Signal) error { return c.signal }
+			s, err := Discover(context.Background(), env, []Provider{claudeProvider{}}).Resolve(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Stop(context.Background(), env, s); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("stop: %v", err)
+			}
+			h.sleep()
+			if s, err := Discover(context.Background(), h.env(), []Provider{claudeProvider{}}).Resolve(id); err != nil || s.HostThread != t3Thread {
+				t.Fatalf("after a stop that did not happen, the thread is gone: %+v, %v", s, err)
+			}
+		})
+	}
+}
+
 func (h *t3Host) ran() []string {
 	var out []string
 	for _, c := range h.commands {

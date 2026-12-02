@@ -88,15 +88,12 @@ func Stop(ctx context.Context, env *Env, s Session) (string, error) {
 	if s.Subagent {
 		return "", fmt.Errorf("%s is a subagent; stop its parent %s instead", s.ID, s.ParentID)
 	}
-	if s.HostThread != "" {
-		// Forget the thread first, or the session would be listed again, asleep, the moment its process ends.
+	if asleep(s) {
+		// Nothing runs it; all Context Drop holds is the way to wake it.
 		if err := env.forgetThread(s.ID); err != nil {
 			return "", err
 		}
-		if asleep(s) {
-			// Nothing runs it; all Context Drop held was the way to wake it.
-			return fmt.Sprintf("forgot %s thread %s; it stays in the app", AppLabel(s.App), s.HostThread), nil
-		}
+		return fmt.Sprintf("forgot %s thread %s; it stays in the app", AppLabel(s.App), s.HostThread), nil
 	}
 	if at, ok := env.takeLaunch(ctx, s); ok {
 		m, err := muxFor(at.Mux)
@@ -120,7 +117,17 @@ func Stop(ctx context.Context, env *Env, s Session) (string, error) {
 	if env.Signal == nil {
 		return "", fmt.Errorf("cannot signal processes here")
 	}
+	if s.HostThread != "" {
+		// Forget the thread before its agent ends, or the session would be listed again, asleep, the
+		// moment it does. Only now, when nothing else can refuse the stop.
+		if err := env.forgetThread(s.ID); err != nil {
+			return "", err
+		}
+	}
 	if err := env.Signal(proc.PID, syscall.SIGTERM); err != nil {
+		if s.HostThread != "" {
+			_ = env.rememberThread(s) // not stopped, so still reachable
+		}
 		return "", fmt.Errorf("signal %s (pid %d): %w", s.ID, proc.PID, err)
 	}
 	return fmt.Sprintf("sent SIGTERM to %s (pid %d)", commandBase(proc.Command), proc.PID), nil

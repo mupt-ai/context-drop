@@ -249,11 +249,16 @@ func startInApp(cmd *cobra.Command, opts agents.LaunchOptions, timeoutSet, wait 
 	if !res.Registered {
 		if byHand {
 			fmt.Fprintf(cmd.ErrOrStderr(), "no new %s session in %s appeared after %s; it starts when its first message is sent\n", opts.Kind, label, opts.Timeout)
-		} else {
-			fmt.Fprintf(cmd.ErrOrStderr(), "started %s thread %s, but its %s session has not appeared in `context-drop list` after %s\n", label, res.Pane, opts.Kind, opts.Timeout)
 		}
 		if asJSON {
-			return writeJSON(cmd.OutOrStdout(), res)
+			if err := writeJSON(cmd.OutOrStdout(), res); err != nil {
+				return err
+			}
+		}
+		if !byHand && opts.Timeout > 0 {
+			// The app has the prompt, but there is no session to name, wait on, or message.
+			return fmt.Errorf("started %s thread %s, but its %s session has not appeared in `context-drop list` after %s; look for it in %s, and in `context-drop list` once its agent runs",
+				label, res.Pane, opts.Kind, opts.Timeout, label)
 		}
 		return nil
 	}
