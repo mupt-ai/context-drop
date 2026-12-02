@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"contextdrop.dev/context-drop/internal/cli"
 )
 
 func TestRunReturnsCommandError(t *testing.T) {
@@ -49,4 +53,13 @@ func setArgs(args []string) []string {
 	old := os.Args
 	os.Args = args
 	return old
+}
+
+func TestExitForPassesOnTheStatusOfAProgramRunInItsPlace(t *testing.T) {
+	if code, say := exitFor(fmt.Errorf("wrapped: %w", cli.ExitStatus(3))); code != 3 || say {
+		t.Fatalf("exitFor(ExitStatus 3) = %d, %v; want 3 and nothing printed", code, say)
+	}
+	if code, say := exitFor(errors.New("boom")); code != 1 || !say {
+		t.Fatalf("exitFor(error) = %d, %v; want 1 and the error printed", code, say)
+	}
 }

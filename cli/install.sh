@@ -97,6 +97,15 @@ install -m 0755 "${tmpdir}/context-drop" "$new_bin"
 mv "$new_bin" "${install_dir}/context-drop"
 
 echo "context-drop ${version} installed at ${install_dir}/context-drop"
+
+# cdrop is the same program under a shorter name: a link beside it. One that is some other program stays.
+short="${install_dir}/cdrop"
+if [[ ! -e "$short" && ! -L "$short" ]] || [[ -L "$short" && "$(basename "$(readlink "$short")")" == context-drop ]]; then
+  ln -sfn context-drop "$short"
+  echo "cdrop runs it too: the same command under a shorter name"
+else
+  echo "${short} is another program, so the short name cdrop was not added"
+fi
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "$install_dir" >> "$GITHUB_PATH"
 fi

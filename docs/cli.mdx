@@ -4,6 +4,8 @@ description: "Every command, flag, and environment variable."
 icon: "terminal"
 ---
 
+`cdrop` is `context-drop` under a shorter name: the installer puts a link to it beside the binary, `update` adds one to an older install, `uninstall` removes it with the binary, and every command here works under either (`cdrop list`, `cdrop send ...`). The service and the harness configs that `setup` writes always name `context-drop`.
+
 ## Sessions
 
 context-drop indexes live Claude Code, Codex, Pi, and OpenCode sessions, plus Claude Code subagents. A session is live while the agent process that owns it runs. Each session gets a deterministic ID: a two-letter agent prefix (`cc`, `cx`, `pi`, `oc`) and the first eight hex digits of `sha256("<agent>:<native id>")`. Claude Code subagents use `<parent native id>/<subagent id>` as their native ID.
@@ -70,6 +72,10 @@ Put agents on this machine on the org's network. The org can then list and read 
 - With no `TARGET` at a terminal, it opens a picker of this machine's agents (harness, ID, name, folder, status), with the ones on the network checked: check and uncheck, and `enter` saves. Anywhere else it prints the agents on the network now.
 - A subagent follows the session it runs in.
 - `context-drop start AGENT --share` starts an agent already shared.
+
+A shared agent stays shared when it starts a new conversation. Claude Code's `/clear` gives the running agent a new session, with a new ID; `share` notes the agent's process as well as its session, and the daemon adds whatever session that process holds next. `unshare` stops that too. A process that serves several sessions at once (a Codex app-server, OpenCode's service) or runs inside an app is not followed, since its next session may be a different conversation. An agent that a shared agent starts itself, from its shell say, is separate work and is not shared with it.
+
+A fork of a shared session is shared too, in whatever terminal it is opened (`claude --resume ID --fork-session`), and so is a session that carries a shared one on under a new ID. Claude Code records in a session's transcript which sessions it came from, and the daemon adds a running session that continues an added one. It learns this once the fork has written its transcript, which Claude Code does at its first message. `unshare` takes off the whole conversation, whichever of its IDs you name: the sessions before and after each `/clear`, so resuming an older one later does not bring it back. A fork is a conversation of its own. It starts on the network when the session it came from is on it, and from then on is taken on and off by itself: unsharing the original leaves its forks, and unsharing a fork leaves the original. What is taken off stays off until you `share` it again. Other harnesses do not record where a session came from, so their forks are shared by hand.
 
 The added agents are kept in `~/.context-drop/shared.json` on this machine and enforced by its daemon, which reads the file every time it is asked, so sharing takes effect within a couple of seconds and survives restarts and updates. The server never hears of an agent that is not shared, and a read, message, or question for one gets the same `not found` as for an agent that does not exist. Nobody else in the org can add an agent, the console included. An added session that has ended is forgotten a month later.
 
@@ -280,6 +286,25 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 - A T3 Code thread that `start --in t3` opened is forgotten as well as stopped, so it leaves `list` and is not woken again; the thread stays in T3 Code. One whose agent is not running has nothing to stop, and is only forgotten.
 - Sessions that are `working` or `blocked`, and your own session, are refused unless `--force`. Subagents cannot be stopped on their own.
 
+
+### `context-drop claude [ARGS...]`, and `codex`, `pi`, `opencode`, `muse`, `agy`
+
+Start that agent in this terminal, in this directory, as typing its name would, with the session on the org's network from the start. Every argument after the name is the agent's, flags included, so there is no `--`:
+
+```bash
+context-drop claude --continue --fork-session
+context-drop codex resume --last
+context-drop pi --model fast
+```
+
+- **What is shared.** The agent has no session when it starts, so this command shares its own process, and whatever session runs under it is added: the first one, and the next when the agent starts a new conversation. The command adds the first itself, as soon as it exists, so a run that is over in a second (`-p`) is recorded even before the daemon looks (Claude Code's `/clear`). The session stays on the network after the agent exits, so resuming it later with plain `claude --resume` is still shared. `context-drop unshare` takes it off.
+- **Who may message it** is the machine's choice, as for any shared agent (`setup --accept`).
+- **What runs.** `launch_command` in `~/.context-drop/config.toml`, with `{agent}` filled in (`"dari {agent}"` runs `dari claude`), else the agent's executable. It runs the program, not your shell, so shell aliases do not apply. If you want them to, `alias cdrop='cdrop '` makes your shell expand an alias for the word after `cdrop`; that works for an alias that begins with the agent's name (`claude --some-flag`), and one that does not (a wrapper, a variable, `cd dir && claude`) leaves a command line this cannot run, which the error then explains.
+- **Its output and exit status are the agent's.** One line, `Sharing with ORG as MACHINE`, goes to standard error first, so it stays out of output you pipe or save (`context-drop claude -p '...' > out.txt`).
+- **When it cannot share.** On a machine in no org, or with the daemon not running, the agent still starts, and a line says it is not reachable. OpenCode keeps its sessions in a background service, not under this command, so `context-drop opencode` starts it and tells you to add the session with `context-drop share`.
+- **Help.** `--help` goes to the agent like any other argument; `context-drop help claude` is this command's.
+
+These six names are commands, so an org's mod cannot be called one of them: `deploy` refuses it.
 
 ### `context-drop start AGENT [--cwd DIR] [--in tmux|herdr|rex|desktop|t3|conductor] [--session S] [--window W] [--pane P] [--name NAME] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
