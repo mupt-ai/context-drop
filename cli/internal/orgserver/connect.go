@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -30,8 +31,9 @@ const (
 	connectCookie = "cd_connect"
 	connectPath   = "/connect/done"
 	connectTTL    = 10 * time.Minute
-	// connectState starts every state the dashboard sends a provider. Sealed text is standard base64,
-	// which has no "_", so no state an extension makes for a machine starts with it.
+	// connectState starts every state the dashboard sends a provider. What follows is the sealed
+	// grant in URL-safe base64, which survives a provider that hands it back unescaped ("+" would turn
+	// into a space). Extensions' own states are standard base64 or hex, which never start with "cdc_".
 	connectState = "cdc_"
 	connectKind  = "connect"
 )
@@ -71,15 +73,23 @@ type connectGrant struct {
 
 func (s *Server) sealConnect(g connectGrant) (string, error) {
 	sealed, err := s.store.Seal(strings.Join([]string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10)}, "\n"))
-	return connectState + sealed, err
+	if err != nil {
+		return "", err
+	}
+	raw, err := base64.StdEncoding.DecodeString(sealed)
+	return connectState + base64.RawURLEncoding.EncodeToString(raw), err
 }
 
 func (s *Server) openConnect(state string) (connectGrant, bool) {
-	sealed, ok := strings.CutPrefix(state, connectState)
+	safe, ok := strings.CutPrefix(state, connectState)
 	if !ok {
 		return connectGrant{}, false
 	}
-	raw, err := s.store.Unseal(sealed)
+	b, err := base64.RawURLEncoding.DecodeString(safe)
+	if err != nil {
+		return connectGrant{}, false
+	}
+	raw, err := s.store.Unseal(base64.StdEncoding.EncodeToString(b))
 	if err != nil {
 		return connectGrant{}, false
 	}
