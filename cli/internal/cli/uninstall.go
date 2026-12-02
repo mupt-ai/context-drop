@@ -149,7 +149,8 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	}
 	settings := filepath.Join(dir, "settings.json")
 	mcp("claude", state, "mcpServers", "mcp", "remove", "--scope", "user", "context-drop")
-	add("claude", "permission to run `context-drop reply` in "+shortPath(settings), anyAllowed(settings, replyRules), func() error { return disallowInClaude(settings) })
+	claudeAll := append(append([]string{}, claudeRules...), oldClaudeRules...)
+	add("claude", "permission to use Context Drop without asking in "+shortPath(settings), anyAllowed(settings, claudeAll), func() error { return disallowAll(settings, claudeAll) })
 	hook("claude", settings)
 
 	codex := firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
@@ -199,7 +200,7 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 
 	mcp("agy", filepath.Join(home, ".gemini", "config", "mcp_config.json"), "mcpServers", "mcp", "remove", "context-drop")
 	agySet := agySettings(home)
-	for _, rule := range append([]string{agyToolsRule}, agyReplyRules...) {
+	for _, rule := range append(append([]string{}, agyRules...), oldAgyRules...) {
 		add("agy", "permission `"+rule+"` in "+shortPath(agySet), allows(agySet, rule), func() error { return disallow(agySet, rule) })
 	}
 	agyPlugin := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
@@ -377,10 +378,9 @@ func dropJSONKey(path, outer, key string) error {
 	})
 }
 
-// disallowInClaude takes the reply rules, under both the command's names, back out of Claude Code's
-// permissions.allow.
-func disallowInClaude(settings string) error {
-	for _, rule := range replyRules {
+// disallowAll takes each of rules out of a settings file's permissions.allow.
+func disallowAll(settings string, rules []string) error {
+	for _, rule := range rules {
 		if err := disallow(settings, rule); err != nil {
 			return err
 		}

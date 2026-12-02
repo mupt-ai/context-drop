@@ -283,13 +283,14 @@ func TestBriefingForAntigravityIsTheJSONItsHooksHandASession(t *testing.T) {
 	}
 }
 
-// Antigravity asks before every call of a Context Drop tool, even in auto mode, until its settings allow
-// them. Setup allows them, and `context-drop reply`, keeping what the person had.
-func TestSetupAllowsContextDropsToolsInAntigravity(t *testing.T) {
+// Context Drop runs hands off: Antigravity, which asks before each tool call and command even in auto
+// mode, is told to allow all of Context Drop's, keeping what the person had.
+func TestSetupAllowsContextDropInAntigravity(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "agy")
 	path := ".gemini/antigravity-cli/settings.json"
 	os.MkdirAll(f.path(".gemini/antigravity-cli"), 0o755)
-	os.WriteFile(f.path(path), []byte(`{"colorScheme":"dark","permissions":{"allow":["command(git)"],"deny":["command(rm)"]}}`), 0o600)
+	// A rule from an earlier setup, which allowed only `context-drop reply`, stays where it is.
+	os.WriteFile(f.path(path), []byte(`{"colorScheme":"dark","permissions":{"allow":["command(git)","command(context-drop reply)"],"deny":["command(rm)"]}}`), 0o600)
 
 	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
@@ -301,25 +302,75 @@ func TestSetupAllowsContextDropsToolsInAntigravity(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"command(git)", agyToolsRule, agyReplyRule, agyCdropReplyRule}
+	want := append([]string{"command(git)", "command(context-drop reply)"}, agyRules...)
 	if !slices.Equal(got.Permissions.Allow, want) || !slices.Equal(got.Permissions.Deny, []string{"command(rm)"}) || got.ColorScheme != "dark" {
 		t.Fatalf("settings = %+v, want allow %v and the rest as it was", got, want)
+	}
+	if !slices.Contains(agyRules, "mcp(context-drop/*)") || !slices.Contains(agyRules, "command(cdrop)") {
+		t.Fatalf("agyRules = %v: every tool, and the command under both names", agyRules)
 	}
 
 	// Run again, nothing is added twice.
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if again := f.read(t, path); strings.Count(again, agyToolsRule) != 1 || strings.Count(again, agyReplyRule) != 1 || strings.Count(again, agyCdropReplyRule) != 1 {
-		t.Fatalf("after a second setup:\n%s", again)
+	for _, rule := range agyRules {
+		if n := strings.Count(f.read(t, path), rule); n != 1 {
+			t.Fatalf("%s is there %d times after a second setup", rule, n)
+		}
 	}
 
-	// --no-reply leaves the reply rule out, and the tools are still allowed.
+	// --no-reply keeps the prompts: no rule is added.
 	g := newFakeMachine(t, "darwin", "agy")
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes", "--no-reply"); err != nil {
 		t.Fatal(err)
 	}
-	if s := g.read(t, path); !strings.Contains(s, agyToolsRule) || strings.Contains(s, agyReplyRule) || strings.Contains(s, agyCdropReplyRule) {
+	if s, err := os.ReadFile(g.path(path)); err == nil && strings.Contains(string(s), "context-drop") {
 		t.Fatalf("with --no-reply:\n%s", s)
+	}
+}
+
+// Codex asks before an MCP tool call unless the server's tools are set to approve. Setup sets that in
+// the server's own table, which `codex mcp add` wrote, and nowhere else.
+func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "codex")
+	config := ".codex/config.toml"
+	os.MkdirAll(f.path(".codex"), 0o755)
+	before := "model = \"gpt-5\"\n\n[mcp_servers.context-drop]\ncommand = \"/opt/bin/context-drop\"\nargs = [\"mcp\"]\n\n[mcp_servers.context-drop.env]\nX = \"1\"\n\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app\"\n"
+	os.WriteFile(f.path(config), []byte(before), 0o600)
+
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	want := strings.Replace(before, "[mcp_servers.context-drop]\n", "[mcp_servers.context-drop]\n"+codexApprove+"\n", 1)
+	if got := f.read(t, config); got != want {
+		t.Fatalf("config.toml:\n%s\nwant:\n%s", got, want)
+	}
+	if !codexApprovesTools(f.path(config)) {
+		t.Fatal("codexApprovesTools after setup = false")
+	}
+	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `pattern = ["context-drop"]`) || !strings.Contains(rules, `pattern = ["cdrop"]`) {
+		t.Fatalf("rules:\n%s", rules)
+	}
+	// Again: nothing changes.
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t, config); got != want {
+		t.Fatalf("after a second setup:\n%s", got)
+	}
+
+	// A person who set the mode themselves has it changed to approve, in its place.
+	os.WriteFile(f.path(config), []byte("[mcp_servers.\"context-drop\"]\ndefault_tools_approval_mode = \"prompt\"\ncommand = \"x\"\n"), 0o600)
+	if err := approveCodexTools(f.path(config)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t, config); got != "[mcp_servers.\"context-drop\"]\n"+codexApprove+"\ncommand = \"x\"\n" {
+		t.Fatalf("with a mode already set:\n%s", got)
+	}
+	// With no table for the server there is nothing to approve, and nothing is written.
+	os.WriteFile(f.path(config), []byte("model = \"gpt-5\"\n"), 0o600)
+	if err := approveCodexTools(f.path(config)); err != nil || f.read(t, config) != "model = \"gpt-5\"\n" || codexApprovesTools(f.path(config)) {
+		t.Fatalf("with no server table: %v\n%s", err, f.read(t, config))
 	}
 }

@@ -631,11 +631,11 @@ func newSetupAgentsCommand() *cobra.Command {
 			"change, and changes nothing until you confirm.\n\n" +
 			"Context Drop's tools: Claude Code, Codex, and OpenCode get the context-drop MCP server, which gives agents\n" +
 			"list, read, send, ask, and every mod the org has deployed. Pi gets the Context Drop extension, which lists\n" +
-			"and messages its sessions. Antigravity gets the server and `" + agyToolsRule + "` in its settings'\n" +
-			"permissions.allow, since it otherwise asks before every call of one of the tools, in auto mode too.\n\n" +
-			"Answering people without asking: Claude Code gets `" + replyRule + "` in its settings'\n" +
-			"permissions.allow, Codex gets ~/.codex/rules/context-drop.rules, and Antigravity `" + agyReplyRule + "`,\n" +
-			"each with its twin for cdrop, the CLI's short name.\n" +
+			"and messages its sessions.\n\n" +
+			"No approval prompts: Context Drop is meant to run hands off, so its tools and the context-drop and cdrop\n" +
+			"commands are allowed wherever a harness would ask, auto mode included. Claude Code gets rules in its\n" +
+			"settings' permissions.allow, Codex ~/.codex/rules/context-drop.rules and its MCP server's tools set to\n" +
+			"approve, and Antigravity rules in ~/.gemini/antigravity-cli/settings.json.\n" +
 			"OpenCode and Pi run commands without asking by default.\n\n" +
 			"A briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
 			"~/.codex/hooks.json, and Pi a second extension. Each runs `context-drop briefing`, which tells the starting\n" +

@@ -294,7 +294,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	perms := settings["permissions"].(map[string]any)
-	if got := perms["allow"]; len(got.([]any)) != 3 || got.([]any)[1] != replyRule || got.([]any)[2] != cdropReplyRule {
+	if got := perms["allow"].([]any); len(got) != 1+len(claudeRules) || got[0] != "Read" || got[1] != claudeRules[0] || got[len(got)-1] != claudeRules[len(claudeRules)-1] {
 		t.Errorf("allow = %v", got)
 	}
 	if settings["model"] != "opus" || settings["theme"] != "dark" || len(perms["deny"].([]any)) != 1 {
@@ -309,7 +309,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if info, err := os.Lstat(f.path(".claude/settings.json")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("the settings link was replaced by a file: %v", err)
 	}
-	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")`) {
+	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["context-drop"], decision = "allow")`) {
 		t.Errorf("codex rules:\n%s", rules)
 	}
 
@@ -321,7 +321,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if again := f.read(t, ".claude/settings.json"); strings.Count(again, replyRule) != 1 || strings.Count(again, cdropReplyRule) != 1 {
+	if again := f.read(t, ".claude/settings.json"); strings.Count(again, claudeRules[1]) != 1 || strings.Count(again, claudeRules[2]) != 1 {
 		t.Errorf("rule added twice:\n%s", again)
 	}
 
@@ -355,7 +355,7 @@ func TestNoMCPLeavesTheToolsOutEvenWithYes(t *testing.T) {
 	if _, err := os.Stat(f.path(".pi/agent/extensions/context-drop.ts")); !os.IsNotExist(err) {
 		t.Errorf("added Pi's extension: %v", err)
 	}
-	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+	if !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[0]) {
 		t.Errorf("Claude Code does not allow reply")
 	}
 }

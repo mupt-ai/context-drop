@@ -6,10 +6,15 @@
 anything that names the command must cover both:
 
 - Permission rules setup writes into a harness's config: each rule that names the `context-drop`
-  command gets its `cdrop` twin, such as `Bash(context-drop reply:*)` and `Bash(cdrop reply:*)`.
+  command gets its `cdrop` twin, such as `Bash(context-drop:*)` and `Bash(cdrop:*)`.
 - Checks on process names or command lines, such as recognising Context Drop as an agent's parent.
 - `uninstall`: it removes whatever setup added under either name, and the `cdrop` link itself.
 - Docs and help text that tell people what to type or what setup changes.
 
 Names that are not the command need no twin: the MCP server is registered as `context-drop`, so
 `mcp(context-drop/*)` covers it, and paths such as `~/.context-drop` stay as they are.
+
+## Context Drop runs hands off
+
+Setup allows every Context Drop tool and every `context-drop` and `cdrop` command in each harness that
+would ask, auto mode included. A new tool, mod or command must not bring an approval prompt back.

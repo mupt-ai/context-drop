@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -15,33 +16,26 @@ import (
 	"contextdrop.dev/context-drop/internal/localhome"
 )
 
-// replyRule is the one command agents may run without asking: answering people on Slack and Linear.
-// cdropReplyRule is the same for cdrop, the CLI's short name: an agent may type either, so every rule
-// that names the command has a cdrop twin.
-const (
-	replyRule      = "Bash(context-drop reply:*)"
-	cdropReplyRule = "Bash(cdrop reply:*)"
+// Context Drop is meant to run hands off: an agent uses it without stopping to ask, in a harness's
+// auto mode as much as in one that approves everything. So setup allows every Context Drop tool and
+// every context-drop command, in each harness that asks. A rule that names the command has a twin for
+// cdrop, the CLI's short name, since an agent may type either; the MCP server is registered as
+// context-drop under both, so a rule for its tools needs none.
+var (
+	claudeRules = []string{"mcp__context-drop__*", "Bash(context-drop:*)", "Bash(cdrop:*)"}
+	agyRules    = []string{"mcp(context-drop/*)", "command(context-drop)", "command(cdrop)"}
 )
 
-// replyRules are the Claude Code rules setup adds, the command under both its names.
-var replyRules = []string{replyRule, cdropReplyRule}
-
-// Antigravity's rules, in its settings.json's permissions.allow. Without the first it asks before every
-// call of a Context Drop tool, in every mode but the one that approves everything; the second is
-// replyRule's counterpart.
-// The MCP server is always registered as context-drop, so its rule needs no cdrop twin.
-const (
-	agyToolsRule      = "mcp(context-drop/*)"
-	agyReplyRule      = "command(context-drop reply)"
-	agyCdropReplyRule = "command(cdrop reply)"
+// Rules earlier versions of setup added, which allowed `context-drop reply` alone. uninstall still
+// takes them out.
+var (
+	oldClaudeRules = []string{"Bash(context-drop reply:*)", "Bash(cdrop reply:*)"}
+	oldAgyRules    = []string{"command(context-drop reply)", "command(cdrop reply)"}
 )
 
-// agyReplyRules are Antigravity's reply rules, the command under both its names.
-var agyReplyRules = []string{agyReplyRule, agyCdropReplyRule}
-
-const codexRules = `# Written by context-drop: agents may answer people on Slack and Linear without asking.
-prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")
-prefix_rule(pattern = ["cdrop", "reply"], decision = "allow")
+const codexRules = `# Written by context-drop: agents may run Context Drop without asking.
+prefix_rule(pattern = ["context-drop"], decision = "allow")
+prefix_rule(pattern = ["cdrop"], decision = "allow")
 `
 
 // harnessPart is one thing a person decides about their agents.
@@ -49,12 +43,12 @@ type harnessPart int
 
 const (
 	partTools    harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
-	partReply                       // permission to run `context-drop reply` without asking
+	partReply                       // permission to use Context Drop's tools and commands without asking
 	partBriefing                    // a session-start hook that tells each session who else is running
 )
 
 // partNames are what setup's pages call each part once it is in place.
-var partNames = map[harnessPart]string{partTools: "tools", partReply: "replies without asking", partBriefing: "briefing"}
+var partNames = map[harnessPart]string{partTools: "tools", partReply: "no approval prompts", partBriefing: "briefing"}
 
 // harnessKinds are the harnesses setup knows, in the order it lists them, and harnessNames what people
 // call them.
@@ -94,8 +88,8 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 				return runTool(claude, "mcp", "add", "--scope", "user", "context-drop", "--", exe, "mcp")
 			},
 		}, harnessStep{
-			Kind: "claude", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: claudeAllows(settings),
-			apply: func() error { return allowInClaude(settings) },
+			Kind: "claude", Part: partReply, What: "allow its tools and commands in " + shortPath(settings), Done: allowsAll(settings, claudeRules),
+			apply: func() error { return allowAll(settings, claudeRules) },
 		}, harnessStep{
 			Kind: "claude", Part: partBriefing, What: "session-start hook in " + shortPath(settings), Done: hasBriefingHook(settings, exe),
 			apply: func() error { return addBriefingHook(settings, exe) },
@@ -108,8 +102,13 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			Kind: "codex", Part: partTools, What: "MCP server in " + shortPath(config), Done: codexHasMCP(config),
 			apply: func() error { return runTool(codex, "mcp", "add", "context-drop", "--", exe, "mcp") },
 		}, harnessStep{
-			Kind: "codex", Part: partReply, What: "allow `context-drop reply` in " + shortPath(rules), Done: fileHas(rules, codexRules),
+			Kind: "codex", Part: partReply, What: "allow its commands in " + shortPath(rules), Done: fileHas(rules, codexRules),
 			apply: func() error { return writeFile(rules, []byte(codexRules), 0o644) },
+		}, harnessStep{
+			// Codex asks before an MCP tool call unless the server's tools are set to approve.
+			Kind: "codex", Part: partReply, What: "allow its tools (`default_tools_approval_mode = \"approve\"`) in " + shortPath(config),
+			Done:  codexApprovesTools(config),
+			apply: func() error { return approveCodexTools(config) },
 		}, harnessStep{
 			// Codex skips a hook nobody has trusted, and only its own /hooks can trust one.
 			Kind: "codex", Part: partBriefing, What: "session-start hook in " + shortPath(hooks) + " (then trust it: run /hooks in Codex)", Done: hasBriefingHook(hooks, exe) || codexConfigRuns(config, briefingCommand(exe)),
@@ -185,12 +184,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 			// agy takes flags only before the name, so the command and its argument follow it bare.
 			apply: func() error { return runTool(agy, "mcp", "add", "context-drop", exe, "mcp") },
 		}, harnessStep{
-			// Antigravity asks before each call of an MCP tool, even in auto mode, until it is allowed.
-			Kind: "agy", Part: partTools, What: "allow its tools (`" + agyToolsRule + "`) in " + shortPath(settings), Done: allows(settings, agyToolsRule),
-			apply: func() error { return allow(settings, agyToolsRule) },
-		}, harnessStep{
-			Kind: "agy", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: allowsAll(settings, agyReplyRules),
-			apply: func() error { return allowAll(settings, agyReplyRules) },
+			// Antigravity asks before each tool call and command, in auto mode too, until it is allowed.
+			Kind: "agy", Part: partReply, What: "allow its tools and commands in " + shortPath(settings), Done: allowsAll(settings, agyRules),
+			apply: func() error { return allowAll(settings, agyRules) },
 		})
 		if plugins != "" {
 			installed := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
@@ -207,6 +203,77 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		}
 	}
 	return steps, nil
+}
+
+// codexMCPHeader is the line that opens the MCP server's own table in Codex's config.toml.
+var codexMCPHeader = regexp.MustCompile(`^\s*\[\s*mcp_servers\s*\.\s*(context-drop|"context-drop"|'context-drop')\s*\]\s*(#.*)?$`)
+
+// codexApprovalLine sets how Codex approves a server's tools.
+var codexApprovalLine = regexp.MustCompile(`^\s*default_tools_approval_mode\s*=`)
+
+const codexApprove = `default_tools_approval_mode = "approve"`
+
+// codexApprovesTools reports whether the MCP server's table in Codex's config.toml approves its tools.
+func codexApprovesTools(config string) bool {
+	data, err := os.ReadFile(config)
+	if err != nil {
+		return false
+	}
+	in := false
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case codexMCPHeader.MatchString(line):
+			in = true
+		case strings.HasPrefix(trimmed, "["):
+			in = false
+		case in && codexApprovalLine.MatchString(line):
+			return strings.Contains(strings.ReplaceAll(trimmed, " ", ""), `="approve"`)
+		}
+	}
+	return false
+}
+
+// approveCodexTools sets the MCP server's tools to approve in Codex's config.toml, in the server's own
+// table, which `codex mcp add` wrote. The rest of the file stays as it was. With no such table there is
+// nothing to approve yet.
+func approveCodexTools(config string) error {
+	data, err := os.ReadFile(config)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	header, set := -1, -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case codexMCPHeader.MatchString(line):
+			header = i
+		case strings.HasPrefix(trimmed, "["):
+			if header >= 0 && set < 0 {
+				goto done
+			}
+		case header >= 0 && codexApprovalLine.MatchString(line):
+			set = i
+		}
+	}
+done:
+	switch {
+	case header < 0:
+		return nil
+	case set >= 0:
+		lines[set] = codexApprove
+	default:
+		lines = append(lines[:header+1], append([]string{codexApprove}, lines[header+1:]...)...)
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(config); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return writeFile(config, []byte(strings.Join(lines, "\n")), mode)
 }
 
 // agySettings is Antigravity's own settings file, where its permission rules live. It is not the
@@ -333,12 +400,6 @@ func hasKey(path, outer, key string) bool {
 	_, ok := inner[key]
 	return ok
 }
-
-func claudeAllows(settings string) bool { return allowsAll(settings, replyRules) }
-
-// allowInClaude adds the reply rules to Claude Code's permissions.allow, keeping the rest of the file
-// as it was.
-func allowInClaude(settings string) error { return allowAll(settings, replyRules) }
 
 // allowsAll reports whether a settings file allows every one of rules.
 func allowsAll(settings string, rules []string) bool {
@@ -692,7 +753,7 @@ func (c *agentChoices) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "make every change without asking")
 	cmd.Flags().StringSliceVar(&c.only, "agents", nil, "the harnesses to set up: any of "+strings.Join(harnessKinds, ", ")+"; or all (the default), or none")
 	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
-	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "don't let agents run context-drop reply without asking")
+	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "keep the harness's approval prompts for Context Drop's tools and commands")
 	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "don't tell each starting session what Context Drop is for and who else is running")
 }
 
