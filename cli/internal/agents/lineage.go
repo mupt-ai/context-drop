@@ -30,7 +30,8 @@ type Ancestor struct {
 // Link is a session that s came from, as AncestorIDs gives it.
 type Link struct {
 	ID string
-	// Fork says a fork lies between this session and s, so s is a separate conversation from it.
+	// Fork says the next session towards s (s itself, for the nearest) was forked from this one, as
+	// Ancestor.Fork does.
 	Fork bool
 }
 
@@ -47,10 +48,8 @@ func AncestorIDs(providers []Provider, env *Env, s Session) []Link {
 		return nil
 	}
 	var links []Link
-	fork := false
 	for _, a := range l.Ancestors(env, s) {
-		fork = fork || a.Fork
-		links = append(links, Link{ID: MakeID(s.Agent, a.NativeID), Fork: fork})
+		links = append(links, Link{ID: MakeID(s.Agent, a.NativeID), Fork: a.Fork})
 	}
 	return links
 }

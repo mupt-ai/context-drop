@@ -33,9 +33,9 @@ func TestClaudeAncestorsReadsWhatASessionCameFromNearestFirst(t *testing.T) {
 	if !got.final || !slices.Equal(got.ancestors, want) {
 		t.Fatalf("ancestors = %v (final %v), want %v", got.ancestors, got.final, want)
 	}
-	// Seen from the session itself: a fork lies between it and every one of them.
+	// As IDs, each with its own step.
 	links := AncestorIDs([]Provider{claudeProvider{}}, nil, Session{Agent: Claude, NativeID: "own", Transcript: path})
-	wantLinks := []Link{{ID: MakeID(Claude, "parent"), Fork: true}, {ID: MakeID(Claude, "middle"), Fork: true}, {ID: MakeID(Claude, "root"), Fork: true}}
+	wantLinks := []Link{{ID: MakeID(Claude, "parent"), Fork: true}, {ID: MakeID(Claude, "middle")}, {ID: MakeID(Claude, "root"), Fork: true}}
 	if !slices.Equal(links, wantLinks) {
 		t.Fatalf("links = %v, want %v", links, wantLinks)
 	}
@@ -119,16 +119,15 @@ func TestClaudeAncestorsWaitsForAShortTranscriptAndSettlesOnALongOne(t *testing.
 	}
 }
 
-// A /clear carries one conversation on under a new ID; a fork after it starts another. Seen from the
-// fork, the session before the /clear is on the far side of the fork too.
-func TestAncestorIDsSaysWhereAForkLies(t *testing.T) {
+// Each link says how the next session along came from it: a /clear and then a fork, or the other way.
+func TestAncestorIDsSaysHowEachStepWasTaken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fork.jsonl")
 	record := `{"type":"derived-from","sessions":[{"id":"before-clear","via":"clear"},{"id":"after-clear","via":"fork"}]}` + "\n"
 	if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := AncestorIDs([]Provider{claudeProvider{}}, nil, Session{Agent: Claude, NativeID: "fork", Transcript: path})
-	want := []Link{{ID: MakeID(Claude, "after-clear"), Fork: true}, {ID: MakeID(Claude, "before-clear"), Fork: true}}
+	want := []Link{{ID: MakeID(Claude, "after-clear"), Fork: true}, {ID: MakeID(Claude, "before-clear")}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("links = %v, want %v", got, want)
 	}
