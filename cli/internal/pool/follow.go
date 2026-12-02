@@ -19,8 +19,10 @@ import (
 //   - A session is forked, or resumed into a new ID, in another terminal. Where the agent records
 //     what a session came from (agents.Lineage), one that continues an added session is added.
 //
-// Each is added as if the person had added it. A session a person took off is never put back, nor is
-// anything that continues it; a process that has ended is forgotten.
+// Each is added as if the person had added it, with the session it came from and whether it is a
+// fork: a fork starts on the network, and from then on is taken on and off it as a conversation of
+// its own. A session a person took off is never put back, nor is anything that continues it; a
+// process that has ended is forgotten.
 //
 // On a machine with nothing added it reads the file and returns, and it writes only what changed.
 func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, idx agents.Index, home string, now time.Time) error {
@@ -97,34 +99,45 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 		for _, r := range f.Removed {
 			removed[r.ID] = true
 		}
-		// continues says which added session s carries on: the nearest of the sessions it came from
-		// that a person added or took off decides.
-		continues := func(s agents.Session) (from string, ok bool) {
-			for _, id := range agents.AncestorIDs(providers, env, s) {
-				if removed[id] {
-					return "", false
+		// continues gives the sessions s came from back to the nearest one a person added, as rows to
+		// add: s itself and every session between it and that one, each with its own step (a /clear or
+		// a fork). The ones between are sessions the daemon never saw, such as a fork cleared before its
+		// first scan; recording them keeps one conversation one, whichever of its IDs is unshared later
+		// or resumed. Nothing is returned when the nearest such session was taken off, or there is none.
+		continues := func(s agents.Session) []AddedAgent {
+			links := agents.AncestorIDs(providers, env, s)
+			for k, link := range links {
+				if removed[link.ID] {
+					return nil
 				}
-				if added[id] {
-					return id, true
+				if !added[link.ID] {
+					continue
 				}
+				rows := []AddedAgent{{ID: s.ID, Added: now, From: links[0].ID, Fork: links[0].Fork}}
+				for i := 0; i < k; i++ {
+					rows = append(rows, AddedAgent{ID: links[i].ID, Added: now, From: links[i+1].ID, Fork: links[i+1].Fork})
+				}
+				return rows
 			}
-			return "", false
+			return nil
 		}
 		for _, s := range idx.Sessions {
 			if s.Subagent || added[s.ID] || removed[s.ID] {
 				continue
 			}
-			// From is the session this one carries on, so taking that one off takes this one off too.
-			from, ok := "", false
+			// A session a shared process moved on to is the same conversation as the one it held.
+			var rows []AddedAgent
 			if i := slices.IndexFunc(f.Processes, func(p SharedProcess) bool { return s.PID > 0 && holds(p, s) }); i >= 0 {
-				from, ok = f.Processes[i].Session, true
+				rows = []AddedAgent{{ID: s.ID, Added: now, From: f.Processes[i].Session}}
 				f.Processes[i].Session = s.ID
 			} else {
-				from, ok = continues(s)
+				rows = continues(s)
 			}
-			if ok {
-				f.Agents = append(f.Agents, AddedAgent{ID: s.ID, Added: now, From: from})
-				added[s.ID], changed = true, true
+			for _, row := range rows {
+				if !added[row.ID] && !removed[row.ID] {
+					f.Agents = append(f.Agents, row)
+					added[row.ID], changed = true, true
+				}
 			}
 		}
 		note() // the ones just added: a fork runs in a process of its own

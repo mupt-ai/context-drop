@@ -171,7 +171,7 @@ func TestUnsharingTheOriginalSessionTakesOffWhatCarriedItOn(t *testing.T) {
 	org.lists("laptop", "laptop/"+second)
 
 	out, _, err := executeRoot(t, "unshare", first)
-	if err != nil || out != "Took "+first+" off acme's network. Also took off "+second+", which carried it on.\n" {
+	if err != nil || out != "Took "+first+" off acme's network. Also took off "+second+", the same conversation under another ID.\n" {
 		t.Fatalf("unshare of the original ID: %q, %v", out, err)
 	}
 	org.lists("laptop")
@@ -183,4 +183,38 @@ func TestUnsharingTheOriginalSessionTakesOffWhatCarriedItOn(t *testing.T) {
 	if list, err := org.List(context.Background(), pool.Selector{Machine: "laptop"}); err != nil || len(list) != 0 {
 		t.Fatalf("after unshare the org lists %+v (%v); %s was never shared", list, err, third)
 	}
+}
+
+// Unsharing the session a /clear moved to takes off the one before it too, so resuming that one later
+// does not bring the conversation back onto the network. A fork of it stays: it is another chat.
+func TestUnsharingTheLatestSessionTakesOffTheWholeConversationAndLeavesItsForks(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	runDaemon(t)
+	org := joinTeammate(t, server, token)
+
+	first := f.claude(t, 50, "11111111-aaaa", "/work/app")
+	if _, _, err := executeRoot(t, "share", first); err != nil {
+		t.Fatal(err)
+	}
+	org.lists("laptop", "laptop/"+first)
+	second := f.claude(t, 50, "22222222-bbbb", "/work/app") // /clear
+	org.lists("laptop", "laptop/"+second)
+	f.forkOf(t, "33333333-cccc", "22222222-bbbb", "/work/app")
+	fork := f.claude(t, 60, "33333333-cccc", "/work/app")
+	org.lists("laptop", "laptop/"+second, "laptop/"+fork)
+
+	out, _, err := executeRoot(t, "unshare", second)
+	if err != nil || out != "Took "+second+" (claude, /work/app) off acme's network. Also took off "+first+", the same conversation under another ID.\n" {
+		t.Fatalf("unshare of the latest ID: %q, %v", out, err)
+	}
+	org.lists("laptop", "laptop/"+fork)
+
+	// The session before the /clear, resumed later, is not shared again.
+	f.claude(t, 70, "11111111-aaaa", "/work/app")
+	time.Sleep(3 * time.Second) // longer than the daemon's scan
+	org.lists("laptop", "laptop/"+fork)
 }
