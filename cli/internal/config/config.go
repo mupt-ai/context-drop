@@ -20,7 +20,8 @@ type CLIConfig struct {
 	UploadToken string
 	DefaultTTL  time.Duration
 	Clipboard   bool
-	// LaunchIn is the default multiplexer for `context-drop start` (tmux, herdr, rex, or desktop).
+	// LaunchIn is where `context-drop start` opens agents by default: a multiplexer (tmux, herdr, rex) or
+	// an app (desktop, t3-code, conductor).
 	LaunchIn string
 	// LaunchCommand starts agents instead of their bare executable; "{agent}"
 	// becomes the agent kind, e.g. "dari {agent}".

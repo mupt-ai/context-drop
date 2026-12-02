@@ -94,7 +94,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand(), newDeleteOrgCommand())
 	section("Integrations", extensionCommands()...)
 	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
-	section("More", newUpdateCommand(build), newVersionCommand(build))
+	section("More", newUpdateCommand(build), newUninstallCommand(), newVersionCommand(build))
 	cmd.SetHelpCommandGroupID("more")
 	cmd.AddCommand(newMCPCommand(), newBriefingCommand()) // hidden: harnesses run them, people don't
 	cmd.AddCommand(newHereCommands()...)

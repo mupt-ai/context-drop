@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ func newStartCommand() *cobra.Command {
 	var timeout, waitTimeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "start AGENT [-- AGENT_ARGS...]",
-		Short: "Start an agent in a tmux window, herdr tab, or rex block",
+		Short: "Start an agent in a tmux window, herdr tab, or rex block, or in an app",
 		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window (session \"context-drop\"), herdr tab, or rex\n" +
 			"block, wait until it appears in `context-drop list`, and print its ID.\n\n" +
 			"--in picks the multiplexer; the default is launch_in in ~/.context-drop/config.toml, then the one you are\n" +
@@ -37,9 +38,14 @@ func newStartCommand() *cobra.Command {
 			"--prompt sends a first message once the agent is up (OpenCode receives it on its command line, because it\n" +
 			"only creates a session when it gets one). --share puts the agent on the org's network as soon as it is\n" +
 			"up, as `context-drop share` does.\n\n" +
-			"--in desktop opens a new session in the Claude Code or Codex desktop app instead, in --cwd, with --prompt\n" +
-			"filled into its composer. The apps do not send a prompt by themselves: press Enter in the app, and start\n" +
-			"waits (default 5m) for the session to appear and prints its ID.",
+			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
+			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
+			"             the Claude desktop app: a new session in --cwd with --prompt filled into its composer\n" +
+			"  conductor  a new Conductor workspace for the repository at --cwd, with --prompt filled in\n" +
+			"  t3         a new T3 Code thread in --cwd, started with --prompt (required); --wait works, and\n" +
+			"             arguments after -- go to `t3 thread start` (--model, --provider, --worktree, …)\n" +
+			"The Claude desktop app and Conductor do not send a prompt by themselves, nor does Codex without\n" +
+			"--prompt: send it in the app, and start waits (default 5m) for the session to appear and prints its ID.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kind := strings.ToLower(args[0])
@@ -59,6 +65,7 @@ func newStartCommand() *cobra.Command {
 			if info, err := os.Stat(abs); err != nil || !info.IsDir() {
 				return fmt.Errorf("--cwd %s is not a directory", abs)
 			}
+			named := in != ""
 			if cfg, err := config.LoadCLIConfig(); err == nil {
 				in = firstNonEmptyString(in, cfg.LaunchIn)
 				command = firstNonEmptyString(command, cfg.LaunchCommand)
@@ -66,14 +73,16 @@ func newStartCommand() *cobra.Command {
 			if name == "" {
 				name = kind + "-" + filepath.Base(abs)
 			}
-			if strings.EqualFold(in, agents.MuxDesktop) {
-				if !cmd.Flags().Changed("timeout") {
-					timeout = 5 * time.Minute
-				}
-				return startDesktop(cmd, agents.LaunchOptions{
-					Kind: kind, Dir: abs, At: at, Command: cmd.Flag("command").Value.String(), Args: agentArgs,
+			app := agents.LaunchApp(in)
+			if app != "" && !named && !agents.AppStarts(kind) {
+				// The apps start Claude Code and Codex only; any other agent opens in a multiplexer.
+				app, in = "", ""
+			}
+			if app != "" {
+				return startInApp(cmd, agents.LaunchOptions{
+					Kind: kind, Dir: abs, Mux: app, At: at, Command: cmd.Flag("command").Value.String(), Args: agentArgs,
 					Prompt: prompt, Timeout: timeout,
-				}, wait, asJSON, share)
+				}, cmd.Flags().Changed("timeout"), wait, waitTimeout, asJSON, share)
 			}
 			res, err := agents.Launch(cmd.Context(), newEnv, allProviders(), agents.LaunchOptions{
 				Kind: kind, Dir: abs, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
@@ -158,7 +167,7 @@ func newStartCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
 	cmd.Flags().StringVar(&name, "name", "", "label for the window, tab, or block (default: AGENT-DIRNAME)")
-	cmd.Flags().StringVar(&in, "in", "", "multiplexer: tmux, herdr, or rex; or desktop for the agent's desktop app")
+	cmd.Flags().StringVar(&in, "in", "", "multiplexer (tmux, herdr, rex) or app (desktop, t3, conductor) to start the agent in")
 	cmd.Flags().StringVar(&at.Session, "session", "", "open a new window in this session (herdr: a tab in this workspace)")
 	cmd.Flags().StringVar(&at.Window, "window", "", "open a new pane split in this window (herdr: tab)")
 	cmd.Flags().StringVar(&at.Pane, "pane", "", "open a new pane split beside this pane (rex: block)")
@@ -194,39 +203,81 @@ func shareStarted(cmd *cobra.Command, id string) error {
 	return nil
 }
 
-// startDesktop opens a session in the agent's desktop app and reports it once
-// the person sends its first message there.
-func startDesktop(cmd *cobra.Command, opts agents.LaunchOptions, wait, asJSON, share bool) error {
-	if wait {
-		// The prompt can be edited in the app before it is sent, so there is no
-		// known message to wait for a reply to.
-		return fmt.Errorf("--wait does not work with --in desktop; use `context-drop read` once it starts")
+// startInApp starts a session in an app. T3 Code and, given a prompt, the Codex desktop app start it by
+// themselves. The Claude desktop app and Conductor open with the prompt filled in, and the session exists
+// once the person sends it there; an app that could not be made to start by itself falls back to that.
+func startInApp(cmd *cobra.Command, opts agents.LaunchOptions, timeoutSet, wait bool, waitTimeout time.Duration, asJSON, share bool) error {
+	app := opts.Mux
+	if app == agents.MuxDesktop {
+		app = agents.DesktopApp(opts.Kind)
 	}
-	if opts.Kind != agents.Claude && opts.Kind != agents.Codex {
-		return fmt.Errorf("%s has no desktop app; --in desktop supports claude and codex", opts.Kind)
+	label := agents.AppLabel(app)
+	var res agents.LaunchResult
+	var err error
+	byHand := !agents.AppSendsPrompt(opts.Kind, opts.Mux, opts.Prompt)
+	if !byHand {
+		res, err = agents.LaunchInApp(cmd.Context(), newEnv, allProviders(), opts)
+		if errors.Is(err, agents.ErrAppCannotSend) && opts.Mux == agents.MuxDesktop {
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s could not be started without you: %v\n", label, err)
+			byHand = true
+		}
 	}
-	app := agents.AppLabel(agents.DesktopApp(opts.Kind))
-	action := "send the first message there"
-	if opts.Prompt != "" {
-		action = "the prompt is filled in; press Enter there"
+	if byHand {
+		if wait {
+			// The prompt can be edited in the app before it is sent, so there is no
+			// known message to wait for a reply to.
+			return fmt.Errorf("--wait does not work when the prompt is sent by hand in %s; use `context-drop read` once it starts", label)
+		}
+		if !timeoutSet {
+			opts.Timeout = 5 * time.Minute
+		}
+		if agents.AppStarts(opts.Kind) {
+			action := "send the first message there"
+			switch {
+			case opts.Mux == agents.AppConductor && opts.Prompt != "":
+				action = "the prompt is filled in; check the repository and agent it shows, then create the workspace there"
+			case opts.Mux == agents.AppConductor:
+				action = "check the repository and agent it shows, then send the first message there"
+			case opts.Prompt != "":
+				action = "the prompt is filled in; press Enter there"
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "opening %s; %s to start it (waiting up to %s)\n", label, action, opts.Timeout)
+		}
+		opts.ByHand = true
+		res, err = agents.LaunchInApp(cmd.Context(), newEnv, allProviders(), opts)
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "opening %s; %s to start it (waiting up to %s)\n", app, action, opts.Timeout)
-	res, err := agents.LaunchDesktop(cmd.Context(), newEnv, allProviders(), opts)
 	if err != nil {
 		return err
 	}
 	if !res.Registered {
-		fmt.Fprintf(cmd.ErrOrStderr(), "no new %s session in %s appeared after %s; it starts when its first message is sent\n", app, opts.Dir, opts.Timeout)
+		if byHand {
+			fmt.Fprintf(cmd.ErrOrStderr(), "no new %s session in %s appeared after %s; it starts when its first message is sent\n", opts.Kind, label, opts.Timeout)
+		}
 		if asJSON {
-			return writeJSON(cmd.OutOrStdout(), res)
+			if err := writeJSON(cmd.OutOrStdout(), res); err != nil {
+				return err
+			}
+		}
+		if !byHand && opts.Timeout > 0 {
+			// The app has the prompt, but there is no session to name, wait on, or message.
+			return fmt.Errorf("started %s thread %s, but its %s session has not appeared in `context-drop list` after %s; look for it in %s, and in `context-drop list` once its agent runs",
+				label, res.Pane, opts.Kind, opts.Timeout, label)
 		}
 		return nil
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s\n", res.Session.ID, app)
+	fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s\n", res.Session.ID, label)
 	if share {
 		if err := shareStarted(cmd, res.Session.ID); err != nil {
 			return err
 		}
+	}
+	if wait {
+		// The app sent the prompt as the thread's first message; a new thread has no earlier copy of it.
+		final, err := waitForPrompt(cmd, res.Session, opts.Prompt, time.Now().Add(-opts.Timeout), 0, waitTimeout)
+		if err != nil {
+			return err
+		}
+		res.Session = final
 	}
 	if asJSON {
 		return writeJSON(cmd.OutOrStdout(), res)

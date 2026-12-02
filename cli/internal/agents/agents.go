@@ -80,6 +80,10 @@ type Session struct {
 	App string `json:"app,omitempty"`
 	// Location is the tmux, herdr, or rex pane the agent runs in, when known.
 	Location *Location `json:"location,omitempty"`
+	// HostThread is the T3 Code thread the session belongs to, when Context
+	// Drop started it there. Such a session stays listed, idle and with no
+	// PID, after T3 Code ends its process: a message wakes it through the app.
+	HostThread string `json:"host_thread,omitempty"`
 
 	// internal routing details, not part of the public JSON.
 	socket string
@@ -169,7 +173,8 @@ func Providers() []Provider {
 	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}, museProvider{}, antigravityProvider{}}
 }
 
-// Discover runs every provider and returns live sessions in a deterministic order.
+// Discover runs every provider and returns live sessions in a deterministic order, with the T3 Code
+// threads Context Drop started whose agent is not running now (see addHosted).
 func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 	type result struct {
 		sessions []Session
@@ -204,6 +209,7 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 			s.Status = StatusUnknown
 		}
 	}
+	idx.Sessions = addHosted(env, providers, idx.Sessions)
 	sortSessions(idx.Sessions)
 	return idx
 }
@@ -388,6 +394,9 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	}
 	if line := senderLine(opts); line != "" {
 		text = line + "\n\n" + text
+	}
+	if asleep(s) {
+		return s, sendT3(ctx, env, s, text)
 	}
 	if s.Subagent && s.Agent == Claude {
 		parent, ok := idx.Parent(s)

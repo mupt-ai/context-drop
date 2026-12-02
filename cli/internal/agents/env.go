@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +45,9 @@ type Env struct {
 	Getenv func(string) string
 	// Signal sends a signal to a process.
 	Signal func(pid int, sig syscall.Signal) error
+	// Converse starts a command to exchange lines with, for the ones that
+	// answer requests on their standard input (a Codex app-server).
+	Converse func(ctx context.Context, name string, args ...string) (Dialog, error)
 
 	procOnce sync.Once
 	procs    map[int]Process
@@ -76,6 +80,7 @@ func NewEnv() (*Env, error) {
 		Cwds:      lsofCwds,
 		Getenv:    os.Getenv,
 		Signal:    syscall.Kill,
+		Converse:  execDialog,
 	}, nil
 }
 
@@ -253,6 +258,66 @@ func commandBase(command string) string {
 		return ""
 	}
 	return filepath.Base(f[0])
+}
+
+// Dialog is a running command that reads lines and answers with lines.
+type Dialog interface {
+	Send(line []byte) error
+	// Recv returns the next line the command prints.
+	Recv() ([]byte, error)
+	// Close ends the command and waits for it to exit.
+	Close() error
+}
+
+type cmdDialog struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	lines *bufio.Reader
+}
+
+func execDialog(ctx context.Context, name string, args ...string) (Dialog, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	// Closing its input asks the command to finish; it is killed if it has not a few seconds later.
+	cmd.Cancel = func() error { return cmd.Process.Kill() }
+	cmd.WaitDelay = 3 * time.Second
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(name), err)
+	}
+	return &cmdDialog{cmd: cmd, stdin: stdin, lines: bufio.NewReaderSize(stdout, 1<<20)}, nil
+}
+
+func (d *cmdDialog) Send(line []byte) error {
+	_, err := d.stdin.Write(append(line, '\n'))
+	return err
+}
+
+func (d *cmdDialog) Recv() ([]byte, error) {
+	line, err := d.lines.ReadBytes('\n')
+	if len(line) > 0 {
+		return bytes.TrimRight(line, "\r\n"), nil
+	}
+	return nil, err
+}
+
+func (d *cmdDialog) Close() error {
+	_ = d.stdin.Close()
+	done := make(chan struct{})
+	go func() { _ = d.cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		_ = d.cmd.Process.Kill()
+		<-done
+	}
+	return nil
 }
 
 func (e *Env) runEnv(ctx context.Context, extraEnv []string, stdin []byte, name string, args ...string) ([]byte, error) {

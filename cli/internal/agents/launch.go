@@ -27,6 +27,9 @@ type LaunchOptions struct {
 	// Prompt is passed on the command line for agents that only create a
 	// session once they receive one (OpenCode). Other agents get it with Send.
 	Prompt string
+	// ByHand opens an app for a person to send the prompt, even when the app
+	// could be made to run it by itself (see AppSendsPrompt).
+	ByHand bool
 	// Trust accepts a folder-trust prompt if the agent shows one.
 	Trust bool
 	// OnScreen is called when the agent stops at a first-run screen
