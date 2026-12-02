@@ -15,6 +15,7 @@ import (
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -282,6 +283,21 @@ func ownBinaries() []string {
 	}
 	if onPath, err := lookPath("context-drop"); err == nil && !slices.Contains(bins, onPath) && real(onPath) == real(exe) {
 		bins = append(bins, onPath)
+	}
+	// cdrop is this binary under its short name: a link beside it, which would be left pointing at
+	// nothing. One that is some other program stays.
+	// in names a file by its folder's real path, so one link reached by two spellings of its folder
+	// (/var and /private/var) is listed once.
+	in := func(p string) string { return filepath.Join(real(filepath.Dir(p)), filepath.Base(p)) }
+	for _, bin := range slices.Clone(bins) {
+		short := filepath.Join(filepath.Dir(bin), update.ShortName)
+		info, err := os.Lstat(short)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 || real(short) != real(exe) {
+			continue
+		}
+		if !slices.ContainsFunc(bins, func(have string) bool { return in(have) == in(short) }) {
+			bins = append(bins, short)
+		}
 	}
 	return bins
 }
