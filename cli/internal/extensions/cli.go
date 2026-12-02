@@ -3,6 +3,7 @@ package extensions
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -75,5 +76,8 @@ func ReadSecret(cmd *cobra.Command, in *bufio.Reader, prompt string) (string, er
 		return strings.TrimSpace(string(b)), err
 	}
 	s, err := in.ReadString('\n')
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
 	return strings.TrimSpace(s), err
 }

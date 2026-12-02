@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -155,7 +154,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 				if !noOpen {
 					_ = extensions.OpenBrowser(configTokensPage)
 				}
-				if token, err = extensions.ReadSecret(cmd, in, "Paste the access token: "); err != nil && !errors.Is(err, io.EOF) {
+				if token, err = extensions.ReadSecret(cmd, in, "Paste the access token: "); err != nil {
 					return err
 				}
 			}
