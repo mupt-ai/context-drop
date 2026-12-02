@@ -272,6 +272,7 @@ func agentItems(n *network, sessions []agents.Session) []*checkItem {
 	var items []*checkItem
 	for _, s := range sessions {
 		it := &checkItem{mark: harnessMarks[s.Agent], label: s.ID, checked: n.by(s) != ""}
+		it.was = it.checked
 		note := []string{}
 		if name := label(s); name != "" {
 			note = append(note, truncateRunes(name, 36))
@@ -321,6 +322,7 @@ func runSharePicker(cmd *cobra.Command, n *network, idx agents.Index) error {
 		title:   "Which Agents Can " + n.member.Org + " Reach?",
 		details: []string{"Checked agents are on the org's network: it can list and read them, and message them if this machine accepts messages. The rest stay invisible to it."},
 		items:   agentItems(n, sessions),
+		noun:    "Change", changes: true,
 		confirm: "save", leaves: "cancel",
 	}
 	if t.run(p) != navNext {

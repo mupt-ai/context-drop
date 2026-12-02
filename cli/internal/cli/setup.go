@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -74,9 +75,10 @@ func newSetupLauncherCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "launcher",
 		Short: "Choose how `start` opens agents, and where uploads go",
-		Long: "Walks through how `context-drop start` opens agents (tmux, herdr, or Rex; directly or through a wrapper\n" +
-			"such as `dari {agent}`) and which server `context-drop upload` uses. Saves the answers to\n" +
-			"~/.context-drop/config.toml; cancelling saves nothing.",
+		Long: "Walks through how `context-drop start` opens agents (in tmux, herdr, or Rex, or in an installed app: the\n" +
+			"Claude or Codex desktop app, T3 Code, or Conductor; directly or through a wrapper such as `dari {agent}`)\n" +
+			"and which server `context-drop upload` uses. Saves the answers to ~/.context-drop/config.toml; cancelling\n" +
+			"saves nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !hasTerminal(cmd) {
@@ -214,20 +216,38 @@ var newUploadToken = func() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
-	options := []string{"Whichever I'm running in"}
-	values := []string{""}
+// launchChoices are the places `start` can open new agents on this machine, as labels and the
+// launch_in values they save: the multiplexer you are in, each installed multiplexer, then each
+// installed app. hint is set when an app is among them.
+func launchChoices() (labels, values []string, hint string) {
+	labels, values = []string{"Whichever I'm running in"}, []string{""}
 	for _, m := range agents.Multiplexers {
 		if muxInstalled(m) {
-			options = append(options, map[string]string{agents.MuxTmux: "tmux window", agents.MuxHerdr: "herdr tab", agents.MuxRex: "Rex block"}[m])
+			labels = append(labels, map[string]string{agents.MuxTmux: "tmux window", agents.MuxHerdr: "herdr tab", agents.MuxRex: "Rex block"}[m])
 			values = append(values, m)
 		}
 	}
-	i, err := ui.choose("Open new agents in", "", options, max(indexOf(values, curIn), 0))
+	for _, app := range launchApps {
+		if app.installed() {
+			labels = append(labels, app.label)
+			values = append(values, app.in)
+			hint = "An app starts Claude Code and Codex; other agents still open in a multiplexer."
+		}
+	}
+	return labels, values, hint
+}
+
+func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
+	options, values, hint := launchChoices()
+	i, err := ui.choose("Open new agents in", hint, options, max(indexOf(values, curIn), 0))
 	if err != nil {
 		return curIn, curCmd, err
 	}
 	in := values[i]
+	if agents.LaunchApp(in) != "" {
+		// An app starts the agent itself; the command only matters for agents that open in a multiplexer.
+		return in, curCmd, nil
+	}
 
 	labels := []string{"Run the agent directly (claude, codex, pi, opencode, muse, agy)"}
 	cmds := []string{""}
@@ -255,6 +275,35 @@ func setupLauncher(ui *tui, curIn, curCmd string) (string, string, error) {
 		})
 	}
 	return in, command, err
+}
+
+// launchApps are the apps `start` can open agents in, as the launcher offers them.
+var launchApps = []struct {
+	in, label string
+	installed func() bool
+}{
+	{agents.MuxDesktop, "The Claude or Codex desktop app", func() bool {
+		return anyInstalled("/Applications/Claude.app/Contents/MacOS/Claude", "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "/Applications/Codex.app/Contents/MacOS/Codex")
+	}},
+	{agents.AppT3Code, "T3 Code thread", func() bool {
+		if bin := getenv("CONTEXT_DROP_T3_BIN"); bin != "" {
+			return anyInstalled(bin)
+		}
+		home, _ := userHome()
+		return anyInstalled(filepath.Join(firstNonEmptyString(getenv("T3CODE_HOME"), filepath.Join(home, ".t3")), "bin", "t3"), "t3")
+	}},
+	{agents.AppConductor, "Conductor workspace", func() bool {
+		return anyInstalled("/Applications/Conductor.app/Contents/MacOS/Conductor")
+	}},
+}
+
+func anyInstalled(paths ...string) bool {
+	for _, p := range paths {
+		if _, err := lookPath(p); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func muxInstalled(m string) bool {

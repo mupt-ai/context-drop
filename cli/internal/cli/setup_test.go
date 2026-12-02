@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,13 +23,18 @@ const (
 // the saved config file and what was left on the screen.
 func runWizard(t *testing.T, answers ...press) (saved, screen string) {
 	t.Helper()
+	return runWizardWith(t, []string{"tmux", "herdr", "rex", "dari"}, answers...)
+}
+
+// runWizardWith is runWizard on a machine with only these programs installed.
+func runWizardWith(t *testing.T, installed []string, answers ...press) (saved, screen string) {
+	t.Helper()
 	path := useTempCLIConfig(t)
 	oldLook, oldGet := lookPath, getenv
 	t.Cleanup(func() { lookPath, getenv = oldLook, oldGet })
 	lookPath = func(name string) (string, error) {
-		switch name {
-		case "tmux", "herdr", "rex", "dari":
-			return "/bin/" + name, nil
+		if slices.Contains(installed, name) {
+			return name, nil
 		}
 		return "", errors.New("not found")
 	}
@@ -53,6 +59,31 @@ func TestSetupRexThroughDari(t *testing.T) {
 	for _, want := range []string{`launch_in = "rex"`, `launch_command = "dari {agent}"`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("config missing %s:\n%s", want, saved)
+		}
+	}
+}
+
+// An app starts the agent itself, so the wizard does not go on to ask how agents are started.
+func TestSetupOffersTheInstalledAppsThatStartAgents(t *testing.T) {
+	const conductor = "/Applications/Conductor.app/Contents/MacOS/Conductor"
+	for app, c := range map[string]struct {
+		installed []string
+		key       string // its place on the page, after "whichever" and tmux
+	}{
+		"desktop":   {[]string{"tmux", "/Applications/Claude.app/Contents/MacOS/Claude", "t3", conductor}, "3"},
+		"t3-code":   {[]string{"tmux", "t3", conductor}, "3"},
+		"conductor": {[]string{"tmux", "t3", conductor}, "4"},
+	} {
+		saved, _ := runWizardWith(t, c.installed, press{askLauncher, "\r"}, press{askOpenIn, c.key}, press{askUploads, "2"})
+		if !strings.Contains(saved, `launch_in = "`+app+`"`) {
+			t.Errorf("%s: config = %s", app, saved)
+		}
+	}
+	// None of them is offered on a machine without it.
+	_, screen := runWizard(t, press{askLauncher, "\r"}, press{askOpenIn, "\r"}, press{askStartBy, "\r"}, press{askUploads, "2"})
+	for _, app := range []string{"desktop app", "T3 Code", "Conductor"} {
+		if strings.Contains(screen, app) {
+			t.Errorf("%s offered without being installed:\n%s", app, screen)
 		}
 	}
 }

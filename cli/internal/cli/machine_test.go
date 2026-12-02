@@ -108,6 +108,13 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 					return []byte("%77\tcontext-drop\t1"), nil
 				case strings.HasPrefix(cmd, "tmux capture-pane"):
 					return []byte("> "), nil
+				case name == "open":
+					f.ran = append(f.ran, cmd)
+					return nil, nil
+				case name == "t3":
+					// T3 Code takes the thread, and on this machine never gets as far as running its agent.
+					f.ran = append(f.ran, cmd)
+					return []byte(`{"threadId":"t-1"}`), nil
 				}
 				return nil, os.ErrNotExist
 			},
@@ -229,6 +236,13 @@ func (f *fakeMachine) commands() string {
 
 func orgToJoin(t *testing.T) (server, token string) {
 	t.Helper()
+	srv, _, token := orgServer(t)
+	return srv.URL, token
+}
+
+// orgServer runs a server with one org, acme, and returns it with its store and an invite to the org.
+func orgServer(t *testing.T) (srv *httptest.Server, store *orgserver.Store, token string) {
+	t.Helper()
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -239,9 +253,9 @@ func orgToJoin(t *testing.T) (server, token string) {
 	}
 	mux := http.NewServeMux()
 	orgserver.New(store, "", nil).Register(mux)
-	srv := httptest.NewServer(mux)
+	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv.URL, token
+	return srv, store, token
 }
 
 func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
