@@ -428,3 +428,58 @@ func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) 
 		t.Errorf("the briefing does not point at the list tool for the session elsewhere:\n%s", out)
 	}
 }
+
+// Muse Code checks each MCP tool call, and its rules name one tool each. Setup writes one for each of
+// Context Drop's tools, as Muse Code's own "Always allow this MCP tool" does, keeping the person's.
+func TestSetupAllowsContextDropsToolsInMuseCode(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "muse")
+	path := ".config/muse/approval-policy.json"
+	os.MkdirAll(f.path(".config/muse"), 0o755)
+	mine := `{"effect":"allow","durability":"local_persistent","rule":{"kind":"tool_action","tool_name":"mcp__linear__get_issue"},"reason":null}`
+	os.WriteFile(f.path(path), []byte(`{"schema_version":2,"rules":[`+mine+`]}`), 0o600)
+	// Muse Code's MCP server is in place already, so only the permission is left to do.
+	os.WriteFile(f.path(".config/muse/settings.json"), []byte(`{"mcpServers":{"context-drop":{}}}`), 0o600)
+
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	var got struct {
+		SchemaVersion int `json:"schema_version"`
+		Rules         []struct {
+			Effect, Durability string
+			Rule               struct {
+				Kind     string `json:"kind"`
+				ToolName string `json:"tool_name"`
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(f.read(t, path)), &got); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range got.Rules {
+		if r.Effect != "allow" || r.Durability != "local_persistent" || r.Rule.Kind != "tool_action" {
+			t.Fatalf("rule %+v is not in the form Muse Code writes", r)
+		}
+		names = append(names, r.Rule.ToolName)
+	}
+	want := []string{"mcp__linear__get_issue", "mcp__context_drop__list", "mcp__context_drop__read", "mcp__context_drop__send",
+		"mcp__context_drop__ask", "mcp__context_drop__slack_read", "mcp__context_drop__linear_read"}
+	if got.SchemaVersion != 2 || !slices.Equal(names, want) {
+		t.Fatalf("policy = %+v, want schema 2 and rules for %v", got, want)
+	}
+	// Again: nothing is added twice.
+	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(f.read(t, path), "mcp__context_drop__send"); n != 1 {
+		t.Fatalf("send is allowed %d times after a second setup", n)
+	}
+	// uninstall takes Context Drop's rules out and leaves the person's.
+	if out, stderr, err := executeRoot(t, "uninstall", "--agents-only", "--yes"); err != nil {
+		t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
+	}
+	if after := f.read(t, path); strings.Contains(after, "context_drop") || !strings.Contains(after, "mcp__linear__get_issue") {
+		t.Fatalf("after uninstall:\n%s", after)
+	}
+}

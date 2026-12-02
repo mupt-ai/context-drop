@@ -26,6 +26,15 @@ var (
 	agyRules    = []string{"mcp(context-drop/*)", "command(context-drop)", "command(cdrop)"}
 )
 
+// museTools are the Context Drop tools Muse Code is told to allow. Muse Code runs commands without
+// asking in its usual modes but checks each MCP tool call, and its rules name one tool each (a "*" in
+// a name matches nothing), as mcp__<server>__<tool> with the server's "-" made "_". A mod is a tool
+// of its own that these do not cover; Muse Code's reviewer decides on it.
+var museTools = []string{"list", "read", "send", "ask", "slack_read", "linear_read"}
+
+// museToolName is Muse Code's name for one of Context Drop's tools.
+func museToolName(tool string) string { return "mcp__context_drop__" + tool }
+
 // Rules earlier versions of setup added, which allowed `context-drop reply` alone. uninstall still
 // takes them out.
 var (
@@ -158,6 +167,9 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 		steps = append(steps, harnessStep{
 			Kind: "muse", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("muse", home),
 			apply: func() error { return runTool(muse, "mcp", "add", "context-drop", "--", exe, "mcp") },
+		}, harnessStep{
+			Kind: "muse", Part: partReply, What: "allow its tools in " + shortPath(musePolicy(home)), Done: museAllows(musePolicy(home)), needsTools: true,
+			apply: func() error { return museAllow(musePolicy(home)) },
 		})
 		if plugins != "" {
 			data := firstNonEmptyString(getenv("XDG_DATA_HOME"), filepath.Join(home, ".local", "share"))
@@ -303,6 +315,75 @@ done:
 		mode = info.Mode().Perm()
 	}
 	return writeFile(config, []byte(strings.Join(lines, "\n")), mode)
+}
+
+// musePolicy is where Muse Code keeps the rules its "Always allow" saves.
+func musePolicy(home string) string {
+	return filepath.Join(firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), "muse", "approval-policy.json")
+}
+
+// museAllows reports whether Muse Code's approval policy allows every one of Context Drop's tools.
+func museAllows(policy string) bool {
+	allowed := museAllowed(policy)
+	for _, tool := range museTools {
+		if !allowed[museToolName(tool)] {
+			return false
+		}
+	}
+	return true
+}
+
+// museAllowed is the tools Muse Code's approval policy allows for good, by name.
+func museAllowed(policy string) map[string]bool {
+	data, err := os.ReadFile(policy)
+	if err != nil {
+		return nil
+	}
+	var p struct {
+		Rules []struct {
+			Effect     string `json:"effect"`
+			Durability string `json:"durability"`
+			Rule       struct {
+				Kind     string `json:"kind"`
+				ToolName string `json:"tool_name"`
+			} `json:"rule"`
+		} `json:"rules"`
+	}
+	if json.Unmarshal(data, &p) != nil {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, r := range p.Rules {
+		if r.Effect == "allow" && r.Durability == "local_persistent" && r.Rule.Kind == "tool_action" {
+			allowed[r.Rule.ToolName] = true
+		}
+	}
+	return allowed
+}
+
+// museAllow adds a rule for each of Context Drop's tools Muse Code's approval policy does not allow
+// yet, in the form its own "Always allow this MCP tool" writes, keeping the rest of the file.
+func museAllow(policy string) error {
+	allowed := museAllowed(policy)
+	return editJSON(policy, func(root *jsonObject) error {
+		if _, ok := root.get("schema_version"); !ok {
+			root.set("schema_version", mustJSON(2))
+		}
+		var rules []json.RawMessage
+		if raw, ok := root.get("rules"); ok {
+			if err := json.Unmarshal(raw, &rules); err != nil {
+				return fmt.Errorf("rules is not a list")
+			}
+		}
+		for _, tool := range museTools {
+			if name := museToolName(tool); !allowed[name] {
+				rules = append(rules, mustJSON(map[string]any{"effect": "allow", "durability": "local_persistent",
+					"rule": map[string]string{"kind": "tool_action", "tool_name": name}, "reason": nil}))
+			}
+		}
+		root.set("rules", mustJSON(rules))
+		return nil
+	})
 }
 
 // agySettings is Antigravity's own settings file, where its permission rules live. It is not the

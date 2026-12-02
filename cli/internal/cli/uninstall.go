@@ -196,6 +196,8 @@ func harnessRemovals() (todo []removal, notes []string, err error) {
 	plugin("muse", museInstalledPlugin(filepath.Join(data, "muse")), "plugins", "remove", pluginName)
 
 	mcp("agy", mcpFile("agy", home), "mcpServers", "mcp", "remove", "context-drop")
+	policy := musePolicy(home)
+	add("muse", "permission for its tools in "+shortPath(policy), len(museAllowed(policy)) > 0 && museAllowsAny(policy), func() error { return museDisallow(policy) })
 	agySet := agySettings(home)
 	for _, rule := range append(append([]string{}, agyRules...), oldAgyRules...) {
 		add("agy", "permission `"+rule+"` in "+shortPath(agySet), allows(agySet, rule), func() error { return disallow(agySet, rule) })
@@ -371,6 +373,50 @@ func dropJSONKey(path, outer, key string) error {
 		}
 		inner.del(key)
 		root.put(outer, inner)
+		return nil
+	})
+}
+
+// museAllowsAny reports whether Muse Code's approval policy allows any of Context Drop's tools.
+func museAllowsAny(policy string) bool {
+	allowed := museAllowed(policy)
+	for _, tool := range museTools {
+		if allowed[museToolName(tool)] {
+			return true
+		}
+	}
+	return false
+}
+
+// museDisallow takes the rules for Context Drop's tools out of Muse Code's approval policy, and the
+// file with them when nothing else is left in it.
+func museDisallow(policy string) error {
+	return trimJSON(policy, func(root *jsonObject) error {
+		var rules []json.RawMessage
+		if raw, ok := root.get("rules"); ok {
+			if err := json.Unmarshal(raw, &rules); err != nil {
+				return fmt.Errorf("rules is not a list")
+			}
+		}
+		ours := map[string]bool{}
+		for _, tool := range museTools {
+			ours[museToolName(tool)] = true
+		}
+		rules = slices.DeleteFunc(rules, func(raw json.RawMessage) bool {
+			var r struct {
+				Rule struct {
+					Kind     string `json:"kind"`
+					ToolName string `json:"tool_name"`
+				} `json:"rule"`
+			}
+			return json.Unmarshal(raw, &r) == nil && r.Rule.Kind == "tool_action" && ours[r.Rule.ToolName]
+		})
+		if len(rules) == 0 {
+			root.del("rules")
+			root.del("schema_version")
+		} else {
+			root.set("rules", mustJSON(rules))
+		}
 		return nil
 	})
 }
