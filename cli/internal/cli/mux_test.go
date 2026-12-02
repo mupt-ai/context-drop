@@ -142,3 +142,21 @@ func TestStartReportsTrustPromptInsteadOfSendingPrompt(t *testing.T) {
 		t.Fatalf("commands = %q", *commands)
 	}
 }
+
+// Codex has its prompt on its command line, and sends it once its folder is trusted: a trust screen
+// does not lose it. With --wait there is nothing to wait for until someone answers the screen.
+func TestStartCodexAtATrustPromptKeepsItsPrompt(t *testing.T) {
+	fakeMuxHost(t, trustScreen)
+	_, stderr, err := executeRoot(t, "start", "codex", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+		"--prompt", "hi", "--timeout", "50ms")
+	if err != nil || !strings.Contains(stderr, "the prompt is sent once that is answered") || strings.Contains(stderr, "not sent") {
+		t.Fatalf("without --wait: err = %v, stderr = %q", err, stderr)
+	}
+
+	fakeMuxHost(t, trustScreen)
+	_, _, err = executeRoot(t, "start", "codex", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+		"--prompt", "hi", "--wait", "--timeout", "50ms")
+	if err == nil || !strings.Contains(err.Error(), "no reply to wait for yet") {
+		t.Fatalf("with --wait: err = %v", err)
+	}
+}

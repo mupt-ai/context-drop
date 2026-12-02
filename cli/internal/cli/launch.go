@@ -112,6 +112,10 @@ func newStartCommand() *cobra.Command {
 				if prompt != "" {
 					// It is on the agent's command line, and goes once the screen is answered.
 					msg += "; the prompt is sent once that is answered"
+					if wait {
+						// Nothing will answer it while the screen is up, so there is no reply to wait for.
+						return fmt.Errorf("%s, so there is no reply to wait for yet", msg)
+					}
 				}
 				fmt.Fprintln(cmd.ErrOrStderr(), msg)
 				if asJSON {
