@@ -1,0 +1,15 @@
+# Working on Context Drop
+
+## The CLI has two names
+
+`cdrop` is the same program as `context-drop`, linked beside it. People and agents type either, so
+anything that names the command must cover both:
+
+- Permission rules setup writes into a harness's config: each rule that names the `context-drop`
+  command gets its `cdrop` twin, such as `Bash(context-drop reply:*)` and `Bash(cdrop reply:*)`.
+- Checks on process names or command lines, such as recognising Context Drop as an agent's parent.
+- `uninstall`: it removes whatever setup added under either name, and the `cdrop` link itself.
+- Docs and help text that tell people what to type or what setup changes.
+
+Names that are not the command need no twin: the MCP server is registered as `context-drop`, so
+`mcp(context-drop/*)` covers it, and paths such as `~/.context-drop` stay as they are.
