@@ -458,3 +458,46 @@ func TestTakingOffAnyIDOfAConversationTakesItAllAndLeavesItsForks(t *testing.T) 
 		t.Errorf("unshare f: added = %v, want a, b and c", got)
 	}
 }
+
+// A fork cleared before the daemon saw it: the session it cleared into records the fork it came from,
+// not the shared session further back, so the fork resumed later is known to be the same conversation.
+func TestAClearedForkTheDaemonNeverSawIsStillOneConversation(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	id := func(native string) string { return agents.MakeID(agents.Claude, native) }
+	live := func(native string, pid int) agents.Session {
+		return agents.Session{ID: id(native), NativeID: native, Agent: agents.Claude, PID: pid}
+	}
+	if err := SaveAdded(home, []AddedAgent{{ID: id("shared"), Added: now}}, func(string) bool { return true }, now); err != nil {
+		t.Fatal(err)
+	}
+	// "cleared-fork" was forked from "shared", then cleared into "g", between two scans. The test's
+	// lineage reads an ancestor named "cleared-" as one the next session was cleared from.
+	providers := []agents.Provider{lineage{from: map[string][]string{
+		"g":            {"cleared-fork", "shared"},
+		"cleared-fork": {"shared"},
+	}}}
+	env := followEnv(agents.Process{PID: 1}, agents.Process{PID: 2})
+	if err := Follow(ctx, env, providers, agents.Index{Sessions: []agents.Session{live("g", 1)}}, home, now); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := LoadAdded(home)
+	i := slices.IndexFunc(list, func(a AddedAgent) bool { return a.ID == id("g") })
+	if i < 0 || list[i].From != id("cleared-fork") || list[i].Fork {
+		t.Fatalf("g = %+v, want it recorded as the same conversation as the fork it was cleared from", list)
+	}
+	// Unsharing g takes the fork with it, though the fork was never added: resumed later, it stays off.
+	if err := SaveShared(home, func(string) bool { return false }, now, SharedChange{Remove: []string{id("g")}}); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := loadAddedFile(home)
+	if !slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == id("cleared-fork") }) {
+		t.Fatalf("removed = %+v, want the fork remembered as taken off", f.Removed)
+	}
+	if err := Follow(ctx, env, providers, agents.Index{Sessions: []agents.Session{live("cleared-fork", 2)}}, home, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{id("shared")}) {
+		t.Fatalf("after the fork was resumed, added = %v, want only the shared session", got)
+	}
+}

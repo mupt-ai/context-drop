@@ -101,13 +101,18 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 		}
 		// continues says which added session s came from, and whether across a fork: the nearest of the
 		// sessions it came from that a person added or took off decides.
+		//
+		// What it records is the step to its immediate parent, which may be a session the daemon never
+		// saw (a fork cleared before its first scan): from and fork describe that step, so a later
+		// resume of the parent is found to be the same conversation, or a separate one, correctly.
 		continues := func(s agents.Session) (from string, fork, ok bool) {
-			for _, link := range agents.AncestorIDs(providers, env, s) {
+			links := agents.AncestorIDs(providers, env, s)
+			for _, link := range links {
 				if removed[link.ID] {
 					return "", false, false
 				}
 				if added[link.ID] {
-					return link.ID, link.Fork, true
+					return links[0].ID, links[0].Fork, true
 				}
 			}
 			return "", false, false
