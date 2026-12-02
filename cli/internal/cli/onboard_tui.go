@@ -654,7 +654,7 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 		}
 		s.harness.items = append(s.harness.items,
 			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools, uncounted: true},
-			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply, uncounted: true},
+			&checkItem{label: "No approval prompts", note: "for Context Drop's tools and commands", checked: p.reply, uncounted: true},
 			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing, uncounted: true})
 	}
 	s.harness.leaves = escFor(first)
