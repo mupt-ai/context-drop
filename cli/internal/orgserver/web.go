@@ -109,6 +109,10 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /chat.js", s.webFile("web/chat.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /chat.css", s.webFile("web/chat.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /select.js", s.webFile("web/select.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /select.css", s.webFile("web/select.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /avatar.js", s.webFile("web/avatar.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /avatar.css", s.webFile("web/avatar.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /home.js", s.webFile("web/home.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /home.css", s.webFile("web/home.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /mark.svg", handleWebAsset("web/mark.svg", "image/svg+xml"))
@@ -138,6 +142,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chat/message", s.webAPI(signedIn, s.handleWebChatMessage))
 	mux.HandleFunc("GET /api/chat/batch", s.webAPI(signedIn, s.handleWebChatBatch))
 	mux.HandleFunc("GET /api/chat/search", s.webAPI(signedIn, s.handleWebChatSearch))
+	s.registerPhotos(mux)
 }
 
 // onConsole reports whether a request is for the dashboard's host: its own host when it has one, else
@@ -294,26 +299,9 @@ func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webC
 			writeError(w, http.StatusForbidden, "forbidden", "dashboard calls need the "+webHeader+" header")
 			return
 		}
-		var c webCaller
-		ok := false
-		if s.Tailnet {
-			// On a tailnet the connection is the sign-in: there is no session to keep, or to steal.
-			// A tagged device, or a request that came some other way, is nobody.
-			t, err := s.fromTailnet(r)
-			if err != nil && !errors.Is(err, errNotTailnet) {
-				unavailable(w)
-				return
-			}
-			if err == nil && t.user != nil {
-				c.user, ok = t.user, true
-			}
-		} else if ck, err := r.Cookie(webCookie); err == nil {
-			c.token = ck.Value
-			if u, isUser := s.store.userSession(ck.Value); isUser {
-				c.user, ok = &u, true
-			} else {
-				c.org, c.machine, ok = s.store.webSession(ck.Value)
-			}
+		c, ok, done := s.webSessionOf(w, r)
+		if done {
+			return
 		}
 		switch {
 		case who != anyone && !ok:
@@ -324,6 +312,31 @@ func (s *Server) webAPI(who int, h func(http.ResponseWriter, *http.Request, webC
 			h(w, r, c)
 		}
 	}
+}
+
+// webSessionOf is who a dashboard request speaks for, and whether anyone; done is set when it has
+// answered the request already.
+func (s *Server) webSessionOf(w http.ResponseWriter, r *http.Request) (c webCaller, ok, done bool) {
+	if s.Tailnet {
+		// On a tailnet the connection is the sign-in: there is no session to keep, or to steal.
+		// A tagged device, or a request that came some other way, is nobody.
+		t, err := s.fromTailnet(r)
+		if err != nil && !errors.Is(err, errNotTailnet) {
+			unavailable(w)
+			return c, false, true
+		}
+		if err == nil && t.user != nil {
+			c.user, ok = t.user, true
+		}
+	} else if ck, err := r.Cookie(webCookie); err == nil {
+		c.token = ck.Value
+		if u, isUser := s.store.userSession(ck.Value); isUser {
+			c.user, ok = &u, true
+		} else {
+			c.org, c.machine, ok = s.store.webSession(ck.Value)
+		}
+	}
+	return c, ok, false
 }
 
 // webOrg is the org a call is about, and the caller's role in it. A person names one of their orgs
@@ -451,8 +464,13 @@ func (s *Server) handleWebMe(w http.ResponseWriter, r *http.Request, c webCaller
 			return
 		}
 		me.Orgs = orgs
+		s.withOrgPhotos(me.Orgs)
+		u := *c.user
+		u.Photo = personPhotoURL(u.ID, s.store.userPhotoVersion(u.ID))
+		me.User = &u
 	} else if c.org != "" {
 		me.Orgs = []OrgRole{{ID: c.org}}
+		s.withOrgPhotos(me.Orgs)
 	}
 	writeJSON(w, http.StatusOK, me)
 }
@@ -705,6 +723,10 @@ type webState struct {
 	Agents       []pool.Agent         `json:"agents"`
 	Integrations []extensions.Summary `json:"integrations"`
 	ModsOn       bool                 `json:"mods_on"`
+	// OrgPhoto is where the page finds the org's photo; empty when it has none.
+	OrgPhoto string `json:"org_photo,omitempty"`
+	// OrgName is what the org is called: the name its owners gave it, else its ID.
+	OrgName string `json:"org_name"`
 	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
 	ChatDays int `json:"chat_days"`
 }
@@ -728,9 +750,13 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		storeError(w, err)
 		return
 	}
+	if err := s.machinePhotosFor(org, c, role, machines); err != nil {
+		storeError(w, err)
+		return
+	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil,
-		ChatDays: max(0, int(s.ChatKept/(24*time.Hour)))}
+		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org)}
 	if role == roleOwner {
 		if out.Invites, err = s.store.PendingInvites(org); err != nil {
 			storeError(w, err)

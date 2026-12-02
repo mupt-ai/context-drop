@@ -8,7 +8,7 @@ export default mod({
   can: ["list"],
   async run({ minutes }, cd) {
     const now = Date.now()
-    return (await cd.list({}))
+    return (await cd.list())
       .filter((a) => a.status === "blocked")
       .map((a) => ({ id: a.id, for_min: Math.round((now - Date.parse(String(a.last_active))) / 60000), cwd: a.cwd, name: a.name }))
       .filter((a) => a.for_min >= minutes)

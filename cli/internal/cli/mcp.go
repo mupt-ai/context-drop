@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -118,15 +117,9 @@ func builtinNames() []string {
 	return names
 }
 
-func (s *mcpServer) modList(ctx context.Context) ([]mods.Summary, error) {
-	var list []mods.Summary
-	err := s.client.Post(ctx, "mods", struct{}{}, &list)
-	return list, err
-}
-
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	tools := append([]map[string]any{}, builtinTools...)
-	list, _ := s.modList(ctx)
+	list, _ := listMods(ctx, s.client)
 	names := builtinNames()
 	for _, m := range list {
 		if slices.Contains(builtinNames(), m.Name) {
@@ -316,7 +309,7 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 // watchMods tells the agent when the org's mods change, so a new mod reaches it without a restart.
 func (s *mcpServer) watchMods(ctx context.Context) {
 	fingerprint := func() string {
-		list, err := s.modList(ctx)
+		list, err := listMods(ctx, s.client)
 		if err != nil {
 			return ""
 		}

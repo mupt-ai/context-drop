@@ -1,0 +1,112 @@
+/* Photos: a person's in an avatar, and the picture each machine shows. The avatar itself is in app.css. */
+.avatar { overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar.sm { width: 20px; height: 20px; font-size: 9px; }
+.avatar.sm .icon { width: 12px; height: 12px; }
+.avatar.lg { width: 36px; height: 36px; font-size: 13px; }
+.avatar.lg .icon { width: 16px; height: 16px; }
+.avatar.xl { width: 64px; height: 64px; font-size: 20px; }
+.avatar.xl .icon { width: 24px; height: 24px; }
+
+/* A machine's picture is a rounded square, so it never reads as a person, even with a person's photo. */
+.machine-avatar { border-radius: 4px; }
+.machine-avatar.sm { border-radius: 4px; }
+
+/* A machine's name, beside its picture. */
+.machine-cell { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+.avatar-btn { display: inline-flex; flex-shrink: 0; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.avatar-btn:hover .avatar { border-color: hsl(var(--foreground) / 0.4); }
+.avatar-btn:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+
+/* The photo dialogs. */
+.photo-now { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.photo-now-text { display: grid; gap: 4px; min-width: 0; }
+.photo-now-text strong { font-weight: 550; }
+.photo-now-text .dialog-text { text-wrap: pretty; }
+#dialog-body > .photo-error { margin-top: 16px; }
+
+/* A machine's photo: a grid of pictures to pick from, the way a Mac offers user pictures. Each picture
+   is the control, with its name under it and nothing boxed around the two; the one in use wears a ring. */
+.photo-options { display: grid; gap: 20px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.photo-options[aria-busy="true"] { cursor: progress; }
+.photo-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.photo-tile { display: grid; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: hsl(var(--muted-foreground)); font: 450 12px/16px var(--sans); text-align: center; cursor: pointer; }
+.photo-options[aria-busy="true"] .photo-tile { cursor: progress; }
+.photo-tile:focus-visible { outline: none; }
+.photo-tile-pic { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 8px; background: hsl(var(--foreground) / 0.06); }
+.photo-tile-pic > .icon { width: 36%; height: 36%; stroke-width: 1.5; }
+.photo-tile-pic > img { width: 100%; height: 100%; object-fit: cover; }
+.photo-tile-pic.add { border: 1px dashed hsl(var(--input)); background: none; }
+.photo-tile-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-tile:hover, .photo-tile[aria-pressed="true"] { color: hsl(var(--foreground)); }
+.photo-tile:hover .photo-tile-pic { background-color: hsl(var(--foreground) / 0.1); }
+.photo-tile:hover .photo-tile-pic.add { border-color: hsl(var(--foreground) / 0.4); background: none; }
+.photo-tile[aria-pressed="true"] { font-weight: 550; }
+.photo-tile[aria-pressed="true"] .photo-tile-pic { box-shadow: 0 0 0 2px hsl(var(--card)), 0 0 0 4px hsl(var(--brand)); }
+.photo-tile:focus-visible .photo-tile-pic { outline: 2px solid hsl(var(--foreground)); outline-offset: 2px; }
+
+/* Assigning the machine to someone: a field to type a name in, with everyone listed under it. */
+.photo-person { display: grid; gap: 6px; min-width: 0; }
+.photo-person > label { justify-self: start; font-size: 13px; font-weight: 550; }
+.photo-person-field { position: relative; display: flex; align-items: center; min-width: 0; }
+.photo-person-field > .input { padding: 0 34px 0 38px; text-overflow: ellipsis; }
+.photo-person-mark { position: absolute; left: 9px; display: grid; place-items: center; width: 20px; height: 20px; color: hsl(var(--faint)); pointer-events: none; }
+.photo-person-field > .icon { position: absolute; right: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
+.photo-hint { font-size: 12px; line-height: 16px; color: hsl(var(--muted-foreground)); text-wrap: pretty; }
+/* The list of people is the one a select opens (select.css); a person's row adds their photo and address. */
+.photo-people-option > .avatar { width: 24px; height: 24px; font-size: 10px; }
+.photo-people-name, .photo-people-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.photo-people-name { flex: 0 1 auto; }
+.photo-people-you { color: hsl(var(--muted-foreground)); }
+.photo-people-email { flex: 1 1 0; font-size: 12px; color: hsl(var(--faint)); }
+.photo-people-none { padding: 8px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+@media (max-width: 420px) { .photo-grid { gap: 12px; } }
+
+/* An org's photo fills its square; without one it shows its initial. */
+.org-letter { overflow: hidden; }
+.org-letter img { width: 100%; height: 100%; object-fit: cover; }
+.org-letter.xl { width: 64px; height: 64px; border-radius: 10px; font-size: 24px; }
+
+/* Personal profile */
+.settings-nav { display: flex; border-bottom: 1px solid hsl(var(--border)); }
+.settings-nav a { padding: 8px 12px; border-bottom: 2px solid hsl(var(--foreground)); color: inherit; text-decoration: none; }
+/* A settings page's boxes: Personal Settings' profile, and the org's photo and deletion. */
+.settings-card { display: grid; gap: 16px; max-width: 560px; margin-top: 16px; padding: 20px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+.settings-card > .heading { margin: 0; }
+.settings-card h2 { font-size: 15px; font-weight: 600; }
+.settings-card > .btn { justify-self: start; }
+/* The org's Settings, after the Dari console's: one card with the name (and a pencil) over a list of
+   facts, and a red-edged Danger Zone. */
+.settings-stack { display: grid; gap: 24px; max-width: 720px; }
+.settings-stack > .settings-card { margin-top: 0; }
+.org-card { gap: 0; padding: 0; overflow: hidden; }
+.org-card-top { display: flex; align-items: center; gap: 14px; padding: 20px; }
+.org-photo-btn { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.org-photo-btn .org-letter { width: 40px; height: 40px; border-radius: 8px; font-size: 16px; }
+.org-photo-btn:hover .org-letter { opacity: .85; }
+.org-photo-btn:focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 2px; }
+.org-card-name { flex: 1; min-width: 0; }
+.org-card-name > .clip { font-size: 18px; font-weight: 500; line-height: 24px; }
+.org-card-sub { margin-top: 2px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.org-card-edit { display: grid; gap: 12px; max-width: 576px; padding: 20px; background: hsl(var(--muted) / 0.4); }
+.org-card-edit .org-card-sub { margin: 0; }
+.org-card-actions { display: flex; gap: 8px; }
+.org-card > .notice { margin: 0 20px 16px; }
+.org-facts { border-top: 1px solid hsl(var(--border)); font-size: 12px; }
+.org-facts > div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); align-items: center; gap: 4px; min-height: 44px; padding: 10px 20px; }
+.org-facts > div + div { border-top: 1px solid hsl(var(--border)); }
+.org-facts dt { color: hsl(var(--faint)); }
+.org-facts dd { min-width: 0; color: hsl(var(--foreground)); }
+.org-facts code { font-family: var(--mono); }
+.org-photo-acts { display: flex; gap: 14px; }
+.link-btn { padding: 0; border: 0; background: none; font: inherit; color: hsl(var(--foreground)); cursor: pointer; text-decoration: underline; text-decoration-color: hsl(var(--faint)); text-underline-offset: 3px; }
+.link-btn:hover { text-decoration-color: currentColor; }
+.danger-card { border-color: hsl(var(--destructive) / 0.4); }
+.danger-card h2 { color: hsl(var(--destructive)); }
+.danger-card > .btn { justify-self: start; }
+.btn.danger-outline { border-color: hsl(var(--destructive) / 0.6); background: transparent; color: hsl(var(--destructive)); }
+.btn.danger-outline:hover { background: hsl(var(--destructive) / 0.1); }
+@media (max-width: 640px) { .org-facts > div { grid-template-columns: minmax(0, 1fr); } }
+.settings-profile { display: grid; gap: 16px; max-width: 560px; margin-top: 24px; padding: 20px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+.settings-profile h2 { font-size: 15px; font-weight: 600; }
+.settings-photo-actions { display: flex; flex-wrap: wrap; gap: 8px; }

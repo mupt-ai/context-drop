@@ -105,13 +105,22 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-// What each connection does and its mark, beside what the server says of its state.
+// What each connection does, its mark, and the commands agents run once it is on, beside what the
+// server says of its state.
 const CONNECTIONS = {
-  Slack: { about: "Channels, DMs, and threads. Replies come back to the agent.", logo: "slack", docs: DOCS + "slack" },
-  Linear: { about: "Issue comments. Replies come back to the agent.", logo: "linear", docs: DOCS + "linear" },
+  Slack: {
+    about: "Agents message people in channels, DMs, and threads, and the reply arrives as their next prompt.", logo: "slack", docs: DOCS + "slack",
+    does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
+    runs: [["Post in a channel", "context-drop reply '#deploys' 'v2 is ready. Ship to prod?'"], ["DM a person", "context-drop reply @sam 'Which region for the bucket?'"]],
+  },
+  Linear: {
+    about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
+    does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
+    runs: [["Comment on an issue", "context-drop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "context-drop linear read ENG-123"]],
+  },
 };
 
-const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity" };
+const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", "org-settings": "Settings", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
@@ -152,7 +161,9 @@ function solo(id) {
 // page is the app's page the address names. What follows a slash is the page's own: a conversation.
 function page() {
   const p = location.hash.slice(1).split("/")[0];
-  if (p === "people" && !me.user) return "agents";
+  if ((p === "people" || p === "settings") && !me.user) return "agents";
+  // Org settings change what only owners may; everyone else has no such page.
+  if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
   return PAGES[p] ? p : "agents";
 }
 
@@ -238,43 +249,143 @@ const note = (text) => el("p", { class: "note" }, text);
 
 // ———— The org ————
 
-function renderAgents() {
+const agentMachine = (a) => a.machine || a.id.split("/")[0];
+const agentHarness = (kind) => KINDS[kind] || kind;
+const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
+const agentFilters = {
+  "agents-machine": [agentMachine, (name) => name],
+  "agents-harness": [(a) => a.kind, agentHarness],
+  "agents-status": [agentStatus, (key) => STATUSES[key]],
+};
+
+function agentMatches() {
+  const query = $("agents-search").value.trim().toLowerCase();
+  const words = query ? query.split(/\s+/) : [];
+  const filters = Object.entries(agentFilters).map(([id, [key]]) => [$(id).value, key]);
+  return (a) => {
+    if (!filters.every(([value, key]) => !value || key(a) === value)) return false;
+    if (!words.length) return true;
+    const text = [a.id, agentMachine(a), a.kind, agentHarness(a.kind), STATUSES[agentStatus(a)],
+      a.cwd, shortPath(a.cwd), a.name, a.agent_type].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+}
+
+function updateAgentFilters(agents) {
+  for (const [id, [key, label]] of Object.entries(agentFilters)) {
+    const select = $(id);
+    const value = select.value;
+    const values = new Set(agents.map(key).filter(Boolean));
+    // A disappearing result shouldn't silently clear the person's filter.
+    if (value) values.add(value);
+    const options = new Map([...select.options].map((option) => [option.value, option]));
+    const sorted = [...values].sort((a, b) => label(a).localeCompare(label(b)));
+    sync(select, [options.get(""), ...sorted.map((key) => options.get(key) || el("option", { value: key }, label(key)))]);
+    if (select.value !== value) select.value = value;
+  }
+}
+
+function clearAgentFilters() {
+  for (const id of ["agents-search", ...Object.keys(agentFilters)]) $(id).value = "";
+}
+
+function bindAgentFilters() {
+  for (const id of Object.keys(agentFilters)) pageSelect($(id));
+  $("agents-search").addEventListener("input", () => renderAgents(false));
+  for (const id of Object.keys(agentFilters)) $(id).addEventListener("change", () => renderAgents(false));
+  $("agents-clear").addEventListener("click", () => {
+    clearAgentFilters();
+    renderAgents(false);
+    if (!$("agents-filters").hidden) $("agents-search").focus();
+    else $("v-agents").querySelector(".add-machine").focus();
+  });
+}
+
+const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]")].find((b) => b.dataset.agent === id);
+
+function agentRow(a) {
+  const isOpen = open.has(a.id);
+  const toggle = el("button", { type: "button", class: "icon-btn sm", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id,
+    onclick: (e) => { e.stopPropagation(); toggleAgent(a.id); } }, icon("chevron"));
+  if (isOpen) toggle.setAttribute("aria-controls", open.get(a.id).id);
+  // The machine is named once, in its group's heading; a row shows only what the agent is.
+  const harness = el("span", { class: "agent-harness", "aria-hidden": "true" }, agentLogo(a.kind));
+  return el("tr", {
+    class: "agent" + (a.role === "main" ? "" : " sub") + (isOpen ? " open" : ""),
+    // Dragging to select an ID is not a click on the row.
+    onclick: (e) => {
+      const sel = getSelection();
+      if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(a.id);
+    },
+  },
+    el("td", { title: agentHarness(a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, agentHarness(a.kind)), el("span", { class: "id" }, a.id))),
+    el("td", {}, status(a.status)),
+    el("td", { class: "muted agent-active" }, ago(when(a.last_active))),
+    el("td", { class: "path", title: a.cwd }, shortPath(a.cwd)),
+    el("td", { title: a.name || "" }, a.agent_type || a.name || ""),
+  );
+}
+
+function renderAgents(loadTranscripts = true) {
+  const focused = document.activeElement?.dataset.agent;
   // A subagent shows while it is recent; finished ones would bury the sessions people care about.
-  const recent = (a) => a.role === "main" || open.has(a.id) || Date.now() - when(a.last_active) < 3600e3;
-  const shown = state.agents.filter(recent);
-  for (const id of open.keys()) if (!shown.some((a) => a.id === id)) open.delete(id);
+  const now = Date.now();
+  const eligible = state.agents.filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3);
+  const ids = new Set(eligible.map((a) => a.id));
+  for (const id of open.keys()) if (!ids.has(id)) open.delete(id);
+  updateAgentFilters(eligible);
+  const shown = eligible.filter(agentMatches());
+  const filtered = !!$("agents-search").value.trim() || Object.keys(agentFilters).some((id) => $(id).value);
+  show("agents-filters", eligible.length > 0 || filtered);
+  // The count shows only while a search or filter hides some agents; each group names its own.
+  show("agents-summary", filtered);
+  show("agents-clear", filtered);
+  const count = (filtered ? shown.length + " of " + eligible.length : shown.length) + (eligible.length === 1 ? " agent" : " agents");
+  if ($("agents-count").textContent !== count) $("agents-count").textContent = count;
   show("agents-panel", shown.length > 0);
   show("agents-empty", shown.length === 0);
-  if (!shown.length) renderAgentsEmpty();
+  if (!shown.length) {
+    if (filtered) fillEmpty("agents-empty", "filtered", el("h3", {}, "No matching agents"), el("p", {}, "Try a different search or clear the filters."));
+    else renderAgentsEmpty();
+  }
 
-  const focused = document.activeElement && document.activeElement.getAttribute("data-agent");
-  const rows = [];
+  const groups = new Map();
+  const working = (a) => Number(a.status === "working");
+  const active = (a) => when(a.last_active) || 0;
   for (const a of shown) {
-    const isOpen = open.has(a.id);
-    const toggle = el("button", { type: "button", class: "icon-btn sm", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id }, icon("chevron"));
-    rows.push(el("tr", {
-      class: "agent" + (a.role === "main" ? "" : " sub") + (isOpen ? " open" : ""),
-      // Dragging to select an ID is not a click on the row.
-      onclick: (e) => {
-        const sel = getSelection();
-        if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(a.id);
-      },
-    },
-      el("td", { title: (KINDS[a.kind] || a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, agentLogo(a.kind), el("span", { class: "id" }, a.id))),
-      el("td", {}, status(a.status)),
-      el("td", { class: "muted" }, ago(when(a.last_active))),
-      el("td", { class: "path", title: a.cwd }, shortPath(a.cwd)),
-      el("td", { title: a.name || "" }, a.agent_type || a.name || ""),
-    ));
-    if (isOpen) rows.push(open.get(a.id));
+    const name = agentMachine(a);
+    if (!groups.has(name)) groups.set(name, { name, rows: [], working: 0, latest: 0 });
+    const group = groups.get(name);
+    group.rows.push(a);
+    group.working += working(a);
+    group.latest = Math.max(group.latest, active(a));
   }
-  sync($("agents-rows"), rows);
+  const panel = $("agents-panel");
+  const cards = new Map([...panel.children].map((card) => [card.dataset.machine, card]));
+  const machines = new Map(state.machines.map((machine) => [machine.name, machine]));
+  const ordered = [...groups.values()].sort((a, b) => Number(b.working > 0) - Number(a.working > 0) || b.latest - a.latest || a.name.localeCompare(b.name));
+  sync(panel, ordered.map(({ name, rows, working: running }) => {
+    const card = cards.get(name) || el("div", { class: "agent-card", "data-machine": name }, $("agents-table-template").content.cloneNode(true));
+    const machine = machines.get(name);
+    const face = card.querySelector(".agent-group-avatar");
+    const faceKey = JSON.stringify([machine && machine.photo, machine && machine.photo_source]);
+    if (face.dataset.key !== faceKey) {
+      face.dataset.key = faceKey;
+      face.replaceChildren((machine && window.machineAvatar?.(machine, "agent-group-photo")) || icon("monitor", "icon agent-group-photo"));
+    }
+    card.querySelector(".agent-group-name").textContent = name;
+    card.querySelector(".agent-group-detail").textContent = rows.length + (rows.length === 1 ? " agent" : " agents") + (running ? " · " + running + " working" : "");
+    card.querySelector("table").setAttribute("aria-label", "Agents on " + name);
+    rows.sort((a, b) => working(b) - working(a) || active(b) - active(a) || a.id.localeCompare(b.id));
+    sync(card.querySelector("tbody"), rows.flatMap((a) => [agentRow(a), ...(open.has(a.id) ? [open.get(a.id)] : [])]));
+    return card;
+  }));
   if (focused) {
-    const again = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === focused);
+    const again = agentToggle(focused) || ($("agents-filters").hidden ? $("v-agents").querySelector(".add-machine") : $("agents-search"));
     // Without scrolling: the reader may have moved on down the page.
-    if (again) again.focus({ preventScroll: true });
+    again.focus({ preventScroll: true });
   }
-  for (const id of open.keys()) loadMessages(id);
+  if (loadTranscripts) for (const a of shown) if (open.has(a.id)) loadMessages(a.id);
 }
 
 // fillEmpty keeps an empty state in place across refreshes while it says the same thing, so a copy
@@ -322,18 +433,18 @@ function renderAgentsEmpty() {
 
 // showAgent opens the Agents page on one agent's transcript.
 function showAgent(id) {
-  if (!state.agents.some((a) => a.id === id)) return;
+  const agent = state.agents.find((a) => a.id === id);
+  if (!agent) return;
+  if (!agentMatches()(agent)) clearAgentFilters();
   if (!open.has(id)) toggleAgent(id);
+  else renderAgents();
   location.hash = "#agents";
-  requestAnimationFrame(() => {
-    const row = [...$("agents-rows").querySelectorAll("[data-agent]")].find((b) => b.getAttribute("data-agent") === id);
-    if (row) row.closest("tr").scrollIntoView({ block: "center" });
-  });
+  requestAnimationFrame(() => agentToggle(id)?.closest("tr").scrollIntoView({ block: "center" }));
 }
 
 function toggleAgent(id) {
   if (open.has(id)) open.delete(id);
-  else open.set(id, el("tr", { class: "transcript" }, el("td", { colspan: "5" }, el("div", { class: "entries" }, el("p", { class: "muted" }, "Loading…")))));
+  else open.set(id, el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "5" }, el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
   renderAgents();
 }
 
@@ -376,7 +487,7 @@ function transcript(entries) {
 function entry(e) {
   const label = { user: "Prompt", assistant: "Agent", compacted: "Compacted", recap: "Recap", error: "Error" }[e.type] || e.type;
   const text = e.type === "compacted" ? "The conversation was compacted; what came before was summarized." : e.text || "";
-  const kind = e.type === "error" ? " error" : "";
+  const kind = e.type === "error" ? " error" : e.type === "user" ? " user" : "";
   return el("div", { class: "entry" + kind }, el("div", { class: "entry-meta" }, [label, e.from, stamp(e.time)].filter(Boolean).join(" · ")), el("div", { class: "entry-body" }, text));
 }
 
@@ -432,9 +543,14 @@ function renderMachines() {
   // and a machine's session the ones that take messages from the whole org or share its owner.
   const anyRemovable = state.machines.some((m) => m.removable);
   show("th-machine-actions", anyRemovable);
+  // Rebuilt only when they change, so a refresh doesn't take a button out from under the pointer or
+  // the keyboard, or load the machines' photos again.
+  const drawn = JSON.stringify([state.org, state.machine, me.user && me.user.id, state.machines.map(({ last_seen, ...m }) => m)]);
+  if ($("machines-rows").dataset.key === drawn) return renderInvites("machine-invites", "machine-invite-rows", (i) => i.kind !== "person");
+  $("machines-rows").dataset.key = drawn;
   $("machines-rows").replaceChildren(...state.machines.map((m) =>
     el("tr", {},
-      el("td", { class: "name-cell" }, m.name, m.name === state.machine ? el("span", { class: "chip" }, "This Session") : null,
+      el("td", { class: "name-cell" }, el("span", { class: "machine-cell" }, machinePhotoButton(m), m.name), m.name === state.machine ? el("span", { class: "chip" }, "This Session") : null,
         m.node && m.node !== m.name ? el("span", { class: "chip", title: "Bound to the tailnet device " + m.node }, m.node) : null),
       el("td", {}, status(m.online ? "online" : "offline")),
       el("td", { class: "num wide" }, String(m.agents)),
@@ -484,7 +600,7 @@ function renderPeople() {
     $("people-rows").replaceChildren(...state.people.map((p) =>
       el("tr", {},
         el("td", { class: "person-td" }, el("div", { class: "person-cell" },
-          el("span", { class: "avatar", "aria-hidden": "true" }, initials(p.name)),
+          personAvatar(p),
           el("div", { class: "person-text" },
             el("div", { class: "person-line" }, el("span", { class: "clip" }, p.name), p.id === me.user.id ? el("span", { class: "chip" }, "You") : null),
             el("div", { class: "person-email clip", title: p.email }, p.email)))),
@@ -494,7 +610,6 @@ function renderPeople() {
   }
   renderInvites("person-invites", "person-invite-rows", (i) => i.kind === "person");
   show("delete-org", state.role === "owner");
-  $("delete-org-btn").textContent = "Delete " + state.org;
 }
 
 // roleCell is a person's role. An owner changes it right there, after saying yes; the only owner
@@ -511,7 +626,9 @@ function roleCell(p) {
     confirmRole(p, role);
   } }, el("option", { value: "owner" }, "Owner"), el("option", { value: "member" }, "Member"));
   pick.value = p.role;
-  return el("td", {}, el("label", { class: "select sm" }, pick, icon("down")));
+  const box = el("div", { class: "select sm" }, pick, icon("down"));
+  pageSelect(pick);
+  return el("td", {}, box);
 }
 
 // personAction is the way out of the org on a person's row, as an icon that says what it does on
@@ -609,6 +726,7 @@ function describe(e) {
       return [a, e.event === "change.approved" ? " approved " : " turned down ", t, "'s request to ", ...change(action, subject || "")];
     }
     case "console.signin": return [a, " signed in to the console"];
+    case "org.renamed": return e.detail ? [a, " renamed the org to ", e.detail] : [a, " reset the org's name"];
     case "connection.added": return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
     case "connection.removed": return [a, " disconnected ", t];
     case "message": {
@@ -621,47 +739,136 @@ function describe(e) {
   return [a, " ", e.event, " ", t];
 }
 
+// openConnection is the connection the address names (#connections/slack), else the first.
+function openConnection(list) {
+  const named = (location.hash.slice(1).split("/")[1] || "").split("=")[0];
+  return list.find((i) => encodeURIComponent(i.name) === named) || list[0];
+}
+
+// The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
   const list = state.integrations;
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
   const box = $("integrations");
+  if (!list.length) return;
+  const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
-  const key = JSON.stringify([list, state.role]);
+  const key = JSON.stringify([list, state.role, at.name]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.replaceChildren(...list.map((i) => {
-    const known = CONNECTIONS[i.title] || {};
-    const out = (href, text) => el("a", { class: "docs", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
-    return el("div", { class: "conn" },
-      el("div", { class: "conn-head" },
-        known.logo ? icon(known.logo, "conn-logo") : null,
-        el("h2", {}, i.title),
-        i.connected ? status("online", "Connected") : status("offline", "Not Connected"),
-        el("div", { class: "conn-links" },
-          i.link ? out(i.link, i.link_text || "Open") : null,
-          known.docs ? out(known.docs, "Docs") : null,
-          i.connected && state.role === "owner" ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnect(i) }, "Disconnect") : null)),
-      known.about ? el("p", { class: "conn-about" }, known.about) : null,
-      i.detail ? el("p", { class: "conn-detail" }, i.detail) : null,
-      i.setup ? copyRow(i.setup) : null);
+  const owner = state.role === "owner";
+  const mark = (i) => (CONNECTIONS[i.title] || {}).logo;
+  const picks = el("nav", { class: "conn-list", "aria-label": "Connections" }, list.map((i) => {
+    const a = el("a", { class: "conn-pick" + (i.connected ? " on" : ""), href: "#connections/" + encodeURIComponent(i.name) },
+      mark(i) ? icon(mark(i), "conn-logo") : null, el("span", { class: "clip" }, i.title),
+      el("span", { class: "dot" }), el("span", { class: "sr-only" }, i.connected ? "Connected" : "Not Connected"));
+    if (i === at) a.setAttribute("aria-current", "true");
+    return a;
   }));
+  box.replaceChildren(picks, connection(at, owner));
+}
+
+// connection is everything about one connection: what it is, its state, and what to do next.
+function connection(i, owner) {
+  const known = CONNECTIONS[i.title] || {};
+  const out = (href, text) => el("a", { class: "btn outline sm", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
+  const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
+  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
+  const top = el("div", { class: "conn-top" },
+    known.logo ? el("span", { class: "conn-mark" }, icon(known.logo, "conn-logo")) : null,
+    el("div", { class: "conn-name" }, el("h2", {}, i.title), i.connected ? status("online", "Connected") : status("offline", "Not Connected")),
+    el("div", { class: "conn-acts" },
+      known.docs ? out(known.docs, "Docs") : null,
+      i.link ? out(i.link, i.link_text || "Open") : null,
+      i.connected ? null : connect));
+  const about = known.about ? el("p", { class: "conn-about" }, known.about) : null;
+  // What the server lists about it, then when it was connected and by whom; an older server says it
+  // all in one line.
+  const listed = (i.facts || []).map((f) => [f.label, f.value]);
+  if (listed.length && i.since) listed.push(["Connected", day(i.since) + (i.by ? " by " + i.by : "")]);
+  const facts = listed.length
+    ? el("div", { class: "rows" }, listed.map(([label, value]) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))))
+    : i.detail ? el("p", { class: "conn-line" }, i.detail) : null;
+  if (!i.connected) {
+    return el("div", { class: "conn-open" }, top, about,
+      known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
+      facts,
+      i.setup ? block(connect ? "Or From a Terminal" : "Connect From a Terminal", copyRow(i.setup)) : null);
+  }
+  // Connected, with something still to run: the server's sentence says what for.
+  const next = !i.setup ? null : el("div", { class: "conn-next" },
+    el("p", {}, i.setup_note || "One step is left."),
+    connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
+  return el("div", { class: "conn-open" }, top, about, next, facts,
+    known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
+    owner ? el("div", { class: "conn-off" },
+      el("p", {}, "Disconnecting stops agents in " + state.org + " from reaching " + i.title + "."),
+      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
+}
+
+// oneClick is whether the person looking connects i with a click: an owner, where the server can.
+// Anyone else sees the command, which asks an owner to approve it.
+const oneClick = (i) => !!i.connect && !!state && state.role === "owner";
+
+// connectIntegration sends an owner to approve the connection at its provider, which sends them back
+// to this page (see connectReturned).
+function connectIntegration(i, button) {
+  return working(button, async () => {
+    try {
+      const out = await api("POST", inOrg("connections/" + encodeURIComponent(i.name) + "/connect"));
+      location.assign(out.url);
+    } catch (e) {
+      fail("Couldn't connect " + i.title + ": " + e.message);
+    }
+  });
+}
+
+// CONNECT_REFUSED says why a connection an owner started didn't come back connected.
+const CONNECT_REFUSED = {
+  cancelled: (t) => t + " wasn't connected: the approval was cancelled.",
+  expired: () => "That approval took too long, or came back to another browser. Click Connect to try again.",
+  owner: (t) => "Only an owner of " + state.org + " can connect " + t + ".",
+  taken: (t) => "That " + t + " workspace is already connected to another org. Disconnect it there first.",
+  failed: (t) => t + " couldn't be connected. Try again; if it keeps failing, the server's log says why.",
+};
+
+// connectReturned takes the address the server sends an owner back to after approving a connection,
+// #connections/NAME=OUTCOME, and leaves #connections/NAME. It returns what to tell them once the org
+// is drawn, or null when it simply worked: then the page shows it connected.
+function connectReturned() {
+  const back = /^#connections\/(\w+)=(\w+)$/.exec(location.hash);
+  if (!back) return null;
+  const [, name, outcome] = back;
+  history.replaceState(null, "", location.pathname + location.search + "#connections/" + name);
+  if (outcome === "connected") return null;
+  return () => {
+    const i = state.integrations.find((x) => x.name === name);
+    const title = i ? i.title : "The connection";
+    openDialog(title + " Not Connected", "",
+      el("p", { class: "dialog-text" }, (CONNECT_REFUSED[outcome] || CONNECT_REFUSED.failed)(title)),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
+  };
 }
 
 function render() {
   show("solo", false);
   show("app", true);
-  $("org-name").textContent = state.org;
-  $("org-letter").textContent = state.org.charAt(0).toUpperCase();
-  $("topbar-org").textContent = state.org;
+  $("org-name").textContent = state.org_name || state.org;
+  orgMark($("org-letter"), state.org, state.org_photo);
+  $("topbar-org").textContent = state.org_name || state.org;
   for (const b of document.querySelectorAll(".add-machine-label")) b.textContent = me.user ? "Add a Machine" : "Invite a Machine";
   renderTiles();
   renderAgents();
   renderMachines();
   renderPeople();
   renderIntegrations();
+  myPhoto();
+  showWho();
   chatHooks.render();
+  renderProfileSettings();
+  renderOrgSettings();
   showPage();
 }
 
@@ -671,16 +878,19 @@ function showWho() {
   show("account-signout", !onTailnet());
   show("account-tailnet", onTailnet());
   // With nothing in it to choose, the menu does not open.
-  $("account-btn").disabled = onTailnet() && grantsOnly();
+  $("account-btn").disabled = onTailnet() && grantsOnly() && !me.user;
   $("account-btn").querySelector(".icon").toggleAttribute("hidden", $("account-btn").disabled);
   if (onTailnet()) $("account-btn").title = "Signed in through Tailscale";
   const avatar = $("avatar");
+  show("account-settings", !!me.user);
+  avatar.classList.toggle("machine-avatar", !me.user);
   if (me.user) {
-    avatar.replaceChildren(initials(me.user.name));
+    fillAvatar(avatar, me.user.photo, initials(me.user.name));
     $("account-name").textContent = me.user.name;
     $("account-sub").textContent = me.user.email;
   } else {
-    avatar.replaceChildren(icon("monitor"));
+    const mine = state && state.machines.find((m) => m.name === me.machine);
+    fillAvatar(avatar, mine && mine.photo, machineMark(mine));
     $("account-name").textContent = me.machine;
     $("account-sub").textContent = "Signed In as This Machine";
   }
@@ -693,7 +903,7 @@ function drawOrgs() {
   $("org-btn").querySelector(".icon").toggleAttribute("hidden", !me.user);
   if (!me.user) return;
   const items = ids.map((id) => el("a", { class: "menu-item", role: "menuitemradio", "aria-checked": String(id === org), href: dashboard(id) + location.hash },
-    el("span", { class: "org-letter", "aria-hidden": "true" }, id.charAt(0).toUpperCase()), el("span", {}, id), id === org ? icon("check", "icon check") : null));
+    orgMark(el("span", { class: "org-letter", "aria-hidden": "true" }), id, (me.orgs.find((o) => o.id === id) || {}).photo), el("span", {}, (me.orgs.find((o) => o.id === id) || {}).name || id), id === org ? icon("check", "icon check") : null));
   $("org-menu").replaceChildren(el("div", { class: "menu-label" }, "Orgs"), ...items, ...(grantsOnly() ? [] : [el("div", { class: "menu-sep" }),
     el("a", { class: "menu-item", role: "menuitem", href: "/new" }, icon("plus"), el("span", {}, "Create an Org"))]));
 }
@@ -863,7 +1073,7 @@ async function deviceView(code) {
     return fail(sentence(e.message) + ".");
   }
   const orgs = me.orgs.map((o) => o.id);
-  const pick = $("device-org");
+  const pick = pageSelect($("device-org"));
   const drawPick = (chosen) => {
     pick.replaceChildren(...orgs.map((id) => el("option", { value: id }, id)), el("option", { value: NEW_ORG }, "New Org…"));
     pick.value = chosen || orgs[0] || NEW_ORG;
@@ -993,6 +1203,7 @@ function pickOrg() {
 }
 
 async function start() {
+  bindAgentFilters();
   let why = await machineSignIn();
   const refusedSignIn = /^#signin=(\w+)$/.exec(location.hash);
   if (refusedSignIn) {
@@ -1005,6 +1216,7 @@ async function start() {
     if (state) {
       const was = [...document.querySelectorAll("#content > section")].find((s) => !s.hidden);
       showPage();
+      renderIntegrations();
       drawOrgs();
       if (was && was.hidden) scrollTo(0, 0); // a new page starts at its top
     }
@@ -1027,8 +1239,10 @@ async function start() {
   if (me.user && path === "/approve") return approveView(new URLSearchParams(location.search).get("code") || "");
   if (me.user && !me.orgs.length && grantsOnly()) return message("You're in No Org Yet", policy);
   if (me.user && (path === "/new" || !me.orgs.length) && !grantsOnly()) return createView();
+  const refused = connectReturned();
   pickOrg();
   await refresh();
+  if (state && refused) refused();
   if (state) maybeIntro();
   setInterval(() => { if (!document.hidden && state) refresh(); }, 5000);
 }

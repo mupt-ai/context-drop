@@ -209,6 +209,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/kv", s.authed(s.handleKV))
 	s.registerWeb(mux)
 	s.registerLogin(mux)
+	s.registerConnect(mux)
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
 	if s == nil {

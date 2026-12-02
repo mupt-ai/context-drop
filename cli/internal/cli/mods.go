@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,8 +71,8 @@ func newModsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var list []mods.Summary
-			if err := (pool.Client{Membership: m}).Post(cmd.Context(), "mods", struct{}{}, &list); err != nil {
+			list, err := listMods(cmd.Context(), pool.Client{Membership: m})
+			if err != nil {
 				return err
 			}
 			if asJSON {
@@ -115,19 +117,20 @@ func newCallCommand() *cobra.Command {
 }
 
 func callMod(cmd *cobra.Command, name string, args []string) error {
-	for _, a := range args {
-		if a == "-h" || a == "--help" {
-			return modHelp(cmd, name)
-		}
-	}
 	m, err := orgMembership()
 	if err != nil {
 		return err
 	}
 	c := pool.Client{Membership: m}
-	schema, err := modSchema(cmd, c, name)
+	if slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "--help" }) {
+		return modHelp(cmd, c, name)
+	}
+	_, schema, found, err := findMod(cmd.Context(), c, name)
 	if err != nil {
 		return err
+	}
+	if !found {
+		return fmt.Errorf("unknown command or mod %q; `context-drop mods` lists the org's mods", name)
 	}
 	input, raw, err := modInput(schema, args)
 	if err != nil {
@@ -151,60 +154,58 @@ type inputSchema struct {
 	Required []string `json:"required"`
 }
 
-func modSchema(cmd *cobra.Command, c pool.Client, name string) (inputSchema, error) {
+func listMods(ctx context.Context, c pool.Client) ([]mods.Summary, error) {
 	var list []mods.Summary
-	if err := c.Post(cmd.Context(), "mods", struct{}{}, &list); err != nil {
-		return inputSchema{}, err
+	err := c.Post(ctx, "mods", struct{}{}, &list)
+	return list, err
+}
+
+// findMod is the org's mod of this name, and its input's schema.
+func findMod(ctx context.Context, c pool.Client, name string) (mods.Summary, inputSchema, bool, error) {
+	list, err := listMods(ctx, c)
+	if err != nil {
+		return mods.Summary{}, inputSchema{}, false, err
 	}
 	for _, s := range list {
 		if s.Name == name {
 			var schema inputSchema
 			_ = json.Unmarshal(s.Input, &schema)
-			return schema, nil
+			return s, schema, true, nil
 		}
 	}
-	return inputSchema{}, fmt.Errorf("unknown command or mod %q; `context-drop mods` lists the org's mods", name)
+	return mods.Summary{}, inputSchema{}, false, nil
 }
 
-func modHelp(cmd *cobra.Command, name string) error {
-	m, err := orgMembership()
+func modHelp(cmd *cobra.Command, c pool.Client, name string) error {
+	s, schema, found, err := findMod(cmd.Context(), c, name)
 	if err != nil {
 		return err
 	}
-	var list []mods.Summary
-	if err := (pool.Client{Membership: m}).Post(cmd.Context(), "mods", struct{}{}, &list); err != nil {
-		return err
+	if !found {
+		return fmt.Errorf("no mod %q", name)
 	}
-	for _, s := range list {
-		if s.Name != name {
-			continue
-		}
-		var schema inputSchema
-		_ = json.Unmarshal(s.Input, &schema)
-		fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n\nUsage: context-drop %s", s.Name, s.Description, s.Name)
-		fields := make([]string, 0, len(schema.Properties))
-		for k := range schema.Properties {
-			fields = append(fields, k)
-		}
-		sort.Strings(fields)
-		for _, f := range fields {
-			fmt.Fprintf(cmd.OutOrStdout(), " [--%s %s]", f, schema.Properties[f].Type)
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "\n\nBy %s, can: %s\n", s.Author, firstNonEmptyString(strings.Join(s.Can, ", "), "nothing"))
-		for _, f := range fields {
-			p := schema.Properties[f]
-			line := fmt.Sprintf("  --%s %s", f, p.Type)
-			if p.Description != "" {
-				line += "  " + p.Description
-			}
-			if p.Default != nil {
-				line += fmt.Sprintf(" (default %v)", p.Default)
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), line)
-		}
-		return nil
+	fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n\nUsage: context-drop %s", s.Name, s.Description, s.Name)
+	fields := make([]string, 0, len(schema.Properties))
+	for k := range schema.Properties {
+		fields = append(fields, k)
 	}
-	return fmt.Errorf("no mod %q", name)
+	sort.Strings(fields)
+	for _, f := range fields {
+		fmt.Fprintf(cmd.OutOrStdout(), " [--%s %s]", f, schema.Properties[f].Type)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "\n\nBy %s, can: %s\n", s.Author, firstNonEmptyString(strings.Join(s.Can, ", "), "nothing"))
+	for _, f := range fields {
+		p := schema.Properties[f]
+		line := fmt.Sprintf("  --%s %s", f, p.Type)
+		if p.Description != "" {
+			line += "  " + p.Description
+		}
+		if p.Default != nil {
+			line += fmt.Sprintf(" (default %v)", p.Default)
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), line)
+	}
+	return nil
 }
 
 // modInput turns CLI arguments into a mod's input, coercing flag values to the schema's types.
@@ -317,7 +318,9 @@ func printOutput(w io.Writer, out json.RawMessage, raw bool) error {
 	if json.Unmarshal(out, &rows) == nil && len(rows) > 0 {
 		var cols []string
 		seen := map[string]bool{}
-		for _, k := range orderedKeys(mustArrayFirst(out)) {
+		var objs []json.RawMessage
+		_ = json.Unmarshal(out, &objs) // it is the rows' array, so it decodes
+		for _, k := range orderedKeys(objs[0]) {
 			cols, seen[k] = append(cols, k), true
 		}
 		for _, r := range rows {
@@ -364,14 +367,6 @@ func cell(v any) string {
 		b, _ := json.Marshal(x)
 		return truncateRunes(string(b), 70)
 	}
-}
-
-func mustArrayFirst(out json.RawMessage) json.RawMessage {
-	var arr []json.RawMessage
-	if json.Unmarshal(out, &arr) == nil && len(arr) > 0 {
-		return arr[0]
-	}
-	return nil
 }
 
 // orderedKeys returns an object's keys in the order they appear.
