@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,7 +148,7 @@ func TestAncestorIDsSaysHowEachStepWasTaken(t *testing.T) {
 
 // Codex, Pi and Muse Code each say in a fork's own file which session it came from. Each link is a
 // fork, and a fork of a fork leads back through both.
-func TestForksOfCodexPiAndMuseNameWhatTheyCameFrom(t *testing.T) {
+func TestForksOfCodexPiMuseAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
 	home := t.TempDir()
 	write := func(rel, first string) string {
 		t.Helper()
@@ -195,6 +197,36 @@ func TestForksOfCodexPiAndMuseNameWhatTheyCameFrom(t *testing.T) {
 	museFork := write(".local/share/muse/sessions/2026/12/01/muse-fork/session.jsonl",
 		`{"record_type":"session.fork.created","payload":{"fork_session_id":"muse-fork","source_session_id":"muse-root"}}`)
 	forks(museProvider{}.Ancestors(env, Session{Agent: Muse, NativeID: "muse-fork", Transcript: museFork}), "muse-root")
+
+	// OpenCode: fork.sessionID in the session's info. Discover remembers what the list said; a
+	// session not in it is asked for. A subagent has parentID and no fork.
+	var asked []string
+	ocEnv := &Env{Home: home, Getenv: func(string) string { return "" },
+		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			asked = append(asked, strings.Join(args, " "))
+			if strings.Join(args, " ") == "api GET /api/session/oc-root" {
+				return []byte(`{"data":{"id":"oc-root"}}`), nil
+			}
+			return nil, os.ErrNotExist
+		}}
+	var listed struct {
+		Data []openCodeSession `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(`{"data":[
+		{"id":"oc-leaf","fork":{"sessionID":"oc-mid","boundary":{"type":"through","messageID":"msg_1"}}},
+		{"id":"oc-mid","fork":{"sessionID":"oc-root","boundary":{"type":"through","messageID":"msg_0"}}},
+		{"id":"oc-sub","parentID":"oc-mid"}]}`), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, oc := range listed.Data {
+		openCodeRememberFork(oc)
+	}
+	forks(openCodeProvider{}.Ancestors(ocEnv, Session{Agent: OpenCode, NativeID: "oc-leaf"}), "oc-mid", "oc-root")
+	if !slices.Equal(asked, []string{"api GET /api/session/oc-root"}) {
+		t.Errorf("asked OpenCode %v, want only the session not listed", asked)
+	}
+	forks(openCodeProvider{}.Ancestors(ocEnv, Session{Agent: OpenCode, NativeID: "oc-sub"}))
+	forks(openCodeProvider{}.Ancestors(ocEnv, Session{Agent: OpenCode, NativeID: "oc-gone"}))
 
 	// Subagents and sessions with no file yet say nothing.
 	forks(codexProvider{}.Ancestors(env, Session{Agent: Codex, NativeID: "leaf", Transcript: leaf, Subagent: true}))
