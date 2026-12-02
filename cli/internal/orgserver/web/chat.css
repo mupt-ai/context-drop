@@ -91,7 +91,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
    details button over the details. What is in it sits on one centre line. */
 .chat-head { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 56px; padding: 0 56px; border-bottom: 1px solid hsl(var(--border)); }
 .chat-back { display: none; }
-.chat-details-toggle { position: absolute; z-index: 7; top: 11.5px; right: 12px; background: hsl(var(--background)); }
+.chat-details-toggle { position: absolute; z-index: var(--z-pane-toggle); top: 11.5px; right: 12px; background: hsl(var(--background)); }
 .icon-btn[aria-pressed="true"] { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .who-text { display: grid; min-width: 0; line-height: 18px; }
@@ -159,7 +159,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 
 /* What a reader can do with a message, over its corner while the pointer or focus is on it. */
 .msg-tools {
-  position: absolute; z-index: 3; top: -24px; display: none; align-items: center; gap: 1px; width: 80px; padding: 2px;
+  position: absolute; z-index: var(--z-hover); top: -24px; display: none; align-items: center; gap: 1px; width: 80px; padding: 2px;
   border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover)); box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4);
 }
 /* At the bubble's far corner; beside a bubble too narrow for them, clear of the sender's name. */
@@ -194,7 +194,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 }
 
 .chat-jump {
-  position: absolute; z-index: 4; left: 50%; bottom: 16px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px;
+  position: absolute; z-index: var(--z-jump); left: 50%; bottom: 16px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px;
   border: 1px solid hsl(var(--input)); border-radius: 6px; background: hsl(var(--popover)); color: hsl(var(--foreground));
   box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4); font: 550 13px/1 var(--sans); white-space: nowrap; cursor: pointer; transition: border-color .15s;
 }
@@ -248,7 +248,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 
 /* ———— Details: who is in the conversation, and what each is doing ———— */
 .chat-side { min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid hsl(var(--border)); background: hsl(var(--background)); }
-.side-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 56px; padding: 0 56px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background)); }
+.side-head { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 56px; padding: 0 56px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background)); }
 .side-head .input { height: 36px; min-width: 0; font-size: 13px; }
 .side-agent { border-bottom: 1px solid hsl(var(--border)); }
 .side-agent-summary { display: flex; align-items: center; gap: 12px; padding: 12px 16px; cursor: pointer; list-style: none; }
@@ -311,7 +311,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .chat.with-side { grid-template-columns: 304px minmax(0, 1fr) 296px; }
 }
 @media (max-width: 1319px) {
-  .chat-side { position: absolute; z-index: 6; top: 0; right: 0; bottom: 0; width: min(320px, 100%); box-shadow: -16px 0 32px -12px rgb(0 0 0 / 0.5); }
+  .chat-side { position: absolute; z-index: var(--z-pane); top: 0; right: 0; bottom: 0; width: min(320px, 100%); box-shadow: -16px 0 32px -12px rgb(0 0 0 / 0.5); }
 }
 @media (max-width: 1080px) {
   .chat { grid-template-columns: 264px minmax(0, 1fr); }

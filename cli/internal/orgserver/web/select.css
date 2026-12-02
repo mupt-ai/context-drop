@@ -1,7 +1,7 @@
 /* Lists that open from a field: a select's options, the people a machine can be assigned to. They float
    in the top layer, over whatever they opened from; select.js places them against their control. */
 .float-list {
-  display: none; position: fixed; inset: auto; z-index: 40; width: max-content; margin: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain;
+  display: none; position: fixed; inset: auto; z-index: var(--z-menu); width: max-content; margin: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--popover)); color: hsl(var(--foreground));
   box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4);
 }

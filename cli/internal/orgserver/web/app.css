@@ -5,6 +5,11 @@
 @font-face { font-family: "Geist Mono"; src: url("/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
 :root {
+  /* Stacking, lowest first. Inside a page: a pane's sticky head, a message's hover tools, the jump button,
+     the details pane drawn over the thread on narrow screens, and its toggle above it. Over the page:
+     tooltips, the phone top bar, menus and lists, the drawer's scrim, the drawer. */
+  --z-sticky: 2; --z-hover: 3; --z-jump: 4; --z-pane: 6; --z-pane-toggle: 7;
+  --z-tip: 20; --z-topbar: 30; --z-menu: 40; --z-scrim: 45; --z-drawer: 50;
   color-scheme: dark;
   --background: 240 2.4% 8%;
   --foreground: 0 0% 92.9%;
@@ -117,7 +122,7 @@ a { color: inherit; }
 /* Menus: an org switcher, the account. They open from a trigger, close on Esc or a click elsewhere. */
 .menu-wrap { position: relative; }
 .menu {
-  position: absolute; z-index: 40; min-width: 100%; padding: 4px;
+  position: absolute; z-index: var(--z-menu); min-width: 100%; padding: 4px;
   border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--popover));
   box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4);
 }
@@ -141,7 +146,7 @@ a { color: inherit; }
 .help button:hover, .help button:focus-visible { color: hsl(var(--foreground)); }
 .help .icon { width: 14px; height: 14px; }
 .tip {
-  display: none; position: absolute; top: calc(100% + 8px); left: 0; z-index: 20;
+  display: none; position: absolute; top: calc(100% + 8px); left: 0; z-index: var(--z-tip);
   width: max-content; max-width: min(300px, 80vw); padding: 6px 10px;
   border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover));
   box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4);
@@ -445,7 +450,7 @@ td.acts .icon-btn { margin: -4px 0; vertical-align: middle; }
 td .select.sm { margin: -4px 0 -4px -9px; vertical-align: middle; }
 .icon-btn[data-tip] { position: relative; }
 .icon-btn[data-tip]::after {
-  content: attr(data-tip); display: none; position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20;
+  content: attr(data-tip); display: none; position: absolute; right: 0; bottom: calc(100% + 6px); z-index: var(--z-tip);
   padding: 3px 8px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover));
   box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4); font: 450 12px/18px var(--sans); color: hsl(var(--foreground));
   white-space: nowrap; pointer-events: none;
@@ -480,13 +485,13 @@ dialog.intro-dialog { max-width: 680px; }
 @media (max-width: 860px) {
   .shell { display: block; }
   .topbar {
-    position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    position: sticky; top: 0; z-index: var(--z-topbar); display: flex; align-items: center; justify-content: space-between; gap: 12px;
     height: 56px; padding: 0 12px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background));
   }
   .topbar-org { min-width: 0; margin-right: auto; padding-left: 12px; border-left: 1px solid hsl(var(--border)); font-size: 14px; color: hsl(var(--muted-foreground)); }
-  .sidebar { position: fixed; z-index: 50; top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
+  .sidebar { position: fixed; z-index: var(--z-drawer); top: 0; left: 0; bottom: 0; width: min(288px, 86vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
   .shell.drawer .sidebar { transform: none; visibility: visible; transition: transform .2s ease; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
-  .shell.drawer .scrim { display: block; position: fixed; z-index: 45; inset: 0; background: rgb(0 0 0 / 0.6); }
+  .shell.drawer .scrim { display: block; position: fixed; z-index: var(--z-scrim); inset: 0; background: rgb(0 0 0 / 0.6); }
   .page { padding: 20px 16px 48px; }
   .content > .notice { margin: 16px 16px 0; }
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }

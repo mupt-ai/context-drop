@@ -122,6 +122,22 @@ function showPhotoError(box, e) {
   box.hidden = false;
 }
 
+// changeSetting runs a change made on a settings page from button: action makes it, then redraw shows
+// it with what action returned. A failure shows in the page's error box. A button the change hid (an
+// upload that became a photo's own button, a remove with nothing left to remove) hands focus to retry.
+async function changeSetting({ button, error, retry, onPage }, action, redraw) {
+  const box = $(error);
+  box.hidden = true;
+  await working(button, async () => {
+    try {
+      await redraw(await action());
+      if (button.hidden && page() === onPage) $(retry).focus();
+    } catch (e) {
+      showPhotoError(box, e);
+    }
+  });
+}
+
 // ———— Your photo ————
 
 // myPhoto keeps the photo in the account corner as the org's state says it is now.
@@ -140,20 +156,14 @@ function renderProfileSettings() {
   show("settings-photo-remove", !!photo);
 }
 
-async function changeProfilePhoto(button, action) {
-  const error = $("settings-photo-error");
-  error.hidden = true;
-  await working(button, async () => {
-    try {
-      me.user.photo = await action();
+function changeProfilePhoto(button, action) {
+  return changeSetting({ button, error: "settings-photo-error", retry: "settings-photo-upload", onPage: "settings" },
+    action, async (photo) => {
+      me.user.photo = photo;
       renderProfileSettings();
       showWho();
       await refresh();
-      if (button.hidden && page() === "settings") $("settings-photo-upload").focus();
-    } catch (e) {
-      showPhotoError(error, e);
-    }
-  });
+    });
 }
 
 const profileUpload = document.getElementById("settings-photo-upload");
@@ -460,20 +470,15 @@ function renderOrgSettings() {
   show("org-photo-remove", !!state.org_photo);
 }
 
-async function changeOrgPhoto(button, action) {
-  const error = $("org-photo-error");
-  error.hidden = true;
-  await working(button, async () => {
-    try {
-      await action();
+// changeOrg makes a change to the org on its Settings page (its photo or its name), then redraws
+// everything that shows the org.
+function changeOrg(button, action) {
+  return changeSetting({ button, error: "org-photo-error", retry: "org-photo-change", onPage: "org-settings" },
+    action, async () => {
       me = await api("GET", "me").catch(() => me);
       await refresh();
       drawOrgs();
-      if (button.hidden && page() === "org-settings") $("org-photo-change").focus();
-    } catch (e) {
-      showPhotoError(error, e);
-    }
-  });
+    });
 }
 
 // Renaming changes only the name people see; the org's ID, in its links and its machines' settings, stays.
@@ -494,7 +499,7 @@ document.getElementById("org-name-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const name = $("org-name-input").value.trim();
   if (!name || name === (state.org_name || state.org)) return editOrgName(false);
-  changeOrgPhoto($("org-name-save"), () => api("PUT", inOrg("org/name"), { name })).then(() => {
+  changeOrg($("org-name-save"), () => api("PUT", inOrg("org/name"), { name })).then(() => {
     if ($("org-photo-error").hidden) editOrgName(false);
   });
 });
@@ -502,8 +507,8 @@ document.getElementById("org-name-form").addEventListener("submit", (e) => {
 const orgUpload = document.getElementById("org-photo-upload");
 const orgRemove = document.getElementById("org-photo-remove");
 const orgChange = document.getElementById("org-photo-change");
-for (const b of [orgUpload, orgChange]) b.addEventListener("click", () => pickPhoto((file) => changeOrgPhoto(b, async () =>
+for (const b of [orgUpload, orgChange]) b.addEventListener("click", () => pickPhoto((file) => changeOrg(b, async () =>
   sendPhoto(inOrg("org/photo"), await shrinkPhoto(file)))));
-orgRemove.addEventListener("click", () => changeOrgPhoto(orgRemove, () => api("DELETE", inOrg("org/photo"))));
+orgRemove.addEventListener("click", () => changeOrg(orgRemove, () => api("DELETE", inOrg("org/photo"))));
 
 window.orgMark = orgMark;
