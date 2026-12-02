@@ -389,80 +389,36 @@ func TestShareAFolderPutsItsAgentsOnTheNetworkWithoutARestart(t *testing.T) {
 	}
 }
 
-// A service installed with folders of its own (by a setup from before folders were kept in the file)
-// still shares them. The first change to the folders moves them into the file and restarts the daemon
-// without them, once; after that a change needs no restart.
-func TestFoldersTheServiceWasInstalledWithMoveToTheFileOnTheirFirstChange(t *testing.T) {
+// The daemon takes no folders as flags: they are in the file, where it reads them on every scan. Setup
+// still takes them, and puts them there.
+func TestTheDaemonTakesNoFoldersAsFlags(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
-	code, work := f.path("code"), f.path("work")
-	os.MkdirAll(filepath.Join(code, "app"), 0o755)
-	os.MkdirAll(work, 0o755)
-	inCode := f.agent(42, filepath.Join(code, "app"))
+	code := f.path("code")
+	os.MkdirAll(code, 0o755)
 	server, token := orgToJoin(t)
-	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
+	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--share", code, "--accept", "mine", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := executeRoot(t, "daemon", "install", "--share", code, "--accept", "mine"); err != nil {
-		t.Fatal(err)
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || !slices.Equal(folders, []string{code}) {
+		t.Errorf("after setup --share, the service runs with %q and the file holds %v", got, folders)
 	}
-	if got := daemonArgsIn(t); got != "--share "+code+" --accept mine" {
-		t.Fatalf("the service runs with %q", got)
+	for _, args := range [][]string{{"daemon", "--share", code}, {"daemon", "install", "--share", code}} {
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "unknown flag: --share") {
+			t.Errorf("%v: %v", args, err)
+		}
 	}
-	if out, _, _ := executeRoot(t, "list", "--local"); !rowHas(out, inCode, "folder") {
-		t.Fatalf("a folder the service was installed with is not shared:\n%s", out)
-	}
-
-	out, _, err := executeRoot(t, "share", work)
-	if err != nil || !strings.Contains(out, movedNote) {
-		t.Fatalf("share DIR: %q, %v", out, err)
-	}
-	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || !slices.Equal(folders, []string{code, work}) {
-		t.Fatalf("the service runs with %q and the file holds %v", got, folders)
-	}
-	installs := strings.Count(f.commands(), "launchctl bootstrap")
-	out, _, err = executeRoot(t, "unshare", code)
-	if err != nil || strings.Contains(out, movedNote) || strings.Count(f.commands(), "launchctl bootstrap") != installs {
-		t.Fatalf("a later change restarted the daemon: %q, %v", out, err)
-	}
-	if folders := foldersIn(t, f); !slices.Equal(folders, []string{work}) {
-		t.Errorf("the file holds %v", folders)
-	}
-	if out, _, _ := executeRoot(t, "list", "--local"); !rowHas(out, inCode, "-") {
-		t.Errorf("an agent whose folder was taken off is still shared:\n%s", out)
+	if got := daemonArgsIn(t); got != "--accept mine" {
+		t.Errorf("the service runs with %q", got)
 	}
 }
 
-// Setup moves them too: run again on such a machine, it keeps what is shared and takes the folders out
-// of the service.
-func TestSetupMovesTheFoldersAServiceWasInstalledWithIntoTheFile(t *testing.T) {
+// Setup says so when it cannot save the folders it was asked to share.
+func TestSetupSaysSoWhenTheFoldersCannotBeSaved(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
 	code := f.path("code")
 	os.MkdirAll(code, 0o755)
 	server, token := orgToJoin(t)
 	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := executeRoot(t, "daemon", "install", "--share", code); err != nil {
-		t.Fatal(err)
-	}
-	if out, _, err := executeRoot(t, "setup", "--yes"); err != nil {
-		t.Fatalf("setup: %v\n%s", err, out)
-	}
-	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "" || !slices.Equal(folders, []string{code}) {
-		t.Errorf("the service runs with %q and the file holds %v", got, folders)
-	}
-}
-
-// When the folders cannot be saved, the service keeps the ones it was installed with: they are nowhere else.
-func TestSetupLeavesAServicesFoldersWhereTheyAreWhenTheyCannotBeSaved(t *testing.T) {
-	f := newFakeMachine(t, "darwin")
-	code := f.path("code")
-	os.MkdirAll(code, 0o755)
-	server, token := orgToJoin(t)
-	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := executeRoot(t, "daemon", "install", "--share", code); err != nil {
 		t.Fatal(err)
 	}
 	// A folder where the file belongs: nothing can be written there.
@@ -471,11 +427,8 @@ func TestSetupLeavesAServicesFoldersWhereTheyAreWhenTheyCannotBeSaved(t *testing
 	if err := os.Mkdir(file, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := executeRoot(t, "setup", "--yes"); err == nil {
+	if _, _, err := executeRoot(t, "setup", "--share", code, "--yes"); err == nil {
 		t.Error("setup said nothing of the folders it could not save")
-	}
-	if got := daemonArgsIn(t); got != "--share "+code {
-		t.Errorf("the service runs with %q", got)
 	}
 }
 

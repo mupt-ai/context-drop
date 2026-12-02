@@ -54,6 +54,7 @@ func (f *machineFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.server, "server", pool.DefaultServer, "the Context Drop server")
 	cmd.Flags().StringVar(&f.name, "name", "", "this machine's name in the org (default: from the hostname)")
 	f.share.register(cmd)
+	cmd.Flags().StringArrayVar(&f.share.dirs, "share", nil, "share every agent working in this directory or below it (repeatable)")
 	cmd.Flags().BoolVar(&f.share.none, "share-none", false, "share only the agents you add with context-drop share (the default on a new machine)")
 	cmd.Flags().BoolVar(&f.noDaemon, "no-daemon", false, "don't install the daemon service")
 	cmd.Flags().BoolVar(&f.noAgents, "no-agents", false, "don't change agent harnesses (the same as --agents none)")
@@ -97,8 +98,8 @@ type machineState struct {
 	// service reports whether a daemon service is installed, and installed the flags it runs with.
 	service   bool
 	installed shareFlags
-	// share is what the machine shares now: the service's flags, with the folders shared by hand
-	// (folders, kept in shared.json) beside any the service was installed with before they were kept there.
+	// share is what the machine shares now: the service's flags, with the shared folders (folders,
+	// kept in shared.json).
 	share   shareFlags
 	folders []string
 	// steps are the changes the installed harnesses can be given.
@@ -116,19 +117,13 @@ func readMachineState(f *machineFlags) (machineState, error) {
 	}
 	st.installed, st.service = installedShare()
 	st.share = st.installed
-	st.share.dirs = nil
-	for _, d := range st.installed.dirs {
-		st.share.dirs = append(st.share.dirs, absFolder(d))
-	}
 	if st.joined {
 		if home, err := localhome.Root(); err == nil {
-			byHand, _ := pool.LoadFolders(home)
-			for _, f := range byHand {
+			shared, _ := pool.LoadFolders(home)
+			for _, f := range shared {
 				st.folders = append(st.folders, f.Path)
-				if !slices.Contains(st.share.dirs, f.Path) {
-					st.share.dirs = append(st.share.dirs, f.Path)
-				}
 			}
+			st.share.dirs = slices.Clone(st.folders)
 		}
 	}
 	st.share.none = !st.share.all && len(st.share.dirs) == 0
@@ -256,7 +251,7 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 }
 
 // sharedFolders are the folders the machine should share, as absolute paths, and whether that is a
-// change to what shared.json holds. A service installed with folders of its own has them moved there.
+// change to what shared.json holds.
 func (p *setupPlan) sharedFolders() (dirs []string, change bool) {
 	if p.flags.noDaemon || p.flags.agentsOnly {
 		return nil, false
@@ -406,7 +401,6 @@ func (p *setupPlan) apply(report func(setupChange)) {
 			}
 		}
 		p.result.Daemon = d
-		// The folders first: the service that replaces one installed with folders must find them there.
 		folders, foldersChange := p.sharedFolders()
 		if foldersChange {
 			home, err := localhome.Ensure()
@@ -416,8 +410,6 @@ func (p *setupPlan) apply(report func(setupChange)) {
 			switch {
 			case err != nil:
 				fail(setupChange{Text: "the shared folders", Err: err})
-				// The service keeps the folders it was installed with, which were not saved anywhere else.
-				change = change && len(p.state.installed.dirs) == 0
 			case !change:
 				report(setupChange{Text: "Sharing " + p.share.sharing()})
 			}

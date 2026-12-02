@@ -2,20 +2,17 @@ package pool
 
 import (
 	"context"
-	"slices"
 	"strings"
 )
 
 // Shared limits what the org can see and do on this machine. Only the agents
 // a person added (Added), with their subagents, and the agents working in one
-// of Dirs or Folders (or below it) are reported and answered for, unless All
+// of Folders (or below it) are reported and answered for, unless All
 // is set; Accept chooses whose messages they get. An agent that is not shared
 // looks the same to the org as one that does not exist.
 type Shared struct {
 	Local Local
 	All   bool
-	// Dirs are the folders the daemon was started with (--share DIR), as absolute paths.
-	Dirs []string
 	// Folders returns the folders shared by hand (`context-drop share DIR`), as absolute paths. Like
 	// Added it is asked every time, so sharing one takes effect at once.
 	Folders func() []string
@@ -47,9 +44,8 @@ func (s Shared) now() (added, dirs []string) {
 	if s.Added != nil {
 		added = s.Added()
 	}
-	dirs = s.Dirs
 	if s.Folders != nil {
-		dirs = append(slices.Clone(dirs), s.Folders()...)
+		dirs = s.Folders()
 	}
 	return added, dirs
 }

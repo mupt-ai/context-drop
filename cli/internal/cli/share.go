@@ -21,8 +21,8 @@ import (
 // someone on the machine adds it (`context-drop share`), and the list of added agents lives on the
 // machine, where its daemon enforces it: the server never hears of the others.
 
-// network is what this machine shares, read the way its daemon does: the installed service's flags and
-// the added agents.
+// network is what this machine shares, read the way its daemon does: whether the installed service
+// shares every agent, and the added agents and shared folders.
 type network struct {
 	member pool.Membership
 	home   string
@@ -35,12 +35,10 @@ type network struct {
 	unfollow []int
 	// also are sessions that went with the ones named, because they carried them on.
 	also []string
-	// folders are the folders this machine shares, as absolute paths: the ones shared by hand, and
-	// serviceDirs, the ones its installed daemon was started with (`--share DIR`, from a setup before
-	// folders were kept in the file). A command that changes the folders saves them all in the file and
-	// takes them out of the service (moved), so that from then on a change needs no restart.
-	folders, serviceDirs  []string
-	foldersChanged, moved bool
+	// folders are the folders this machine shares, as absolute paths, with this command's own changes
+	// made to them (foldersChanged).
+	folders        []string
+	foldersChanged bool
 }
 
 func readNetwork() (*network, error) {
@@ -55,21 +53,14 @@ func readNetwork() (*network, error) {
 	if n.added, err = pool.LoadAdded(n.home); err != nil {
 		return n, err
 	}
-	byHand, err := pool.LoadFolders(n.home)
+	shared, err := pool.LoadFolders(n.home)
 	if err != nil {
 		return n, err
 	}
-	for _, f := range byHand {
+	for _, f := range shared {
 		n.folders = append(n.folders, f.Path)
 	}
 	flags, _ := installedShare()
-	for _, d := range flags.dirs {
-		dir := absFolder(d)
-		n.serviceDirs = append(n.serviceDirs, dir)
-		if !slices.Contains(n.folders, dir) {
-			n.folders = append(n.folders, dir)
-		}
-	}
 	n.shared = pool.Shared{All: flags.all, Machine: n.member.Machine, Added: n.ids, Folders: n.folderPaths}
 	return n, nil
 }
@@ -174,30 +165,6 @@ func folderToShare(d string) (string, error) {
 	return abs, nil
 }
 
-// leaveService takes the folders out of the installed daemon's flags, once they are saved in the file:
-// the service is written again without them and restarted. From then on folders change without one.
-func leaveService() (bool, error) {
-	args, ok, err := serviceArgs()
-	if err != nil || !ok {
-		return false, err
-	}
-	var kept []string
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--share" && i+1 < len(args) {
-			i++
-			continue
-		}
-		kept = append(kept, args[i])
-	}
-	if len(kept) == len(args) {
-		return false, nil
-	}
-	if _, err := installService(kept); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 func (n *network) ids() []string {
 	ids := make([]string, len(n.added))
 	for i, a := range n.added {
@@ -281,21 +248,8 @@ func (n *network) save(idx agents.Index) error {
 	if n.foldersChanged {
 		n.change.Folders = &n.folders
 	}
-	if err := pool.SaveShared(n.home, live, time.Now(), n.change); err != nil {
-		return err
-	}
-	if n.foldersChanged && len(n.serviceDirs) > 0 {
-		moved, err := leaveService()
-		if err != nil {
-			return fmt.Errorf("the folders are saved, but the daemon still runs with its old ones (%w); `context-drop setup` restarts it", err)
-		}
-		n.moved, n.serviceDirs = moved, nil
-	}
-	return nil
+	return pool.SaveShared(n.home, live, time.Now(), n.change)
 }
-
-// movedNote says the daemon was restarted, the one time folders move out of its flags.
-const movedNote = "Restarted the daemon once to pick this up. From now on shared folders change without a restart."
 
 // sharedAgent is one of this machine's agents on the org's network, as `share --json` prints it.
 type sharedAgent struct {
@@ -482,9 +436,6 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 	if len(targets) > 0 || all {
 		if err := n.save(idx); err != nil {
 			return err
-		}
-		if n.moved {
-			fmt.Fprintln(out, movedNote)
 		}
 	}
 	on := n.onNetwork(idx)
@@ -743,9 +694,6 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 	}
 	if all := append(took, removed...); len(all) > 0 {
 		t.step("unshared", "Took "+strings.Join(all, ", ")+" off "+n.member.Org+"'s network")
-	}
-	if n.moved {
-		t.note(movedNote)
 	}
 	t.close()
 	warnDaemon(cmd, len(shared)+len(picked) > 0)

@@ -140,7 +140,8 @@ func newDeleteOrgCommand() *cobra.Command {
 
 // shareFlags choose which of this machine's agents the org can reach, and whose messages they take.
 // With none of dirs, all, and none, a machine keeps what it shares now; a new one shares only the agents
-// added with `context-drop share`.
+// added with `context-drop share`. The daemon takes all and accept as flags. The folders (dirs) are
+// setup's to choose and are kept in shared.json, where the daemon reads them on every scan.
 type shareFlags struct {
 	dirs     []string
 	all      bool
@@ -150,7 +151,6 @@ type shareFlags struct {
 }
 
 func (f *shareFlags) register(cmd *cobra.Command) {
-	cmd.Flags().StringArrayVar(&f.dirs, "share", nil, "share every agent working in this directory or below it (repeatable)")
 	cmd.Flags().BoolVar(&f.all, "share-all", false, "share every agent on this machine")
 	cmd.Flags().StringVar(&f.accept, "accept", pool.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
 	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "the same as --accept none")
@@ -181,8 +181,8 @@ func (f shareFlags) check() error {
 	return nil
 }
 
-// daemonArgs are the daemon's flags for these choices, with each directory made absolute. With nothing
-// to share but added agents, the daemon takes no share flag.
+// daemonArgs are the daemon's flags for these choices. Unless it shares every agent, the daemon takes
+// no share flag: the added agents and the shared folders are in shared.json.
 func (f shareFlags) daemonArgs() ([]string, error) {
 	if err := f.check(); err != nil {
 		return nil, err
@@ -190,13 +190,6 @@ func (f shareFlags) daemonArgs() ([]string, error) {
 	var args []string
 	if f.all {
 		args = append(args, "--share-all")
-	}
-	for _, d := range f.dirs {
-		abs, err := expandDir(d)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, "--share", abs)
 	}
 	if a := f.acceptance(); a != pool.AcceptOrg {
 		args = append(args, "--accept", a)
@@ -213,15 +206,12 @@ func shareFromArgs(args []string) shareFlags {
 			f.all = true
 		case args[i] == "--read-only":
 			f.accept = pool.AcceptNone
-		case args[i] == "--share" && i+1 < len(args):
-			i++
-			f.dirs = append(f.dirs, args[i])
 		case args[i] == "--accept" && i+1 < len(args):
 			i++
 			f.accept = args[i]
 		}
 	}
-	f.none = !f.all && len(f.dirs) == 0
+	f.none = !f.all
 	return f
 }
 
@@ -266,7 +256,7 @@ func (f shareFlags) describe() string {
 func newDaemonCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
-		Use: "daemon [--share DIR... | --share-all] [--accept org|mine|none]",
+		Use: "daemon [--share-all] [--accept org|mine|none]",
 		// The service `setup` installs runs this, and `leave` removes it: people rarely type it. The
 		// name stays, since every installed service file has it.
 		Hidden: true,
@@ -275,8 +265,8 @@ func newDaemonCommand() *cobra.Command {
 			"send for them. Runs until interrupted, reconnecting when the connection drops. `daemon install` runs it\n" +
 			"in the background instead, starting at login.\n\n" +
 			"The org reaches only the agents this machine shares, and anyone in it can read a shared agent's\n" +
-			"transcript. By default those are the agents you add with `context-drop share`, one at a time. --share DIR\n" +
-			"(repeatable) also shares every agent working in DIR or below it, and --share-all every agent here.\n\n" +
+			"transcript. By default those are the agents and folders you add with `context-drop share`, which the\n" +
+			"daemon picks up as you add them. --share-all shares every agent here.\n\n" +
 			"A message becomes the agent's next prompt, which it may act on with its permissions, so --accept chooses\n" +
 			"who may send one: org (the default) takes messages from anyone in the org, including people replying on\n" +
 			"Slack or Linear and mods; mine takes them only from this machine and the machines added by whoever added\n" +
@@ -284,10 +274,6 @@ func newDaemonCommand() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := share.check(); err != nil {
-				return err
-			}
-			dirs, err := shareDirs(share.dirs)
-			if err != nil {
 				return err
 			}
 			m, err := membership()
@@ -305,12 +291,10 @@ func newDaemonCommand() *cobra.Command {
 			switch {
 			case share.all:
 				log.Info("sharing every agent on this machine", "accept", accept)
-			case len(dirs) > 0:
-				log.Info("sharing added agents and agents working in", "dirs", dirs, "accept", accept)
 			default:
-				log.Info("sharing only added agents (context-drop share)", "accept", accept)
+				log.Info("sharing added agents and agents in shared folders (context-drop share)", "accept", accept)
 			}
-			local := pool.Shared{Local: pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}, All: share.all, Dirs: dirs, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept}
+			local := pool.Shared{Local: pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept}
 			err = pool.Daemon{Membership: m, Local: local, Accept: accept, Log: log}.Run(ctx)
 			if !errors.Is(err, pool.ErrRevoked) {
 				return err
@@ -330,7 +314,7 @@ func newDaemonCommand() *cobra.Command {
 func newDaemonInstallCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
-		Use:   "install [--share DIR... | --share-all] [--accept org|mine|none]",
+		Use:   "install [--share-all] [--accept org|mine|none]",
 		Short: "Run the daemon in the background, starting at login",
 		Long: "Install the daemon as a launchd agent (macOS, ~/Library/LaunchAgents/" + launchdLabel + ".plist) or a\n" +
 			"systemd user service (Linux, " + systemdUnit + "), with these flags, and start it. Installing again replaces\n" +
@@ -405,23 +389,6 @@ func newDaemonStatusCommand() *cobra.Command {
 			return nil
 		},
 	}
-}
-
-// shareDirs resolves the shared directories, keeping both the path as given
-// and its symlink-free form so an agent's working directory matches either.
-func shareDirs(in []string) ([]string, error) {
-	var out []string
-	for _, d := range in {
-		abs, err := expandDir(d)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, abs)
-		if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
-			out = append(out, real)
-		}
-	}
-	return out, nil
 }
 
 // expandDir makes a shared directory absolute, expanding ~, and checks that it is one.

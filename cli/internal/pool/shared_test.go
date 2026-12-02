@@ -41,7 +41,7 @@ func errCode(err error) string {
 
 func TestSharedOnlyExposesSharedDirectories(t *testing.T) {
 	local := &machineStub{}
-	s := Shared{Local: local, Dirs: []string{"/work/app/"}}
+	s := Shared{Local: local, Folders: func() []string { return []string{"/work/app/"} }}
 	ctx := context.Background()
 
 	list, _ := s.Agents(ctx)
@@ -107,11 +107,10 @@ func (m subagentStub) Agents(ctx context.Context) ([]Agent, error) {
 		Agent{ID: "laptop/cc-00000006", Role: RoleSubagent, Root: "laptop/cc-00000001", Cwd: "/tmp/scratch"}), nil
 }
 
-// A folder shared by hand is asked for every time, so it takes effect at once, beside the folders the
-// daemon was started with.
+// A folder shared by hand is asked for every time, so it takes effect at once.
 func TestSharedExposesFoldersSharedByHandAtOnce(t *testing.T) {
 	var folders []string
-	s := Shared{Local: &machineStub{}, Dirs: []string{"/srv/notes"}, Folders: func() []string { return folders }}
+	s := Shared{Local: &machineStub{}, Folders: func() []string { return folders }}
 	ctx := context.Background()
 	if list, _ := s.Agents(ctx); len(list) != 0 {
 		t.Fatalf("with no folder shared, agents = %+v", list)

@@ -176,7 +176,7 @@ func TestOrgIDsAreNeverLocalIDs(t *testing.T) {
 	}
 }
 
-func TestShareDirsExpandsHome(t *testing.T) {
+func TestASharedFolderWrittenWithATildeIsUnderHome(t *testing.T) {
 	home := t.TempDir()
 	old := userHome
 	t.Cleanup(func() { userHome = old })
@@ -184,9 +184,9 @@ func TestShareDirsExpandsHome(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, "work"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := shareDirs([]string{"~/work"})
-	if err != nil || len(got) == 0 || got[0] != filepath.Join(home, "work") {
-		t.Fatalf("shareDirs(~/work) = %v, %v; want %s first", got, err, filepath.Join(home, "work"))
+	got, err := expandDir("~/work")
+	if err != nil || got != filepath.Join(home, "work") {
+		t.Fatalf("expandDir(~/work) = %q, %v; want %s", got, err, filepath.Join(home, "work"))
 	}
 }
 
