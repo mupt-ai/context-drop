@@ -26,12 +26,11 @@ var (
 	agyRules    = []string{"mcp(context-drop/*)", "command(context-drop)", "command(cdrop)"}
 )
 
-// museTools are the Context Drop tools Muse Code is told to allow. Muse Code runs commands without
-// asking in its usual modes but checks each MCP tool call, and its rules name one tool each (a "*" in
-// a name matches nothing), as mcp__<server>__<tool> with each "-" made "_". A mod is a tool of its own
-// that these do not cover, and the org may deploy one at any time, so the MCP server adds a mod's rule
-// as it lists the mod (museAllowMods).
-var museTools = []string{"list", "read", "send", "ask", "slack_read", "linear_read"}
+// Muse Code runs commands without asking in its usual modes but checks each MCP tool call, and its
+// rules name one tool each (a "*" in a name matches nothing), as mcp__<server>__<tool> with each "-"
+// made "_". So it is the one harness told about each tool by name. Setup allows the tools the MCP
+// server always has (builtinNames, read from the tools themselves), and the server allows whatever
+// else it lists, since the org may deploy a mod at any time (museAllowListed).
 
 // museToolPrefix starts Muse Code's name for every tool of the context-drop server.
 const museToolPrefix = "mcp__context_drop__"
@@ -338,12 +337,7 @@ func musePolicy(home string) string {
 // museAllows reports whether Muse Code's approval policy allows every one of Context Drop's tools.
 func museAllows(policy string) bool {
 	allowed := museAllowed(policy)
-	for _, tool := range museTools {
-		if !allowed[museToolName(tool)] {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(builtinNames(), func(tool string) bool { return !allowed[museToolName(tool)] })
 }
 
 // museAllowed is the tools Muse Code's approval policy allows for good, by name.
@@ -376,20 +370,20 @@ func museAllowed(policy string) map[string]bool {
 
 // museAllow adds a rule for each of Context Drop's tools Muse Code's approval policy does not allow
 // yet, in the form its own "Always allow this MCP tool" writes, keeping the rest of the file.
-func museAllow(policy string) error { return museAllowTools(policy, museTools) }
+func museAllow(policy string) error { return museAllowTools(policy, builtinNames()) }
 
-// museAllowMods allows the org's mods in Muse Code where setup allowed Context Drop's own tools, so a
-// mod deployed after setup brings no prompt. Where setup did not (--no-reply, or no Muse Code), it
-// changes nothing.
-func museAllowMods(policy string, mods []string) error {
-	if len(mods) == 0 || !museAllows(policy) {
+// museAllowListed allows the tools the MCP server lists, where setup allowed Context Drop's tools in
+// Muse Code. A mod deployed after setup, or a tool a later version adds, then brings no prompt. Where
+// the policy has no rule of Context Drop's (--no-reply, uninstall, or no Muse Code), it changes nothing.
+func museAllowListed(policy string, tools []string) error {
+	if !museAllowsAny(policy) {
 		return nil
 	}
 	allowed := museAllowed(policy)
-	if !slices.ContainsFunc(mods, func(mod string) bool { return !allowed[museToolName(mod)] }) {
+	if !slices.ContainsFunc(tools, func(tool string) bool { return !allowed[museToolName(tool)] }) {
 		return nil
 	}
-	return museAllowTools(policy, mods)
+	return museAllowTools(policy, tools)
 }
 
 func museAllowTools(policy string, tools []string) error {

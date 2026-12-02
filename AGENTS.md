@@ -19,6 +19,7 @@ Names that are not the command need no twin: the MCP server is registered as `co
 Setup allows every Context Drop tool and every `context-drop` and `cdrop` command in each harness that
 would ask, auto mode included. A new tool, mod or command must not bring an approval prompt back.
 
-Muse Code's rules name one tool each and take no wildcard. A new built-in tool goes in `museTools`
-(`cli/internal/cli/harness.go`); a mod's rule is added by the MCP server as it lists the mod
-(`museAllowMods`).
+Muse Code's rules name one tool each and take no wildcard, so its rules are written from the tools
+themselves: `builtinTools` in `cli/internal/cli/mcp.go` is the one list of built-in tools, and the MCP
+server adds a rule for every tool it lists, mods included (`museAllowListed`). Do not write the tool
+names out anywhere else.

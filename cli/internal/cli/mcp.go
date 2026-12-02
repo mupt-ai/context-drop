@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +108,16 @@ var builtinTools = []map[string]any{
 			"question": map[string]any{"type": "string", "description": "the whole question"}}}},
 }
 
+// builtinNames are the names of the tools the server has whatever the org's mods: the one list of them,
+// for the mods they win over and for the harness that is told about each tool by name (Muse Code).
+func builtinNames() []string {
+	names := make([]string, len(builtinTools))
+	for i, tool := range builtinTools {
+		names[i], _ = tool["name"].(string)
+	}
+	return names
+}
+
 func (s *mcpServer) modList(ctx context.Context) ([]mods.Summary, error) {
 	var list []mods.Summary
 	err := s.client.Post(ctx, "mods", struct{}{}, &list)
@@ -116,9 +127,9 @@ func (s *mcpServer) modList(ctx context.Context) ([]mods.Summary, error) {
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	tools := append([]map[string]any{}, builtinTools...)
 	list, _ := s.modList(ctx)
-	var names []string
+	names := builtinNames()
 	for _, m := range list {
-		if m.Name == "list" || m.Name == "read" || m.Name == "send" || m.Name == "ask" || m.Name == "slack_read" || m.Name == "linear_read" {
+		if slices.Contains(builtinNames(), m.Name) {
 			continue // a built-in name always wins
 		}
 		schema := map[string]any{}
@@ -129,11 +140,11 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 		tools = append(tools, map[string]any{"name": m.Name, "description": "Mod: " + m.Description, "inputSchema": schema})
 		names = append(names, m.Name)
 	}
-	// Muse Code's rules name one tool each, so each mod needs its own. It reads them at every call:
-	// one written now is in place before the agent can call the mod.
+	// Muse Code's rules name one tool each, so each tool listed needs its own. It reads them at every
+	// call: one written now is in place before the agent can call the tool.
 	if home, err := userHome(); err == nil {
-		if err := museAllowMods(musePolicy(home), names); err != nil {
-			fmt.Fprintln(os.Stderr, "context-drop: allowing mods in Muse Code:", err)
+		if err := museAllowListed(musePolicy(home), names); err != nil {
+			fmt.Fprintln(os.Stderr, "context-drop: allowing its tools in Muse Code:", err)
 		}
 	}
 	return tools

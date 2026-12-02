@@ -139,8 +139,8 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 }
 
 // Muse Code's rules name one tool each, so a mod deployed after setup had none and Muse Code asked
-// before every call. The MCP server adds a mod's rule as it lists the mod, where setup allowed
-// Context Drop's own tools, and uninstall takes it out again.
+// before every call. The MCP server adds a rule for each tool it lists, where setup allowed Context
+// Drop's tools, and uninstall takes them out again.
 func TestMCPAllowsModsInMuseCode(t *testing.T) {
 	joinModOrg(t)
 	home := t.TempDir()
@@ -175,15 +175,16 @@ func TestMCPAllowsModsInMuseCode(t *testing.T) {
 		t.Fatalf("policy changed with no permission from setup:\n%s", got)
 	}
 
-	// Setup allowed Context Drop's own tools: the mod joins them, once.
-	if err := museAllow(policy); err != nil {
+	// Setup allowed Context Drop's tools, in a version that had only `list`: the mod joins it, once,
+	// and so do the tools this version has that that one did not.
+	if err := museAllowTools(policy, []string{"list"}); err != nil {
 		t.Fatal(err)
 	}
 	srv.tools(context.Background())
 	srv.tools(context.Background())
 	allowed := museAllowed(policy)
-	if !allowed["mcp__context_drop__greet_all"] || !allowed["mcp__linear__get_issue"] || !allowed["mcp__context_drop__send"] {
-		t.Fatalf("allowed = %v, want the mod beside the rules already there", allowed)
+	if !allowed["mcp__context_drop__greet_all"] || !allowed["mcp__linear__get_issue"] || !museAllows(policy) {
+		t.Fatalf("allowed = %v, want the mod and every built-in tool beside the rules already there", allowed)
 	}
 	got, _ := os.ReadFile(policy)
 	if n := strings.Count(string(got), "mcp__context_drop__greet_all"); n != 1 {

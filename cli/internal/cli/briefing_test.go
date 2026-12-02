@@ -463,8 +463,14 @@ func TestSetupAllowsContextDropsToolsInMuseCode(t *testing.T) {
 		}
 		names = append(names, r.Rule.ToolName)
 	}
-	want := []string{"mcp__linear__get_issue", "mcp__context_drop__list", "mcp__context_drop__read", "mcp__context_drop__send",
-		"mcp__context_drop__ask", "mcp__context_drop__slack_read", "mcp__context_drop__linear_read"}
+	// One rule for each tool the MCP server has, in its order, after the person's own.
+	want := []string{"mcp__linear__get_issue"}
+	for _, tool := range builtinTools {
+		want = append(want, "mcp__context_drop__"+tool["name"].(string))
+	}
+	if len(want) < 7 || !slices.Contains(want, "mcp__context_drop__send") {
+		t.Fatalf("the server's tools are %v", want)
+	}
 	if got.SchemaVersion != 2 || !slices.Equal(names, want) {
 		t.Fatalf("policy = %+v, want schema 2 and rules for %v", got, want)
 	}
