@@ -134,7 +134,7 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		stop := followHere(cmd.Context(), l, said.found)
 		defer func() {
 			stop()
-			said.finish(l.whyNot())
+			said.finish(l.whyNot(), l.takenOff())
 		}()
 	}
 	status, err := runForeground(cmd.Context(), argv)
@@ -493,11 +493,15 @@ func (s *saidID) found(id string) {
 }
 
 // finish prints the session the agent ended on, if it was not the last thing said. When no session
-// was ever found it says so, with why, unless there is nothing to say (whyNot).
-func (s *saidID) finish(whyNot string) {
+// was ever found it says so, with why, unless there is nothing to say (whyNot). When a person took the
+// agent's session off the network while it ran (takenOff), it says that instead: the session is not
+// shared, whatever was printed while it was.
+func (s *saidID) finish(whyNot string, takenOff bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
+	case takenOff:
+		fmt.Fprintf(s.out, "Not shared: %s/%s was taken off the network while it ran.\n", s.machine, s.last)
 	case s.last != "" && s.last != s.said:
 		s.say(s.last)
 	case s.last == "" && whyNot != "":

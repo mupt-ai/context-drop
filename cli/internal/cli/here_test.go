@@ -307,21 +307,29 @@ func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
 // The line that ends a run says what happened: the session's ID, or why there is none to name.
 func TestTheLastLineSaysWhenNothingWasShared(t *testing.T) {
 	var out strings.Builder
-	(&saidID{out: &out, machine: "laptop"}).finish("no session of this agent was found while it ran.")
+	(&saidID{out: &out, machine: "laptop"}).finish("no session of this agent was found while it ran.", false)
 	if out.String() != "Not shared: no session of this agent was found while it ran.\n" {
 		t.Fatalf("with nothing found: %q", out.String())
 	}
 	out.Reset()
-	(&saidID{out: &out, machine: "laptop"}).finish("")
+	(&saidID{out: &out, machine: "laptop"}).finish("", false)
 	if out.String() != "" {
 		t.Fatalf("with nothing to say: %q", out.String())
 	}
 	out.Reset()
 	said := &saidID{out: &out, machine: "laptop"}
 	said.found("cx-first")
-	said.finish("ignored once a session was found")
+	said.finish("ignored once a session was found", false)
 	if out.String() != "Shared as laptop/cx-first\n" {
 		t.Fatalf("with a session: %q", out.String())
+	}
+	// Taken off while it ran: the last line says so, whatever was printed while it was shared.
+	out.Reset()
+	said = &saidID{out: &out, machine: "laptop", now: true}
+	said.found("cc-first")
+	said.finish("", true)
+	if out.String() != "Shared as laptop/cc-first\nNot shared: laptop/cc-first was taken off the network while it ran.\n" {
+		t.Fatalf("taken off: %q", out.String())
 	}
 
 	// An agent that was gone at once (it printed its help) had no session to miss.
@@ -497,11 +505,15 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 			t.Errorf("%s was shared after %s was taken off", next, first)
 		}
 	})
-	if _, _, err := executeRoot(t, "claude"); err != nil {
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if got := pool.AddedIDs(home)(); slices.Contains(got, next) || slices.Contains(got, first) {
 		t.Fatalf("added %v after the run", got)
+	}
+	if !strings.HasSuffix(errOut, "Not shared: laptop/"+first+" was taken off the network while it ran.\n") {
+		t.Fatalf("stderr = %q", errOut)
 	}
 }
 
