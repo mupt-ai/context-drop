@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,6 +200,7 @@ func TestFollowNotesTheProcessOfASessionSharedEarlierOrResumed(t *testing.T) {
 }
 
 // lineage is a provider whose sessions came from the ones it is told, nearest first.
+// Every link in it is a fork unless its name says it is the same conversation under a new ID.
 type lineage struct {
 	agents.Provider
 	from map[string][]string
@@ -206,7 +208,13 @@ type lineage struct {
 
 func (lineage) Kind() string { return agents.Claude }
 
-func (l lineage) Ancestors(_ *agents.Env, s agents.Session) []string { return l.from[s.NativeID] }
+func (l lineage) Ancestors(_ *agents.Env, s agents.Session) []agents.Ancestor {
+	var out []agents.Ancestor
+	for _, native := range l.from[s.NativeID] {
+		out = append(out, agents.Ancestor{NativeID: native, Fork: !strings.HasPrefix(native, "cleared-")})
+	}
+	return out
+}
 
 func TestFollowAddsWhatContinuesAnAddedSessionUnlessItWasTakenOff(t *testing.T) {
 	home, ctx := t.TempDir(), context.Background()
@@ -317,16 +325,24 @@ func TestFollowRecordsWhatEachAddedSessionCarriesOn(t *testing.T) {
 		t.Fatalf("processes = %+v, want 42 holding the third session, and the fork's own", procs)
 	}
 
-	// Taking the first one off means all of it.
-	got := CarriedOn(list, id("first"))
-	slices.Sort(got)
-	all := []string{id("second"), id("third"), id("fork")}
-	slices.Sort(all)
-	if !slices.Equal(got, all) {
-		t.Fatalf("CarriedOn(first) = %v, want %v", got, all)
+	if forked := slices.IndexFunc(list, func(a AddedAgent) bool { return a.ID == id("fork") }); forked < 0 || !list[forked].Fork {
+		t.Fatalf("the fork is not marked as one: %+v", list)
 	}
-	if got := CarriedOn(list, id("third")); len(got) != 0 {
-		t.Fatalf("CarriedOn(third) = %v, want nothing: it is the newest", got)
+
+	// first, second and third are one conversation: taking any of them off means all three. The fork
+	// is its own.
+	chat := []string{id("first"), id("second"), id("third")}
+	for _, one := range chat {
+		got := append(SameChat(list, one), one)
+		slices.Sort(got)
+		want := slices.Clone(chat)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("SameChat(%s) and itself = %v, want %v", one, got, want)
+		}
+	}
+	if got := SameChat(list, id("fork")); len(got) != 0 {
+		t.Fatalf("SameChat(fork) = %v, want nothing: a fork is a conversation of its own", got)
 	}
 }
 
@@ -400,5 +416,45 @@ func TestFollowDoesNotShareTheAgentsASharedAgentStarts(t *testing.T) {
 	}
 	if procs, _ := LoadProcesses(home); len(procs) != 1 || procs[0].PID != 12 || procs[0].Launcher {
 		t.Fatalf("processes = %+v, want the shared agent's own, not a launcher", procs)
+	}
+}
+
+// Taking any ID of a conversation off takes all of it off, in either direction, and leaves its forks.
+func TestTakingOffAnyIDOfAConversationTakesItAllAndLeavesItsForks(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	ended := func(string) bool { return false }
+	// a was shared; the agent cleared into b, then c; f was forked from b.
+	seed := []AddedAgent{{ID: "a", Added: now}, {ID: "b", Added: now, From: "a"}, {ID: "c", Added: now, From: "b"}, {ID: "f", Added: now, From: "b", Fork: true}}
+	for _, take := range []string{"a", "b", "c"} {
+		home := t.TempDir()
+		if err := updateAdded(home, func(f *addedFile) bool { f.Agents = slices.Clone(seed); return true }); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveShared(home, ended, now, SharedChange{Remove: []string{take}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := AddedIDs(home)(); !slices.Equal(got, []string{"f"}) {
+			t.Errorf("unshare %s: added = %v, want only the fork", take, got)
+		}
+		f, _ := loadAddedFile(home)
+		var removed []string
+		for _, r := range f.Removed {
+			removed = append(removed, r.ID)
+		}
+		slices.Sort(removed)
+		if !slices.Equal(removed, []string{"a", "b", "c"}) {
+			t.Errorf("unshare %s: remembered as taken off %v, want a, b and c", take, removed)
+		}
+	}
+	// And the fork taken off leaves the conversation it came from.
+	home := t.TempDir()
+	if err := updateAdded(home, func(f *addedFile) bool { f.Agents = slices.Clone(seed); return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveShared(home, ended, now, SharedChange{Remove: []string{"f"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("unshare f: added = %v, want a, b and c", got)
 	}
 }
