@@ -385,6 +385,10 @@ tr.transcript td { height: auto; padding: 0; background: hsl(var(--background));
 .conn-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .conn-about { line-height: 22px; color: hsl(var(--muted-foreground)); }
 .conn-line { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+/* Something left to run on a connection that is on. */
+.conn-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.025); }
+.conn-next p { flex: 1 1 240px; font-size: 13px; line-height: 20px; }
+.conn-next .copy { flex: 1 1 100%; }
 .conn-does { display: grid; gap: 8px; }
 .conn-does li { display: flex; gap: 10px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 .conn-does .icon { margin-top: 2px; color: hsl(var(--brand)); }

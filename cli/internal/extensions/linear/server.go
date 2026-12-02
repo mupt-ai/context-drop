@@ -580,5 +580,9 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	if in.UserName != "" {
 		detail += " · as " + in.UserName
 	}
-	return extensions.Summary{Title: "Linear", Connected: true, Detail: detail}
+	facts := []extensions.Fact{{Label: "Workspace", Value: in.Name}}
+	if in.UserName != "" {
+		facts = append(facts, extensions.Fact{Label: "Comments As", Value: in.UserName})
+	}
+	return extensions.Summary{Title: "Linear", Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
 }

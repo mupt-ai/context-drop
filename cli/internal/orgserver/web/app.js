@@ -675,8 +675,12 @@ function connection(i, owner) {
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
   const about = known.about ? el("p", { class: "conn-about" }, known.about) : null;
-  const facts = i.facts && i.facts.length
-    ? el("div", { class: "rows" }, i.facts.map((f) => el("div", { class: "row" }, el("span", { class: "faint" }, f.label), el("strong", {}, f.value))))
+  // What the server lists about it, then when it was connected and by whom; an older server says it
+  // all in one line.
+  const listed = (i.facts || []).map((f) => [f.label, f.value]);
+  if (listed.length && i.since) listed.push(["Connected", day(i.since) + (i.by ? " by " + i.by : "")]);
+  const facts = listed.length
+    ? el("div", { class: "rows" }, listed.map(([label, value]) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))))
     : i.detail ? el("p", { class: "conn-line" }, i.detail) : null;
   if (!i.connected) {
     return el("div", { class: "conn-open" }, top, about,
@@ -684,8 +688,11 @@ function connection(i, owner) {
       facts,
       i.setup ? block(connect ? "Or From a Terminal" : "Connect From a Terminal", copyRow(i.setup)) : null);
   }
-  return el("div", { class: "conn-open" }, top, about, facts,
-    i.setup ? block("Next Step", copyRow(i.setup), connect ? el("div", {}, connect) : null) : null,
+  // Connected, with something still to run: the server's sentence says what for.
+  const next = !i.setup ? null : el("div", { class: "conn-next" },
+    el("p", {}, i.setup_note || "One step is left."),
+    connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
+  return el("div", { class: "conn-open" }, top, about, next, facts,
     known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
     owner ? el("div", { class: "conn-off" },
       el("p", {}, "Disconnecting stops agents in " + state.org + " from reaching " + i.title + "."),

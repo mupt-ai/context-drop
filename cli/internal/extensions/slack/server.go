@@ -1031,6 +1031,7 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	if st.App != nil {
 		out.Link, out.LinkText = "https://api.slack.com/apps/"+st.App.AppID+"/general", "Edit App"
 	}
+	app := "" // the app the workspace has, as the dashboard names it
 	// An owner installs the org's own app from the dashboard, as `slack install` does.
 	out.Connect = e.canInstall(org)
 	switch {
@@ -1043,32 +1044,54 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	case werr == nil && in.AppID == "":
 		out.Connected = true
 		out.Detail = in.TeamName + " · shared app"
+		app = "Shared App"
 		out.Setup = "context-drop slack setup --name 'Your Agents'"
+		out.SetupNote = "Optional: make the org its own Slack app, with a name and picture you choose."
 		if st.App != nil {
 			out.Setup = "context-drop slack install"
+			out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 		}
 	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
 		out.Connected = true
 		out.Detail = fmt.Sprintf("%s · “%s” not installed yet", in.TeamName, st.App.Name)
 		out.Setup = "context-drop slack install"
+		out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 	case werr == nil:
 		out.Connected = true
 		out.Detail = in.TeamName
 		if st.App != nil {
 			out.Detail += fmt.Sprintf(" · “%s”", st.App.Name)
+			app = st.App.Name
 		}
 	case st.App != nil:
 		out.Detail = fmt.Sprintf("“%s” not installed yet", st.App.Name)
 		out.Setup = "context-drop slack install"
+		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
 		out.Setup = "context-drop slack setup --name 'Your Agents'"
 	}
 	if out.Connected {
+		reach := "Anyone in the Workspace"
 		if in.Restricted {
 			out.Detail += " · linked people only"
+			reach = "Linked People Only"
 		} else {
 			out.Detail += " · open to the workspace"
 		}
+		out.Facts = []extensions.Fact{{Label: "Workspace", Value: in.TeamName}}
+		if app != "" {
+			out.Facts = append(out.Facts, extensions.Fact{Label: "App", Value: app})
+		}
+		out.Facts = append(out.Facts, extensions.Fact{Label: "Who Reaches Agents", Value: reach})
+		out.Since, out.By = in.InstalledAt, in.InstalledBy
 	}
 	return out
+}
+
+// notInstalled says the org's own app is made but not in the workspace, or in none yet.
+func notInstalled(app, team string) string {
+	if team == "" {
+		return fmt.Sprintf("“%s” isn't installed in a workspace yet.", app)
+	}
+	return fmt.Sprintf("“%s” isn't installed in %s yet.", app, team)
 }

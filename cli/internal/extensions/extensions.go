@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -78,6 +79,19 @@ type Summary struct {
 	Connect  bool   `json:"connect,omitempty"`
 	Link     string `json:"link,omitempty"`
 	LinkText string `json:"link_text,omitempty"`
+	// SetupNote says in a sentence what Setup is for, when Connected alone doesn't.
+	SetupNote string `json:"setup_note,omitempty"`
+	// Facts are what the dashboard lists about a connection that is on, such as its workspace; Since
+	// and By are when it was connected and by whom, a person or a machine.
+	Facts []Fact    `json:"facts,omitempty"`
+	Since time.Time `json:"since,omitzero"`
+	By    string    `json:"by,omitempty"`
+}
+
+// Fact is one thing about a connection, under a label.
+type Fact struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // Caller is who made a request: a machine in an org, or a running mod.
