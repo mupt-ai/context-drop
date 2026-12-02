@@ -668,7 +668,7 @@ function connection(i, owner) {
   const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
   const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
   const top = el("div", { class: "conn-top" },
-    known.logo ? el("span", { class: "conn-mark" }, icon(known.logo)) : null,
+    known.logo ? el("span", { class: "conn-mark" }, icon(known.logo, "conn-logo")) : null,
     el("div", { class: "conn-name" }, el("h2", {}, i.title), i.connected ? status("online", "Connected") : status("offline", "Not Connected")),
     el("div", { class: "conn-acts" },
       known.docs ? out(known.docs, "Docs") : null,
