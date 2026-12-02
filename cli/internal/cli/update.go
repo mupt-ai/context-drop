@@ -84,9 +84,9 @@ func linkShortName(cmd *cobra.Command, target string) {
 }
 
 // giveShortName links cdrop beside the binary the daemon runs, if there is none. An update made by a
-// binary from before cdrop (v0.18 and earlier) installs the new binary without it, then restarts the
-// daemon onto that binary: the daemon is the first of the new binary to run, so it adds the name, and
-// one update is enough. A cdrop that is another program, or a binary in a folder this user cannot
+// binary that predates cdrop installs the new binary without it, then restarts the daemon onto that
+// binary: the daemon is the first of the new binary to run, so it adds the name, and one update is
+// enough. A cdrop that is another program, or a binary in a folder this user cannot
 // write to, is left as it is, without a word: the daemon starts again at every login.
 func giveShortName(log *slog.Logger) {
 	exe, err := daemonExe()
