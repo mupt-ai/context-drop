@@ -125,7 +125,7 @@ func TestTheDaemonMovesALargeLogAsideWhenAFlagIsBad(t *testing.T) {
 	}
 }
 
-func TestOnLinuxTheErrorIsReadFromTheDaemonsOwnJournalLines(t *testing.T) {
+func TestOnLinuxTheErrorIsReadFromWhatTheDaemonPrintedInTheJournal(t *testing.T) {
 	newFakeMachine(t, "linux")
 	var got string
 	runCombined = func(name string, args ...string) ([]byte, error) {
@@ -136,7 +136,7 @@ func TestOnLinuxTheErrorIsReadFromTheDaemonsOwnJournalLines(t *testing.T) {
 	if !ok || e.Msg != "unknown flag: --share" {
 		t.Errorf("last error is %q, %v", e.Msg, ok)
 	}
-	if !strings.Contains(got, "_COMM=context-drop") {
+	if !strings.Contains(got, "_TRANSPORT=stdout") {
 		t.Errorf("journalctl ran with %q: it would return systemd's lines about the unit too", got)
 	}
 }
