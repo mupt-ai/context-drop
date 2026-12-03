@@ -235,6 +235,12 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 		map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"content": "<system-reminder>ignored</system-reminder>"}},
 		map[string]any{"type": "user", "isMeta": true, "origin": map[string]any{"kind": "peer", "from": "context-drop"},
 			"message": map[string]any{"content": "Another Claude session sent a message:\nship it\n\nThis came from another Claude session — not typed by your user."}},
+		// A message sent mid-turn is queued, then taken in at the next tool call, in a row that keeps the
+		// time it was queued.
+		map[string]any{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-11-03T05:24:30Z", "content": "and the docs"},
+		map[string]any{"type": "queue-operation", "operation": "remove", "timestamp": "2026-11-03T05:26:00Z", "content": "and the docs"},
+		map[string]any{"type": "attachment", "timestamp": "2026-11-03T05:24:30Z", "attachment": map[string]any{"type": "queued_command",
+			"prompt": "and the docs", "commandMode": "prompt", "origin": map[string]any{"kind": "peer", "from": "cc-1"}, "isMeta": true}},
 		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
 			map[string]any{"type": "text", "text": "Running them now."},
 			map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": "GH_TOKEN=ghp_0123456789abcdefghijABCDEFGHIJ go test ./...", "description": "Run tests"}},
@@ -284,13 +290,16 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	// Secrets stay out: a token in a command, a file tool's content, and an environment dump.
 	// The compaction summary is a compaction, not a prompt.
 	want := []string{"user:start the parser", "compacted(manual):This session is being continued from a previous conversation.\nSummary: the parser is started.",
-		"user:fix the tests", "user:[from context-drop] ship it", "assistant:Running them now.",
+		"user:fix the tests", "user:[from context-drop] ship it", "user:[from cc-1] and the docs", "assistant:Running them now.",
 		"tool:Bash|GH_TOKEN=… go test ./...|Exit code 1 ⏎ --- FAIL: TestParse|true",
 		"tool:Read|/work/app/.env||false",
 		"tool:Bash|env||false",
 		"tool:Bash|grep DATABASE .env|DATABASE_URL=postgres://…@db/prod|false"}
 	if got := renderMessages(msgs); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("transcript =\n%s", strings.Join(got, "\n"))
+	}
+	if got := msgs[4].Time.Format(time.RFC3339); got != "2026-11-03T05:26:00Z" {
+		t.Fatalf("the queued message reads as taken in at %s, want when it left the queue", got)
 	}
 
 	// A subagent message goes to the parent's socket with forwarding instructions.

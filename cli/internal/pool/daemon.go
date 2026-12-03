@@ -168,6 +168,12 @@ func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
 			return nil, err
 		}
 		return d.Local.Ask(ctx, in)
+	case "seen":
+		var in LocalSeen
+		if err := json.Unmarshal(call.Input, &in); err != nil {
+			return nil, err
+		}
+		return d.Local.Seen(ctx, in)
 	}
 	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", call.Name)
 }

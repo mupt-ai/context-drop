@@ -105,6 +105,7 @@ func (s *Server) Run(ctx context.Context) {
 		go s.relay.listen(ctx)
 		go s.relay.pickUp(ctx)
 	}
+	go s.watchReceipts(ctx)
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
 	sweep := time.NewTicker(10 * time.Minute)
@@ -128,6 +129,9 @@ func (s *Server) Run(ctx context.Context) {
 				s.log.Warn("sweep", "err", err)
 			}
 			if err := s.store.sweepChat(s.ChatKept); err != nil {
+				s.log.Warn("sweep", "err", err)
+			}
+			if err := s.store.sweepReceipts(); err != nil {
 				s.log.Warn("sweep", "err", err)
 			}
 		}
@@ -217,7 +221,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	}
 	s.registerTailnet(mux)
 	for _, e := range s.Extensions {
-		if err := e.Register(mux, host{s}); err != nil {
+		if err := e.Register(mux, host{s: s, ext: e.Name()}); err != nil {
 			s.log.Error("extension is off", "extension", e.Name(), "err", err)
 		}
 	}
@@ -994,7 +998,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			if batch != "" {
 				m.Batch, m.BatchSize = batch, len(targets)
 			}
-			s.keepMessage(c.org, m)
+			s.keepSent(c.org, m, results[i])
 		}
 	}
 	if len(results) == 1 && results[0].Error != nil && in.Target.ID != "" {

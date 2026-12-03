@@ -60,6 +60,10 @@ func (r *remoteMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult
 	return pool.AskResult{ID: "devbox/" + in.ID, Answer: "yes, from a copy of " + in.ID}, nil
 }
 
+func (r *remoteMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+	return pool.SeenResult{At: make([]int64, len(in.Messages))}, nil
+}
+
 func (r *remoteMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

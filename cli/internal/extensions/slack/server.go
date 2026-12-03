@@ -996,9 +996,16 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
+	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
+	// may be after the agent's current tool call or turn.
+	react := func(method, name string) {
+		_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": name})
+	}
+	react("add", reactDelivered)
+	watch := extensions.Watch{Message: ev.Channel + "/" + ev.TS, Conversation: ev.Channel + "/" + ev.ThreadTS}
 	var failed, gone []string
 	for _, id := range agents {
-		perr := e.host.Deliver(ctx, org, id, text, member.Name+" on Slack")
+		perr := e.host.DeliverWatched(ctx, org, id, text, member.Name+" on Slack", watch)
 		switch {
 		case perr == nil:
 		case perr.Code == "not_found":
@@ -1010,7 +1017,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		}
 	}
 	if len(gone) > 0 {
-		if err := e.unroute(org, ev.Channel, ev.ThreadTS, dm, gone); err != nil {
+		if _, err := e.unroute(org, ev.Channel, ev.ThreadTS, dm, gone); err != nil {
 			e.host.Log().Warn("slack unroute", "err", err)
 		}
 		notice(endedNotice(gone, len(gone) == len(agents)))
@@ -1018,9 +1025,99 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if len(failed) > 0 {
 		notice("Not delivered to " + strings.Join(failed, ", ") + ".")
 	}
-	if len(failed)+len(gone) < len(agents) {
-		_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": "eyes"})
+	if len(failed)+len(gone) == len(agents) {
+		react("remove", reactDelivered)
 	}
+}
+
+// What a person's message shows: handed to the agents, and taken in by one of them.
+const (
+	reactDelivered = "incoming_envelope"
+	reactRead      = "eyes"
+)
+
+// Receipts tells people what came of their messages: 👀 on a message when an agent takes it in, and,
+// once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
+// has done one or the other, when any took it in.
+func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt) {
+	cl, _, perr := e.client(org)
+	if perr != nil {
+		return
+	}
+	post := func(conv, text string) {
+		channel, thread, _ := strings.Cut(conv, "/")
+		args := map[string]any{"channel": channel, "text": text}
+		if thread != "" {
+			args["thread_ts"] = thread
+		}
+		_, _ = cl.Call(ctx, "chat.postMessage", args)
+	}
+	slow := map[string][]extensions.Receipt{}
+	var convs []string
+	for _, r := range rs {
+		channel, ts, _ := strings.Cut(r.Message, "/")
+		react := func(method, name string) {
+			_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
+		}
+		switch r.State {
+		case extensions.ReceiptRead:
+			react("add", reactRead)
+		case extensions.ReceiptSlow:
+			if slow[r.Conversation] == nil {
+				convs = append(convs, r.Conversation)
+			}
+			slow[r.Conversation] = append(slow[r.Conversation], r)
+			continue
+		case extensions.ReceiptEnded:
+			_, thread, _ := strings.Cut(r.Conversation, "/")
+			// Slack's DM channels start with D; a DM is one conversation, threads and all (see unroute).
+			dm := strings.HasPrefix(channel, "D")
+			changed, err := e.unroute(org, channel, thread, dm, []string{r.Agent})
+			if err != nil {
+				e.host.Log().Warn("slack unroute", "err", err)
+			}
+			if changed {
+				// Who is left to hear a reply, as deliver finds them.
+				left := e.routed(org, channel, thread)
+				if len(left) == 0 && dm {
+					left = e.routed(org, channel, "")
+				}
+				post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
+			}
+		}
+		if r.Waiting == 0 && r.Read > 0 {
+			react("remove", reactDelivered)
+		}
+	}
+	for _, conv := range convs {
+		lines := make([]string, len(slow[conv]))
+		for i, r := range slow[conv] {
+			lines[i] = slowNotice(r.Agent, r.Status)
+		}
+		post(conv, strings.Join(lines, "\n"))
+	}
+}
+
+// slowNotice says why an agent has not taken in a message yet, from what it is doing.
+func slowNotice(agent, status string) string {
+	switch status {
+	case "working":
+		return fmt.Sprintf("`%s` is busy with a long task and will see your message when it finishes.", agent)
+	case "blocked":
+		return fmt.Sprintf("`%s` is waiting on someone at its terminal (a permission prompt or a question) and will see your message after that.", agent)
+	case pool.StatusOffline:
+		return fmt.Sprintf("`%s` hasn't seen your message yet, and its machine is offline, so it can't say when it will.", agent)
+	}
+	return fmt.Sprintf("`%s` hasn't seen your message yet, though it doesn't look busy.", agent)
+}
+
+// unseenNotice tells a person that an agent ended before it saw their message; all is set when no
+// agent is left in the conversation to hear them.
+func unseenNotice(agent string, all bool) string {
+	if all {
+		return fmt.Sprintf("`%s` ended before it saw your message, so no agent will see replies here.", agent)
+	}
+	return fmt.Sprintf("`%s` ended before it saw your message and won't see replies here; the other agents still will.", agent)
 }
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
