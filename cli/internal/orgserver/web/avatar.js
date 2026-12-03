@@ -95,8 +95,8 @@ window.machineMark = machineMark;
 // most PHOTO_SIDE pixels a side, or to null if they cancel. Nothing is sent until then: the caller
 // uploads what it resolves to. The server draws it again; this keeps the upload small. A file that
 // can't be a photo, or that the browser can't open, rejects before the crop opens. round shows the
-// square as the circle a person's photo is cut to.
-async function cropPhoto(file, round) {
+// square as the circle a person's photo is cut to; opener has the focus back when the crop closes.
+async function cropPhoto(file, round, opener) {
   const bad = photoFileError(file);
   if (bad) throw new Error(bad);
   let bmp;
@@ -108,7 +108,7 @@ async function cropPhoto(file, round) {
   // A JPEG has no see-through parts; anything else might.
   const type = file.type === "image/jpeg" ? "image/jpeg" : "image/png";
   try {
-    const side = await cropDialog(bmp, round);
+    const side = await cropDialog(bmp, round, opener);
     if (!side) return null;
     const out = Math.min(PHOTO_SIDE, Math.round(side.size));
     const canvas = el("canvas", { width: String(out), height: String(out) });
@@ -125,8 +125,8 @@ async function cropPhoto(file, round) {
 
 // cropDialog shows a picture filling a square, to drag and zoom, and resolves to the square kept, in
 // the picture's own pixels ({x, y, size}), or to null. It opens over any dialog already open. At first
-// it keeps the middle, as large as fits.
-function cropDialog(bmp, round) {
+// it keeps the middle, as large as fits. Closing it gives the focus back to opener.
+function cropDialog(bmp, round, opener) {
   const MAX_ZOOM = 4;
   const w = bmp.width, h = bmp.height, short = Math.min(w, h);
   let zoom = 1, cx = w / 2, cy = h / 2; // the zoom, and the picture's pixel at the middle of the frame
@@ -205,7 +205,7 @@ function cropDialog(bmp, round) {
   frame.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY * 0.002)); }, { passive: false });
   frame.addEventListener("keydown", (e) => {
     const step = e.shiftKey ? 40 : 8;
-    const keys = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    const keys = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }; // as a drag that way
     if (keys[e.key]) move(...keys[e.key]);
     else if (e.key === "+" || e.key === "=") setZoom(zoom * 1.1);
     else if (e.key === "-" || e.key === "_") setZoom(zoom / 1.1);
@@ -216,7 +216,6 @@ function cropDialog(bmp, round) {
   slider.addEventListener("input", () => setZoom(Number(slider.value)));
   const resized = new ResizeObserver(redraw);
 
-  const opener = document.activeElement;
   return new Promise((done) => {
     let result = null;
     const finish = (r) => { result = r; dialog.close(); };
@@ -257,14 +256,15 @@ async function sendPhoto(path, blob) {
 
 // pickPhoto asks for a picture with the system's file picker, has the person crop it, and gives use a
 // function that returns the square they kept, or throws why the picture couldn't be used. Nothing is
-// given when they cancel. round crops to the circle a person's photo shows as.
-function pickPhoto(use, round) {
+// given when they cancel. from is the button that asked, which has the focus back after the crop.
+// round crops to the circle a person's photo shows as.
+function pickPhoto(from, use, round) {
   const input = el("input", { type: "file", accept: PHOTO_TYPES.join(",") + ",.heic,.heif", hidden: "" });
   input.addEventListener("change", () => {
     const file = input.files && input.files[0];
     input.remove();
     if (!file) return;
-    cropPhoto(file, round).then((blob) => { if (blob) use(async () => blob); }, (e) => use(async () => { throw e; }));
+    cropPhoto(file, round, from).then((blob) => { if (blob) use(async () => blob); }, (e) => use(async () => { throw e; }));
   });
   input.addEventListener("cancel", () => input.remove());
   document.body.append(input);
@@ -327,7 +327,7 @@ function changeProfilePhoto(button, action) {
 
 const profileUpload = document.getElementById("settings-photo-upload");
 const profileRemove = document.getElementById("settings-photo-remove");
-profileUpload.addEventListener("click", () => pickPhoto((photo) => changeProfilePhoto(profileUpload, async () =>
+profileUpload.addEventListener("click", () => pickPhoto(profileUpload, (photo) => changeProfilePhoto(profileUpload, async () =>
   (await sendPhoto("me/photo", await photo())).photo), true));
 profileRemove.addEventListener("click", () => changeProfilePhoto(profileRemove, async () => {
   await api("DELETE", "me/photo");
@@ -566,7 +566,7 @@ function machinePhotoDialog(name) {
         apply(choice, () => choice === "computer" ? api("DELETE", path) : api("POST", path, { preset: choice }));
       })),
       tile("upload", uploaded ? picture(m.photo, icon("image")) : picture("", icon("plus"), "add"), uploaded ? "Replace" : "Upload",
-        (button, text) => pickPhoto((photo) => {
+        (button, text) => pickPhoto(button, (photo) => {
           if (busy) return;
           text.textContent = "Uploading…";
           apply("upload", async () => sendPhoto(path, await photo()));
@@ -666,7 +666,7 @@ document.getElementById("org-name-form").addEventListener("submit", (e) => {
 const orgUpload = document.getElementById("org-photo-upload");
 const orgRemove = document.getElementById("org-photo-remove");
 const orgChange = document.getElementById("org-photo-change");
-for (const b of [orgUpload, orgChange]) b.addEventListener("click", () => pickPhoto((photo) => changeOrg(b, async () =>
+for (const b of [orgUpload, orgChange]) b.addEventListener("click", () => pickPhoto(b, (photo) => changeOrg(b, async () =>
   sendPhoto(inOrg("org/photo"), await photo()))));
 orgRemove.addEventListener("click", () => changeOrg(orgRemove, () => api("DELETE", inOrg("org/photo"))));
 
