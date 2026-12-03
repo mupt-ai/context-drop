@@ -218,7 +218,7 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(300 * time.Millisecond):
+		case <-time.After(submitPause):
 		}
 		if m.press(ctx, env, *s.Location, key) != nil {
 			return nil
