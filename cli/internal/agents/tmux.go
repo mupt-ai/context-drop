@@ -105,6 +105,9 @@ func (tmuxMux) capture(ctx context.Context, env *Env, at Location, lines int) (s
 }
 
 // submit types text as a literal paste and presses Enter.
+// submitPause is the time between typing a message into a pane and pressing Enter.
+var submitPause = 300 * time.Millisecond
+
 func (m tmuxMux) submit(ctx context.Context, env *Env, at Location, text string) error {
 	if at.Pane == "" {
 		return fmt.Errorf("session is not running in a tmux pane")
@@ -115,7 +118,7 @@ func (m tmuxMux) submit(ctx context.Context, env *Env, at Location, text string)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(submitPause):
 	}
 	return m.press(ctx, env, at, "enter")
 }

@@ -24,8 +24,13 @@ func (openCodeProvider) Kind() string { return OpenCode }
 type openCodeSession struct {
 	ID       string `json:"id"`
 	ParentID string `json:"parentID"`
-	Title    string `json:"title"`
-	Time     struct {
+	// Fork names the session this one was forked from (/fork, `opencode run --fork`). A subagent's
+	// session has ParentID instead and no Fork.
+	Fork *struct {
+		SessionID string `json:"sessionID"`
+	} `json:"fork"`
+	Title string `json:"title"`
+	Time  struct {
 		Created float64 `json:"created"`
 		Updated float64 `json:"updated"`
 		Viewed  float64 `json:"viewed"`
@@ -161,6 +166,9 @@ func (p openCodeProvider) Discover(ctx context.Context, env *Env) ([]Session, er
 		}
 		seen := millis(maxFloat(s.Time.Viewed, s.Time.Updated))
 		return !seen.Before(start.Add(-5 * time.Second))
+	}
+	for _, oc := range list.Data {
+		openCodeRememberFork(oc)
 	}
 	var sessions []Session
 	for _, oc := range list.Data {

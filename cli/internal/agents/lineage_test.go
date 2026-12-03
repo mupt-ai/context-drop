@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,4 +144,110 @@ func TestAncestorIDsSaysHowEachStepWasTaken(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("links = %v, want %v", got, want)
 	}
+}
+
+// Codex, Pi and Muse Code each say in a fork's own file which session it came from. Each link is a
+// fork, and a fork of a fork leads back through both.
+func TestForksOfCodexPiMuseAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
+	home := t.TempDir()
+	write := func(rel, first string) string {
+		t.Helper()
+		path := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(first+"\n"+`{"type":"message"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	env := &Env{Home: home, Getenv: func(string) string { return "" }}
+	forks := func(got []Ancestor, want ...string) {
+		t.Helper()
+		var ids []string
+		for _, a := range got {
+			if !a.Fork {
+				t.Errorf("%s is not marked a fork", a.NativeID)
+			}
+			ids = append(ids, a.NativeID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("ancestors = %v, want %v", ids, want)
+		}
+	}
+
+	// Codex: forked_from_id in the rollout's session_meta, as `codex fork` writes it.
+	write(".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-root.jsonl", `{"type":"session_meta","payload":{"id":"root"}}`)
+	write(".codex/sessions/2026/12/01/rollout-2026-12-01T11-00-00-mid.jsonl", `{"type":"session_meta","payload":{"id":"mid","forked_from_id":"root"}}`)
+	leaf := write(".codex/sessions/2026/12/01/rollout-2026-12-01T12-00-00-leaf.jsonl", `{"type":"session_meta","payload":{"id":"leaf","forked_from_id":"mid"}}`)
+	forks(codexProvider{}.Ancestors(env, Session{Agent: Codex, NativeID: "leaf", Transcript: leaf}), "mid", "root")
+	forks(codexProvider{}.Ancestors(env, Session{Agent: Codex, NativeID: "root", Transcript: filepath.Join(home, ".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-root.jsonl")}))
+
+	// Pi: parentSession in the header, the path of the session it was forked from.
+	piRoot := write("pi/root.jsonl", `{"type":"session","version":3,"id":"pi-root"}`)
+	piMid := write("pi/mid.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"pi-mid","parentSession":%q}`, piRoot))
+	piLeaf := write("pi/leaf.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"pi-leaf","parentSession":%q}`, piMid))
+	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "pi-leaf", Transcript: piLeaf}), "pi-mid", "pi-root")
+	// A parent whose file is gone ends the chain there.
+	orphan := write("pi/orphan.jsonl", `{"type":"session","version":3,"id":"pi-orphan","parentSession":"/nowhere/gone.jsonl"}`)
+	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "pi-orphan", Transcript: orphan}))
+
+	// A chain is followed to its end however long it is, and records that loop still end.
+	var long []string
+	prev := write("pi/long-0.jsonl", `{"type":"session","version":3,"id":"pi-long-0"}`)
+	for i := 1; i <= 40; i++ {
+		long = append([]string{fmt.Sprintf("pi-long-%d", i-1)}, long...)
+		prev = write(fmt.Sprintf("pi/long-%d.jsonl", i), fmt.Sprintf(`{"type":"session","version":3,"id":"pi-long-%d","parentSession":%q}`, i, prev))
+	}
+	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "pi-long-40", Transcript: prev}), long...)
+	loopA, loopB := filepath.Join(home, "pi/loop-a.jsonl"), filepath.Join(home, "pi/loop-b.jsonl")
+	write("pi/loop-a.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"pi-loop-a","parentSession":%q}`, loopB))
+	write("pi/loop-b.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"pi-loop-b","parentSession":%q}`, loopA))
+	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "pi-loop-a", Transcript: loopA}), "pi-loop-b")
+	write(".codex/sessions/2026/12/01/rollout-2026-12-01T13-00-00-cx-a.jsonl", `{"type":"session_meta","payload":{"id":"cx-a","forked_from_id":"cx-b"}}`)
+	cxB := write(".codex/sessions/2026/12/01/rollout-2026-12-01T13-00-01-cx-b.jsonl", `{"type":"session_meta","payload":{"id":"cx-b","forked_from_id":"cx-a"}}`)
+	forks(codexProvider{}.Ancestors(env, Session{Agent: Codex, NativeID: "cx-b", Transcript: cxB}), "cx-a")
+
+	// Muse Code: a session.fork.created record first, naming its source.
+	write(".local/share/muse/sessions/2026/12/01/muse-root/session.jsonl", `{"record_type":"session.created","payload":{}}`)
+	museFork := write(".local/share/muse/sessions/2026/12/01/muse-fork/session.jsonl",
+		`{"record_type":"session.fork.created","payload":{"fork_session_id":"muse-fork","source_session_id":"muse-root"}}`)
+	forks(museProvider{}.Ancestors(env, Session{Agent: Muse, NativeID: "muse-fork", Transcript: museFork}), "muse-root")
+
+	// OpenCode: fork.sessionID in the session's info. Discover remembers what the list said; a
+	// session not in it is asked for. A subagent has parentID and no fork.
+	// openCodeForks is process-wide; start and end this case with it empty.
+	openCodeForks.Clear()
+	t.Cleanup(openCodeForks.Clear)
+	var asked []string
+	ocEnv := &Env{Home: home, Getenv: func(string) string { return "" },
+		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			asked = append(asked, strings.Join(args, " "))
+			if strings.Join(args, " ") == "api GET /api/session/oc-root" {
+				return []byte(`{"data":{"id":"oc-root"}}`), nil
+			}
+			return nil, os.ErrNotExist
+		}}
+	var listed struct {
+		Data []openCodeSession `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(`{"data":[
+		{"id":"oc-leaf","fork":{"sessionID":"oc-mid","boundary":{"type":"through","messageID":"msg_1"}}},
+		{"id":"oc-mid","fork":{"sessionID":"oc-root","boundary":{"type":"through","messageID":"msg_0"}}},
+		{"id":"oc-sub","parentID":"oc-mid"}]}`), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, oc := range listed.Data {
+		openCodeRememberFork(oc)
+	}
+	forks(openCodeProvider{}.Ancestors(ocEnv, Session{Agent: OpenCode, NativeID: "oc-leaf"}), "oc-mid", "oc-root")
+	if !slices.Equal(asked, []string{"api GET /api/session/oc-root"}) {
+		t.Errorf("asked OpenCode %v, want only the session not listed", asked)
+	}
+	forks(openCodeProvider{}.Ancestors(ocEnv, Session{Agent: OpenCode, NativeID: "oc-sub"}))
+	forks(openCodeProvider{}.Ancestors(ocEnv, Session{Agent: OpenCode, NativeID: "oc-gone"}))
+
+	// Subagents and sessions with no file yet say nothing.
+	forks(codexProvider{}.Ancestors(env, Session{Agent: Codex, NativeID: "leaf", Transcript: leaf, Subagent: true}))
+	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "x"}))
 }

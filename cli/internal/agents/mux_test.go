@@ -156,6 +156,21 @@ const (
   2. No, quit
 
   Press enter to continue`
+	museTrust = `
+Do you trust this workspace?
+
+Workspace:
+/tmp/x
+
+Trusting allows project-local skills, rules, hooks, and plugin config to load
+before the model runs.
+
+Only trust this workspace when you trust its contents.
+
+⟩ 1  Trust and continue
+  2  Quit
+
+Use Up/Down or 1/2, then Enter. Esc quits.`
 	codexReady = `
   >_ OpenAI Codex (v0.167.1)
 
@@ -173,6 +188,8 @@ func TestFirstRunScreens(t *testing.T) {
 		{codexTrust, ScreenTrust, "enter"},
 		{"Do you trust the files in this folder?\n❯ 1. Yes, allow Codex to work in this folder without asking for approval", ScreenTrust, ""},
 		{"Select login method:\n❯ 1. Claude account with subscription", ScreenSetup, ""},
+		{museTrust, ScreenTrust, "enter"},
+		{strings.Replace(museTrust, "⟩ 1  Trust and continue\n  2  Quit", "  1  Trust and continue\n⟩ 2  Quit", 1), ScreenTrust, "down"},
 		{codexReady, "", ""},
 		{"", "", ""},
 	}
