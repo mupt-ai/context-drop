@@ -9,7 +9,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -201,13 +200,10 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 		// Folders shared by hand need no service to be kept, so they are there before one is installed.
 		p.share.dirs, p.share.none = st.share.dirs, false
 	}
-	// Starting agents stays as it is, and off on a new machine, unless --allow-start says otherwise.
+	// Who may start agents here stays as it is, and nobody on a new machine, unless --allow-start says.
 	if cmd.Flags().Changed("allow-start") {
 		p.allowStartFromFlags = true
-		p.share.allowStart = f.share.allowStart
-	}
-	if !p.takesMessages() && !p.allowStartFromFlags {
-		p.share.allowStart = false
+		p.share.allowStart = f.share.starters()
 	}
 	if f.share.set() {
 		p.shareFromFlags = true
@@ -333,9 +329,9 @@ type daemonResult struct {
 	Sharing string   `json:"sharing"`
 	Folders []string `json:"folders,omitempty"`
 	Accept  string   `json:"accept"`
-	// AllowStart is set when the machines it takes messages from may start agents here.
-	AllowStart bool   `json:"allow_start,omitempty"`
-	Logs       string `json:"logs,omitempty"`
+	// AllowStart is who may start agents here (see `daemon --allow-start`); empty is nobody.
+	AllowStart []string `json:"allow_start,omitempty"`
+	Logs       string   `json:"logs,omitempty"`
 	// Run is the command to keep running by hand where there is no service manager.
 	Run string `json:"run,omitempty"`
 }
@@ -413,7 +409,7 @@ func (p *setupPlan) apply(report func(setupChange)) {
 	if args, change, err := p.daemonArgs(); err != nil {
 		fail(setupChange{Text: "the daemon", Err: err})
 	} else if !p.flags.noDaemon && !p.flags.agentsOnly {
-		d := &daemonResult{Installed: p.state.service, Sharing: "added", Accept: p.share.acceptance(), AllowStart: p.share.allowStart}
+		d := &daemonResult{Installed: p.state.service, Sharing: "added", Accept: p.share.acceptance(), AllowStart: p.share.starters()}
 		switch {
 		case p.share.all:
 			d.Sharing = "all"
@@ -652,7 +648,7 @@ func (p *setupPlan) command(join bool) string {
 	}
 	add(f.share.none, "--share-none")
 	add(f.share.acceptance() != pool.AcceptOrg, "--accept", f.share.acceptance())
-	add(p.allowStartFromFlags, "--allow-start="+strconv.FormatBool(f.share.allowStart))
+	add(p.allowStartFromFlags, "--allow-start="+firstNonEmptyString(strings.Join(f.share.starters(), ","), "nobody"))
 	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
 	add(f.agents.noMCP, "--no-mcp")
 	add(f.agents.noReply, "--no-reply")
@@ -671,7 +667,8 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     machine shares no agents: the org reaches only the ones you add with `context-drop share`.\n" +
 	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
 	"     --accept says who may message shared agents: org (the default), mine, or none. --allow-start\n" +
-	"     (off by default) also lets those machines start new agents here with `context-drop start --machine`.\n" +
+	"     says who may start new agents here with `context-drop start --machine`: org, mine, machine names, or\n" +
+	"     people's IDs. Nobody may by default.\n" +
 	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
 	"     Context Drop's tools (an MCP server, and for Pi an extension too), lets agents use them without\n" +
 	"     asking, and tells each session as it starts what Context Drop is for and who else is running.\n" +

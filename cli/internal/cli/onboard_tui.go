@@ -34,6 +34,11 @@ type setupPages struct {
 	applied bool
 	// The pages that keep what was checked when setup comes back to them.
 	folders, harness *checkPage
+	// starters is the page of who may start agents here, and starterIDs what each of its lines allows.
+	starters   *checkPage
+	starterIDs []string
+	// people are the org's people's names by their IDs, from its machines.
+	people map[string]string
 	// deliver is the harness page's line for messages without asking, on a machine with Claude Code.
 	deliver *checkItem
 	// sessions are the agents running here now; found once, when a page first needs them.
@@ -128,7 +133,7 @@ func (s *setupPages) steps() []pageStep {
 		{"share", func() bool { return daemon() && !p.shareFromFlags }, s.share},
 		{"folders", func() bool { return daemon() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
 		{"accept", func() bool { return daemon() && !p.acceptFromFlags }, s.accept},
-		{"start", func() bool { return daemon() && !p.allowStartFromFlags && p.takesMessages() }, s.allowStart},
+		{"start", func() bool { return daemon() && !p.allowStartFromFlags }, s.allowStart},
 		{"agents", before(func() bool {
 			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
@@ -636,43 +641,109 @@ func (s *setupPages) accept(first bool) (nav, error) {
 				s.deliver.checked = p.deliver
 			}
 		}
-		if !p.takesMessages() && !p.allowStartFromFlags {
-			p.share.allowStart = false
-		}
 		s.t.step("accept", "Taking "+acceptPhrases[p.share.acceptance()])
 	}
 	return n, nil
 }
 
-// allowStart asks whether the machines this one takes messages from may start new agents here. No is
-// first, and the answer unless the machine already allows it.
+// allowStart asks who may start new agents here: anyone in the org, this machine's owner's machines,
+// or by name people and machines, from the org's list of machines. Nothing is checked unless the machine
+// already allows someone, so a new machine lets nobody.
 func (s *setupPages) allowStart(first bool) (nav, error) {
 	p := s.p
-	who := "anyone in the org"
-	if p.share.acceptance() == pool.AcceptMine {
-		who = "your own machines"
-	}
-	cursor := 0
-	if p.share.allowStart {
-		cursor = 1
-	}
-	page := &choicePage{title: "Let Other Machines Start Agents Here?", esc: escFor(first), cursor: cursor,
-		details: []string{"A started agent runs here with its usual permissions, in a new tmux, herdr, or rex pane, and is shared with the org."},
-		options: []option{
-			{label: "No", desc: "only you start agents here"},
-			{label: "Yes", desc: "agents on " + who + " can start them"},
-		}}
-	s.t.unstep("start")
-	n := s.t.run(page)
-	if n == navNext {
-		p.share.allowStart = page.cursor == 1
-		if p.share.allowStart {
-			s.t.step("start", "Letting "+who+" start agents here")
-		} else {
-			s.t.step("start", "Only you start agents here")
+	if s.starters == nil {
+		s.starters = &checkPage{title: "Who Can Start Agents Here?", confirm: "save",
+			details: []string{"Whoever you check can start a new agent here. It runs with its usual permissions in a new tmux, herdr, or rex pane, and is shared with the org. Leave everything unchecked to let nobody."}}
+		add := func(it *checkItem, id string) {
+			it.checked = slices.Contains(p.share.allowStart, id)
+			s.starters.items = append(s.starters.items, it)
+			s.starterIDs = append(s.starterIDs, id)
+		}
+		add(&checkItem{label: "Anyone in the Org", note: "any machine in it"}, pool.StartOrg)
+		add(&checkItem{label: "My Machines", note: "the machines you added"}, pool.StartMine)
+		people, machines := s.orgMachines()
+		for i, id := range people {
+			it := &checkItem{label: s.people[id], note: "any machine they added"}
+			if i == 0 {
+				it.heading = "People"
+			}
+			add(it, id)
+		}
+		for i, m := range machines {
+			it := &checkItem{label: m.Name}
+			if m.AddedBy != "" {
+				it.note = m.AddedBy + "'s"
+			}
+			if i == 0 {
+				it.heading = "Machines"
+			}
+			add(it, m.Name)
+		}
+		// Whoever the machine allows now stays on the page, even when the org's list did not have them.
+		for _, id := range p.share.allowStart {
+			if !slices.Contains(s.starterIDs, id) {
+				add(&checkItem{label: id}, id)
+			}
 		}
 	}
-	return n, nil
+	page := s.starters
+	s.t.unstep("start")
+	n := s.t.run(page)
+	if n != navNext {
+		return n, nil
+	}
+	var who []string
+	for i, it := range page.items {
+		if it.checked {
+			who = append(who, s.starterIDs[i])
+		}
+	}
+	// Anyone in the org takes in everyone else.
+	if slices.Contains(who, pool.StartOrg) {
+		who = []string{pool.StartOrg}
+	}
+	p.share.allowStart = who
+	if len(who) == 0 {
+		s.t.step("start", "Letting nobody else start agents here")
+	} else {
+		s.t.step("start", "Letting "+startersPhrase(who, s.people)+" start agents here")
+	}
+	return navNext, nil
+}
+
+// orgMachines are the people in the org other than this machine's owner, by ID, and the org's other
+// machines, for the page of who may start agents here. It also fills in people's names. Without the
+// server's list there are none, and the page offers the org and the owner's machines only.
+func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo) {
+	s.people = map[string]string{}
+	m := s.p.state.member
+	if m.Org == "" {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
+	defer cancel()
+	list, err := pool.Client{Membership: m}.Machines(ctx)
+	if err != nil {
+		return nil, nil
+	}
+	owner := ""
+	for _, info := range list {
+		if info.Name == m.Machine {
+			owner = info.AddedByID
+		}
+	}
+	for _, info := range list {
+		if info.Name == m.Machine {
+			continue
+		}
+		machines = append(machines, info)
+		if id := info.AddedByID; id != "" && id != owner && s.people[id] == "" {
+			s.people[id] = firstNonEmptyString(info.AddedBy, id)
+			people = append(people, id)
+		}
+	}
+	slices.SortFunc(people, func(a, b string) int { return strings.Compare(s.people[a], s.people[b]) })
+	return people, machines
 }
 
 // askHarnesses is one page for the agent harnesses: which ones to change, what to give them, and under

@@ -628,6 +628,13 @@ func (s *Store) SameOwner(org, a, b string) bool {
 	return err == nil && n > 0
 }
 
+// Owner is the ID of the person who added a machine, or "" when nobody did.
+func (s *Store) Owner(org, machine string) string {
+	var id string
+	_ = s.db.QueryRow(`SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?`, org, machine).Scan(&id)
+	return id
+}
+
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
 func secret() string {

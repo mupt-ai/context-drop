@@ -39,7 +39,7 @@ func newStartCommand() *cobra.Command {
 			"command line, because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
 			"up, as `context-drop share` does.\n\n" +
 			"--machine NAME starts it on another machine in the org instead, if that machine's owner allowed it with\n" +
-			"`context-drop setup --allow-start`. --cwd is then a path there (default: its home folder), and that machine\n" +
+			"`context-drop setup` (--allow-start). --cwd is then a path there (default: its home folder), and that machine\n" +
 			"picks the multiplexer and shares the agent, so it prints an ID you can read and message from here.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
@@ -187,7 +187,7 @@ func newStartCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&machine, "machine", "", "start it on this machine in the org, if that machine allows it (setup --allow-start)")
+	cmd.Flags().StringVar(&machine, "machine", "", "start it on this machine in the org, if that machine lets this one (setup --allow-start)")
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
 	cmd.Flags().StringVar(&name, "name", "", "label for the window, tab, or block (default: AGENT-DIRNAME)")
 	cmd.Flags().StringVar(&in, "in", "", "multiplexer (tmux, herdr, rex) or app (desktop, t3, conductor) to start the agent in")

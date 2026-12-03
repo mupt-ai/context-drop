@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -156,8 +157,9 @@ type shareFlags struct {
 	none     bool // only added agents: what a new machine does, said out loud to undo --share and --share-all
 	accept   string
 	readOnly bool // the older name for --accept none
-	// allowStart lets the machines this one takes messages from start new agents here.
-	allowStart bool
+	// allowStart is who may start new agents here: pool.StartOrg, pool.StartMine, machine names, and
+	// people's IDs. Empty, or "nobody", is nobody.
+	allowStart []string
 }
 
 func (f *shareFlags) register(cmd *cobra.Command) {
@@ -165,7 +167,7 @@ func (f *shareFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.accept, "accept", pool.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
 	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "the same as --accept none")
 	_ = cmd.Flags().MarkHidden("read-only")
-	cmd.Flags().BoolVar(&f.allowStart, "allow-start", false, "let the machines --accept takes messages from start new agents here (off by default)")
+	cmd.Flags().StringSliceVar(&f.allowStart, "allow-start", nil, "who may start new agents here: org, mine (your machines), machine names, or people's IDs (u_…, from `machines --json`); nobody by default")
 }
 
 // set reports whether the flags say what to share.
@@ -189,10 +191,51 @@ func (f shareFlags) check() error {
 	if f.readOnly && f.accept != pool.AcceptOrg && f.accept != pool.AcceptNone {
 		return fmt.Errorf("--read-only is --accept none; use one of them")
 	}
-	if f.allowStart && f.acceptance() == pool.AcceptNone {
-		return fmt.Errorf("--allow-start needs a machine that takes messages; use --accept org or mine")
+	for _, who := range f.allowStart {
+		switch {
+		case who == "nobody" && len(f.allowStart) > 1:
+			return fmt.Errorf("--allow-start nobody goes alone")
+		case who != "nobody" && !pool.ValidStarter(who):
+			return fmt.Errorf("--allow-start %q: use org, mine, a machine's name, or a person's ID (u_…)", who)
+		}
 	}
 	return nil
+}
+
+// starters is who may start new agents here, with "nobody" left out.
+func (f shareFlags) starters() []string {
+	var out []string
+	for _, who := range f.allowStart {
+		if who != "nobody" && !slices.Contains(out, who) {
+			out = append(out, who)
+		}
+	}
+	return out
+}
+
+// startersPhrase says who may start agents here, like "your machines and devbox". names are people's
+// names by their IDs, where known.
+func startersPhrase(who []string, names map[string]string) string {
+	var parts []string
+	for _, w := range who {
+		switch {
+		case w == pool.StartOrg:
+			return "anyone in the org"
+		case w == pool.StartMine:
+			parts = append(parts, "your machines")
+		case names[w] != "":
+			parts = append(parts, names[w])
+		default:
+			parts = append(parts, w)
+		}
+	}
+	switch len(parts) {
+	case 0:
+		return "nobody"
+	case 1:
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
 // daemonArgs are the daemon's flags for these choices. Unless it shares every agent, the daemon takes
@@ -208,8 +251,8 @@ func (f shareFlags) daemonArgs() ([]string, error) {
 	if a := f.acceptance(); a != pool.AcceptOrg {
 		args = append(args, "--accept", a)
 	}
-	if f.allowStart {
-		args = append(args, "--allow-start")
+	if who := f.starters(); len(who) > 0 {
+		args = append(args, "--allow-start", strings.Join(who, ","))
 	}
 	return args, nil
 }
@@ -223,8 +266,9 @@ func shareFromArgs(args []string) shareFlags {
 			f.all = true
 		case args[i] == "--read-only":
 			f.accept = pool.AcceptNone
-		case args[i] == "--allow-start":
-			f.allowStart = true
+		case args[i] == "--allow-start" && i+1 < len(args):
+			i++
+			f.allowStart = strings.Split(args[i], ",")
 		case args[i] == "--accept" && i+1 < len(args):
 			i++
 			f.accept = args[i]
@@ -270,8 +314,8 @@ func (f shareFlags) sharing() string {
 
 func (f shareFlags) describe() string {
 	d := "sharing " + f.sharing() + ", taking " + acceptPhrases[f.acceptance()]
-	if f.allowStart {
-		d += ", letting those machines start agents"
+	if who := f.starters(); len(who) > 0 {
+		d += ", letting " + startersPhrase(who, nil) + " start agents"
 	}
 	return d
 }
@@ -279,7 +323,7 @@ func (f shareFlags) describe() string {
 func newDaemonCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
-		Use: "daemon [--share-all] [--accept org|mine|none] [--allow-start]",
+		Use: "daemon [--share-all] [--accept org|mine|none] [--allow-start WHO,...]",
 		// The service `setup` installs runs this, and `leave` removes it: people rarely type it. The
 		// name stays, since every installed service file has it.
 		Hidden: true,
@@ -294,8 +338,10 @@ func newDaemonCommand() *cobra.Command {
 			"who may send one: org (the default) takes messages from anyone in the org, including people replying on\n" +
 			"Slack or Linear and mods; mine takes them only from this machine and the machines added by whoever added\n" +
 			"it; none takes none. This machine decides, so nobody else in the org can change it.\n\n" +
-			"--allow-start (off by default) also lets those machines start new agents here with\n" +
-			"`context-drop start AGENT --machine THIS`, in a multiplexer, and shares each agent they start.",
+			"--allow-start says who may start new agents here with `context-drop start AGENT --machine THIS`: org\n" +
+			"(any machine in the org), mine (this machine's owner's machines), a machine's name, or a person's ID\n" +
+			"(u_…, any machine they added), comma-separated or repeated. Nobody may by default, whatever --accept\n" +
+			"says. Agents start in a multiplexer, and the daemon shares each one.",
 		// A bad flag or argument ends the process before RunE, so the log is trimmed on those paths too:
 		// that is the crash loop it is for.
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -325,8 +371,8 @@ func newDaemonCommand() *cobra.Command {
 				log.Info("sharing added agents and agents in shared folders (context-drop share)", "accept", accept)
 			}
 			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}
-			if share.allowStart {
-				log.Info("letting the machines it takes messages from start agents here")
+			if who := share.starters(); len(who) > 0 {
+				log.Info("letting others start agents here", "who", strings.Join(who, ","))
 				if cfg, err := config.LoadCLIConfig(); err == nil {
 					// An app needs a person to send the first message; remote starts use a multiplexer.
 					if agents.LaunchApp(cfg.LaunchIn) == "" {
@@ -335,7 +381,7 @@ func newDaemonCommand() *cobra.Command {
 					machine.LaunchCommand = cfg.LaunchCommand
 				}
 			}
-			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.allowStart}
+			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters()}
 			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
 			naming, stopNaming := context.WithCancel(ctx)
 			go nameAgents(naming, log, m)
@@ -363,7 +409,7 @@ func newDaemonCommand() *cobra.Command {
 func newDaemonInstallCommand() *cobra.Command {
 	var share shareFlags
 	cmd := &cobra.Command{
-		Use:   "install [--share-all] [--accept org|mine|none] [--allow-start]",
+		Use:   "install [--share-all] [--accept org|mine|none] [--allow-start WHO,...]",
 		Short: "Run the daemon in the background, starting at login",
 		Long: "Install the daemon as a launchd agent (macOS, ~/Library/LaunchAgents/" + launchdLabel + ".plist) or a\n" +
 			"systemd user service (Linux, " + systemdUnit + "), with these flags, and start it. Installing again replaces\n" +

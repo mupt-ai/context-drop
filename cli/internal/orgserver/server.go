@@ -879,7 +879,8 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.StartWait + time.Minute))
-	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine)}
+	// The machine decides who may start agents on it: by its owner, by machine, or by person.
+	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
 	out, perr := s.callFor(r.Context(), pool.StartWait, c.org, in.Machine, "start", pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
 		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin,

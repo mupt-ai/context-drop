@@ -15,28 +15,34 @@ func (m *starterStub) Start(_ context.Context, in LocalStart) (StartResult, erro
 	return StartResult{ID: "laptop/cc-0000000a", Status: "registered"}, nil
 }
 
-func TestStartNeedsTheMachineToAllowItAndTakeMessagesFromTheCaller(t *testing.T) {
+func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 	ctx := context.Background()
-	mine := &Origin{Machine: "desk", SameOwner: true}
-	theirs := &Origin{Machine: "other"}
+	mine := &Origin{Machine: "desk", SameOwner: true, Owner: "u_me"}
+	ada := &Origin{Machine: "ada-mbp", Owner: "u_ada"}
+	bob := &Origin{Machine: "bob-mbp", Owner: "u_bob"}
 	for _, tc := range []struct {
 		name   string
-		shared Shared
+		allow  []string
 		origin *Origin
 		want   string // error code, or "" for started
 	}{
-		{"off by default", Shared{Machine: "laptop"}, mine, "forbidden"},
-		{"allowed, org", Shared{Machine: "laptop", AllowStart: true}, theirs, ""},
-		{"allowed, mine, own machine", Shared{Machine: "laptop", AllowStart: true, Accept: AcceptMine}, mine, ""},
-		{"allowed, mine, someone else's", Shared{Machine: "laptop", AllowStart: true, Accept: AcceptMine}, theirs, "forbidden"},
-		{"allowed, takes no messages", Shared{Machine: "laptop", AllowStart: true, Accept: AcceptNone}, mine, "forbidden"},
-		{"a mod or Slack", Shared{Machine: "laptop", AllowStart: true}, &Origin{}, "forbidden"},
-		{"an old server", Shared{Machine: "laptop", AllowStart: true}, nil, "forbidden"},
+		{"nobody by default", nil, mine, "forbidden"},
+		{"the org", []string{StartOrg}, bob, ""},
+		{"my machines, mine", []string{StartMine}, mine, ""},
+		{"my machines, someone else's", []string{StartMine}, ada, "forbidden"},
+		{"a person, theirs", []string{"u_ada"}, ada, ""},
+		{"a person, someone else's", []string{"u_ada"}, bob, "forbidden"},
+		{"a machine, it", []string{"bob-mbp"}, bob, ""},
+		{"a machine, another", []string{"bob-mbp"}, ada, "forbidden"},
+		{"several", []string{"u_ada", "bob-mbp"}, bob, ""},
+		{"a mod or Slack", []string{StartOrg}, &Origin{}, "forbidden"},
+		{"an old server", []string{StartOrg}, nil, "forbidden"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local := &starterStub{}
-			tc.shared.Local = local
-			_, err := tc.shared.Start(ctx, LocalStart{Kind: "claude", Origin: tc.origin})
+			// Who may message the machine has no say: the list alone decides.
+			shared := Shared{Local: local, Machine: "laptop", Accept: AcceptNone, AllowStart: tc.allow}
+			_, err := shared.Start(ctx, LocalStart{Kind: "claude", Origin: tc.origin})
 			if errCode(err) != tc.want {
 				t.Fatalf("Start: %v, want code %q", err, tc.want)
 			}
