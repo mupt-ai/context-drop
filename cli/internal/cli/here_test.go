@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -74,7 +75,7 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 	if want := []string{"/opt/bin/claude", "--resume", "abc", "--fork-session", "-p", "hi there"}; !slices.Equal(*argv, want) {
 		t.Fatalf("ran %q, want %q", *argv, want)
 	}
-	if out != "" || !strings.Contains(errOut, "Sharing with acme as laptop\n") {
+	if out != "" || !strings.Contains(errOut, "This session will be shared with acme as laptop.\n") {
 		t.Fatalf("stdout %q, stderr %q: the one line goes to standard error", out, errOut)
 	}
 	// What is followed is this command's own process, and with it the agent's, once it has a session.
@@ -150,19 +151,283 @@ func TestEveryArgumentAfterAHarnessNameIsTheHarnesss(t *testing.T) {
 	}
 }
 
-func TestOpenCodeStartedHereSaysHowToShareIt(t *testing.T) {
+// serverHeld is a machine where one interface of a server-held harness (Codex, OpenCode) runs under
+// this command, process 900, in dir, with its sessions held by a server that is nobody's child.
+func serverHeld(t *testing.T, dir string, clients ...agents.Process) (*launch, *agents.Env) {
+	t.Helper()
+	old := selfPID
+	selfPID = func() int { return 900 }
+	t.Cleanup(func() { selfPID = old })
+	procs := map[int]agents.Process{
+		900: {PID: 900, PPID: 1, Command: "context-drop codex"},
+		901: {PID: 901, PPID: 900, TTY: "/dev/ttys001", Command: "codex"},
+		50:  {PID: 50, PPID: 1, Command: "codex app-server --listen unix://x"},
+	}
+	cwds := map[int]string{901: dir}
+	for _, c := range clients {
+		procs[c.PID] = c
+		cwds[c.PID] = dir
+	}
+	env := &agents.Env{
+		Getenv:    func(string) string { return "" },
+		Processes: func(context.Context) (map[int]agents.Process, error) { return procs, nil },
+		Cwds:      func(context.Context, []int) (map[int]string, error) { return cwds, nil },
+	}
+	l := &launch{kind: agents.Codex, home: t.TempDir(), dir: dir, at: time.Now(), before: map[string]bool{"cx-old": true}}
+	return l, env
+}
+
+func threads(dir string, ids ...string) agents.Index {
+	var idx agents.Index
+	for _, id := range ids {
+		idx.Sessions = append(idx.Sessions, agents.Session{ID: id, Agent: agents.Codex, PID: 50, Cwd: dir, StartedAt: time.Now()})
+	}
+	return idx
+}
+
+// Codex's interface and OpenCode's hand their sessions to a server, so none runs under this command.
+// The session that appears in this folder after the launch is the agent's, and so is the next one it
+// starts, as long as this is the only interface of its kind open here.
+func TestAServerHeldAgentsSessionsAreSharedAsTheyAppear(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	table, _ := env.Procs(ctx)
+
+	// Nothing new yet: the session from before the launch is not this agent's.
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old"), table); id != "" {
+		t.Fatalf("claimed %q with no new session", id)
+	}
+	// Its first message creates a session, and a session elsewhere is someone else's.
+	idx := threads("/work/app", "cx-old", "cx-first")
+	idx.Sessions = append(idx.Sessions, agents.Session{ID: "cx-elsewhere", Agent: agents.Codex, PID: 50, Cwd: "/work/api", StartedAt: time.Now()})
+	if id := l.claim(ctx, env, idx, table); id != "cx-first" {
+		t.Fatalf("claimed %q, want cx-first", id)
+	}
+	// A new conversation in the same agent carries the first one on.
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id != "cx-second" {
+		t.Fatalf("claimed %q, want cx-second", id)
+	}
+	list, _ := pool.LoadAdded(l.home)
+	if len(list) != 2 || list[0].ID != "cx-first" || list[1].ID != "cx-second" || list[1].From != "cx-first" || list[1].Fork {
+		t.Fatalf("added = %+v, want the two, the second carrying the first on", list)
+	}
+	if why := l.whyNot(); why != "" {
+		t.Fatalf("whyNot = %q after sharing", why)
+	}
+}
+
+// An `unshare` can land after this command looked at what was taken off and before it claims the
+// agent's next conversation. The claim yields: it does not put back what a person took off, and this
+// command shares nothing more.
+func TestAServerHeldAgentDoesNotClaimWhatWasTakenOffAsItClaimed(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	table, _ := env.Procs(ctx)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first"), table); id != "cx-first" {
+		t.Fatalf("claimed %q, want cx-first", id)
+	}
+	// `unshare cx-first`, and then the agent's next conversation, before the next look.
+	live := func(string) bool { return true }
+	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+		t.Fatal(err)
+	}
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id == "cx-second" {
+		t.Fatalf("claimed %q after cx-first was taken off", id)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 0 {
+		t.Fatalf("added %v after the unshare", got)
+	}
+	if !l.takenOff() {
+		t.Fatal("this command still shares after its session was taken off")
+	}
+	// A session sharing is for by hand is still added, with nothing taken off.
+	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{{ID: "cx-first"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-first" {
+		t.Fatalf("a hand-added session: added %v", got)
+	}
+}
+
+// A session taken off before this command began is not a choice made while it ran: claiming it must
+// neither be refused nor stop the launcher sharing what comes after.
+func TestAServerHeldAgentStillClaimsASessionTakenOffBeforeItBegan(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	live := func(string) bool { return true }
+	if err := pool.SaveShared(l.home, live, l.at.Add(-time.Hour), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+		t.Fatal(err)
+	}
+	table, _ := env.Procs(ctx)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first"), table); id != "cx-first" {
+		t.Fatalf("claimed %q, want cx-first", id)
+	}
+	if l.takenOff() {
+		t.Fatal("a removal from before the launch stopped it sharing")
+	}
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id != "cx-second" {
+		t.Fatalf("claimed %q, want cx-second", id)
+	}
+}
+
+// With another interface of the same harness open in the folder, a new session could be that one's.
+// Sharing it would put work on the network that nobody asked to share, so nothing is claimed.
+func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
+	ctx := context.Background()
+	other := agents.Process{PID: 77, PPID: 1, TTY: "/dev/ttys002", Command: "codex"}
+	l, env := serverHeld(t, "/work/app", other)
+	table, _ := env.Procs(ctx)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-new"), table); id != "" {
+		t.Fatalf("claimed %q beside another Codex in the folder", id)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 0 {
+		t.Fatalf("added %v", got)
+	}
+	if why := l.whyNot(); !strings.Contains(why, "another Codex is open in this folder") || !strings.Contains(why, "context-drop share") {
+		t.Fatalf("whyNot = %q", why)
+	}
+	// The other Codex closes. The session it may have made is still not this agent's: a later look
+	// must not share it. A session that appears after that, alone, is.
+	delete(table, 77)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-new"), table); id != "" {
+		t.Fatalf("claimed %q once the other Codex had closed", id)
+	}
+	if id := l.claim(ctx, env, threads("/work/app", "cx-new", "cx-later"), table); id != "cx-later" {
+		t.Fatalf("claimed %q, want cx-later", id)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-later" {
+		t.Fatalf("added %v, want only cx-later", got)
+	}
+
+	// Another Codex is in the folder before this command's own is seen there: the new session is
+	// passed over at once, not left to claim once the other has closed.
+	l, env = serverHeld(t, "/work/app", other)
+	table, _ = env.Procs(ctx)
+	cwds := map[int]string{77: "/work/app"}
+	seenNow := env.Cwds
+	env.Cwds = func(context.Context, []int) (map[int]string, error) { return cwds, nil }
+	if id := l.claim(ctx, env, threads("/work/app", "cx-theirs"), table); id != "" {
+		t.Fatalf("claimed %q beside another Codex", id)
+	}
+	if why := l.whyNot(); !strings.Contains(why, "another Codex is open") {
+		t.Fatalf("whyNot = %q", why)
+	}
+	env.Cwds = seenNow
+	delete(table, 77)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-theirs"), table); id != "" {
+		t.Fatalf("claimed %q once the other Codex had closed", id)
+	}
+
+	// Two new sessions at once are no better, even alone in the folder.
+	l, env = serverHeld(t, "/work/app")
+	table, _ = env.Procs(ctx)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-a", "cx-b"), table); id != "" {
+		t.Fatalf("claimed %q out of two new sessions", id)
+	}
+	if why := l.whyNot(); !strings.Contains(why, "more than one new Codex session appeared") || strings.Contains(why, "another Codex is open") {
+		t.Fatalf("whyNot for two new sessions = %q", why)
+	}
+	// Nor is either claimed later, when one has gone.
+	if id := l.claim(ctx, env, threads("/work/app", "cx-a"), table); id != "" {
+		t.Fatalf("claimed %q, one of two that could not be told apart", id)
+	}
+
+	// Its own interface not yet seen in the folder: said as that, and the session is claimed on the
+	// look that does see it.
+	l, env = serverHeld(t, "/work/app")
+	table, _ = env.Procs(ctx)
+	seen := env.Cwds
+	env.Cwds = func(context.Context, []int) (map[int]string, error) { return map[int]string{}, nil }
+	if id := l.claim(ctx, env, threads("/work/app", "cx-mine"), table); id != "" {
+		t.Fatalf("claimed %q without seeing its own Codex", id)
+	}
+	if why := l.whyNot(); !strings.Contains(why, "could not find its own Codex") {
+		t.Fatalf("whyNot with its own Codex unseen = %q", why)
+	}
+	env.Cwds = seen
+	if id := l.claim(ctx, env, threads("/work/app", "cx-mine"), table); id != "cx-mine" {
+		t.Fatalf("claimed %q, want cx-mine once its own Codex was seen", id)
+	}
+
+	// A session that began before the launch, and only now shows, is not new.
+	l, env = serverHeld(t, "/work/app")
+	table, _ = env.Procs(ctx)
+	old := threads("/work/app", "cx-resumed")
+	old.Sessions[0].StartedAt = time.Now().Add(-time.Hour)
+	if id := l.claim(ctx, env, old, table); id != "" {
+		t.Fatalf("claimed %q, a session older than the launch", id)
+	}
+}
+
+// The line that ends a run says what happened: the session's ID, or why there is none to name.
+func TestTheLastLineSaysWhenNothingWasShared(t *testing.T) {
+	var out strings.Builder
+	(&saidID{out: &out, machine: "laptop"}).finish("no session of this agent was found while it ran.", false, "")
+	if out.String() != "Not shared: no session of this agent was found while it ran.\n" {
+		t.Fatalf("with nothing found: %q", out.String())
+	}
+	out.Reset()
+	(&saidID{out: &out, machine: "laptop"}).finish("", false, "")
+	if out.String() != "" {
+		t.Fatalf("with nothing to say: %q", out.String())
+	}
+	out.Reset()
+	said := &saidID{out: &out, machine: "laptop"}
+	said.found("cx-first")
+	said.finish("ignored once a session was found", false, "")
+	if out.String() != "Shared as laptop/cx-first\n" {
+		t.Fatalf("with a session: %q", out.String())
+	}
+	// Taken off while it ran: the last line says so, whatever was printed while it was shared.
+	out.Reset()
+	said = &saidID{out: &out, machine: "laptop", now: true}
+	said.found("cc-first")
+	said.finish("", true, "")
+	if out.String() != "Shared as laptop/cc-first\nNot shared: laptop/cc-first was taken off the network while it ran.\n" {
+		t.Fatalf("taken off: %q", out.String())
+	}
+	// Taken off before this command saw it: the session named is the one taken off, or none.
+	out.Reset()
+	(&saidID{out: &out, machine: "laptop"}).finish("", true, "cc-unseen")
+	if out.String() != "Not shared: laptop/cc-unseen was taken off the network while it ran.\n" {
+		t.Fatalf("taken off unseen: %q", out.String())
+	}
+	out.Reset()
+	(&saidID{out: &out, machine: "laptop"}).finish("", true, "")
+	if out.String() != "Not shared: this agent's session was taken off the network while it ran.\n" {
+		t.Fatalf("taken off, unknown: %q", out.String())
+	}
+
+	// An agent that was gone at once (it printed its help) had no session to miss.
+	l := &launch{kind: agents.Claude, at: time.Now()}
+	if why := l.whyNot(); why != "" {
+		t.Fatalf("whyNot right after launch = %q", why)
+	}
+	l.at = time.Now().Add(-time.Minute)
+	if why := l.whyNot(); why != "no session of this agent was found while it ran." {
+		t.Fatalf("whyNot after a minute = %q", why)
+	}
+}
+
+// OpenCode is started like the rest, and its process is noted: with `--standalone` its session does
+// run under this command.
+func TestOpenCodeStartedHereIsFollowedLikeTheRest(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "opencode")
 	server, token := orgToJoin(t)
 	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
-	agentRuns(t, 0, nil)
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop opencode", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	argv := agentRuns(t, 0, nil)
 	_, errOut, err := executeRoot(t, "opencode")
-	if err != nil || !strings.Contains(errOut, "add it with `context-drop share`") {
-		t.Fatalf("opencode: %q, %v", errOut, err)
+	if err != nil || len(*argv) != 1 || !strings.Contains(errOut, "This session will be shared with acme as laptop.") || strings.Contains(errOut, "Not shared") {
+		t.Fatalf("opencode: ran %q, stderr %q, %v", *argv, errOut, err)
 	}
-	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 0 {
-		t.Fatalf("following %+v: OpenCode's sessions do not run under this process", procs)
+	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 1 || procs[0].PID != 900 {
+		t.Fatalf("following %+v, want this command's process", procs)
 	}
 }
 
@@ -178,7 +443,7 @@ func TestAHarnessStartedHereSaysWhenTheDaemonIsNotRunning(t *testing.T) {
 	f.mu.Unlock()
 	argv := agentRuns(t, 0, nil)
 	_, errOut, err := executeRoot(t, "claude")
-	if err != nil || len(*argv) != 1 || !strings.Contains(errOut, "Sharing with acme as laptop") || !strings.Contains(errOut, "The daemon is not installed here") {
+	if err != nil || len(*argv) != 1 || !strings.Contains(errOut, "This session will be shared with acme as laptop.") || !strings.Contains(errOut, "The daemon is not installed here") {
 		t.Fatalf("claude with no daemon: ran %q, stderr %q, %v", *argv, errOut, err)
 	}
 }
@@ -253,6 +518,219 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 	}
 }
 
+// A person who takes the agent's session off the network while it runs has decided: its next
+// conversation is not put back on, though this command writes its own entry again at each look.
+func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon, oldLater := hereFollowSoon, hereFollowLater
+	hereFollowSoon, hereFollowLater = 5*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { hereFollowSoon, hereFollowLater = oldSoon, oldLater })
+
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	var first, next string
+	agentRuns(t, 0, func() {
+		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		waitFor := func(id string) bool {
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				if slices.Contains(pool.AddedIDs(home)(), id) {
+					return true
+				}
+			}
+			return false
+		}
+		if !waitFor(first) {
+			t.Errorf("first session not added: %v", pool.AddedIDs(home)())
+			return
+		}
+		// `unshare`: the session goes, and every process above it is stopped following, as it records.
+		gone := func(pool.SharedProcess) bool { return true }
+		f.mu.Lock()
+		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
+		f.mu.Unlock()
+		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil {
+			t.Error(err)
+		}
+		// Then a /clear: the same agent, a new session.
+		next = f.claude(t, 51, "22222222-bbbb", "/work/app")
+		f.mu.Lock()
+		p = f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		if waitFor(next) {
+			t.Errorf("%s was shared after %s was taken off", next, first)
+		}
+	})
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.AddedIDs(home)(); slices.Contains(got, next) || slices.Contains(got, first) {
+		t.Fatalf("added %v after the run", got)
+	}
+	if !strings.HasSuffix(errOut, "Not shared: laptop/"+first+" was taken off the network while it ran.\n") {
+		t.Fatalf("stderr = %q", errOut)
+	}
+}
+
+// launchedClaude sets up a joined machine where this command is process 900 and looks for its
+// session every gap, and returns a function that runs Claude Code session native as its child.
+func launchedClaude(t *testing.T, gap time.Duration) (f *fakeMachine, home string, run func(native string) string) {
+	t.Helper()
+	f = newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home = filepath.Join(f.home, ".context-drop")
+	oldSoon, oldLater := hereFollowSoon, hereFollowLater
+	hereFollowSoon, hereFollowLater = gap, gap
+	t.Cleanup(func() { hereFollowSoon, hereFollowLater = oldSoon, oldLater })
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	return f, home, func(native string) string {
+		id := f.claude(t, 51, native, "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		return id
+	}
+}
+
+// The daemon can add the agent's session, and a person take it off, between two of this command's
+// looks: it never saw the session as its own. That is still the person's decision about this agent.
+func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLooks(t *testing.T) {
+	f, home, run := launchedClaude(t, 300*time.Millisecond)
+	var first, next string
+	agentRuns(t, 0, func() {
+		time.Sleep(50 * time.Millisecond) // the first look has been, and found nothing
+		first = run("11111111-aaaa")
+		live := func(string) bool { return true }
+		if err := pool.SaveShared(home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{{ID: first}}}); err != nil { // the daemon
+			t.Error(err)
+		}
+		gone := func(pool.SharedProcess) bool { return true }
+		f.mu.Lock()
+		stop := []pool.SharedProcess{{PID: 51, Started: f.procs[51].Start, Session: first}, {PID: 900, Started: f.procs[900].Start, Session: first}}
+		f.mu.Unlock()
+		if err := pool.SaveShared(home, live, time.Now(), pool.SharedChange{Remove: []string{first}, Unfollow: gone, Stop: stop}); err != nil { // unshare
+			t.Error(err)
+		}
+		next = run("22222222-bbbb") // a /clear
+		time.Sleep(time.Second)
+	})
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.AddedIDs(home)(); slices.Contains(got, next) {
+		t.Fatalf("%s shared after %s was taken off: added %v", next, first, got)
+	}
+	if strings.Contains(errOut, "Shared as") || !strings.Contains(errOut, "Not shared: laptop/"+first+" was taken off the network while it ran.") {
+		t.Fatalf("stderr = %q", errOut)
+	}
+}
+
+// Resuming, with this command, a session taken off before is not taking it off while it ran: the
+// agent's next conversation is shared as with any other launch.
+func TestAHarnessStartedHereSharesAgainAfterAnEarlierUnshare(t *testing.T) {
+	f, home, run := launchedClaude(t, 5*time.Millisecond)
+	earlier := agents.MakeID(agents.Claude, "11111111-aaaa")
+	live := func(string) bool { return true }
+	if err := pool.SaveShared(home, live, time.Now().Add(-time.Hour), pool.SharedChange{Add: []pool.AddedAgent{{ID: earlier}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.SaveShared(home, live, time.Now().Add(-time.Hour), pool.SharedChange{Remove: []string{earlier}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = f
+	var next string
+	agentRuns(t, 0, func() {
+		run("11111111-aaaa") // claude --resume
+		time.Sleep(50 * time.Millisecond)
+		next = run("22222222-bbbb") // then a /clear
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), next) {
+				return
+			}
+		}
+		t.Errorf("%s not shared: added %v", next, pool.AddedIDs(home)())
+	})
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(errOut, "taken off") || !strings.Contains(errOut, "Shared as laptop/"+next) {
+		t.Fatalf("stderr = %q", errOut)
+	}
+}
+
+// A daemon from v0.19.0 removes a launcher's entry written while it scans, taking the launcher for a
+// process that has ended. The launcher writes it back before each look, so its agent is still shared.
+func TestAHarnessStartedHereIsSharedWhenADaemonDropsItsEntry(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon := hereFollowSoon
+	hereFollowSoon = 5 * time.Millisecond
+	t.Cleanup(func() { hereFollowSoon = oldSoon })
+
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	var session string
+	agentRuns(t, 0, func() {
+		// The old daemon's scan takes the entry away before the agent has a session.
+		dropped := func(p pool.SharedProcess) bool { return p.Launcher }
+		if err := pool.SaveShared(home, func(string) bool { return true }, time.Now(), pool.SharedChange{Unfollow: dropped}); err != nil {
+			t.Error(err)
+		}
+		if procs, _ := pool.LoadProcesses(home); len(procs) != 0 {
+			t.Errorf("entry not dropped: %+v", procs)
+		}
+		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 900
+		f.procs[51] = p
+		f.mu.Unlock()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), session) {
+				return
+			}
+		}
+		t.Errorf("the session was not added after the entry was dropped: added %v", pool.AddedIDs(home)())
+	})
+	_, errOut, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(pool.AddedIDs(home)(), session) || !strings.Contains(errOut, "Shared as laptop/"+session) {
+		t.Fatalf("added %v, stderr %q; want %s shared and named", pool.AddedIDs(home)(), errOut, session)
+	}
+}
+
 func TestAHarnessStartedHereSaysWhyWhenMembershipCannotBeRead(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "claude")
 	path := filepath.Join(f.home, ".context-drop", "org.json")
@@ -323,7 +801,7 @@ func TestAHarnessStartedHereIsNotFollowedWithoutItsStartTime(t *testing.T) {
 	if err != nil || len(*argv) != 1 {
 		t.Fatalf("the agent still starts: ran %q, %v", *argv, err)
 	}
-	if !strings.Contains(errOut, "Not shared: could not read when this command started") || strings.Contains(errOut, "Sharing with") {
+	if !strings.Contains(errOut, "Not shared: could not read when this command started") || strings.Contains(errOut, "will be shared") {
 		t.Fatalf("stderr = %q", errOut)
 	}
 	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 0 {
@@ -474,5 +952,57 @@ func TestAHarnessStartedHereNamesNothingWithoutASession(t *testing.T) {
 	_, stderr, err := executeRoot(t, "claude")
 	if err != nil || strings.Contains(stderr, "Shared as ") {
 		t.Fatalf("stderr = %q, %v", stderr, err)
+	}
+}
+
+// `unshare` of the agent's session stops following the command that started it, for as long as it
+// runs, so that command does not put itself back.
+func TestUnshareStopsFollowingTheCommandThatStartedTheAgent(t *testing.T) {
+	f, home, run := launchedClaude(t, 5*time.Millisecond)
+	id := run("11111111-aaaa")
+	if _, errOut, err := executeRoot(t, "share", id); err != nil {
+		t.Fatalf("share: %v\n%s", err, errOut)
+	}
+	if _, errOut, err := executeRoot(t, "unshare", id); err != nil {
+		t.Fatalf("unshare: %v\n%s", err, errOut)
+	}
+	f.mu.Lock()
+	launcher := pool.SharedProcess{PID: 900, Started: f.procs[900].Start, Added: time.Now().UTC()}
+	f.mu.Unlock()
+	var stopped *pool.StoppedError
+	if err := pool.FollowProcess(home, launcher); !errors.As(err, &stopped) || stopped.Session != id {
+		t.Fatalf("FollowProcess of the launcher after unshare = %v, want it stopped by %s", err, id)
+	}
+	// Only the agent and the command that started it are recorded, not the shell or terminal above.
+	raw, _ := os.ReadFile(pool.AddedPath(home))
+	var file struct {
+		Stopped []pool.SharedProcess `json:"stopped"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	for _, p := range file.Stopped {
+		pids = append(pids, p.PID)
+	}
+	slices.Sort(pids)
+	if !slices.Equal(pids, []int{51, 900}) {
+		t.Fatalf("stopped %v, want the agent and the launcher", pids)
+	}
+}
+
+func TestALauncherIsKnownByItsCommand(t *testing.T) {
+	for command, want := range map[string]bool{
+		"context-drop claude --resume x":       true,
+		"/Users/me/.local/bin/cdrop agy":       true,
+		"/opt/bin/context-drop codex":          true,
+		"context-drop list":                    false,
+		"cdrop":                                false,
+		"/bin/zsh -l":                          false,
+		"/Applications/Rex.app/Contents/MacOS": false,
+	} {
+		if got := isLauncher(command); got != want {
+			t.Errorf("isLauncher(%q) = %v, want %v", command, got, want)
+		}
 	}
 }

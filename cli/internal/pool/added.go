@@ -115,7 +115,10 @@ type addedFile struct {
 	Agents    []AddedAgent    `json:"agents"`
 	Processes []SharedProcess `json:"processes,omitempty"`
 	Removed   []RemovedAgent  `json:"removed,omitempty"`
-	Folders   []AddedFolder   `json:"folders,omitempty"`
+	// Stopped are processes a person stopped following while they run (`unshare`): a command that
+	// started an agent does not follow itself again (FollowProcess). Each is forgotten once it ends.
+	Stopped []SharedProcess `json:"stopped,omitempty"`
+	Folders []AddedFolder   `json:"folders,omitempty"`
 }
 
 // updateAdded changes shared.json under its lock, so the daemon (which adds the sessions shared
@@ -148,6 +151,16 @@ type SharedChange struct {
 	// Follow are processes to start following, and Unfollow picks the ones to stop following.
 	Follow   []SharedProcess
 	Unfollow func(SharedProcess) bool
+	// Stop are processes to stop following for as long as they run, whether followed now or not.
+	Stop []SharedProcess
+	// KeepRemoved makes an Add yield to a person's choice: a session taken off, or one that continues a
+	// session taken off (From), is not added. Without it an Add puts a session back on the network, as
+	// sharing one by hand does. A command that adds sessions by itself (the launcher) sets it, so an
+	// `unshare` that lands as it adds is not undone.
+	KeepRemoved bool
+	// RemovedSince, with KeepRemoved, limits it to removals made at or after this time: an older one is
+	// from before the command began, and does not stop it adding a session.
+	RemovedSince time.Time
 	// Folders, when set, are the folders the machine shares from now on, as absolute paths.
 	Folders *[]string
 }
@@ -176,6 +189,11 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		f.Agents = slices.DeleteFunc(f.Agents, func(a AddedAgent) bool { return gone[a.ID] })
 		back := map[string]bool{}
 		for _, a := range change.Add {
+			if change.KeepRemoved && slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool {
+				return !r.Removed.Before(change.RemovedSince) && (r.ID == a.ID || (a.From != "" && r.ID == a.From))
+			}) {
+				continue
+			}
 			back[a.ID] = true
 			if slices.ContainsFunc(f.Agents, func(have AddedAgent) bool { return have.ID == a.ID }) {
 				continue
@@ -188,8 +206,14 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		f.Agents = slices.DeleteFunc(f.Agents, func(a AddedAgent) bool { return !live(a.ID) && now.Sub(a.Added) >= addedKeep })
 
 		f.Processes = slices.DeleteFunc(f.Processes, func(p SharedProcess) bool {
-			return change.RemoveAll || gone[p.Session] || (change.Unfollow != nil && change.Unfollow(p))
+			return change.RemoveAll || gone[p.Session] || (change.Unfollow != nil && change.Unfollow(p)) ||
+				slices.ContainsFunc(change.Stop, func(q SharedProcess) bool { return sameProcess(p, q.PID, q.Started) })
 		})
+		for _, p := range change.Stop {
+			if !slices.ContainsFunc(f.Stopped, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
+				f.Stopped = append(f.Stopped, p)
+			}
+		}
 		for _, p := range change.Follow {
 			if !slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
 				f.Processes = append(f.Processes, p)
@@ -215,6 +239,12 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		}
 		return true
 	})
+}
+
+// LoadRemoved reads the sessions a person took off the network; none when the file is not there.
+func LoadRemoved(home string) ([]RemovedAgent, error) {
+	f, err := loadAddedFile(home)
+	return f.Removed, err
 }
 
 // keepFolders is the folder list for these paths: one that was shared already keeps when it was.
@@ -281,18 +311,45 @@ func LoadProcesses(home string) ([]SharedProcess, error) {
 	return f.Processes, err
 }
 
+// ErrStopped is FollowProcess's answer for a process a person stopped following (`unshare`); the
+// error is a *StoppedError, which names the session taken off.
+var ErrStopped = errors.New("a session of this process was taken off the network")
+
+// StoppedError is ErrStopped with the session whose `unshare` stopped following the process, when
+// it was recorded.
+type StoppedError struct{ Session string }
+
+func (e *StoppedError) Error() string {
+	if e.Session == "" {
+		return ErrStopped.Error()
+	}
+	return e.Session + " was taken off the network"
+}
+
+func (e *StoppedError) Is(target error) bool { return target == ErrStopped }
+
 // FollowProcess starts following one process, leaving everything else in the file as it is: for a
 // command that starts an agent itself, before the agent has a session to add. The process is that
-// command's own, a launcher, and the agent it starts is shared.
+// command's own, a launcher, and the agent it starts is shared. A process a person stopped following
+// is not followed again: ErrStopped.
 func FollowProcess(home string, p SharedProcess) error {
 	p.Launcher = true
-	return updateAdded(home, func(f *addedFile) bool {
+	var stopped *StoppedError
+	err := updateAdded(home, func(f *addedFile) bool {
+		if i := slices.IndexFunc(f.Stopped, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }); i >= 0 {
+			stopped = &StoppedError{Session: f.Stopped[i].Session}
+			return false
+		}
 		if slices.ContainsFunc(f.Processes, func(q SharedProcess) bool { return sameProcess(q, p.PID, p.Started) }) {
 			return false
 		}
 		f.Processes = append(f.Processes, p)
 		return true
 	})
+	if err == nil && stopped != nil {
+		return stopped
+	}
+	return err
 }
 
 // sameProcess reports whether p is the process with this PID and start time. A start time that was
