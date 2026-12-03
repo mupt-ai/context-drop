@@ -165,6 +165,17 @@ func (h host) Claim(name, key, org string) error {
 		return err
 	}
 }
+func (h host) Append(name, org string, e extensions.Entry) error {
+	if err := h.s.store.AppendLog(name, org, e); errors.Is(err, ErrWritten) {
+		return extensions.ErrWritten
+	} else {
+		return err
+	}
+}
+func (h host) Entries(name, org string, from int64) ([]extensions.Entry, error) {
+	return h.s.store.LogEntries(name, org, from)
+}
+func (h host) Trim(name, org string, before int64) error    { return h.s.store.TrimLog(name, org, before) }
 func (h host) Release(name, key, org string) error          { return h.s.store.ReleaseKey(name, key, org) }
 func (h host) Owner(name, key string) (string, bool, error) { return h.s.store.KeyOwner(name, key) }
 func (h host) Once(name, id string) bool                    { return h.s.store.Once(name, id) }

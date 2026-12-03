@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/clipboard"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/drop"
@@ -93,6 +94,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),
 		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand(), newDeleteOrgCommand())
 	section("Integrations", extensionCommands()...)
+	section("Chiefs of staff", chief.Command(extensionCLI()))
 	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
 	section("More", newUpdateCommand(build), newUninstallCommand(), newVersionCommand(build))
 	cmd.SetHelpCommandGroupID("more")

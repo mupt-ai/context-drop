@@ -68,6 +68,77 @@ type Connecter interface {
 	FinishConnect(r *http.Request, org, by, code string) error
 }
 
+// Background is an extension with work of its own to do for as long as the server runs.
+type Background interface {
+	// Run works until ctx ends. The server calls it once, after Register.
+	Run(ctx context.Context)
+}
+
+// Fronter is an extension that gives an org front agents: the ones that take what people say to the
+// org's app itself, when no other agent is waiting on them.
+type Fronter interface {
+	// Front returns the front agent for what a person said, by its org ID; ok is false when there is none.
+	Front(org string, from Sender) (agent string, ok bool)
+	// AsApp reports whether an agent speaks as the org's app itself, as a front agent does.
+	AsApp(org, agent string) bool
+}
+
+// Sender is a person who said something to the org's app.
+type Sender struct {
+	// Machine is the machine the person linked their account from, which says who they are in the org;
+	// empty when they never linked one.
+	Machine string
+	// Channel is the conversation they said it in.
+	Channel string
+}
+
+// Limiter is an extension that limits where some of the org's machines reach people.
+type Limiter interface {
+	// MayReach returns an error, meant for the caller, when machine may not reach r.
+	MayReach(org, machine string, r Reach) error
+}
+
+// Reach is somewhere a machine posts to or reads from.
+type Reach struct {
+	// Kind is the extension's name, such as "slack".
+	Kind string
+	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
+	// UserMachine is the machine that person linked their account from, which says who they are in the
+	// org; empty when they never linked one.
+	Channel, User, UserMachine string
+	// Read is set for a read, rather than a post.
+	Read bool
+}
+
+// ToolCaller is who calls the org's tools (list_agents, read_agent, ask_agent, send_to_agent,
+// agent_messages) from inside the server, and how much it may do with them.
+type ToolCaller struct {
+	// Name is what the caller is called, such as "ops".
+	Name string
+	// UserID and For are the person it speaks for, or else Machine is the machine it speaks as.
+	UserID, For, Machine string
+	// Access is one of read:mine, read, send:mine, send.
+	Access string
+	// Machines, when not nil, are the only machines whose agents it reads and messages; Mine keeps it to
+	// the machines of the person it speaks for.
+	Machines []string
+	Mine     bool
+	// ReplyTo is the agent replies to its messages go to.
+	ReplyTo string
+}
+
+// Hosting is a machine the server runs itself, for an agent that lives on the server.
+type Hosting struct {
+	// Credential is what the machine's own calls to the server carry. It works on this server only, and
+	// only while the machine is hosted here.
+	Credential string
+	// Lost is closed when another server has taken the machine over.
+	Lost <-chan struct{}
+}
+
+// ErrHeld means another server is running a hosted machine.
+var ErrHeld = errors.New("another server runs it")
+
 // Summary is one extension's connection, as the dashboard shows it.
 type Summary struct {
 	// Name is the extension's name, which the server fills in.
@@ -152,6 +223,17 @@ func NewCaller(org, machine, mod string, can map[string]bool) Caller {
 // May reports whether the caller may use a capability.
 func (c Caller) May(capability string) bool { return c.Mod == "" || c.can[capability] }
 
+// Entry is one entry of the log an extension keeps for an org: Data, at the place Seq, under an ID of
+// the writer's choosing.
+type Entry struct {
+	Seq  int64
+	ID   string
+	Data string
+}
+
+// ErrWritten means a log already has an entry at a place: another server wrote it.
+var ErrWritten = errors.New("another server wrote it")
+
 // ErrTaken means another org holds a key.
 var ErrTaken = errors.New("held by another org")
 
@@ -179,6 +261,28 @@ type Host interface {
 	// MachinePhoto is a public address of the photo a machine in the org shows, for a service outside
 	// the console to show beside its agents, such as Slack. It is "" when the machine shows no photo.
 	MachinePhoto(org, machine string) string
+	// Front returns the front agent for what a person said to the org's app itself, when no other agent
+	// is waiting on them; ok is false when there is none. AsApp reports whether an agent speaks as the
+	// app, as a front agent does.
+	Front(org string, from Sender) (agent string, ok bool)
+	AsApp(org, agent string) bool
+	// MayReach returns an error, meant for the caller, when an extension limits machine from reaching r.
+	MayReach(org, machine string, r Reach) error
+	// Person returns the person who added a machine to the org: their user ID and name, empty when the
+	// org does not know. Owns reports whether a person added a machine.
+	Person(org, machine string) (userID, name string)
+	Owns(org, userID, machine string) bool
+	// CallTool runs one of the org's tools for c, and returns what it says; a refusal is an error meant
+	// for the caller.
+	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
+	// HostMachine makes this server the one running a machine of the org's that lives on the server
+	// rather than on someone's computer: its agents are listed with the org's, and local answers the
+	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
+	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
+	// HasMachine reports whether a machine someone joined has this name.
+	HasMachine(org, machine string) bool
+	// Loopback is the address this server answers itself at, for the processes it runs.
+	Loopback() string
 	// Connection adds to an org's activity log that by connected the extension (name, such as
 	// "Slack") to a workspace, or disconnected it.
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)
@@ -191,6 +295,12 @@ type Host interface {
 	// Update reads an org's state into v, runs fn, and writes v back, with no other server changing it
 	// in between. fn must not call the host's state methods. An error from fn writes nothing.
 	Update(ctx context.Context, name, org string, v any, fn func() error) error
+	// Append adds an entry to the log the extension keeps for an org, at the entry's place; it fails with
+	// ErrWritten when the log has one there, so of two servers writing one log, one finds out. Entries
+	// returns those at from and after, in order, and Trim deletes those before a place.
+	Append(name, org string, e Entry) error
+	Entries(name, org string, from int64) ([]Entry, error)
+	Trim(name, org string, before int64) error
 	// Claim gives a key, such as a Slack workspace ID, to an org; it fails with ErrTaken when another
 	// org holds it. Release lets go of it, and Owner looks up who holds it.
 	Claim(name, key, org string) error

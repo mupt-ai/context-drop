@@ -47,6 +47,10 @@ const (
 	actModDeploy        = "mod.deploy"     // subject is the mod's name, binding a hash of its source
 	actMachineRemove    = "machine.remove" // subject is the machine
 	actOrgDelete        = "org.delete"     // subject is the org
+	// A chief of staff's, which its package names: chief.Name and what is done to it.
+	actChiefCreate = "chief.create"
+	actChiefEdit   = "chief.edit"
+	actChiefRemove = "chief.remove"
 )
 
 // change is what a machine asks to do to its org. An approval is for one change: the same action on
@@ -70,6 +74,12 @@ func (c change) phrase() string {
 		return "removing " + c.subject + ", which chose whose messages it takes,"
 	case actOrgDelete:
 		return "deleting the org " + c.subject
+	case actChiefCreate:
+		return "making a chief of staff"
+	case actChiefEdit:
+		return "changing a chief of staff"
+	case actChiefRemove:
+		return "removing a chief of staff"
 	}
 	return "this change"
 }

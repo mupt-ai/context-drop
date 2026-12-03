@@ -596,11 +596,21 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 	}
 }
 
+// reachOf is a conversation as an extension that limits where machines reach is told of it.
+func (e *Ext) reachOf(org string, conv conversation, read bool) extensions.Reach {
+	r := extensions.Reach{Kind: Name, Channel: conv.channel, User: conv.user, Read: read}
+	if m, ok := e.Member(org, conv.user); ok && conv.user != "" {
+		r.UserMachine = m.AddedBy
+	}
+	return r
+}
+
 // conversation is a resolved Slack target.
 type conversation struct {
 	channel string
 	thread  string // the thread's root ts, if the target is a thread
 	dm      bool
+	user    string // the person, for a DM opened by naming them
 }
 
 // resolve turns a send or read target into a conversation: "#channel", "@person" (their DM with the
@@ -620,7 +630,7 @@ func (e *Ext) resolve(ctx context.Context, cl Client, org, target string) (conve
 			return conversation{}, err
 		}
 		if ch, ok := e.cached(org, "dm", id); ok {
-			return conversation{channel: ch, dm: true}, nil
+			return conversation{channel: ch, dm: true, user: id}, nil
 		}
 		raw, err := cl.Call(ctx, "conversations.open", map[string]any{"users": id})
 		if err != nil {
@@ -635,7 +645,7 @@ func (e *Ext) resolve(ctx context.Context, cl Client, org, target string) (conve
 			return conversation{}, err
 		}
 		e.remember(org, "dm", id, out.Channel.ID)
-		return conversation{channel: out.Channel.ID, dm: true}, nil
+		return conversation{channel: out.Channel.ID, dm: true, user: id}, nil
 	default:
 		ch, err := e.findChannel(ctx, cl, org, target)
 		return conversation{channel: ch, dm: strings.HasPrefix(ch, "D")}, err
@@ -707,17 +717,26 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	if replyTo != "" {
-		text += "\n\n_— agent `" + replyTo + "`; reply in this thread to answer_"
-	} else {
-		text += "\n\n_— " + from + "_"
+	if err := e.host.MayReach(c.Org, c.Machine, e.reachOf(c.Org, conv, false)); err != nil {
+		return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
 	}
-	// Each sender posts under its own name, so several agents in one DM or thread can be told apart.
-	// An agent's name is the one it has as it posts, so it follows what the agent is doing. Without the
-	// chat:write.customize scope, Slack ignores it and the footer still names the sender.
-	args := map[string]any{"channel": conv.channel, "text": text, "username": from, "unfurl_links": false, "unfurl_media": false}
-	if icon := e.agentIcon(c.Org, replyTo); icon != "" {
-		args["icon_url"] = icon
+	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
+	if e.host.AsApp(c.Org, replyTo) {
+		// The org's front agent is who people talk to when they message the app, so it posts as the app
+		// itself: under the app's name and picture, with nothing added.
+	} else {
+		if replyTo != "" {
+			text += "\n\n_— agent `" + replyTo + "`; reply in this thread to answer_"
+		} else {
+			text += "\n\n_— " + from + "_"
+		}
+		// Each sender posts under its own name, so several agents in one DM or thread can be told apart.
+		// An agent's name is the one it has as it posts, so it follows what the agent is doing. Without the
+		// chat:write.customize scope, Slack ignores it and the footer still names the sender.
+		args["text"], args["username"] = text, from
+		if icon := e.agentIcon(c.Org, replyTo); icon != "" {
+			args["icon_url"] = icon
+		}
 	}
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
@@ -779,7 +798,7 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		extensions.Fail(w, perr)
 		return
 	}
-	out, err := e.read(r.Context(), cl, inst, c.Org, in)
+	out, err := e.read(r.Context(), cl, inst, c, in)
 	if err != nil {
 		extensions.Fail(w, asPoolError(err))
 		return
@@ -787,10 +806,14 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	extensions.WriteJSON(w, http.StatusOK, out)
 }
 
-func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, org string, in pool.SlackReadRequest) (pool.SlackReadResult, error) {
+func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extensions.Caller, in pool.SlackReadRequest) (pool.SlackReadResult, error) {
+	org := c.Org
 	conv, err := e.resolve(ctx, cl, org, in.Target)
 	if err != nil {
 		return pool.SlackReadResult{}, err
+	}
+	if err := e.host.MayReach(org, c.Machine, e.reachOf(org, conv, true)); err != nil {
+		return pool.SlackReadResult{}, pool.Errorf("forbidden", "%v", err)
 	}
 	limit := in.Limit
 	if limit <= 0 || limit > 200 {
@@ -988,6 +1011,9 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 // deliver pushes a person's message to the agents waiting on it: a reply in a thread an agent posted
 // in goes to every agent in that thread, and a DM goes to the agent that last opened the DM. Anything
 // else in a channel stays there, for agents to pull with a read.
+//
+// An org with a front agent (a chief of staff) has someone to take what people say to the app itself:
+// a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
 func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
 		return
@@ -1008,17 +1034,30 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	cl := Client{Token: tok, Base: e.API}
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 	dm := ev.ChannelType == "im"
+	mentioned := inst.BotUserID != "" && strings.Contains(ev.Text, "<@"+inst.BotUserID+">")
+	linked, _ := e.Member(org, ev.User)
+	front, hasFront := e.host.Front(org, extensions.Sender{Machine: linked.AddedBy, Channel: ev.Channel})
 	var agents []string
 	replyRef := ref(ev.Channel, "")
 	if threaded {
 		agents = e.routed(org, ev.Channel, ev.ThreadTS)
 		replyRef = ref(ev.Channel, ev.ThreadTS)
 	}
+	// opened is the agent that last opened this DM. With a front agent the DM is the front's, and it is
+	// told which agent may be waiting on the answer.
+	opened := ""
 	if len(agents) == 0 && dm {
-		agents = e.routed(org, ev.Channel, "")
+		if last := e.routed(org, ev.Channel, ""); !hasFront {
+			agents = last
+		} else if len(last) > 0 && last[0] != front {
+			opened = last[0]
+		}
 	}
-	if len(agents) == 0 && !dm {
-		return // a channel message no agent is waiting on: pull only
+	if len(agents) == 0 && hasFront && (dm || mentioned) {
+		agents = []string{front}
+	}
+	if len(agents) == 0 && !dm && !mentioned {
+		return // a channel message no agent is waiting on, and not said to the app: pull only
 	}
 	notice := func(text string) {
 		args := map[string]any{"channel": ev.Channel, "text": text}
@@ -1081,7 +1120,12 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, ask, question, text, who, watch, handOff)
+			// The org's front agent answers with its own tools, so it gets the message itself, as it was said.
+			said, asked := text, ask
+			if e.host.AsApp(org, id) {
+				said, asked = frontText(member, opened, ev), false
+			}
+			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, asked, question, said, who, watch, handOff)
 			results[i] = reached{queued, perr}
 		}()
 	}
@@ -1270,6 +1314,32 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 	}
 	_, err := cl.Call(ctx, "chat.postMessage", args)
 	return err
+}
+
+// frontText is a person's message as the org's front agent gets it. The front agent answers with its
+// own tools rather than a command, so it is given what those take: the channel, and the thread an
+// answer belongs in. A message in a channel is answered in a thread under it, and a DM in the DM.
+func frontText(m Member, opened string, ev event) string {
+	where, thread := "a DM", ev.ThreadTS
+	if ev.ChannelType != "im" {
+		where = "<#" + ev.Channel + ">"
+		if thread != "" && thread != ev.TS {
+			where = "a thread in " + where
+		}
+		if thread == "" {
+			thread = ev.TS
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Slack message from %s (user %s) in %s.\nchannel: %s\n", m.Name, m.UserID, where, ev.Channel)
+	if thread != "" {
+		fmt.Fprintf(&b, "thread: %s\n", thread)
+	}
+	fmt.Fprintf(&b, "ts: %s\n", ev.TS)
+	if opened != "" {
+		fmt.Fprintf(&b, "Agent %s last messaged this person in this DM, and may be waiting on this answer.\n", opened)
+	}
+	return b.String() + "\n" + ev.Text
 }
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.

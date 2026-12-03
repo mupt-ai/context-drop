@@ -729,6 +729,10 @@ type webState struct {
 	OrgName string `json:"org_name"`
 	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
 	ChatDays int `json:"chat_days"`
+	// MCPURL is the address a personal agent is given to connect, and PersonalAgents the ones
+	// connected that this session may see.
+	MCPURL         string          `json:"mcp_url"`
+	PersonalAgents []PersonalAgent `json:"personal_agents"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -757,6 +761,11 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org)}
+	out.MCPURL = s.mcpURL(r)
+	if out.PersonalAgents, err = s.personalAgents(org, role, c); err != nil {
+		storeError(w, err)
+		return
+	}
 	if role == roleOwner {
 		if out.Invites, err = s.store.PendingInvites(org); err != nil {
 			storeError(w, err)

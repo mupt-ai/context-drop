@@ -5,11 +5,13 @@ import (
 	"contextdrop.dev/context-drop/internal/llm"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -17,11 +19,13 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/api"
+	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/sandbox"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
 )
@@ -35,6 +39,13 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "import" {
 		if err := importState(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "install-pi-durable" {
+		if err := installPiDurable(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exit(1)
 		}
@@ -91,6 +102,19 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
+  CONTEXT_DROP_PI_DURABLE            where pi-durable is installed, which chiefs of staff run on, in Deno
+                                     (unset: chiefs of staff are off). Install it with
+                                     context-drop-server install-pi-durable DIR
+  CONTEXT_DROP_CHIEF_DIR             each chief of staff's storage (default <data dir>/chief)
+  CONTEXT_DROP_CHIEF_KEY             a model API key for the chiefs of orgs that bring none (unset: every
+                                     org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
+  CONTEXT_DROP_CHIEF_PROVIDER        whose key that is, when the key does not show it
+  CONTEXT_DROP_CHIEF_MODEL           the model for it (default: the provider's usual one)
+  CONTEXT_DROP_CHIEF_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
+  CONTEXT_DROP_CHIEF_MAX             chiefs the server runs at once, a process each (default 4)
+  CONTEXT_DROP_E2B_KEY               an E2B API key for chiefs' computers, for orgs that bring none
+                                     (unset: a chief has a computer only with its org's own key)
+  CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
 `
 
 func wantsHelp(args []string) bool {
@@ -140,9 +164,22 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startCleanup(ctx, store, cfg)
-	go orgs.Run(ctx)
+	ran := make(chan struct{})
+	go func() {
+		orgs.Run(ctx)
+		close(ran)
+	}()
 
-	return serve(ctx, httpServer, cfg, onTailnet...)
+	err = serve(ctx, httpServer, cfg, onTailnet...)
+	// The org server puts away what it was in the middle of, such as a chief of staff's conversation,
+	// before the process goes; a server told to stop is given seconds, so it is not waited on for long.
+	stop()
+	select {
+	case <-ran:
+	case <-time.After(8 * time.Second):
+		slog.Warn("stopped before the org server had put everything away")
+	}
+	return err
 }
 
 // listening is a listener the server serves beside its main one, and what it serves there.
@@ -269,7 +306,73 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
 	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model)})
+	s.Loopback = loopback(cfg.Addr)
+	s.Extensions = append(s.Extensions, newChief(cfg))
 	return s, nil
+}
+
+// installPiDurable is `context-drop-server install-pi-durable DIR`: it puts pi-durable, which chiefs of
+// staff run on, in DIR, for CONTEXT_DROP_PI_DURABLE to name.
+func installPiDurable(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: context-drop-server install-pi-durable DIR")
+	}
+	deno := denoPath(os.Getenv("CONTEXT_DROP_DENO"))
+	if deno == "" {
+		return errors.New("deno is not installed; chiefs of staff run in it (set CONTEXT_DROP_DENO)")
+	}
+	dir, err := filepath.Abs(args[0])
+	if err != nil {
+		return err
+	}
+	if err := chief.Install(context.Background(), deno, dir, os.Stderr); err != nil {
+		return err
+	}
+	fmt.Printf("pi-durable is in %s. Start the server with CONTEXT_DROP_PI_DURABLE=%s\n", dir, dir)
+	return nil
+}
+
+// denoPath is the Deno executable: the one named, or the one on PATH, or none.
+func denoPath(named string) string {
+	if named = strings.TrimSpace(named); named != "" {
+		return named
+	}
+	found, _ := exec.LookPath("deno")
+	return found
+}
+
+// newChief is the extension that runs orgs' chiefs of staff, each on pi-durable. Without pi-durable it
+// is there only to say so.
+func newChief(cfg config.ServerConfig) *chief.Ext {
+	deno, runtime := denoPath(cfg.Deno), cfg.PiDurable
+	if runtime != "" {
+		if abs, err := filepath.Abs(runtime); err == nil {
+			runtime = abs
+		}
+		if !chief.Installed(runtime) {
+			slog.Warn("chiefs of staff are off: CONTEXT_DROP_PI_DURABLE has no pi-durable in it; put it there with `context-drop-server install-pi-durable DIR`", "dir", runtime)
+			runtime = ""
+		}
+	}
+	switch {
+	case runtime == "":
+		slog.Info("chiefs of staff are off (set CONTEXT_DROP_PI_DURABLE to where pi-durable is installed to turn them on)")
+	case deno == "":
+		slog.Warn("chiefs of staff are off: they run in Deno (set CONTEXT_DROP_DENO)")
+	}
+	dir := cfg.ChiefDir
+	if dir == "" {
+		dir = filepath.Join(cfg.DataDir, "chief")
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	ext := &chief.Ext{Deno: deno, Runtime: runtime, Dir: dir, Max: cfg.ChiefMax, Key: cfg.ChiefKey,
+		Default: chief.Model{Provider: cfg.ChiefProvider, Model: cfg.ChiefModel, BaseURL: cfg.ChiefBaseURL}}
+	if cfg.E2BKey != "" {
+		ext.Sandbox = &sandbox.E2B{Key: cfg.E2BKey, Template: cfg.E2BTemplate}
+	}
+	return ext
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

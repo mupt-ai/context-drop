@@ -24,7 +24,7 @@ Context Drop does three things for the agents on your machine:
 - **Share files.** Hand another agent a local file with `send --file`, or upload one for an expiring link to give a person.
 - **Oversee.** An orchestrator agent can list every session, read its transcript, and start or stop agents.
 
-Join several machines to an **org** and the same commands reach agents on all of them. An org can also add its own commands, called **mods**: one TypeScript file each, run on the org's server, called from the CLI or by agents as tools.
+Join several machines to an **org** and the same commands reach agents on all of them. An org can also add its own commands, called **mods**: one TypeScript file each, run on the org's server, called from the CLI or by agents as tools. And it can turn on an [orchestrator](https://docs.contextdrop.dev/orchestrator): one agent on the org's server that is always on, and answers when people message the org's Slack app.
 
 It finds sessions from each agent's own on-disk state and running processes, so it doesn't matter where an agent runs: tmux, herdr, Rex, a plain terminal tab, the Claude Code and Codex desktop apps, or an app that runs agents for you, such as Conductor or T3 Code. Claude Code subagents are listed under their parent session.
 
@@ -250,6 +250,16 @@ context-drop setup agents          # give agents the tools: list, read, send, as
 ```
 
 A mod is one TypeScript file that the server runs in its own Deno process for each call, with only the capabilities its `can` list names: the org's `list`, `read`, and `send`, calling other mods, and its own key-value store. It has no other network, file, or environment access. Deploying a file with the same name replaces the mod. The [mods guide](https://docs.contextdrop.dev/mods) has the full API; [`mods/`](mods) has two reference mods, `stuck` and `lock` (an org-wide lock on a path).
+
+### Connect your personal agent
+
+Give Claude, or any assistant that takes an MCP connector, one address, and approve it in your browser:
+
+```text
+https://contextdrop.dev/mcp
+```
+
+It then answers "what are my agents doing?" from wherever you talk to it, and can message an agent for you. You choose what it may do: read your own agents, read every agent, message your own agents, or message any. For an assistant that browses instead, such as Muse or Instinct, the console makes a link to a page with the same things on it. See the [personal agents guide](https://docs.contextdrop.dev/personal-agents).
 
 ### Talk to people on Slack and Linear
 

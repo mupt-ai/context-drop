@@ -1,0 +1,144 @@
+---
+title: "Chiefs of staff"
+description: "Agents on the server that are always on, for the org or for one person, with a computer of their own."
+icon: "tower-broadcast"
+---
+
+A chief of staff is an agent that lives on the org's server, not on anyone's computer. It runs on [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), so its conversation is one persistent session, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
+
+```sh
+context-drop chief create ops              # the org's
+context-drop chief create sam --personal   # yours
+```
+
+On a server with a model of its own for chiefs, that is all. Otherwise it asks for an API key from Anthropic, OpenAI, Google, or OpenRouter. The server tries the model first, so a wrong key fails here, and keeps the key sealed.
+
+Then message the org's Slack app:
+
+```text
+you    @Acme Agents who is on the login bug?
+app    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test in auth_test.go and is fixing the token refresh.
+```
+
+## The org's, or yours
+
+|  | The org's | Yours (`--personal`) |
+| --- | --- | --- |
+| Works for | the org | the person who added the machine that made it |
+| Hears from | anyone | you, and agents on your machines |
+| DMs | anyone in the org | only you |
+| Reads and messages agents on | every machine | your machines |
+| Slack messages it gets | mentions of the app, and DMs from people with no chief of their own | your DMs to the app |
+| Who changes it | anyone, with an owner's [approval](/cli#changes-an-owner-approves) once the org has an owner | only you |
+
+Each of these is a default. Change any of them when you make it, or later with `edit`:
+
+```sh
+context-drop chief create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
+context-drop chief edit sam --people org          # anyone may message it, and it may DM anyone
+context-drop chief edit ops --channels all        # it posts in and reads every channel the app is in
+context-drop chief edit ops --sandbox=false       # no computer
+```
+
+| Flag | What it gives |
+| --- | --- |
+| `--machines` | The machines whose agents it reads and messages: names, `all`, or `mine` |
+| `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and hears from |
+| `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged |
+| `--deny`, `--allow` | Takes tools away, or gives them back |
+| `--front` | Makes it the org's chief that takes mentions and DMs from people with no chief of their own. The org's first chief is |
+| `--sandbox`, `--e2b-key` | Its own computer, and an E2B key of your own for it |
+| `--key`, `--model`, `--provider`, `--base-url` | Its model |
+
+The server checks every tool call against these, not the model: a chief told to post somewhere it was not given is refused.
+
+## Its computer
+
+A chief has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads and writes files with `read_file` and `write_file`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
+
+- **It is the chief's alone.** No person's machine, and none of the org's agents run on it.
+- **It is made when the chief first needs it,** pauses after 10 idle minutes, and resumes with its files on the next call.
+- **It holds none of the server's keys,** and not the model's: the chief's agent runs on the server, and only its commands run in the sandbox. Put what it needs there yourself, or have it ask.
+- **Removing the chief throws it away.** If E2B lost it, the chief gets a new one and is told its files are gone.
+
+The server's E2B account is used unless the chief has its own (`--e2b-key`). With neither, a chief has no computer.
+
+## Its tools
+
+Nobody sees what a chief writes outside a tool call. It speaks by calling a tool that messages someone:
+
+| Tool | What it does |
+| --- | --- |
+| `message_slack(to, text, thread)` | Posts as the org's Slack app: a channel ID, a user ID or `@person` for a DM, or `#channel` |
+| `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
+| `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
+| `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the chief |
+| `message_linear`, `read_linear` | Comments on and reads a Linear issue |
+| `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
+| `bash`, `read_file`, `write_file` | Its computer |
+
+A machine set to `--accept mine` or `none` takes messages only as it would from the chief's person (a personal chief) or from nobody (the org's).
+
+## Commands
+
+```sh
+context-drop chief create NAME [--personal] [flags]
+context-drop chief edit NAME [flags]
+context-drop chief list
+context-drop chief remove NAME            # keeps its conversation for a chief made again under the name
+context-drop chief remove NAME --forget   # deletes it
+```
+
+Each chief is an agent like any other: `chief-NAME/pi-…` in `context-drop list`. `read` shows what it did, and `send` messages it.
+
+## What it keeps
+
+pi-durable commits every step to the chief's storage before it shows: the message, each model request, each tool call.
+
+- **Its conversation.** One session per chief, for as long as the chief is kept.
+- **A message in progress.** If the server, or the chief's process, stops in the middle of one, the next start carries on from the last step committed. A model request that was cut off is sent again. A read that was cut off runs again. Anything else that was cut off, a message or a command on its computer, is not run twice: the model is told it was interrupted and decides.
+
+The conversation is kept in the server's database, not on the server's disk. The server writes each commit to its database before the chief's process makes it to its own storage, a SQLite file under `CONTEXT_DROP_CHIEF_DIR`. So that file is only one server's working copy:
+
+- A server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning.
+- Servers that share a database hand a chief to each other; the next one carries on from the last commit.
+
+## The server's side
+
+The server runs each chief as a process of its own, started on the first message and stopped after ten idle minutes. It runs in [Deno](https://deno.com)'s sandbox, as mods do. The process can:
+
+- read pi-durable, and read and write its own directory;
+- reach the server and the model's API.
+
+It cannot run a program, read the server's files or another chief's directory, or reach any other address. Its tools are calls to the server, which runs them; the E2B key stays on the server.
+
+The Docker image has Deno and pi-durable. Elsewhere, with Deno installed:
+
+```sh
+context-drop-server install-pi-durable /opt/pi-durable
+export CONTEXT_DROP_PI_DURABLE=/opt/pi-durable
+```
+
+That installs the versions the server was built with, checks every package against its checksum, and runs no package's install script.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONTEXT_DROP_PI_DURABLE` | unset | Where pi-durable is installed. |
+| `CONTEXT_DROP_DENO` | `deno` on PATH | The Deno executable, which mods use too. |
+| `CONTEXT_DROP_CHIEF_KEY` | unset | A model key for orgs that bring none. Unset, every chief brings its own. |
+| `CONTEXT_DROP_CHIEF_PROVIDER`, `_MODEL` | from the key | Whose key that is, and the model. |
+| `CONTEXT_DROP_CHIEF_BASE_URL` | unset | An OpenAI-compatible endpoint the key is for, instead of a provider. |
+| `CONTEXT_DROP_CHIEF_DIR` | `<data dir>/chief` | Each chief's working copy of its storage. |
+| `CONTEXT_DROP_CHIEF_MAX` | `4` | Chiefs the server runs at once, a process each. One more chief's message waits for another's to go idle. |
+| `CONTEXT_DROP_E2B_KEY` | unset | An E2B key for chiefs' computers, for chiefs with no key of their own. |
+| `CONTEXT_DROP_E2B_TEMPLATE` | `base` | The E2B template their computers are made from. |
+
+It works the same on a [tailnet](/server#on-a-tailnet): a chief's machine is the server's own, so it needs no device and no invite. Slack reaches it only with Funnel on, like any agent.
+
+## Limits
+
+- A chief cannot start or stop the org's agents, and does not answer `send --ask`.
+- A personal chief knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal chief posted in reaches it whoever they are.
+- With `CONTEXT_DROP_CHIEF_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
+- pi-durable is experimental, and its API changes between releases: the server pins 1.7.0.
+- A server with no file of the conversation starts from a whole copy the database keeps, saved after every message. Past 64 MB the copy is no longer saved, and such a server replays every commit since the last one, which is slow.

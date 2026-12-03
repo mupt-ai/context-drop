@@ -683,87 +683,8 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 	return answer, err
 }
 
-// printEntries prints a transcript: each prompt and reply in full, and each run of tool calls between them
-// as its last few calls, one line each.
-func printEntries(w io.Writer, entries []pool.Entry) {
-	if len(entries) == 0 {
-		fmt.Fprintln(w, "(no messages)")
-		return
-	}
-	entries = pool.CollapseTools(entries, pool.ToolsShown)
-	for i := 0; i < len(entries); {
-		if i > 0 {
-			fmt.Fprintln(w)
-		}
-		e := entries[i]
-		if e.Type == "tool" {
-			j := i
-			for j < len(entries) && entries[j].Type == "tool" {
-				j++
-			}
-			printTools(w, entries[i:j])
-			i = j
-			continue
-		}
-		switch e.Type {
-		case "compacted":
-			fmt.Fprintf(w, "── compacted (%s)%s\nThe conversation was compacted; what came before was summarized.\n", e.Trigger, entryStamp(e))
-		default:
-			fmt.Fprintf(w, "── %s%s\n%s\n", e.Type, entryStamp(e), e.Text)
-		}
-		i++
-	}
-}
-
-// printTools prints a collapsed run of tool calls: how many there were, then the last few.
-func printTools(w io.Writer, tools []pool.Entry) {
-	calls := "1 tool call"
-	if n := len(tools) + tools[0].Earlier; n > 1 {
-		calls = fmt.Sprintf("%d tool calls", n)
-	}
-	start := tools[0]
-	if start.Since != "" {
-		start.Time = start.Since
-	}
-	fmt.Fprintf(w, "── %s%s\n", calls, entryStamp(start))
-	if tools[0].Earlier > 0 {
-		fmt.Fprintf(w, "  … %d earlier\n", tools[0].Earlier)
-	}
-	for _, e := range tools {
-		line := "  " + e.Name
-		if t, ok := entryTime(e); ok {
-			line = "  " + t.Format("15:04") + " " + e.Name
-		}
-		if e.Input != "" {
-			line += ": " + e.Input
-		}
-		switch {
-		case e.Failed && e.Result != "":
-			line += "  ✗ " + e.Result
-		case e.Failed:
-			line += "  ✗ failed"
-		case e.Result != "":
-			line += "  → " + e.Result
-		}
-		fmt.Fprintln(w, line)
-	}
-}
-
-// entryStamp is " · " and the entry's local date and time, or "" when it has none.
-func entryStamp(e pool.Entry) string {
-	if t, ok := entryTime(e); ok {
-		return " · " + t.Format("Jan 2 15:04")
-	}
-	return ""
-}
-
-func entryTime(e pool.Entry) (time.Time, bool) {
-	t, err := time.Parse(time.RFC3339Nano, e.Time)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return t.Local(), true
-}
+// printEntries prints a transcript in this machine's time zone.
+func printEntries(w io.Writer, entries []pool.Entry) { pool.WriteEntries(w, entries, time.Local) }
 
 // printReadHeader names the agent being read and what it is doing.
 func printReadHeader(w io.Writer, id, kind, status, cwd string) {

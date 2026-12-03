@@ -53,6 +53,14 @@ if has context-drop-linear-client-id; then
 		secrets+=",CONTEXT_DROP_LINEAR_${s#*:}=context-drop-linear-${s%%:*}:latest"
 	done
 fi
+# A model for the chiefs of staff of orgs that bring no key of their own. Without it, each org brings one.
+if has context-drop-chief-key; then
+	secrets+=",CONTEXT_DROP_CHIEF_KEY=context-drop-chief-key:latest"
+fi
+# An E2B account for chiefs' computers. Without it, a chief has one only with its org's own E2B key.
+if has context-drop-e2b-key; then
+	secrets+=",CONTEXT_DROP_E2B_KEY=context-drop-e2b-key:latest"
+fi
 # The OAuth apps people sign in to the dashboard with. With neither, machines join with invites.
 for login in github google; do
 	if has "context-drop-$login-client-id"; then
@@ -65,7 +73,7 @@ done
 gcloud run deploy "$SERVICE" --project "$PROJECT" --region "$REGION" --image "$image" \
 	--service-account "context-drop-server@$PROJECT.iam.gserviceaccount.com" \
 	--add-cloudsql-instances "$SQL" \
-	--allow-unauthenticated --port 8080 --cpu 1 --memory 512Mi --no-cpu-throttling \
+	--allow-unauthenticated --port 8080 --cpu 1 --memory 1Gi --no-cpu-throttling \
 	--min-instances 1 --max-instances "$MAX" --concurrency 1000 --timeout 3600 --session-affinity \
 	--env-vars-file "$here/env.yaml" \
 	--set-secrets "$secrets"

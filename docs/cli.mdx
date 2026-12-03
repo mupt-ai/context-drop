@@ -109,7 +109,7 @@ A message becomes the agent's next prompt, which it may act on with its own perm
 | `--accept` | Takes messages from |
 |---|---|
 | `org` (default) | Anyone in the org: every machine, mods, and people replying on Slack or Linear |
-| `mine` | This machine, and the machines added by the person who added it (approved it in the browser, or made the invite it joined with). A machine nobody added (one started with `init` before anyone opened its console, or joined with the org's join token) takes only its own. Slack, Linear, and mods are refused. |
+| `mine` | This machine, the machines added by the person who added it (approved it in the browser, or made the invite it joined with), and that person's own [personal agents](/personal-agents). A machine nobody added (one started with `init` before anyone opened its console, or joined with the org's join token) takes only its own. Slack, Linear, and mods are refused. |
 | `none` | Nobody; the org can still list and read its shared agents. `--read-only` is the older name for it. |
 
 The daemon decides, on this machine, from the sending machine the server takes from its credential, so nobody else in the org can change the choice, and a refused sender gets an error such as `devbox only accepts messages from its owner's machines`. The same choice governs `ask`, since its answerer runs on this machine and can read files there; `read` and `list` stay open to the whole org. The console shows each machine's choice.
@@ -154,6 +154,7 @@ In the console, an owner removes any machine and a member the ones they added.
 An org started with `init` has no people in it, and its machines change it freely. Once the org has an owner (the first person to open its console with `context-drop web`, or whoever created it there), these changes from a machine need an owner's approval:
 
 - connecting or disconnecting Slack or Linear (`slack setup`, `slack install`, `slack uninstall`, `linear install`, `linear uninstall`);
+- making, changing, or removing the org's chiefs of staff (`chief create`, `edit`, `remove`); a personal one is its person's to change, with no approval;
 - deploying a mod (`deploy`);
 - removing a machine that chose whose messages it takes (`machines rm` of an `--accept mine` or `none` machine that is not its owner's).
 - deleting the org (`delete-org`).
@@ -196,6 +197,10 @@ The tools come from `context-drop mcp`, an MCP server on standard input and outp
 ### Linear
 
 `context-drop linear install | status | read ISSUE | uninstall`. See the [Linear guide](/linear).
+
+### Chiefs of staff
+
+`context-drop chief create NAME | edit NAME | list | remove NAME` makes agents the org's server keeps running: one for the org, or one for you (`--personal`), each given its machines (`--machines`), who it messages (`--people`), its Slack channels (`--channels`), its tools (`--deny`, `--allow`), and a computer of its own (`--sandbox`). People reach them by messaging the org's Slack app. See the [chief of staff guide](/chief-of-staff).
 
 ### Slack
 
