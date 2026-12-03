@@ -772,7 +772,7 @@ func newSetupAgentsCommand() *cobra.Command {
 			"session in a few lines when Context Drop is the tool to use and which agent sessions are working in its\n" +
 			"directory, so nobody has to tell it. Codex runs a hook only once you trust it: run /hooks in Codex after\n" +
 			"setup. Muse Code and Antigravity run hooks only from plugins, so each gets a small one, installed with its\n" +
-			"own `plugin install`; Muse Code runs it once you approve it (`muse plugins approve cdrop`). OpenCode\n" +
+			"own `plugin install`; Muse Code runs it once you approve it (`muse plugins approve context-drop`). OpenCode\n" +
 			"has no such hook, so it gets the first half as a note in ~/.config/opencode/AGENTS.md, between two marker\n" +
 			"lines and without the list.\n\n" +
 			"Messages without asking: Claude Code gets `\"" + inboundKey + "\": \"" + inboundAccept + "\"` in its settings, in place of\n" +

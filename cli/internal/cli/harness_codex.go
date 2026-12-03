@@ -93,7 +93,19 @@ func codexHasMCP(path string) bool {
 // who keeps their hooks there has added the briefing by hand.
 func codexConfigRuns(config, command string) bool {
 	data, err := os.ReadFile(config)
-	return err == nil && codexHasInlineHooks(config) && strings.Contains(string(data), command)
+	if err != nil || !codexHasInlineHooks(config) {
+		return false
+	}
+	if strings.Contains(string(data), command) {
+		return true
+	}
+	// A hook added before the CLI was named cdrop still runs, through the link left beside it.
+	for _, line := range strings.Split(string(data), "\n") {
+		if isBriefingHook(strings.TrimRight(strings.TrimSpace(line), `"'`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // codexHasInlineHooks reports whether Codex's config.toml declares hooks itself.
