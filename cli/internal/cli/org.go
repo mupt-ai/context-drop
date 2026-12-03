@@ -284,6 +284,7 @@ func newDaemonCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			trimDaemonLog(os.Stderr)
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
@@ -386,6 +387,22 @@ func newDaemonStatusCommand() *cobra.Command {
 				}
 			}
 			fmt.Fprintf(out, "The daemon is %s, from %s.\n", state, shortPath(st.Path))
+			if st.Running {
+				return nil
+			}
+			if e, ok := lastDaemonError(); ok {
+				fmt.Fprintf(out, "It last stopped with: %s\n", e.Msg)
+				if where, err := daemonLog(); err == nil && goos == "darwin" {
+					when := ago(e.At) + " ago"
+					if when == "now ago" {
+						when = "just now"
+					}
+					fmt.Fprintf(out, "(from %s, %s)\n", shortPath(where), when)
+				}
+				if fix := daemonErrorFix(e.Msg); fix != "" {
+					fmt.Fprintln(out, fix)
+				}
+			}
 			return nil
 		},
 	}

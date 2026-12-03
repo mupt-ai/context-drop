@@ -474,7 +474,11 @@ func warnDaemon(cmd *cobra.Command, shared bool) {
 	case !ok:
 		fmt.Fprintln(cmd.ErrOrStderr(), "The daemon is not installed here, so the org cannot reach this machine until `context-drop daemon` runs; `context-drop setup` installs it.")
 	case !st.Running:
-		fmt.Fprintln(cmd.ErrOrStderr(), "The daemon is installed but not running, so the org cannot reach this machine; see `context-drop daemon status`.")
+		why := ""
+		if e, ok := lastDaemonError(); ok {
+			why = " (" + e.Msg + ")"
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "The daemon is installed but not running%s, so the org cannot reach this machine; `context-drop daemon status` says more.\n", why)
 	}
 }
 
