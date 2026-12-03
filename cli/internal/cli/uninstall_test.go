@@ -28,6 +28,7 @@ func harnessesRecordWhatSetupGaveThem(f *fakeMachine) {
 		".codex/config.toml":                              "[mcp_servers.context-drop]\ncommand = \"/opt/bin/context-drop\"\n",
 		".config/muse/settings.json":                      `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/mcp_config.json":                  `{"mcpServers":{"context-drop":{}}}`,
+		".pi/agent/mcp.json":                              `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/plugins/context-drop/plugin.json": `{}`,
 		".local/share/muse/plugins/installed.json":        `{"version":1,"plugins":{"context-drop":{"cache_path":"plugins/cache/local/context-drop/abc/package"}}}`,
 	} {
@@ -39,7 +40,8 @@ func harnessesRecordWhatSetupGaveThem(f *fakeMachine) {
 func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 	// Every file setup writes or edits in a harness's config.
 	files := []string{".claude/settings.json", ".codex/hooks.json", ".codex/rules/context-drop.rules", ".config/opencode/opencode.json",
-		".config/opencode/AGENTS.md", ".pi/agent/extensions/context-drop.ts", ".pi/agent/extensions/context-drop-briefing.ts"}
+		".config/opencode/AGENTS.md", ".pi/agent/extensions/context-drop.ts", ".pi/agent/extensions/context-drop-briefing.ts",
+		".gemini/antigravity-cli/settings.json", ".config/muse/approval-policy.json"}
 	mine := `{"hooks":[{"type":"command","command":"~/mine.sh"}]}`
 	for name, c := range map[string]struct{ before, want map[string]string }{
 		"a person with config of their own keeps all of it": {
@@ -47,9 +49,11 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 				".claude/settings.json": `{"model":"opus","permissions":{"allow":["Read"],"deny":["Bash(rm:*)"]},` +
 					`"hooks":{"Stop":[` + mine + `],"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"~/notes.sh"}]}]}}`,
 				// A briefing hook from an earlier binary, which the person moved in beside their own.
-				".codex/hooks.json":              `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/context-drop briefing --hook"}]}]}}`,
-				".config/opencode/opencode.json": `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
-				".config/opencode/AGENTS.md":     "Use tabs.\n\nNever force-push.\n",
+				".codex/hooks.json":                     `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/context-drop briefing --hook"}]}]}}`,
+				".config/opencode/opencode.json":        `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
+				".config/opencode/AGENTS.md":            "Use tabs.\n\nNever force-push.\n",
+				".gemini/antigravity-cli/settings.json": `{"colorScheme":"dark","permissions":{"allow":["command(git)"]},"trustedWorkspaces":["/work"]}`,
+				".config/muse/approval-policy.json":     `{"schema_version":2,"rules":[{"effect":"allow","durability":"local_persistent","rule":{"kind":"tool_action","tool_name":"mcp__linear__get_issue"},"reason":null}]}`,
 			},
 			want: map[string]string{".codex/hooks.json": `{"hooks":{"SessionStart":[` + mine + `]}}`},
 		},
@@ -101,7 +105,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 			}
 			// What a harness's own CLI added, that CLI removes.
 			for _, want := range []string{"claude mcp remove --scope user context-drop", "codex mcp remove context-drop", "muse mcp remove context-drop",
-				"muse plugins remove context-drop", "agy mcp remove context-drop", "agy plugin uninstall context-drop"} {
+				"muse plugins remove context-drop", "agy mcp remove context-drop", "agy plugin uninstall context-drop", "pi mcp remove context-drop"} {
 				if !strings.Contains(f.commands(), want) {
 					t.Errorf("did not run %q; ran:\n%s", want, f.commands())
 				}
@@ -109,6 +113,36 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 			// The CLI itself stays: its config is still there, and nothing touched the daemon.
 			if _, err := os.Stat(f.path(".context-drop/config.toml")); err != nil || strings.Contains(f.commands(), "launchctl") {
 				t.Errorf("--agents-only reached past the harnesses: %v\n%s", err, f.commands())
+			}
+		})
+	}
+}
+
+func TestUninstallStopsClaudeCodeTakingMessagesWithoutAskingAndKeepsAnotherChoice(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup        []string
+		before, want string
+	}{
+		// Setup does not record what it replaced, so the key goes whatever it said before.
+		"what setup replaced is not put back": {setup: []string{"setup", "agents", "--yes"}, before: `{"model":"opus","crossSessionInbound":"hold"}`, want: `{"model":"opus"}`},
+		"a choice setup left alone stays":     {setup: []string{"setup", "agents", "--yes", "--no-deliver"}, before: `{"model":"opus","crossSessionInbound":"hold"}`, want: `{"model":"opus","crossSessionInbound":"hold"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude")
+			os.MkdirAll(f.path(".claude"), 0o755)
+			os.WriteFile(f.path(".claude/settings.json"), []byte(asWritten(t, c.before)), 0o600)
+			if out, stderr, err := executeRoot(t, c.setup...); err != nil {
+				t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+			}
+			out, stderr, err := executeRoot(t, "uninstall", "--agents-only", "--yes")
+			if err != nil {
+				t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
+			}
+			if got, want := f.read(t, ".claude/settings.json"), asWritten(t, c.want); got != want {
+				t.Errorf("settings.json:\n%s\nwant:\n%s", got, want)
+			}
+			if said := strings.Contains(out, "messages taken without asking (`crossSessionInbound`) in ~/.claude/settings.json"); said != (c.before != c.want) {
+				t.Errorf("uninstall said:\n%s", out)
 			}
 		})
 	}

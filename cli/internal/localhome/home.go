@@ -6,7 +6,6 @@ import (
 )
 
 // Root returns the single private root for Context Drop local runtime and daemon state.
-// Root returns the single private root for Context Drop local runtime and daemon state.
 // It defaults to ~/.context-drop (mirroring the layout users expect from a dot-config
 // home); CONTEXT_DROP_HOME overrides it for tests and relocation.
 func Root() (string, error) {

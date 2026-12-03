@@ -55,6 +55,16 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 		if name == "launchctl" && args[0] == "print" {
 			return []byte("\tstate = running\n\tpid = 4242\n\tendpoints = {\n\t\tstate = active\n\t}\n"), nil
 		}
+		// `codex mcp add` writes the server's table into config.toml, as the real one does; the steps
+		// after it edit that table.
+		if filepath.Base(name) == "codex" && len(args) > 2 && args[0] == "mcp" && args[1] == "add" {
+			config := filepath.Join(f.home, ".codex", "config.toml")
+			os.MkdirAll(filepath.Dir(config), 0o755)
+			data, _ := os.ReadFile(config)
+			if !strings.Contains(string(data), "[mcp_servers."+args[2]+"]") {
+				os.WriteFile(config, append(data, []byte("\n[mcp_servers."+args[2]+"]\ncommand = \""+args[len(args)-2]+"\"\nargs = [\"mcp\"]\n")...), 0o600)
+			}
+		}
 		return nil, nil
 	}
 	lookPath = func(name string) (string, error) {
@@ -277,10 +287,14 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	}
 
 	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
-	for _, want := range []string{"<string>/opt/bin/context-drop</string>", "<string>daemon</string>", "<string>--share</string>", "<string>" + code + "</string>", "<string>/opt/bin:/usr/bin</string>", "<key>KeepAlive</key>"} {
+	for _, want := range []string{"<string>/opt/bin/context-drop</string>", "<string>daemon</string>", "<string>/opt/bin:/usr/bin</string>", "<key>KeepAlive</key>"} {
 		if !strings.Contains(plist, want) {
 			t.Errorf("plist lacks %s:\n%s", want, plist)
 		}
+	}
+	// The shared folder is kept with the added agents, not in the service.
+	if folders := foldersIn(t, f); len(folders) != 1 || folders[0] != code || strings.Contains(plist, "--share") {
+		t.Errorf("the machine shares the folders %v, and the plist:\n%s", folders, plist)
 	}
 	ran := f.commands()
 	for _, want := range []string{
@@ -289,6 +303,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 		"codex mcp add context-drop -- /opt/bin/context-drop mcp",
 		"muse mcp add context-drop -- /opt/bin/context-drop mcp",
 		"agy mcp add context-drop /opt/bin/context-drop mcp",
+		"pi mcp add context-drop -- /opt/bin/context-drop mcp",
 	} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("did not run %q; ran:\n%s", want, ran)
@@ -301,7 +316,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	perms := settings["permissions"].(map[string]any)
-	if got := perms["allow"]; len(got.([]any)) != 2 || got.([]any)[1] != replyRule {
+	if got := perms["allow"].([]any); len(got) != 1+len(claudeRules) || got[0] != "Read" || got[1] != claudeRules[0] || got[len(got)-1] != claudeRules[len(claudeRules)-1] {
 		t.Errorf("allow = %v", got)
 	}
 	if settings["model"] != "opus" || settings["theme"] != "dark" || len(perms["deny"].([]any)) != 1 {
@@ -316,7 +331,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if info, err := os.Lstat(f.path(".claude/settings.json")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("the settings link was replaced by a file: %v", err)
 	}
-	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")`) {
+	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["context-drop"], decision = "allow")`) {
 		t.Errorf("codex rules:\n%s", rules)
 	}
 
@@ -328,7 +343,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if again := f.read(t, ".claude/settings.json"); strings.Count(again, replyRule) != 1 {
+	if again := f.read(t, ".claude/settings.json"); strings.Count(again, claudeRules[1]) != 1 || strings.Count(again, claudeRules[2]) != 1 {
 		t.Errorf("rule added twice:\n%s", again)
 	}
 
@@ -362,7 +377,7 @@ func TestNoMCPLeavesTheToolsOutEvenWithYes(t *testing.T) {
 	if _, err := os.Stat(f.path(".pi/agent/extensions/context-drop.ts")); !os.IsNotExist(err) {
 		t.Errorf("added Pi's extension: %v", err)
 	}
-	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+	if !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[0]) {
 		t.Errorf("Claude Code does not allow reply")
 	}
 }

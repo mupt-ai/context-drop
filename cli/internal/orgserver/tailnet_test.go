@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
@@ -40,12 +41,13 @@ var (
 	ciRunner  = tailnet.Identity{NodeID: "n-ci", Node: "ci-runner", Tags: []string{"tag:ci"}}
 )
 
-func newTailnet(t *testing.T) *fakeTailnet {
+func newTailnet(t *testing.T, exts ...extensions.Extension) *fakeTailnet {
 	t.Helper()
 	store := testStore(t)
 	s := New(store, "admin-secret", nil)
 	s.CallTimeout = 5 * time.Second
 	s.Tailnet = true
+	s.Extensions = exts
 	f := &fakeTailnet{devices: map[string]tailnet.Identity{}}
 	mux := http.NewServeMux()
 	s.Register(mux)
@@ -237,7 +239,7 @@ func TestOnATailnetReachingTheConsoleIsTheSignIn(t *testing.T) {
 	if me.User == nil || me.User.Email != "ada@example.com" || me.User.Name != "Ada Lovelace" || !me.Tailnet {
 		t.Fatalf("who the console says Ada is: %+v", me)
 	}
-	if len(me.Orgs) != 1 || me.Orgs[0] != (OrgRole{ID: "lab", Role: roleOwner}) {
+	if len(me.Orgs) != 1 || me.Orgs[0] != (OrgRole{ID: "lab", Role: roleOwner, Name: "lab"}) {
 		t.Fatalf("Ada's orgs: %+v", me.Orgs)
 	}
 	// There is no session to steal: the server hands the browser nothing to keep.

@@ -16,8 +16,9 @@ import (
 
 // antigravityProvider finds Antigravity CLI (`agy`) sessions through the
 // presence lock each one holds, reads the conversation it writes as a SQLite
-// file of protobuf steps, and sends messages into the session's terminal pane.
-// Antigravity CLI has no way to take a message from outside.
+// file of protobuf steps and the state of its run from the summary Antigravity
+// keeps of every conversation, and sends messages into the session's terminal
+// pane. Antigravity CLI has no way to take a message from outside.
 type antigravityProvider struct{}
 
 func (antigravityProvider) Kind() string { return Antigravity }
@@ -69,7 +70,8 @@ func (antigravityProvider) Discover(ctx context.Context, env *Env) ([]Session, e
 		if db := filepath.Join(home, "conversations", id+".db"); fileExists(db) {
 			s.Transcript = db
 			s.UpdatedAt = latest(modTime(db), modTime(db+"-wal"))
-			if msgs, err := antigravityMessages(ctx, db); err == nil {
+			if msgs, waiting, err := antigravityRead(ctx, db); err == nil {
+				s.Status = antigravityStatus(ctx, home, id, waiting)
 				for _, m := range msgs {
 					if m.Role == "user" {
 						s.Title = oneLine(m.Text, 200)
@@ -107,33 +109,68 @@ const (
 	agyStepAssistant = 15 // field 20: reply text at 20.1, a tool call at 20.7
 )
 
-// antigravityMessages reads the conversation in a SQLite file. Each row of
-// its steps table is a protobuf message with no published schema, so only the
-// fields known to hold a prompt, a reply, or a tool call are read; every other
-// step is skipped.
-func antigravityMessages(ctx context.Context, path string) ([]Message, error) {
-	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() + "?mode=ro&_pragma=busy_timeout(2000)"
-	db, err := sql.Open("sqlite", dsn)
+// agyStepWaiting is the state of a step that waits for the person to answer its
+// permission prompt, as Antigravity's CortexStepStatus numbers it.
+const agyStepWaiting = 9
+
+func antigravityDB(path string) (*sql.DB, error) {
+	return sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?mode=ro&_pragma=busy_timeout(2000)")
+}
+
+// antigravityRead reads the conversation in a SQLite file, and whether a step
+// of its latest turn waits for the person. Each row of its steps table is a
+// protobuf message with no published schema, so only the fields known to hold a
+// prompt, a reply, or a tool call are read; every other step is skipped.
+func antigravityRead(ctx context.Context, path string) (msgs []Message, waiting bool, err error) {
+	db, err := antigravityDB(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, "select step_type, step_payload from steps order by idx")
+	rows, err := db.QueryContext(ctx, "select step_type, status, step_payload from steps order by idx")
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, false, fmt.Errorf("read %s: %w", path, err)
 	}
 	defer rows.Close()
-	var msgs []Message
 	pending := map[string]int{}
 	for rows.Next() {
-		var stepType int
+		var stepType, state int
 		var payload []byte
-		if err := rows.Scan(&stepType, &payload); err != nil {
-			return nil, err
+		if err := rows.Scan(&stepType, &state, &payload); err != nil {
+			return nil, false, err
 		}
 		msgs = antigravityStep(msgs, pending, stepType, payload)
+		waiting = state == agyStepWaiting || waiting && stepType != agyStepUser
 	}
-	return msgs, rows.Err()
+	return msgs, waiting, rows.Err()
+}
+
+// antigravityStatus is the status of the session in conversation id. Antigravity
+// keeps the state of each conversation's run in a summary beside the
+// conversations; the steps themselves do not say, since between two of them a
+// running turn has none unfinished. A run that waits at a permission prompt is
+// still running there, so waiting, which the steps do say, makes it blocked.
+func antigravityStatus(ctx context.Context, home, id string, waiting bool) string {
+	db, err := antigravityDB(filepath.Join(home, "conversation_summaries.db"))
+	if err != nil {
+		return StatusUnknown
+	}
+	defer db.Close()
+	var run string
+	// A conversation has no summary until a moment after its first prompt.
+	if err := db.QueryRowContext(ctx, "select status from conversation_summaries where conversation_id = ?", id).Scan(&run); err != nil {
+		return StatusUnknown
+	}
+	switch run {
+	case "CASCADE_RUN_STATUS_IDLE":
+		return StatusIdle
+	case "CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_BUSY", "CASCADE_RUN_STATUS_CANCELING":
+		if waiting {
+			return StatusBlocked
+		}
+		return StatusWorking
+	}
+	return StatusUnknown
 }
 
 // antigravityStep appends what one step says to msgs.
@@ -167,7 +204,8 @@ func (antigravityProvider) Transcript(ctx context.Context, _ *Env, s Session) ([
 	if s.Transcript == "" {
 		return nil, nil // nothing has been written yet
 	}
-	return antigravityMessages(ctx, s.Transcript)
+	msgs, _, err := antigravityRead(ctx, s.Transcript)
+	return msgs, err
 }
 
 func (antigravityProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {

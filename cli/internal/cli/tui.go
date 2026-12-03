@@ -262,7 +262,7 @@ func (t *tui) close() {
 	signal.Stop(t.stopped)
 	close(t.stopped)
 	t.giveBack()
-	for _, line := range t.checklist(t.cols - 2) {
+	for _, line := range slices.Concat(t.entries(t.cols - 2)...) {
 		fmt.Fprintln(t.out, line)
 	}
 	for _, line := range t.after {
@@ -302,10 +302,6 @@ func (t *tui) entries(width int) [][]string {
 		entries = append(entries, checkLines(s.text, width))
 	}
 	return entries
-}
-
-func (t *tui) checklist(width int) []string {
-	return slices.Concat(t.entries(width)...)
 }
 
 // checkLines is one checklist entry, "✓ done" or "✗ failed: why", wrapped under itself.
@@ -401,15 +397,6 @@ func panelWidth(cells int) int {
 	return panel
 }
 
-// pageWidth is the width a page lays itself out in.
-func (t *tui) pageWidth() int {
-	cells := t.cols - 2*len(pageMargin)
-	if panel := panelWidth(cells); panel > 0 {
-		return cells - panel - panelGap - 1
-	}
-	return cells
-}
-
 // lockupRows is how tall a terminal has to be for the mark to sit over a page; a shorter one gets the
 // title on one line, and the rows go to the page.
 const lockupRows = 30
@@ -421,9 +408,12 @@ func (t *tui) draw() {
 		return
 	}
 	cells := t.cols - 2*len(pageMargin)
-	width := t.pageWidth()
-	rows := t.rows - 2 // a blank line above the page, and the cursor's line below it
 	panel := panelWidth(cells)
+	width := cells // the width the page lays itself out in
+	if panel > 0 {
+		width = cells - panel - panelGap - 1
+	}
+	rows := t.rows - 2 // a blank line above the page, and the cursor's line below it
 	page := t.show(width)
 	var head []string
 	switch lockup := titleLockup(t.subtitle); {
@@ -924,6 +914,8 @@ type checkPage struct {
 	// changes makes that line count the items whose box is not as the page opened, in place of the
 	// ones checked: for a page of things that are on or off already, like "Save 2 Changes".
 	changes bool
+	// changed is called after a line is checked or unchecked, on a page whose lines depend on each other.
+	changed func()
 	// below draws under the list: what the checked items add up to.
 	below   func(width int) []string
 	problem string
@@ -1044,6 +1036,9 @@ func (p *checkPage) key(k keyPress) nav {
 		if !it.locked {
 			it.checked = !it.checked
 			p.problem = ""
+			if p.changed != nil {
+				p.changed()
+			}
 		}
 	case k.name == "enter":
 		p.picked = -1

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/storage"
 )
 
 // Org is a tenant. Its join token is stored only as a hash.
@@ -50,6 +52,7 @@ type Store struct {
 	mu      sync.Mutex // guards sealKey
 	sealKey []byte     // seals extensions' tokens; nil means they cannot store any
 	changed atomic.Bool
+	objects storage.Objects // where photos are kept; see SetObjects
 }
 
 const schema = `
@@ -114,7 +117,7 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -136,16 +139,19 @@ var addedColumns = []struct{ table, column, def string }{
 }
 
 // migrate makes the tables and adds the columns they lack.
+// Servers sharing Postgres take turns, so several starting at once don't trip on each other.
 func migrate(d *db.DB, schema string) error {
-	if err := d.Migrate(schema); err != nil {
-		return err
-	}
-	for _, c := range addedColumns {
-		if err := d.AddColumn(c.table, c.column, c.def); err != nil {
-			return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+	return d.Migrating(func(m db.Migration) error {
+		if err := m.Exec(schema); err != nil {
+			return err
 		}
-	}
-	return nil
+		for _, c := range addedColumns {
+			if err := m.AddColumn(c.table, c.column, c.def); err != nil {
+				return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+			}
+		}
+		return nil
+	})
 }
 
 // pgSchema changes tables made by earlier versions; Postgres only, where servers share the relay.
@@ -164,7 +170,8 @@ func OpenStore(addr string) (*Store, error) {
 			d.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
-		return &Store{db: d}, nil
+		// Servers sharing Postgres must share a bucket too: the server sets it with SetObjects.
+		return &Store{db: d, objects: storage.NewMemoryObjects()}, nil
 	}
 	path := strings.TrimSuffix(addr, ".json")
 	if !strings.HasSuffix(path, ".db") {
@@ -178,7 +185,7 @@ func OpenStore(addr string) (*Store, error) {
 		d.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	s := &Store{db: d, path: path}
+	s := &Store{db: d, path: path, objects: storage.NewLocal(filepath.Dir(path))}
 	legacy := strings.TrimSuffix(path, ".db") + ".json"
 	if _, err := os.Stat(legacy); err == nil {
 		if err := s.ImportJSON(legacy); err != nil {
@@ -578,6 +585,7 @@ func (s *Store) Orgs() []string {
 func (s *Store) Leave(org, machine string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var photos []string
 	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		res, err := tx.Exec(`DELETE FROM machines WHERE org = ? AND name = ?`, org, machine)
 		if err != nil {
@@ -586,7 +594,10 @@ func (s *Store) Leave(org, machine string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("machine %s %w in org %s", machine, ErrNotFound, org)
 		}
-		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals"} {
+		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ? AND machine = ?`, org, machine); err != nil {
+			return err
+		}
+		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals", "machine_photos"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
 				return err
 			}
@@ -595,6 +606,7 @@ func (s *Store) Leave(org, machine string) error {
 	})
 	if err == nil {
 		s.changed.Store(true)
+		s.dropPhotos(photos...)
 	}
 	return err
 }

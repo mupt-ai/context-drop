@@ -125,20 +125,64 @@
   // statusOf is what an agent is doing now; one its machine no longer reports has ended.
   const statusOf = (id) => chat.status[id] || "ended";
 
-  // ava is an agent's mark in a tile, with a dot when it is working or blocked.
-  function ava(a, dot) {
-    const s = statusOf(a.id);
-    return el("span", { class: "ava", title: (KINDS[a.kind] || "Agent") + " · " + a.id },
-      agentLogo(a.kind || "agent"),
-      dot && (s === "working" || s === "blocked") ? el("span", { class: "ava-dot st-" + s }, el("span", { class: "dot" })) : null);
+  // machineFace is the picture of the machine an agent runs on: the photo the console has for it when
+  // something on the page provides window.machineAvatar, else a monitor. It is handed the machine's
+  // record from the org's state, or just its name when the org no longer lists it.
+  function machineFace(id) {
+    const name = machineOf(id);
+    const record = (state && state.machines.find((m) => m.name === name)) || { name };
+    let node = null;
+    if (typeof window.machineAvatar === "function") {
+      try {
+        node = window.machineAvatar(record, "ava-photo");
+      } catch {}
+    }
+    return node instanceof Node ? node : icon("monitor", "icon ava-photo");
   }
 
-  const pair = (c) => el("span", { class: "pair" }, ava(c.a, true), ava(c.b, true));
+  // Include the current photos in row signatures so a refreshed org updates existing avatars.
+  let faceSignature = "";
+  const faces = () => faceSignature;
+
+  // harness is the small mark of what an agent is: Claude Code, Codex, and so on.
+  function harness(kind) {
+    const marked = Object.hasOwn(KINDS, kind);
+    return icon(marked ? kind : "bot", marked ? "agent-logo" : "icon agent-logo");
+  }
+
+  const kindOf = (a) => KINDS[a.kind] || "Agent";
+  // whatIs says in words what a picture shows: what the agent is and the machine it runs on.
+  const whatIs = (a) => kindOf(a) + " on " + machineOf(a.id);
+
+  // ava is an agent's picture: its machine, with what the agent is in a badge at the lower right. It is
+  // named as one image. No mark on it shows what the agent is doing; where nothing beside it says so
+  // either, saysStatus adds that to its name.
+  function ava(a, saysStatus) {
+    const s = statusOf(a.id);
+    const busy = saysStatus && (s === "working" || s === "blocked");
+    return el("span", { class: "ava", role: "img", "aria-label": whatIs(a) + (busy ? ", " + STATUSES[s].toLowerCase() : ""), title: kindOf(a) + " · " + a.id },
+      el("span", { class: "ava-face" }, machineFace(a.id)),
+      el("span", { class: "ava-kind" }, harness(a.kind || "agent")));
+  }
+
+  // speaker is who a run of messages is from. The thread shows no pictures: the side and the name say
+  // who is speaking, and what a picture would show is kept in words, for a screen reader and on hover.
+  const speaker = (a) => [label(a), el("span", { class: "sr-only" }, " (" + whatIs(a) + ")")];
+  const speakerTitle = (a) => kindOf(a) + " · " + a.id;
+
+  const participant = (a) => el("span", { class: "chat-participant" },
+    ava(a, true), el("span", { class: "chat-participant-name" }, plainName(a)));
+
+  // What an agent is doing now is said in words, with no dot: once under its name in the details, and
+  // among its facts when its card is open.
+  const statusWord = (id) => (statusOf(id) === "ended" ? "Ended" : STATUSES[statusOf(id)] || STATUSES.unknown);
 
   function agentStatus(id) {
     const s = statusOf(id);
-    return s === "ended" ? status("offline", "Ended") : status(s);
+    return el("span", { class: "st-" + (s === "ended" ? "offline" : STATUSES[s] ? s : "unknown") }, statusWord(id));
   }
+
+  const doing = (id) => el("span", { class: "side-agent-doing" + (statusOf(id) === "blocked" ? " warn" : "") }, statusWord(id));
 
   // ———— Time ————
 
@@ -519,7 +563,7 @@
     const key = at + "/" + target;
     if (key === chat.shown) return;
     const same = at === chat.at && chat.loaded === at;
-    if (at !== chat.at) chat.over = false;
+    if (at !== chat.at) { chat.over = false; resetSideSearch(); }
     chat.shown = key;
     chat.at = at;
     chat.target = target;
@@ -544,6 +588,7 @@
     chat.firstNew = "";
     chat.nodes.clear();
     $("chat-thread").replaceChildren(el("p", { class: "chat-note" }, "Loading…"));
+    drawDay();
     drawHead();
     drawSide();
     drawJump();
@@ -575,12 +620,12 @@
     const unseen = at === ALL || target ? null : chat.msgs.find((m) => m.id > seen);
     // The line goes above the first unread message, unless every message here is unread.
     chat.firstNew = unseen && unseen !== chat.msgs[0] ? unseen.id : "";
-    if (target && chat.query.trim()) chat.expanded.add(target);
+    if (target && (sideSearch.value.trim() || chat.query.trim())) chat.expanded.add(target);
     drawThread();
     if (target) showTarget();
     else if (chat.firstNew) chat.nodes.get("new").scrollIntoView({ block: "start", behavior: "instant" });
     else toBottom(false);
-    if (target && chat.query.trim()) openWhole(target).then(showTarget);
+    if (target && (sideSearch.value.trim() || chat.query.trim())) openWhole(target).then(showTarget);
     if (!chat.newer && chat.msgs.length && atBottom()) markRead(at, lastMessage().id);
     drawJump();
     peekSoon();
@@ -667,22 +712,42 @@
     $("chat-jump-text").textContent = chat.fresh ? (chat.fresh === 1 ? "1 New Message" : chat.fresh + " New Messages") : "Latest";
   }
 
-  // While the reader scrolls, the day of the messages at the top floats over them.
-  let scrolled = 0;
-  let dayTimer = 0;
+  // The day being read is named in the middle of the band over the conversation: the day of the
+  // message at the top of what shows. It is never part one day and part the next: the name changes in
+  // one step as the next day's first message comes up to the top, and back as it goes down again.
+  const dayNow = el("span", { class: "chat-day-name" });
+  const dayWas = el("span", { class: "chat-day-name was" });
+  $("chat-day").replaceChildren(dayWas, dayNow);
+  let dayShown = "";
+
   function drawDay() {
-    const pill = $("chat-day");
+    const days = chat.loaded === chat.at ? [...$("chat-thread").querySelectorAll(".day")] : [];
+    $("chat-day").hidden = !days.length;
+    if (!days.length) return void (dayShown = "");
     const top = $("chat-scroll").getBoundingClientRect().top;
-    let current = null;
-    for (const d of $("chat-thread").querySelectorAll(".day")) {
-      if (d.getBoundingClientRect().top >= top + 4) break;
-      current = d;
+    let current = days[0];
+    for (const day of days.slice(1)) {
+      if (day.getBoundingClientRect().top > top) break;
+      current = day;
     }
-    const on = !!current && Date.now() - scrolled < 1000;
-    if (on) pill.firstChild.textContent = current.textContent;
-    pill.classList.toggle("on", on);
-    clearTimeout(dayTimer);
-    dayTimer = setTimeout(() => pill.classList.remove("on"), 1400);
+    showDay(current.textContent);
+  }
+
+  // showDay puts a day's name in the band: at once when there was none, when the reader wants no
+  // motion, or when a change comes before the last one has finished (scrolling fast through several
+  // days, each can then be read); else the old name fades out and the new one in after it, so the two
+  // are never read over each other. Only opacity changes.
+  function showDay(name) {
+    if (name === dayShown) return;
+    const was = dayShown;
+    const hurried = dayNow.getAnimations().length > 0;
+    for (const node of [dayNow, dayWas]) for (const a of node.getAnimations()) a.cancel();
+    dayShown = name;
+    dayNow.textContent = name;
+    if (!was || still.matches || hurried) return;
+    dayWas.textContent = was;
+    dayWas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: "ease-out" });
+    dayNow.animate([{ opacity: 0 }, { opacity: 0, offset: 0.25 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
   }
 
   function onScroll() {
@@ -726,13 +791,6 @@
   const unmarked = (text) => text.replace(/```[\w-]*|`|\*\*|~~/g, "").replace(/\[([^\]\n]+)\]\(https?:[^)\s]+\)/g, "$1")
     .replace(/(^|[\s(])[*_](\S(?:[^*_\n]*\S)?)[*_](?=[\s).,;:!?]|$)/g, "$1$2").replace(/^\s*(#{1,6}|>)\s+/gm, "");
 
-  // preview is the start of a conversation's latest message, on one line.
-  function preview(m) {
-    const text = unmarked(m.text).replace(/\s+/g, " ").trim();
-    const said = plainName(m.from) + (m.kind === "ask" ? " asked: " : ": ") + text;
-    return [m.error ? icon("alert", "icon warn") : null, el("span", { class: "clip" }, said)];
-  }
-
   function listRow(key, href, current, sig, build) {
     let row = chat.rows.get(key);
     if (!row || row.sig !== sig) {
@@ -760,28 +818,30 @@
       used.add(key);
       rows.push(listRow(key, href, current, sig, build));
     };
-    if (!q && chat.list.length > 1) {
-      add(ALL, chatHref(ALL), chat.at === ALL, "", () =>
-        el("a", { class: "chat-row" },
-          el("span", { class: "pair one" }, el("span", { class: "ava" }, icon("between"))),
+    // All Messages sits in its own band at the top of the list, in line with the sidebar's logo, and
+    // stays there while a search narrows the rows under it.
+    const band = [];
+    if (chat.list.length > 1) {
+      used.add(ALL);
+      band.push(listRow(ALL, chatHref(ALL), chat.at === ALL, "", () =>
+        el("a", { class: "chat-row chat-all" },
+          el("span", { class: "ava", "aria-hidden": "true" }, el("span", { class: "ava-face" }, icon("between"))),
           el("span", { class: "chat-row-text" },
-            el("span", { class: "chat-row-top" }, el("span", { class: "names" }, el("span", { class: "clip" }, "All Messages"))),
-            el("span", { class: "chat-row-sub" }, el("span", { class: "clip" }, "Every conversation, as it happens")))));
+            el("span", { class: "names" }, el("span", { class: "clip" }, "All Messages")),
+            el("span", { class: "chat-all-sub clip" }, "Every conversation, as it happens")))));
     }
+    sync($("chat-all-band"), band);
     const shown = q ? chat.list.filter((c) => matches(c, q)) : chat.list;
     if (q && shown.length) rows.push(listLabel("Conversations"));
     for (const c of shown) {
       const unread = isUnread(c) && c.id !== chat.at;
-      const sig = JSON.stringify([c, unread, statusOf(c.a.id), statusOf(c.b.id), nameOf(c.a), nameOf(c.b), brief(c.last.at)]);
+      const sig = JSON.stringify([c, unread, statusOf(c.a.id), statusOf(c.b.id), nameOf(c.a), nameOf(c.b), brief(c.last.at), faces()]);
       add(c.id, chatHref(c.id), chat.at === c.id, sig, () =>
-        el("a", { class: "chat-row" + (unread ? " unread" : ""), title: c.a.id + " and " + c.b.id },
-          pair(c),
-          el("span", { class: "chat-row-text" },
-            el("span", { class: "chat-row-top" },
-              el("span", { class: "names" }, label(c.a), icon("between", "icon between"), label(c.b)),
-              el("time", { datetime: iso(c.last.at) }, brief(c.last.at))),
-            el("span", { class: "chat-row-sub" }, preview(c.last),
-              unread ? el("span", { class: "unread-dot", role: "img", "aria-label": "Unread" }) : null))));
+        el("a", { class: "chat-row chat-conversation" + (unread ? " unread" : ""), title: c.a.id + " and " + c.b.id },
+          el("span", { class: "chat-participants" }, participant(c.a), participant(c.b)),
+          el("span", { class: "chat-conversation-meta" },
+            el("time", { datetime: iso(c.last.at) }, brief(c.last.at)),
+            unread ? el("span", { class: "unread-dot", role: "img", "aria-label": "Unread" }) : null)));
     }
     if (q.length >= 2) {
       if (chat.hits === null) rows.push(listLabel("Searching…"));
@@ -891,10 +951,11 @@
     const box = $("chat-thread");
     if (!chat.at) {
       chat.nodes.clear();
-      return box.replaceChildren();
+      box.replaceChildren();
+      return drawDay();
     }
     if (chat.loaded !== chat.at) return;
-    const q = chat.query.trim();
+    const q = sideSearch.value.trim() || chat.query.trim();
     const last = lastMessage();
     const nodes = [];
     const used = new Set();
@@ -925,6 +986,7 @@
     for (const key of chat.nodes.keys()) if (!used.has(key) && !key.startsWith("note:")) chat.nodes.delete(key);
     nodes.push(liveRow());
     sync(box, nodes);
+    drawDay();
     drawLive();
   }
 
@@ -956,15 +1018,16 @@
 
     const head = it.first ? el("div", { class: "msg-head" },
       it.all
-        ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open this conversation" }, label(m.from), icon("to", "icon between"),
+        ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open this conversation" }, speaker(m.from), icon("to", "icon between"),
           it.others.length ? el("span", { class: "clip" }, group.length + " agents") : label(m.to))
-        : el("span", { class: "msg-who" }, label(m.from)),
+        : el("span", { class: "msg-who", title: speakerTitle(m.from) }, speaker(m.from)),
       el("time", { datetime: iso(m.at), title: exact(m.at) }, clock(m.at)),
       it.after > 1500 ? el("span", { class: "msg-took", title: "How long after the message before it" }, "after " + took(it.after)) : null) : null;
 
+    // A message under another from the same agent has no heading; its time shows beside it on hover.
+    const at = it.first ? null : el("time", { class: "msg-at", datetime: iso(m.at), title: exact(m.at) }, minute(m.at));
     const row = el("div", { class: "msg " + it.side + (it.first ? " first" : "") + (failed ? " failed" : "") + (chat.arrived.has(m.id) ? " in" : ""), tabindex: "-1" },
-      it.first ? ava(m.from) : el("time", { class: "msg-at", datetime: iso(m.at), title: exact(m.at) }, minute(m.at)),
-      el("div", { class: "msg-col" }, head, el("div", { class: "bubble-wrap" }, bubble, tools(m, text, false)), foot.length ? el("div", { class: "msg-foot" }, foot) : null));
+      head, el("div", { class: "bubble-wrap" }, bubble, tools(m, text, false), at), foot.length ? el("div", { class: "msg-foot" }, foot) : null);
     chat.arrived.delete(m.id);
     return row;
   }
@@ -981,14 +1044,12 @@
     else inner = el("div", { class: "bubble-wrap" }, el("div", { class: "bubble" }, body(m, text, q)), tools(m, text, true));
     const spent = m.answer_at && !m.error ? m.answer_at - m.at : 0;
     return el("div", { class: "msg answer first " + it.side, tabindex: "-1" },
-      ava(m.to),
-      el("div", { class: "msg-col" },
-        el("div", { class: "msg-head" },
-          el("span", { class: "msg-who" }, label(m.to)),
-          el("span", { class: "msg-role" }, "From Its Transcript"),
-          m.answer_at ? el("time", { datetime: iso(m.answer_at), title: exact(m.answer_at) }, clock(m.answer_at)) : null,
-          spent > 1500 ? el("span", { class: "msg-took" }, "in " + took(spent)) : null),
-        inner));
+      el("div", { class: "msg-head" },
+        el("span", { class: "msg-who", title: speakerTitle(m.to) }, speaker(m.to)),
+        el("span", { class: "msg-role" }, "From Its Transcript"),
+        m.answer_at ? el("time", { datetime: iso(m.answer_at), title: exact(m.answer_at) }, clock(m.answer_at)) : null,
+        spent > 1500 ? el("span", { class: "msg-took" }, "in " + took(spent)) : null),
+      inner);
   }
 
   const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, el("i", {}), el("i", {}), el("i", {}));
@@ -1044,7 +1105,7 @@
   }
 
   // drawLive keeps what agents are doing now up to date: the turn at the end of the open conversation,
-  // its heading, the details beside it, and the dots on the list.
+  // its heading, the details beside it, and the names of the pictures on the list.
   function drawLive() {
     if (!chat.on) return;
     const conv = conversation();
@@ -1057,11 +1118,9 @@
       if (s === "working" || s === "blocked") sig = last.to.id + " " + s + " " + nameOf(last.to);
       if (sig && row.sig !== sig) {
         row.className = "msg live first " + (last.to.id === conv.a.id ? "left" : "right");
-        row.replaceChildren(ava(last.to),
-          el("div", { class: "msg-col" },
-            s === "working"
-              ? el("div", { class: "bubble typing", role: "status" }, dots(), el("span", {}, plainName(last.to) + " is working"))
-              : el("span", { class: "msg-state warn", role: "status" }, icon("alert"), plainName(last.to) + " is blocked, waiting for its user")));
+        row.replaceChildren(s === "working"
+          ? el("div", { class: "bubble typing", role: "status" }, dots(), el("span", {}, plainName(last.to) + " is working"))
+          : el("span", { class: "msg-state warn", role: "status" }, icon("alert"), plainName(last.to) + " is blocked, waiting for its user"));
       }
     }
     const stuck = sig && row.hidden && atBottom();
@@ -1070,7 +1129,7 @@
     if (stuck) toBottom(true);
     drawHead();
     drawSide();
-    // The dots on the list follow what agents are doing.
+    // The list's pictures say in their names what agents are doing.
     const now = JSON.stringify(chat.status);
     if (drawLive.was !== now) {
       drawLive.was = now;
@@ -1080,30 +1139,16 @@
 
   // ———— The heading and the details pane ————
 
-  function whoBox(a) {
-    return el("div", { class: "who" }, ava(a),
-      el("div", { class: "who-text" }, el("div", { class: "who-name" }, label(a)),
-        el("div", { class: "who-sub" }, agentStatus(a.id), el("span", { class: "clip faint" }, machineOf(a.id)))));
+  function drawHead() {
+    const button = $("chat-details-toggle");
+    const expanded = sideOn();
+    show(button.id, !!conversation());
+    button.setAttribute("aria-expanded", String(expanded));
+    button.setAttribute("aria-label", expanded ? "Hide Details" : "Show Details");
+    button.title = (expanded ? "Hide Details" : "Show Details") + " (I)";
   }
 
-  function drawHead() {
-    const head = $("chat-head");
-    const conv = conversation();
-    const sig = JSON.stringify([chat.at, conv && [conv.a, conv.b, statusOf(conv.a.id), statusOf(conv.b.id), nameOf(conv.a), nameOf(conv.b)], sideOn(), chat.total]);
-    if (head.dataset.sig === sig) return;
-    head.dataset.sig = sig;
-    const back = el("a", { class: "icon-btn chat-back", href: "#messages", "aria-label": "Back to Conversations" }, icon("back"));
-    if (chat.at === ALL) {
-      const n = chat.total === 1 ? "1 message" : chat.total.toLocaleString() + " messages";
-      return head.replaceChildren(back,
-        el("div", { class: "who" }, el("span", { class: "ava" }, icon("between")),
-          el("div", { class: "who-text" }, el("div", { class: "who-name" }, "All Messages"),
-            el("div", { class: "who-sub" }, el("span", { class: "clip faint" }, n + " between agents in " + state.org)))));
-    }
-    if (!conv) return head.replaceChildren();
-    const panel = el("button", { type: "button", class: "icon-btn", "aria-label": "Details", title: "Details (I)", "aria-pressed": String(sideOn()), "aria-controls": "chat-side", onclick: toggleSide }, icon("panel"));
-    head.replaceChildren(back, whoBox(conv.a), icon("between", "icon between"), whoBox(conv.b), el("div", { class: "chat-head-acts" }, panel));
-  }
+  $("chat-details-toggle").addEventListener("click", toggleSide);
 
   function toggleSide() {
     if (roomy.matches) chat.side = !chat.side;
@@ -1114,18 +1159,83 @@
     peekSoon();
   }
 
-  const fact = (name, value) => (value ? el("div", { class: "fact" }, el("dt", {}, name), el("dd", {}, value)) : null);
+  // fact is one line of the details. Text too long for the pane is cut short, and shown whole on hover.
+  const fact = (name, value) => (value
+    ? el("div", { class: "fact" }, el("dt", {}, name), el("dd", typeof value === "string" ? { title: value } : {}, value))
+    : null);
+
+  const sideSearch = $("chat-side-search");
+  const sideResults = $("chat-side-results");
+  let sideSearchTimer, sideSearchVersion = 0;
+  // What the search finds opens in a pane under the field, over the details, and nothing under it
+  // moves. The pane closes on Escape or a press anywhere else, with the search kept, and opens again
+  // when the field is next used.
+  function fillSideResults(...nodes) {
+    sideResults.replaceChildren(...nodes);
+    sideResults.hidden = !nodes.length;
+  }
+  function resetSideSearch() {
+    clearTimeout(sideSearchTimer);
+    sideSearchVersion++;
+    sideSearch.value = "";
+    fillSideResults();
+  }
+  sideSearch.addEventListener("focus", () => { sideResults.hidden = !sideResults.childElementCount; });
+  document.addEventListener("pointerdown", (e) => {
+    if (!$("chat-side-head").contains(e.target)) sideResults.hidden = true;
+  });
+  $("chat-side-head").addEventListener("keydown", (e) => {
+    if (sideResults.hidden) return;
+    const hits = [...sideResults.querySelectorAll(".side-search-hit")];
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      sideResults.hidden = true;
+      sideSearch.focus();
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && hits.length) {
+      e.preventDefault();
+      const at = hits.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1);
+      (hits[at] || (at < 0 ? sideSearch : hits[hits.length - 1])).focus();
+    }
+  });
+  sideSearch.addEventListener("input", () => {
+    clearTimeout(sideSearchTimer);
+    const version = ++sideSearchVersion;
+    const q = sideSearch.value.trim();
+    fillSideResults();
+    drawThread();
+    if (!q || !conversation()) return;
+    sideSearchTimer = setTimeout(async () => {
+      try {
+        const { messages } = await api("GET", chatURL("search", { q, conv: chat.at }));
+        if (version !== sideSearchVersion) return;
+        fillSideResults(...(messages.length ? messages.map((m) => {
+          const snippet = el("span", { class: "chat-hit-text" }, unmarked(m.text));
+          highlight(snippet, q);
+          const link = el("a", { class: "side-search-hit", href: chatHref(m.conv, m.id) },
+            el("span", { class: "side-label" }, plainName(m.from) + " · " + dayTime(m.at)), snippet);
+          link.addEventListener("click", () => { if (chat.over) toggleSide(); });
+          return link;
+        }) : [el("p", { class: "chat-note", role: "status" }, "No matching messages.")]));
+      } catch {
+        if (version === sideSearchVersion) fillSideResults(el("p", { class: "chat-note", role: "status" }, "Couldn’t search this conversation."));
+      }
+    }, 220);
+  });
 
   function drawSide() {
-    const side = $("chat-side");
+    const side = $("chat-side-agents");
     const conv = conversation();
     const on = sideOn() && !!conv;
     show("chat-side", on);
     $("v-messages").classList.toggle("with-side", on);
     if (!on) return;
-    const sig = JSON.stringify([conv, statusOf(conv.a.id), statusOf(conv.b.id), known(conv.a.id), known(conv.b.id), [...chat.peeks]]);
+    const sig = JSON.stringify([conv, statusOf(conv.a.id), statusOf(conv.b.id), known(conv.a.id), known(conv.b.id), [...chat.peeks], faces()]);
     if (side.dataset.sig === sig) return;
     side.dataset.sig = sig;
+    const opened = new Set(side.dataset.conv === conv.id ? [...side.querySelectorAll("details[open]")].map((d) => d.dataset.agent) : []);
+    const focused = document.activeElement?.closest("summary")?.parentElement?.dataset.agent;
+    side.dataset.conv = conv.id;
     const about = (a) => {
       const now = known(a.id);
       const peeked = chat.peeks.get(a.id);
@@ -1135,9 +1245,11 @@
         idMark.firstChild.setAttribute("href", done ? "#i-check" : "#i-copy");
         id.classList.toggle("copied", done);
       }) }, el("span", { class: "id" }, a.id), idMark);
-      return el("section", { class: "side-part" },
-        el("div", { class: "who" }, ava(a), el("div", { class: "who-text" }, el("div", { class: "who-name" }, label(a)), el("div", { class: "who-sub faint" }, KINDS[a.kind] || "Agent"))),
-        id,
+      return el("details", { class: "side-agent", "data-agent": a.id, ...(opened.has(a.id) ? { open: "" } : {}) },
+        el("summary", { class: "side-agent-summary" }, ava(a),
+          el("span", { class: "side-agent-text" }, el("span", { class: "side-agent-name" }, plainName(a)), doing(a.id)),
+          icon("chevron")),
+        el("div", { class: "side-part" }, id,
         el("dl", { class: "facts" },
           fact("Status", agentStatus(a.id)),
           fact("Machine", machineOf(a.id)),
@@ -1147,17 +1259,16 @@
         peeked ? el("div", { class: "side-now" },
           el("div", { class: "side-label" }, statusOf(a.id) === "working" ? "Doing Now" : "Last Did"),
           el("div", { class: "side-peek" + (peeked.failed ? " bad" : "") }, peeked.text)) : null,
-        now ? el("button", { type: "button", class: "btn outline sm block", onclick: () => showAgent(a.id) }, "Open Transcript") : null);
+        now ? el("button", { type: "button", class: "btn outline sm block", onclick: () => showAgent(a.id) }, "Open Transcript") : null));
     };
     side.replaceChildren(
-      el("div", { class: "side-head" }, el("h2", {}, "Details"),
-        el("button", { type: "button", class: "icon-btn", "aria-label": "Close Details", onclick: toggleSide }, icon("x"))),
-      about(conv.a), about(conv.b),
       el("section", { class: "side-part" },
         el("dl", { class: "facts" },
           fact("Messages", conv.count.toLocaleString()),
           fact("Started", dayTime(conv.started)),
-          fact("Latest", dayTime(conv.last.at)))));
+          fact("Latest", dayTime(conv.last.at)))),
+      about(conv.a), about(conv.b));
+    if (focused) [...side.querySelectorAll("details")].find((d) => d.dataset.agent === focused)?.querySelector("summary")?.focus({ preventScroll: true });
   }
 
   // peek reads what each agent in the open conversation last did, for the details pane: both when the
@@ -1254,7 +1365,7 @@
   // mark down the results and Enter opens the marked one.
   let marked = -1;
   function move(by, fromSearch) {
-    const rows = [...$("chat-rows").querySelectorAll(".chat-row")];
+    const rows = [...document.querySelectorAll("#chat-all-band .chat-row, #chat-rows .chat-row")];
     if (!rows.length) return;
     if (fromSearch) {
       if (by === 0) return (rows[Math.max(0, marked)] || rows[0]).click();
@@ -1341,6 +1452,9 @@
   };
 
   chatHooks.render = () => {
+    faceSignature = typeof window.machineAvatar === "function"
+      ? JSON.stringify(state.machines.map(({ name, photo, photo_source }) => [name, photo, photo_source]).sort())
+      : "";
     // The org on screen changed: start again from what this browser has seen there.
     if (chat.org !== org) {
       Object.assign(chat, { org, gen: chat.gen + 1, seen: "", list: null, old: null, total: 0, status: {}, shown: "", at: "", loaded: "", msgs: [], query: "", hits: null });
@@ -1378,10 +1492,6 @@
   addEventListener("hashchange", () => { if (chat.on && state) openAt(); }); // leaving the page is chatHooks.page's to hear
   addEventListener("keydown", onKey);
   $("chat-scroll").addEventListener("scroll", onScroll, { passive: true });
-  // Only the reader's own scrolling shows the day, not the page moving to the newest message.
-  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
-    $("chat-scroll").addEventListener(type, () => { scrolled = Date.now(); }, { passive: true });
-  }
   $("chat-jump").addEventListener("click", jump);
   $("chat-search").addEventListener("input", () => {
     marked = -1;
@@ -1389,6 +1499,7 @@
   });
   // A window made wide has room for a conversation beside the list.
   phone.addEventListener("change", () => { if (chat.on) openAt(); });
+  addEventListener("resize", () => { if (chat.on) drawDay(); });
   roomy.addEventListener("change", () => {
     chat.over = false;
     if (chat.on) drawLive();
