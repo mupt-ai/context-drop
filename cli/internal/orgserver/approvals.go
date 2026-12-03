@@ -11,7 +11,7 @@ import (
 
 // Once an org has an owner, its machines no longer change it on their own say. Connecting or
 // disconnecting Slack or Linear, deploying a mod, removing a machine that chose whose messages it
-// takes, and deleting the org each need an owner to approve them in the browser, as `context-drop join` needs a person to
+// takes, and deleting the org each need an owner to approve them in the browser, as `cdrop join` needs a person to
 // approve a machine: the command shows a short code and a link, the owner sees which machine asks for
 // what and from where, and one approval lets that one change through. An org with no people in it, on
 // a server without sign-in or started from a machine nobody has opened the console for, has nobody to
@@ -164,7 +164,7 @@ func (s *Server) approved(w http.ResponseWriter, r *http.Request, org, machine s
 	needs := c.phrase() + " needs approval from an owner of " + org
 	switch tok := r.Header.Get(pool.ApprovalHeader); tok {
 	case "":
-		writeError(w, http.StatusForbidden, "approval_required", needs+"; update context-drop (`context-drop update`), which asks for it")
+		writeError(w, http.StatusForbidden, "approval_required", needs+"; update cdrop (`cdrop update`), which asks for it")
 	case pool.ApprovalAsk:
 		if !s.devices.allow("approval:"+org+"/"+machine, approvalStarts) {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests for approval from this machine; try again in an hour")

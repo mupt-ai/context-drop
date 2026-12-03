@@ -18,7 +18,7 @@ func newStopCommand() *cobra.Command {
 		Short: "Stop agents",
 		Long: "Stop the named sessions, or with --all every live top-level session that matches the filters (never the\n" +
 			"session running this command).\n\n" +
-			"A session in a pane that `context-drop start` opened for it has that pane closed. Any other session gets\n" +
+			"A session in a pane that `cdrop start` opened for it has that pane closed. Any other session gets\n" +
 			"SIGTERM, so a pane you opened yourself keeps its shell. A process that serves several sessions (a Codex\n" +
 			"app-server, `opencode serve`) is never signalled. Sessions that are working or blocked, and your own\n" +
 			"session, are refused unless --force is given. Subagents cannot be stopped on their own.",

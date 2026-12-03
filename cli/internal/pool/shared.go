@@ -13,7 +13,7 @@ import (
 type Shared struct {
 	Local Local
 	All   bool
-	// Folders returns the folders shared by hand (`context-drop share DIR`), as absolute paths. Like
+	// Folders returns the folders shared by hand (`cdrop share DIR`), as absolute paths. Like
 	// Added it is asked every time, so sharing one takes effect at once.
 	Folders func() []string
 	// Added returns the session IDs added by hand, like cc-49901f7f. It is asked every time, so adding

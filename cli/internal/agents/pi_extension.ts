@@ -1,8 +1,8 @@
-// Context Drop bridge for Pi. Installed by `context-drop setup pi`.
+// Context Drop bridge for Pi. Installed by `cdrop setup pi`.
 //
 // While a Pi session runs, this extension publishes a registry entry at
 // ~/.context-drop/pi/<pid>.json and listens on ~/.context-drop/pi/<pid>.sock so
-// `context-drop send` can deliver a message into the live session. Each
+// `cdrop send` can deliver a message into the live session. Each
 // connection sends one JSON line {"type":"user","text":"..."} and receives one
 // JSON line {"ok":true} or {"ok":false,"error":"..."}.
 import * as fs from "node:fs";

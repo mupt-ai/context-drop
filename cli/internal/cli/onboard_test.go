@@ -57,7 +57,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 		"✓ Claude Code: MCP server (user scope, in ~/.claude.json)\n",
 		"✓ Codex: allow its commands in ~/.codex/rules/context-drop.rules\n",
 		"✓ Pi: extension in ~/.pi/agent/extensions/context-drop.ts\n",
-		"`context-drop share`",
+		"`cdrop share`",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("setup did not say %q:\n%s", want, out)
@@ -71,7 +71,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 		t.Errorf("the daemon runs with %q", got)
 	}
 	ran := f.commands()
-	for _, want := range []string{"launchctl bootstrap gui/", "claude mcp add --scope user context-drop -- /opt/bin/context-drop mcp", "codex mcp add context-drop -- /opt/bin/context-drop mcp"} {
+	for _, want := range []string{"launchctl bootstrap gui/", "claude mcp add --scope user context-drop -- /opt/bin/cdrop mcp", "codex mcp add context-drop -- /opt/bin/cdrop mcp"} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("did not run %q; ran:\n%s", want, ran)
 		}
@@ -191,7 +191,7 @@ func TestSetupWithNoTerminalAndSomethingMissingChangesNothingAndPrintsTheCommand
 	}
 
 	_, _, err := executeRoot(t, "setup", "--server", server, "--share-all", "--agents", "claude")
-	if err == nil || !strings.HasSuffix(err.Error(), "\n  context-drop setup --join --server "+server+" --share-all --agents claude --yes") {
+	if err == nil || !strings.HasSuffix(err.Error(), "\n  cdrop setup --join --server "+server+" --share-all --agents claude --yes") {
 		t.Fatalf("setup with no way into an org: %v", err)
 	}
 	unchanged("no way into an org")
@@ -199,13 +199,13 @@ func TestSetupWithNoTerminalAndSomethingMissingChangesNothingAndPrintsTheCommand
 	// Changing a person's harness config takes their say-so, and the changes are listed for them.
 	_, _, err = executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token)
 	if err == nil || !strings.Contains(err.Error(), "  - Claude Code: allow its tools and commands in ~/.claude/settings.json\n") ||
-		!strings.HasSuffix(err.Error(), "\n  context-drop setup --invite "+token+" --server "+server+" --name laptop --yes") {
+		!strings.HasSuffix(err.Error(), "\n  cdrop setup --invite "+token+" --server "+server+" --name laptop --yes") {
 		t.Fatalf("setup with harness changes nobody agreed to: %v", err)
 	}
 	unchanged("harness changes nobody agreed to")
 
 	_, _, err = executeRoot(t, "setup", "agents")
-	if err == nil || !strings.HasSuffix(err.Error(), "\n  context-drop setup agents --yes") {
+	if err == nil || !strings.HasSuffix(err.Error(), "\n  cdrop setup agents --yes") {
 		t.Fatalf("setup agents with nobody to ask: %v", err)
 	}
 	unchanged("setup agents with nobody to ask")
@@ -329,7 +329,7 @@ func TestSetupAgentsSetsClaudeCodeToTakeMessagesAndKeepsTheRestOfItsSettings(t *
 	}
 
 	// No other harness has such a setting.
-	steps, err := harnessSteps("/opt/bin/context-drop")
+	steps, err := harnessSteps("/opt/bin/cdrop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestNoDeliverLeavesClaudeCodesSettingForMessagesAsItIs(t *testing.T) {
 	// A person's own answer stays, and the command setup prints keeps the flag.
 	os.WriteFile(f.path(".claude/settings.json"), []byte(`{"crossSessionInbound": "hold"}`), 0o600)
 	_, _, err = executeRoot(t, "setup", "agents", "--no-deliver")
-	if err == nil || !strings.HasSuffix(err.Error(), "\n  context-drop setup agents --no-deliver --yes") || strings.Contains(err.Error(), "crossSessionInbound") {
+	if err == nil || !strings.HasSuffix(err.Error(), "\n  cdrop setup agents --no-deliver --yes") || strings.Contains(err.Error(), "crossSessionInbound") {
 		t.Fatalf("setup agents --no-deliver with nobody to ask: %v", err)
 	}
 	if _, _, err := executeRoot(t, "setup", "agents", "--no-deliver", "--yes"); err != nil {

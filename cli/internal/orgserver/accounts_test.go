@@ -394,7 +394,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	}
 }
 
-// An org started from a machine has no people in it. `context-drop web` on one of its machines is how
+// An org started from a machine has no people in it. `cdrop web` on one of its machines is how
 // they get in: the first is its owner.
 func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 	o, p := newAccounts(t)
@@ -497,7 +497,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 
 	// The base host has the home page, which sends people to the console, and the files it uses.
 	code, home := get(base + "/")
-	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "context-drop join --server "+base) ||
+	if code != http.StatusOK || !strings.Contains(home, `href="`+console+`/"`) || !strings.Contains(home, "cdrop join --server "+base) ||
 		!strings.Contains(home, "curl -fsSL "+base+"/install.sh | bash") {
 		t.Fatalf("home page: %d\n%s", code, home)
 	}
@@ -563,6 +563,6 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		t.Errorf("device approval link: %+v %v", req, err)
 	}
 	if link, err := o.join(&fakeMachine{name: "laptop"}).WebLogin(ctx); err != nil || !strings.HasPrefix(link, console+"/join/") {
-		t.Errorf("context-drop web link: %q %v", link, err)
+		t.Errorf("cdrop web link: %q %v", link, err)
 	}
 }

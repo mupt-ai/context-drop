@@ -124,7 +124,7 @@ func newDeleteOrgCommand() *cobra.Command {
 				return err
 			}
 			if args[0] != m.Org {
-				return fmt.Errorf("this machine is in %s, not %s; name the org to delete it: `context-drop delete-org %s`", m.Org, args[0], m.Org)
+				return fmt.Errorf("this machine is in %s, not %s; name the org to delete it: `cdrop delete-org %s`", m.Org, args[0], m.Org)
 			}
 			if !yes {
 				if !isInteractive(cmd) {
@@ -149,7 +149,7 @@ func newDeleteOrgCommand() *cobra.Command {
 
 // shareFlags choose which of this machine's agents the org can reach, and whose messages they take.
 // With none of dirs, all, and none, a machine keeps what it shares now; a new one shares only the agents
-// added with `context-drop share`. The daemon takes all and accept as flags. The folders (dirs) are
+// added with `cdrop share`. The daemon takes all and accept as flags. The folders (dirs) are
 // setup's to choose and are kept in shared.json, where the daemon reads them on every scan.
 type shareFlags struct {
 	dirs     []string
@@ -335,13 +335,13 @@ func newDaemonCommand() *cobra.Command {
 			"send for them. Runs until interrupted, reconnecting when the connection drops. `daemon install` runs it\n" +
 			"in the background instead, starting at login.\n\n" +
 			"The org reaches only the agents this machine shares, and anyone in it can read a shared agent's\n" +
-			"transcript. By default those are the agents and folders you add with `context-drop share`, which the\n" +
+			"transcript. By default those are the agents and folders you add with `cdrop share`, which the\n" +
 			"daemon picks up as you add them. --share-all shares every agent here.\n\n" +
 			"A message becomes the agent's next prompt, which it may act on with its permissions, so --accept chooses\n" +
 			"who may send one: org (the default) takes messages from anyone in the org, including people replying on\n" +
 			"Slack or Linear and mods; mine takes them only from this machine and the machines added by whoever added\n" +
 			"it; none takes none. This machine decides, so nobody else in the org can change it.\n\n" +
-			"--allow-start says who may start new agents here with `context-drop start AGENT --machine THIS`: org\n" +
+			"--allow-start says who may start new agents here with `cdrop start AGENT --machine THIS`: org\n" +
 			"(any machine in the org), mine (this machine's owner's machines), a machine's name, or a person's ID\n" +
 			"(u_…, any machine they added), comma-separated or repeated. A machine named org, mine, or nobody is\n" +
 			"machine:NAME. Nobody may by default, whatever --accept says. Agents start in a multiplexer, and the\n" +
@@ -372,7 +372,7 @@ func newDaemonCommand() *cobra.Command {
 			case share.all:
 				log.Info("sharing every agent on this machine", "accept", accept)
 			default:
-				log.Info("sharing added agents and agents in shared folders (context-drop share)", "accept", accept)
+				log.Info("sharing added agents and agents in shared folders (cdrop share)", "accept", accept)
 			}
 			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}
 			if who := share.starters(); len(who) > 0 {
@@ -474,7 +474,7 @@ func newDaemonStatusCommand() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if !ok {
-				fmt.Fprintln(out, "The daemon is not installed as a service; run `context-drop setup`.")
+				fmt.Fprintln(out, "The daemon is not installed as a service; run `cdrop setup`.")
 				return nil
 			}
 			state := "installed but not running"
@@ -658,7 +658,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, sel pool.Selector, topLevelO
 		return err
 	}
 	if hereOnly > 0 {
-		fmt.Fprintf(cmd.ErrOrStderr(), "%d on this machine are here only: commands run here reach them, the rest of %s does not. `context-drop share` adds them.\n", hereOnly, m.Org)
+		fmt.Fprintf(cmd.ErrOrStderr(), "%d on this machine are here only: commands run here reach them, the rest of %s does not. `cdrop share` adds them.\n", hereOnly, m.Org)
 	}
 	return nil
 }

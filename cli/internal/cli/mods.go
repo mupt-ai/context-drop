@@ -52,7 +52,7 @@ func newDeployCommand() *cobra.Command {
 			if err := orgClient(cmd, m).Post(cmd.Context(), "mods/deploy", req, &res); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: context-drop %s\n", res.Name,
+			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: cdrop %s\n", res.Name,
 				firstNonEmptyString(strings.Join(res.Can, ", "), "nothing"), res.Name)
 			return nil
 		},
@@ -79,7 +79,7 @@ func newModsCommand() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			if len(list) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no mods yet. Write one and run `context-drop deploy FILE`.\n", m.Org)
+				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no mods yet. Write one and run `cdrop deploy FILE`.\n", m.Org)
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
@@ -98,9 +98,9 @@ func newModsCommand() *cobra.Command {
 func newCallCommand() *cobra.Command {
 	return &cobra.Command{
 		Use: "call MOD [--FIELD VALUE]... [--json INPUT]",
-		// `context-drop MOD` is how people call a mod; this is what it runs.
+		// `cdrop MOD` is how people call a mod; this is what it runs.
 		Hidden: true,
-		Short:  "Call a mod; `context-drop MOD` does the same",
+		Short:  "Call a mod; `cdrop MOD` does the same",
 		Long: "Run a mod and print what it returns: text as is, a list of objects as a table, anything else as\n" +
 			"JSON. Input comes from flags named after the mod's input fields (coerced to their types), or whole\n" +
 			"from --json. One positional argument fills the mod's only required field. --print-json prints raw JSON.",
@@ -130,7 +130,7 @@ func callMod(cmd *cobra.Command, name string, args []string) error {
 		return err
 	}
 	if !found {
-		return fmt.Errorf("unknown command or mod %q; `context-drop mods` lists the org's mods", name)
+		return fmt.Errorf("unknown command or mod %q; `cdrop mods` lists the org's mods", name)
 	}
 	input, raw, err := modInput(schema, args)
 	if err != nil {
@@ -184,7 +184,7 @@ func modHelp(cmd *cobra.Command, c pool.Client, name string) error {
 	if !found {
 		return fmt.Errorf("no mod %q", name)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n\nUsage: context-drop %s", s.Name, s.Description, s.Name)
+	fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n\nUsage: cdrop %s", s.Name, s.Description, s.Name)
 	fields := make([]string, 0, len(schema.Properties))
 	for k := range schema.Properties {
 		fields = append(fields, k)
@@ -390,7 +390,7 @@ func orderedKeys(obj json.RawMessage) []string {
 	return keys
 }
 
-// ModCallArgs rewrites `context-drop NAME ...` into `context-drop call NAME ...` when NAME is not a
+// ModCallArgs rewrites `cdrop NAME ...` into `cdrop call NAME ...` when NAME is not a
 // built-in command and this machine has joined an org, so mods read like commands.
 func ModCallArgs(root *cobra.Command, args []string) []string {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") || args[0] == "help" {

@@ -74,10 +74,10 @@ type state struct {
 const routeTTL = 30 * 24 * time.Hour
 
 // ErrNotInstalled means the org has not connected a Slack workspace.
-var ErrNotInstalled = errors.New("this org has not connected Slack; run `context-drop slack install`, or `slack setup` if it has no Slack app yet")
+var ErrNotInstalled = errors.New("this org has not connected Slack; run `cdrop slack install`, or `slack setup` if it has no Slack app yet")
 
 // ErrNoApp means the org has no Slack app of its own and the server offers none to share.
-var ErrNoApp = errors.New("this org has no Slack app yet; run `context-drop slack setup`")
+var ErrNoApp = errors.New("this org has no Slack app yet; run `cdrop slack setup`")
 
 // creds are what the server needs to install a Slack app and check its requests.
 type creds struct {

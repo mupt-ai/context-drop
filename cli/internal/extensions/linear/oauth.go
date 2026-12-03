@@ -75,7 +75,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	org, machine, ok := e.checkState(r.URL.Query().Get("state"))
 	if !ok {
-		fail(http.StatusBadRequest, "The link expired. Run `context-drop linear install` again.")
+		fail(http.StatusBadRequest, "The link expired. Run `cdrop linear install` again.")
 		return
 	}
 	who, err := e.connect(r, org, machine, r.URL.Query().Get("code"))

@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
-  "name": "context-drop",
+  "name": "cdrop",
   "colors": {
     "primary": "#0F9D76",
     "light": "#8FE3C0",

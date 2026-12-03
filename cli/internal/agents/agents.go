@@ -140,7 +140,7 @@ func senderLine(opts SendOptions) string {
 	switch {
 	case strings.TrimSpace(opts.ReplyTo) != "":
 		return fmt.Sprintf("[context-drop] Agent %s, not your user. Reply only if you have something it needs (an answer, a result, a question), "+
-			"not to acknowledge: context-drop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
+			"not to acknowledge: cdrop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
 	case strings.TrimSpace(opts.From) != "":
 		return fmt.Sprintf("[context-drop] From %s.", strings.TrimSpace(opts.From))
 	}
@@ -241,7 +241,7 @@ func withoutAskRuns(ctx context.Context, env *Env, sessions []Session) []Session
 }
 
 // isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent but
-// the one `context-drop claude` runs in its own terminal: the rest it starts open in a multiplexer's
+// the one `cdrop claude` runs in its own terminal: the rest it starts open in a multiplexer's
 // pane. A run a launcher starts in turn (Muse Code's) is known by the directory on its command line;
 // one that hides its command line (Pi's) only by its parent.
 func isAskRun(procs map[int]Process, pid int) bool {
@@ -256,8 +256,8 @@ func isAskRun(procs map[int]Process, pid int) bool {
 	if !ok {
 		return false
 	}
-	// cdrop is the same program under its short name.
-	if base := commandBase(parent.Command); base != "context-drop" && base != "cdrop" {
+	// An install from before the rename may still be run as context-drop.
+	if base := commandBase(parent.Command); base != "cdrop" && base != "context-drop" {
 		return false
 	}
 	words := strings.Fields(parent.Command)
@@ -330,7 +330,7 @@ func (idx Index) Resolve(target string) (Session, error) {
 			return Session{}, fmt.Errorf("%q is ambiguous: %s", target, strings.Join(ids, ", "))
 		}
 	}
-	return Session{}, fmt.Errorf("%w %q; run `context-drop list`", ErrNotFound, target)
+	return Session{}, fmt.Errorf("%w %q; run `cdrop list`", ErrNotFound, target)
 }
 
 // Parent returns the parent of a subagent.

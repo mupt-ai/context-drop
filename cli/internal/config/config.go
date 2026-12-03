@@ -20,13 +20,13 @@ type CLIConfig struct {
 	UploadToken string
 	DefaultTTL  time.Duration
 	Clipboard   bool
-	// LaunchIn is where `context-drop start` opens agents by default: a multiplexer (tmux, herdr, rex) or
+	// LaunchIn is where `cdrop start` opens agents by default: a multiplexer (tmux, herdr, rex) or
 	// an app (desktop, t3-code, conductor).
 	LaunchIn string
 	// LaunchCommand starts agents instead of their bare executable; "{agent}"
 	// becomes the agent kind, e.g. "dari {agent}".
 	LaunchCommand string
-	// SetupDone records that `context-drop setup` finished, even if every
+	// SetupDone records that `cdrop setup` finished, even if every
 	// answer kept a default, so it is not offered again.
 	SetupDone bool
 }

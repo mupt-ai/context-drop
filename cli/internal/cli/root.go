@@ -15,7 +15,6 @@ import (
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/drop"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -39,28 +38,17 @@ type options struct {
 // version is this build's version, which a machine asking to join tells the person approving it.
 var version string
 
-// invokedAs is the name this process was run by. A seam for tests.
-var invokedAs = func() string { return filepath.Base(os.Args[0]) }
-
-// programName is what help calls the CLI: cdrop when it was run by its short name, else context-drop.
-func programName() string {
-	if invokedAs() == update.ShortName {
-		return update.ShortName
-	}
-	return "context-drop"
-}
-
 func NewRootCommand(build BuildInfo) *cobra.Command {
 	version = build.Version
 	cmd := &cobra.Command{
-		Use:   programName(),
+		Use:   "cdrop",
 		Short: "Index, read, and message live coding-agent sessions; share files with expiring links",
 		Long: "Context Drop finds every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine,\n" +
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
-			"`context-drop setup` connects this machine to your org, so the same commands reach every machine in it.\n\n" +
-			"`context-drop claude` (or codex, pi, opencode, muse, agy) starts that agent in this terminal, already on\n" +
-			"your org's network; what follows the name goes to the agent. `context-drop help claude` says more.",
-		// `context-drop --version` prints what `context-drop version` does.
+			"`cdrop setup` connects this machine to your org, so the same commands reach every machine in it.\n\n" +
+			"`cdrop claude` (or codex, pi, opencode, muse, agy) starts that agent in this terminal, already on\n" +
+			"your org's network; what follows the name goes to the agent. `cdrop help claude` says more.",
+		// `cdrop --version` prints what `cdrop version` does.
 		Version:           build.Version,
 		SilenceUsage:      true,
 		SilenceErrors:     true,
@@ -68,7 +56,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	}
 	cmd.SetVersionTemplate(versionLine(build))
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		// On a machine nobody has set up, `context-drop` alone is setup. Leaving it shows the help.
+		// On a machine nobody has set up, `cdrop` alone is setup. Leaving it shows the help.
 		if _, isJoined, err := joined(); err == nil && !isJoined && hasTerminal(cmd) {
 			if cfg, err := config.LoadCLIConfigFile(); err == nil && !cfg.Configured() {
 				if err := runMachineSetup(cmd, &machineFlags{server: pool.DefaultServer, share: shareFlags{accept: pool.AcceptOrg}}); !errors.Is(err, errSetupLeft) {
@@ -78,7 +66,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		}
 		return cmd.Help()
 	}
-	// The sections of `context-drop --help`, most used first. Every command people run belongs to one.
+	// The sections of `cdrop --help`, most used first. Every command people run belongs to one.
 	section := func(title string, commands ...*cobra.Command) {
 		id := strings.ToLower(title)
 		cmd.AddGroup(&cobra.Group{ID: id, Title: title + ":"})
@@ -259,7 +247,7 @@ func mimeTypeByExt(filename string) string {
 }
 
 func versionLine(build BuildInfo) string {
-	return fmt.Sprintf("context-drop %s (%s, %s)\n", build.Version, build.Commit, build.Date)
+	return fmt.Sprintf("cdrop %s (%s, %s)\n", build.Version, build.Commit, build.Date)
 }
 
 func newVersionCommand(build BuildInfo) *cobra.Command {

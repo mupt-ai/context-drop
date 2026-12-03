@@ -383,7 +383,7 @@ func (s *Store) TailnetJoin(org, machine string, id tailnet.Identity, userID str
 		if create && !made {
 			return "", fmt.Errorf("org %s %w; pick another name", org, ErrExists)
 		}
-		return "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `context-drop leave` on it first", machine, ErrExists, org)
+		return "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `cdrop leave` on it first", machine, ErrExists, org)
 	}
 	if err != nil {
 		return "", err
@@ -507,7 +507,7 @@ func (s *Server) handleTailnetJoin(w http.ResponseWriter, r *http.Request) {
 	case len(orgs) == 0:
 		how := "the tailnet policy grants this device no org here"
 		if c.user != nil && !s.GrantsOnly {
-			how = c.user.Email + " is in no org here; start one with `context-drop init ORG --server " + s.origin(r) + "`"
+			how = c.user.Email + " is in no org here; start one with `cdrop init ORG --server " + s.origin(r) + "`"
 		} else if c.user != nil {
 			how = "the tailnet policy grants " + c.user.Email + " no org here"
 		}

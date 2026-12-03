@@ -18,7 +18,7 @@ import (
 )
 
 // Connecting a machine to an org shares none of its agents. An agent is on the org's network once
-// someone on the machine adds it (`context-drop share`), and the list of added agents lives on the
+// someone on the machine adds it (`cdrop share`), and the list of added agents lives on the
 // machine, where its daemon enforces it: the server never hears of the others.
 
 // network is what this machine shares, read the way its daemon does: whether the installed service
@@ -281,7 +281,7 @@ func shareTarget(cmd *cobra.Command, env *agents.Env, idx agents.Index, machine,
 	if target == "self" {
 		s, err := agents.Self(cmd.Context(), env, idx, selfPID())
 		if errors.Is(err, agents.ErrNoSelf) {
-			return s, fmt.Errorf("`self` is the agent running this command, and this is not running inside one; name an agent from `context-drop list --local`")
+			return s, fmt.Errorf("`self` is the agent running this command, and this is not running inside one; name an agent from `cdrop list --local`")
 		}
 		return s, err
 	}
@@ -310,16 +310,16 @@ func newShareCommand() *cobra.Command {
 		Short: "Add agents on this machine, or every agent in a folder, to the org's network",
 		Long: "A machine in an org shares no agents until you add them. `share` puts agents on the org's network:\n" +
 			"the org can then list and read them, and message them if this machine accepts messages (see\n" +
-			"`context-drop setup`). Everything else on the machine stays invisible to the org.\n\n" +
-			"TARGET is an ID, a unique prefix, or a session name, as `context-drop list --local` shows them, or `self`:\n" +
+			"`cdrop setup`). Everything else on the machine stays invisible to the org.\n\n" +
+			"TARGET is an ID, a unique prefix, or a session name, as `cdrop list --local` shows them, or `self`:\n" +
 			"the agent running the command, which is how an agent adds itself when its person asks it to. With no\n" +
 			"TARGET at a terminal, it opens a picker of this machine's shared folders and agents to check and\n" +
 			"uncheck; anywhere else it prints what is on the network now.\n\n" +
 			"DIR is a folder, written as a path (`~/code`, `./app`, `.`): every agent working in it or below it is\n" +
-			"on the network, now and as agents start there, until `context-drop unshare DIR`.\n\n" +
+			"on the network, now and as agents start there, until `cdrop unshare DIR`.\n\n" +
 			"A subagent follows the session it runs in. Sharing takes effect within a couple of seconds, and lasts\n" +
-			"until `context-drop unshare`: an agent that starts a new conversation (Claude Code's /clear) stays\n" +
-			"shared, and so does a fork of a shared Claude Code session. `context-drop start AGENT --share` starts\n" +
+			"until `cdrop unshare`: an agent that starts a new conversation (Claude Code's /clear) stays\n" +
+			"shared, and so does a fork of a shared Claude Code session. `cdrop start AGENT --share` starts\n" +
 			"an agent already shared.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runShare(cmd, args, true, false, false, asJSON)
@@ -334,12 +334,12 @@ func newUnshareCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "unshare (TARGET | DIR)... | --all-agents | --all-folders",
 		Short: "Take agents on this machine, or a shared folder, off the org's network",
-		Long: "Take back `context-drop share`: the org can no longer list, read, or message the agent, as if it were\n" +
+		Long: "Take back `cdrop share`: the org can no longer list, read, or message the agent, as if it were\n" +
 			"not there, and it stays off until it is shared again. The whole conversation goes, whichever of its IDs\n" +
 			"you name: the sessions before and after each /clear. Its forks are their own and stay. TARGET is as\n" +
 			"for share, `self` included. An agent in a folder this machine shares stays shared until the folder is\n" +
-			"taken off: `context-drop unshare DIR`, with the folder written as a path. On a machine that shares\n" +
-			"every agent, `context-drop setup` changes that.\n\n" +
+			"taken off: `cdrop unshare DIR`, with the folder written as a path. On a machine that shares\n" +
+			"every agent, `cdrop setup` changes that.\n\n" +
 			"--all-agents takes off every agent added by hand and leaves shared folders as they are; --all-folders\n" +
 			"takes off every shared folder and leaves the added agents. Give both to share nothing by hand.",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -424,9 +424,9 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 				fmt.Fprintf(out, "%s is not on %s's network.\n", where, org)
 			case n.by(s) != "":
 				if dir := n.folderOf(s.Cwd); n.by(s) == pool.SharedFolder && dir != "" {
-					fmt.Fprintf(out, "%s is still on %s's network: this machine shares %s. `context-drop unshare %s` takes the folder off.\n", where, org, shortPath(dir), shortPath(dir))
+					fmt.Fprintf(out, "%s is still on %s's network: this machine shares %s. `cdrop unshare %s` takes the folder off.\n", where, org, shortPath(dir), shortPath(dir))
 				} else {
-					fmt.Fprintf(out, "%s is still on %s's network: this machine shares every agent. `context-drop setup` changes what it shares.\n", where, org)
+					fmt.Fprintf(out, "%s is still on %s's network: this machine shares every agent. `cdrop setup` changes what it shares.\n", where, org)
 				}
 			default:
 				fmt.Fprintf(out, "Took %s off %s's network.%s\n", where, org, n.alsoTook())
@@ -449,7 +449,7 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 	}
 	if len(targets) == 0 && !all {
 		if len(on) == 0 {
-			fmt.Fprintf(out, "None of this machine's agents are on %s's network. Add one with `context-drop share TARGET` (`context-drop list --local` shows them).\n", org)
+			fmt.Fprintf(out, "None of this machine's agents are on %s's network. Add one with `cdrop share TARGET` (`cdrop list --local` shows them).\n", org)
 		}
 		for _, dir := range n.folders {
 			fmt.Fprintf(out, "%s  folder\n", shortPath(dir))
@@ -472,13 +472,13 @@ func warnDaemon(cmd *cobra.Command, shared bool) {
 	switch {
 	case err != nil:
 	case !ok:
-		fmt.Fprintln(cmd.ErrOrStderr(), "The daemon is not installed here, so the org cannot reach this machine until `context-drop daemon` runs; `context-drop setup` installs it.")
+		fmt.Fprintln(cmd.ErrOrStderr(), "The daemon is not installed here, so the org cannot reach this machine until `cdrop daemon` runs; `cdrop setup` installs it.")
 	case !st.Running:
 		why := ""
 		if e, ok := lastDaemonError(); ok {
 			why = " (" + e.Msg + ")"
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "The daemon is installed but not running%s, so the org cannot reach this machine; `context-drop daemon status` says more.\n", why)
+		fmt.Fprintf(cmd.ErrOrStderr(), "The daemon is installed but not running%s, so the org cannot reach this machine; `cdrop daemon status` says more.\n", why)
 	}
 }
 
@@ -491,7 +491,7 @@ func shareFolderTarget(out io.Writer, n *network, sessions []agents.Session, tar
 		case n.unshareFolder(dir):
 			fmt.Fprintf(out, "Took %s off %s's network. Agents there that were added by hand stay on it.\n", shortPath(dir), org)
 		case n.shared.All:
-			fmt.Fprintf(out, "%s is not a shared folder: this machine shares every agent. `context-drop setup` changes what it shares.\n", shortPath(dir))
+			fmt.Fprintf(out, "%s is not a shared folder: this machine shares every agent. `cdrop setup` changes what it shares.\n", shortPath(dir))
 		default:
 			fmt.Fprintf(out, "%s is not a shared folder.\n", shortPath(dir))
 		}
@@ -586,12 +586,12 @@ func addFolderPage() *inputPage {
 		}}
 }
 
-// runSharePicker is `context-drop share` at a terminal: the folders this machine shares and its agents,
+// runSharePicker is `cdrop share` at a terminal: the folders this machine shares and its agents,
 // to check and uncheck. A folder's agents show as shared while it is checked.
 func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.Index) error {
 	sessions := topLevel(idx.Sessions)
 	if len(sessions) == 0 && len(n.folders) == 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "No agents are running on this machine. Start one, then run `context-drop share` again; from inside an agent, `context-drop share self`. `context-drop share DIR` shares every agent that works in a folder.")
+		fmt.Fprintln(cmd.OutOrStdout(), "No agents are running on this machine. Start one, then run `cdrop share` again; from inside an agent, `cdrop share self`. `cdrop share DIR` shares every agent that works in a folder.")
 		return nil
 	}
 	t := newTUI(cmd, "Agents on the network")

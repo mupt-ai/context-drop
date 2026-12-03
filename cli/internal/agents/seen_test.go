@@ -24,7 +24,7 @@ func TestTakenInIsTheFirstPromptHoldingTheMessageAfterItWasDelivered(t *testing.
 
 func TestTakenInDoesNotMistakeAShortMessageForTheWordsAroundIt(t *testing.T) {
 	sent := time.Now()
-	header := "[context-drop] Agent cc-1, not your user. Reply only if you have something it needs (an answer, a result, a question), not to acknowledge: context-drop send cc-1 \"...\"\n\n"
+	header := "[context-drop] Agent cc-1, not your user. Reply only if you have something it needs (an answer, a result, a question), not to acknowledge: cdrop send cc-1 \"...\"\n\n"
 	msgs := []Message{
 		{Role: "user", Text: header + "build is green", Time: sent},
 		{Role: "user", Text: "this is something else", Time: sent},

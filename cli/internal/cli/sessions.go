@@ -51,12 +51,12 @@ func newListCommand() *cobra.Command {
 			"Sessions are found from their processes, wherever they run. WHERE shows the tmux, herdr, or rex pane a\n" +
 			"session runs in, or the app (claude desktop, codex desktop, conductor, t3 code) hosting it; --in,\n" +
 			"--session, --window, and --pane keep only the sessions in that place.\n\n" +
-			"Once this machine is in an org (`context-drop setup`), list shows every agent the org's machines share,\n" +
+			"Once this machine is in an org (`cdrop setup`), list shows every agent the org's machines share,\n" +
 			"with IDs like <machine>/<session>, and every session on this machine, shared or not; --machine and --cwd\n" +
 			"narrow it. A session here that the org cannot reach (the machine does not share it, or its daemon is not\n" +
 			"connected) says `here only` under NETWORK: read, send, and --ask reach it from this machine, and\n" +
-			"`context-drop share` puts it on the network. --local shows only this machine's sessions, with their local\n" +
-			"IDs and why each is on the network: `added` for the ones you put there with `context-drop share`, `folder`\n" +
+			"`cdrop share` puts it on the network. --local shows only this machine's sessions, with their local\n" +
+			"IDs and why each is on the network: `added` for the ones you put there with `cdrop share`, `folder`\n" +
 			"or `all` where the machine shares them anyway, and `-` for the rest.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -255,12 +255,12 @@ func newReplyCommand() *cobra.Command {
 		Short: "Answer a person on Slack or Linear",
 		Long: "Post MESSAGE to people: #channel, @person (their DM with the org's Slack app), slack:CHANNEL/TS (a thread),\n" +
 			"or linear:ENG-123 (a comment on the issue). Use - as MESSAGE to read it from stdin. It is `send` for people\n" +
-			"only, never for agents, so a harness can let agents run it without asking: `context-drop setup agents`\n" +
+			"only, never for agents, so a harness can let agents run it without asking: `cdrop setup agents`\n" +
 			"allows it. --wait prints the first replies on Slack.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !pool.IsPeopleTarget(args[0]) {
-				return fmt.Errorf("reply is for people: #channel, @person, slack:CHANNEL/TS, or linear:ISSUE; use `context-drop send` for %s", args[0])
+				return fmt.Errorf("reply is for people: #channel, @person, slack:CHANNEL/TS, or linear:ISSUE; use `cdrop send` for %s", args[0])
 			}
 			text := strings.Join(args[1:], " ")
 			if text == "-" {
@@ -292,10 +292,10 @@ func newSendCommand() *cobra.Command {
 			"--all sends it to every live top-level session that matches --agent, --in, --session, --window, and --pane,\n" +
 			"except the session running this command. With --wait, it waits for every reply and prints them in turn.\n\n" +
 			"Delivery uses each agent's own channel: Claude Code's peer socket, Codex's turn/steer or `codex queue`, the OpenCode service API, a Muse Code or Antigravity terminal pane,\n" +
-			"the Context Drop Pi extension (see `context-drop setup pi`), or for Pi sessions without it, the tmux, herdr,\n" +
+			"the Context Drop Pi extension (see `cdrop setup pi`), or for Pi sessions without it, the tmux, herdr,\n" +
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
-			"agent reads it in place and nothing is uploaded. Use `context-drop upload` for a link to share elsewhere.\n\n" +
+			"agent reads it in place and nothing is uploaded. Use `cdrop upload` for a link to share elsewhere.\n\n" +
 			"--ask answers QUESTION for the agent instead: a copy of its session answers, made by the agent's own program\n" +
 			"(or, for a session that cannot be copied, its transcript is read). The copy may read files in the agent's\n" +
 			"directory, never change them, and the agent never sees the question and keeps working. Use it for what the\n" +
@@ -323,7 +323,7 @@ func newSendCommand() *cobra.Command {
 			text = strings.TrimSpace(text)
 			if !all && pool.IsPeopleTarget(args[0]) {
 				if ask || len(files) > 0 || filter.set() || org.set() {
-					return fmt.Errorf("a person's target takes a message, and --wait on Slack; not --ask, --file, or filters (use `context-drop upload` for a link)")
+					return fmt.Errorf("a person's target takes a message, and --wait on Slack; not --ask, --file, or filters (use `cdrop upload` for a link)")
 				}
 				return sendToPeople(cmd, args[0], text, from, wait, timeout)
 			}
@@ -362,7 +362,7 @@ func newSendCommand() *cobra.Command {
 				}
 				if !target.IsZero() {
 					if len(files) > 0 {
-						return fmt.Errorf("--file works only for agents on this machine; use `context-drop upload` for a link")
+						return fmt.Errorf("--file works only for agents on this machine; use `cdrop upload` for a link")
 					}
 					if wait && target.ID == "" {
 						return fmt.Errorf("--wait across an org works for one agent at a time")

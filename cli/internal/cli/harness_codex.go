@@ -9,7 +9,6 @@ import (
 )
 
 const codexRules = `# Written by context-drop: agents may run Context Drop without asking.
-prefix_rule(pattern = ["context-drop"], decision = "allow")
 prefix_rule(pattern = ["cdrop"], decision = "allow")
 `
 
@@ -189,6 +188,6 @@ func codexRemovals(r *removals, home string) {
 	r.hook("codex", filepath.Join(codexDir(home), "hooks.json"))
 	// A hook someone added to config.toml by hand, as setup told them to, is theirs to take out.
 	if codexHasInlineHooks(config) && fileMentions(config, " briefing --hook") {
-		r.notes = append(r.notes, "Codex: "+shortPath(config)+" has a SessionStart hook that runs `context-drop briefing --hook`. You added it yourself, so it is yours to delete.")
+		r.notes = append(r.notes, "Codex: "+shortPath(config)+" has a SessionStart hook that runs `cdrop briefing --hook`. You added it yourself, so it is yours to delete.")
 	}
 }

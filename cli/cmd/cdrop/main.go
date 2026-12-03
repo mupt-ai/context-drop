@@ -28,7 +28,7 @@ func main() {
 }
 
 // exitFor is the exit status for an error, and whether to print it. A program run in this one's place
-// (`context-drop claude`) has said what it had to, and its status is this one's.
+// (`cdrop claude`) has said what it had to, and its status is this one's.
 func exitFor(err error) (code int, say bool) {
 	var status cli.ExitStatus
 	if errors.As(err, &status) {

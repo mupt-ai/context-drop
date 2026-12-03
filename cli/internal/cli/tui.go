@@ -1050,7 +1050,7 @@ func (p *checkPage) key(k keyPress) nav {
 	return navStay
 }
 
-// The questions of the launcher and uploads wizard (`context-drop setup launcher`): each is one page,
+// The questions of the launcher and uploads wizard (`cdrop setup launcher`): each is one page,
 // and leaves its answer in the checklist.
 
 func (t *tui) choose(title, desc string, options []string, def int) (int, error) {

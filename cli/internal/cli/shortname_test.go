@@ -3,36 +3,20 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestHelpUsesTheNameTheCLIWasRunBy(t *testing.T) {
-	old := invokedAs
-	t.Cleanup(func() { invokedAs = old })
-
-	invokedAs = func() string { return "cdrop" }
-	out, _, err := executeRoot(t, "list", "--help")
-	if err != nil || !strings.Contains(out, "cdrop list") || strings.Contains(out, "context-drop list") {
-		t.Fatalf("run as cdrop, list --help = %q (%v)", out, err)
-	}
-
-	invokedAs = func() string { return "some-wrapper" }
-	out, _, err = executeRoot(t, "list", "--help")
-	if err != nil || !strings.Contains(out, "context-drop list") {
-		t.Fatalf("run by another name, list --help = %q (%v)", out, err)
-	}
-}
-
-func TestDaemonExeNamesTheBinaryNotItsShortLink(t *testing.T) {
+// An install from before the CLI was named cdrop leaves a context-drop link, and a service or harness
+// set up through it is rewritten to name cdrop.
+func TestDaemonExeNamesCdropNotTheOldLink(t *testing.T) {
 	old := selfExe
 	t.Cleanup(func() { selfExe = old })
-	dir := t.TempDir()
-	bin, link := filepath.Join(dir, "context-drop"), filepath.Join(dir, "cdrop")
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	bin, link := filepath.Join(dir, "cdrop"), filepath.Join(dir, "context-drop")
 	if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("context-drop", link); err != nil {
+	if err := os.Symlink("cdrop", link); err != nil {
 		t.Fatal(err)
 	}
 	selfExe = func() (string, error) { return link, nil }
@@ -40,7 +24,7 @@ func TestDaemonExeNamesTheBinaryNotItsShortLink(t *testing.T) {
 		t.Fatalf("daemonExe() = %q (%v), want %q", exe, err, bin)
 	}
 
-	// A cdrop that is some other file than the context-drop beside it keeps its own path.
+	// A context-drop that is some other file than cdrop keeps its own path.
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
@@ -52,46 +36,46 @@ func TestDaemonExeNamesTheBinaryNotItsShortLink(t *testing.T) {
 	}
 }
 
-// uninstall removes this binary, and with it the cdrop link beside it, whichever name it was run by.
-// A cdrop that is some other program is not Context Drop's to remove.
-func TestUninstallRemovesTheShortNameWithTheBinary(t *testing.T) {
+// uninstall removes this binary, and with it the context-drop link an older install left beside it,
+// whichever name it was run by. A context-drop that is some other program is not Context Drop's to remove.
+func TestUninstallRemovesTheOldLinkWithTheBinary(t *testing.T) {
 	f, _, _ := joinedMachine(t)
-	if err := os.Symlink("context-drop", f.path("bin/cdrop")); err != nil {
+	if err := os.Symlink("cdrop", f.path("bin/context-drop")); err != nil {
 		t.Fatal(err)
 	}
 	if out, stderr, err := executeRoot(t, "uninstall", "--yes"); err != nil {
 		t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
 	}
-	for _, file := range []string{"bin/context-drop", "bin/cdrop"} {
+	for _, file := range []string{"bin/cdrop", "bin/context-drop"} {
 		if _, err := os.Lstat(f.path(file)); !os.IsNotExist(err) {
 			t.Errorf("%s is still there: %v", file, err)
 		}
 	}
 
-	// Run as cdrop, the same: the link and what it points at.
+	// Run through the old link, the same: the link and what it points at.
 	f, _, _ = joinedMachine(t)
-	if err := os.Symlink("context-drop", f.path("bin/cdrop")); err != nil {
+	if err := os.Symlink("cdrop", f.path("bin/context-drop")); err != nil {
 		t.Fatal(err)
 	}
-	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	selfExe = func() (string, error) { return f.path("bin/context-drop"), nil }
 	if out, stderr, err := executeRoot(t, "uninstall", "--yes"); err != nil {
-		t.Fatalf("uninstall as cdrop: %v\n%s%s", err, out, stderr)
+		t.Fatalf("uninstall through the old link: %v\n%s%s", err, out, stderr)
 	}
-	for _, file := range []string{"bin/context-drop", "bin/cdrop"} {
+	for _, file := range []string{"bin/cdrop", "bin/context-drop"} {
 		if _, err := os.Lstat(f.path(file)); !os.IsNotExist(err) {
-			t.Errorf("run as cdrop, %s is still there: %v", file, err)
+			t.Errorf("through the old link, %s is still there: %v", file, err)
 		}
 	}
 
-	// Another program named cdrop stays.
+	// Another program named context-drop stays.
 	f, _, _ = joinedMachine(t)
-	if err := os.WriteFile(f.path("bin/cdrop"), []byte("someone else's cdrop"), 0o755); err != nil {
+	if err := os.WriteFile(f.path("bin/context-drop"), []byte("someone else's"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if out, stderr, err := executeRoot(t, "uninstall", "--yes"); err != nil {
-		t.Fatalf("uninstall beside another cdrop: %v\n%s%s", err, out, stderr)
+		t.Fatalf("uninstall beside another context-drop: %v\n%s%s", err, out, stderr)
 	}
-	if got, err := os.ReadFile(f.path("bin/cdrop")); err != nil || string(got) != "someone else's cdrop" {
+	if got, err := os.ReadFile(f.path("bin/context-drop")); err != nil || string(got) != "someone else's" {
 		t.Fatalf("the other program was removed or changed: %q, %v", got, err)
 	}
 }

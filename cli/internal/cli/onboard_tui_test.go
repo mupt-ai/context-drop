@@ -62,7 +62,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	_, screen, err := atTerminal(t, append([]press{
 		{pageWelcome, enter},
 		{pageHow, "2"},
-		{pageInvite, "context-drop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
+		{pageInvite, "cdrop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
 		{pageName, ctrlU + "laptop" + enter},
 	}, append(answers, press{pageReview, ""})...), "setup")
 	if err == nil || !strings.Contains(err.Error(), "this machine is in org acme as laptop, and nothing else was changed") {
@@ -108,7 +108,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// What is left on the terminal: what was done, and what to try.
 	left := screen[strings.LastIndex(screen, pageDone):]
 	left = left[strings.Index(left, "✓"):]
-	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
+	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "cdrop list"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -380,12 +380,12 @@ func TestContextDropAloneIsSetupOnAMachineNobodySetUp(t *testing.T) {
 	useTempCLIConfig(t)
 	stdout, screen, err := atTerminal(t, []press{{pageWelcome, esc}})
 	if err != nil || !strings.Contains(stdout, "Agents:") {
-		t.Fatalf("context-drop alone, then esc: %v\nscreen: %s\nstdout: %s", err, screen, stdout)
+		t.Fatalf("cdrop alone, then esc: %v\nscreen: %s\nstdout: %s", err, screen, stdout)
 	}
 	// With nobody at a terminal it is the help, as before.
 	stdout, _, err = executeRoot(t)
 	if err != nil || !strings.Contains(stdout, "Agents:") {
-		t.Fatalf("context-drop alone with no terminal: %q, %v", stdout, err)
+		t.Fatalf("cdrop alone with no terminal: %q, %v", stdout, err)
 	}
 }
 
@@ -587,7 +587,7 @@ func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
 		found                bool
 		want                 string
 	}{
-		{"a whole command names its server", "context-drop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
+		{"a whole command names its server", "cdrop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
 		{"a tailnet server makes no invites", "cdi_x", tailnet, true, pool.DefaultServer},
 		{"an org's join token may be the tailnet server's", "cdj_x", tailnet, true, tailnet},
 		{"a server named on the command line stays", "cdi_x", "https://ctx.example.com", false, "https://ctx.example.com"},

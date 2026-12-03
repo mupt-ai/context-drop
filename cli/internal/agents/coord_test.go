@@ -12,7 +12,7 @@ import (
 
 func TestSelfFindsTheNearestAgentAncestor(t *testing.T) {
 	h := newFakeHost(t)
-	// context-drop (500) runs in a shell (400) that the claude session (300) started.
+	// cdrop (500) runs in a shell (400) that the claude session (300) started.
 	h.procs[500] = Process{PID: 500, PPID: 400}
 	h.procs[400] = Process{PID: 400, PPID: 300}
 	h.procs[300] = Process{PID: 300, PPID: 1}
