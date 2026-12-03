@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -575,6 +576,64 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !bytes.HasPrefix(body, []byte("\x89PNG")) {
 		t.Fatalf("icon: %s %s, %d bytes", resp.Status, resp.Header.Get("Content-Type"), len(body))
+	}
+}
+
+// An agent on a machine with a photo posts under that photo, as the console shows it, from an address
+// Slack can fetch without signing in. The address works only while the machine shows that photo.
+func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
+	o, fs, _, c := slackOrg(t)
+	o.server.PublicURL = "https://ctx.example.com"
+	fetch := func(path string) (int, []byte) {
+		t.Helper()
+		resp, err := http.Get(o.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, body
+	}
+	post := func() string {
+		t.Helper()
+		if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+			t.Fatal(err)
+		}
+		posted := fs.called("chat.postMessage")
+		icon, _ := posted[len(posted)-1]["icon_url"].(string)
+		return strings.TrimPrefix(icon, "https://ctx.example.com")
+	}
+
+	p, err := cleanPhoto(picture(t, "png", 8, 8, color.RGBA{10, 120, 60, 255}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.server.store.SetMachinePhoto("acme", "laptop", p); err != nil {
+		t.Fatal(err)
+	}
+	photo := post()
+	if !strings.HasPrefix(photo, "/v1/photos/machines/") {
+		t.Fatalf("agent posted with icon %q, want its machine's photo", photo)
+	}
+	if code, body := fetch(photo); code != http.StatusOK || !bytes.Equal(body, p.Data) {
+		t.Fatalf("Slack fetching the photo: %d, %d bytes", code, len(body))
+	}
+	// Changing the address, to name another machine or sign it anew, finds nothing.
+	body, _, _ := strings.Cut(strings.TrimPrefix(photo, "/v1/photos/machines/"), ".")
+	forged := "/v1/photos/machines/" + body + "." + strings.Repeat("A", 43)
+	if code, _ := fetch(forged); code != http.StatusNotFound {
+		t.Errorf("a forged address: %d", code)
+	}
+
+	// A machine back to its computer posts under its harness's picture, and its old photo is gone.
+	if err := o.server.store.RemoveMachinePhoto("acme", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if icon := post(); !strings.HasPrefix(icon, "/v1/slack/icons/claude.png") {
+		t.Fatalf("agent posted with icon %q, want Claude's", icon)
+	}
+	if code, _ := fetch(photo); code != http.StatusNotFound {
+		t.Errorf("the photo the machine no longer shows: %d", code)
 	}
 }
 

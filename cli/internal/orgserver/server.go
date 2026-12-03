@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"context"
+	"contextdrop.dev/context-drop/internal/llm"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,9 @@ type Server struct {
 	Mods *mods.Service
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
 	Extensions []extensions.Extension
+	// Model is the server's small language model, which names agents for their machines; nil leaves
+	// each machine to name its own.
+	Model *llm.Client
 	// PublicURL is the server's public origin, which extensions give out for OAuth and webhooks.
 	PublicURL string
 	// ConsoleURL is the origin of the dashboard when it has a host of its own; PublicURL's host then
@@ -206,6 +210,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
+	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
 	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))

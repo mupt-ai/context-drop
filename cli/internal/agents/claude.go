@@ -23,13 +23,15 @@ type claudeProvider struct{}
 func (claudeProvider) Kind() string { return Claude }
 
 type claudeRegistry struct {
-	PID             int    `json:"pid"`
-	SessionID       string `json:"sessionId"`
-	Cwd             string `json:"cwd"`
-	StartedAt       int64  `json:"startedAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
-	Kind            string `json:"kind"`
-	Name            string `json:"name"`
+	PID       int    `json:"pid"`
+	SessionID string `json:"sessionId"`
+	Cwd       string `json:"cwd"`
+	StartedAt int64  `json:"startedAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	// NameSource is "derived" for a name Claude Code made from the directory, like "context-drop-8d".
+	NameSource      string `json:"nameSource"`
 	Status          string `json:"status"`
 	MessagingSocket string `json:"messagingSocketPath"`
 	Tmux            string `json:"tmux"`
@@ -71,17 +73,18 @@ func (claudeProvider) Discover(ctx context.Context, env *Env) ([]Session, error)
 		}
 		transcript := claudeTranscriptPath(env, reg.Cwd, reg.SessionID)
 		s := Session{
-			Agent:      Claude,
-			NativeID:   reg.SessionID,
-			Name:       reg.Name,
-			Cwd:        reg.Cwd,
-			PID:        reg.PID,
-			TTY:        proc.TTY,
-			Status:     claudeStatus(reg.Status),
-			StartedAt:  millis(float64(reg.StartedAt)),
-			UpdatedAt:  latest(millis(float64(reg.UpdatedAt)), modTime(transcript)),
-			Transcript: transcript,
-			socket:     reg.MessagingSocket,
+			Agent:       Claude,
+			NativeID:    reg.SessionID,
+			Name:        reg.Name,
+			Cwd:         reg.Cwd,
+			PID:         reg.PID,
+			TTY:         proc.TTY,
+			Status:      claudeStatus(reg.Status),
+			StartedAt:   millis(float64(reg.StartedAt)),
+			UpdatedAt:   latest(millis(float64(reg.UpdatedAt)), modTime(transcript)),
+			Transcript:  transcript,
+			socket:      reg.MessagingSocket,
+			derivedName: reg.NameSource == "derived",
 		}
 		if strings.HasPrefix(reg.Entrypoint, "claude-desktop") {
 			s.App = AppClaudeDesktop

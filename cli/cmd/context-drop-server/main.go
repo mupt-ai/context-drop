@@ -216,6 +216,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		go backUpState(ctx, backup, st)
 	}
 	s := orgserver.New(st, cfg.AdminToken, nil)
+	s.Model = llm.New(cfg.OpenAIAPIKey, cfg.LLMModel)
 	s.OpenSignup = cfg.OpenSignup
 	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
 	hops := cfg.ProxyHops
@@ -267,7 +268,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		return nil, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
-	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(llm.New(cfg.OpenAIAPIKey, cfg.LLMModel))})
+	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model)})
 	return s, nil
 }
 

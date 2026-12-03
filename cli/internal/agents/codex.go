@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -70,7 +72,7 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 				s.Delivery = "codex queue"
 			}
 		}
-		s.Name = names[th.id]
+		s.Name = names[th.id].name
 		if rollout != "" {
 			if meta, err := readFirstJSONLine(rollout); err == nil {
 				payload := obj(meta, "payload")
@@ -86,8 +88,10 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 				}
 			}
 			s.Status, s.UpdatedAt = codexStatus(rollout)
+			s.derivedName = names[th.id].derived(codexFirstAsked(rollout))
 		} else {
 			s.Status = StatusIdle // Codex writes the rollout with the first message
+			s.derivedName = names[th.id].derived(time.Time{})
 		}
 		s.ID = MakeID(Codex, s.NativeID)
 		candidates = append(candidates, s)
@@ -181,9 +185,38 @@ func codexRolloutPath(home, id string) string {
 	return ""
 }
 
+// codexName is a thread's name, as Codex records it in session_index.jsonl: once for each time it is
+// named.
+type codexName struct {
+	name string
+	// set and last are when it was first and last named, leaving out codexPlaceholder.
+	set, last time.Time
+}
+
+// codexPlaceholder is the name codexNewThread gives a thread started with no name, until Codex names it.
+const codexPlaceholder = "New thread"
+
+// codexRetitle is how long after Codex names a thread its first prompt it may give it a title of its own.
+const codexRetitle = 2 * time.Minute
+
+// derived reports whether Codex made a thread's name up, rather than its user giving it one. When the
+// user first asks a thread something, Codex names it the prompt, cut short, or a title of its own, or
+// one and then the other ("hello", then "Greet the user"), within moments. asked is when the user
+// first asked it something, zero before they have. A name set before then, such as one given with
+// `context-drop start --name`, or one set later, as with Codex's /rename, is the user's.
+func (n codexName) derived(asked time.Time) bool {
+	if n.name == "" || n.name == codexPlaceholder {
+		return true
+	}
+	return !asked.IsZero() && !n.set.Before(asked.Add(-codexClockSkew)) && n.last.Before(asked.Add(codexRetitle))
+}
+
+// codexClockSkew allows for the transcript and the name index being stamped at slightly different times.
+const codexClockSkew = 5 * time.Second
+
 // codexThreadNames reads the thread names Codex records in session_index.jsonl.
-func codexThreadNames(home string) map[string]string {
-	names := map[string]string{}
+func codexThreadNames(home string) map[string]codexName {
+	names := map[string]codexName{}
 	f, err := os.Open(filepath.Join(home, "session_index.jsonl"))
 	if err != nil {
 		return names
@@ -193,14 +226,55 @@ func codexThreadNames(home string) map[string]string {
 	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for scanner.Scan() {
 		var row struct {
-			ID   string `json:"id"`
-			Name string `json:"thread_name"`
+			ID      string `json:"id"`
+			Name    string `json:"thread_name"`
+			Updated string `json:"updated_at"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &row) == nil && row.ID != "" && row.Name != "" {
-			names[row.ID] = row.Name
+		if json.Unmarshal(scanner.Bytes(), &row) != nil || row.ID == "" || row.Name == "" {
+			continue
 		}
+		at := parseTime(row.Updated)
+		n := names[row.ID]
+		if n.set.IsZero() && row.Name != codexPlaceholder {
+			n.set = at
+		}
+		n.name, n.last = row.Name, at
+		names[row.ID] = n
 	}
 	return names
+}
+
+// codexAskedAt is when each thread's user first asked it something, by rollout; it never changes.
+var codexAskedAt sync.Map
+
+// codexFirstAsked is when a thread's user first asked it something, or zero before they have.
+func codexFirstAsked(rollout string) time.Time {
+	if v, ok := codexAskedAt.Load(rollout); ok {
+		return v.(time.Time)
+	}
+	f, err := os.Open(rollout)
+	if err != nil {
+		return time.Time{}
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(io.LimitReader(f, 4<<20))
+	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
+	for scanner.Scan() {
+		var row map[string]any
+		if json.Unmarshal(scanner.Bytes(), &row) != nil || str(row, "type") != "response_item" {
+			continue
+		}
+		payload := obj(row, "payload")
+		if str(payload, "type") != "message" || str(payload, "role") != "user" {
+			continue
+		}
+		if text := blockText(payload["content"], "input_text", "text"); !codexInjected(text) && strings.TrimSpace(text) != "" {
+			at := parseTime(str(row, "timestamp"))
+			codexAskedAt.Store(rollout, at)
+			return at
+		}
+	}
+	return time.Time{}
 }
 
 func codexStatus(rollout string) (string, time.Time) {
@@ -398,7 +472,7 @@ func codexNewThread(ctx context.Context, env *Env, bin, dir, name string) (strin
 	if id == "" {
 		return "", fmt.Errorf("codex app-server started a thread but did not say which")
 	}
-	if _, err := rpc.call("thread/name/set", map[string]any{"threadId": id, "name": firstNonEmpty(name, "New thread")}); err != nil {
+	if _, err := rpc.call("thread/name/set", map[string]any{"threadId": id, "name": firstNonEmpty(name, codexPlaceholder)}); err != nil {
 		return "", err
 	}
 	if err := server.Close(); err != nil {

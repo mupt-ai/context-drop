@@ -30,6 +30,13 @@ var membership = func() (pool.Membership, error) {
 	return pool.LoadMembership(root)
 }
 
+// nameAgents names this machine's agents for what they are doing until ctx ends, with the org server's
+// model when it has one; the daemon runs it. A seam for tests, which must not run a real agent's program.
+var nameAgents = func(ctx context.Context, log *slog.Logger, m pool.Membership) {
+	org := pool.Client{Membership: m}
+	agents.Namer{NewEnv: newEnv, Providers: allProviders, Remote: org.Name, Log: log}.Run(ctx)
+}
+
 // joined returns the membership, or ok=false when this machine has not joined an org.
 func joined() (pool.Membership, bool, error) {
 	m, err := membership()
@@ -300,7 +307,11 @@ func newDaemonCommand() *cobra.Command {
 				log.Info("sharing added agents and agents in shared folders (context-drop share)", "accept", accept)
 			}
 			local := pool.Shared{Local: pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept}
+			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
+			naming, stopNaming := context.WithCancel(ctx)
+			go nameAgents(naming, log, m)
 			err = pool.Daemon{Membership: m, Local: local, Accept: accept, Log: log}.Run(ctx)
+			stopNaming()
 			if !errors.Is(err, pool.ErrRevoked) {
 				return err
 			}

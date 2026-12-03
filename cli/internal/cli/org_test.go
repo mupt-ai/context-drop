@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,6 +38,8 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(k)
 	}
 	runCombined = func(name string, _ ...string) ([]byte, error) { return nil, errors.New("tests do not run " + name) }
+	// Naming agents runs the developer's own Claude Code, Codex, or Pi.
+	nameAgents = func(context.Context, *slog.Logger, pool.Membership) {}
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

@@ -270,6 +270,24 @@ func (c Client) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
 	return out, c.Post(ctx, "ask", req, &out)
 }
 
+// NameRequest asks the org server's model to name an agent: Prompt is what the agent is doing (see
+// agents.Namer).
+type NameRequest struct {
+	Prompt string `json:"prompt"`
+}
+
+// NameResult is the model's reply, which the machine cleans into a name.
+type NameResult struct {
+	Name string `json:"name"`
+}
+
+// Name has the org server's model name an agent. It fails with code "unsupported" on a server with no
+// model.
+func (c Client) Name(ctx context.Context, prompt string) (string, error) {
+	var out NameResult
+	return out.Name, c.call(ctx, "name", NameRequest{Prompt: prompt}, &out)
+}
+
 // Post calls any org endpoint by path, such as "mods/deploy" or "call/standup". Mods can run for up
 // to 15 minutes, so it waits longer than the other calls.
 func (c Client) Post(ctx context.Context, path string, in, out any) error {

@@ -176,6 +176,9 @@ type Host interface {
 	Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error)
 	// AgentName is what people see an agent called: its session's name, or its harness and session ID.
 	AgentName(org, agent string) string
+	// MachinePhoto is a public address of the photo a machine in the org shows, for a service outside
+	// the console to show beside its agents, such as Slack. It is "" when the machine shows no photo.
+	MachinePhoto(org, machine string) string
 	// Connection adds to an org's activity log that by connected the extension (name, such as
 	// "Slack") to a workspace, or disconnected it.
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)

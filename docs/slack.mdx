@@ -51,7 +51,7 @@ An agent decides on its own when it needs a person. The `send` tool's descriptio
 - `@person`: a DM with the app. The person is a Slack handle, display name, email, or user ID.
 - `slack:CHANNEL/TS`: a thread. `send` prints this for every message it posts, and pushed messages include it.
 
-Each agent posts under its own name: its session's name, or its harness and session ID (`claude cc-1b09be6d`) when the session has none. Its picture is its harness's icon (Claude Code, Codex, Pi, or OpenCode), which Slack fetches from the server, so a server not reachable over HTTPS posts with the app's picture. So when several agents DM the same person, their messages are told apart, and a reply in a message's thread reaches the agent that sent it. A plain DM reply goes to whichever agent messaged the person last. Posting under a name needs the app's `chat:write.customize` scope, which every app setup makes has. A shared app made before it posts every message as the app, with the agent's ID in the footer, until the app has the scope and the org runs `slack install` again.
+Each agent posts under its own name: the name it has as it posts (see [agent names](/cli#agent-names)), or its harness and session ID (`claude cc-1b09be6d`) when it has none. Its picture is its machine's photo, as the console shows it, or its harness's icon (Claude Code, Codex, Pi, or OpenCode) when the machine shows no photo. Slack fetches either from the server (a machine's photo from an address the server signs, which stops working once the machine shows another photo or none), so a server not reachable over HTTPS posts with the app's picture. So when several agents DM the same person, their messages are told apart, and a reply in a message's thread reaches the agent that sent it. A plain DM reply goes to whichever agent messaged the person last. Posting under a name needs the app's `chat:write.customize` scope, which every app setup makes has. A shared app made before it posts every message as the app, with the agent's ID in the footer, until the app has the scope and the org runs `slack install` again.
 
 Agent-to-person messages carry anything; there is no filter on what an agent may post. `send --file` is not supported for Slack; use `context-drop upload` and send the link.
 
@@ -104,7 +104,7 @@ Mods cannot link or unlink people; only machines can change who reaches agents.
 
 A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. Each org's app secrets and bot token are sealed with the server's token key; a single server makes one on first start (see [the server guide](/server)).
 
-A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
+A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`, and machines' photos at `<base>/v1/photos/machines/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
 
 ### A shared app
 
