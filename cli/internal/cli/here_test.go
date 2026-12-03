@@ -270,6 +270,31 @@ func TestAServerHeldAgentStillClaimsASessionTakenOffBeforeItBegan(t *testing.T) 
 	}
 }
 
+// A session that appears as the agent exits is its own when its interface was seen here and nothing
+// else is open: the last look has no client left to see.
+func TestAServerHeldAgentClaimsWhatAppearsAsItExits(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	table, _ := env.Procs(ctx)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old"), table); id != "" {
+		t.Fatalf("claimed %q with nothing new", id)
+	}
+	delete(table, 901)
+	cwds := map[int]string{}
+	env.Cwds = func(context.Context, []int) (map[int]string, error) { return cwds, nil }
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-last"), table); id != "cx-last" {
+		t.Fatalf("claimed %q, want cx-last", id)
+	}
+	// Never seen, its absence says nothing: the session is left alone.
+	l, env = serverHeld(t, "/work/app")
+	table, _ = env.Procs(ctx)
+	delete(table, 901)
+	env.Cwds = func(context.Context, []int) (map[int]string, error) { return cwds, nil }
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-last"), table); id != "" {
+		t.Fatalf("claimed %q without ever seeing its own interface", id)
+	}
+}
+
 // With another interface of the same harness open in the folder, a new session could be that one's.
 // Sharing it would put work on the network that nobody asked to share, so nothing is claimed.
 func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {

@@ -341,6 +341,9 @@ type launch struct {
 	// offID is that session, when it is known.
 	off   bool
 	offID string
+	// ownSeen is set once this command's own interface was seen in the folder. After that its absence
+	// means it has exited, not that it has not settled in yet.
+	ownSeen bool
 }
 
 // saw notes a session found under this command.
@@ -423,7 +426,7 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		last = l.mine[len(l.mine)-1]
 	}
 	fresh := freshSessions(idx.Sessions, l.before, l.mine, l.dir, l.at)
-	if len(fresh) == 0 {
+	if len(fresh) == 0 && l.ownSeen {
 		return last
 	}
 	name := harnessNames[l.kind]
@@ -433,6 +436,12 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		if runsUnder(table, c.PID, selfPID()) {
 			own++
 		}
+	}
+	if own > 0 {
+		l.ownSeen = true
+	}
+	if len(fresh) == 0 {
+		return last
 	}
 	unseen := "this command could not find its own " + name + " in this folder, so it could not tell which session is its. Add it with `context-drop share`."
 	switch {
@@ -444,8 +453,10 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		// Another interface is in the folder, whether or not this command's own is seen yet.
 		l.pass(fresh, "another "+name+" is open in this folder, so this one's session could not be told from that one's. Add it with `context-drop share`.")
 		return last
-	case own == 0:
+	case own == 0 && !l.ownSeen:
 		// None is here yet: this command's own has not settled in the folder. The next look may see it.
+		// Once it has been seen, its absence is that it has exited, with no other interface open here:
+		// a session that appears now is its last.
 		l.why = unseen
 		return last
 	case len(fresh) > 1 || own > 1:
