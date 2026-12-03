@@ -458,7 +458,17 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 	}
 	// From makes it the same conversation as the one before, so `unshare` takes them together.
 	add := pool.AddedAgent{ID: id, Added: time.Now().UTC(), From: last}
-	if pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{add}}) != nil {
+	// KeepRemoved: an `unshare` that lands between the look at what was taken off and this save is not
+	// undone by it.
+	if pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{add}, KeepRemoved: true}) != nil {
+		return last
+	}
+	if !slices.Contains(pool.AddedIDs(l.home)(), id) {
+		// Not added: a person took it, or the session it continues, off the network. (claim holds l.mu.)
+		l.off = true
+		if l.offID == "" {
+			l.offID = last
+		}
 		return last
 	}
 	l.mine = append(l.mine, id)

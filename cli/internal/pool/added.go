@@ -153,6 +153,11 @@ type SharedChange struct {
 	Unfollow func(SharedProcess) bool
 	// Stop are processes to stop following for as long as they run, whether followed now or not.
 	Stop []SharedProcess
+	// KeepRemoved makes an Add yield to a person's choice: a session taken off, or one that continues a
+	// session taken off (From), is not added. Without it an Add puts a session back on the network, as
+	// sharing one by hand does. A command that adds sessions by itself (the launcher) sets it, so an
+	// `unshare` that lands as it adds is not undone.
+	KeepRemoved bool
 	// Folders, when set, are the folders the machine shares from now on, as absolute paths.
 	Folders *[]string
 }
@@ -181,6 +186,9 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		f.Agents = slices.DeleteFunc(f.Agents, func(a AddedAgent) bool { return gone[a.ID] })
 		back := map[string]bool{}
 		for _, a := range change.Add {
+			if change.KeepRemoved && slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == a.ID || (a.From != "" && r.ID == a.From) }) {
+				continue
+			}
 			back[a.ID] = true
 			if slices.ContainsFunc(f.Agents, func(have AddedAgent) bool { return have.ID == a.ID }) {
 				continue

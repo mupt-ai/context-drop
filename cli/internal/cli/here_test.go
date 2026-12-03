@@ -216,6 +216,39 @@ func TestAServerHeldAgentsSessionsAreSharedAsTheyAppear(t *testing.T) {
 	}
 }
 
+// An `unshare` can land after this command looked at what was taken off and before it claims the
+// agent's next conversation. The claim yields: it does not put back what a person took off, and this
+// command shares nothing more.
+func TestAServerHeldAgentDoesNotClaimWhatWasTakenOffAsItClaimed(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	table, _ := env.Procs(ctx)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first"), table); id != "cx-first" {
+		t.Fatalf("claimed %q, want cx-first", id)
+	}
+	// `unshare cx-first`, and then the agent's next conversation, before the next look.
+	live := func(string) bool { return true }
+	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+		t.Fatal(err)
+	}
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id == "cx-second" {
+		t.Fatalf("claimed %q after cx-first was taken off", id)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 0 {
+		t.Fatalf("added %v after the unshare", got)
+	}
+	if !l.takenOff() {
+		t.Fatal("this command still shares after its session was taken off")
+	}
+	// A session sharing is for by hand is still added, with nothing taken off.
+	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{{ID: "cx-first"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-first" {
+		t.Fatalf("a hand-added session: added %v", got)
+	}
+}
+
 // With another interface of the same harness open in the folder, a new session could be that one's.
 // Sharing it would put work on the network that nobody asked to share, so nothing is claimed.
 func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
