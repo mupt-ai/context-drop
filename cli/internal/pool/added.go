@@ -158,6 +158,9 @@ type SharedChange struct {
 	// sharing one by hand does. A command that adds sessions by itself (the launcher) sets it, so an
 	// `unshare` that lands as it adds is not undone.
 	KeepRemoved bool
+	// RemovedSince, with KeepRemoved, limits it to removals made at or after this time: an older one is
+	// from before the command began, and does not stop it adding a session.
+	RemovedSince time.Time
 	// Folders, when set, are the folders the machine shares from now on, as absolute paths.
 	Folders *[]string
 }
@@ -186,7 +189,9 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		f.Agents = slices.DeleteFunc(f.Agents, func(a AddedAgent) bool { return gone[a.ID] })
 		back := map[string]bool{}
 		for _, a := range change.Add {
-			if change.KeepRemoved && slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == a.ID || (a.From != "" && r.ID == a.From) }) {
+			if change.KeepRemoved && slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool {
+				return !r.Removed.Before(change.RemovedSince) && (r.ID == a.ID || (a.From != "" && r.ID == a.From))
+			}) {
 				continue
 			}
 			back[a.ID] = true

@@ -460,7 +460,7 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 	add := pool.AddedAgent{ID: id, Added: time.Now().UTC(), From: last}
 	// KeepRemoved: an `unshare` that lands between the look at what was taken off and this save is not
 	// undone by it.
-	if pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{add}, KeepRemoved: true}) != nil {
+	if pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{add}, KeepRemoved: true, RemovedSince: l.at}) != nil {
 		return last
 	}
 	if !slices.Contains(pool.AddedIDs(l.home)(), id) {

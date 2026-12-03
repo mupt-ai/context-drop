@@ -249,6 +249,27 @@ func TestAServerHeldAgentDoesNotClaimWhatWasTakenOffAsItClaimed(t *testing.T) {
 	}
 }
 
+// A session taken off before this command began is not a choice made while it ran: claiming it must
+// neither be refused nor stop the launcher sharing what comes after.
+func TestAServerHeldAgentStillClaimsASessionTakenOffBeforeItBegan(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	live := func(string) bool { return true }
+	if err := pool.SaveShared(l.home, live, l.at.Add(-time.Hour), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+		t.Fatal(err)
+	}
+	table, _ := env.Procs(ctx)
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first"), table); id != "cx-first" {
+		t.Fatalf("claimed %q, want cx-first", id)
+	}
+	if l.takenOff() {
+		t.Fatal("a removal from before the launch stopped it sharing")
+	}
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id != "cx-second" {
+		t.Fatalf("claimed %q, want cx-second", id)
+	}
+}
+
 // With another interface of the same harness open in the folder, a new session could be that one's.
 // Sharing it would put work on the network that nobody asked to share, so nothing is claimed.
 func TestAServerHeldAgentClaimsNothingItCannotTellIsItsOwn(t *testing.T) {
