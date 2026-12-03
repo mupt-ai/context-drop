@@ -618,9 +618,10 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 	if selfErr == nil {
 		opts.ReplyTo = me.ID
 	}
+	at := time.Now()
 	got, err := agents.Send(ctx, env, providers, idx, target, text, opts)
 	if selfErr == nil {
-		reportSent(ctx, me, "send", text, "", []sentTo{{session: target, via: got.Delivery, err: err}})
+		reportSent(ctx, me, "send", text, "", []sentTo{{session: target, via: got.Delivery, at: at, err: err}})
 	}
 	if err != nil {
 		return pool.SendResult{}, err

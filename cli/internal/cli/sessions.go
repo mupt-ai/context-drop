@@ -419,8 +419,9 @@ func newSendCommand() *cobra.Command {
 				if wait {
 					prior = priorMatches(cmd.Context(), env, providers, idx, target, text, since)
 				}
+				at := time.Now()
 				got, err := agents.Send(cmd.Context(), env, providers, idx, target, text, opts)
-				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, err: err})
+				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, at: at, err: err})
 				if err != nil {
 					if !all {
 						report(outcomes)
@@ -495,12 +496,7 @@ func newSendCommand() *cobra.Command {
 // priorMatches counts messages in the receiving transcript that already look
 // like text, so --wait does not mistake an earlier identical prompt for this one.
 func priorMatches(ctx context.Context, env *agents.Env, providers []agents.Provider, idx agents.Index, target agents.Session, text string, since time.Time) int {
-	recipient := target
-	if target.Subagent && target.Agent == agents.Claude {
-		if parent, ok := idx.Parent(target); ok {
-			recipient = parent
-		}
-	}
+	recipient := agents.Receiver(idx, target)
 	p, err := agents.ProviderFor(providers, recipient.Agent)
 	if err != nil {
 		return 0

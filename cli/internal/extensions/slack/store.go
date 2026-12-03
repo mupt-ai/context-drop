@@ -338,8 +338,8 @@ func (e *Ext) route(org, channel, ts, agent string) error {
 
 // unroute stops replies going to agents that have ended, and forgets a conversation once none are
 // left. In a channel that is one thread; a DM is one conversation, so it is the DM and every thread
-// in it. An agent that posts there again joins it again.
-func (e *Ext) unroute(org, channel, ts string, dm bool, gone []string) error {
+// in it. An agent that posts there again joins it again. It reports whether any were routed there.
+func (e *Ext) unroute(org, channel, ts string, dm bool, gone []string) (bool, error) {
 	err := e.update(org, func(st *state) error {
 		changed := false
 		for i := range st.Routes {
@@ -358,9 +358,9 @@ func (e *Ext) unroute(org, channel, ts string, dm bool, gone []string) error {
 		return nil
 	})
 	if errors.Is(err, errNoChange) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // routed returns the agents a conversation's replies go to.

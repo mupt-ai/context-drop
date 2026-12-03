@@ -21,6 +21,7 @@ const reportTimeout = 3 * time.Second
 type sentTo struct {
 	session agents.Session
 	via     string
+	at      time.Time // when it was handed over, so the org can tell when the agent takes it in
 	err     error
 }
 
@@ -43,6 +44,8 @@ func reportSent(ctx context.Context, from agents.Session, kind, text, answer str
 		res := pool.SendResult{ID: t.session.ID, Delivered: t.err == nil, Via: t.via}
 		if t.err != nil {
 			res.Error = pool.AsError(t.err)
+		} else if !t.at.IsZero() {
+			res.At = t.at.UnixMilli()
 		}
 		report.To = append(report.To, res)
 	}
