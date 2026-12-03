@@ -157,24 +157,32 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	}
 }
 
-// work gives the session one message and finishes it: when it returns with ctx live, the message is
-// off the queue, answered or given up on.
+// work gives the session one message and finishes it. When it returns with ctx live, the message is off
+// the queue, answered or given up on, unless the chief's storage could not be written: then it stays
+// queued, and serve gives it to work again after a pause.
 func (r *runner) work(ctx context.Context, j job) {
 	log := r.log()
+	lastErr := ""
 	for ctx.Err() == nil {
 		// Each start is counted before it is made, so a message that stops the server every time is
 		// given up on rather than started forever.
 		tries, err := r.started(j)
 		switch {
 		case err != nil:
+			// The message stays queued, and serve gives it to work again after a pause.
 			log.Warn("chief", "err", err)
+			pause(ctx, 5*time.Second)
 			return
 		case tries == 0: // the chief was removed meanwhile
 			r.unqueue(j)
 			return
 		case tries > maxTries:
 			log.Warn("chief: gave up on a message", "tries", maxTries)
-			r.finish(j, fmt.Sprintf("gave up on a message after starting it %d times", maxTries))
+			why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
+			if lastErr != "" {
+				why += ": " + lastErr
+			}
+			r.finish(ctx, j, why)
 			return
 		}
 		p, err := r.session(ctx)
@@ -182,9 +190,15 @@ func (r *runner) work(ctx context.Context, j job) {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Warn("chief: its host did not start", "err", err)
-			r.finish(j, err.Error())
-			return
+			// Tried again, as a host that stops under a message is: a start that fails for good is given
+			// up on after maxTries.
+			log.Warn("chief: its host did not start", "err", err, "try", tries)
+			lastErr = err.Error()
+			r.mu.Lock()
+			r.failed = lastErr
+			r.mu.Unlock()
+			pause(ctx, time.Duration(tries)*5*time.Second)
+			continue
 		}
 		tctx, cancel := context.WithTimeout(ctx, r.e.turnTimeout())
 		failed, err := p.submit(tctx, j.ID, j.Text)
@@ -204,7 +218,7 @@ func (r *runner) work(ctx context.Context, j job) {
 				r.halt()
 			}
 			r.save(p)
-			r.finish(j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
+			r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
 			return
 		case err != nil:
 			// The host stopped under the message. Its storage holds how far the run got, so a new host
@@ -218,7 +232,7 @@ func (r *runner) work(ctx context.Context, j job) {
 			// Saved before the message is let go: a server that stops between the two leaves the
 			// message to be submitted again, which finds it answered.
 			r.save(p)
-			r.finish(j, failed)
+			r.finish(ctx, j, failed)
 			return
 		}
 	}
@@ -252,19 +266,41 @@ func (r *runner) unqueue(j job) {
 	r.mu.Unlock()
 }
 
-// finish takes a message off the queue and notes how its model fared.
-func (r *runner) finish(j job, failed string) {
-	err := r.e.update(r.org, r.name, func(c *chief) error {
-		c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
-		return nil
-	})
-	if err != nil && !errors.Is(err, errNoChief) {
-		r.log().Warn("chief", "err", err)
+// finish takes a message off the queue and notes how its model fared. A message that cannot be taken
+// off the chief's stored queue stays on this one too, so it is given to the session again, which finds
+// the same submission answered, and finish is tried again.
+func (r *runner) finish(ctx context.Context, j job, failed string) {
+	var err error
+	for try := 1; ; try++ {
+		err = r.e.update(r.org, r.name, func(c *chief) error {
+			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
+			return nil
+		})
+		if err == nil || errors.Is(err, errNoChief) || try == 3 || !pause(ctx, time.Duration(try)*time.Second) {
+			break
+		}
 	}
-	r.unqueue(j)
 	r.mu.Lock()
 	r.failed = failed
 	r.mu.Unlock()
+	if err != nil && !errors.Is(err, errNoChief) {
+		r.log().Warn("chief: a finished message is still on its queue", "err", err)
+		pause(ctx, 5*time.Second)
+		return
+	}
+	r.unqueue(j)
+}
+
+// pause waits for d, and reports whether ctx is still live after it.
+func pause(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // session returns the running host, starting it when there is none. A server runs only so many hosts at
