@@ -7,13 +7,15 @@ import (
 
 // Shared limits what the org can see and do on this machine. Only the agents
 // a person added (Added), with their subagents, and the agents working in one
-// of Dirs (or below it) are reported and answered for, unless All is set;
-// Accept chooses whose messages they get. An agent that is not shared looks
-// the same to the org as one that does not exist.
+// of Folders (or below it) are reported and answered for, unless All
+// is set; Accept chooses whose messages they get. An agent that is not shared
+// looks the same to the org as one that does not exist.
 type Shared struct {
 	Local Local
 	All   bool
-	Dirs  []string // absolute paths
+	// Folders returns the folders shared by hand (`context-drop share DIR`), as absolute paths. Like
+	// Added it is asked every time, so sharing one takes effect at once.
+	Folders func() []string
 	// Added returns the session IDs added by hand, like cc-49901f7f. It is asked every time, so adding
 	// one takes effect at once.
 	Added func() []string
@@ -33,20 +35,35 @@ const (
 // SharedBy says why the org can reach an agent: every agent is shared, its folder is, or it (or the
 // session it is a subagent of) was added. It is "" for an agent the org cannot reach.
 func (s Shared) SharedBy(a Agent) string {
-	var added []string
+	added, dirs := s.now()
+	return s.sharedBy(a, added, dirs)
+}
+
+// now reads what is shared by hand at this moment: the added sessions, and every shared folder.
+func (s Shared) now() (added, dirs []string) {
 	if s.Added != nil {
 		added = s.Added()
 	}
-	return s.sharedBy(a, added)
+	if s.Folders != nil {
+		dirs = s.Folders()
+	}
+	return added, dirs
 }
 
-func (s Shared) sharedBy(a Agent, added []string) string {
+// InFolder reports whether a working directory is dir or below it.
+func InFolder(cwd, dir string) bool {
+	if dir = strings.TrimRight(dir, "/"); dir == "" {
+		return true // the root
+	}
+	return cwd == dir || strings.HasPrefix(cwd, dir+"/")
+}
+
+func (s Shared) sharedBy(a Agent, added, dirs []string) string {
 	if s.All {
 		return SharedAll
 	}
-	for _, d := range s.Dirs {
-		d = strings.TrimRight(d, "/")
-		if a.Cwd == d || strings.HasPrefix(a.Cwd, d+"/") {
+	for _, d := range dirs {
+		if InFolder(a.Cwd, d) {
 			return SharedFolder
 		}
 	}
@@ -66,13 +83,10 @@ func (s Shared) Agents(ctx context.Context) ([]Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	var added []string
-	if s.Added != nil {
-		added = s.Added()
-	}
+	added, dirs := s.now()
 	kept := list[:0]
 	for _, a := range list {
-		if s.sharedBy(a, added) != "" {
+		if s.sharedBy(a, added, dirs) != "" {
 			kept = append(kept, a)
 		}
 	}

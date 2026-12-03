@@ -34,6 +34,8 @@ type setupPages struct {
 	applied bool
 	// The pages that keep what was checked when setup comes back to them.
 	folders, harness *checkPage
+	// deliver is the harness page's line for messages without asking, on a machine with Claude Code.
+	deliver *checkItem
 	// sessions are the agents running here now; found once, when a page first needs them.
 	sessions []agents.Session
 	idx      agents.Index
@@ -127,7 +129,7 @@ func (s *setupPages) steps() []pageStep {
 		{"folders", func() bool { return daemon() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
 		{"accept", func() bool { return daemon() && !p.acceptFromFlags }, s.accept},
 		{"agents", before(func() bool {
-			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief
+			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
 		// With one multiplexer and no app there is nothing to choose: "whichever I'm in" is that one.
 		{"launch", before(func() bool { _, values, apps := launchChoices(); return len(values) > 2 || apps != "" }), s.askLaunch},
@@ -583,16 +585,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 			return n, nil
 		}
 		if page.picked >= 0 {
-			in := &inputPage{title: "Add a Folder", placeholder: "~/work",
-				validate: func(v string) string {
-					if v == "" {
-						return "Type a folder, or press esc to go back."
-					}
-					if _, err := expandDir(v); err != nil {
-						return "There is no folder at " + v + "."
-					}
-					return ""
-				}}
+			in := addFolderPage()
 			switch s.t.run(in) {
 			case navQuit:
 				return navQuit, nil
@@ -632,7 +625,16 @@ func (s *setupPages) accept(first bool) (nav, error) {
 	s.t.unstep("accept")
 	n := s.t.run(page)
 	if n == navNext {
+		took := p.takesMessages()
 		p.share.accept, p.share.readOnly = choices[page.cursor], false
+		// Messages without asking follows the answer when it changes whether the machine takes any, in
+		// place of what was checked for the other answer.
+		if p.takesMessages() != took {
+			p.deliver = p.deliverDefault()
+			if s.deliver != nil {
+				s.deliver.checked = p.deliver
+			}
+		}
 		s.t.step("accept", "Taking "+acceptPhrases[p.share.acceptance()])
 	}
 	return n, nil
@@ -654,8 +656,13 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 		}
 		s.harness.items = append(s.harness.items,
 			&checkItem{heading: "Give them", label: "Context Drop's tools", checked: p.tools, uncounted: true},
-			&checkItem{label: "Replies without asking", note: "to people on Slack and Linear", checked: p.reply, uncounted: true},
+			&checkItem{label: "No approval prompts", note: "for Context Drop's tools and commands", checked: p.reply, uncounted: true},
 			&checkItem{label: "A briefing at session start", note: "what Context Drop is for, and who else is running", checked: p.briefing, uncounted: true})
+		// Only Claude Code holds messages for its person to let in, so only a machine with it is asked.
+		if slices.Contains(kinds, "claude") {
+			s.deliver = &checkItem{label: "Messages without asking", note: "for Claude Code sessions that run commands without asking", checked: p.deliver, uncounted: true}
+			s.harness.items = append(s.harness.items, s.deliver)
+		}
 	}
 	s.harness.leaves = escFor(first)
 	n := s.t.run(s.harness)
@@ -692,6 +699,9 @@ func (s *setupPages) readHarnesses(kinds []string) {
 		s.p.kinds[k] = items[i].checked
 	}
 	s.p.tools, s.p.reply, s.p.briefing = items[len(kinds)].checked, items[len(kinds)+1].checked, items[len(kinds)+2].checked
+	if s.deliver != nil {
+		s.p.deliver = s.deliver.checked
+	}
 }
 
 // changeLines list what the plan would change: the daemon, then the harnesses, file by file.
@@ -707,6 +717,17 @@ func (s *setupPages) changeLines(width int) []string {
 			what += " " + shortPath(path)
 		}
 		rows = append(rows, [2]string{"Daemon", what})
+	}
+	if folders, change := p.sharedFolders(); change {
+		what := "share none"
+		if len(folders) > 0 {
+			short := make([]string, len(folders))
+			for i, dir := range folders {
+				short[i] = shortPath(dir)
+			}
+			what = "share " + strings.Join(short, ", ")
+		}
+		rows = append(rows, [2]string{"Folders", what})
 	}
 	last := ""
 	for _, st := range p.harnessTodo() {
@@ -733,7 +754,7 @@ func (s *setupPages) review(first bool) (nav, error) {
 	todo := len(p.harnessTodo())
 	page := &infoPage{title: "Ready to Set Up", button: "Set Up", esc: escFor(first),
 		body: s.changeLines}
-	if !daemonChange && todo == 0 && !p.launchChange() {
+	if _, foldersChange := p.sharedFolders(); !daemonChange && !foldersChange && todo == 0 && !p.launchChange() {
 		page.title, page.button, page.body = "Nothing to Change", "Continue", nil
 	}
 	if n := s.t.run(page); n != navNext {
@@ -764,6 +785,9 @@ func (s *setupPages) review(first bool) (nav, error) {
 		switch {
 		case c.Err != nil:
 			s.t.step(fmt.Sprintf("failed %d", i), c.line())
+		case c.Kind == "" && strings.HasPrefix(c.Text, "Sharing "):
+			// The folders, saved with no change to the daemon: the line the folders page left already.
+			s.t.step("share", c.Text)
 		case c.Kind == "":
 			// Its sharing was on the page before; a daemon left to run by hand says so in full.
 			text, _, _ := strings.Cut(c.Text, ", ")

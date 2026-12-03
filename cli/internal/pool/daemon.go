@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -83,8 +84,16 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	d.log().Info("connected to org", "org", d.Org, "machine", d.Machine)
 
 	ctx, cancel := context.WithCancel(ctx)
+	// The report is over before this returns: it reads the machine, which whoever ran the daemon may
+	// change or tear down once it has stopped.
+	var reporting sync.WaitGroup
+	defer reporting.Wait()
 	defer cancel()
-	go d.report(ctx, conn)
+	reporting.Add(1)
+	go func() {
+		defer reporting.Done()
+		d.report(ctx, conn)
+	}()
 	for {
 		var f Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {

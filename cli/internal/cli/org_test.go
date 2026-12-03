@@ -30,6 +30,12 @@ func TestMain(m *testing.M) {
 	// No test may reach this computer's own service manager or home: `leave` alone would remove the
 	// developer's real daemon service.
 	userHome = func() (string, error) { return home, nil }
+	// A harness's files are found under that home unless one of these says otherwise. A developer who
+	// has one set would have tests write the real file: listing the MCP server's tools alone edits
+	// Muse Code's approval policy.
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"} {
+		os.Unsetenv(k)
+	}
 	runCombined = func(name string, _ ...string) ([]byte, error) { return nil, errors.New("tests do not run " + name) }
 	code := m.Run()
 	os.RemoveAll(home)
@@ -174,7 +180,7 @@ func TestOrgIDsAreNeverLocalIDs(t *testing.T) {
 	}
 }
 
-func TestShareDirsExpandsHome(t *testing.T) {
+func TestASharedFolderWrittenWithATildeIsUnderHome(t *testing.T) {
 	home := t.TempDir()
 	old := userHome
 	t.Cleanup(func() { userHome = old })
@@ -182,9 +188,9 @@ func TestShareDirsExpandsHome(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, "work"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := shareDirs([]string{"~/work"})
-	if err != nil || len(got) == 0 || got[0] != filepath.Join(home, "work") {
-		t.Fatalf("shareDirs(~/work) = %v, %v; want %s first", got, err, filepath.Join(home, "work"))
+	got, err := expandDir("~/work")
+	if err != nil || got != filepath.Join(home, "work") {
+		t.Fatalf("expandDir(~/work) = %q, %v; want %s", got, err, filepath.Join(home, "work"))
 	}
 }
 

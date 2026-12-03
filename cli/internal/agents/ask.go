@@ -361,7 +361,8 @@ func openCodeAskCopy(ctx context.Context, env *Env, s Session, _ asking, prompt 
 	if s.NativeID == "" {
 		return "", errNoCopy
 	}
-	if _, ok := env.agentBin(ctx, OpenCode, s); !ok {
+	// The same opencode as list, read, and send run, found off the PATH too.
+	if (openCodeProvider{}).bin(ctx, env) == "" {
 		return "", errNoCLI
 	}
 	var resp struct {
