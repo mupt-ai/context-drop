@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -77,7 +78,13 @@ func lastDaemonError() (e daemonError, ok bool) {
 		tail, _ = io.ReadAll(f)
 		e.At = info.ModTime()
 	} else {
-		tail, _ = runCombined("journalctl", "--user", "-u", systemdUnit, "-n", "200", "--no-pager", "-o", "cat")
+		// Only the daemon process's own output: the unit's journal also has systemd's lines about it
+		// (starting, failed, scheduled restart), which are not its error.
+		comm := "context-drop"
+		if exe, err := daemonExe(); err == nil {
+			comm = filepath.Base(exe)
+		}
+		tail, _ = runCombined("journalctl", "--user", "-u", systemdUnit, "_COMM="+comm, "-n", "200", "--no-pager", "-o", "cat")
 	}
 	sc := bufio.NewScanner(bytes.NewReader(tail))
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
