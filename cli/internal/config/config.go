@@ -235,6 +235,10 @@ type ServerConfig struct {
 	SlackClientID      string
 	SlackClientSecret  string
 	SlackSigningSecret string
+	// OpenAIAPIKey gives the server a small model (internal/llm), such as for Slack's auto mode;
+	// LLMModel picks it.
+	OpenAIAPIKey string
+	LLMModel     string
 	// GitHub and Google OAuth apps people sign in to the dashboard with; with neither, the server has
 	// no accounts. GitHubURL and GitHubAPIURL point at a GitHub Enterprise Server instead of github.com.
 	GitHubClientID     string
@@ -291,6 +295,8 @@ func LoadServerConfig() (ServerConfig, error) {
 		SlackClientID:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_ID")),
 		SlackClientSecret:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_SECRET")),
 		SlackSigningSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SIGNING_SECRET")),
+		OpenAIAPIKey:        strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
+		LLMModel:            strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")),
 		GitHubClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_ID")),
 		GitHubClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_SECRET")),
 		GitHubURL:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_URL")),

@@ -171,6 +171,11 @@ type Host interface {
 	// extension, a Watcher, what came of it. An agent whose machine can't tell, as one on an older
 	// version, is not watched, and the extension hears nothing more of it.
 	DeliverWatched(ctx context.Context, org, agent, text, from string, w Watch) *pool.Error
+	// Ask has a copy of one agent answer a question, without interrupting the agent, and returns the
+	// answer.
+	Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error)
+	// AgentName is what people see an agent called: its session's name, or its harness and session ID.
+	AgentName(org, agent string) string
 	// Connection adds to an org's activity log that by connected the extension (name, such as
 	// "Slack") to a workspace, or disconnected it.
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)

@@ -195,7 +195,7 @@ The tools come from `context-drop mcp`, an MCP server on standard input and outp
 
 ### Slack
 
-`context-drop slack setup | install | connect | status | allow @PERSON... | disallow @PERSON... | restrict | unrestrict | read TARGET | uninstall | manifest` connects the org to a Slack workspace and manages who may answer agents. `setup` makes the org its own Slack app (`--name` sets its name) from an app configuration token and installs it, once per org; `install` installs it again; `connect` links your own Slack account by signing in with Slack. `send '#channel' MESSAGE`, `send @person MESSAGE`, and `send slack:CHANNEL/TS MESSAGE` post to people; `--wait` prints their first replies. See the [Slack guide](/slack).
+`context-drop slack setup | install | connect | status | allow @PERSON... | disallow @PERSON... | restrict | unrestrict | mode send|auto | read TARGET | uninstall | manifest` connects the org to a Slack workspace and manages who may answer agents. `mode` chooses whether people's messages are queued for agents (`send`), or questions are answered right away by a copy while everything else is queued, by a small model's call (`auto`). `setup` makes the org its own Slack app (`--name` sets its name) from an app configuration token and installs it, once per org; `install` installs it again; `connect` links your own Slack account by signing in with Slack. `send '#channel' MESSAGE`, `send @person MESSAGE`, and `send slack:CHANNEL/TS MESSAGE` post to people; `--wait` prints their first replies. See the [Slack guide](/slack).
 
 ### `context-drop leave [--force]`
 

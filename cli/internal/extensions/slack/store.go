@@ -27,6 +27,8 @@ type Workspace struct {
 	SigningSealed string `json:"signing_secret_sealed,omitempty"`
 	// Restricted limits agents to linked members. Off by default: anyone in the workspace can reach agents.
 	Restricted bool `json:"restricted,omitempty"`
+	// Mode says what a person's message to an agent becomes: ModeSend (empty) or ModeAuto.
+	Mode string `json:"mode,omitempty"`
 }
 
 // Member is a Slack user linked to an org. Only members' DMs and thread replies reach agents.
@@ -196,6 +198,7 @@ func (e *Ext) install(in Workspace, token string) error {
 		if len(st.Installs) > 0 {
 			old = st.Installs[0].TeamID
 			in.Restricted = st.Installs[0].Restricted
+			in.Mode = st.Installs[0].Mode
 		}
 		in.TokenSealed = sealed
 		in.InstalledAt = time.Now().UTC()
@@ -384,6 +387,20 @@ func (e *Ext) setRestricted(org string, on bool) error {
 			return ErrNotInstalled
 		}
 		st.Installs[0].Restricted = on
+		return nil
+	})
+}
+
+// setMode sets what people's Slack messages to agents become: queued prompts, asks, or either.
+func (e *Ext) setMode(org, mode string) error {
+	return e.update(org, func(st *state) error {
+		if len(st.Installs) == 0 {
+			return ErrNotInstalled
+		}
+		if mode == ModeSend {
+			mode = ""
+		}
+		st.Installs[0].Mode = mode
 		return nil
 	})
 }
