@@ -188,6 +188,14 @@ T3 Code picks the model it lists first for the agent; pass another after `--`, a
 
 If the new agent stops at a folder-trust prompt or a login screen, `start` says so and keeps waiting for you to answer it, and it never types `--prompt` into the dialog. `--trust` answers a folder-trust prompt by trusting the folder.
 
+#### On another machine
+
+```sh
+context-drop start claude --machine devbox --cwd /home/me/app --prompt 'Fix the failing tests'
+```
+
+`--machine` starts the agent on another machine in the org, if that machine's owner allowed it. Nobody can do this by default. The owner picks who can on setup's "Who Can Start Agents Here?" page: anyone in the org, their own machines, or particular people and machines from the org's list. Without the page, `context-drop setup --allow-start mine,devbox` does the same: it takes `org`, `mine`, machine names, and people's IDs (`u_…`, from `context-drop machines --json`), and `--allow-start nobody` turns it off. Who can start agents is separate from who can message them (`--accept`). The target machine opens the agent in its own multiplexer, using its `launch_in` and `launch_command`, then shares it and sends the prompt. `start` prints the agent's org ID, which you can read and message from your machine. `--cwd` is an absolute path on the target machine, and defaults to its home folder. `--in`, `--session`, `--window`, `--pane`, `--command`, `--wait`, and agent arguments work only when starting on your own machine.
+
 ### Coordinate agents
 
 ```sh

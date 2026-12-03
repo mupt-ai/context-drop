@@ -295,6 +295,10 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 	if !f.server.store.SameOwner("lab", "laptop", "devbox") {
 		t.Fatal("Ada's two machines do not count as one person's")
 	}
+	// A machine that lets Ada start agents on it knows a start is hers by her ID.
+	if owner := f.server.store.Owner("lab", "devbox"); !pool.IsPersonID(owner) || owner != f.server.store.Owner("lab", "laptop") {
+		t.Fatalf("the devbox's owner is %q", owner)
+	}
 	if !f.logged(f.console(adaLaptop), "lab", evMachineJoined, "Ada Lovelace", "devbox") {
 		t.Fatal("the activity log does not say whose device the devbox joined from")
 	}

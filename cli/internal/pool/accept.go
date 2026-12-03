@@ -34,6 +34,8 @@ type Origin struct {
 	Machine string `json:"machine,omitempty"`
 	// SameOwner is set when the person who added the sending machine also added the receiving one.
 	SameOwner bool `json:"same_owner,omitempty"`
+	// Owner is the ID of the person who added the sending machine, if one did; set on a start.
+	Owner string `json:"owner,omitempty"`
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.

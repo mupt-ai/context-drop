@@ -27,6 +27,12 @@ type Machine struct {
 	// Home is the Context Drop home of a machine whose shared agents stay shared as their sessions
 	// change (Follow). Empty leaves shared.json alone.
 	Home string
+	// LaunchIn and LaunchCommand are the multiplexer and command line Start uses (launch_in and
+	// launch_command in config.toml); empty picks one with agents.DefaultMux and runs the bare agent.
+	LaunchIn      string
+	LaunchCommand string
+	// StartTimeout bounds how long Start waits for a new agent to appear; zero is a minute.
+	StartTimeout time.Duration
 }
 
 func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index, error) {
