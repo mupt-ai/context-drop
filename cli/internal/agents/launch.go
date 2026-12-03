@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ type LaunchOptions struct {
 	Command string
 	Args    []string
 	// Prompt is passed on the command line for agents that only create a
-	// session once they receive one (OpenCode). Other agents get it with Send.
+	// session once they receive one (PromptAtLaunch). Other agents get it with Send.
 	Prompt string
 	// ByHand opens an app for a person to send the prompt, even when the app
 	// could be made to run it by itself (see AppSendsPrompt).
@@ -112,10 +113,57 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 		argv = words
 	}
 	argv = append(argv, opts.Args...)
-	if opts.Kind == OpenCode && opts.Prompt != "" {
-		argv = append(argv, "--prompt", opts.Prompt)
+	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, opts.Args) {
+		switch opts.Kind {
+		case OpenCode:
+			argv = append(argv, "--prompt")
+		case Antigravity:
+			argv = append(argv, "--prompt-interactive")
+		default:
+			// After "--" the prompt is read as the prompt even when it is a word Codex knows as a
+			// command (help, resume) or starts with "-".
+			argv = append(argv, "--")
+		}
+		argv = append(argv, opts.Prompt)
 	}
 	return argv, nil
+}
+
+// codexCommands are the words that, first among Codex's arguments, name a command of its own: then a
+// trailing word would be that command's argument, not a prompt for a new session.
+var codexCommands = []string{"exec", "e", "review", "resume", "fork", "apply", "a", "login", "logout", "mcp", "plugin",
+	"app", "app-server", "agents", "cloud", "sandbox", "debug", "queue", "archive", "unarchive", "delete", "features", "update", "doctor", "completion", "help"}
+
+// agyCommands are Antigravity's own commands, and agyOneShot the flags that run one prompt and exit:
+// with either, a prompt at launch would not start an interactive session.
+var agyCommands = []string{"acp", "agent", "agents", "changelog", "conversations", "help", "install", "mcp", "mic-serve",
+	"models", "plugin", "plugins", "remote-control", "update", "usage"}
+var agyOneShot = []string{"-p", "--print", "--prompt", "-i", "--prompt-interactive"}
+
+// PromptAtLaunch reports whether an agent started with these arguments takes its first prompt on its
+// command line. OpenCode and Codex create a session only when they receive a message, so one started
+// without a prompt never appears in `context-drop list`, and waiting for it to appear before sending
+// the prompt would wait for ever. Antigravity does the same with a new conversation. OpenCode takes
+// it as --prompt, Antigravity as --prompt-interactive, Codex as its last argument. A command of the
+// agent's own (Codex's resume, fork, exec; Antigravity's conversations, mcp) is left alone: its
+// session exists, or it reads its arguments another way.
+func PromptAtLaunch(kind string, args []string) bool {
+	switch kind {
+	case OpenCode:
+		return true
+	case Codex:
+		return len(args) == 0 || !slices.Contains(codexCommands, args[0])
+	case Antigravity:
+		if len(args) > 0 && slices.Contains(agyCommands, args[0]) {
+			return false
+		}
+		return !slices.ContainsFunc(args, func(a string) bool {
+			return slices.Contains(agyOneShot, a) || slices.ContainsFunc(agyOneShot, func(f string) bool {
+				return strings.HasPrefix(f, "--") && strings.HasPrefix(a, f+"=")
+			})
+		})
+	}
+	return false
 }
 
 // maxTrustKeys bounds the keys pressed to get through a trust prompt.
