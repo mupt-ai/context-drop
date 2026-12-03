@@ -324,6 +324,7 @@ func newDaemonCommand() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
+			migrateOnStart(log)
 			accept := share.acceptance()
 			switch {
 			case share.all:
