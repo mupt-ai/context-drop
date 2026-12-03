@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -33,6 +34,9 @@ type Ext struct {
 	SigningSecret string
 	// API is the Slack Web API base; empty means slack.com.
 	API string
+	// Classify reports whether a person's message is only a question, for orgs in auto mode. Nil
+	// means auto mode queues every message.
+	Classify func(ctx context.Context, text string) (bool, error)
 
 	host extensions.Host
 	// ready is set once Register has loaded the extension's state.
@@ -75,6 +79,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/slack/status", h.Authed(e.handleStatus))
 	mux.HandleFunc("POST /v1/{org}/slack/members", h.Authed(e.handleMembers))
 	mux.HandleFunc("POST /v1/{org}/slack/restrict", h.Authed(e.handleRestrict))
+	mux.HandleFunc("POST /v1/{org}/slack/mode", h.Authed(e.handleMode))
 	mux.HandleFunc("POST /v1/{org}/slack/read", h.Authed(e.handleRead))
 	mux.HandleFunc("POST /v1/{org}/slack/api", h.Authed(e.handleAPI))
 	return nil
@@ -318,7 +323,10 @@ type Status struct {
 	TeamID         string    `json:"team_id,omitempty"`
 	BotUserID      string    `json:"bot_user_id,omitempty"`
 	Restricted     bool      `json:"restricted"`
-	Members        []Member  `json:"members"`
+	Mode           string    `json:"mode"`
+	// Classifier says whether the server can tell questions from tasks, which auto mode needs.
+	Classifier bool     `json:"classifier"`
+	Members    []Member `json:"members"`
 }
 
 func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -338,7 +346,9 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 		out.Installed, out.Team, out.TeamID, out.BotUserID = true, in.TeamName, in.TeamID, in.BotUserID
 		out.InstalledAt, out.InstalledAppID = in.InstalledAt, in.AppID
 		out.Restricted = in.Restricted
+		out.Mode = modeOf(in)
 	}
+	out.Classifier = e.Classify != nil
 	extensions.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -358,6 +368,35 @@ func (e *Ext) handleRestrict(w http.ResponseWriter, r *http.Request, c extension
 		return
 	}
 	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"restricted": in.Restricted})
+}
+
+// handleMode sets what people's messages to agents become. Only machines may change it.
+func (e *Ext) handleMode(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+	if !extensions.MachinesOnly(w, c) {
+		return
+	}
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	if !ValidMode(in.Mode) {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("mode %q is not send or auto", in.Mode))
+		return
+	}
+	if err := e.setMode(c.Org, in.Mode); err != nil {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]any{"mode": in.Mode, "classifier": e.Classify != nil})
+}
+
+func modeOf(in Workspace) string {
+	if in.Mode == "" {
+		return ModeSend
+	}
+	return in.Mode
 }
 
 // handleMembers links and unlinks the Slack users whose DMs and thread replies reach agents. Only
@@ -927,7 +966,8 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		// An ask can take as long as a copy of the agent takes to answer.
+		ctx, cancel := context.WithTimeout(context.Background(), pool.AskWait+time.Minute)
 		defer cancel()
 		e.deliver(ctx, org, env.TeamID, env.Event)
 	}()
@@ -997,15 +1037,53 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
-	// may be after the agent's current tool call or turn.
-	react := func(method, name string) {
+	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
+	// answer says it.
+	react := func(ctx context.Context, method, name string) {
 		_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": name})
 	}
-	react("add", reactDelivered)
+	var handed atomic.Bool
+	var once sync.Once
+	handOff := func(ctx context.Context) {
+		once.Do(func() {
+			handed.Store(true)
+			react(ctx, "add", reactDelivered)
+		})
+	}
 	watch := extensions.Watch{Message: ev.Channel + "/" + ev.TS, Conversation: ev.Channel + "/" + ev.ThreadTS}
+	ask := e.asks(ctx, org, inst, ev.Text)
+	if !ask {
+		handOff(ctx)
+	}
+	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
+		member.Name, where, ev.Text)
+	who := member.Name + " on Slack"
+	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
+	type reached struct {
+		queued bool
+		err    *pool.Error
+	}
+	results := make([]reached, len(agents))
+	var wg sync.WaitGroup
+	for i, id := range agents {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, ask, question, text, who, watch, handOff)
+			results[i] = reached{queued, perr}
+		}()
+	}
+	wg.Wait()
+	// The asks may have used up the event's time; what's left to say to the person gets its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	var failed, gone []string
-	for _, id := range agents {
-		perr := e.host.DeliverWatched(ctx, org, id, text, member.Name+" on Slack", watch)
+	queued := 0
+	for i, id := range agents {
+		perr := results[i].err
+		if perr == nil && results[i].queued {
+			queued++
+		}
 		switch {
 		case perr == nil:
 		case perr.Code == "not_found":
@@ -1025,8 +1103,8 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if len(failed) > 0 {
 		notice("Not delivered to " + strings.Join(failed, ", ") + ".")
 	}
-	if len(failed)+len(gone) == len(agents) {
-		react("remove", reactDelivered)
+	if handed.Load() && queued == 0 {
+		react(ctx, "remove", reactDelivered)
 	}
 }
 
@@ -1120,6 +1198,70 @@ func unseenNotice(agent string, all bool) string {
 	return fmt.Sprintf("`%s` ended before it saw your message and won't see replies here; the other agents still will.", agent)
 }
 
+// asks reports whether a person's message should be answered by a copy of the agent rather than
+// queued for the agent itself, by the org's mode.
+func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string) bool {
+	if modeOf(inst) != ModeAuto || e.Classify == nil || strings.TrimSpace(text) == "" {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	q, err := e.Classify(cctx, text)
+	if err != nil {
+		e.host.Log().Info("slack classify failed, sending", "org", org, "err", err)
+		return false
+	}
+	return q
+}
+
+// reach asks one agent's copy, when ask is set, and posts its answer; otherwise, or when the copy
+// can't answer or the answer can't be posted, it queues the message for the agent itself, after
+// handOff marks the message as handed over. It reports whether it queued it.
+func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch extensions.Watch, handOff func(context.Context)) (bool, *pool.Error) {
+	if ask {
+		actx, cancel := context.WithTimeout(ctx, pool.AskWait)
+		answer, perr := e.host.Ask(actx, org, id, question, who)
+		cancel()
+		if perr == nil {
+			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			err := e.postAnswer(pctx, cl, ev, threaded, e.host.AgentName(org, id), id, answer)
+			cancel()
+			if err == nil {
+				return false, nil
+			}
+			e.host.Log().Info("slack answer not posted, sending", "org", org, "agent", id, "err", err)
+		} else if perr.Code == "not_found" {
+			return false, perr
+		} else {
+			e.host.Log().Info("slack ask failed, sending", "org", org, "agent", id, "err", perr.Message)
+		}
+	}
+	// A fresh deadline: a long ask must not leave the message nowhere.
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	handOff(dctx)
+	return true, e.host.DeliverWatched(dctx, org, id, text, who, watch)
+}
+
+// postAnswer posts what a copy of an agent answered, under the agent's name, where the person asked.
+func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool, name, agent, answer string) error {
+	if strings.TrimSpace(answer) == "" {
+		answer = "_(no answer)_"
+	}
+	args := map[string]any{"channel": ev.Channel, "username": name, "unfurl_links": false, "unfurl_media": false,
+		"text": answer + "\n\n_— a copy of agent `" + agent + "` answered; the agent itself didn't see your message_"}
+	if _, session, ok := pool.SplitID(agent); ok {
+		if icon := e.iconURL(agents.KindOf(session)); icon != "" {
+			args["icon_url"] = icon
+		}
+	}
+	if threaded {
+		args["thread_ts"] = ev.ThreadTS
+	}
+	_, err := cl.Call(ctx, "chat.postMessage", args)
+	return err
+}
+
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
 func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	out := extensions.Summary{Title: "Slack"}
@@ -1184,6 +1326,11 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 			out.Facts = append(out.Facts, extensions.Fact{Label: "App", Value: app})
 		}
 		out.Facts = append(out.Facts, extensions.Fact{Label: "Who Reaches Agents", Value: reach})
+		mode := modeLabel[modeOf(in)]
+		if modeOf(in) == ModeAuto && e.Classify == nil {
+			mode = "Queued (Auto Needs OPENAI_API_KEY)"
+		}
+		out.Facts = append(out.Facts, extensions.Fact{Label: "Messages to Agents", Value: mode})
 		out.Since, out.By = in.InstalledAt, in.InstalledBy
 	}
 	return out
@@ -1213,3 +1360,5 @@ func endedNotice(gone []string, all bool) string {
 	}
 	return fmt.Sprintf("%s %s ended and won't see replies here; the other agents still will.", who, verb)
 }
+
+var modeLabel = map[string]string{ModeSend: "Queued", ModeAuto: "Questions Answered, Tasks Queued"}

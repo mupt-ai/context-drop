@@ -32,6 +32,17 @@ context-drop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 
 Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `context-drop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `context-drop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
+### Questions or tasks
+
+Often a person on Slack is only asking an agent something: how far along it is, which region it picked. `context-drop slack mode` chooses what their DMs and thread replies become, for the whole org:
+
+| Mode | A person's message |
+| --- | --- |
+| `send` (default) | Queued as the agent's next prompt; the agent replies when it gets to it |
+| `auto` | OpenAI's Decisions API (GPT 6 Luna) says how likely each message is to be only a question. A likely question is answered right away by a copy of the agent, as `send --ask` does, and posted under the agent's name; the agent itself never sees it. Anything else (a task, an instruction, an approval), or a message it is less than 70% sure about, is sent |
+
+Auto mode needs `OPENAI_API_KEY` on the server; without it, or when the model can't be reached, every message is sent. If a copy can't answer, the message is sent to the agent instead.
+
 An agent decides on its own when it needs a person. The `send` tool's description (one of context-drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
 ## Targets
@@ -51,6 +62,7 @@ context-drop slack setup              # once per org: make the org's own app and
 context-drop slack install            # install the org's app again, e.g. after `slack uninstall`
 context-drop slack restrict           # only linked people reach agents (default: the whole workspace)
 context-drop slack unrestrict
+context-drop slack mode auto          # answer questions right away, queue tasks (send | auto)
 context-drop slack connect            # link your own Slack account, when the org is restricted
 context-drop slack status             # the workspace and linked people
 context-drop slack allow @avyay @sam  # link people, for a restricted org

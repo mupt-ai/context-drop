@@ -130,7 +130,7 @@ func Command(env extensions.CLI) *cobra.Command {
 			"Start with `context-drop slack setup`, which makes the org its own Slack app and installs it.",
 	}
 	cmd.AddCommand(setupCommand(env), installCommand(env), connectCommand(env), statusCommand(env), allowCommand(env), disallowCommand(env),
-		restrictCommand(env, true), restrictCommand(env, false),
+		restrictCommand(env, true), restrictCommand(env, false), modeCommand(env),
 		readCommand(env), uninstallCommand(env), manifestCommand(env))
 	return cmd
 }
@@ -184,6 +184,8 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 				TeamID         string      `json:"team_id"`
 				BotUserID      string      `json:"bot_user_id"`
 				Restricted     bool        `json:"restricted"`
+				Mode           string      `json:"mode"`
+				Classifier     bool        `json:"classifier"`
 				Members        []memberRow `json:"members"`
 			}
 			if err := c.Post(cmd.Context(), "slack/status", struct{}{}, &st); err != nil {
@@ -212,6 +214,7 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 			} else {
 				fmt.Fprintln(out, "Anyone in the workspace can reach agents (`slack restrict` limits it to linked people).")
 			}
+			fmt.Fprintln(out, modeLine(st.Mode, st.Classifier))
 			if len(st.Members) == 0 {
 				if st.Restricted {
 					fmt.Fprintln(out, "Nobody is linked yet, so no one can answer agents. Run `context-drop slack allow @person`.")
@@ -281,6 +284,48 @@ func restrictCommand(env extensions.CLI, on bool) *cobra.Command {
 			} else {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Org %s: anyone in the Slack workspace can reach agents.\n", m.Org)
 			}
+			return nil
+		},
+	}
+}
+
+func modeLine(mode string, classifier bool) string {
+	switch mode {
+	case ModeAuto:
+		if !classifier {
+			return "Messages to agents are in auto mode, but the server has no OPENAI_API_KEY, so every one is queued (`slack mode`)."
+		}
+		return "Questions to agents are answered right away by a copy of the agent; anything else is queued for the agent (`slack mode`)."
+	}
+	return "Messages to agents are queued as their next prompt (`slack mode` can answer questions right away instead)."
+}
+
+func modeCommand(env extensions.CLI) *cobra.Command {
+	return &cobra.Command{
+		Use:   "mode send|auto",
+		Short: "Choose whether people's Slack messages are queued for agents or answered right away",
+		Long: "Choose what a person's Slack message to an agent (a DM or a thread reply) becomes:\n\n" +
+			"  send  queued as the agent's next prompt (the default)\n" +
+			"  auto  a small model decides per message: a question is answered right away by a copy of the\n" +
+			"        agent, as `send --ask` does, and the agent itself never sees it; anything else is sent.\n" +
+			"        Needs OPENAI_API_KEY on the server; without it every message is sent.",
+		Args:      cobra.ExactArgs(1),
+		ValidArgs: []string{ModeSend, ModeAuto},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !ValidMode(args[0]) {
+				return fmt.Errorf("mode %q is not send or auto", args[0])
+			}
+			c, m, err := env.Client(cmd)
+			if err != nil {
+				return err
+			}
+			var res struct {
+				Classifier bool `json:"classifier"`
+			}
+			if err := c.Post(cmd.Context(), "slack/mode", map[string]string{"mode": args[0]}, &res); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "Org %s: %s\n", m.Org, modeLine(args[0], res.Classifier))
 			return nil
 		},
 	}

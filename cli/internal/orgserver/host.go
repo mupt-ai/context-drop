@@ -118,6 +118,26 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string) (pool.
 	return res, perr
 }
 
+func (h host) Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error) {
+	machine, session, ok := pool.SplitID(agent)
+	if !ok {
+		return "", pool.Errorf("bad_request", "%q is not an agent ID", agent)
+	}
+	// As with Deliver, a person asked: only a machine that accepts the whole org answers.
+	out, perr := h.s.callFor(ctx, pool.AskWait, org, machine, "ask", pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{}})
+	h.s.recordMessage(nil, org, from, agent, "ask", perr)
+	if perr != nil {
+		return "", perr
+	}
+	var res pool.AskResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		return "", pool.Errorf("internal", "%v", err)
+	}
+	return res.Answer, nil
+}
+
+func (h host) AgentName(org, agent string) string { return h.s.agentName(org, agent) }
+
 func (h host) Connection(r *http.Request, org, by, name, workspace string, connected bool) {
 	e := Event{Event: evDisconnected, Actor: by, Target: name}
 	if connected {
