@@ -220,7 +220,12 @@ func TestForksOfCodexPiMuseAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
 	openCodeForks.Clear()
 	t.Cleanup(openCodeForks.Clear)
 	var asked []string
-	ocEnv := &Env{Home: home, Getenv: func(string) string { return "" },
+	ocEnv := &Env{Home: home, Getenv: func(k string) string {
+		if k == "CONTEXT_DROP_OPENCODE_BIN" {
+			return "opencode-test"
+		}
+		return ""
+	},
 		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 			asked = append(asked, strings.Join(args, " "))
 			if strings.Join(args, " ") == "api GET /api/session/oc-root" {
