@@ -215,8 +215,46 @@ func openCodeTool(b map[string]any) *Tool {
 	return tool
 }
 
+// Send admits text as a steer: a running turn takes it at its next step
+// boundary, after the tool calls in flight, without being interrupted.
+//
+// A turn can also be running in a process other than the background service:
+// `opencode --standalone` (which `dari opencode` runs) drives the session from
+// a private server that shares the session store. The service would then start
+// a second run of its own for the message, which fails without the private
+// server's model and disrupts the running turn. With resume false the message
+// only waits in the session's inbox, and the running turn takes it at its next
+// step boundary.
 func (p openCodeProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
-	return p.api(ctx, env, nil, "POST", "/api/session/"+url.PathEscape(s.NativeID)+"/prompt", map[string]any{"text": text})
+	body := map[string]any{"text": text, "delivery": "steer"}
+	if p.runningElsewhere(ctx, env, s.NativeID) {
+		body["resume"] = false
+	}
+	return p.api(ctx, env, nil, "POST", "/api/session/"+url.PathEscape(s.NativeID)+"/prompt", body)
+}
+
+// runningElsewhere reports whether a turn of the session is under way in a
+// process other than the background service: the service does not run it,
+// yet its newest message is not the idle marker that ends every turn.
+func (p openCodeProvider) runningElsewhere(ctx context.Context, env *Env, id string) bool {
+	var active struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := p.api(ctx, env, &active, "GET", "/api/session/active", nil); err != nil {
+		return false
+	}
+	if _, ok := active.Data[id]; ok {
+		return false
+	}
+	var newest struct {
+		Data []struct {
+			Type string `json:"type"`
+		} `json:"data"`
+	}
+	if err := p.api(ctx, env, &newest, "GET", "/api/session/"+url.PathEscape(id)+"/message?limit=1&order=desc", nil); err != nil {
+		return false
+	}
+	return len(newest.Data) > 0 && newest.Data[0].Type != "idle"
 }
 
 func canonicalDir(dir string) string {
