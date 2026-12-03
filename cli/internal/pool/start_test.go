@@ -35,6 +35,9 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 		{"a machine, it", []string{"bob-mbp"}, bob, ""},
 		{"a machine, another", []string{"bob-mbp"}, ada, "forbidden"},
 		{"several", []string{"u_ada", "bob-mbp"}, bob, ""},
+		{"a machine named org, it", []string{"machine:org"}, &Origin{Machine: "org"}, ""},
+		{"a machine named org, another", []string{"machine:org"}, bob, "forbidden"},
+		{"my machines, a machine named mine", []string{StartMine}, &Origin{Machine: "mine"}, "forbidden"},
 		{"a mod or Slack", []string{StartOrg}, &Origin{}, "forbidden"},
 		{"an old server", []string{StartOrg}, nil, "forbidden"},
 	} {

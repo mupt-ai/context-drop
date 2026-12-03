@@ -648,7 +648,7 @@ func (p *setupPlan) command(join bool) string {
 	}
 	add(f.share.none, "--share-none")
 	add(f.share.acceptance() != pool.AcceptOrg, "--accept", f.share.acceptance())
-	add(p.allowStartFromFlags, "--allow-start="+firstNonEmptyString(strings.Join(f.share.starters(), ","), "nobody"))
+	add(p.allowStartFromFlags, "--allow-start="+firstNonEmptyString(strings.Join(f.share.starters(), ","), pool.StartNobody))
 	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
 	add(f.agents.noMCP, "--no-mcp")
 	add(f.agents.noReply, "--no-reply")

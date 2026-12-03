@@ -677,7 +677,7 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 			if i == 0 {
 				it.heading = "Machines"
 			}
-			add(it, m.Name)
+			add(it, pool.StartMachine(m.Name))
 		}
 		// Whoever the machine allows now stays on the page, even when the org's list did not have them.
 		for _, id := range p.share.allowStart {

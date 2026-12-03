@@ -193,10 +193,10 @@ func (f shareFlags) check() error {
 	}
 	for _, who := range f.allowStart {
 		switch {
-		case who == "nobody" && len(f.allowStart) > 1:
+		case who == pool.StartNobody && len(f.allowStart) > 1:
 			return fmt.Errorf("--allow-start nobody goes alone")
-		case who != "nobody" && !pool.ValidStarter(who):
-			return fmt.Errorf("--allow-start %q: use org, mine, a machine's name, or a person's ID (u_…)", who)
+		case who != pool.StartNobody && !pool.ValidStarter(who):
+			return fmt.Errorf("--allow-start %q: use org, mine, a machine's name (machine:NAME for one named like these), or a person's ID (u_…)", who)
 		}
 	}
 	return nil
@@ -206,7 +206,7 @@ func (f shareFlags) check() error {
 func (f shareFlags) starters() []string {
 	var out []string
 	for _, who := range f.allowStart {
-		if who != "nobody" && !slices.Contains(out, who) {
+		if who != pool.StartNobody && !slices.Contains(out, who) {
 			out = append(out, who)
 		}
 	}
@@ -226,6 +226,9 @@ func startersPhrase(who []string, names map[string]string) string {
 		case names[w] != "":
 			parts = append(parts, names[w])
 		default:
+			if name, ok := pool.StarterMachine(w); ok {
+				w = name
+			}
 			parts = append(parts, w)
 		}
 	}
@@ -340,8 +343,9 @@ func newDaemonCommand() *cobra.Command {
 			"it; none takes none. This machine decides, so nobody else in the org can change it.\n\n" +
 			"--allow-start says who may start new agents here with `context-drop start AGENT --machine THIS`: org\n" +
 			"(any machine in the org), mine (this machine's owner's machines), a machine's name, or a person's ID\n" +
-			"(u_…, any machine they added), comma-separated or repeated. Nobody may by default, whatever --accept\n" +
-			"says. Agents start in a multiplexer, and the daemon shares each one.",
+			"(u_…, any machine they added), comma-separated or repeated. A machine named org, mine, or nobody is\n" +
+			"machine:NAME. Nobody may by default, whatever --accept says. Agents start in a multiplexer, and the\n" +
+			"daemon shares each one.",
 		// A bad flag or argument ends the process before RunE, so the log is trimmed on those paths too:
 		// that is the crash loop it is for.
 		Args: func(cmd *cobra.Command, args []string) error {

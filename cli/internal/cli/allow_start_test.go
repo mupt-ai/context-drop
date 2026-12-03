@@ -14,7 +14,7 @@ func TestAllowStartIsNobodyByDefaultAndSurvivesTheServiceArgs(t *testing.T) {
 		}
 	}
 	// Who may start agents does not depend on who may message them.
-	f := shareFlags{accept: pool.AcceptNone, allowStart: []string{pool.StartMine, "u_ada", "devbox"}}
+	f := shareFlags{accept: pool.AcceptNone, allowStart: []string{pool.StartMine, "u_ada", "devbox", "machine:nobody"}}
 	args, err := f.daemonArgs()
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestAllowStartIsNobodyByDefaultAndSurvivesTheServiceArgs(t *testing.T) {
 			t.Fatalf("--allow-start %q was taken", bad)
 		}
 	}
-	if got := startersPhrase([]string{pool.StartMine, "u_ada", "devbox"}, map[string]string{"u_ada": "Ada"}); got != "your machines, Ada and devbox" {
+	if got := startersPhrase([]string{pool.StartMine, "u_ada", "machine:org"}, map[string]string{"u_ada": "Ada"}); got != "your machines, Ada and org" {
 		t.Fatalf("phrase = %q", got)
 	}
 }

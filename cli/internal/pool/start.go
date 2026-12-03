@@ -61,15 +61,40 @@ type Starter interface {
 }
 
 // Who may start agents on a machine (Shared.AllowStart): anyone in the org, the machines added by whoever
-// added it, or by name a machine (like "desk") or a person (their ID, like "u_1a2b3c").
+// added it, or by name a machine (like "desk") or a person (their ID, like "u_1a2b3c"). StartNobody is
+// how a person says nobody; it is never in the list. A machine may be named like one of these words,
+// and is then written "machine:org" (see StartMachine).
 const (
-	StartOrg  = "org"
-	StartMine = "mine"
+	StartOrg     = "org"
+	StartMine    = "mine"
+	StartNobody  = "nobody"
+	startMachine = "machine:"
 )
+
+// StartMachine is how a machine is written in Shared.AllowStart: its name, or "machine:NAME" for one
+// whose name is one of the list's own words.
+func StartMachine(name string) string {
+	if name == StartOrg || name == StartMine || name == StartNobody {
+		return startMachine + name
+	}
+	return name
+}
+
+// StarterMachine is the machine an entry of Shared.AllowStart names, if it names one.
+func StarterMachine(who string) (string, bool) {
+	if name, ok := strings.CutPrefix(who, startMachine); ok {
+		return name, ValidMachineName(name)
+	}
+	return who, who != StartOrg && who != StartMine && who != StartNobody && ValidMachineName(who)
+}
 
 // ValidStarter reports whether who can be one of Shared.AllowStart.
 func ValidStarter(who string) bool {
-	return who == StartOrg || who == StartMine || IsPersonID(who) || ValidMachineName(who)
+	if who == StartOrg || who == StartMine || IsPersonID(who) {
+		return true
+	}
+	_, ok := StarterMachine(who)
+	return ok
 }
 
 // IsPersonID reports whether id is a person's ID in an org; machine names have no underscore.
@@ -89,8 +114,10 @@ func mayStart(allow []string, machine string, o *Origin) bool {
 			if o.Owner == who {
 				return true
 			}
-		case o.Machine == who:
-			return true
+		default:
+			if name, ok := StarterMachine(who); ok && o.Machine == name {
+				return true
+			}
 		}
 	}
 	return false
