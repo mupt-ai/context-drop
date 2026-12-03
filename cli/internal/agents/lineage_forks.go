@@ -11,8 +11,8 @@ import (
 // line of the session's file, so nothing is cached: the daemon reads one short line a scan for a
 // session that is not yet shared. OpenCode keeps it in the session's info, given by its service.
 
-// lineageDepth bounds how far back a chain of forks is followed.
-const lineageDepth = 16
+// Each chain is followed to its end: a session that names none, one whose record cannot be read, or
+// one already seen on the way, so records that loop still end.
 
 // Ancestors reads Codex's own record of a fork. `codex fork` (and forking in the app) starts a new
 // thread whose rollout begins with a session_meta naming the thread it came from, as forked_from_id.
@@ -23,7 +23,7 @@ func (codexProvider) Ancestors(env *Env, s Session) []Ancestor {
 	}
 	var ancestors []Ancestor
 	seen := map[string]bool{s.NativeID: true}
-	for rollout := s.Transcript; rollout != "" && len(ancestors) < lineageDepth; {
+	for rollout := s.Transcript; rollout != ""; {
 		meta, err := readFirstJSONLine(rollout)
 		if err != nil {
 			break
@@ -52,7 +52,7 @@ func (piProvider) Ancestors(_ *Env, s Session) []Ancestor {
 	}
 	var ancestors []Ancestor
 	seen := map[string]bool{s.Transcript: true}
-	for file := s.Transcript; len(ancestors) < lineageDepth; {
+	for file := s.Transcript; ; {
 		header, err := readFirstJSONLine(file)
 		if err != nil {
 			break
@@ -82,7 +82,7 @@ func (museProvider) Ancestors(env *Env, s Session) []Ancestor {
 	}
 	var ancestors []Ancestor
 	seen := map[string]bool{s.NativeID: true}
-	for file := s.Transcript; file != "" && len(ancestors) < lineageDepth; {
+	for file := s.Transcript; file != ""; {
 		first, err := readFirstJSONLine(file)
 		if err != nil || str(first, "record_type") != "session.fork.created" {
 			break
@@ -120,7 +120,7 @@ func (p openCodeProvider) Ancestors(env *Env, s Session) []Ancestor {
 	}
 	var ancestors []Ancestor
 	seen := map[string]bool{s.NativeID: true}
-	for id := s.NativeID; id != "" && len(ancestors) < lineageDepth; {
+	for id := s.NativeID; id != ""; {
 		from, ok := p.forkedFrom(env, id)
 		if !ok || from == "" || seen[from] {
 			break

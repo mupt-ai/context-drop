@@ -192,6 +192,22 @@ func TestForksOfCodexPiMuseAndOpenCodeNameWhatTheyCameFrom(t *testing.T) {
 	orphan := write("pi/orphan.jsonl", `{"type":"session","version":3,"id":"pi-orphan","parentSession":"/nowhere/gone.jsonl"}`)
 	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "pi-orphan", Transcript: orphan}))
 
+	// A chain is followed to its end however long it is, and records that loop still end.
+	var long []string
+	prev := write("pi/long-0.jsonl", `{"type":"session","version":3,"id":"pi-long-0"}`)
+	for i := 1; i <= 40; i++ {
+		long = append([]string{fmt.Sprintf("pi-long-%d", i-1)}, long...)
+		prev = write(fmt.Sprintf("pi/long-%d.jsonl", i), fmt.Sprintf(`{"type":"session","version":3,"id":"pi-long-%d","parentSession":%q}`, i, prev))
+	}
+	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "pi-long-40", Transcript: prev}), long...)
+	loopA, loopB := filepath.Join(home, "pi/loop-a.jsonl"), filepath.Join(home, "pi/loop-b.jsonl")
+	write("pi/loop-a.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"pi-loop-a","parentSession":%q}`, loopB))
+	write("pi/loop-b.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"pi-loop-b","parentSession":%q}`, loopA))
+	forks(piProvider{}.Ancestors(env, Session{Agent: Pi, NativeID: "pi-loop-a", Transcript: loopA}), "pi-loop-b")
+	write(".codex/sessions/2026/12/01/rollout-2026-12-01T13-00-00-cx-a.jsonl", `{"type":"session_meta","payload":{"id":"cx-a","forked_from_id":"cx-b"}}`)
+	cxB := write(".codex/sessions/2026/12/01/rollout-2026-12-01T13-00-01-cx-b.jsonl", `{"type":"session_meta","payload":{"id":"cx-b","forked_from_id":"cx-a"}}`)
+	forks(codexProvider{}.Ancestors(env, Session{Agent: Codex, NativeID: "cx-b", Transcript: cxB}), "cx-a")
+
 	// Muse Code: a session.fork.created record first, naming its source.
 	write(".local/share/muse/sessions/2026/12/01/muse-root/session.jsonl", `{"record_type":"session.created","payload":{}}`)
 	museFork := write(".local/share/muse/sessions/2026/12/01/muse-fork/session.jsonl",
