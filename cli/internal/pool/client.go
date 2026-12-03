@@ -309,11 +309,6 @@ func (c Client) Leave(ctx context.Context) error {
 	return c.call(ctx, "leave", struct{}{}, nil)
 }
 
-// DeleteOrg deletes the org this machine is in, named to confirm, for every machine and person in it.
-func (c Client) DeleteOrg(ctx context.Context, name string) error {
-	return c.call(ctx, "delete", map[string]string{"name": name}, nil)
-}
-
 // MachineInfo is a machine in an org, as `machines` and the console show it.
 type MachineInfo struct {
 	Name     string `json:"name"`

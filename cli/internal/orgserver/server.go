@@ -203,7 +203,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/invite", s.authed(s.handleInvite))
 	mux.HandleFunc("GET /v1/{org}/connect", s.authed(s.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/leave", s.authed(s.handleLeave))
-	mux.HandleFunc("POST /v1/{org}/delete", s.authed(s.handleDeleteOrg))
 	mux.HandleFunc("POST /v1/{org}/machines", s.authed(s.handleMachines))
 	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
@@ -427,64 +426,6 @@ func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request, c caller) {
 	s.log.Info("machine left", "org", c.org, "machine", c.machine)
 	s.record(r, c.org, Event{Event: evMachineLeft, Actor: c.machine, Target: c.machine})
 	writeJSON(w, http.StatusOK, map[string]bool{"left": true})
-}
-
-// handleDeleteOrg deletes the org for `cdrop delete-org`, run on a machine in it that names the
-// org to confirm. In an org with an owner, an owner approves it. An org with nobody to ask lets a
-// machine delete it only when the machine could already remove every other machine in it, so deleting
-// never gets past a machine's choice of whose messages it takes (see machines.go).
-func (s *Server) handleDeleteOrg(w http.ResponseWriter, r *http.Request, c caller) {
-	if !machinesOnly(w, c) {
-		return
-	}
-	var in struct {
-		Name string `json:"name"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if in.Name != c.org {
-		writeError(w, http.StatusBadRequest, "bad_request", "name the org, "+c.org+", to delete it")
-		return
-	}
-	owned, err := s.store.HasOwner(c.org)
-	if err != nil {
-		storeError(w, err)
-		return
-	}
-	if owned {
-		if !s.approved(w, r, c.org, c.machine, change{action: actOrgDelete, subject: c.org}) {
-			return
-		}
-	} else {
-		list, err := s.store.Machines(c.org)
-		if err != nil {
-			storeError(w, err)
-			return
-		}
-		var kept []string
-		for _, m := range list {
-			if perr, _ := refusal(c.org, remover{machine: c.machine}, list, m); m.Name != c.machine && perr != nil {
-				kept = append(kept, m.Name)
-			}
-		}
-		if len(kept) > 0 {
-			msg := fmt.Sprintf("%s chose whose messages it takes, and only a machine added by the same person can remove it, so this machine cannot delete %s; run `cdrop leave` on it first",
-				strings.Join(kept, ", "), c.org)
-			if len(kept) > 1 {
-				msg = fmt.Sprintf("%s chose whose messages they take, and only a machine added by the same person can remove each, so this machine cannot delete %s; run `cdrop leave` on them first",
-					strings.Join(kept, ", "), c.org)
-			}
-			if s.accounts() {
-				msg += ", or open the console (`cdrop web`): the first person in becomes the org's owner, and can delete it there"
-			}
-			writeError(w, http.StatusForbidden, "forbidden", msg)
-			return
-		}
-	}
-	if s.deleteOrg(w, r, c.org, c.machine, "machine", c.machine) {
-		writeJSON(w, http.StatusOK, map[string]string{"deleted": c.org})
-	}
 }
 
 // disconnect closes the connection this server holds for a machine that is no longer in its org,

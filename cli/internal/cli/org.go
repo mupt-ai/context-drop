@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -103,48 +102,6 @@ func forgetOrg(cmd *cobra.Command, done string) error {
 		fmt.Fprintln(cmd.OutOrStdout(), "Stopped and removed the daemon service.")
 	}
 	return nil
-}
-
-func newDeleteOrgCommand() *cobra.Command {
-	var yes bool
-	cmd := &cobra.Command{
-		Use:   "delete-org ORG [--yes]",
-		Short: "Delete this machine's org, for everyone in it",
-		Long: "Delete the org this machine is in, naming it to confirm. Every machine's credential stops working and\n" +
-			"its daemon disconnects, told which machine deleted the org; Slack and Linear are disconnected; and the\n" +
-			"org's people, invites, mods and their data, and activity are deleted, so the name is free again. This\n" +
-			"machine forgets the org and stops its daemon's service, as `leave` does. It can't be undone.\n\n" +
-			"In an org with an owner, an owner approves it in the browser. In an org with none, a machine deletes it\n" +
-			"only when it could remove every other machine itself (see `machines rm`).\n\n" +
-			"It asks first; --yes skips the question, and is needed where there is no terminal to ask at.",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := orgMembership()
-			if err != nil {
-				return err
-			}
-			if args[0] != m.Org {
-				return fmt.Errorf("this machine is in %s, not %s; name the org to delete it: `cdrop delete-org %s`", m.Org, args[0], m.Org)
-			}
-			if !yes {
-				if !isInteractive(cmd) {
-					return fmt.Errorf("pass --yes to delete %s without being asked", m.Org)
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Delete %s for everyone in it? Its machines disconnect, and its people, mods, connections, and activity are deleted. This can't be undone. [y/N] ", m.Org)
-				answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-				if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-					fmt.Fprintln(cmd.OutOrStdout(), "Nothing was deleted.")
-					return nil
-				}
-			}
-			if err := orgClient(cmd, m).DeleteOrg(cmd.Context(), m.Org); err != nil {
-				return err
-			}
-			return forgetOrg(cmd, "Deleted org "+m.Org+".")
-		},
-	}
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "delete without asking")
-	return cmd
 }
 
 // shareFlags choose which of this machine's agents the org can reach, and whose messages they take.

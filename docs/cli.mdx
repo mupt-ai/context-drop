@@ -156,7 +156,6 @@ An org started with `init` has no people in it, and its machines change it freel
 - connecting or disconnecting Slack or Linear (`slack setup`, `slack install`, `slack uninstall`, `linear install`, `linear uninstall`);
 - deploying a mod (`deploy`);
 - removing a machine that chose whose messages it takes (`machines rm` of an `--accept mine` or `none` machine that is not its owner's).
-- deleting the org (`delete-org`).
 
 The command prints what it is waiting for and a link, as `join` does, and opens the link:
 
@@ -167,7 +166,7 @@ Approve on the console: https://console.contextdrop.dev/approve?code=ABCD-EFGH (
 
 The page shows the machine that asks, what it asks to do, the address it asked from, and the code to check against the terminal. Only an owner can approve or turn it down; a member sees who the owners are. The command goes ahead as soon as an owner approves, and fails if they turn it down or ten minutes pass. One approval covers that one change, by that machine: a deploy is approved by its source, so different code under the same name asks again, and `linear install` by its key. It stands only while whoever gave it is still an owner. Activity records who asked and who answered.
 
-Owners make these changes without asking anyone: in the console they disconnect Slack or Linear (Connections), remove machines (Machines), make someone an owner or a member, and delete the org (People). A server with no sign-in has no owners, so nothing there waits for approval.
+Owners make these changes without asking anyone: in the console they disconnect Slack or Linear (Connections), remove machines (Machines), make someone an owner or a member, and delete the org (Settings). A server with no sign-in has no owners, so nothing there waits for approval.
 
 ### Mods
 
@@ -204,12 +203,6 @@ The tools come from `cdrop mcp`, an MCP server on standard input and output that
 ### `cdrop leave [--force]`
 
 Remove this machine from the org and revoke its credential. `--force` forgets the org locally even when the server cannot be reached.
-
-### `cdrop delete-org ORG [--yes]`
-
-Delete this machine's org for everyone in it, naming it to confirm. It asks first (`Delete acme for everyone in it? … [y/N]`); `--yes` skips the question, and is needed where there is no terminal. Every machine's credential stops working and its daemon disconnects, told which machine deleted the org; Slack and Linear are disconnected; and the org's people, invites, mods and their data, and activity are deleted, so the name is free again. This machine then forgets the org and removes its daemon's service, as `leave` does. It can't be undone.
-
-In an org with an owner, [an owner approves it](#changes-an-owner-approves); owners can also delete it in the console (People → Delete Org). In an org with no owner, a machine deletes it only when it could [remove every other machine](#cdrop-machines-rm-name---yes) itself, so a machine set to `--accept mine` or `none` that it could not remove keeps the org until that machine `leave`s (or, where people sign in, someone opens the console with `web`, becomes its owner, and deletes it there).
 
 ### Across the org
 

@@ -689,7 +689,6 @@ const CHANGES = {
   "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
   "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
-  "org.delete": ["delete the org ", ""], // its subject is the org already
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.
@@ -1157,7 +1156,6 @@ async function approveView(code) {
   $("approve-when").textContent = since(req.requested);
   // Someone else may have started it, hoping an owner approves without checking.
   show("approve-warning", owner && !!req.other_network);
-  show("approve-delete", req.action === "org.delete");
   show("approve-owners", !owner);
   $("approve-owners").textContent = "Only an owner of " + req.org + " can approve this: " + list(req.owners, "or") + ".";
   show("approve-yes", owner);
@@ -1167,8 +1165,7 @@ async function approveView(code) {
   const decide = (button, approve) => working(button, async () => {
     try {
       await api("POST", "approval", { code, approve });
-      if (approve && req.action === "org.delete") message("Deletion Approved", req.machine + " deletes " + req.org + " now. Check the terminal there.");
-      else if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
+      if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
       else message("Request Turned Down", "Nothing was changed.", "Open " + req.org, dashboard(req.org));
     } catch (e) {
       if (e.status === 410) return gone();

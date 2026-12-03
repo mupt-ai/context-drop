@@ -197,7 +197,7 @@ func TestASharedFolderWrittenWithATildeIsUnderHome(t *testing.T) {
 	}
 }
 
-func TestMachinesListTheOrgRemoveOtherMachinesAndDeleteIt(t *testing.T) {
+func TestMachinesListTheOrgAndRemoveOtherMachines(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
 	if err != nil {
@@ -315,24 +315,5 @@ func TestMachinesListTheOrgRemoveOtherMachinesAndDeleteIt(t *testing.T) {
 	}
 	if got := names(); got != "laptop" {
 		t.Fatalf("machines after removing the others: %s", got)
-	}
-
-	// The org is deleted by naming it, and a yes.
-	if _, err := run("", "delete-org", "acne", "--yes"); err == nil || !strings.Contains(err.Error(), "this machine is in acme, not acne") {
-		t.Fatalf("deleting another org: %v", err)
-	}
-	if out, err := run("n\n", "delete-org", "acme"); err != nil || !strings.Contains(out, "Delete acme for everyone in it?") || !strings.Contains(out, "Nothing was deleted.") {
-		t.Fatalf("answering no: %q, %v", out, err)
-	}
-	isInteractive = func(*cobra.Command) bool { return false }
-	if _, err := run("y\n", "delete-org", "acme"); err == nil || !strings.Contains(err.Error(), "--yes") || !store.HasOrg("acme") {
-		t.Fatalf("deleting with nobody to ask: %v", err)
-	}
-	isInteractive = func(*cobra.Command) bool { return true }
-	if out, err := run("y\n", "delete-org", "acme"); err != nil || !strings.Contains(out, "Deleted org acme.") || store.HasOrg("acme") {
-		t.Fatalf("answering yes: %q, %v", out, err)
-	}
-	if _, ok, err := joined(); ok || err != nil {
-		t.Fatalf("this machine still remembers the org: %t %v", ok, err)
 	}
 }
