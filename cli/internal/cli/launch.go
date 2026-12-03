@@ -35,8 +35,8 @@ func newStartCommand() *cobra.Command {
 			"--command (or launch_command in config) is the command line that starts the agent instead of its bare\n" +
 			"executable; {agent} becomes the agent name, so launch_command = \"dari {agent}\" runs `dari claude`,\n" +
 			"`dari codex`, and so on. The agent kind still decides how the session is found.\n\n" +
-			"--prompt sends a first message once the agent is up (OpenCode and Codex receive it on their command line,\n" +
-			"because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
+			"--prompt sends a first message once the agent is up (OpenCode, Codex, and Antigravity receive it on their\n" +
+			"command line, because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
 			"up, as `context-drop share` does.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +

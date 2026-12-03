@@ -124,6 +124,14 @@ func TestAgentArgv(t *testing.T) {
 		{LaunchOptions{Kind: Codex, Prompt: "--version"}, "codex|--|--version"},
 		// A Codex command of its own reads a trailing word as its own argument, so the prompt is sent later.
 		{LaunchOptions{Kind: Codex, Args: []string{"resume", "--last"}, Prompt: "fix it"}, "codex|resume|--last"},
+		// Antigravity starts a conversation from its first message too, and takes it as --prompt-interactive,
+		// except for a command of its own or a flag that runs one prompt and exits.
+		{LaunchOptions{Kind: Antigravity, Prompt: "fix it"}, "agy|--prompt-interactive|fix it"},
+		{LaunchOptions{Kind: Antigravity, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "agy|--model|fast|--prompt-interactive|fix it"},
+		{LaunchOptions{Kind: Antigravity, Args: []string{"conversations", "list"}, Prompt: "fix it"}, "agy|conversations|list"},
+		{LaunchOptions{Kind: Antigravity, Args: []string{"--print=yes"}, Prompt: "fix it"}, "agy|--print=yes"},
+		// Muse Code makes its session as it starts, so the prompt is sent to it.
+		{LaunchOptions{Kind: Muse, Prompt: "fix it"}, "muse"},
 		{LaunchOptions{Kind: Claude, Prompt: "fix it"}, "claude"},
 	}
 	for _, c := range cases {
