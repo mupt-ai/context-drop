@@ -271,7 +271,12 @@ func newDaemonCommand() *cobra.Command {
 			"who may send one: org (the default) takes messages from anyone in the org, including people replying on\n" +
 			"Slack or Linear and mods; mine takes them only from this machine and the machines added by whoever added\n" +
 			"it; none takes none. This machine decides, so nobody else in the org can change it.",
-		Args: cobra.NoArgs,
+		// A bad flag or argument ends the process before RunE, so the log is trimmed on those paths too:
+		// that is the crash loop it is for.
+		Args: func(cmd *cobra.Command, args []string) error {
+			trimDaemonLog(os.Stderr)
+			return cobra.NoArgs(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := share.check(); err != nil {
 				return err
@@ -307,6 +312,10 @@ func newDaemonCommand() *cobra.Command {
 		},
 	}
 	share.register(cmd)
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		trimDaemonLog(os.Stderr)
+		return err
+	})
 	cmd.AddCommand(newDaemonInstallCommand(), newDaemonUninstallCommand(), newDaemonStatusCommand())
 	return cmd
 }
@@ -386,6 +395,22 @@ func newDaemonStatusCommand() *cobra.Command {
 				}
 			}
 			fmt.Fprintf(out, "The daemon is %s, from %s.\n", state, shortPath(st.Path))
+			if st.Running {
+				return nil
+			}
+			if e, ok := lastDaemonError(); ok {
+				fmt.Fprintf(out, "It last stopped with: %s\n", e.Msg)
+				if where, err := daemonLog(); err == nil && goos == "darwin" {
+					when := ago(e.At) + " ago"
+					if when == "now ago" {
+						when = "just now"
+					}
+					fmt.Fprintf(out, "(from %s, %s)\n", shortPath(where), when)
+				}
+				if fix := daemonErrorFix(e.Msg); fix != "" {
+					fmt.Fprintln(out, fix)
+				}
+			}
 			return nil
 		},
 	}
