@@ -398,6 +398,67 @@ func TestAHarnessStartedHereNamesItsSessionAtOnceWhenCaptured(t *testing.T) {
 	}
 }
 
+// A Pi started without the Context Drop extension is named by its process until its first message
+// makes it write a session file. Captured output must not get that name: it stops being a session.
+// The session is named once its ID is stable.
+func TestAHarnessStartedHereDoesNotNameASessionWhoseIDWillChange(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "pi")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon, oldTerminal := hereFollowSoon, errIsTerminal
+	hereFollowSoon = 5 * time.Millisecond
+	errIsTerminal = func(*cobra.Command) bool { return false }
+	t.Cleanup(func() { hereFollowSoon, errIsTerminal = oldSoon, oldTerminal })
+
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop pi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	placeholder := f.agent(51, "/work/app")
+	f.mu.Lock()
+	p := f.procs[51]
+	p.PPID = 900
+	f.procs[51] = p
+	f.mu.Unlock()
+
+	var stable string
+	agentRuns(t, 0, func() {
+		// Long enough for several looks: the placeholder is added to the share list, and not named.
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), placeholder) {
+				break
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+		// The first message: Pi writes its session file.
+		file := filepath.Join(f.home, ".pi", "agent", "sessions", "--work-app--", "real.jsonl")
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.WriteFile(file, []byte(`{"type":"session","version":3,"id":"pi-real-1"}`+"\n"), 0o600); err != nil {
+			t.Error(err)
+			return
+		}
+		stable = agents.MakeID(agents.Pi, "pi-real-1")
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), stable) {
+				return
+			}
+		}
+	})
+	_, stderr, err := executeRoot(t, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stderr, placeholder) || stable == "" || strings.Count(stderr, "Shared as ") != 1 || !strings.Contains(stderr, "Shared as laptop/"+stable+"\n") {
+		t.Fatalf("stderr = %q, want one line naming %s and never %s", stderr, stable, placeholder)
+	}
+}
+
 // With no session found, nothing is named: a guess would be worse than nothing.
 func TestAHarnessStartedHereNamesNothingWithoutASession(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "claude")

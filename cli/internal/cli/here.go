@@ -260,7 +260,9 @@ func followHereOnce(ctx context.Context, kind, home string) string {
 	added := pool.AddedIDs(home)()
 	self := selfPID()
 	for _, s := range idx.Sessions {
-		if s.Subagent || !slices.Contains(added, s.ID) {
+		// A session whose ID is about to change is not named: a caller that read it would be left with
+		// a session that is no longer live. It is named once its ID is stable.
+		if s.Subagent || !slices.Contains(added, s.ID) || agents.Unsettled(s) {
 			continue
 		}
 		for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
