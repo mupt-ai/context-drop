@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Multiplexers Context Drop can start agents in, locate them in, and type into.
@@ -123,7 +124,7 @@ type multiplexer interface {
 	capture(ctx context.Context, env *Env, at Location, lines int) (string, error)
 	// submit types text into the pane as one line and presses Enter.
 	submit(ctx context.Context, env *Env, at Location, text string) error
-	// press presses a key: "enter" or "down".
+	// press presses a key: "enter", "down", or "alt+m".
 	press(ctx context.Context, env *Env, at Location, key string) error
 	// close closes the pane and ends what runs in it.
 	close(ctx context.Context, env *Env, at Location) error
@@ -192,6 +193,35 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 		return "", err
 	}
 	return m.capture(ctx, env, *s.Location, lines)
+}
+
+// typeMessage types text into the pane s runs in, presses Enter, then presses
+// each key of after: the keys an agent's terminal UI needs to take a message
+// mid-turn rather than hold it until the turn ends. It types nothing while s
+// waits at a permission prompt, where the keys would answer the prompt.
+func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
+	if s.Status == StatusBlocked {
+		return fmt.Errorf("%s is waiting at a permission prompt, and typing the message there would answer it; send it again once the prompt is answered", s.ID)
+	}
+	m, err := muxFor(s.Location.Mux)
+	if err != nil {
+		return err
+	}
+	if err := m.submit(ctx, env, *s.Location, text); err != nil {
+		return err
+	}
+	for _, key := range after {
+		// Let the UI take the Enter before the next key.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+		if err := m.press(ctx, env, *s.Location, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ancestorPane walks pid and its parents until one is a process known to a

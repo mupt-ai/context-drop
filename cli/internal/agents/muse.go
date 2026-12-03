@@ -269,9 +269,5 @@ func (museProvider) Send(ctx context.Context, env *Env, s Session, text string, 
 	if s.Location == nil {
 		return fmt.Errorf("muse session %s is not in a tmux, herdr, or rex pane; Muse takes messages only from its own terminal", s.ID)
 	}
-	m, err := muxFor(s.Location.Mux)
-	if err != nil {
-		return err
-	}
-	return m.submit(ctx, env, *s.Location, text)
+	return typeMessage(ctx, env, s, text)
 }

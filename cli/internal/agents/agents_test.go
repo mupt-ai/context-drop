@@ -550,12 +550,21 @@ func TestOpenCodeLiveRuleAndSend(t *testing.T) {
 	if got := renderMessages(msgs); err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("transcript (%v) =\n%s", err, strings.Join(got, "\n"))
 	}
-	child, _ := idx.Resolve("ses_child")
-	if _, err := Send(context.Background(), env, Providers(), idx, child, "check logs", SendOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(h.commands[len(h.commands)-1], " "); got != `opencode-test api POST /api/session/ses_child/prompt -d {"text":"check logs"}` {
-		t.Fatalf("prompt = %q", got)
+	// Every message steers. ses_viewed's newest message is a turn still under way
+	// although the service runs nothing: a standalone OpenCode is running it, so
+	// the service must leave the message for that turn to take, not run it itself.
+	for id, want := range map[string]string{
+		"ses_child":  `{"delivery":"steer","text":"check logs"}`,
+		"ses_busy":   `{"delivery":"steer","text":"check logs"}`,
+		"ses_viewed": `{"delivery":"steer","resume":false,"text":"check logs"}`,
+	} {
+		s, _ := idx.Resolve(id)
+		if _, err := Send(context.Background(), env, Providers(), idx, s, "check logs", SendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(h.commands[len(h.commands)-1], " "); got != "opencode-test api POST /api/session/"+id+"/prompt -d "+want {
+			t.Errorf("prompt = %q", got)
+		}
 	}
 }
 
