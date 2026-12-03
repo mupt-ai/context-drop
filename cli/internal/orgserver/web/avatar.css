@@ -62,6 +62,19 @@
 .photo-people-none { padding: 8px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 @media (max-width: 420px) { .photo-grid { gap: 12px; } }
 
+/* Cropping a photo before it goes up: the picture fills a square to drag and zoom; a person's is cut
+   to a circle, with the corners it loses dimmed. */
+.crop-dialog { max-width: 360px; }
+.crop-frame { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 8px; background: hsl(var(--muted)); cursor: grab; touch-action: none; user-select: none; }
+.crop-frame.dragging { cursor: grabbing; }
+.crop-frame > canvas { display: block; width: 100%; height: 100%; }
+.crop-frame::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.12); pointer-events: none; }
+.crop-frame.round::after { border-radius: 50%; box-shadow: 0 0 0 999px rgb(0 0 0 / 0.55), inset 0 0 0 1px hsl(var(--foreground) / 0.25); }
+.crop-frame:focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 2px; }
+.crop-zoom { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.crop-zoom input { flex: 1; min-width: 0; accent-color: hsl(var(--foreground)); }
+.crop-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
 /* An org's photo fills its square; without one it shows its initial. */
 .org-letter { overflow: hidden; }
 .org-letter img { width: 100%; height: 100%; object-fit: cover; }
