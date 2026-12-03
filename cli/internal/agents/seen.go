@@ -24,17 +24,23 @@ func Receiver(idx Index, s Session) Session {
 // "hi") also turns up inside other prompts, such as the sender line every message from an agent opens with.
 const shortMessage = 40
 
-// withoutSender drops the sender line a message from an agent or person opens with, which is the same
-// words on every message, and anything before it that a harness adds (a forwarding note).
-func withoutSender(text string) string {
-	i := strings.Index(text, "[context-drop]")
-	if i < 0 {
-		return text
+// isMessage reports whether a prompt, without spaces, is the message want: the whole prompt, or the end
+// of it after the sender line a message from an agent or person opens with (senderLine), whatever a
+// harness put before that (a forwarding note). The sender line has no line break to go by, since a
+// terminal joins a typed message's lines. A long message may also sit anywhere in the prompt. A short
+// one ("ok", "hi") must not: it turns up inside other prompts, the sender line's own words among them.
+func isMessage(got, want string) bool {
+	switch {
+	case got == want:
+		return true
+	case len(want) >= shortMessage:
+		return strings.Contains(got, want)
+	case !strings.HasSuffix(got, want):
+		return false
 	}
-	if nl := strings.IndexByte(text[i:], '\n'); nl >= 0 {
-		return text[i+nl:]
-	}
-	return ""
+	before := got[:len(got)-len(want)]
+	// The sender line ends `context-drop send ID "..."` from an agent, or `From NAME.` from anyone else.
+	return strings.Contains(before, "[context-drop]") && (strings.HasSuffix(before, `"..."`) || strings.HasSuffix(before, "."))
 }
 
 // seenSlack allows for transcripts that record a prompt a little before Send returned, or to the second.
@@ -55,9 +61,7 @@ func TakenIn(msgs []Message, text string, since time.Time) time.Time {
 			continue
 		}
 		// Without spaces: a terminal can join the lines of a pasted message.
-		// A short message must be the whole prompt once the sender line is off: "ok" is inside many.
-		got := strings.Join(strings.Fields(withoutSender(m.Text)), "")
-		if got == want || (len(want) >= shortMessage && strings.Contains(got, want)) {
+		if isMessage(strings.Join(strings.Fields(m.Text), ""), want) {
 			if m.Time.IsZero() {
 				return time.Now()
 			}

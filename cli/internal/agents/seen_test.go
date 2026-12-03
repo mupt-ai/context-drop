@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,5 +36,13 @@ func TestTakenInDoesNotMistakeAShortMessageForTheWordsAroundIt(t *testing.T) {
 	}
 	if got := TakenIn(msgs, "build is green", sent); got.IsZero() {
 		t.Error("a short message that was the whole prompt, after its sender line, was not taken in")
+	}
+	// A terminal joins a typed message's lines, so the sender line and the message share one.
+	typed := []Message{{Role: "user", Text: strings.ReplaceAll(header, "\n", " ") + "build is green", Time: sent}}
+	if got := TakenIn(typed, "build is green", sent); got.IsZero() {
+		t.Error("a message typed into a pane, on one line with its sender line, was not taken in")
+	}
+	if got := TakenIn(typed, "green", sent); !got.IsZero() {
+		t.Errorf("%q taken in at %v, though it was only the end of another message", "green", got)
 	}
 }
