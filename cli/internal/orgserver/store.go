@@ -540,7 +540,7 @@ func (s *Store) Join(token, machine string) (org, credential, invitedBy string, 
 		return nil
 	})
 	if db.Duplicate(err) {
-		return "", "", "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `context-drop leave` on it first", machine, ErrExists, org)
+		return "", "", "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `cdrop leave` on it first", machine, ErrExists, org)
 	}
 	if err != nil {
 		return "", "", "", err

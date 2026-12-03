@@ -107,7 +107,7 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 			t.Fatalf("another owner's machine removing %s, with nobody asked: %v", name, err)
 		}
 	}
-	if err := bobbox.RemoveMachine(ctx, "bobbox"); code(err) != "bad_request" || !strings.Contains(err.Error(), "run `context-drop leave` on it") {
+	if err := bobbox.RemoveMachine(ctx, "bobbox"); code(err) != "bad_request" || !strings.Contains(err.Error(), "run `cdrop leave` on it") {
 		t.Fatalf("a machine removing itself: %v", err)
 	}
 	if err := bobbox.RemoveMachine(ctx, "nope"); code(err) != "not_found" {
@@ -194,8 +194,8 @@ func TestAMachinesConsoleSessionRemovesWhatItsMachineMay(t *testing.T) {
 	}
 	// The org has no owner to ask, so a machine that chose whose messages it takes stays.
 	for name, why := range map[string]string{
-		"devbox": "devbox only accepts messages from its owner's machines, so only they can remove it; run `context-drop leave` on devbox instead",
-		"quiet":  "quiet does not accept messages, so only a machine added by the same person can remove it; run `context-drop leave` on quiet instead",
+		"devbox": "devbox only accepts messages from its owner's machines, so only they can remove it; run `cdrop leave` on devbox instead",
+		"quiet":  "quiet does not accept messages, so only a machine added by the same person can remove it; run `cdrop leave` on quiet instead",
 	} {
 		if err := laptop.RemoveMachine(ctx, name); code(err) != "forbidden" || err.Error() != why {
 			t.Errorf("laptop removing %s: %v", name, err)

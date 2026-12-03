@@ -288,7 +288,7 @@ func TestMachinesListTheOrgRemoveOtherMachinesAndDeleteIt(t *testing.T) {
 	}
 
 	// Nothing is removed without a yes, typed or passed.
-	if _, err := run("", "machines", "rm", "laptop"); err == nil || !strings.Contains(err.Error(), "laptop is this machine; run `context-drop leave`") {
+	if _, err := run("", "machines", "rm", "laptop"); err == nil || !strings.Contains(err.Error(), "laptop is this machine; run `cdrop leave`") {
 		t.Fatalf("removing this machine: %v", err)
 	}
 	if _, err := run("", "machines", "rm", "mini", "nope", "--yes"); err == nil || !strings.Contains(err.Error(), "no machine named nope in org acme") {

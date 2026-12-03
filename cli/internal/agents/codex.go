@@ -203,7 +203,7 @@ const codexRetitle = 2 * time.Minute
 // user first asks a thread something, Codex names it the prompt, cut short, or a title of its own, or
 // one and then the other ("hello", then "Greet the user"), within moments. asked is when the user
 // first asked it something, zero before they have. A name set before then, such as one given with
-// `context-drop start --name`, or one set later, as with Codex's /rename, is the user's.
+// `cdrop start --name`, or one set later, as with Codex's /rename, is the user's.
 func (n codexName) derived(asked time.Time) bool {
 	if n.name == "" || n.name == codexPlaceholder {
 		return true

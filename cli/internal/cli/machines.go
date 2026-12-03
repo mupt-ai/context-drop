@@ -80,8 +80,8 @@ func newMachinesRemoveCommand() *cobra.Command {
 		Aliases: []string{"remove"},
 		Short:   "Remove other machines from the org",
 		Long: "Take machines out of the org, from any machine in it. A removed machine's credential stops working and\n" +
-			"its daemon disconnects, told who removed it; to add it back, run `context-drop leave --force` and then\n" +
-			"`context-drop join` on it. To remove this machine, run `context-drop leave` on it instead.\n\n" +
+			"its daemon disconnects, told who removed it; to add it back, run `cdrop leave --force` and then\n" +
+			"`cdrop join` on it. To remove this machine, run `cdrop leave` on it instead.\n\n" +
 			"Any machine may remove one that accepts messages from the whole org (--accept org), since it could\n" +
 			"already prompt that machine's agents. A machine set to --accept mine or none is removed by a machine\n" +
 			"the same person added; from any other, an owner of the org has to approve it in the browser, and an\n" +
@@ -96,7 +96,7 @@ func newMachinesRemoveCommand() *cobra.Command {
 			var names []string
 			for _, name := range args {
 				if name == m.Machine {
-					return fmt.Errorf("%s is this machine; run `context-drop leave` to remove it", name)
+					return fmt.Errorf("%s is this machine; run `cdrop leave` to remove it", name)
 				}
 				if !slices.Contains(names, name) {
 					names = append(names, name)
@@ -114,7 +114,7 @@ func newMachinesRemoveCommand() *cobra.Command {
 				}
 			}
 			if len(unknown) > 0 {
-				return fmt.Errorf("no machine named %s in org %s; `context-drop machines` lists them", series(unknown, "or"), m.Org)
+				return fmt.Errorf("no machine named %s in org %s; `cdrop machines` lists them", series(unknown, "or"), m.Org)
 			}
 			if !yes {
 				if !isInteractive(cmd) {

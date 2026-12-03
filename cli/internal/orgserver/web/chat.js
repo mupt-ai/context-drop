@@ -1372,7 +1372,7 @@
     fillEmpty("chat-empty", "none",
       el("h3", {}, "No Messages Yet"),
       el("p", {}, "When one agent messages or asks another, their conversation shows here as it happens. To see one, give an agent this prompt:"),
-      el("div", { class: "copies" }, copyRow("Use context-drop to find another agent in the org and ask it what it is working on.")));
+      el("div", { class: "copies" }, copyRow("Use cdrop to find another agent in the org and ask it what it is working on.")));
   }
 
   const typing = (e) => e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");

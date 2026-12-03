@@ -119,7 +119,7 @@ func printMessages(cmd *cobra.Command, msgs []pool.SlackMessage) {
 	}
 }
 
-// Command is `context-drop slack`.
+// Command is `cdrop slack`.
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "slack",
@@ -127,7 +127,7 @@ func Command(env extensions.CLI) *cobra.Command {
 		Long: "Once the org is connected, `send` reaches people as well as agents: `#channel`, `@person`, or a\n" +
 			"`slack:CHANNEL/TS` thread. A reply in a thread an agent started, or in a DM an agent opened, comes back\n" +
 			"to that agent as its next prompt. Other channel messages are never pushed; read them with `slack read`.\n" +
-			"Start with `context-drop slack setup`, which makes the org its own Slack app and installs it.",
+			"Start with `cdrop slack setup`, which makes the org its own Slack app and installs it.",
 	}
 	cmd.AddCommand(setupCommand(env), installCommand(env), connectCommand(env), statusCommand(env), allowCommand(env), disallowCommand(env),
 		restrictCommand(env, true), restrictCommand(env, false), modeCommand(env),
@@ -197,15 +197,15 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 			out := cmd.OutOrStdout()
 			switch {
 			case !st.Configured:
-				fmt.Fprintf(out, "Org %s has no Slack app yet. Run `context-drop slack setup`.\n", m.Org)
+				fmt.Fprintf(out, "Org %s has no Slack app yet. Run `cdrop slack setup`.\n", m.Org)
 				return nil
 			case !st.Installed:
-				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `context-drop slack install`.\n", m.Org)
+				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `cdrop slack install`.\n", m.Org)
 				return nil
 			}
 			fmt.Fprintf(out, "Org %s is connected to Slack workspace %s (%s).\n", m.Org, st.Team, st.TeamID)
 			if st.AppID != "" && st.InstalledAppID != st.AppID {
-				fmt.Fprintf(out, "Its app %q (%s) is not installed yet; run `context-drop slack install`.\n", st.AppName, st.AppID)
+				fmt.Fprintf(out, "Its app %q (%s) is not installed yet; run `cdrop slack install`.\n", st.AppName, st.AppID)
 			} else if st.AppID != "" {
 				fmt.Fprintf(out, "Its app is %q (%s); give it a picture at https://api.slack.com/apps/%s/general.\n", st.AppName, st.AppID, st.AppID)
 			}
@@ -217,7 +217,7 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 			fmt.Fprintln(out, modeLine(st.Mode, st.Classifier))
 			if len(st.Members) == 0 {
 				if st.Restricted {
-					fmt.Fprintln(out, "Nobody is linked yet, so no one can answer agents. Run `context-drop slack allow @person`.")
+					fmt.Fprintln(out, "Nobody is linked yet, so no one can answer agents. Run `cdrop slack allow @person`.")
 				}
 				return nil
 			}

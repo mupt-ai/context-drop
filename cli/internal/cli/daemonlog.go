@@ -126,7 +126,7 @@ func daemonErrorFix(msg string) string {
 	switch {
 	case strings.Contains(msg, "unknown flag"), strings.Contains(msg, "unknown shorthand flag"), strings.Contains(msg, "invalid argument"):
 		// The service was written by another version, with flags this one does not take.
-		return "Run `context-drop setup` to write its service again."
+		return "Run `cdrop setup` to write its service again."
 	}
 	return ""
 }

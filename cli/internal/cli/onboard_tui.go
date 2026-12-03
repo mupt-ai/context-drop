@@ -110,7 +110,7 @@ func (s *setupPages) left() error {
 		s.finish()
 		return s.p.failed()
 	case s.p.connected:
-		return fmt.Errorf("setup stopped: this machine is in org %s as %s, and nothing else was changed. Run `context-drop setup` to finish", s.p.state.member.Org, s.p.state.member.Machine)
+		return fmt.Errorf("setup stopped: this machine is in org %s as %s, and nothing else was changed. Run `cdrop setup` to finish", s.p.state.member.Org, s.p.state.member.Machine)
 	}
 	return errSetupLeft
 }
@@ -312,7 +312,7 @@ func (s *setupPages) askTailnetOrg(bool) (nav, error) {
 func (s *setupPages) askInvite(bool) (nav, error) {
 	p := s.p
 	page := &inputPage{title: "Paste Your Invite", value: []rune(p.invite), placeholder: "cdi_…",
-		details: []string{"From `context-drop invite` on a machine in the org."},
+		details: []string{"From `cdrop invite` on a machine in the org."},
 		validate: func(v string) string {
 			if inviteIn(v) == "" {
 				return "No invite there. It starts with cdi_."
@@ -776,13 +776,13 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 	return n, nil
 }
 
-// askLaunch asks where `context-drop start` opens new agents on this machine: a multiplexer, or an
+// askLaunch asks where `cdrop start` opens new agents on this machine: a multiplexer, or an
 // app that runs agents. Like everything else, it is saved on the last page.
 func (s *setupPages) askLaunch(first bool) (nav, error) {
 	p := s.p
 	labels, values, hint := launchChoices()
 	page := &choicePage{title: "Where Should New Agents Open?", esc: escFor(first), cursor: max(slices.Index(values, p.launchIn), 0),
-		details: []string{"When you or an agent runs `context-drop start` on this machine."}}
+		details: []string{"When you or an agent runs `cdrop start` on this machine."}}
 	if hint != "" {
 		page.details = append(page.details, hint)
 	}
@@ -923,7 +923,7 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 	// The agents already on the network open checked, and unchecking one takes it off: the page says how
 	// many it would change, and the checklist what it did.
 	page := &checkPage{title: "Add Agents to " + n.member.Org + "?", noun: "Change", changes: true, confirm: "save", leaves: "skip",
-		details: []string{"Change it later with `context-drop share`."},
+		details: []string{"Change it later with `cdrop share`."},
 		items:   agentItems(n, sessions)}
 	switch s.t.run(page) {
 	case navQuit:
@@ -985,8 +985,8 @@ func (s *setupPages) next(bool) (nav, error) {
 	}
 	if noSlack {
 		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
-			return "Run `context-drop slack setup` after this.",
-				"Connect Slack:\n    context-drop slack setup"
+			return "Run `cdrop slack setup` after this.",
+				"Connect Slack:\n    cdrop slack setup"
 		}})
 	}
 	page := &choicePage{title: "This Machine Is Set Up", esc: "finish", cursor: len(actions) - 1}
@@ -1012,11 +1012,11 @@ func (s *setupPages) finish() {
 	restart := slices.ContainsFunc(p.result.Agents, func(a agentResult) bool { return a.Status == "added" })
 	if p.state.joined && !p.flags.agentsOnly {
 		s.t.note("\n  Try it:\n" +
-			"    context-drop list                   your org's agents\n" +
-			"    context-drop send TARGET \"hello\"    message one\n" +
-			"    context-drop read TARGET            see what it's doing")
+			"    cdrop list                   your org's agents\n" +
+			"    cdrop send TARGET \"hello\"    message one\n" +
+			"    cdrop read TARGET            see what it's doing")
 		if !p.share.all && !p.flags.noDaemon {
-			s.t.note("    context-drop share                  choose what's shared")
+			s.t.note("    cdrop share                  choose what's shared")
 		}
 	}
 	for _, l := range s.later {

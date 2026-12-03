@@ -127,7 +127,7 @@ func mayStart(allow []string, machine string, o *Origin) bool {
 // agent runs a prompt with its permissions, so nobody may unless the machine's owner said so.
 func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 	if len(s.AllowStart) == 0 {
-		return StartResult{}, Errorf("forbidden", "%s does not let anyone start agents on it (its owner can choose who may with `context-drop setup`)", s.Machine)
+		return StartResult{}, Errorf("forbidden", "%s does not let anyone start agents on it (its owner can choose who may with `cdrop setup`)", s.Machine)
 	}
 	if in.Origin == nil || in.Origin.Machine == "" {
 		return StartResult{}, Errorf("forbidden", "only a machine in the org can start agents on %s", s.Machine)

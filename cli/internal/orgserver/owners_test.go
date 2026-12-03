@@ -124,7 +124,7 @@ func TestOwnersChooseOwnersAndAnyoneLeaves(t *testing.T) {
 	// With no owner to ask, a machine that chose whose messages it takes stays, and the refusal says
 	// how the org gets an owner.
 	if err := laptop.RemoveMachine(ctx, "quiet"); code(err) != "forbidden" || err.Error() != "quiet does not accept messages, so only a machine added by the same person can remove it; "+
-		"run `context-drop leave` on quiet instead, or open the console (`context-drop web`): the first person in becomes the org's owner, and can remove it there" {
+		"run `cdrop leave` on quiet instead, or open the console (`cdrop web`): the first person in becomes the org's owner, and can remove it there" {
 		t.Fatalf("removing quiet from an org nobody owns: %v", err)
 	}
 	link, err := laptop.WebLogin(ctx)
@@ -207,7 +207,7 @@ func TestDeletingAnOrgLeavesNothingUnderItsName(t *testing.T) {
 	}
 }
 
-// `context-drop delete-org` deletes an org from a machine once an owner approves; with nobody to ask, only
+// `cdrop delete-org` deletes an org from a machine once an owner approves; with nobody to ask, only
 // a machine that could remove every other one itself deletes it.
 func TestAMachineDeletesItsOrgOnceAnOwnerApproves(t *testing.T) {
 	l := newLab(t)
@@ -427,7 +427,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 
 	// A CLI from before approvals is told to update, and no request is made for it.
 	if status, e := post(t, laptop, "linear/uninstall", "", nil); status != http.StatusForbidden || e.Code != "approval_required" || e.Approval != nil ||
-		e.Message != "disconnecting Linear needs approval from an owner of lab; update context-drop (`context-drop update`), which asks for it" {
+		e.Message != "disconnecting Linear needs approval from an owner of lab; update cdrop (`cdrop update`), which asks for it" {
 		t.Fatalf("an older CLI disconnecting Linear: %d %+v", status, e)
 	}
 	// An approval is for the one change it was asked for, once.

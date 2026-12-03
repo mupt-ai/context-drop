@@ -165,7 +165,7 @@ func (f *fakeTailnet) post(c *http.Client, path, credential string, in, out any)
 	return resp.StatusCode, e.Error.Code
 }
 
-// start has a person start an org from a device, as `context-drop init` does.
+// start has a person start an org from a device, as `cdrop init` does.
 func (f *fakeTailnet) start(id tailnet.Identity, org, machine string) pool.JoinResponse {
 	f.t.Helper()
 	var m pool.JoinResponse
@@ -175,7 +175,7 @@ func (f *fakeTailnet) start(id tailnet.Identity, org, machine string) pool.JoinR
 	return m
 }
 
-// joinFrom has the machine on a device join, as `context-drop join` does.
+// joinFrom has the machine on a device join, as `cdrop join` does.
 func (f *fakeTailnet) joinFrom(id tailnet.Identity, in pool.TailnetJoin) (pool.JoinResponse, int, string) {
 	f.t.Helper()
 	var m pool.JoinResponse

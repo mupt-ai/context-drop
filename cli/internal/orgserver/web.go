@@ -18,7 +18,7 @@ import (
 )
 
 // The dashboard is a page over an org. On a server with sign-in (see login.go), people sign in and see
-// the orgs they belong to. On one without, there are no accounts: `context-drop web` on a joined machine
+// the orgs they belong to. On one without, there are no accounts: `cdrop web` on a joined machine
 // mints a one-time sign-in token from the machine's credential, and the browser trades it for a session
 // cookie that speaks for that machine until it expires or the machine leaves.
 
@@ -28,7 +28,7 @@ var webFiles embed.FS
 const (
 	webLoginTTL   = 2 * time.Minute
 	webSessionTTL = 12 * time.Hour
-	// webJoinTTL is how long the link `context-drop web` opens works on a server with sign-in.
+	// webJoinTTL is how long the link `cdrop web` opens works on a server with sign-in.
 	webJoinTTL = 10 * time.Minute
 	webCookie  = "cd_web"
 	// webHeader must be on every dashboard API call. A page on another site cannot set it without a CORS
@@ -353,7 +353,7 @@ func (s *Server) webOrg(w http.ResponseWriter, r *http.Request, c webCaller) (or
 	return org, role, true
 }
 
-// handleWebLogin answers `context-drop web` with a link to the machine's org. Where people sign in,
+// handleWebLogin answers `cdrop web` with a link to the machine's org. Where people sign in,
 // the link is a short-lived invite for one person: whoever opens it signs in, joins the org if they
 // are not in it, and lands on its dashboard. That is also how an org started from a machine gets its
 // first person.
@@ -395,7 +395,7 @@ func (s *Server) handleWebSession(w http.ResponseWriter, r *http.Request, _ webC
 	}
 	org, machine, ok := s.store.takeLogin(in.Token)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "expired", "this sign-in link was used or has expired; run `context-drop web` again")
+		writeError(w, http.StatusUnauthorized, "expired", "this sign-in link was used or has expired; run `cdrop web` again")
 		return
 	}
 	tok, err := s.store.webToken("session", "cds_", org, machine, webSessionTTL)
@@ -514,7 +514,7 @@ func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c
 }
 
 // handleWebJoin shows the person which org an invite link is for (GET), or joins them to it (POST).
-// A link brings one person in. The link `context-drop web` opens is also used up by someone already in
+// A link brings one person in. The link `cdrop web` opens is also used up by someone already in
 // the org who opens it: either way it has brought its person to the dashboard.
 func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCaller) {
 	code := r.PathValue("code")
@@ -828,7 +828,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	writeJSON(w, http.StatusOK, res)
 }
 
-// handleWebInvite makes an invite for machines, as `context-drop invite` does.
+// handleWebInvite makes an invite for machines, as `cdrop invite` does.
 func (s *Server) handleWebInvite(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, _, ok := s.webOrg(w, r, c)
 	if !ok {

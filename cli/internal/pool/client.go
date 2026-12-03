@@ -29,7 +29,7 @@ type Membership struct {
 func MembershipPath(home string) string { return filepath.Join(home, "org.json") }
 
 // ErrNotJoined means this machine has not joined an org.
-var ErrNotJoined = errors.New("this machine has not joined an org; run `context-drop setup`")
+var ErrNotJoined = errors.New("this machine has not joined an org; run `cdrop setup`")
 
 // LoadMembership reads the saved membership.
 func LoadMembership(home string) (Membership, error) {
@@ -45,7 +45,7 @@ func LoadMembership(home string) (Membership, error) {
 		return m, fmt.Errorf("read %s: %w", MembershipPath(home), err)
 	}
 	if m.Server == "" || m.Org == "" || m.Machine == "" || m.Credential == "" {
-		return m, fmt.Errorf("%s is incomplete; remove it, then run `context-drop setup`", MembershipPath(home))
+		return m, fmt.Errorf("%s is incomplete; remove it, then run `cdrop setup`", MembershipPath(home))
 	}
 	return m, nil
 }

@@ -150,7 +150,7 @@ func TestWithoutALinearAppTheConsoleShowsTheCommand(t *testing.T) {
 	o, p := newAccounts(t, &linear.Ext{}) // a self-hosted server with no Linear app
 	a, _ := signInAs(t, o, p, ada)
 	a.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil)
-	if i := integration(t, a, "lab", "linear"); i.Connect || i.Setup != "context-drop linear install" {
+	if i := integration(t, a, "lab", "linear"); i.Connect || i.Setup != "cdrop linear install" {
 		t.Fatalf("Linear: %+v, want the command that asks for an API key", i)
 	}
 	if code, _ := clickConnect(t, a, "lab", "linear"); code != http.StatusBadRequest {

@@ -108,7 +108,7 @@ type hookGroup struct {
 
 // isBriefingHook reports whether a hook command is Context Drop's, whichever binary it names.
 func isBriefingHook(command string) bool {
-	return strings.Contains(command, "context-drop") && strings.HasSuffix(command, " briefing --hook")
+	return (strings.Contains(command, "cdrop") || strings.Contains(command, "context-drop")) && strings.HasSuffix(command, " briefing --hook")
 }
 
 // hasBriefingHook reports whether the file's session-start hooks run this binary's briefing.
@@ -374,8 +374,8 @@ func disallowAll(settings string, rules []string) error {
 	return nil
 }
 
-// anyAllowed reports whether a settings file allows any of rules: an install from before a rule's cdrop
-// twin existed has only the first, and uninstall still takes it out.
+// anyAllowed reports whether a settings file allows any of rules: an install from before the command was
+// named cdrop has only the old rules, and uninstall still takes them out.
 func anyAllowed(settings string, rules []string) bool {
 	for _, rule := range rules {
 		if allows(settings, rule) {

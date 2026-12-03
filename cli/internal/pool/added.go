@@ -11,7 +11,7 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
-// AddedAgent is one session a person put on the network by hand (`context-drop share`).
+// AddedAgent is one session a person put on the network by hand (`cdrop share`).
 type AddedAgent struct {
 	// ID is the session's ID on this machine, like cc-49901f7f.
 	ID    string    `json:"id"`
@@ -101,7 +101,7 @@ type RemovedAgent struct {
 	Removed time.Time `json:"removed"`
 }
 
-// AddedFolder is a folder a person shared by hand (`context-drop share DIR`): every agent working in it, or
+// AddedFolder is a folder a person shared by hand (`cdrop share DIR`): every agent working in it, or
 // below it, is on the network while it is.
 type AddedFolder struct {
 	// Path is absolute.

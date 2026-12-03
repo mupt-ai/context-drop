@@ -69,7 +69,7 @@ func (e *RemovedError) Error() string {
 	if e.Reason != "" {
 		why = e.Reason
 	}
-	return fmt.Sprintf("this machine is no longer in org %s (%s). Run `context-drop leave --force`, then `context-drop join`, to add it again", e.Org, why)
+	return fmt.Sprintf("this machine is no longer in org %s (%s). Run `cdrop leave --force`, then `cdrop join`, to add it again", e.Org, why)
 }
 
 // Is makes a RemovedError match ErrRevoked.

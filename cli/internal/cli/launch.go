@@ -24,7 +24,7 @@ func newStartCommand() *cobra.Command {
 		Use:   "start AGENT [-- AGENT_ARGS...]",
 		Short: "Start an agent in a tmux window, herdr tab, or rex block, or in an app",
 		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window (session \"context-drop\"), herdr tab, or rex\n" +
-			"block, wait until it appears in `context-drop list`, and print its ID.\n\n" +
+			"block, wait until it appears in `cdrop list`, and print its ID.\n\n" +
 			"--in picks the multiplexer; the default is launch_in in ~/.context-drop/config.toml, then the one you are\n" +
 			"running inside, then whichever is installed. Arguments after -- go to the agent.\n\n" +
 			"--session, --window, and --pane name where to open it, in the multiplexer's own terms (rex session, window,\n" +
@@ -37,9 +37,9 @@ func newStartCommand() *cobra.Command {
 			"`dari codex`, and so on. The agent kind still decides how the session is found.\n\n" +
 			"--prompt sends a first message once the agent is up (OpenCode, Codex, and Antigravity receive it on their\n" +
 			"command line, because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
-			"up, as `context-drop share` does.\n\n" +
+			"up, as `cdrop share` does.\n\n" +
 			"--machine NAME starts it on another machine in the org instead, if that machine's owner allowed it with\n" +
-			"`context-drop setup` (--allow-start). --cwd is then a path there (default: its home folder), and that machine\n" +
+			"`cdrop setup` (--allow-start). --cwd is then a path there (default: its home folder), and that machine\n" +
 			"picks the multiplexer and shares the agent, so it prints an ID you can read and message from here.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
@@ -55,7 +55,7 @@ func newStartCommand() *cobra.Command {
 			var agentArgs []string
 			if at := cmd.ArgsLenAtDash(); at >= 0 {
 				if at != 1 {
-					return fmt.Errorf("put agent arguments after --, e.g. context-drop start claude -- --model x")
+					return fmt.Errorf("put agent arguments after --, e.g. cdrop start claude -- --model x")
 				}
 				agentArgs = args[1:]
 			} else if len(args) > 1 {
@@ -136,7 +136,7 @@ func newStartCommand() *cobra.Command {
 				return nil
 			}
 			if !res.Registered {
-				msg := fmt.Sprintf("started %s in %s, but it has not appeared in `context-drop list` after %s", kind, where, timeout)
+				msg := fmt.Sprintf("started %s in %s, but it has not appeared in `cdrop list` after %s", kind, where, timeout)
 				if prompt == "" && agents.PromptAtLaunch(kind, agentArgs) {
 					msg += "; " + harnessNames[kind] + " creates its session when it gets its first message, so pass --prompt, or type one in the pane"
 				}
@@ -201,7 +201,7 @@ func newStartCommand() *cobra.Command {
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "how long to wait for the agent to appear")
 	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", 30*time.Minute, "how long --wait waits for the reply")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the launch result as JSON")
-	cmd.Flags().BoolVar(&share, "share", false, "add the agent to the org's network once it is up, as context-drop share does")
+	cmd.Flags().BoolVar(&share, "share", false, "add the agent to the org's network once it is up, as cdrop share does")
 	return cmd
 }
 
@@ -295,7 +295,7 @@ func startInApp(cmd *cobra.Command, opts agents.LaunchOptions, timeoutSet, wait 
 		if wait {
 			// The prompt can be edited in the app before it is sent, so there is no
 			// known message to wait for a reply to.
-			return fmt.Errorf("--wait does not work when the prompt is sent by hand in %s; use `context-drop read` once it starts", label)
+			return fmt.Errorf("--wait does not work when the prompt is sent by hand in %s; use `cdrop read` once it starts", label)
 		}
 		if !timeoutSet {
 			opts.Timeout = 5 * time.Minute
@@ -329,7 +329,7 @@ func startInApp(cmd *cobra.Command, opts agents.LaunchOptions, timeoutSet, wait 
 		}
 		if !byHand && opts.Timeout > 0 {
 			// The app has the prompt, but there is no session to name, wait on, or message.
-			return fmt.Errorf("started %s thread %s, but its %s session has not appeared in `context-drop list` after %s; look for it in %s, and in `context-drop list` once its agent runs",
+			return fmt.Errorf("started %s thread %s, but its %s session has not appeared in `cdrop list` after %s; look for it in %s, and in `cdrop list` once its agent runs",
 				label, res.Pane, opts.Kind, opts.Timeout, label)
 		}
 		return nil

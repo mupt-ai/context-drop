@@ -19,10 +19,9 @@ const (
 	partTools harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
 	// partReply is permission to use Context Drop's tools and commands without asking. Context Drop is
 	// meant to run hands off: an agent uses it without stopping to ask, in a harness's auto mode as much
-	// as in one that approves everything. So setup allows every Context Drop tool and every context-drop
-	// command, in each harness that asks. A rule that names the command has a twin for cdrop, the CLI's
-	// short name, since an agent may type either; the MCP server is registered as context-drop under
-	// both, so a rule for its tools needs none.
+	// as in one that approves everything. So setup allows every Context Drop tool and every cdrop
+	// command, in each harness that asks. The MCP server is registered as context-drop, so a rule for
+	// its tools names that.
 	partReply
 	partBriefing // a session-start hook that tells each session who else is running
 	partDeliver  // messages reach a session without it asking its person first
@@ -215,7 +214,7 @@ func parseObject(data []byte) (*jsonObject, error) {
 type agentChoices struct {
 	yes       bool     // make the changes without asking
 	noMCP     bool     // leave Context Drop's tools (MCP, and Pi's extension) out
-	noReply   bool     // leave the permission to run `context-drop reply` out
+	noReply   bool     // leave the permission to run `cdrop reply` out
 	noBrief   bool     // leave the session-start briefing out
 	noDeliver bool     // leave Claude Code's setting for messages from other sessions as it is
 	only      []string // --agents: the harnesses to change; all of them when empty

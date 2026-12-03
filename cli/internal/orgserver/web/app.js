@@ -111,12 +111,12 @@ const CONNECTIONS = {
   Slack: {
     about: "Agents message people in channels, DMs, and threads, and the reply arrives as their next prompt.", logo: "slack", docs: DOCS + "slack",
     does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
-    runs: [["Post in a channel", "context-drop reply '#deploys' 'v2 is ready. Ship to prod?'"], ["DM a person", "context-drop reply @sam 'Which region for the bucket?'"]],
+    runs: [["Post in a channel", "cdrop reply '#deploys' 'v2 is ready. Ship to prod?'"], ["DM a person", "cdrop reply @sam 'Which region for the bucket?'"]],
   },
   Linear: {
     about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
     does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
-    runs: [["Comment on an issue", "context-drop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "context-drop linear read ENG-123"]],
+    runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"]],
   },
 };
 
@@ -232,7 +232,7 @@ function copyRow(text, label) {
   const pieces = text.split(/( )/).flatMap((w) => (w === " " ? [w] : w.split(/(?<=\/)(?!\/)/).map((p) => el("span", { class: "piece" }, p))));
   const body = el("span", { class: "text" }, pieces);
   const mark = icon("copy");
-  const command = /^(context-drop|curl) /.test(text);
+  const command = /^(cdrop|curl) /.test(text);
   const box = el("button", { type: "button", class: "command", title: "Copy", "aria-label": "Copy " + (command ? "the command " : "") + text, onclick: () => copyText(text, body, (on) => {
     box.classList.toggle("copied", on);
     mark.firstChild.setAttribute("href", on ? "#i-check" : "#i-copy");
@@ -402,7 +402,7 @@ function fillEmpty(id, key, ...nodes) {
 function joinSteps() {
   if (me.user) {
     return [el("ol", { class: "steps-list copies" },
-      el("li", {}, step(1, "Install context-drop", state.install_command)),
+      el("li", {}, step(1, "Install cdrop", state.install_command)),
       el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command)))];
   }
   return [addMachineButton()];
@@ -423,7 +423,7 @@ function renderAgentsEmpty() {
     return fillEmpty("agents-empty", "offline",
       el("h3", {}, "No Machines Online"),
       el("p", {}, "Check the daemon on the machine:"),
-      el("div", { class: "copies" }, copyRow("context-drop daemon status")));
+      el("div", { class: "copies" }, copyRow("cdrop daemon status")));
   }
   fillEmpty("agents-empty", "idle",
     el("h3", {}, "No Agents Running"),
@@ -468,7 +468,7 @@ async function loadMessages(id) {
   if (follow) box.scrollTop = box.scrollHeight;
 }
 
-// transcript draws an agent's entries as `context-drop read` prints them: each message in full, and each
+// transcript draws an agent's entries as `cdrop read` prints them: each message in full, and each
 // run of tool calls as one block of its last few calls, a line each. The server sends only those few and
 // counts the rest in the first one's `earlier`.
 function transcript(entries) {
@@ -921,7 +921,7 @@ function signedOut(why) {
   show("signin-logins", logins.length > 0);
   show("signin-machine", logins.length === 0);
   show("signin-sub", logins.length === 0);
-  if (!logins.length) $("signin-machine").replaceChildren(copyRow("context-drop web"));
+  if (!logins.length) $("signin-machine").replaceChildren(copyRow("cdrop web"));
   if (onTailnet()) {
     // The tailnet signs people in: a request it can't name a person for has nothing to click.
     show("signin-logins", false);
@@ -966,7 +966,7 @@ async function refresh() {
   }
 }
 
-// machineSignIn trades the sign-in token `context-drop web` put in the address for a session, taking
+// machineSignIn trades the sign-in token `cdrop web` put in the address for a session, taking
 // it out of the address first. It returns why not, if the link did not work: a spent link is no reason
 // to drop a session that is still live.
 async function machineSignIn() {
@@ -977,7 +977,7 @@ async function machineSignIn() {
     await api("POST", "session", { token: m[1] });
     return "";
   } catch (e) {
-    return e.status === 401 ? "This sign-in link was used or has expired. Run context-drop web again." : sentence(e.message) + ".";
+    return e.status === 401 ? "This sign-in link was used or has expired. Run cdrop web again." : sentence(e.message) + ".";
   }
 }
 
@@ -1060,9 +1060,9 @@ async function joinView(code) {
   solo("join");
 }
 
-// deviceView asks the person to approve the machine a `context-drop join` code is for.
+// deviceView asks the person to approve the machine a `cdrop join` code is for.
 async function deviceView(code) {
-  const gone = () => message("Code Expired", "This request expired or was already answered. Run context-drop join on the machine again.");
+  const gone = () => message("Code Expired", "This request expired or was already answered. Run cdrop join on the machine again.");
   let req;
   try {
     req = await api("GET", "device?code=" + encodeURIComponent(code));
@@ -1127,7 +1127,7 @@ async function deviceView(code) {
   $("device-cancel").addEventListener("click", () => working($("device-cancel"), async () => {
     try {
       await api("POST", "device", { code, approve: false });
-      message("Request Cancelled", "Nothing was added. Run context-drop join on the machine to ask again.", "Open the Console", orgs.length ? "/" : "");
+      message("Request Cancelled", "Nothing was added. Run cdrop join on the machine to ask again.", "Open the Console", orgs.length ? "/" : "");
     } catch (err) {
       refused(err);
     }
@@ -1341,7 +1341,7 @@ async function addMachine(button) {
   if (me.user) {
     return openDialog("Add a Machine", "Run these on the new machine.",
       el("ol", { class: "steps-list" },
-        el("li", {}, step(1, "Install context-drop", state.install_command)),
+        el("li", {}, step(1, "Install cdrop", state.install_command)),
         el("li", {}, step(2, onTailnet() ? "Join from a device on your tailnet" : "Join, then approve it in your browser", state.join_command))),
       onTailnet() ? note("No approval needed: the tailnet says whose device it is.") : null);
   }
@@ -1379,7 +1379,7 @@ function confirmRemoveMachine(m) {
   }) }, "Remove");
   openDialog("Remove " + m.name + "?", "",
     el("p", { class: "dialog-text" }, "Its daemon disconnects now. To add it back, run ",
-      el("code", {}, "context-drop leave --force"), " and then ", el("code", {}, "context-drop join"), " on it."),
+      el("code", {}, "cdrop leave --force"), " and then ", el("code", {}, "cdrop join"), " on it."),
     el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), remove));
 }
 
@@ -1466,13 +1466,13 @@ $("delete-org-btn").addEventListener("click", () => {
 // CAPABILITIES are what agents in an org can do, each with a command that does it. mods is set for
 // one that needs the server to run mods.
 const CAPABILITIES = [
-  { icon: "message", title: "Message Any Agent", command: "context-drop send TARGET \"…\"" },
-  { icon: "help", title: "Ask a Question", command: "context-drop send --ask TARGET \"…\"" },
-  { icon: "eye", title: "Read Any Agent", command: "context-drop read TARGET" },
-  { icon: "file", title: "Send Files", command: "context-drop send TARGET \"…\" --file PATH" },
-  { icon: "play", title: "Start Agents", command: "context-drop start claude --in tmux" },
-  { icon: "hash", title: "Reach Your Team", command: "context-drop slack setup" },
-  { icon: "terminal", title: "Add Commands", command: "context-drop deploy FILE", mods: true },
+  { icon: "message", title: "Message Any Agent", command: "cdrop send TARGET \"…\"" },
+  { icon: "help", title: "Ask a Question", command: "cdrop send --ask TARGET \"…\"" },
+  { icon: "eye", title: "Read Any Agent", command: "cdrop read TARGET" },
+  { icon: "file", title: "Send Files", command: "cdrop send TARGET \"…\" --file PATH" },
+  { icon: "play", title: "Start Agents", command: "cdrop start claude --in tmux" },
+  { icon: "hash", title: "Reach Your Team", command: "cdrop slack setup" },
+  { icon: "terminal", title: "Add Commands", command: "cdrop deploy FILE", mods: true },
 ];
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.
