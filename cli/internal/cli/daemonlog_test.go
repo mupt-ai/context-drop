@@ -25,7 +25,7 @@ func stoppedService(t *testing.T, log string) string {
 }
 
 func TestDaemonStatusSaysWhyTheDaemonStopped(t *testing.T) {
-	stoppedService(t, "time=x level=INFO msg=starting\nError: unknown flag: --share\nError: unknown flag: --share\n")
+	stoppedService(t, "time=x level=INFO msg=starting\nunknown flag: --share\nunknown flag: --share\n")
 	out, _, err := executeRoot(t, "daemon", "status")
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestDaemonStatusWithACleanLogSaysNoMore(t *testing.T) {
 }
 
 func TestTheShareWarningSaysWhyTheDaemonStopped(t *testing.T) {
-	stoppedService(t, "Error: unknown flag: --share\n")
+	stoppedService(t, "unknown flag: --share\n")
 	var b strings.Builder
 	cmd := newShareCommand()
 	cmd.SetErr(&b)
@@ -100,5 +100,27 @@ func TestTheDaemonLeavesASmallLogAndOtherStderrAlone(t *testing.T) {
 	trimDaemonLog(f)
 	if _, err := os.Stat(logPath + ".1"); err == nil {
 		t.Error("moved aside a log under the limit")
+	}
+}
+
+func TestTheDaemonMovesALargeLogAsideWhenAFlagIsBad(t *testing.T) {
+	logPath := stoppedService(t, strings.Repeat("x", daemonLogLimit)+"\nunknown flag: --share\n")
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old }()
+	_, _, err = executeRoot(t, "daemon", "--no-such-flag")
+	if err == nil {
+		t.Fatal("a bad flag was accepted")
+	}
+	if info, _ := os.Stat(logPath); info.Size() != 0 {
+		t.Errorf("daemon.log is %d bytes after a start that failed on its flag", info.Size())
+	}
+	if _, err := os.Stat(logPath + ".1"); err != nil {
+		t.Error("the old lines were not kept")
 	}
 }

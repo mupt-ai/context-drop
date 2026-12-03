@@ -89,12 +89,16 @@ func lastDaemonError() (e daemonError, ok bool) {
 	return e, e.Msg != ""
 }
 
-// logError is the error a log line reports, or "": cobra's "Error: ..." when the command fails, or a
-// slog line at level ERROR.
+// logError is the error a log line reports, or "". The daemon's own lines are slog's (time=... level=...):
+// those report an error at level ERROR. Any other line is what main prints when the command fails, the
+// bare error, like "unknown flag: --share".
 func logError(line string) string {
 	line = strings.TrimSpace(line)
-	if msg, ok := strings.CutPrefix(line, "Error: "); ok {
-		return strings.TrimSpace(msg)
+	if line == "" {
+		return ""
+	}
+	if !strings.HasPrefix(line, "time=") {
+		return strings.TrimSpace(strings.TrimPrefix(line, "Error: "))
 	}
 	if !strings.Contains(line, "level=ERROR") {
 		return ""
