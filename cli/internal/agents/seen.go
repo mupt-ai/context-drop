@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"regexp"
 	"strings"
 	"time"
 )
@@ -38,10 +39,14 @@ func isMessage(got, want string) bool {
 	case !strings.HasSuffix(got, want):
 		return false
 	}
-	before := got[:len(got)-len(want)]
-	// The sender line ends `context-drop send ID "..."` from an agent, or `From NAME.` from anyone else.
-	return strings.Contains(before, "[context-drop]") && (strings.HasSuffix(before, `"..."`) || strings.HasSuffix(before, "."))
+	// What comes before it must end with the sender line itself, not with another message's words.
+	return senderEnd.MatchString(got[:len(got)-len(want)])
 }
+
+// senderEnd matches a prompt, without spaces, that ends with a sender line (senderLine): an agent's,
+// which ends `context-drop send ID "..."`, or anyone else's, `From NAME.` (a name with a dot in it
+// never matches, and its short messages are never confirmed, which is the safe way to be wrong).
+var senderEnd = regexp.MustCompile(`\[context-drop\](Agent[^\[]*context-dropsend[^"\s]+"\.\.\."|From[^.\[]*\.)$`)
 
 // seenSlack allows for transcripts that record a prompt a little before Send returned, or to the second.
 const seenSlack = 2 * time.Second

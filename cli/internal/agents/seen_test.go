@@ -42,7 +42,17 @@ func TestTakenInDoesNotMistakeAShortMessageForTheWordsAroundIt(t *testing.T) {
 	if got := TakenIn(typed, "build is green", sent); got.IsZero() {
 		t.Error("a message typed into a pane, on one line with its sender line, was not taken in")
 	}
-	if got := TakenIn(typed, "green", sent); !got.IsZero() {
-		t.Errorf("%q taken in at %v, though it was only the end of another message", "green", got)
+	// Another message that only ends with the short one, after a full stop or a file name.
+	others := []Message{
+		{Role: "user", Text: header + "tests are done. ok", Time: sent},
+		{Role: "user", Text: "[context-drop] From Ada on Slack.\n\nlook at main.go", Time: sent},
+	}
+	for _, short := range []string{"green", "ok", "go"} {
+		if got := TakenIn(append(typed, others...), short, sent); !got.IsZero() {
+			t.Errorf("%q taken in at %v, though it was only the end of another message", short, got)
+		}
+	}
+	if got := TakenIn([]Message{{Role: "user", Text: "[context-drop] From Ada on Slack. ok", Time: sent}}, "ok", sent); got.IsZero() {
+		t.Error("a short message from a person, right after its sender line, was not taken in")
 	}
 }
