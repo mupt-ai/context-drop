@@ -95,7 +95,7 @@ For another agent on this machine, `send --file` is enough. Anyone with the link
 ## More
 
 - Org commands (mods): `cdrop mods`, and `cdrop <name> --help`. Deploying a mod goes live for the whole org, so ask your user first.
-- The org's machines: `cdrop machines`. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks. `cdrop delete-org ORG --yes` deletes the whole org for everyone in it and can't be undone: never run it unless your user asks for exactly that.
+- The org's machines: `cdrop machines`. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.contextdrop.dev/cli).
 - Slack setup and routing: [Slack guide](https://docs.contextdrop.dev/slack).
