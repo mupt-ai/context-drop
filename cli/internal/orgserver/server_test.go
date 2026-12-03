@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -449,5 +450,16 @@ func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
 	}
 	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop"}); code(err) != "bad_request" {
 		t.Fatalf("start with no agent: %v", err)
+	}
+	// How to start it goes along, and the target's own config fills in the rest.
+	opts := pool.StartOptions{Command: "dari {agent}", Pane: "%3", Args: []string{"--model", "opus"}, Timeout: 5 * time.Minute}
+	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: opts}); err != nil {
+		t.Fatal(err)
+	}
+	if got := laptop.started[len(laptop.started)-1].StartOptions; !reflect.DeepEqual(got, opts) {
+		t.Fatalf("laptop was asked to start with %+v", got)
+	}
+	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: pool.StartOptions{Timeout: time.Hour}}); code(err) != "bad_request" {
+		t.Fatalf("start with an hour to appear: %v", err)
 	}
 }

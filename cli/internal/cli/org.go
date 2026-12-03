@@ -302,7 +302,9 @@ func newDaemonCommand() *cobra.Command {
 			"(any machine in the org), mine (this machine's owner's machines), a machine's name, or a person's ID\n" +
 			"(u_…, any machine they added), comma-separated or repeated. A machine named org, mine, or nobody is\n" +
 			"machine:NAME. Nobody may by default, whatever --accept says. Agents start in a multiplexer, and the\n" +
-			"daemon shares each one.",
+			"daemon shares each one. Whoever may start agents here also picks the command line that starts them\n" +
+			"(start --command), not only the agent: that is any program, run as you, about as much as an agent\n" +
+			"started with a prompt and --trust could do.",
 		// A bad flag or argument ends the process before RunE, so the log is trimmed on those paths too:
 		// that is the crash loop it is for.
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -819,7 +821,7 @@ func callerAgent(ctx context.Context) string {
 	return me.ID
 }
 
-// orgWaitEvery is how often orgSendWait reads the agent.
+// orgWaitEvery is how often orgWaitReply reads the agent.
 var orgWaitEvery = 2 * time.Second
 
 // orgSendWait sends to one org agent, then reads it until it has answered and
@@ -833,11 +835,17 @@ func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent st
 	if err := orgSend(cmd, m, pool.Selector{ID: id}, text, from, agent); err != nil {
 		return err
 	}
+	return orgWaitReply(cmd, c, id, text, before.Cursor, timeout, cmd.OutOrStdout())
+}
+
+// orgWaitReply reads an org agent, from after the cursor (empty: from its start), until it has answered
+// text and settled, and prints the answer to w.
+func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, timeout time.Duration, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 	defer cancel()
 	unchanged, last := 0, -1
 	for {
-		res, err := c.Read(ctx, id, pool.ReadOptions{All: true, After: before.Cursor})
+		res, err := c.Read(ctx, id, pool.ReadOptions{All: true, After: after})
 		var perr *pool.Error
 		if errors.As(err, &perr) && perr.Code == "not_found" {
 			return fmt.Errorf("%s is no longer live", id)
@@ -852,7 +860,7 @@ func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent st
 			settled := status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
 			if reply, ok := pool.Reply(res.Entries, text); ok && settled {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s is %s\n", id, status)
-				printEntries(cmd.OutOrStdout(), reply)
+				printEntries(w, reply)
 				return nil
 			}
 		}

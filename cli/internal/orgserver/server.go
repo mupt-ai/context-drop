@@ -819,12 +819,22 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 			replyTo = c.machine + "/" + in.Agent
 		}
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.StartWait + time.Minute))
+	if in.Timeout < 0 || in.Timeout > pool.MaxStartTimeout {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to appear must be between 0 and %s", pool.MaxStartTimeout))
+		return
+	}
+	wait := pool.StartWaitFor(in.Timeout)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
 	// The machine decides who may start agents on it: by its owner, by machine, or by person.
 	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
-	out, perr := s.callFor(r.Context(), pool.StartWait, c.org, in.Machine, "start", pool.LocalStart{
+	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
+	method := pool.CallStart
+	if len(in.StartOptions.Names()) > 0 {
+		method = pool.CallStartWith
+	}
+	out, perr := s.callFor(r.Context(), wait, c.org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
-		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin,
+		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin, StartOptions: in.StartOptions,
 	})
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
 	if perr != nil {

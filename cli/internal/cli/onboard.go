@@ -668,7 +668,8 @@ const setupLong = "Set this machine up for Context Drop, or change how it is set
 	"     --share DIR (repeatable) also shares every agent working under DIR, and --share-all every agent.\n" +
 	"     --accept says who may message shared agents: org (the default), mine, or none. --allow-start\n" +
 	"     says who may start new agents here with `cdrop start --machine`: org, mine, machine names, or\n" +
-	"     people's IDs. Nobody may by default.\n" +
+	"     people's IDs. Nobody may by default. They choose the command line that starts the agent too\n" +
+	"     (start --command), so it is any program run as you.\n" +
 	"  3. Gives the agent harnesses installed here (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity)\n" +
 	"     Context Drop's tools (an MCP server, and for Pi an extension too), lets agents use them without\n" +
 	"     asking, and tells each session as it starts what Context Drop is for and who else is running.\n" +

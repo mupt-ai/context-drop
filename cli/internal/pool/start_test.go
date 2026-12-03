@@ -2,7 +2,13 @@ package pool
 
 import (
 	"context"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/agents"
 )
 
 type starterStub struct {
@@ -53,5 +59,84 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 				t.Fatalf("started = %d", len(local.started))
 			}
 		})
+	}
+}
+
+// tmuxMachine is a machine whose tmux opens every new pane as %9 and runs nothing in it, so the agent
+// never appears. ran is every command it was asked to run.
+func tmuxMachine(t *testing.T, m Machine) (Machine, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var ran []string
+	home := t.TempDir()
+	m.NewEnv = func() (*agents.Env, error) {
+		return &agents.Env{
+			Home:      home,
+			Getenv:    func(string) string { return "" },
+			Processes: func(context.Context) (map[int]agents.Process, error) { return map[int]agents.Process{}, nil },
+			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+				mu.Lock()
+				ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+				mu.Unlock()
+				if name == "tmux" && len(args) > 0 && (args[0] == "new-window" || args[0] == "split-window") {
+					return []byte("%9\twork\t1\n"), nil
+				}
+				return nil, nil
+			},
+		}, nil
+	}
+	m.Providers = func() []agents.Provider {
+		return slices.DeleteFunc(agents.Providers(), func(p agents.Provider) bool { return p.Kind() != agents.Claude })
+	}
+	return m, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(ran)
+	}
+}
+
+func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	own := Machine{Name: "devbox", LaunchIn: "herdr", LaunchCommand: "own {agent}", StartTimeout: 20 * time.Millisecond}
+
+	m, ran := tmuxMachine(t, own)
+	opts := StartOptions{In: "tmux", Command: "dari {agent}", Session: "work", Args: []string{"--model", "opus"}, Timeout: 30 * time.Millisecond}
+	res, err := m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix", StartOptions: opts})
+	if err != nil || res.Status != agents.LaunchNotRegistered {
+		t.Fatalf("start = %+v, %v", res, err)
+	}
+	want := "tmux new-window -t work: -n fix -c " + dir + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --model opus"
+	if !slices.Contains(ran(), want) {
+		t.Fatalf("ran %q, want %q", ran(), want)
+	}
+	if !slices.Equal(res.Applied, []string{"in", "command", "session", "args", "timeout"}) {
+		t.Fatalf("applied = %q", res.Applied)
+	}
+
+	// Left out, they are the machine's own: its launch_command, and here its tmux.
+	own.LaunchIn = "tmux"
+	m, ran = tmuxMachine(t, own)
+	res, err = m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix"})
+	if err != nil || len(res.Applied) != 0 || !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, "-- own claude") }) {
+		t.Fatalf("start = %+v, %v; ran %q", res, err, ran())
+	}
+
+	// An app needs someone at the machine to start the agent, so nothing is opened.
+	m, ran = tmuxMachine(t, own)
+	if _, err := m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, StartOptions: StartOptions{In: "desktop"}}); errCode(err) != "bad_request" || len(ran()) != 0 {
+		t.Fatalf("start --in desktop: %v; ran %q", err, ran())
+	}
+}
+
+func TestTheServerWaitsForALongerStartWithinTheClientsTimeout(t *testing.T) {
+	if StartWaitFor(0) != StartWait || StartWaitFor(30*time.Second) != StartWait {
+		t.Fatalf("the default minute waits %s", StartWaitFor(0))
+	}
+	if got := StartWaitFor(5 * time.Minute); got != 7*time.Minute {
+		t.Fatalf("a 5m start waits %s", got)
+	}
+	// The server writes its answer a minute after its wait at the latest, and a Client gives up at 16.
+	if got := StartWaitFor(time.Hour); got != StartWaitFor(MaxStartTimeout) || got+time.Minute >= 16*time.Minute {
+		t.Fatalf("an hour's start waits %s", got)
 	}
 }

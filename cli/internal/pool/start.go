@@ -4,15 +4,80 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
-// StartWait is how long the server waits for a machine to start an agent: the agent gets a minute to
-// appear, and the first message some more to be delivered.
+// StartWait is how long the server waits for a machine to start an agent with the default launch
+// timeout: the agent gets a minute to appear, and the first message some more to be delivered.
 const StartWait = 3 * time.Minute
+
+// MaxStartTimeout is the longest a caller may give an agent to appear on another machine
+// (StartOptions.Timeout). It keeps the server's wait for the start (StartWaitFor) inside the 16 minutes
+// a Client lets a call run.
+const MaxStartTimeout = 10 * time.Minute
+
+// StartWaitFor is how long the server waits for a machine to start an agent that gets timeout to appear:
+// that, and two minutes more for the first message, as StartWait gives the default minute.
+func StartWaitFor(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		return StartWait
+	}
+	return max(StartWait, min(timeout, MaxStartTimeout)+2*time.Minute)
+}
+
+// The calls that start an agent on a daemon. CallStartWith is CallStart with StartOptions: a daemon from
+// before them answers it unsupported, so it never starts an agent its own way when the caller asked for
+// another.
+const (
+	CallStart     = "start"
+	CallStartWith = "start_with"
+)
+
+// StartOptions are how the caller wants an agent started on another machine, as `cdrop start` takes them
+// on its own. Each one left empty is that machine's choice: its launch_in, its launch_command, a new
+// window, no arguments, and a minute to appear.
+type StartOptions struct {
+	// In is the multiplexer: tmux, herdr, or rex. The apps need a person there to start an agent.
+	In string `json:"in,omitempty"`
+	// Command is the command line that starts the agent instead of its bare executable; "{agent}"
+	// becomes the agent's name, so "dari {agent}" runs `dari claude`.
+	Command string `json:"command,omitempty"`
+	// Session, Window, and Pane name where in the multiplexer to open it (agents.Placement).
+	Session string `json:"session,omitempty"`
+	Window  string `json:"window,omitempty"`
+	Pane    string `json:"pane,omitempty"`
+	// Args go to the agent after its command.
+	Args []string `json:"args,omitempty"`
+	// Timeout bounds the wait for the agent to appear, up to MaxStartTimeout.
+	Timeout time.Duration `json:"timeout,omitempty"`
+}
+
+// Names are the options set, by the words StartResult.Applied uses: in, command, session, window, pane,
+// args, and timeout.
+func (o StartOptions) Names() []string {
+	var names []string
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"in", o.In != ""}, {"command", o.Command != ""}, {"session", o.Session != ""}, {"window", o.Window != ""},
+		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout > 0},
+	} {
+		if f.set {
+			names = append(names, f.name)
+		}
+	}
+	return names
+}
+
+// At is where in the multiplexer the options open the agent.
+func (o StartOptions) At() agents.Placement {
+	return agents.Placement{Session: o.Session, Window: o.Window, Pane: o.Pane}
+}
 
 // StartRequest is the input of `start`: an agent to start on another machine.
 type StartRequest struct {
@@ -29,6 +94,7 @@ type StartRequest struct {
 	From  string `json:"from,omitempty"`
 	// Agent is the starting agent's session on the calling machine, if an agent starts it.
 	Agent string `json:"agent,omitempty"`
+	StartOptions
 }
 
 // StartResult is what a remote start returns.
@@ -40,9 +106,12 @@ type StartResult struct {
 	Pane   string `json:"pane,omitempty"`
 	// Sent says whether the prompt was delivered.
 	Sent bool `json:"sent,omitempty"`
+	// Applied names the StartOptions the agent was started with (StartOptions.Names). A machine or
+	// server from before them leaves out what it did not pass on or use, which the caller checks.
+	Applied []string `json:"applied,omitempty"`
 }
 
-// LocalStart is the input of a "start" call to a daemon.
+// LocalStart is the input of a "start" or "start_with" call to a daemon.
 type LocalStart struct {
 	Kind    string `json:"kind"`
 	Dir     string `json:"dir,omitempty"`
@@ -53,6 +122,7 @@ type LocalStart struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`
+	StartOptions
 }
 
 // Starter is the optional part of a Local that starts agents.
@@ -164,6 +234,13 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if name == "" {
 		name = kind + "-" + filepath.Base(dir)
 	}
+	// What the caller names wins over this machine's launch_in and launch_command.
+	mux := strings.ToLower(in.In)
+	if mux != "" && !slices.Contains(agents.Multiplexers, mux) {
+		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s", in.In, strings.Join(agents.Multiplexers, ", "))
+	}
+	mux = firstNonEmpty(mux, m.LaunchIn)
+	command := firstNonEmpty(in.Command, m.LaunchCommand)
 	newEnv, providers := m.NewEnv, m.Providers
 	if newEnv == nil {
 		newEnv = agents.NewEnv
@@ -172,19 +249,22 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		providers = agents.Providers
 	}
 	timeout := m.StartTimeout
+	if in.Timeout > 0 {
+		timeout = min(in.Timeout, MaxStartTimeout)
+	}
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
-		Kind: kind, Dir: dir, Name: name, Mux: m.LaunchIn, Command: m.LaunchCommand,
+		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: in.Args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
-	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane}
+	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
 	if err != nil {
 		return out, Errorf("start_failed", "%v", err)
 	}
 	// Some agents get the prompt on their command line, so it is sent once they launch.
-	atLaunch := agents.PromptAtLaunch(kind, nil)
+	atLaunch := agents.PromptAtLaunch(kind, in.Args)
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {

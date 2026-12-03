@@ -183,7 +183,7 @@ func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
 			return nil, err
 		}
 		return d.Local.Seen(ctx, in)
-	case "start":
+	case CallStart, CallStartWith:
 		var in LocalStart
 		if err := json.Unmarshal(call.Input, &in); err != nil {
 			return nil, err

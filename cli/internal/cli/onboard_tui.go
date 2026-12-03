@@ -653,7 +653,7 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 	p := s.p
 	if s.starters == nil {
 		s.starters = &checkPage{title: "Who Can Start Agents Here?", confirm: "save",
-			details: []string{"Whoever you check can start a new agent here. It runs with its usual permissions in a new tmux, herdr, or rex pane, and is shared with the org. Leave everything unchecked to let nobody."}}
+			details: []string{"Whoever you check can start a new agent here. It runs with its usual permissions in a new tmux, herdr, or rex pane, and is shared with the org. They also choose the command that starts it, which can be any program run as you. Leave everything unchecked to let nobody."}}
 		add := func(it *checkItem, id string) {
 			it.checked = slices.Contains(p.share.allowStart, id)
 			s.starters.items = append(s.starters.items, it)
