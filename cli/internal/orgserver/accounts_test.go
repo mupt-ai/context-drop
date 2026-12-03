@@ -182,7 +182,7 @@ func TestAPersonStartsAnOrgAndInvitesPeople(t *testing.T) {
 	if code := a.call("POST", "orgs", false, map[string]string{"name": "sneaky"}, nil); code != http.StatusForbidden {
 		t.Fatalf("create org without the dashboard header: %d", code)
 	}
-	if orgs := a.me().Orgs; len(orgs) != 1 || orgs[0] != (OrgRole{ID: "lab", Role: "owner"}) {
+	if orgs := a.me().Orgs; len(orgs) != 1 || orgs[0] != (OrgRole{ID: "lab", Role: "owner", Name: "lab"}) {
 		t.Fatalf("Ada's orgs = %+v", orgs)
 	}
 
@@ -409,7 +409,7 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 		if code := b.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusOK {
 			t.Fatalf("%s joining through the machine: %d", who.Name, code)
 		}
-		want := OrgRole{ID: "acme", Role: []string{"owner", "member"}[i]}
+		want := OrgRole{ID: "acme", Role: []string{"owner", "member"}[i], Name: "acme"}
 		if orgs := b.me().Orgs; len(orgs) != 1 || orgs[0] != want {
 			t.Fatalf("%s's orgs = %+v, want %+v", who.Name, orgs, want)
 		}

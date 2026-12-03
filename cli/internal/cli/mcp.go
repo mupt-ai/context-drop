@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -106,17 +107,22 @@ var builtinTools = []map[string]any{
 			"question": map[string]any{"type": "string", "description": "the whole question"}}}},
 }
 
-func (s *mcpServer) modList(ctx context.Context) ([]mods.Summary, error) {
-	var list []mods.Summary
-	err := s.client.Post(ctx, "mods", struct{}{}, &list)
-	return list, err
+// builtinNames are the names of the tools the server has whatever the org's mods: the one list of them,
+// for the mods they win over and for the harness that is told about each tool by name (Muse Code).
+func builtinNames() []string {
+	names := make([]string, len(builtinTools))
+	for i, tool := range builtinTools {
+		names[i], _ = tool["name"].(string)
+	}
+	return names
 }
 
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	tools := append([]map[string]any{}, builtinTools...)
-	list, _ := s.modList(ctx)
+	list, _ := listMods(ctx, s.client)
+	names := builtinNames()
 	for _, m := range list {
-		if m.Name == "list" || m.Name == "read" || m.Name == "send" || m.Name == "ask" || m.Name == "slack_read" || m.Name == "linear_read" {
+		if slices.Contains(builtinNames(), m.Name) {
 			continue // a built-in name always wins
 		}
 		schema := map[string]any{}
@@ -125,6 +131,14 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
 		tools = append(tools, map[string]any{"name": m.Name, "description": "Mod: " + m.Description, "inputSchema": schema})
+		names = append(names, m.Name)
+	}
+	// Muse Code's rules name one tool each, so each tool listed needs its own. It reads them at every
+	// call: one written now is in place before the agent can call the tool.
+	if home, err := userHome(); err == nil {
+		if err := museAllowListed(musePolicy(home), names); err != nil {
+			fmt.Fprintln(os.Stderr, "context-drop: allowing its tools in Muse Code:", err)
+		}
 	}
 	return tools
 }
@@ -295,7 +309,7 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 // watchMods tells the agent when the org's mods change, so a new mod reaches it without a restart.
 func (s *mcpServer) watchMods(ctx context.Context) {
 	fingerprint := func() string {
-		list, err := s.modList(ctx)
+		list, err := listMods(ctx, s.client)
 		if err != nil {
 			return ""
 		}

@@ -90,11 +90,11 @@ func TestUnshareAllStopsFollowingEveryProcess(t *testing.T) {
 	if procs, _ := pool.LoadProcesses(home); len(procs) != 2 {
 		t.Fatalf("following %+v, want both agents' processes", procs)
 	}
-	if _, _, err := executeRoot(t, "unshare", "--all"); err != nil {
+	if _, _, err := executeRoot(t, "unshare", "--all-agents"); err != nil {
 		t.Fatal(err)
 	}
 	if procs, _ := pool.LoadProcesses(home); len(procs) != 0 {
-		t.Fatalf("following %+v after unshare --all", procs)
+		t.Fatalf("following %+v after unshare --all-agents", procs)
 	}
 }
 

@@ -11,6 +11,8 @@ import (
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/orgserver"
+
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // Setup with nobody to ask: every answer is a flag, and it never waits for a key.
@@ -27,6 +29,20 @@ func daemonArgsIn(t *testing.T) string {
 	return strings.Join(args, " ")
 }
 
+// foldersIn are the folders the machine shares by hand, as shared.json holds them.
+func foldersIn(t *testing.T, f *fakeMachine) []string {
+	t.Helper()
+	list, err := pool.LoadFolders(filepath.Join(f.home, ".context-drop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, folder := range list {
+		paths = append(paths, folder.Path)
+	}
+	return paths
+}
+
 func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "claude", "codex", "pi")
 	server, token := orgToJoin(t)
@@ -39,7 +55,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 		"✓ Joined acme as laptop\n",
 		"✓ Daemon running, sharing only agents you add, taking messages from anyone in the org\n",
 		"✓ Claude Code: MCP server (user scope, in ~/.claude.json)\n",
-		"✓ Codex: allow `context-drop reply` in ~/.codex/rules/context-drop.rules\n",
+		"✓ Codex: allow its commands in ~/.codex/rules/context-drop.rules\n",
 		"✓ Pi: extension in ~/.pi/agent/extensions/context-drop.ts\n",
 		"`context-drop share`",
 	} {
@@ -60,7 +76,7 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 			t.Errorf("did not run %q; ran:\n%s", want, ran)
 		}
 	}
-	if !strings.Contains(f.read(t, ".claude/settings.json"), replyRule) {
+	if !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[1]) {
 		t.Errorf("Claude Code does not allow reply")
 	}
 	if f.read(t, ".pi/agent/extensions/context-drop.ts") != string(agents.PiExtension) {
@@ -71,22 +87,24 @@ func TestSetupWithNoTerminalJoinsRunsTheDaemonAndSetsUpEveryHarness(t *testing.T
 func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 	for name, c := range map[string]struct {
 		flags []string
-		// daemon is the daemon's arguments, with CODE for the shared folder; "none" when no service is installed.
+		// daemon is the daemon's arguments; "none" when no service is installed. folder is set when the
+		// shared folder (CODE in the flags) should be kept with the added agents.
 		daemon string
+		folder bool
 		// ran and wrote are the harness commands run and the files written, each "!" for must not.
 		ran, wrote []string
 	}{
-		"every agent, from my machines only, into Claude Code alone, without the reply rule or the briefing": {
-			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply", "--no-briefing"},
+		"every agent, from my machines only, into Claude Code alone, with nothing but the tools": {
+			flags:  []string{"--share-all", "--accept", "mine", "--agents", "claude", "--no-reply", "--no-briefing", "--no-deliver"},
 			daemon: "--share-all --accept mine",
 			ran:    []string{"claude mcp add", "!codex mcp add"},
 			wrote:  []string{"!.claude/settings.json", "!.codex/rules/context-drop.rules"},
 		},
 		"a folder, read-only, no harnesses": {
 			flags:  []string{"--share", "CODE", "--accept", "none", "--no-agents"},
-			daemon: "--share CODE --accept none",
-			ran:    []string{"!mcp add"},
-			wrote:  []string{"!.codex/rules/context-drop.rules"},
+			daemon: "--accept none", folder: true,
+			ran:   []string{"!mcp add"},
+			wrote: []string{"!.codex/rules/context-drop.rules"},
 		},
 		"no daemon, and only the reply rule": {
 			flags:  []string{"--no-daemon", "--no-mcp"},
@@ -111,8 +129,11 @@ func TestSetupFlagsChooseWhatIsSharedAndWhichHarnessesChange(t *testing.T) {
 				if !os.IsNotExist(err) {
 					t.Errorf("a daemon service was installed: %v", err)
 				}
-			} else if got := daemonArgsIn(t); got != strings.ReplaceAll(c.daemon, "CODE", code) {
+			} else if got := daemonArgsIn(t); got != c.daemon {
 				t.Errorf("the daemon runs with %q, want %q", got, c.daemon)
+			}
+			if folders := foldersIn(t, f); c.folder != (len(folders) == 1 && folders[0] == code) || !c.folder && len(folders) > 0 {
+				t.Errorf("the machine shares the folders %v; want the one given: %v", folders, c.folder)
 			}
 			for _, want := range c.ran {
 				if cmd, not := strings.CutPrefix(want, "!"); strings.Contains(f.commands(), cmd) == not {
@@ -177,7 +198,7 @@ func TestSetupWithNoTerminalAndSomethingMissingChangesNothingAndPrintsTheCommand
 
 	// Changing a person's harness config takes their say-so, and the changes are listed for them.
 	_, _, err = executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token)
-	if err == nil || !strings.Contains(err.Error(), "  - Claude Code: allow `context-drop reply` in ~/.claude/settings.json\n") ||
+	if err == nil || !strings.Contains(err.Error(), "  - Claude Code: allow its tools and commands in ~/.claude/settings.json\n") ||
 		!strings.HasSuffix(err.Error(), "\n  context-drop setup --invite "+token+" --server "+server+" --name laptop --yes") {
 		t.Fatalf("setup with harness changes nobody agreed to: %v", err)
 	}
@@ -215,7 +236,7 @@ func TestSetupJSONGivesTheApprovalLinkAsSoonAsThereIsOneThenTheResult(t *testing
 	if d := done.Daemon; d == nil || !d.Installed || d.Sharing != "added" || d.Accept != "org" || d.Logs == "" {
 		t.Errorf("daemon = %s", lines[1])
 	}
-	if len(done.Agents) != 3 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
+	if len(done.Agents) != 4 || done.Agents[0].Harness != "claude" || done.Agents[0].Status != "added" || len(done.Failed) != 0 {
 		t.Errorf("agents = %s", lines[1])
 	}
 	// What a person reads goes to stderr, so stdout stays JSON; the line an agent relays is there.
@@ -256,5 +277,177 @@ func TestSetupOnASetUpMachineChangesOnlyWhatItIsTold(t *testing.T) {
 				t.Errorf("after --share-none the daemon runs with %q", got)
 			}
 		})
+	}
+}
+
+// Messages without asking: a Claude Code session that runs commands without asking holds every message
+// from a sender that does not state its permission mode, unless its settings say to accept them.
+
+// claudeInboundLine is what setup says it changes in Claude Code's settings to take messages.
+const claudeInboundLine = "Claude Code: take messages without asking (`crossSessionInbound` set to accept) in ~/.claude/settings.json\n"
+
+func TestSetupAgentsSetsClaudeCodeToTakeMessagesAndKeepsTheRestOfItsSettings(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "pi", "muse", "agy")
+	os.MkdirAll(f.path(".claude"), 0o755)
+	os.WriteFile(f.path(".claude/settings.json"), []byte(`{"model": "opus", "permissions": {"deny": ["Bash(rm:*)"], "defaultMode": "bypassPermissions"}, "env": {"EDITOR": "vi"}}`), 0o600)
+
+	out, stderr, err := executeRoot(t, "setup", "agents", "--agents", "claude", "--no-mcp")
+	if err != nil || !strings.Contains(out, "✓ "+claudeInboundLine) {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	settings := f.read(t, ".claude/settings.json")
+	var got struct {
+		Model       string `json:"model"`
+		Permissions struct {
+			Deny        []string `json:"deny"`
+			DefaultMode string   `json:"defaultMode"`
+		} `json:"permissions"`
+		Env     map[string]string `json:"env"`
+		Inbound string            `json:"crossSessionInbound"`
+	}
+	if err := json.Unmarshal([]byte(settings), &got); err != nil {
+		t.Fatalf("%v:\n%s", err, settings)
+	}
+	if got.Inbound != "accept" {
+		t.Errorf("crossSessionInbound = %q:\n%s", got.Inbound, settings)
+	}
+	if got.Model != "opus" || len(got.Permissions.Deny) != 1 || got.Permissions.Deny[0] != "Bash(rm:*)" || got.Permissions.DefaultMode != "bypassPermissions" || got.Env["EDITOR"] != "vi" {
+		t.Errorf("the rest of the settings changed:\n%s", settings)
+	}
+	// It is a top-level key, after the ones that were there, and the file keeps its mode.
+	if !strings.HasPrefix(settings, "{\n  \"model\": \"opus\",") || !strings.HasSuffix(settings, "  \"crossSessionInbound\": \"accept\"\n}\n") {
+		t.Errorf("the settings were reordered:\n%s", settings)
+	}
+	if info, err := os.Stat(f.path(".claude/settings.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the settings file's mode changed: %v, %v", info.Mode().Perm(), err)
+	}
+
+	// Once it says accept there is nothing left to do, and the file is not written again.
+	out, _, err = executeRoot(t, "setup", "agents", "--agents", "claude", "--no-mcp")
+	if err != nil || !strings.Contains(out, "Nothing to change") || f.read(t, ".claude/settings.json") != settings {
+		t.Errorf("setup agents again: %v\n%s\n%s", err, out, f.read(t, ".claude/settings.json"))
+	}
+
+	// No other harness has such a setting.
+	steps, err := harnessSteps("/opt/bin/context-drop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, s := range steps {
+		if s.Part == partDeliver {
+			kinds = append(kinds, s.Kind)
+			if !s.Done {
+				t.Errorf("the step is not done with accept in place: %s", s.What)
+			}
+		}
+	}
+	if strings.Join(kinds, ",") != "claude" {
+		t.Errorf("harnesses set to take messages = %v, want only claude", kinds)
+	}
+}
+
+func TestSetupSaysWhatItReplacesWhenClaudeCodeHoldsOrRefusesMessages(t *testing.T) {
+	for _, was := range []string{"hold", "refuse"} {
+		t.Run(was, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude")
+			os.MkdirAll(f.path(".claude"), 0o755)
+			before := `{"crossSessionInbound": "` + was + `", "model": "opus"}`
+			os.WriteFile(f.path(".claude/settings.json"), []byte(before), 0o600)
+			replaces := "Claude Code: take messages without asking (`crossSessionInbound` set to accept, replacing \"" + was + "\") in ~/.claude/settings.json\n"
+
+			// Asked by nobody, setup lists the change, the value it replaces included, and makes none.
+			_, _, err := executeRoot(t, "setup", "agents", "--no-mcp", "--no-reply", "--no-briefing")
+			if err == nil || !strings.Contains(err.Error(), "  - "+replaces) {
+				t.Fatalf("setup agents with nobody to ask: %v", err)
+			}
+			if got := f.read(t, ".claude/settings.json"); got != before {
+				t.Errorf("the settings changed before anyone agreed:\n%s", got)
+			}
+
+			out, stderr, err := executeRoot(t, "setup", "agents", "--no-mcp", "--no-reply", "--no-briefing", "--yes")
+			if err != nil || !strings.Contains(out, "✓ "+replaces) {
+				t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+			}
+			if got, want := f.read(t, ".claude/settings.json"), "{\n  \"crossSessionInbound\": \"accept\",\n  \"model\": \"opus\"\n}\n"; got != want {
+				t.Errorf("the settings:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestNoDeliverLeavesClaudeCodesSettingForMessagesAsItIs(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-deliver")
+	if err != nil || strings.Contains(out, "crossSessionInbound") {
+		t.Fatalf("setup agents --no-deliver: %v\n%s%s", err, out, stderr)
+	}
+	// The other parts are still set up in the same file.
+	if got := f.read(t, ".claude/settings.json"); strings.Contains(got, "crossSessionInbound") || !strings.Contains(got, claudeRules[0]) {
+		t.Errorf("the settings:\n%s", got)
+	}
+	// A person's own answer stays, and the command setup prints keeps the flag.
+	os.WriteFile(f.path(".claude/settings.json"), []byte(`{"crossSessionInbound": "hold"}`), 0o600)
+	_, _, err = executeRoot(t, "setup", "agents", "--no-deliver")
+	if err == nil || !strings.HasSuffix(err.Error(), "\n  context-drop setup agents --no-deliver --yes") || strings.Contains(err.Error(), "crossSessionInbound") {
+		t.Fatalf("setup agents --no-deliver with nobody to ask: %v", err)
+	}
+	if _, _, err := executeRoot(t, "setup", "agents", "--no-deliver", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if got := claudeInbound(f.path(".claude/settings.json")); got != "hold" {
+		t.Errorf("crossSessionInbound = %q, want it left as hold", got)
+	}
+}
+
+func TestSetupLeavesMessagesWithoutAskingOutOnAMachineThatTakesNoMessages(t *testing.T) {
+	for name, flags := range map[string][]string{"--accept none": {"--accept", "none"}, "--read-only": {"--read-only"}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude")
+			server, token := orgToJoin(t)
+			out, stderr, err := executeRoot(t, append([]string{"setup", "--server", server, "--name", "laptop", "--invite", token, "--yes"}, flags...)...)
+			if err != nil || strings.Contains(out, "crossSessionInbound") {
+				t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+			}
+			if got := f.read(t, ".claude/settings.json"); strings.Contains(got, "crossSessionInbound") || !strings.Contains(got, claudeRules[0]) {
+				t.Errorf("the settings:\n%s", got)
+			}
+			// `setup agents` goes by what the installed daemon takes.
+			if out, _, err := executeRoot(t, "setup", "agents", "--no-mcp", "--yes"); err != nil || !strings.Contains(out, "Nothing to change") {
+				t.Errorf("setup agents on a machine that takes no messages: %v\n%s", err, out)
+			}
+
+			// Once the machine takes messages, setup offers it like any part that is missing.
+			out, _, err = executeRoot(t, "setup", "--accept", "mine", "--no-mcp", "--yes")
+			if err != nil || !strings.Contains(out, "✓ "+claudeInboundLine) {
+				t.Fatalf("setup --accept mine: %v\n%s", err, out)
+			}
+			if got := claudeInbound(f.path(".claude/settings.json")); got != "accept" {
+				t.Errorf("crossSessionInbound = %q", got)
+			}
+		})
+	}
+}
+
+func TestClaudeInboundReadsWhatTheSettingsSay(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	for content, want := range map[string]string{
+		`{"crossSessionInbound": "accept"}`:             "accept",
+		`{"crossSessionInbound": "hold"}`:               "hold",
+		`{"crossSessionInbound": null}`:                 "",
+		`{"crossSessionInbound": true}`:                 "true",
+		`{"model": "opus"}`:                             "",
+		`{"nested": {"crossSessionInbound": "accept"}}`: "",
+		`not json`: "",
+		``:         "",
+		`{"crossSessionInbound": "accept", "model": "x"}`: "accept",
+	} {
+		os.WriteFile(f.path("settings.json"), []byte(content), 0o600)
+		if got := claudeInbound(f.path("settings.json")); got != want {
+			t.Errorf("claudeInbound of %s = %q, want %q", content, got, want)
+		}
+	}
+	if got := claudeInbound(f.path("missing.json")); got != "" {
+		t.Errorf("claudeInbound of a missing file = %q", got)
 	}
 }

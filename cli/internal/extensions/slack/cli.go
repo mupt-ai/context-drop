@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -26,7 +27,7 @@ func Send(cmd *cobra.Command, env extensions.CLI, target, text, from string, wai
 		return err
 	}
 	if len(out.Results) == 0 {
-		return fmt.Errorf("Slack returned no result")
+		return errors.New("Slack returned no result")
 	}
 	ref := out.Results[0].ID
 	fmt.Fprintf(cmd.ErrOrStderr(), "sent to %s via slack\n", ref)
@@ -149,10 +150,7 @@ func installCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Connecting org %s to Slack in your browser (the link expires in 30 minutes):\n", m.Org)
-			fmt.Fprintln(cmd.OutOrStdout(), out.URL)
-			if err := extensions.OpenBrowser(out.URL); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Open the link above yourself: %v\n", err)
-			}
+			extensions.ShowLink(cmd, out.URL, true)
 			return nil
 		},
 	}

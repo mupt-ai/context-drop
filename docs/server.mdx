@@ -42,12 +42,12 @@ Link expiry does not delete GCS objects. Add a lifecycle rule that deletes them 
 
 ```sh
 cat > lifecycle.json <<'JSON'
-{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 8}}]}
+{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 8, "matchesPrefix": ["drops/"]}}]}
 JSON
 gcloud storage buckets update gs://your-bucket --lifecycle-file=lifecycle.json
 ```
 
-Scope it with `"matchesPrefix": ["your-prefix/drops/"]` if the bucket holds anything else.
+With `CONTEXT_DROP_GCS_PREFIX` set, the prefix is `your-prefix/drops/`. Keep it scoped: the bucket also keeps the console's photos under `photos/` (people, machines and orgs), which must not expire. With local storage, photos are kept under `photos/` in the data directory.
 
 ## Run locally
 

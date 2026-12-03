@@ -151,23 +151,23 @@ func (e *Ext) install(org string) (Install, bool) {
 }
 
 // client is the org's Linear client, refreshing an OAuth token that is about to expire.
-func (e *Ext) client(ctx context.Context, org string) (Client, Install, *pool.Error) {
+func (e *Ext) client(ctx context.Context, org string) (Client, *pool.Error) {
 	in, ok := e.install(org)
 	if !ok {
-		return Client{}, in, pool.Errorf("not_found", "%v", ErrNotInstalled)
+		return Client{}, pool.Errorf("not_found", "%v", ErrNotInstalled)
 	}
 	if in.KeySealed != "" {
 		key, err := e.host.Unseal(in.KeySealed)
 		if err != nil {
-			return Client{}, in, pool.Errorf("internal", "%v", err)
+			return Client{}, pool.Errorf("internal", "%v", err)
 		}
-		return Client{Auth: key, URL: e.API}, in, nil
+		return Client{Auth: key, URL: e.API}, nil
 	}
 	tok, err := e.token(ctx, org)
 	if err != nil {
-		return Client{}, in, pool.Errorf("forbidden", "Linear sign-in expired; run `context-drop linear install` again: %v", err)
+		return Client{}, pool.Errorf("forbidden", "Linear sign-in expired; run `context-drop linear install` again: %v", err)
 	}
-	return Client{Auth: "Bearer " + tok, URL: e.API}, in, nil
+	return Client{Auth: "Bearer " + tok, URL: e.API}, nil
 }
 
 // token is an OAuth install's access token, refreshed when it has under five minutes left. The
@@ -293,8 +293,7 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		extensions.WriteError(w, http.StatusConflict, "exists", "Linear workspace "+who.OrgName+" is already connected to another org")
 		return
 	}
-	old, hadOld := e.install(c.Org)
-
+	old, _ := e.install(c.Org)
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -324,9 +323,7 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	if hadOld && old.WebhookID != "" {
-		e.deleteWebhook(r.Context(), old)
-	}
+	e.deleteWebhook(r.Context(), old)
 	e.host.Log().Info("linear connected", "org", c.Org, "workspace", who.OrgID, "by", c.Machine)
 	e.host.Connection(r, c.Org, c.Machine, "Linear", who.OrgName, true)
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"workspace": who.OrgName, "user": who.UserName})
@@ -392,7 +389,7 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 
 // Send comments on an issue. When an agent sends, later comments on the issue are pushed to it.
 func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
-	cl, _, perr := e.client(ctx, c.Org)
+	cl, perr := e.client(ctx, c.Org)
 	if perr != nil {
 		return pool.SendResult{}, perr
 	}
@@ -467,7 +464,7 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	if !extensions.Decode(w, r, &in) {
 		return
 	}
-	cl, _, perr := e.client(r.Context(), c.Org)
+	cl, perr := e.client(r.Context(), c.Org)
 	if perr != nil {
 		extensions.Fail(w, perr)
 		return
@@ -572,11 +569,17 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	in, ok := e.install(org)
 	if !ok {
-		return extensions.Summary{Title: "Linear", Setup: "context-drop linear install"}
+		// With the server's Linear app, an owner connects it from the dashboard; without one, the CLI
+		// asks for an API key.
+		return extensions.Summary{Title: "Linear", Setup: "context-drop linear install", Connect: e.oauth()}
 	}
 	detail := in.Name
 	if in.UserName != "" {
 		detail += " · as " + in.UserName
 	}
-	return extensions.Summary{Title: "Linear", Connected: true, Detail: detail}
+	facts := []extensions.Fact{{Label: "Workspace", Value: in.Name}}
+	if in.UserName != "" {
+		facts = append(facts, extensions.Fact{Label: "Comments As", Value: in.UserName})
+	}
+	return extensions.Summary{Title: "Linear", Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
 }

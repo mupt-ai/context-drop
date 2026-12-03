@@ -310,6 +310,14 @@ type MachineInfo struct {
 	Node string `json:"node,omitempty"`
 	// Removable is set when whoever asked for the list may remove the machine.
 	Removable bool `json:"removable,omitempty"`
+	// The console's list says what picture a machine shows: Photo is where the page finds it, empty
+	// for the default computer. PhotoSource is "person" when it follows the photo of PhotoPerson, an
+	// ID of someone in the org, "upload" for one uploaded for it, or "laptop" or "server" for one of
+	// the page's drawings, which has no Photo. PhotoEditable is set when whoever asked may change it.
+	Photo         string `json:"photo,omitempty"`
+	PhotoSource   string `json:"photo_source,omitempty"`
+	PhotoPerson   string `json:"photo_person,omitempty"`
+	PhotoEditable bool   `json:"photo_editable,omitempty"`
 }
 
 // Machines lists the org's machines.

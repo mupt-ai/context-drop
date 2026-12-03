@@ -146,23 +146,15 @@ func asPoolError(err error) *pool.Error {
 // state seals what an OAuth round trip is for ("install" a workspace, or "connect" a person), the org
 // and machine that asked, and when the request expires, so Slack hands it back unchanged and unread.
 func (e *Ext) state(kind, org, machine string, exp time.Time) (string, error) {
-	return e.host.Seal(kind + "\n" + org + "\n" + machine + "\n" + strconv.FormatInt(exp.Unix(), 10))
+	return extensions.SealState(e.host, exp, kind, org, machine)
 }
 
 func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
-	raw, err := e.host.Unseal(state)
-	if err != nil {
+	f, ok := extensions.OpenState(e.host, state, 3)
+	if !ok {
 		return "", "", "", false
 	}
-	parts := strings.Split(raw, "\n")
-	if len(parts) != 4 {
-		return "", "", "", false
-	}
-	exp, err := strconv.ParseInt(parts[3], 10, 64)
-	if err != nil || time.Now().After(time.Unix(exp, 0)) {
-		return "", "", "", false
-	}
-	return parts[0], parts[1], parts[2], true
+	return f[0], f[1], f[2], true
 }
 
 // installURL is where a person approves installing the org's app into its workspace.
@@ -198,6 +190,9 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 }
 
 func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
+	if e.host.HandOff(w, r) {
+		return
+	}
 	page := func(status int, title, body string) {
 		extensions.Page(w, status, title, "<p>"+html.EscapeString(body)+"</p>")
 	}
@@ -207,46 +202,84 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	kind, org, machine, ok := e.checkState(r.URL.Query().Get("state"))
 	if !ok {
-		page(http.StatusBadRequest, "Link expired", "Run `context-drop slack install` again for a fresh link.")
+		page(http.StatusBadRequest, "Link expired", "Run the command again for a fresh link.")
 		return
 	}
 	if kind == "connect" {
 		e.finishConnect(w, r, org, machine)
 		return
 	}
-	app, err := e.appFor(org)
+	team, linked, err := e.installFrom(r, org, machine, r.URL.Query().Get("code"))
 	if err != nil {
-		page(http.StatusNotFound, "Not connected", err.Error())
-		return
-	}
-	got, err := Exchange(r.Context(), e.API, app.ClientID, app.ClientSecret, r.URL.Query().Get("code"), e.redirect())
-	if err != nil {
-		page(http.StatusBadGateway, "Not connected", err.Error())
-		return
-	}
-	in := Workspace{Org: org, TeamID: got.TeamID, TeamName: got.TeamName, BotUserID: got.BotUserID, InstalledBy: machine}
-	if app.Own {
-		in.AppID = app.AppID
-		if in.SigningSealed, err = e.host.Seal(app.SigningSecret); err != nil {
-			page(http.StatusInternalServerError, "Not connected", err.Error())
-			return
-		}
-	}
-	if err := e.install(in, got.Token); err != nil {
 		page(http.StatusConflict, "Not connected", err.Error())
 		return
 	}
-	e.host.Log().Info("slack connected", "org", org, "team", got.TeamID, "by", machine)
-	e.host.Connection(r, org, machine, "Slack", got.TeamName, true)
-	// Whoever approved the install is linked too, so they can answer agents right away.
-	linked := ""
-	if got.InstallerID != "" {
-		name := e.userName(r.Context(), Client{Token: got.Token, Base: e.API}, org, got.InstallerID)
-		if err := e.addMember(Member{Org: org, UserID: got.InstallerID, Name: name, AddedBy: machine}); err == nil {
-			linked = " You (" + name + ") are linked, so agents can reach you."
+	if linked != "" {
+		linked = " You (" + linked + ") are linked, so agents can reach you."
+	}
+	page(http.StatusOK, "Slack connected", fmt.Sprintf("Workspace %s is connected to org %s.%s Anyone in the workspace can now answer agents. You can close this tab.", team, org, linked))
+}
+
+// installFrom trades an install's code for the bot token in the workspace it was approved in, and
+// connects the org to it, as by: a machine, or a person in the dashboard. Whoever approved it in Slack
+// is linked too, so they can answer agents right away; it returns their name, and the workspace's.
+func (e *Ext) installFrom(r *http.Request, org, by, code string) (team, linked string, err error) {
+	app, err := e.appFor(org)
+	if err != nil {
+		return "", "", err
+	}
+	got, err := Exchange(r.Context(), e.API, app.ClientID, app.ClientSecret, code, e.redirect())
+	if err != nil {
+		return "", "", err
+	}
+	in := Workspace{Org: org, TeamID: got.TeamID, TeamName: got.TeamName, BotUserID: got.BotUserID, InstalledBy: by}
+	if app.Own {
+		in.AppID = app.AppID
+		if in.SigningSealed, err = e.host.Seal(app.SigningSecret); err != nil {
+			return "", "", err
 		}
 	}
-	page(http.StatusOK, "Slack connected", fmt.Sprintf("Workspace %s is connected to org %s.%s Anyone in the workspace can now answer agents. You can close this tab.", got.TeamName, org, linked))
+	if err := e.install(in, got.Token); err != nil {
+		return "", "", err
+	}
+	e.host.Log().Info("slack connected", "org", org, "team", got.TeamID, "by", by)
+	e.host.Connection(r, org, by, "Slack", got.TeamName, true)
+	if got.InstallerID != "" {
+		name := e.userName(r.Context(), Client{Token: got.Token, Base: e.API}, org, got.InstallerID)
+		if err := e.addMember(Member{Org: org, UserID: got.InstallerID, Name: name, AddedBy: by}); err == nil {
+			linked = name
+		}
+	}
+	return got.TeamName, linked, nil
+}
+
+// ConnectURL implements extensions.Connecter. An owner installs the org's own app (`slack setup`
+// makes it) from the dashboard when the workspace doesn't have it yet. The server's shared app is left
+// to the CLI: which app an org should start on is not settled here.
+func (e *Ext) ConnectURL(org, state string) (string, bool) {
+	if !e.canInstall(org) {
+		return "", false
+	}
+	app, err := e.appFor(org)
+	if err != nil {
+		return "", false
+	}
+	return AuthorizeURL(app.ClientID, e.redirect(), state), true
+}
+
+// FinishConnect implements extensions.Connecter.
+func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
+	_, _, err := e.installFrom(r, org, by, code)
+	return err
+}
+
+// canInstall reports whether the org has its own app that its workspace has not installed.
+func (e *Ext) canInstall(org string) bool {
+	st, err := e.get(org)
+	if err != nil || st.App == nil {
+		return false
+	}
+	return len(st.Installs) == 0 || st.Installs[0].AppID != st.App.AppID
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -963,17 +996,29 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
-	var failed []string
+	var failed, gone []string
 	for _, id := range agents {
-		if perr := e.host.Deliver(ctx, org, id, text, member.Name+" on Slack"); perr != nil {
+		perr := e.host.Deliver(ctx, org, id, text, member.Name+" on Slack")
+		switch {
+		case perr == nil:
+		case perr.Code == "not_found":
+			// The agent has ended. Say so once and stop routing here, rather than on every reply.
+			gone = append(gone, id)
+		default:
 			e.host.Log().Info("slack delivery failed", "org", org, "agent", id, "err", perr.Message)
 			failed = append(failed, fmt.Sprintf("`%s` (%s)", id, perr.Message))
 		}
 	}
+	if len(gone) > 0 {
+		if err := e.unroute(org, ev.Channel, ev.ThreadTS, dm, gone); err != nil {
+			e.host.Log().Warn("slack unroute", "err", err)
+		}
+		notice(endedNotice(gone, len(gone) == len(agents)))
+	}
 	if len(failed) > 0 {
 		notice("Not delivered to " + strings.Join(failed, ", ") + ".")
 	}
-	if len(failed) < len(agents) {
+	if len(failed)+len(gone) < len(agents) {
 		_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": "eyes"})
 	}
 }
@@ -990,36 +1035,84 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	if st.App != nil {
 		out.Link, out.LinkText = "https://api.slack.com/apps/"+st.App.AppID+"/general", "Edit App"
 	}
+	app := "" // the app the workspace has, as the dashboard names it
+	// An owner installs the org's own app from the dashboard, as `slack install` does.
+	out.Connect = e.canInstall(org)
 	switch {
+	case werr != nil && !errors.Is(werr, ErrNotInstalled):
+		// Installed, but the token can't be read: agents can't reach Slack, and installing again won't
+		// help until the server has its key back.
+		out.Detail = in.TeamName + " · the server can't read its Slack token (was CONTEXT_DROP_TOKEN_KEY changed?)"
+		out.Connect = false
+		return out
 	case werr == nil && in.AppID == "":
 		out.Connected = true
 		out.Detail = in.TeamName + " · shared app"
+		app = "Shared App"
 		out.Setup = "context-drop slack setup --name 'Your Agents'"
+		out.SetupNote = "Optional: make the org its own Slack app, with a name and picture you choose."
 		if st.App != nil {
 			out.Setup = "context-drop slack install"
+			out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 		}
 	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
 		out.Connected = true
 		out.Detail = fmt.Sprintf("%s · “%s” not installed yet", in.TeamName, st.App.Name)
 		out.Setup = "context-drop slack install"
+		out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 	case werr == nil:
 		out.Connected = true
 		out.Detail = in.TeamName
 		if st.App != nil {
 			out.Detail += fmt.Sprintf(" · “%s”", st.App.Name)
+			app = st.App.Name
 		}
 	case st.App != nil:
 		out.Detail = fmt.Sprintf("“%s” not installed yet", st.App.Name)
 		out.Setup = "context-drop slack install"
+		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
 		out.Setup = "context-drop slack setup --name 'Your Agents'"
 	}
 	if out.Connected {
+		reach := "Anyone in the Workspace"
 		if in.Restricted {
 			out.Detail += " · linked people only"
+			reach = "Linked People Only"
 		} else {
 			out.Detail += " · open to the workspace"
 		}
+		out.Facts = []extensions.Fact{{Label: "Workspace", Value: in.TeamName}}
+		if app != "" {
+			out.Facts = append(out.Facts, extensions.Fact{Label: "App", Value: app})
+		}
+		out.Facts = append(out.Facts, extensions.Fact{Label: "Who Reaches Agents", Value: reach})
+		out.Since, out.By = in.InstalledAt, in.InstalledBy
 	}
 	return out
+}
+
+// notInstalled says the org's own app is made but not in the workspace, or in none yet.
+func notInstalled(app, team string) string {
+	if team == "" {
+		return fmt.Sprintf("“%s” isn't installed in a workspace yet.", app)
+	}
+	return fmt.Sprintf("“%s” isn't installed in %s yet.", app, team)
+}
+
+// endedNotice tells a person, once, that agents in their conversation have ended; all is set when
+// no agent is left there to hear them.
+func endedNotice(gone []string, all bool) string {
+	names := make([]string, len(gone))
+	for i, id := range gone {
+		names[i] = "`" + id + "`"
+	}
+	who, verb := strings.Join(names, ", "), "has"
+	if len(gone) > 1 {
+		verb = "have"
+	}
+	if all {
+		return fmt.Sprintf("%s %s ended, so no agent will see replies here.", who, verb)
+	}
+	return fmt.Sprintf("%s %s ended and won't see replies here; the other agents still will.", who, verb)
 }

@@ -55,12 +55,6 @@ func NewRuntime(deno string) (*Runtime, error) {
 	return &Runtime{deno: deno, dir: dir, MemoryMB: 256}, nil
 }
 
-// Library is the source of `@contextdrop/mod`, for editors and type checking.
-func Library() []byte {
-	b, _ := jsFiles.ReadFile("js/mod.ts")
-	return b
-}
-
 // API is how a running mod reaches the server.
 type API struct {
 	Base  string `json:"base"`
