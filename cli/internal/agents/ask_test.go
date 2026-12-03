@@ -125,6 +125,27 @@ func TestAskIsAnsweredFromAnOpenCodeSessionsContext(t *testing.T) {
 	lacks(t, call, "You may read files")
 }
 
+// An OpenCode off the PATH answers too: the one its service runs, as list, read, and send use.
+func TestAskFindsOpenCodeOffThePath(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var ran []string
+	env := &Env{
+		Getenv: func(string) string { return "" },
+		Processes: func(context.Context) (map[int]Process, error) {
+			return map[int]Process{1: {PID: 1, Command: "/Users/x/.opencode/bin/opencode serve --service"}}, nil
+		},
+		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			ran = append([]string{name}, args...)
+			return []byte(`{"data":{"text":"It does."}}`), nil
+		},
+	}
+	s := Session{ID: "oc-1a2b3c4d", Agent: OpenCode, NativeID: "ses_1"}
+	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{})
+	if err != nil || got != "It does." || len(ran) == 0 || ran[0] != "/Users/x/.opencode/bin/opencode" {
+		t.Fatalf("answer = %q, %v; ran %v", got, err, ran)
+	}
+}
+
 // A session that cannot be copied has its transcript read, by its own program when that can.
 func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
