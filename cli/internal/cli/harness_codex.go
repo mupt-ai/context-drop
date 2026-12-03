@@ -101,7 +101,8 @@ func codexConfigRuns(config, command string) bool {
 	}
 	// A hook added before the CLI was named cdrop still runs, through the link left beside it.
 	for _, line := range strings.Split(string(data), "\n") {
-		if isBriefingHook(strings.TrimRight(strings.TrimSpace(line), `"'`)) {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(key) == "command" && isBriefingHook(strings.Trim(strings.TrimSpace(value), `"'`)) {
 			return true
 		}
 	}
