@@ -210,15 +210,18 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	if err := m.submit(ctx, env, *s.Location, text); err != nil {
 		return err
 	}
+	// The message is in once Enter is pressed: the keys after it only hurry it along, so a key that
+	// fails leaves it queued for the end of the turn, and the send still succeeded. Reporting an error
+	// here would have the sender send it again.
 	for _, key := range after {
 		// Let the UI take the Enter before the next key.
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil
 		case <-time.After(300 * time.Millisecond):
 		}
-		if err := m.press(ctx, env, *s.Location, key); err != nil {
-			return err
+		if m.press(ctx, env, *s.Location, key) != nil {
+			return nil
 		}
 	}
 	return nil
