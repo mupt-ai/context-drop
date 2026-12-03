@@ -211,6 +211,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
 	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
+	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.handleStart))
 	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
@@ -849,6 +850,45 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	var res pool.AskResult
 	_ = json.Unmarshal(out, &res)
 	s.answerMessage(c.org, kept, res.Answer, nil)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+// handleStart starts an agent on another machine. Only machines may: the target decides whether it lets
+// the org start agents at all, and whose machines it takes them from, as it does for messages.
+func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
+	if !machinesOnly(w, c) {
+		return
+	}
+	var in pool.StartRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	if !pool.ValidMachineName(in.Machine) {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not a machine name", in.Machine))
+		return
+	}
+	if strings.TrimSpace(in.Kind) == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "name the agent to start, such as claude or codex")
+		return
+	}
+	replyTo := ""
+	if in.Agent != "" {
+		if _, _, ok := pool.SplitID(c.machine + "/" + in.Agent); ok {
+			replyTo = c.machine + "/" + in.Agent
+		}
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.StartWait + time.Minute))
+	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine)}
+	out, perr := s.callFor(r.Context(), pool.StartWait, c.org, in.Machine, "start", pool.LocalStart{
+		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
+		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin,
+	})
+	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
+	if perr != nil {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }

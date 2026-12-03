@@ -288,6 +288,12 @@ func (c Client) Name(ctx context.Context, prompt string) (string, error) {
 	return out.Name, c.call(ctx, "name", NameRequest{Prompt: prompt}, &out)
 }
 
+// Start starts an agent on another machine, if that machine lets the org start agents.
+func (c Client) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	var out StartResult
+	return out, c.Post(ctx, "start", req, &out)
+}
+
 // Post calls any org endpoint by path, such as "mods/deploy" or "call/standup". Mods can run for up
 // to 15 minutes, so it waits longer than the other calls.
 func (c Client) Post(ctx context.Context, path string, in, out any) error {

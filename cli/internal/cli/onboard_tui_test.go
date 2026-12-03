@@ -34,6 +34,7 @@ const (
 	pageShare    = "Which Agents Can Your Org Reach?"
 	pageFolders  = "Which Folders?"
 	pageAccept   = "Who Can Message Your Agents?"
+	pageStart    = "Let Other Machines Start Agents Here?"
 	pageHarness  = "Set Up Your Agents"
 	pageLaunch   = "Where Should New Agents Open?"
 	pageReview   = "Ready to Set Up"
@@ -53,6 +54,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 		{pageShare, "3"},                  // the agents in some folders
 		{pageFolders, enter},              // ~/code is offered, because an agent works there, and checked
 		{pageAccept, "2"},                 // only my machines may message them
+		{pageStart, enter},                // no: only I start agents here
 		{pageHarness, down + tab + enter}, // not Codex
 	}
 	// Up to the last look, where the terminal goes away: the machine is in the org, as the page said it
@@ -234,7 +236,7 @@ func TestSetupPagesOpenOnWhatTheMachineSharesNow(t *testing.T) {
 	}
 	before := f.commands()
 	// Enter on every page keeps what each opened on.
-	_, screen, err := atTerminal(t, []press{{"Context Drop on box", enter}, {pageShare, enter}, {pageAccept, enter}, {pageNoChange, enter}, {pageDone, enter}}, "setup")
+	_, screen, err := atTerminal(t, []press{{"Context Drop on box", enter}, {pageShare, enter}, {pageAccept, enter}, {pageStart, enter}, {pageNoChange, enter}, {pageDone, enter}}, "setup")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
@@ -260,6 +262,7 @@ func TestSetupPagesWithNoFolderCheckedShareOnlyAddedAgents(t *testing.T) {
 		{pageShare, enter},         // opens on the folders it shares now
 		{pageFolders, tab + enter}, // ~/code, unchecked
 		{pageAccept, enter},
+		{pageStart, enter},
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "setup")
@@ -307,7 +310,9 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{"Context Drop on laptop", enter},
 		{pageShare, enter},
 		{pageAccept, "1"},
+		{pageStart, enter},
 		{pageHarness, esc},
+		{pageStart, esc},
 		{pageAccept, "3"},
 		{pageHarness, enter},
 		{pageNoChange, enter},
@@ -322,6 +327,7 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{"Context Drop on laptop", enter},
 		{pageShare, enter},
 		{pageAccept, "2"},
+		{pageStart, enter},
 		{pageHarness, down + down + down + down + tab + enter},
 		{pageReview, enter},
 		{pageDone, enter},
@@ -335,6 +341,7 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{"Context Drop on laptop", enter},
 		{pageShare, enter},
 		{pageAccept, enter},
+		{pageStart, enter},
 		{pageHarness, enter},
 		{pageReview, enter},
 		{pageDone, enter},
@@ -549,6 +556,7 @@ func TestAddAgentsSaysHowManyItChangesAndTakesOffWhatIsUnchecked(t *testing.T) {
 		{"Context Drop on box", enter},
 		{pageShare, enter},
 		{pageAccept, enter},
+		{pageStart, enter},
 		{pageNoChange, enter},
 		{"Add Agents to acme?", tab + down + tab + enter}, // tab on both: one comes off, the other goes on
 		{pageDone, enter},

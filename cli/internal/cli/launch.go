@@ -16,7 +16,7 @@ import (
 )
 
 func newStartCommand() *cobra.Command {
-	var dir, name, in, command, prompt string
+	var dir, name, in, command, prompt, machine string
 	var at agents.Placement
 	var wait, asJSON, trust, share bool
 	var timeout, waitTimeout time.Duration
@@ -38,6 +38,9 @@ func newStartCommand() *cobra.Command {
 			"--prompt sends a first message once the agent is up (OpenCode, Codex, and Antigravity receive it on their\n" +
 			"command line, because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
 			"up, as `context-drop share` does.\n\n" +
+			"--machine NAME starts it on another machine in the org instead, if that machine's owner allowed it with\n" +
+			"`context-drop setup --allow-start`. --cwd is then a path there (default: its home folder), and that machine\n" +
+			"picks the multiplexer and shares the agent, so it prints an ID you can read and message from here.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
 			"             the Claude desktop app: a new session in --cwd with --prompt filled into its composer\n" +
@@ -57,6 +60,15 @@ func newStartCommand() *cobra.Command {
 				agentArgs = args[1:]
 			} else if len(args) > 1 {
 				return fmt.Errorf("unexpected arguments %q; put agent arguments after --", args[1:])
+			}
+			if machine != "" {
+				m, err := orgMembership()
+				if err != nil {
+					return err
+				}
+				if machine != m.Machine {
+					return startRemote(cmd, m, pool.StartRequest{Machine: machine, Kind: kind, Dir: dir, Name: name, Prompt: prompt, Trust: trust, Agent: callerAgent(cmd.Context())}, agentArgs, asJSON)
+				}
 			}
 			abs, err := filepath.Abs(firstNonEmptyString(dir, "."))
 			if err != nil {
@@ -175,6 +187,7 @@ func newStartCommand() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&machine, "machine", "", "start it on this machine in the org, if that machine allows it (setup --allow-start)")
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
 	cmd.Flags().StringVar(&name, "name", "", "label for the window, tab, or block (default: AGENT-DIRNAME)")
 	cmd.Flags().StringVar(&in, "in", "", "multiplexer (tmux, herdr, rex) or app (desktop, t3, conductor) to start the agent in")
@@ -190,6 +203,52 @@ func newStartCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the launch result as JSON")
 	cmd.Flags().BoolVar(&share, "share", false, "add the agent to the org's network once it is up, as context-drop share does")
 	return cmd
+}
+
+// startRemote starts an agent on another machine in the org. That machine picks the multiplexer and the
+// command line, and shares the agent so it can be read and messaged here.
+func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, agentArgs []string, asJSON bool) error {
+	for _, f := range []string{"in", "session", "window", "pane", "command", "wait", "share", "timeout", "wait-timeout"} {
+		if cmd.Flags().Changed(f) {
+			return fmt.Errorf("--%s works only on this machine; --machine %s chooses where and how to start it", f, req.Machine)
+		}
+	}
+	if len(agentArgs) > 0 {
+		return fmt.Errorf("agent arguments work only on this machine")
+	}
+	if req.Dir != "" && !strings.HasPrefix(req.Dir, "/") {
+		return fmt.Errorf("--cwd must be an absolute path on %s", req.Machine)
+	}
+	res, err := (pool.Client{Membership: m}).Start(cmd.Context(), req)
+	if err != nil {
+		return err
+	}
+	where := req.Machine
+	if res.Mux != "" {
+		where = fmt.Sprintf("%s %s pane %s", req.Machine, res.Mux, res.Pane)
+	}
+	switch {
+	case res.ID == "":
+		fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s, but it has not appeared yet (%s)\n", req.Kind, where, res.Status)
+	case res.Status != agents.LaunchRegistered:
+		fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s, but it is %s; someone at %s has to finish it\n", res.ID, where, res.Status, req.Machine)
+	default:
+		fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s\n", res.ID, where)
+		if res.Sent {
+			fmt.Fprintln(cmd.ErrOrStderr(), "sent the prompt")
+		}
+	}
+	if asJSON {
+		if err := writeJSON(cmd.OutOrStdout(), res); err != nil {
+			return err
+		}
+	} else if res.ID != "" {
+		fmt.Fprintln(cmd.OutOrStdout(), res.ID)
+	}
+	if req.Prompt != "" && !res.Sent {
+		return fmt.Errorf("the prompt was not sent to %s", firstNonEmptyString(res.ID, req.Kind+" on "+req.Machine))
+	}
+	return nil
 }
 
 // shareStarted puts a session start just made on the org's network.

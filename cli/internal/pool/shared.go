@@ -23,6 +23,9 @@ type Shared struct {
 	Machine string
 	// Accept is AcceptOrg (the default when empty), AcceptMine, or AcceptNone.
 	Accept string
+	// AllowStart lets the machines Accept takes messages from start new agents here. Off unless the
+	// machine's owner turns it on.
+	AllowStart bool
 }
 
 // Why an agent is shared, as SharedBy reports it.

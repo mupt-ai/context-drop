@@ -128,6 +128,7 @@ func (s *setupPages) steps() []pageStep {
 		{"share", func() bool { return daemon() && !p.shareFromFlags }, s.share},
 		{"folders", func() bool { return daemon() && !p.shareFromFlags && !p.share.all && !p.share.none }, s.askFolders},
 		{"accept", func() bool { return daemon() && !p.acceptFromFlags }, s.accept},
+		{"start", func() bool { return daemon() && !p.allowStartFromFlags && p.takesMessages() }, s.allowStart},
 		{"agents", before(func() bool {
 			return len(p.kinds) > 0 && len(f.agents.only) == 0 && !f.agents.noMCP && !f.agents.noReply && !f.agents.noBrief && !f.agents.noDeliver
 		}), s.askHarnesses},
@@ -635,7 +636,41 @@ func (s *setupPages) accept(first bool) (nav, error) {
 				s.deliver.checked = p.deliver
 			}
 		}
+		if !p.takesMessages() && !p.allowStartFromFlags {
+			p.share.allowStart = false
+		}
 		s.t.step("accept", "Taking "+acceptPhrases[p.share.acceptance()])
+	}
+	return n, nil
+}
+
+// allowStart asks whether the machines this one takes messages from may start new agents here. No is
+// first, and the answer unless the machine already allows it.
+func (s *setupPages) allowStart(first bool) (nav, error) {
+	p := s.p
+	who := "anyone in the org"
+	if p.share.acceptance() == pool.AcceptMine {
+		who = "your own machines"
+	}
+	cursor := 0
+	if p.share.allowStart {
+		cursor = 1
+	}
+	page := &choicePage{title: "Let Other Machines Start Agents Here?", esc: escFor(first), cursor: cursor,
+		details: []string{"A started agent runs here with its usual permissions, in a new tmux, herdr, or rex pane, and is shared with the org."},
+		options: []option{
+			{label: "No", desc: "only you start agents here"},
+			{label: "Yes", desc: "agents on " + who + " can start them"},
+		}}
+	s.t.unstep("start")
+	n := s.t.run(page)
+	if n == navNext {
+		p.share.allowStart = page.cursor == 1
+		if p.share.allowStart {
+			s.t.step("start", "Letting "+who+" start agents here")
+		} else {
+			s.t.step("start", "Only you start agents here")
+		}
 	}
 	return n, nil
 }
