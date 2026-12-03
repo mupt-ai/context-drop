@@ -550,6 +550,56 @@ func TestOpenCodeLiveRuleAndSend(t *testing.T) {
 	}
 }
 
+// The daemon runs with the PATH it was installed with, which often lacks ~/.opencode/bin, where
+// OpenCode's installer puts the command. It runs the service's own executable then, or the installer's.
+func TestOpenCodeIsFoundOffThePath(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	sessions := func(h *fakeHost) []string {
+		h.respond = func(args []string) ([]byte, error) {
+			switch path := args[3]; {
+			case path == "/api/session/active":
+				return []byte(`{"data":{"ses_busy":{"type":"running"}}}`), nil
+			case strings.Contains(path, "parentID="):
+				return []byte(`{"data":[]}`), nil
+			case strings.HasPrefix(path, "/api/session?"):
+				return []byte(`{"data":[{"id":"ses_busy","time":{"created":1,"updated":1},"location":{"directory":"/w"}}]}`), nil
+			}
+			return nil, fmt.Errorf("unexpected %v", args)
+		}
+		var ids []string
+		for _, s := range Discover(context.Background(), h.env(), []Provider{openCodeProvider{}}).Sessions {
+			ids = append(ids, s.NativeID)
+		}
+		return ids
+	}
+
+	h := newFakeHost(t)
+	h.procs[1] = Process{PID: 1, Command: "/Users/x/.opencode/bin/opencode serve --service"}
+	if got := sessions(h); strings.Join(got, ",") != "ses_busy" {
+		t.Fatalf("sessions = %v", got)
+	}
+	if got := h.commands[0][0]; got != "/Users/x/.opencode/bin/opencode" {
+		t.Fatalf("ran %q", got)
+	}
+
+	// A service started by name: the installer's command.
+	h = newFakeHost(t)
+	h.procs[1] = Process{PID: 1, Command: "opencode serve --service"}
+	installed := filepath.Join(h.home, ".opencode", "bin", "opencode")
+	os.MkdirAll(filepath.Dir(installed), 0o755)
+	os.WriteFile(installed, []byte("#!/bin/sh\n"), 0o755)
+	if got := sessions(h); strings.Join(got, ",") != "ses_busy" || h.commands[0][0] != installed {
+		t.Fatalf("sessions = %v, ran %v", got, h.commands)
+	}
+
+	// Neither: nothing is run.
+	h = newFakeHost(t)
+	h.procs[1] = Process{PID: 1, Command: "opencode serve --service"}
+	if got := sessions(h); len(got) != 0 || len(h.commands) != 0 {
+		t.Fatalf("sessions = %v, ran %v", got, h.commands)
+	}
+}
+
 func TestOpenCodeNeverStartsTheService(t *testing.T) {
 	h := newFakeHost(t)
 	h.procs[2] = Process{PID: 2, Command: "opencode"}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -39,6 +40,37 @@ type openCodeSession struct {
 	} `json:"location"`
 }
 
+// bin is the opencode command to run, or "" when there is none. Context Drop's daemon runs as a
+// service with the PATH it was installed with, which often lacks ~/.opencode/bin: OpenCode's
+// installer puts the command there and adds that folder to PATH only in the shell's startup file.
+// The running OpenCode service's own executable is used then, and failing that the installer's.
+func (openCodeProvider) bin(ctx context.Context, env *Env) string {
+	name := env.Bin("opencode")
+	if name != "opencode" {
+		return name
+	}
+	if _, err := exec.LookPath(name); err == nil {
+		return name
+	}
+	if procs, err := env.Procs(ctx); err == nil {
+		for _, proc := range procs {
+			f := strings.Fields(proc.Command)
+			if len(f) > 1 && f[1] == "serve" && filepath.IsAbs(f[0]) && filepath.Base(f[0]) == "opencode" {
+				return f[0]
+			}
+		}
+	}
+	if installed := env.path(".opencode", "bin", "opencode"); isExecutable(installed) {
+		return installed
+	}
+	return ""
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+}
+
 func (p openCodeProvider) api(ctx context.Context, env *Env, out any, method, path string, body any) error {
 	args := []string{"api", method, path}
 	if body != nil {
@@ -48,7 +80,11 @@ func (p openCodeProvider) api(ctx context.Context, env *Env, out any, method, pa
 		}
 		args = append(args, "-d", string(data))
 	}
-	raw, err := env.Run(ctx, nil, env.Bin("opencode"), args...)
+	bin := p.bin(ctx, env)
+	if bin == "" {
+		return fmt.Errorf("opencode is not on PATH")
+	}
+	raw, err := env.Run(ctx, nil, bin, args...)
 	if err != nil {
 		return err
 	}
@@ -88,7 +124,7 @@ func (p openCodeProvider) Discover(ctx context.Context, env *Env) ([]Session, er
 	if !serviceUp {
 		return nil, nil // never start the background service just to look
 	}
-	if _, err := exec.LookPath(env.Bin("opencode")); err != nil && env.Bin("opencode") == "opencode" {
+	if p.bin(ctx, env) == "" {
 		return nil, nil
 	}
 	var active struct {
