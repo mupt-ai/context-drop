@@ -3,6 +3,9 @@ package orgserver
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +34,7 @@ import (
 // what is kept is pixels, never what else the file carried (its metadata, or anything hidden after
 // the image). The pictures themselves are objects in the server's storage (a bucket, or a folder), under
 // photos/<version>; the tables keep which object each is. Photos are served only to the page on the console's own origin, to someone who shares
-// an org with whoever is in them.
+// an org with whoever is in them, except a machine's photo at the signed address Slack shows it from.
 
 const photoSchema = `
 CREATE TABLE IF NOT EXISTS user_photos (
@@ -478,6 +481,7 @@ func (s *Server) registerPhotos(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/machines/{name}/photo", s.webAPI(signedIn, s.handleWebRemoveMachinePhoto))
 	mux.HandleFunc("GET /api/photos/people/{id}", s.webImage(s.handleWebPersonPhoto))
 	mux.HandleFunc("GET /api/photos/machines/{name}", s.webImage(s.handleWebMachinePhoto))
+	mux.HandleFunc(publicMachinePhotoRoute, s.handlePublicMachinePhoto)
 	s.registerOrgPhotos(mux)
 	s.registerOrgNames(mux)
 }
@@ -738,6 +742,89 @@ func (s *Server) webImage(h func(http.ResponseWriter, *http.Request, webCaller))
 		}
 		h(w, r, c)
 	}
+}
+
+// ———— A machine's photo outside the console ————
+
+// Slack shows the photo of an agent's machine beside what the agent posts, as the console does. Slack
+// fetches it from an address the server signs, which names the org, the machine, and the photo's
+// version: it stops working once the machine shows another photo or none, or the person whose photo it
+// follows leaves the org. Without the server's token key, which Slack needs anyway, there is none.
+
+// publicMachinePhotoRoute is where Slack fetches a machine's photo, on the server's public side too
+// (PublicHandler).
+const publicMachinePhotoRoute = "GET /v1/photos/machines/{token}"
+
+// publicMachinePhoto is the address Slack fetches a machine's photo from, or "" when it shows none or
+// Slack could not reach this server.
+func (s *Server) publicMachinePhoto(org, machine string) string {
+	base := strings.TrimRight(s.PublicURL, "/")
+	if !strings.HasPrefix(base, "https://") {
+		return ""
+	}
+	refs, err := s.store.machinePhotos(org)
+	if err != nil {
+		s.log.Warn("machine photos", "err", err)
+		return ""
+	}
+	ref := refs[machine]
+	if (ref.source != photoUploaded && ref.source != photoFromPerson) || ref.version == "" {
+		return ""
+	}
+	token, ok := s.store.photoToken(org, machine, ref.version)
+	if !ok {
+		return ""
+	}
+	return base + "/v1/photos/machines/" + token
+}
+
+// photoToken names a version of a machine's photo, signed with the server's token key.
+func (s *Store) photoToken(org, machine, version string) (string, bool) {
+	body := base64.RawURLEncoding.EncodeToString([]byte(org + "\x00" + machine + "\x00" + version))
+	sig, ok := s.photoSig(body)
+	return body + "." + sig, ok
+}
+
+func (s *Store) photoSig(body string) (string, bool) {
+	s.mu.Lock()
+	key := s.sealKey
+	s.mu.Unlock()
+	if key == nil {
+		return "", false
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("machine photo\x00" + body))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), true
+}
+
+// handlePublicMachinePhoto serves a machine's photo at an address publicMachinePhoto made, while it
+// still shows that photo.
+func (s *Server) handlePublicMachinePhoto(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	body, sig, _ := strings.Cut(r.PathValue("token"), ".")
+	want, ok := s.store.photoSig(body)
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	parts := strings.Split(string(raw), "\x00")
+	if !ok || err != nil || !hmac.Equal([]byte(sig), []byte(want)) || len(parts) != 3 {
+		http.NotFound(w, r)
+		return
+	}
+	org, machine, version := parts[0], parts[1], parts[2]
+	p, found, err := s.store.machinePhoto(org, machine)
+	switch {
+	case err != nil:
+		storeError(w, err)
+		return
+	case !found || p.Version != version:
+		http.NotFound(w, r)
+		return
+	}
+	// The address changes with the photo, so what is served at it never does.
+	h.Set("Cache-Control", "public, max-age=86400")
+	h.Set("Content-Type", p.Type)
+	_, _ = w.Write(p.Data)
 }
 
 // ———— An org's photo ————

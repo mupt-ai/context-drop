@@ -87,6 +87,9 @@ type Session struct {
 
 	// internal routing details, not part of the public JSON.
 	socket string
+	// derivedName marks a Name its user did not give it: one the agent's program made up from its
+	// directory, or one Context Drop gave it for what it is doing (see Namer), which it may change.
+	derivedName bool
 }
 
 // Message is one transcript entry: a prompt, a reply, (role "tool") one tool call, or (role "compacted")
@@ -213,6 +216,7 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 		}
 	}
 	idx.Sessions = addHosted(env, providers, idx.Sessions)
+	applyNames(env, idx.Sessions)
 	sortSessions(idx.Sessions)
 	return idx
 }

@@ -652,6 +652,19 @@ const iconVersion = "1"
 
 // iconURL is where Slack fetches the picture for an agent kind, or "" when there is none or Slack
 // could not reach this server.
+// agentIcon is the picture an agent posts under: its machine's photo, as in the console, or else its
+// harness's. It is "" for no agent.
+func (e *Ext) agentIcon(org, agent string) string {
+	machine, session, ok := pool.SplitID(agent)
+	if !ok {
+		return ""
+	}
+	if photo := e.host.MachinePhoto(org, machine); photo != "" {
+		return photo
+	}
+	return e.iconURL(agents.KindOf(session))
+}
+
 func (e *Ext) iconURL(kind string) string {
 	base := strings.TrimRight(e.host.PublicURL(), "/")
 	if kind == "" || !strings.HasPrefix(base, "https://") {
@@ -700,12 +713,11 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 		text += "\n\n_— " + from + "_"
 	}
 	// Each sender posts under its own name, so several agents in one DM or thread can be told apart.
-	// Without the chat:write.customize scope, Slack ignores it and the footer still names the sender.
+	// An agent's name is the one it has as it posts, so it follows what the agent is doing. Without the
+	// chat:write.customize scope, Slack ignores it and the footer still names the sender.
 	args := map[string]any{"channel": conv.channel, "text": text, "username": from, "unfurl_links": false, "unfurl_media": false}
-	if _, session, ok := pool.SplitID(replyTo); ok {
-		if icon := e.iconURL(agents.KindOf(session)); icon != "" {
-			args["icon_url"] = icon
-		}
+	if icon := e.agentIcon(c.Org, replyTo); icon != "" {
+		args["icon_url"] = icon
 	}
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
@@ -1224,7 +1236,7 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 		cancel()
 		if perr == nil {
 			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			err := e.postAnswer(pctx, cl, ev, threaded, e.host.AgentName(org, id), id, answer)
+			err := e.postAnswer(pctx, cl, ev, threaded, org, e.host.AgentName(org, id), id, answer)
 			cancel()
 			if err == nil {
 				return false, nil
@@ -1244,16 +1256,14 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 }
 
 // postAnswer posts what a copy of an agent answered, under the agent's name, where the person asked.
-func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool, name, agent, answer string) error {
+func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool, org, name, agent, answer string) error {
 	if strings.TrimSpace(answer) == "" {
 		answer = "_(no answer)_"
 	}
 	args := map[string]any{"channel": ev.Channel, "username": name, "unfurl_links": false, "unfurl_media": false,
 		"text": answer + "\n\n_— a copy of agent `" + agent + "` answered; the agent itself didn't see your message_"}
-	if _, session, ok := pool.SplitID(agent); ok {
-		if icon := e.iconURL(agents.KindOf(session)); icon != "" {
-			args["icon_url"] = icon
-		}
+	if icon := e.agentIcon(org, agent); icon != "" {
+		args["icon_url"] = icon
 	}
 	if threaded {
 		args["thread_ts"] = ev.ThreadTS

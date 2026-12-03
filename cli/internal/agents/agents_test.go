@@ -753,3 +753,38 @@ func TestKindOfASessionIDComesFromItsPrefix(t *testing.T) {
 		}
 	}
 }
+
+// Codex names a thread itself the moment it is first asked something: the prompt cut short, or a title
+// of its own. Context Drop may rename those; a name given before the first prompt (`start --name`) or
+// after it (Codex's /rename) is the user's, and stays.
+func TestCodexNamesTheUserGaveAreKept(t *testing.T) {
+	h := newFakeHost(t)
+	h.procs[200] = Process{PID: 200, Command: "codex exec"}
+	var index []any
+	thread := func(id string, names ...string) {
+		h.write(".codex/sessions/2026/11/02/rollout-2026-11-02T21-00-00-"+id+".jsonl", jsonl(
+			map[string]any{"type": "session_meta", "payload": map[string]any{"id": id, "cwd": "/work"}},
+			map[string]any{"type": "response_item", "timestamp": "2026-11-03T05:00:00Z", "payload": map[string]any{"type": "message", "role": "user",
+				"content": []any{map[string]any{"type": "input_text", "text": "add a flag to the deploy command"}}}}))
+		lock := h.write(".codex/thread-writer-locks/"+id+".lock", "")
+		h.open[lock] = []int{200}
+		for i := 0; i < len(names); i += 2 {
+			index = append(index, map[string]any{"id": id, "updated_at": names[i], "thread_name": names[i+1]})
+		}
+	}
+	thread("prompt", "2026-11-03T05:00:01Z", "add a flag to the deploy…")
+	thread("titled", "2026-11-03T05:00:01Z", "add a flag to the deploy…", "2026-11-03T05:00:04Z", "Add deploy flag")
+	thread("started", "2026-11-03T04:59:00Z", "release checklist")
+	thread("unnamed start", "2026-11-03T04:59:00Z", "New thread", "2026-11-03T05:00:02Z", "Add deploy flag")
+	thread("renamed", "2026-11-03T05:00:01Z", "add a flag to the deploy…", "2026-11-03T05:40:00Z", "deploy flag")
+	h.write(".codex/session_index.jsonl", jsonl(index...))
+
+	got := map[string]bool{}
+	for _, s := range Discover(context.Background(), h.env(), []Provider{codexProvider{}}).Sessions {
+		got[s.NativeID] = s.unnamed()
+	}
+	want := map[string]bool{"prompt": true, "titled": true, "started": false, "unnamed start": true, "renamed": false}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("may rename = %v, want %v", got, want)
+	}
+}

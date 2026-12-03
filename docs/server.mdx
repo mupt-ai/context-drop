@@ -127,8 +127,8 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](/slack#a-shared-app) for every org. Without it, orgs make their own with `slack setup`. |
 | `CONTEXT_DROP_SLACK_CLIENT_SECRET` | with the client ID | — | The shared app's client secret. |
 | `CONTEXT_DROP_SLACK_SIGNING_SECRET` | with the client ID | — | Verifies events the shared app sends to `/v1/slack/events`. |
-| `OPENAI_API_KEY` | no | — | Gives the server a small OpenAI model. Slack's `auto` mode (`slack mode auto`) uses it, through the Decisions API, to tell questions from tasks. Without it, auto mode queues every message. |
-| `CONTEXT_DROP_LLM_MODEL` | no | `gpt-6-luna` | The OpenAI model the server uses for text it writes. Decisions, such as Slack's auto mode, always use `gpt-6-luna`. |
+| `OPENAI_API_KEY` | no | — | Gives the server a small OpenAI model. Slack's `auto` mode (`slack mode auto`) uses it, through the Decisions API, to tell questions from tasks, and the server names machines' agents with it for what they are doing (machines send it the start and end of each agent's transcript). Without it, auto mode queues every message, and each machine names its agents with its own agent program. |
+| `CONTEXT_DROP_LLM_MODEL` | no | `gpt-6-luna` | The OpenAI model the server uses for text it writes, such as agents' names. Decisions, such as Slack's auto mode, always use `gpt-6-luna`. |
 | `CONTEXT_DROP_GITHUB_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A GitHub OAuth app people [sign in](#sign-in) with. |
 | `CONTEXT_DROP_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | A Google OAuth client people [sign in](#sign-in) with. |
 | `CONTEXT_DROP_GITHUB_URL`, `CONTEXT_DROP_GITHUB_API_URL` | for GitHub Enterprise Server | github.com | The GitHub to sign in at: `https://HOST` and `https://HOST/api/v3`. |

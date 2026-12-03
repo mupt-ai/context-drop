@@ -138,6 +138,10 @@ func (h host) Ask(ctx context.Context, org, agent, question, from string) (strin
 
 func (h host) AgentName(org, agent string) string { return h.s.agentName(org, agent) }
 
+func (h host) MachinePhoto(org, machine string) string {
+	return h.s.publicMachinePhoto(org, machine)
+}
+
 func (h host) Connection(r *http.Request, org, by, name, workspace string, connected bool) {
 	e := Event{Event: evDisconnected, Actor: by, Target: name}
 	if connected {
