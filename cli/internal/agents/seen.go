@@ -20,6 +20,23 @@ func Receiver(idx Index, s Session) Session {
 	return s
 }
 
+// shortMessage is how many characters a message may have to be matched whole: a shorter one ("ok",
+// "hi") also turns up inside other prompts, such as the sender line every message from an agent opens with.
+const shortMessage = 40
+
+// withoutSender drops the sender line a message from an agent or person opens with, which is the same
+// words on every message, and anything before it that a harness adds (a forwarding note).
+func withoutSender(text string) string {
+	i := strings.Index(text, "[context-drop]")
+	if i < 0 {
+		return text
+	}
+	if nl := strings.IndexByte(text[i:], '\n'); nl >= 0 {
+		return text[i+nl:]
+	}
+	return ""
+}
+
 // seenSlack allows for transcripts that record a prompt a little before Send returned, or to the second.
 const seenSlack = 2 * time.Second
 
@@ -38,7 +55,9 @@ func TakenIn(msgs []Message, text string, since time.Time) time.Time {
 			continue
 		}
 		// Without spaces: a terminal can join the lines of a pasted message.
-		if strings.Contains(strings.Join(strings.Fields(m.Text), ""), want) {
+		// A short message must be the whole prompt once the sender line is off: "ok" is inside many.
+		got := strings.Join(strings.Fields(withoutSender(m.Text)), "")
+		if got == want || (len(want) >= shortMessage && strings.Contains(got, want)) {
 			if m.Time.IsZero() {
 				return time.Now()
 			}

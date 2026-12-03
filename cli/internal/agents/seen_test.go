@@ -20,3 +20,20 @@ func TestTakenInIsTheFirstPromptHoldingTheMessageAfterItWasDelivered(t *testing.
 		t.Fatalf("taken in at %v before any prompt after delivery held it", got)
 	}
 }
+
+func TestTakenInDoesNotMistakeAShortMessageForTheWordsAroundIt(t *testing.T) {
+	sent := time.Now()
+	header := "[context-drop] Agent cc-1, not your user. Reply only if you have something it needs (an answer, a result, a question), not to acknowledge: context-drop send cc-1 \"...\"\n\n"
+	msgs := []Message{
+		{Role: "user", Text: header + "build is green", Time: sent},
+		{Role: "user", Text: "this is something else", Time: sent},
+	}
+	for _, short := range []string{"hi", "a result", "something"} {
+		if got := TakenIn(msgs, short, sent); !got.IsZero() {
+			t.Errorf("%q taken in at %v, though no prompt was that message", short, got)
+		}
+	}
+	if got := TakenIn(msgs, "build is green", sent); got.IsZero() {
+		t.Error("a short message that was the whole prompt, after its sender line, was not taken in")
+	}
+}

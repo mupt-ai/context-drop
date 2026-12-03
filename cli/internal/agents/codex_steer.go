@@ -29,6 +29,12 @@ func (e *codexRPCError) Error() string {
 	return fmt.Sprintf("codex app-server %s: %s", e.method, e.message)
 }
 
+// codexWriteError is a request that never left: nothing reached the app-server, so nothing changed.
+type codexWriteError struct{ err error }
+
+func (e *codexWriteError) Error() string { return e.err.Error() }
+func (e *codexWriteError) Unwrap() error { return e.err }
+
 // call sends a request and returns its result, passing over the notifications in between.
 func (c *codexRPC) call(method string, params any) (map[string]any, error) {
 	c.next++
@@ -37,7 +43,7 @@ func (c *codexRPC) call(method string, params any) (map[string]any, error) {
 		return nil, err
 	}
 	if err := c.server.Send(req); err != nil {
-		return nil, fmt.Errorf("codex app-server %s: %w", method, err)
+		return nil, &codexWriteError{fmt.Errorf("codex app-server %s: %w", method, err)}
 	}
 	for {
 		line, err := c.server.Recv()
@@ -70,7 +76,7 @@ func (c *codexRPC) initialize() error {
 // is. It reports false, having delivered nothing, when the thread has no
 // turn running or the server cannot steer it (an older codex, a review or
 // compaction turn, a turn that just ended); the caller then queues it. An
-// error means the steer was sent but its answer was lost, so the message may
+// error means the steer was written but its answer was lost, so the message may
 // have landed and must not be queued as well.
 func codexSteer(ctx context.Context, env *Env, bin, remote, token, thread, text string) (bool, error) {
 	if env.CodexServer == nil {
@@ -107,9 +113,13 @@ func codexSteer(ctx context.Context, env *Env, bin, remote, token, thread, text 
 			"input":          []any{map[string]any{"type": "text", "text": text, "text_elements": []any{}}},
 		})
 		var refused *codexRPCError
+		var unsent *codexWriteError
 		switch {
 		case err == nil:
 			return true, nil
+		case errors.As(err, &unsent):
+			// The request never left, so nothing landed and the queue can still take the message.
+			return false, nil
 		case !errors.As(err, &refused):
 			return false, fmt.Errorf("steered the running Codex turn but heard nothing back, so it was not queued as well (it may have landed): %w", err)
 		case !strings.Contains(refused.message, "expected active turn id"):

@@ -16,6 +16,8 @@ type steerServer struct {
 	steer   func(expected string) string
 	steered []string
 	answers [][]byte
+	// failWrite makes turn/steer fail before it leaves, as a dropped connection would.
+	failWrite bool
 }
 
 func (f *steerServer) Send(line []byte) error {
@@ -66,6 +68,7 @@ func TestCodexSendSteersABusyTurnAndElseQueues(t *testing.T) {
 		steered string // turn IDs steered
 		queued  bool
 		err     bool
+		unsent  bool // the steer fails to send at all
 	}{
 		"busy":   {turns: []string{"t1 inProgress"}, steer: ok, steered: "t1"},
 		"idle":   {turns: []string{"t1 completed"}, steer: ok, queued: true},
@@ -85,7 +88,7 @@ func TestCodexSendSteersABusyTurnAndElseQueues(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newFakeHost(t)
-			server := &steerServer{turns: tc.turns, steer: tc.steer}
+			server := &steerServer{turns: tc.turns, steer: tc.steer, failWrite: tc.unsent}
 			env := h.env()
 			env.CodexServer = func(context.Context, string, string, string) (Dialog, error) { return server, nil }
 			err := codexProvider{}.Send(context.Background(), env, Session{Agent: Codex, NativeID: "th"}, "hi", SendOptions{})
