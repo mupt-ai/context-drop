@@ -130,6 +130,14 @@ func (s Shared) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 	return s.Local.Ask(ctx, in)
 }
 
+// Seen says whether a shared agent took in messages delivered to it, as a read of it would show.
+func (s Shared) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
+	if err := s.admit(ctx, in.ID); err != nil {
+		return SeenResult{}, err
+	}
+	return s.Local.Seen(ctx, in)
+}
+
 // Send delivers to a shared agent, if the machine accepts messages from the sender.
 func (s Shared) Send(ctx context.Context, in LocalSend) (SendResult, error) {
 	if err := admits(s.Accept, s.Machine, in.Origin); err != nil {

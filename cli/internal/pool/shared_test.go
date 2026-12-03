@@ -26,6 +26,10 @@ func (m *machineStub) Ask(_ context.Context, in LocalAsk) (AskResult, error) {
 	return AskResult{ID: in.ID, Answer: "answer"}, nil
 }
 
+func (m *machineStub) Seen(_ context.Context, in LocalSeen) (SeenResult, error) {
+	return SeenResult{At: make([]int64, len(in.Messages))}, nil
+}
+
 func (m *machineStub) Send(_ context.Context, in LocalSend) (SendResult, error) {
 	m.sent = append(m.sent, in)
 	return SendResult{ID: "laptop/" + in.ID, Delivered: true}, nil

@@ -208,13 +208,13 @@ func (antigravityProvider) Transcript(ctx context.Context, _ *Env, s Session) ([
 	return msgs, err
 }
 
+// Send types the message into Antigravity's pane. By default Antigravity
+// queues a message submitted while it works until the whole turn ends; Alt+M
+// then sends the queued messages on at its next model call, and the turn goes
+// on. Alt+M does nothing when nothing is queued.
 func (antigravityProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
 	if s.Location == nil {
 		return fmt.Errorf("antigravity session %s is not in a tmux, herdr, or rex pane; Antigravity CLI takes messages only from its own terminal", s.ID)
 	}
-	m, err := muxFor(s.Location.Mux)
-	if err != nil {
-		return err
-	}
-	return m.submit(ctx, env, *s.Location, text)
+	return typeMessage(ctx, env, s, text, "alt+m")
 }

@@ -291,7 +291,7 @@ func newSendCommand() *cobra.Command {
 		Long: "Deliver MESSAGE into a live session as if it were the next prompt. Use - as MESSAGE to read it from stdin.\n\n" +
 			"--all sends it to every live top-level session that matches --agent, --in, --session, --window, and --pane,\n" +
 			"except the session running this command. With --wait, it waits for every reply and prints them in turn.\n\n" +
-			"Delivery uses each agent's own channel: Claude Code's peer socket, `codex queue`, the OpenCode service API, a Muse Code or Antigravity terminal pane,\n" +
+			"Delivery uses each agent's own channel: Claude Code's peer socket, Codex's turn/steer or `codex queue`, the OpenCode service API, a Muse Code or Antigravity terminal pane,\n" +
 			"the Context Drop Pi extension (see `context-drop setup pi`), or for Pi sessions without it, the tmux, herdr,\n" +
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
@@ -419,8 +419,9 @@ func newSendCommand() *cobra.Command {
 				if wait {
 					prior = priorMatches(cmd.Context(), env, providers, idx, target, text, since)
 				}
+				at := time.Now()
 				got, err := agents.Send(cmd.Context(), env, providers, idx, target, text, opts)
-				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, err: err})
+				outcomes = append(outcomes, sentTo{session: target, via: got.Delivery, at: at, err: err})
 				if err != nil {
 					if !all {
 						report(outcomes)
@@ -495,12 +496,7 @@ func newSendCommand() *cobra.Command {
 // priorMatches counts messages in the receiving transcript that already look
 // like text, so --wait does not mistake an earlier identical prompt for this one.
 func priorMatches(ctx context.Context, env *agents.Env, providers []agents.Provider, idx agents.Index, target agents.Session, text string, since time.Time) int {
-	recipient := target
-	if target.Subagent && target.Agent == agents.Claude {
-		if parent, ok := idx.Parent(target); ok {
-			recipient = parent
-		}
-	}
+	recipient := agents.Receiver(idx, target)
 	p, err := agents.ProviderFor(providers, recipient.Agent)
 	if err != nil {
 		return 0

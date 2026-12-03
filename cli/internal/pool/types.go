@@ -187,7 +187,10 @@ type SendResult struct {
 	Delivered bool   `json:"delivered"`
 	Via       string `json:"via,omitempty"`
 	// TS is the Slack timestamp of the posted message, for a send to Slack.
-	TS    string `json:"ts,omitempty"`
+	TS string `json:"ts,omitempty"`
+	// At is when an agent's machine delivered the message, in Unix milliseconds by its clock. A machine
+	// that sets it answers "seen" calls, which say when the agent took the message in.
+	At    int64  `json:"at,omitempty"`
 	Error *Error `json:"error,omitempty"`
 }
 
@@ -254,6 +257,24 @@ type LocalSend struct {
 	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
 	// Origin is who sent it, which the daemon accepts or refuses; nil from a server that predates it.
 	Origin *Origin `json:"origin,omitempty"`
+}
+
+// LocalSeen is the input of a "seen" call: whether an agent has taken in messages delivered to it, which
+// it has once they are in its transcript.
+type LocalSeen struct {
+	ID       string        `json:"id"`
+	Messages []SeenMessage `json:"messages"`
+}
+
+// SeenMessage is one message delivered to an agent: its text as sent, and SendResult.At.
+type SeenMessage struct {
+	Text string `json:"text"`
+	At   int64  `json:"at"`
+}
+
+// SeenResult says when the agent took in each message, in Unix milliseconds; 0 is not yet.
+type SeenResult struct {
+	At []int64 `json:"at"`
 }
 
 // AskWait is how long the server waits for a machine to answer an ask; the answer itself is given five

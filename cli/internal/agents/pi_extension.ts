@@ -42,11 +42,14 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	// A busy session takes the message as soon as its running tool calls finish, before its next model
+	// call, as Claude Code does. A follow-up would wait for the whole task, and each one queued behind
+	// it would cost a turn of its own.
 	const deliver = (text: string) => {
 		if (!ctx || ctx.isIdle()) {
 			pi.sendUserMessage(text);
 		} else {
-			pi.sendUserMessage(text, { deliverAs: "followUp" });
+			pi.sendUserMessage(text, { deliverAs: "steer" });
 		}
 	};
 

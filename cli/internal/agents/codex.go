@@ -14,7 +14,8 @@ import (
 
 // codexProvider treats a Codex thread as live while a Codex process holds its
 // writer lock (~/.codex/thread-writer-locks/<thread>.lock) and delivers
-// messages with `codex queue`, which the running thread picks up.
+// messages by steering the turn it is running (codex_steer.go), or with
+// `codex queue`, which the thread picks up once it is idle.
 type codexProvider struct{}
 
 func (codexProvider) Kind() string { return Codex }
@@ -60,12 +61,13 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 	var candidates []Session
 	for _, th := range threads {
 		rollout := codexRolloutPath(home, th.id)
-		s := Session{Agent: Codex, NativeID: th.id, PID: th.pid, Transcript: rollout, Delivery: "codex queue"}
+		s := Session{Agent: Codex, NativeID: th.id, PID: th.pid, Transcript: rollout, Delivery: "codex steer, else queue"}
 		if proc, ok := procs[th.pid]; ok {
 			s.StartedAt = proc.Start
 			s.TTY = proc.TTY
 			if codexDesktopProcess(proc.Command) {
 				s.App = AppCodexDesktop
+				s.Delivery = "codex queue"
 			}
 		}
 		s.Name = names[th.id]
@@ -305,21 +307,33 @@ func codexInjected(text string) bool {
 func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
 	args := []string{"queue", "--thread", s.NativeID, "--message", text}
 	var extraEnv []string
+	var remote, token string
 	if procs, err := env.Procs(ctx); err == nil {
-		if remote, tokenFile := codexRemote(procs[s.PID].Command); remote != "" {
+		var tokenFile string
+		if remote, tokenFile = codexRemote(procs[s.PID].Command); remote != "" {
 			// The thread lives in a private app-server rather than the shared daemon.
 			args = append(args, "--remote", remote)
 			if tokenFile != "" {
-				token, err := os.ReadFile(tokenFile)
+				raw, err := os.ReadFile(tokenFile)
 				if err != nil {
 					return fmt.Errorf("read Codex app-server token: %w", err)
 				}
+				token = strings.TrimSpace(string(raw))
 				args = append(args, "--remote-auth-token-env", codexTokenEnv)
-				extraEnv = append(extraEnv, codexTokenEnv+"="+strings.TrimSpace(string(token)))
+				extraEnv = append(extraEnv, codexTokenEnv+"="+token)
 			}
 		}
 	}
-	if _, err := env.runEnv(ctx, extraEnv, nil, env.codexBin(ctx, s), args...); err != nil {
+	bin := env.codexBin(ctx, s)
+	// A busy thread takes the message into its running turn; `codex queue`
+	// would hold it until that turn ends and then spend a turn on it. The
+	// desktop app's server is private to it, so its threads are only queued.
+	if s.App != AppCodexDesktop {
+		if steered, err := codexSteer(ctx, env, bin, remote, token, s.NativeID, text); steered || err != nil {
+			return err
+		}
+	}
+	if _, err := env.runEnv(ctx, extraEnv, nil, bin, args...); err != nil {
 		return err
 	}
 	if s.App == AppCodexDesktop {
@@ -372,42 +386,11 @@ func codexNewThread(ctx context.Context, env *Env, bin, dir, name string) (strin
 		return "", err
 	}
 	defer server.Close()
-	next := 0
-	// call sends a request and returns its result, passing over the notifications in between.
-	call := func(method string, params any) (map[string]any, error) {
-		next++
-		req, err := json.Marshal(map[string]any{"id": next, "method": method, "params": params})
-		if err != nil {
-			return nil, err
-		}
-		if err := server.Send(req); err != nil {
-			return nil, fmt.Errorf("codex app-server %s: %w", method, err)
-		}
-		for {
-			line, err := server.Recv()
-			if err != nil {
-				return nil, fmt.Errorf("codex app-server %s: no answer: %w", method, err)
-			}
-			var msg map[string]any
-			if json.Unmarshal(line, &msg) != nil {
-				continue
-			}
-			if id, ok := msg["id"].(float64); !ok || int(id) != next || msg["method"] != nil {
-				continue
-			}
-			if e := obj(msg, "error"); e != nil {
-				return nil, fmt.Errorf("codex app-server %s: %s", method, oneLine(str(e, "message"), 200))
-			}
-			return obj(msg, "result"), nil
-		}
-	}
-	if _, err := call("initialize", map[string]any{"clientInfo": map[string]any{"name": "context-drop", "title": "Context Drop", "version": "1"}}); err != nil {
+	rpc := &codexRPC{server: server}
+	if err := rpc.initialize(); err != nil {
 		return "", err
 	}
-	if err := server.Send([]byte(`{"method":"initialized"}`)); err != nil {
-		return "", err
-	}
-	started, err := call("thread/start", map[string]any{"cwd": dir})
+	started, err := rpc.call("thread/start", map[string]any{"cwd": dir})
 	if err != nil {
 		return "", err
 	}
@@ -415,7 +398,7 @@ func codexNewThread(ctx context.Context, env *Env, bin, dir, name string) (strin
 	if id == "" {
 		return "", fmt.Errorf("codex app-server started a thread but did not say which")
 	}
-	if _, err := call("thread/name/set", map[string]any{"threadId": id, "name": firstNonEmpty(name, "New thread")}); err != nil {
+	if _, err := rpc.call("thread/name/set", map[string]any{"threadId": id, "name": firstNonEmpty(name, "New thread")}); err != nil {
 		return "", err
 	}
 	if err := server.Close(); err != nil {

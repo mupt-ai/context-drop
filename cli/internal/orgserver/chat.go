@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -101,7 +102,15 @@ type ChatMessage struct {
 	// Via is how it was delivered; Error is why it was not.
 	Via   string      `json:"via,omitempty"`
 	Error *pool.Error `json:"error,omitempty"`
+	// Receipt is whether the recipient took a delivered message in: "waiting" while the server watches
+	// for it, "read" once it did, at ReadAt, and "ended" for a recipient that ended first. It is empty
+	// when nobody can tell, as on a machine with an older version.
+	Receipt string `json:"receipt,omitempty"`
+	ReadAt  int64  `json:"read_at,omitempty"`
 }
+
+// chatWaiting is the receipt of a message the server is watching (see receipts.go).
+const chatWaiting = "waiting"
 
 // Conversation is two agents and what they have said to each other.
 type Conversation struct {
@@ -184,16 +193,30 @@ func (s *Server) keepMessage(org string, m ChatMessage) string {
 		code, msg = m.Error.Code, m.Error.Message
 	}
 	_, err := s.store.db.Exec(`INSERT INTO chat_messages (id, org, conv, at, kind, sender, sender_name, sender_kind,
-			recipient, recipient_name, recipient_kind, body, answer, answer_at, batch, batch_size, via, error_code, error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			recipient, recipient_name, recipient_kind, body, answer, answer_at, batch, batch_size, via, error_code, error, receipt, read_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, org, m.Conv, m.At, m.Kind, m.From.ID, m.From.Name, m.From.Kind, m.To.ID, m.To.Name, m.To.Kind,
-		m.Text, m.Answer, m.AnswerAt, m.Batch, m.BatchSize, m.Via, code, msg)
+		m.Text, m.Answer, m.AnswerAt, m.Batch, m.BatchSize, m.Via, code, msg, m.Receipt, m.ReadAt)
 	if err != nil {
 		s.log.Warn("keeping a message", "org", org, "err", err)
 		return ""
 	}
 	s.store.changed.Store(true)
 	return m.ID
+}
+
+// keepSent keeps a message one agent sent another, as keepMessage does, and watches for the recipient
+// to take it in when its machine can tell (see receipts.go).
+func (s *Server) keepSent(org string, m ChatMessage, res pool.SendResult) string {
+	watched := m.Kind == chatSend && res.Error == nil && res.At > 0
+	if watched {
+		m.Receipt = chatWaiting
+	}
+	id := s.keepMessage(org, m)
+	if watched && id != "" && !s.watch(org, m.To.ID, m.Text, res, "", extensions.Watch{}, id) {
+		_, _ = s.store.db.Exec(`UPDATE chat_messages SET receipt = '' WHERE org = ? AND id = ?`, org, id)
+	}
+	return id
 }
 
 // answerMessage adds to a kept question what it came back with: the answer, or why there is none.
@@ -262,7 +285,7 @@ func (s *Server) handleRecordMessages(w http.ResponseWriter, r *http.Request, c 
 		if batch != "" {
 			m.Batch, m.BatchSize = batch, len(in.To)
 		}
-		if s.keepMessage(c.org, m) != "" {
+		if s.keepSent(c.org, m, to) != "" {
 			kept++
 		}
 		s.recordMessage(r, c.org, from, id, in.Kind, to.Error)
@@ -278,7 +301,7 @@ func chatColumns(t string) string {
 	}
 	return strings.ReplaceAll(`T.id, T.conv, T.at, T.kind, T.sender, T.sender_name, T.sender_kind, T.recipient, T.recipient_name, T.recipient_kind,
 	substr(T.body, 1, ?), CASE WHEN length(T.body) > ? THEN 1 ELSE 0 END, substr(T.answer, 1, ?), CASE WHEN length(T.answer) > ? THEN 1 ELSE 0 END,
-	T.answer_at, T.batch, T.batch_size, T.via, T.error_code, T.error`, "T.", t)
+	T.answer_at, T.batch, T.batch_size, T.via, T.error_code, T.error, T.receipt, T.read_at`, "T.", t)
 }
 
 // chatCut is chatColumns' arguments for showing at most n characters.
@@ -292,7 +315,7 @@ func scanChat(row scanner, before ...any) (ChatMessage, error) {
 	var cutText, cutAnswer int
 	var code, msg string
 	dest := append(before, &m.ID, &m.Conv, &m.At, &m.Kind, &m.From.ID, &m.From.Name, &m.From.Kind, &m.To.ID, &m.To.Name, &m.To.Kind,
-		&m.Text, &cutText, &m.Answer, &cutAnswer, &m.AnswerAt, &m.Batch, &m.BatchSize, &m.Via, &code, &msg)
+		&m.Text, &cutText, &m.Answer, &cutAnswer, &m.AnswerAt, &m.Batch, &m.BatchSize, &m.Via, &code, &msg, &m.Receipt, &m.ReadAt)
 	if err := row.Scan(dest...); err != nil {
 		return m, err
 	}
@@ -310,13 +333,14 @@ const askShown = pool.AskWait + time.Minute
 
 // ChatLatest returns the ID of an org's newest message and how many it has. seen changes whenever a
 // reader's copy of the org's messages would: a message was kept or swept, a question was answered, or
-// one stopped waiting for an answer.
+// one stopped waiting for an answer, or a message was taken in or stopped being watched.
 func (s *Store) ChatLatest(org string) (latest string, total int, seen string, err error) {
-	var answered, waiting int64
+	var answered, waiting, read, unread int64
 	err = s.db.QueryRow(`SELECT COALESCE(max(id), ''), count(*), COALESCE(max(answer_at), 0),
-		COALESCE(sum(CASE WHEN kind = ? AND answer_at = 0 AND error_code = '' AND at > ? THEN 1 ELSE 0 END), 0)
-		FROM chat_messages WHERE org = ?`, chatAsk, time.Now().Add(-askShown).UnixMilli(), org).Scan(&latest, &total, &answered, &waiting)
-	return latest, total, fmt.Sprintf("%s.%d.%d.%d", latest, total, answered, waiting), err
+		COALESCE(sum(CASE WHEN kind = ? AND answer_at = 0 AND error_code = '' AND at > ? THEN 1 ELSE 0 END), 0),
+		COALESCE(max(read_at), 0), COALESCE(sum(CASE WHEN receipt = ? THEN 1 ELSE 0 END), 0)
+		FROM chat_messages WHERE org = ?`, chatAsk, time.Now().Add(-askShown).UnixMilli(), chatWaiting, org).Scan(&latest, &total, &answered, &waiting, &read, &unread)
+	return latest, total, fmt.Sprintf("%s.%d.%d.%d.%d.%d", latest, total, answered, waiting, read, unread), err
 }
 
 // Conversations returns an org's conversations, the one with the newest message first. The console

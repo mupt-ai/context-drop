@@ -124,7 +124,7 @@ func (m tmuxMux) submit(ctx context.Context, env *Env, at Location, text string)
 }
 
 func (tmuxMux) press(ctx context.Context, env *Env, at Location, key string) error {
-	name := map[string]string{"enter": "Enter", "down": "Down"}[key]
+	name := map[string]string{"enter": "Enter", "down": "Down", "alt+m": "M-m"}[key]
 	if name == "" {
 		return fmt.Errorf("unsupported key %q", key)
 	}

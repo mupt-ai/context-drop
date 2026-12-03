@@ -255,7 +255,7 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 		}
 	}
 	// A person replying on Slack or Linear is not one of its owner's machines either.
-	if perr := (host{l.server}).Deliver(ctx, "lab", "devbox/cc-00000001", "a reply", "Ada on Slack"); perr == nil || perr.Code != "forbidden" {
+	if perr := (host{s: l.server}).Deliver(ctx, "lab", "devbox/cc-00000001", "a reply", "Ada on Slack"); perr == nil || perr.Code != "forbidden" {
 		t.Fatalf("a person's reply to devbox: %v", perr)
 	}
 	if err := send(laptop.Client, "quiet"); code(err) != "forbidden" || err.Error() != "quiet does not accept messages; the org can only read its agents" {
@@ -353,7 +353,7 @@ func TestTheActivityLogRecordsWhoGotInAndWhatCrossed(t *testing.T) {
 	if _, err := devbox.Ask(ctx, pool.AskRequest{ID: "laptop/cc-00000001", Question: secret}); err != nil {
 		t.Fatal(err)
 	}
-	if perr := (host{l.server}).Deliver(ctx, "lab", "laptop/cc-00000001", secret, "Ada on Slack"); perr != nil {
+	if perr := (host{s: l.server}).Deliver(ctx, "lab", "laptop/cc-00000001", secret, "Ada on Slack"); perr != nil {
 		t.Fatal(perr)
 	}
 	l.ada.call("DELETE", "machines/mini?org=lab", true, nil, nil)

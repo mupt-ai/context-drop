@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -136,6 +136,8 @@ var addedColumns = []struct{ table, column, def string }{
 	{"machines", "node", "TEXT NOT NULL DEFAULT ''"},
 	{"machines", "node_name", "TEXT NOT NULL DEFAULT ''"},
 	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
+	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
+	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
 }
 
 // migrate makes the tables and adds the columns they lack.

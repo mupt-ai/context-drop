@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,38 @@ type fakeMachine struct {
 	entries      []pool.Entry
 	withoutTools bool
 	reads        []pool.ReadOptions
+	// confirms makes it tell when its agents take messages in, as a machine on this version does; one
+	// without predates seen calls. taken is what each agent has taken in, by a part of each message.
+	confirms bool
+	taken    map[string][]string
+}
+
+// takeIn has an agent take in the messages holding text.
+func (f *fakeMachine) takeIn(session, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.taken == nil {
+		f.taken = map[string][]string{}
+	}
+	f.taken[session] = append(f.taken[session], text)
+}
+
+func (f *fakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.confirms {
+		return pool.SeenResult{}, pool.Errorf("unsupported", "this machine's Context Drop does not support \"seen\"; update it")
+	}
+	if !slices.ContainsFunc(f.agents, func(a pool.Agent) bool { return a.ID == f.name+"/"+in.ID }) {
+		return pool.SeenResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	}
+	out := pool.SeenResult{At: make([]int64, len(in.Messages))}
+	for i, m := range in.Messages {
+		if slices.ContainsFunc(f.taken[in.ID], func(t string) bool { return strings.Contains(m.Text, t) }) {
+			out.At[i] = time.Now().UnixMilli()
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
@@ -77,7 +110,11 @@ func (f *fakeMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResul
 		return pool.SendResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
 	f.sent = append(f.sent, in)
-	return pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}, nil
+	res := pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}
+	if f.confirms {
+		res.At = time.Now().UnixMilli()
+	}
+	return res, nil
 }
 
 func agent(machine, session, cwd, role, root, active string) pool.Agent {

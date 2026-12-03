@@ -209,6 +209,29 @@ func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
 	}
 }
 
+// A message is submitted, then sent on at once instead of waiting for the turn
+// to end; an agent at a permission prompt is not typed into at all.
+func TestAntigravitySendTakesTheMessageMidTurn(t *testing.T) {
+	h := newFakeHost(t)
+	pane := &Location{Mux: MuxTmux, Pane: "%4"}
+	if err := (antigravityProvider{}).Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusWorking, Location: pane}, "hi", SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, cmd := range h.commands {
+		keys = append(keys, cmd[len(cmd)-1])
+	}
+	if strings.Join(keys, " ") != "hi Enter M-m" {
+		t.Fatalf("keys = %q", keys)
+	}
+
+	h.commands = nil
+	err := antigravityProvider{}.Send(context.Background(), h.env(), Session{ID: "ag-1", Status: StatusBlocked, Location: pane}, "1", SendOptions{})
+	if err == nil || len(h.commands) != 0 {
+		t.Fatalf("typed %q into a permission prompt (err %v)", h.commands, err)
+	}
+}
+
 func TestAntigravitySendNeedsAPane(t *testing.T) {
 	err := antigravityProvider{}.Send(context.Background(), &Env{}, Session{ID: "ag-1"}, "hi", SendOptions{})
 	if err == nil || !strings.Contains(err.Error(), "own terminal") {
