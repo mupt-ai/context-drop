@@ -1,0 +1,32 @@
+# Working on Context Drop
+
+## The CLI is `cdrop`
+
+The command is `cdrop`, and nothing else: the release archive, the installer and `make install` put
+one binary by that name. It used to be `context-drop`, so a machine set up then still has configs and a
+service that run that name. The installer leaves a `context-drop` link to `cdrop` only where an old
+install had one, so those keep working; setup points the service and the hooks at `cdrop`, and
+`uninstall` still takes out what was written under the old name (rules, hooks, and that link). New code
+names `cdrop` and nothing else.
+
+Names that are not the command stay as they are: the MCP server is registered as `context-drop`, so
+`mcp(context-drop/*)` covers it, and `context-drop-server`, the `[context-drop]` tag on messages, and
+paths such as `~/.context-drop` keep their names.
+
+## Context Drop runs hands off
+
+Setup allows every Context Drop tool and every `cdrop` command in each harness that
+would ask, auto mode included. A new tool, mod or command must not bring an approval prompt back.
+
+Muse Code's rules name one tool each and take no wildcard, so its rules are written from the tools
+themselves: `builtinTools` in `cli/internal/cli/mcp.go` is the one list of built-in tools, and the MCP
+server adds a rule for every tool it lists, mods included (`museAllowListed`). Do not write the tool
+names out anywhere else.
+
+## Each harness in its own file
+
+What setup gives a harness and what `uninstall` takes back sit side by side in
+`cli/internal/cli/harness_<kind>.go`: `<kind>Steps` and `<kind>Removals`, with that harness's rules,
+paths and file formats. `harnesses` in `harness.go` lists them in setup's order. A change to one of the
+pair goes with a change to the other. Editing shared by several harnesses (JSON settings, allow lists,
+session-start hooks, marked blocks) is in `harness_files.go`.

@@ -23,13 +23,15 @@ type claudeProvider struct{}
 func (claudeProvider) Kind() string { return Claude }
 
 type claudeRegistry struct {
-	PID             int    `json:"pid"`
-	SessionID       string `json:"sessionId"`
-	Cwd             string `json:"cwd"`
-	StartedAt       int64  `json:"startedAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
-	Kind            string `json:"kind"`
-	Name            string `json:"name"`
+	PID       int    `json:"pid"`
+	SessionID string `json:"sessionId"`
+	Cwd       string `json:"cwd"`
+	StartedAt int64  `json:"startedAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	// NameSource is "derived" for a name Claude Code made from the directory, like "context-drop-8d".
+	NameSource      string `json:"nameSource"`
 	Status          string `json:"status"`
 	MessagingSocket string `json:"messagingSocketPath"`
 	Tmux            string `json:"tmux"`
@@ -71,17 +73,18 @@ func (claudeProvider) Discover(ctx context.Context, env *Env) ([]Session, error)
 		}
 		transcript := claudeTranscriptPath(env, reg.Cwd, reg.SessionID)
 		s := Session{
-			Agent:      Claude,
-			NativeID:   reg.SessionID,
-			Name:       reg.Name,
-			Cwd:        reg.Cwd,
-			PID:        reg.PID,
-			TTY:        proc.TTY,
-			Status:     claudeStatus(reg.Status),
-			StartedAt:  millis(float64(reg.StartedAt)),
-			UpdatedAt:  latest(millis(float64(reg.UpdatedAt)), modTime(transcript)),
-			Transcript: transcript,
-			socket:     reg.MessagingSocket,
+			Agent:       Claude,
+			NativeID:    reg.SessionID,
+			Name:        reg.Name,
+			Cwd:         reg.Cwd,
+			PID:         reg.PID,
+			TTY:         proc.TTY,
+			Status:      claudeStatus(reg.Status),
+			StartedAt:   millis(float64(reg.StartedAt)),
+			UpdatedAt:   latest(millis(float64(reg.UpdatedAt)), modTime(transcript)),
+			Transcript:  transcript,
+			socket:      reg.MessagingSocket,
+			derivedName: reg.NameSource == "derived",
 		}
 		if strings.HasPrefix(reg.Entrypoint, "claude-desktop") {
 			s.App = AppClaudeDesktop
@@ -185,11 +188,30 @@ func (claudeProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Messag
 	}
 	var msgs []Message
 	pending := map[string]int{}
+	var latest time.Time // the newest time any row so far was written at
 	for _, row := range rows {
 		typ := str(row, "type")
+		at := parseTime(str(row, "timestamp"))
+		if at.After(latest) {
+			latest = at
+		}
 		if typ == "system" && str(row, "subtype") == "compact_boundary" {
 			trigger := firstNonEmpty(str(row, "compactMetadata", "trigger"), "auto")
-			msgs = append(msgs, Message{Role: "compacted", Trigger: trigger, Time: parseTime(str(row, "timestamp"))})
+			msgs = append(msgs, Message{Role: "compacted", Trigger: trigger, Time: at})
+			continue
+		}
+		if typ == "attachment" {
+			// A prompt that arrived mid-turn, from the user or a peer, is taken in at the next tool call
+			// as a queued command; until then it is only queued, and not in the transcript. The row is
+			// written when it is taken in but carries the time it was queued, so it takes the time of the
+			// row before it (the queue's "remove", or the tool's result).
+			if a := obj(row, "attachment"); str(a, "type") == "queued_command" && (str(a, "commandMode") == "" || str(a, "commandMode") == "prompt") {
+				text, _ := a["prompt"].(string)
+				if str(a, "origin", "kind") == "peer" {
+					text = claudePeerText(text, str(a, "origin", "from"))
+				}
+				msgs = appendMessage(msgs, "user", text, latest)
+			}
 			continue
 		}
 		if typ != "user" && typ != "assistant" {

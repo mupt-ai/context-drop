@@ -124,7 +124,7 @@ func TestOwnersChooseOwnersAndAnyoneLeaves(t *testing.T) {
 	// With no owner to ask, a machine that chose whose messages it takes stays, and the refusal says
 	// how the org gets an owner.
 	if err := laptop.RemoveMachine(ctx, "quiet"); code(err) != "forbidden" || err.Error() != "quiet does not accept messages, so only a machine added by the same person can remove it; "+
-		"run `context-drop leave` on quiet instead, or open the console (`context-drop web`): the first person in becomes the org's owner, and can remove it there" {
+		"run `cdrop leave` on quiet instead, or open the console (`cdrop web`): the first person in becomes the org's owner, and can remove it there" {
 		t.Fatalf("removing quiet from an org nobody owns: %v", err)
 	}
 	link, err := laptop.WebLogin(ctx)
@@ -204,75 +204,6 @@ func TestDeletingAnOrgLeavesNothingUnderItsName(t *testing.T) {
 	l.bob.call("GET", "activity?org=lab", true, nil, &page)
 	if len(page.Events) != 1 || page.Events[0].Event != evOrgCreated || page.Events[0].Actor != "Bob" {
 		t.Fatalf("the new org's log: %+v", page.Events)
-	}
-}
-
-// `context-drop delete-org` deletes an org from a machine once an owner approves; with nobody to ask, only
-// a machine that could remove every other one itself deletes it.
-func TestAMachineDeletesItsOrgOnceAnOwnerApproves(t *testing.T) {
-	l := newLab(t)
-	ctx := context.Background()
-	laptop := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	devbox := l.add(l.invite(l.ada), &fakeMachine{name: "devbox"}, pool.AcceptMine)
-	waitFor(t, "both daemons", func() bool {
-		st := l.state(l.ada)
-		return len(st.Machines) == 2 && st.Machines[0].Online && st.Machines[1].Online
-	})
-
-	if err := laptop.DeleteOrg(ctx, "lab "); code(err) != "bad_request" {
-		t.Fatalf("deleting without naming the org: %v", err)
-	}
-	ask, done := asking(t, laptop.Client, func(c pool.Client) error { return c.DeleteOrg(ctx, "lab") })
-	if ask.why != "deleting the org lab needs approval from an owner of lab" {
-		t.Fatalf("the CLI is shown %q", ask.why)
-	}
-	var page webApproval
-	if code := l.ada.call("GET", "approval?code="+ask.Code, true, nil, &page); code != http.StatusOK || page.Action != actOrgDelete || page.Subject != "lab" {
-		t.Fatalf("the request, as an owner sees it: %d %+v", code, page)
-	}
-	if code := decide(l.bob, ask, true); code != http.StatusForbidden || !l.server.store.HasOrg("lab") {
-		t.Fatalf("a member approving: %d", code)
-	}
-	if code := decide(l.ada, ask, true); code != http.StatusNoContent {
-		t.Fatalf("an owner approving: %d", code)
-	}
-	if err := finished(t, "delete-org", done); err != nil {
-		t.Fatalf("deleting the org once approved: %v", err)
-	}
-	for name, d := range map[string]daemon{"laptop": laptop, "devbox": devbox} {
-		if reason := removedBy(t, name, d, 5*time.Second); reason != "laptop deleted the org" {
-			t.Errorf("%s's daemon was told %q", name, reason)
-		}
-	}
-	if l.server.store.HasOrg("lab") || len(l.ada.me().Orgs) != 0 {
-		t.Fatalf("lab is still there: Ada's orgs %+v", l.ada.me().Orgs)
-	}
-}
-
-func TestWithNoOwnerAMachineDeletesAnOrgItCouldEmpty(t *testing.T) {
-	o := newOrg(t)
-	ctx := context.Background()
-	ci := o.add(o.token, &fakeMachine{name: "ci"}, pool.AcceptOrg)
-	quiet := o.add(o.token, &fakeMachine{name: "quiet"}, pool.AcceptNone)
-	waitFor(t, "quiet's daemon to say what it accepts", func() bool {
-		list, _ := ci.Machines(ctx)
-		return len(list) == 2 && list[1].Accept == pool.AcceptNone
-	})
-
-	// ci could not remove quiet, so it does not delete the org quiet is in.
-	err := ci.DeleteOrg(ctx, "acme")
-	if code(err) != "forbidden" || !strings.Contains(err.Error(), "quiet chose whose messages it takes") || !o.server.store.HasOrg("acme") {
-		t.Fatalf("ci deleting the org: %v", err)
-	}
-	// quiet could remove ci, so it may.
-	if err := quiet.DeleteOrg(ctx, "acme"); err != nil {
-		t.Fatalf("quiet deleting the org: %v", err)
-	}
-	if reason := removedBy(t, "ci", ci, 5*time.Second); reason != "quiet deleted the org" {
-		t.Errorf("ci's daemon was told %q", reason)
-	}
-	if o.server.store.HasOrg("acme") {
-		t.Fatal("acme is still there")
 	}
 }
 
@@ -427,7 +358,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 
 	// A CLI from before approvals is told to update, and no request is made for it.
 	if status, e := post(t, laptop, "linear/uninstall", "", nil); status != http.StatusForbidden || e.Code != "approval_required" || e.Approval != nil ||
-		e.Message != "disconnecting Linear needs approval from an owner of lab; update context-drop (`context-drop update`), which asks for it" {
+		e.Message != "disconnecting Linear needs approval from an owner of lab; update cdrop (`cdrop update`), which asks for it" {
 		t.Fatalf("an older CLI disconnecting Linear: %d %+v", status, e)
 	}
 	// An approval is for the one change it was asked for, once.

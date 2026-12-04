@@ -19,7 +19,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ExitStatus is the exit status of a program this one ran in its place: `context-drop claude` ends
+// ExitStatus is the exit status of a program this one ran in its place: `cdrop claude` ends
 // with Claude Code's. It is an error so it travels up from the command, and main exits with it
 // without printing anything.
 type ExitStatus int
@@ -64,7 +64,7 @@ var runForeground = func(ctx context.Context, argv []string) (int, error) {
 	}
 }
 
-// newHereCommands are `context-drop claude`, `context-drop codex`, and the rest: each starts that
+// newHereCommands are `cdrop claude`, `cdrop codex`, and the rest: each starts that
 // harness in this terminal, already on the org's network. They are built-in commands, so an org's
 // mod cannot take one of their names.
 func newHereCommands() []*cobra.Command {
@@ -76,14 +76,14 @@ func newHereCommands() []*cobra.Command {
 			Short: "Start " + name + " in this terminal, on the org's network",
 			Long: "Start " + name + " right here, as typing `" + kind + "` would, with the session on the org's network\n" +
 				"from the start. Everything after `" + kind + "` goes to " + name + " untouched, flags included:\n\n" +
-				"  context-drop " + kind + " " + hereExample(kind) + "\n\n" +
+				"  cdrop " + kind + " " + hereExample(kind) + "\n\n" +
 				"The session stays shared when the agent starts a new conversation, and when you resume it later\n" +
-				"without this command, until `context-drop unshare`. Who may message it is the machine's choice,\n" +
-				"as for any shared agent (`context-drop setup --accept`).\n\n" +
+				"without this command, until `cdrop unshare`. Who may message it is the machine's choice,\n" +
+				"as for any shared agent (`cdrop setup --accept`).\n\n" +
 				"launch_command in ~/.context-drop/config.toml says how agents are started here (\"dari {agent}\"\n" +
 				"runs `dari " + kind + "`). Shell aliases do not apply: this runs the program, not your shell.\n\n" +
 				"On a machine that is in no org, or whose daemon is not running, the agent still starts, and a line\n" +
-				"says it is not reachable. `context-drop start` opens an agent in another pane instead.",
+				"says it is not reachable. `cdrop start` opens an agent in another pane instead.",
 			Hidden:             true, // six more lines in --help; the root's help names them in one
 			DisableFlagParsing: true, // every argument is the harness's, --help included
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -151,12 +151,12 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, s
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
 		return "", false
 	case !isJoined:
-		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `context-drop setup` to join one.")
+		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `cdrop setup` to join one.")
 		return "", false
 	}
 	if kind == agents.OpenCode {
 		// Its sessions live in a background service, not under this process, so none can be told to be this one.
-		fmt.Fprintf(errOut, "Not shared yet: OpenCode keeps its sessions in a background service. Once this one is up, add it with `context-drop share`.\n")
+		fmt.Fprintf(errOut, "Not shared yet: OpenCode keeps its sessions in a background service. Once this one is up, add it with `cdrop share`.\n")
 		return "", false
 	}
 	home, err = localhome.Ensure()
@@ -188,7 +188,7 @@ var (
 )
 
 // followHere adds the session of the agent this command started to the added ones, itself, as soon
-// as there is one. The daemon would on its next scan, but a short run (`context-drop claude -p ...`)
+// as there is one. The daemon would on its next scan, but a short run (`cdrop claude -p ...`)
 // can be over before that, or the daemon may not be running: then nothing would have recorded the
 // session, and resuming it later would not be shared. It stops once the session is added and the
 // daemon is there to follow it from then on; with no daemon it keeps on, so a new conversation in
@@ -269,7 +269,7 @@ func daemonRunning() bool {
 // WithAliasHint adds, to the error of a command line whose first word is no command, what probably
 // happened when a later word is a harness: with `alias cdrop='cdrop '`, a shell expands an alias for
 // `claude` right after it, and an alias that does not begin with `claude` (a wrapper, a variable)
-// leaves `context-drop dari claude`. Any other error is returned as it is.
+// leaves `cdrop dari claude`. Any other error is returned as it is.
 func WithAliasHint(root *cobra.Command, args []string, err error) error {
 	if err == nil || len(args) < 2 || strings.HasPrefix(args[0], "-") {
 		return err
@@ -281,7 +281,7 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 	}
 	for _, word := range args[1:] {
 		if slices.Contains(agents.Kinds, word) {
-			return fmt.Errorf("%w\nIf `%s` is an alias in your shell, it was expanded here to `%s`. `context-drop %s` takes only %s's own arguments; "+
+			return fmt.Errorf("%w\nIf `%s` is an alias in your shell, it was expanded here to `%s`. `cdrop %s` takes only %s's own arguments; "+
 				"to start it through another program, set launch_command in ~/.context-drop/config.toml (\"%s {agent}\").",
 				err, word, strings.Join(args, " "), word, harnessNames[word], args[0])
 		}

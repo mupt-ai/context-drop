@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"contextdrop.dev/context-drop/internal/llm"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -66,7 +67,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR anonymous upload bytes per client IP per hour (default 262144000, 0 = off)
   CONTEXT_DROP_PROXY_HOPS            trusted proxies in front appending X-Forwarded-For (Cloud Run: 1; GCP HTTPS LB: 2)
   CONTEXT_DROP_ADMIN_TOKEN           bearer token for creating orgs (unset disables org creation)
-  CONTEXT_DROP_OPEN_SIGNUP           true lets anyone create an org with context-drop init (5 an hour per address)
+  CONTEXT_DROP_OPEN_SIGNUP           true lets anyone create an org with cdrop init (5 an hour per address)
   CONTEXT_DROP_DATABASE_URL          Postgres URL or DSN; servers sharing one database act as one (unset uses SQLite)
   CONTEXT_DROP_ORG_STATE             SQLite database of orgs, machines, and extensions (default <data dir>/orgs.db; a .json path is imported once). On GCS storage it is backed up to state/ in the bucket
   CONTEXT_DROP_DENO                  Deno executable for mods (default: deno on PATH; without it mods are off)
@@ -215,6 +216,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		go backUpState(ctx, backup, st)
 	}
 	s := orgserver.New(st, cfg.AdminToken, nil)
+	s.Model = llm.New(cfg.OpenAIAPIKey, cfg.LLMModel)
 	s.OpenSignup = cfg.OpenSignup
 	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
 	hops := cfg.ProxyHops
@@ -266,7 +268,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		return nil, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
-	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret})
+	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model)})
 	return s, nil
 }
 

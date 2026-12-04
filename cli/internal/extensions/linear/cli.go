@@ -15,7 +15,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// Command is `context-drop linear`.
+// Command is `cdrop linear`.
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "linear",
@@ -97,7 +97,7 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			if !st.Installed {
-				fmt.Fprintf(cmd.OutOrStdout(), "Org %s is not connected to Linear. Run `context-drop linear install`.\n", m.Org)
+				fmt.Fprintf(cmd.OutOrStdout(), "Org %s is not connected to Linear. Run `cdrop linear install`.\n", m.Org)
 				return nil
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Org %s is connected to Linear workspace %s. Agents comment as %s.\n", m.Org, st.Workspace, st.User)

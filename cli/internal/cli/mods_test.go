@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -134,5 +135,67 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 	}
 	if !strings.Contains(string(byID["3"]), `hi ada`) {
 		t.Fatalf("tools/call = %s", byID["3"])
+	}
+}
+
+// Muse Code's rules name one tool each, so a mod deployed after setup had none and Muse Code asked
+// before every call. The MCP server adds a rule for each tool it lists, where setup allowed Context
+// Drop's tools, and uninstall takes them out again.
+func TestMCPAllowsModsInMuseCode(t *testing.T) {
+	joinModOrg(t)
+	home := t.TempDir()
+	oldHome, oldGet := userHome, getenv
+	t.Cleanup(func() { userHome, getenv = oldHome, oldGet })
+	userHome = func() (string, error) { return home, nil }
+	getenv = func(string) string { return "" }
+	policy := musePolicy(home)
+
+	m, _ := membership()
+	c := pool.Client{Membership: m}
+	// Muse Code calls a tool mcp__<server>__<tool> with every "-" made "_".
+	source := strings.Replace(greetMod, `"greet"`, `"greet-all"`, 1)
+	if !strings.Contains(source, `"greet-all"`) {
+		t.Fatal("greetMod no longer names itself \"greet\"")
+	}
+	if err := c.Post(context.Background(), "mods/deploy", map[string]any{"source": source}, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv := &mcpServer{client: c, out: io.Discard}
+
+	// Setup allowed nothing here (--no-reply, or no Muse Code): listing the tools changes nothing.
+	srv.tools(context.Background())
+	if _, err := os.Stat(policy); err == nil {
+		t.Fatalf("%s was written with no permission from setup", policy)
+	}
+	mine := `{"effect":"allow","durability":"local_persistent","rule":{"kind":"tool_action","tool_name":"mcp__linear__get_issue"},"reason":null}`
+	os.MkdirAll(filepath.Dir(policy), 0o755)
+	os.WriteFile(policy, []byte(`{"schema_version":2,"rules":[`+mine+`]}`), 0o600)
+	srv.tools(context.Background())
+	if got, _ := os.ReadFile(policy); strings.Contains(string(got), "context_drop") {
+		t.Fatalf("policy changed with no permission from setup:\n%s", got)
+	}
+
+	// Setup allowed Context Drop's tools, in a version that had only `list`: the mod joins it, once,
+	// and so do the tools this version has that that one did not.
+	if err := museAllowTools(policy, []string{"list"}); err != nil {
+		t.Fatal(err)
+	}
+	srv.tools(context.Background())
+	srv.tools(context.Background())
+	allowed := museAllowed(policy)
+	if !allowed["mcp__context_drop__greet_all"] || !allowed["mcp__linear__get_issue"] || !museAllows(policy) {
+		t.Fatalf("allowed = %v, want the mod and every built-in tool beside the rules already there", allowed)
+	}
+	got, _ := os.ReadFile(policy)
+	if n := strings.Count(string(got), "mcp__context_drop__greet_all"); n != 1 {
+		t.Fatalf("the mod is allowed %d times after two listings", n)
+	}
+
+	// uninstall takes the mod's rule out with the others.
+	if err := museDisallow(policy); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(policy); strings.Contains(string(got), "context_drop") || !strings.Contains(string(got), "mcp__linear__get_issue") {
+		t.Fatalf("after uninstall:\n%s", got)
 	}
 }

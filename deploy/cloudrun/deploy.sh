@@ -42,6 +42,11 @@ has() {
 if has context-drop-slack-key; then
 	secrets+=",CONTEXT_DROP_TOKEN_KEY=context-drop-slack-key:latest"
 fi
+# The server's small OpenAI model: Slack's auto mode and agents' names. Without it, auto mode queues
+# every message and machines name their own agents.
+if has context-drop-openai-key; then
+	secrets+=",OPENAI_API_KEY=context-drop-openai-key:latest"
+fi
 # A shared Slack app, for orgs that installed it before they could make their own.
 if has context-drop-slack-client-id; then
 	for s in client-id:CLIENT_ID client-secret:CLIENT_SECRET signing-secret:SIGNING_SECRET; do

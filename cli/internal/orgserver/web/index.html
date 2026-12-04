@@ -141,7 +141,7 @@
             <strong id="device-only-new" hidden>A New Org</strong>
           </div>
         </div>
-        <div id="device-warning" class="notice warning" role="alert" hidden>This request came from a different network than you. Only approve a machine you just ran <code>context-drop join</code> on yourself.</div>
+        <div id="device-warning" class="notice warning" role="alert" hidden>This request came from a different network than you. Only approve a machine you just ran <code>cdrop join</code> on yourself.</div>
         <label class="field left" id="device-new-field" hidden><span>New Org Name</span>
           <input id="device-new" class="input" name="org" placeholder="acme" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false">
         </label>
@@ -168,7 +168,6 @@
           <div class="row"><span class="faint">Requested</span><strong id="approve-when"></strong></div>
         </div>
         <div id="approve-warning" class="notice warning" role="alert" hidden>This request came from a different network than you. Only approve a change you asked for, or that someone you trust says they did.</div>
-        <div id="approve-delete" class="notice warning" hidden>Deleting the org removes it for everyone. Its machines stop working, and its people, invites, mods, connections, and activity are deleted. This can't be undone.</div>
         <div id="approve-owners" class="notice quiet" hidden></div>
         <div id="approve-error" class="notice error" role="alert" hidden></div>
         <button id="approve-yes" type="submit" class="btn primary lg block">Approve</button>
@@ -380,7 +379,7 @@
           <h2>Pending Invites</h2>
           <span class="help">
             <button type="button" aria-label="About Pending Invites" aria-describedby="tip-machine-invites"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-machine-invites">Invites from context-drop invite that no machine has used. Each adds one machine within a day. Revoke one you didn't mean to send.</span>
+            <span class="tip" role="tooltip" id="tip-machine-invites">Invites from cdrop invite that no machine has used. Each adds one machine within a day. Revoke one you didn't mean to send.</span>
           </span>
         </div>
         <div class="panel"><table>

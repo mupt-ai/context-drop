@@ -76,8 +76,11 @@ func (s *Store) Unseal(sealed string) (string, error) {
 	return string(plain), nil
 }
 
-// host is what the server gives its extensions.
-type host struct{ s *Server }
+// host is what the server gives an extension, ext.
+type host struct {
+	s   *Server
+	ext string
+}
 
 func (h host) Authed(fn func(http.ResponseWriter, *http.Request, extensions.Caller)) http.HandlerFunc {
 	return h.s.authed(func(w http.ResponseWriter, r *http.Request, c caller) { fn(w, r, c.ext()) })
@@ -88,14 +91,55 @@ func (h host) Approved(w http.ResponseWriter, r *http.Request, c extensions.Call
 }
 
 func (h host) Deliver(ctx context.Context, org, agent, text, from string) *pool.Error {
+	_, perr := h.deliver(ctx, org, agent, text, from)
+	return perr
+}
+
+func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w extensions.Watch) *pool.Error {
+	res, perr := h.deliver(ctx, org, agent, text, from)
+	if perr == nil {
+		h.s.watch(org, agent, text, res, h.ext, w, "")
+	}
+	return perr
+}
+
+func (h host) deliver(ctx context.Context, org, agent, text, from string) (pool.SendResult, *pool.Error) {
 	machine, session, ok := pool.SplitID(agent)
 	if !ok {
-		return pool.Errorf("bad_request", "%q is not an agent ID", agent)
+		return pool.SendResult{}, pool.Errorf("bad_request", "%q is not an agent ID", agent)
 	}
 	// A person, not a machine, sent it: only a machine that accepts the whole org takes it.
-	_, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{}})
+	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{}})
 	h.s.recordMessage(nil, org, from, agent, "reply", perr)
-	return perr
+	var res pool.SendResult
+	if perr == nil {
+		_ = json.Unmarshal(raw, &res)
+	}
+	return res, perr
+}
+
+func (h host) Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error) {
+	machine, session, ok := pool.SplitID(agent)
+	if !ok {
+		return "", pool.Errorf("bad_request", "%q is not an agent ID", agent)
+	}
+	// As with Deliver, a person asked: only a machine that accepts the whole org answers.
+	out, perr := h.s.callFor(ctx, pool.AskWait, org, machine, "ask", pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{}})
+	h.s.recordMessage(nil, org, from, agent, "ask", perr)
+	if perr != nil {
+		return "", perr
+	}
+	var res pool.AskResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		return "", pool.Errorf("internal", "%v", err)
+	}
+	return res.Answer, nil
+}
+
+func (h host) AgentName(org, agent string) string { return h.s.agentName(org, agent) }
+
+func (h host) MachinePhoto(org, machine string) string {
+	return h.s.publicMachinePhoto(org, machine)
 }
 
 func (h host) Connection(r *http.Request, org, by, name, workspace string, connected bool) {

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -83,8 +84,16 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	d.log().Info("connected to org", "org", d.Org, "machine", d.Machine)
 
 	ctx, cancel := context.WithCancel(ctx)
+	// The report is over before this returns: it reads the machine, which whoever ran the daemon may
+	// change or tear down once it has stopped.
+	var reporting sync.WaitGroup
+	defer reporting.Wait()
 	defer cancel()
-	go d.report(ctx, conn)
+	reporting.Add(1)
+	go func() {
+		defer reporting.Done()
+		d.report(ctx, conn)
+	}()
 	for {
 		var f Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {
@@ -168,6 +177,22 @@ func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
 			return nil, err
 		}
 		return d.Local.Ask(ctx, in)
+	case "seen":
+		var in LocalSeen
+		if err := json.Unmarshal(call.Input, &in); err != nil {
+			return nil, err
+		}
+		return d.Local.Seen(ctx, in)
+	case "start":
+		var in LocalStart
+		if err := json.Unmarshal(call.Input, &in); err != nil {
+			return nil, err
+		}
+		starter, ok := d.Local.(Starter)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine's Context Drop cannot start agents")
+		}
+		return starter.Start(ctx, in)
 	}
 	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", call.Name)
 }

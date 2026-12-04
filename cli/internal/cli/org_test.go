@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,7 +31,15 @@ func TestMain(m *testing.M) {
 	// No test may reach this computer's own service manager or home: `leave` alone would remove the
 	// developer's real daemon service.
 	userHome = func() (string, error) { return home, nil }
+	// A harness's files are found under that home unless one of these says otherwise. A developer who
+	// has one set would have tests write the real file: listing the MCP server's tools alone edits
+	// Muse Code's approval policy.
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"} {
+		os.Unsetenv(k)
+	}
 	runCombined = func(name string, _ ...string) ([]byte, error) { return nil, errors.New("tests do not run " + name) }
+	// Naming agents runs the developer's own Claude Code, Codex, or Pi.
+	nameAgents = func(context.Context, *slog.Logger, pool.Membership) {}
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
@@ -58,6 +67,10 @@ func (r *remoteMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadRes
 // Send records the message, and the agent answers it.
 func (r *remoteMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
 	return pool.AskResult{ID: "devbox/" + in.ID, Answer: "yes, from a copy of " + in.ID}, nil
+}
+
+func (r *remoteMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+	return pool.SeenResult{At: make([]int64, len(in.Messages))}, nil
 }
 
 func (r *remoteMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
@@ -170,7 +183,7 @@ func TestOrgIDsAreNeverLocalIDs(t *testing.T) {
 	}
 }
 
-func TestShareDirsExpandsHome(t *testing.T) {
+func TestASharedFolderWrittenWithATildeIsUnderHome(t *testing.T) {
 	home := t.TempDir()
 	old := userHome
 	t.Cleanup(func() { userHome = old })
@@ -178,13 +191,13 @@ func TestShareDirsExpandsHome(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, "work"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := shareDirs([]string{"~/work"})
-	if err != nil || len(got) == 0 || got[0] != filepath.Join(home, "work") {
-		t.Fatalf("shareDirs(~/work) = %v, %v; want %s first", got, err, filepath.Join(home, "work"))
+	got, err := expandDir("~/work")
+	if err != nil || got != filepath.Join(home, "work") {
+		t.Fatalf("expandDir(~/work) = %q, %v; want %s", got, err, filepath.Join(home, "work"))
 	}
 }
 
-func TestMachinesListTheOrgRemoveOtherMachinesAndDeleteIt(t *testing.T) {
+func TestMachinesListTheOrgAndRemoveOtherMachines(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.db"))
 	if err != nil {
@@ -275,7 +288,7 @@ func TestMachinesListTheOrgRemoveOtherMachinesAndDeleteIt(t *testing.T) {
 	}
 
 	// Nothing is removed without a yes, typed or passed.
-	if _, err := run("", "machines", "rm", "laptop"); err == nil || !strings.Contains(err.Error(), "laptop is this machine; run `context-drop leave`") {
+	if _, err := run("", "machines", "rm", "laptop"); err == nil || !strings.Contains(err.Error(), "laptop is this machine; run `cdrop leave`") {
 		t.Fatalf("removing this machine: %v", err)
 	}
 	if _, err := run("", "machines", "rm", "mini", "nope", "--yes"); err == nil || !strings.Contains(err.Error(), "no machine named nope in org acme") {
@@ -302,24 +315,5 @@ func TestMachinesListTheOrgRemoveOtherMachinesAndDeleteIt(t *testing.T) {
 	}
 	if got := names(); got != "laptop" {
 		t.Fatalf("machines after removing the others: %s", got)
-	}
-
-	// The org is deleted by naming it, and a yes.
-	if _, err := run("", "delete-org", "acne", "--yes"); err == nil || !strings.Contains(err.Error(), "this machine is in acme, not acne") {
-		t.Fatalf("deleting another org: %v", err)
-	}
-	if out, err := run("n\n", "delete-org", "acme"); err != nil || !strings.Contains(out, "Delete acme for everyone in it?") || !strings.Contains(out, "Nothing was deleted.") {
-		t.Fatalf("answering no: %q, %v", out, err)
-	}
-	isInteractive = func(*cobra.Command) bool { return false }
-	if _, err := run("y\n", "delete-org", "acme"); err == nil || !strings.Contains(err.Error(), "--yes") || !store.HasOrg("acme") {
-		t.Fatalf("deleting with nobody to ask: %v", err)
-	}
-	isInteractive = func(*cobra.Command) bool { return true }
-	if out, err := run("y\n", "delete-org", "acme"); err != nil || !strings.Contains(out, "Deleted org acme.") || store.HasOrg("acme") {
-		t.Fatalf("answering yes: %q, %v", out, err)
-	}
-	if _, ok, err := joined(); ok || err != nil {
-		t.Fatalf("this machine still remembers the org: %t %v", ok, err)
 	}
 }

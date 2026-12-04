@@ -25,9 +25,10 @@ func asWritten(t *testing.T, raw string) string {
 func harnessesRecordWhatSetupGaveThem(f *fakeMachine) {
 	for file, content := range map[string]string{
 		".claude.json":                                    `{"mcpServers":{"context-drop":{}}}`,
-		".codex/config.toml":                              "[mcp_servers.context-drop]\ncommand = \"/opt/bin/context-drop\"\n",
+		".codex/config.toml":                              "[mcp_servers.context-drop]\ncommand = \"/opt/bin/cdrop\"\n",
 		".config/muse/settings.json":                      `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/mcp_config.json":                  `{"mcpServers":{"context-drop":{}}}`,
+		".pi/agent/mcp.json":                              `{"mcpServers":{"context-drop":{}}}`,
 		".gemini/config/plugins/context-drop/plugin.json": `{}`,
 		".local/share/muse/plugins/installed.json":        `{"version":1,"plugins":{"context-drop":{"cache_path":"plugins/cache/local/context-drop/abc/package"}}}`,
 	} {
@@ -39,7 +40,8 @@ func harnessesRecordWhatSetupGaveThem(f *fakeMachine) {
 func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 	// Every file setup writes or edits in a harness's config.
 	files := []string{".claude/settings.json", ".codex/hooks.json", ".codex/rules/context-drop.rules", ".config/opencode/opencode.json",
-		".config/opencode/AGENTS.md", ".pi/agent/extensions/context-drop.ts", ".pi/agent/extensions/context-drop-briefing.ts"}
+		".config/opencode/AGENTS.md", ".pi/agent/extensions/context-drop.ts", ".pi/agent/extensions/context-drop-briefing.ts",
+		".gemini/antigravity-cli/settings.json", ".config/muse/approval-policy.json"}
 	mine := `{"hooks":[{"type":"command","command":"~/mine.sh"}]}`
 	for name, c := range map[string]struct{ before, want map[string]string }{
 		"a person with config of their own keeps all of it": {
@@ -47,9 +49,11 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 				".claude/settings.json": `{"model":"opus","permissions":{"allow":["Read"],"deny":["Bash(rm:*)"]},` +
 					`"hooks":{"Stop":[` + mine + `],"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"~/notes.sh"}]}]}}`,
 				// A briefing hook from an earlier binary, which the person moved in beside their own.
-				".codex/hooks.json":              `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/context-drop briefing --hook"}]}]}}`,
-				".config/opencode/opencode.json": `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
-				".config/opencode/AGENTS.md":     "Use tabs.\n\nNever force-push.\n",
+				".codex/hooks.json":                     `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"},{"type":"command","command":"/old/context-drop briefing --hook"}]}]}}`,
+				".config/opencode/opencode.json":        `{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"linear":{"type":"remote"}}}`,
+				".config/opencode/AGENTS.md":            "Use tabs.\n\nNever force-push.\n",
+				".gemini/antigravity-cli/settings.json": `{"colorScheme":"dark","permissions":{"allow":["command(git)"]},"trustedWorkspaces":["/work"]}`,
+				".config/muse/approval-policy.json":     `{"schema_version":2,"rules":[{"effect":"allow","durability":"local_persistent","rule":{"kind":"tool_action","tool_name":"mcp__linear__get_issue"},"reason":null}]}`,
 			},
 			want: map[string]string{".codex/hooks.json": `{"hooks":{"SessionStart":[` + mine + `]}}`},
 		},
@@ -101,7 +105,7 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 			}
 			// What a harness's own CLI added, that CLI removes.
 			for _, want := range []string{"claude mcp remove --scope user context-drop", "codex mcp remove context-drop", "muse mcp remove context-drop",
-				"muse plugins remove context-drop", "agy mcp remove context-drop", "agy plugin uninstall context-drop"} {
+				"muse plugins remove context-drop", "agy mcp remove context-drop", "agy plugin uninstall context-drop", "pi mcp remove context-drop"} {
 				if !strings.Contains(f.commands(), want) {
 					t.Errorf("did not run %q; ran:\n%s", want, f.commands())
 				}
@@ -114,11 +118,41 @@ func TestUninstallAgentsOnlyLeavesEveryHarnessAsItWasBeforeSetup(t *testing.T) {
 	}
 }
 
+func TestUninstallStopsClaudeCodeTakingMessagesWithoutAskingAndKeepsAnotherChoice(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup        []string
+		before, want string
+	}{
+		// Setup does not record what it replaced, so the key goes whatever it said before.
+		"what setup replaced is not put back": {setup: []string{"setup", "agents", "--yes"}, before: `{"model":"opus","crossSessionInbound":"hold"}`, want: `{"model":"opus"}`},
+		"a choice setup left alone stays":     {setup: []string{"setup", "agents", "--yes", "--no-deliver"}, before: `{"model":"opus","crossSessionInbound":"hold"}`, want: `{"model":"opus","crossSessionInbound":"hold"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin", "claude")
+			os.MkdirAll(f.path(".claude"), 0o755)
+			os.WriteFile(f.path(".claude/settings.json"), []byte(asWritten(t, c.before)), 0o600)
+			if out, stderr, err := executeRoot(t, c.setup...); err != nil {
+				t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+			}
+			out, stderr, err := executeRoot(t, "uninstall", "--agents-only", "--yes")
+			if err != nil {
+				t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
+			}
+			if got, want := f.read(t, ".claude/settings.json"), asWritten(t, c.want); got != want {
+				t.Errorf("settings.json:\n%s\nwant:\n%s", got, want)
+			}
+			if said := strings.Contains(out, "messages taken without asking (`crossSessionInbound`) in ~/.claude/settings.json"); said != (c.before != c.want) {
+				t.Errorf("uninstall said:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestUninstallCleansUpAfterAHarnessWhoseCLIIsGone(t *testing.T) {
 	f := newFakeMachine(t, "darwin") // no harness is on PATH any more
 	harnessesRecordWhatSetupGaveThem(f)
 	os.WriteFile(f.path(".claude.json"), []byte(`{"numStartups":3,"mcpServers":{"linear":{},"context-drop":{}}}`), 0o600)
-	os.WriteFile(f.path(".codex/config.toml"), []byte("model = \"gpt\"\n\n[mcp_servers.context-drop]\ncommand = \"/opt/bin/context-drop\"\nargs = [\"mcp\"]\n\n"+
+	os.WriteFile(f.path(".codex/config.toml"), []byte("model = \"gpt\"\n\n[mcp_servers.context-drop]\ncommand = \"/opt/bin/cdrop\"\nargs = [\"mcp\"]\n\n"+
 		"[mcp_servers.context-drop.env]\nA = \"b\"\n\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app\"\n"), 0o600)
 
 	out, _, err := executeRoot(t, "uninstall", "--agents-only", "--yes")
@@ -144,7 +178,7 @@ func TestUninstallCleansUpAfterAHarnessWhoseCLIIsGone(t *testing.T) {
 func TestUninstallSaysWhatItLeavesToThePersonWithoutFailing(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "codex")
 	// The hook is in Codex's config.toml because the person put it there, and the membership is unreadable.
-	config := "[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"/opt/bin/context-drop briefing --hook\"\n"
+	config := "[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"/opt/bin/cdrop briefing --hook\"\n"
 	os.MkdirAll(f.path(".codex"), 0o755)
 	os.WriteFile(f.path(".codex/config.toml"), []byte(config), 0o600)
 	os.MkdirAll(f.path(".context-drop"), 0o700)
@@ -154,7 +188,7 @@ func TestUninstallSaysWhatItLeavesToThePersonWithoutFailing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("uninstall: %v\n%s%s", err, out, stderr)
 	}
-	for _, want := range []string{"! Codex: ~/.codex/config.toml has a SessionStart hook that runs `context-drop briefing --hook`.", "its org may still list it"} {
+	for _, want := range []string{"! Codex: ~/.codex/config.toml has a SessionStart hook that runs `cdrop briefing --hook`.", "its org may still list it"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("uninstall did not say %q:\n%s", want, out)
 		}
@@ -172,8 +206,8 @@ func joinedMachine(t *testing.T) (f *fakeMachine, machines func() int, stopServe
 	t.Helper()
 	f = newFakeMachine(t, "darwin", "claude")
 	os.MkdirAll(f.path("bin"), 0o755)
-	os.WriteFile(f.path("bin/context-drop"), []byte("binary"), 0o755)
-	selfExe = func() (string, error) { return f.path("bin/context-drop"), nil }
+	os.WriteFile(f.path("bin/cdrop"), []byte("binary"), 0o755)
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
 	srv, store, token := orgServer(t)
 	if out, stderr, err := executeRoot(t, "setup", "--server", srv.URL, "--name", "laptop", "--invite", token, "--yes"); err != nil {
 		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
@@ -188,7 +222,7 @@ func joinedMachine(t *testing.T) (f *fakeMachine, machines func() int, stopServe
 }
 
 // everythingOf are the places Context Drop lives on a machine set up by joinedMachine.
-var everythingOf = []string{".claude/settings.json", daemonPlist, ".context-drop", "bin/context-drop"}
+var everythingOf = []string{".claude/settings.json", daemonPlist, ".context-drop", "bin/cdrop"}
 
 func TestUninstallTakesTheMachineOutOfItsOrgAndContextDropOffIt(t *testing.T) {
 	f, machines, _ := joinedMachine(t)
@@ -244,7 +278,7 @@ func TestUninstallListsWhatWouldGoAndRemovesNothingUntilAPersonSaysYes(t *testin
 	if err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("with nobody to ask: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Claude Code   session-start hook in ~/.claude/settings.json\n", "This machine  its place in org acme, as laptop\n", "This machine  ~/bin/context-drop\n"} {
+	for _, want := range []string{"Claude Code   session-start hook in ~/.claude/settings.json\n", "This machine  its place in org acme, as laptop\n", "This machine  ~/bin/cdrop\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("uninstall did not list %q:\n%s", want, out)
 		}
@@ -268,7 +302,7 @@ func TestUninstallFinishesWhenTheServerCannotBeReachedAndSaysTheOrgStillListsThe
 	f, _, stopServer := joinedMachine(t)
 	stopServer()
 	out, _, err := executeRoot(t, "uninstall", "--yes")
-	if err == nil || !strings.Contains(out, "`context-drop machines rm laptop` on another machine") {
+	if err == nil || !strings.Contains(out, "`cdrop machines rm laptop` on another machine") {
 		t.Errorf("want a failure that says how to remove the machine from the org; got %v:\n%s", err, out)
 	}
 	for _, file := range everythingOf {

@@ -73,26 +73,22 @@ func daemonExe() (string, error) {
 		return "", err
 	}
 	if strings.Contains(exe, string(filepath.Separator)+"go-build") {
-		return "", fmt.Errorf("%s is a temporary `go run` build; install context-drop and run it from there", exe)
+		return "", fmt.Errorf("%s is a temporary `go run` build; install cdrop and run it from there", exe)
 	}
-	return fullNameExe(exe), nil
+	return currentNameExe(exe), nil
 }
 
-// fullNameExe is the binary under its own name when exe is its cdrop link, so the service and every
-// harness config name one path whichever name set them up, and a second setup finds the first's work.
-func fullNameExe(exe string) string {
-	if filepath.Base(exe) != update.ShortName {
+// currentNameExe is the binary under its own name when exe is a link left by the name the CLI had before
+// cdrop, so the service and every harness config name one path whichever name set them up, and a second
+// setup finds the first's work.
+func currentNameExe(exe string) string {
+	if filepath.Base(exe) != update.LegacyName {
 		return exe
 	}
-	full := filepath.Join(filepath.Dir(exe), "context-drop")
-	short, err := os.Stat(exe)
-	if err != nil {
-		return exe
+	if real, err := filepath.EvalSymlinks(exe); err == nil && filepath.Base(real) == "cdrop" {
+		return real
 	}
-	if long, err := os.Stat(full); err != nil || !os.SameFile(short, long) {
-		return exe
-	}
-	return full
+	return exe
 }
 
 // serviceEnv is the environment the daemon needs: this shell's PATH, so it finds tmux, codex, and the
@@ -107,7 +103,7 @@ func serviceEnv() [][2]string {
 	return env
 }
 
-// installService writes the service for `context-drop daemon ARGS` and (re)starts it. It returns how to
+// installService writes the service for `cdrop daemon ARGS` and (re)starts it. It returns how to
 // see the daemon's logs.
 func installService(args []string) (string, error) {
 	path, err := servicePath()
@@ -336,7 +332,7 @@ func serviceArgs() (args []string, ok bool, err error) {
 			return argv[i+1:], true, nil
 		}
 	}
-	return nil, false, fmt.Errorf("%s does not run `context-drop daemon`", shortPath(path))
+	return nil, false, fmt.Errorf("%s does not run `cdrop daemon`", shortPath(path))
 }
 
 // plistProgramArguments reads the strings of a launchd plist's ProgramArguments.

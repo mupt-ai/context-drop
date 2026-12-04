@@ -15,7 +15,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// agentRuns stands in for the agent `context-drop claude` runs in the terminal: it records the
+// agentRuns stands in for the agent `cdrop claude` runs in the terminal: it records the
 // command line, does what the test wants while the agent is "up", and exits with status.
 func agentRuns(t *testing.T, status int, while func()) *[]string {
 	t.Helper()
@@ -45,7 +45,7 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 	// This command is process 900; the agent it starts is its child, and nobody shares it by hand.
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	var first string
 	argv := agentRuns(t, 0, func() {
@@ -144,7 +144,7 @@ func TestEveryArgumentAfterAHarnessNameIsTheHarnesss(t *testing.T) {
 	}
 	// The root's help names them in one line, and does not list six more commands.
 	out, _, _ = executeRoot(t, "--help")
-	if !strings.Contains(out, "`context-drop claude` (or codex, pi, opencode, muse, agy)") || strings.Contains(out, "Start Codex in this terminal") {
+	if !strings.Contains(out, "`cdrop claude` (or codex, pi, opencode, muse, agy)") || strings.Contains(out, "Start Codex in this terminal") {
 		t.Fatalf("root help:\n%s", out)
 	}
 }
@@ -157,7 +157,7 @@ func TestOpenCodeStartedHereSaysHowToShareIt(t *testing.T) {
 	}
 	agentRuns(t, 0, nil)
 	_, errOut, err := executeRoot(t, "opencode")
-	if err != nil || !strings.Contains(errOut, "add it with `context-drop share`") {
+	if err != nil || !strings.Contains(errOut, "add it with `cdrop share`") {
 		t.Fatalf("opencode: %q, %v", errOut, err)
 	}
 	if procs, _ := pool.LoadProcesses(filepath.Join(f.home, ".context-drop")); len(procs) != 0 {
@@ -173,7 +173,7 @@ func TestAHarnessStartedHereSaysWhenTheDaemonIsNotRunning(t *testing.T) {
 	}
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	argv := agentRuns(t, 0, nil)
 	_, errOut, err := executeRoot(t, "claude")
@@ -226,7 +226,7 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude -p hi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	var session string
 	agentRuns(t, 0, func() {
@@ -287,7 +287,7 @@ func TestAHarnessStartedHereLooksForItsSessionAtOnce(t *testing.T) {
 	selfPID = func() int { return 900 }
 	session := f.claude(t, 51, "11111111-aaaa", "/work/app")
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude -p hi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude -p hi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	p := f.procs[51]
 	p.PPID = 900
 	f.procs[51] = p
@@ -315,7 +315,7 @@ func TestAHarnessStartedHereIsNotFollowedWithoutItsStartTime(t *testing.T) {
 	}
 	selfPID = func() int { return 900 }
 	f.mu.Lock()
-	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude"} // no start time
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop claude"} // no start time
 	f.mu.Unlock()
 	argv := agentRuns(t, 0, nil)
 	_, errOut, err := executeRoot(t, "claude")

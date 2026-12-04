@@ -23,7 +23,7 @@ func TestCheckAllowsOnlyNamedCapabilities(t *testing.T) {
 func TestCheckRefusesAModNamedAfterAHarness(t *testing.T) {
 	for _, name := range Reserved {
 		if err := check(Meta{Name: name}); err == nil {
-			t.Errorf("a mod named %s was allowed; `context-drop %s` starts that agent", name, name)
+			t.Errorf("a mod named %s was allowed; `cdrop %s` starts that agent", name, name)
 		}
 	}
 	if err := check(Meta{Name: "claude-review"}); err != nil {

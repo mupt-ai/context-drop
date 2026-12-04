@@ -34,6 +34,8 @@ type Origin struct {
 	Machine string `json:"machine,omitempty"`
 	// SameOwner is set when the person who added the sending machine also added the receiving one.
 	SameOwner bool `json:"same_owner,omitempty"`
+	// Owner is the ID of the person who added the sending machine, if one did; set on a start.
+	Owner string `json:"owner,omitempty"`
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.
@@ -67,7 +69,7 @@ func (e *RemovedError) Error() string {
 	if e.Reason != "" {
 		why = e.Reason
 	}
-	return fmt.Sprintf("this machine is no longer in org %s (%s). Run `context-drop leave --force`, then `context-drop join`, to add it again", e.Org, why)
+	return fmt.Sprintf("this machine is no longer in org %s (%s). Run `cdrop leave --force`, then `cdrop join`, to add it again", e.Org, why)
 }
 
 // Is makes a RemovedError match ErrRevoked.

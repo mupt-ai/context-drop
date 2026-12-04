@@ -48,7 +48,7 @@ func newCoordHost(t *testing.T) *coordHost {
 			42:  {PID: 42, PPID: 1, TTY: "/dev/ttys001", Command: "pi", Start: start},
 			43:  {PID: 43, PPID: 1, TTY: "/dev/ttys002", Command: "pi", Start: start},
 			41:  {PID: 41, PPID: 42, Command: "zsh"},
-			500: {PID: 500, PPID: 41, Command: "context-drop"},
+			500: {PID: 500, PPID: 41, Command: "cdrop"},
 		},
 	}
 	oldEnv, oldProviders, oldSelf := newEnv, allProviders, selfPID
@@ -126,7 +126,8 @@ func TestSendAllSkipsTheSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The message names the sending agent, so the recipient knows where to reply.
-	if !h.ran("tmux send-keys -t %2 -l -- [context-drop] Agent "+h.a+", not your user. Reply: context-drop send "+h.a+` "..."  rebase on main`) ||
+	if !h.ran("tmux send-keys -t %2 -l -- [context-drop] Agent "+h.a+", not your user. Reply only if you have something it needs (an answer, "+
+		"a result, a question), not to acknowledge: cdrop send "+h.a+` "..."  rebase on main`) ||
 		h.ran("tmux send-keys -t %1") {
 		t.Fatalf("commands = %q", h.commands)
 	}

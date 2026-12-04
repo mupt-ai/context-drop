@@ -192,7 +192,7 @@ for (const button of document.querySelectorAll(".command")) {
 
   const wires = root.querySelector(".net-wires");
   const log = root.querySelector("[data-net-log]");
-  log.textContent = "context-drop list";
+  log.textContent = "cdrop list";
   let inFlight = 0;
 
   function anchor(row, side) {
@@ -202,7 +202,7 @@ for (const button of document.querySelectorAll(".command")) {
 
   function send(from, to, text) {
     inFlight++;
-    log.textContent = `context-drop send ${to.dataset.org} '${text}'`;
+    log.textContent = `cdrop send ${to.dataset.org} '${text}'`;
     from.classList.add("sending");
     const fr = from.getBoundingClientRect(), tr = to.getBoundingClientRect();
     let d;
@@ -316,7 +316,7 @@ for (const button of document.querySelectorAll(".command")) {
     shell.classList.add("active");
     agent.classList.remove("active");
 
-    await type(line(shell, ["i", "$ "]), `context-drop start ${s.kind} --in ${name}`, 26);
+    await type(line(shell, ["i", "$ "]), `cdrop start ${s.kind} --in ${name}`, 26);
     if (!alive()) return;
     await sleep(still ? 0 : 300);
     line(shell, ["", `started ${s.id} in ${s.where}`]);
@@ -325,7 +325,7 @@ for (const button of document.querySelectorAll(".command")) {
     const prompt = line(agent, ["i", "> "]);
     await sleep(still ? 0 : 700);
     if (!alive()) return;
-    await type(line(shell, ["i", "$ "]), `context-drop send ${s.id} 'Your migration broke the API tests'`, 20);
+    await type(line(shell, ["i", "$ "]), `cdrop send ${s.id} 'Your migration broke the API tests'`, 20);
     if (!alive()) return;
     await sleep(still ? 0 : 250);
     line(shell, ["", `sent to ${s.id} via ${s.where}`]);

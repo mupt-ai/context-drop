@@ -78,8 +78,8 @@ if [[ "$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' 
 fi
 
 tar -xzf "${tmpdir}/${archive}" -C "$tmpdir"
-if [[ ! -f "${tmpdir}/context-drop" ]]; then
-  echo "release archive does not contain the context-drop binary" >&2
+if [[ ! -f "${tmpdir}/cdrop" ]]; then
+  echo "release archive does not contain the cdrop binary" >&2
   exit 1
 fi
 
@@ -92,25 +92,24 @@ if [[ -z "$install_dir" ]]; then
 fi
 
 mkdir -p "$install_dir"
-new_bin="${install_dir}/.context-drop.new.$$"
-install -m 0755 "${tmpdir}/context-drop" "$new_bin"
-mv "$new_bin" "${install_dir}/context-drop"
+new_bin="${install_dir}/.cdrop.new.$$"
+install -m 0755 "${tmpdir}/cdrop" "$new_bin"
+mv "$new_bin" "${install_dir}/cdrop"
 
-echo "context-drop ${version} installed at ${install_dir}/context-drop"
+echo "cdrop ${version} installed at ${install_dir}/cdrop"
 
-# cdrop is the same program under a shorter name: a link beside it. One that is some other program stays.
-short="${install_dir}/cdrop"
-if [[ ! -e "$short" && ! -L "$short" ]] || [[ -L "$short" && "$(basename "$(readlink "$short")")" == context-drop ]]; then
-  ln -sfn context-drop "$short"
-  echo "cdrop runs it too: the same command under a shorter name"
-else
-  echo "${short} is another program, so the short name cdrop was not added"
+# The CLI was called context-drop before it was cdrop. An old install's agent configs and daemon still run
+# that name, so leave a link there until `cdrop setup` points them at cdrop.
+old="${install_dir}/context-drop"
+if [[ -e "$old" || -L "$old" ]]; then
+  ln -sfn cdrop "$old"
+  echo "context-drop is now a link to cdrop. Run 'cdrop setup' to update this machine's agents to the new name."
 fi
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "$install_dir" >> "$GITHUB_PATH"
 fi
-if ! command -v context-drop >/dev/null 2>&1; then
-  echo "Add ${install_dir} to your PATH to run 'context-drop' from anywhere."
+if ! command -v cdrop >/dev/null 2>&1; then
+  echo "Add ${install_dir} to your PATH to run 'cdrop' from anywhere."
 fi
-"${install_dir}/context-drop" version
-echo "To set this machine up, run: context-drop setup"
+"${install_dir}/cdrop" version
+echo "To set this machine up, run: cdrop setup"

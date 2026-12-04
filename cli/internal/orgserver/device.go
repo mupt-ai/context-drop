@@ -13,7 +13,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A machine joins without an invite by asking a person: `context-drop join` starts a request and
+// A machine joins without an invite by asking a person: `cdrop join` starts a request and
 // shows a short code, the person signed in to the dashboard picks the org and approves it, and the
 // machine, which has been polling with a secret only it holds, gets its credential. The server keeps
 // only hashes of the code and the secret.
@@ -29,7 +29,7 @@ const (
 )
 
 // errDeviceGone means a request to add a machine expired, was cancelled, or was already used.
-var errDeviceGone = errors.New("this request expired or was cancelled; run `context-drop join` again")
+var errDeviceGone = errors.New("this request expired or was cancelled; run `cdrop join` again")
 
 // deviceCode makes a code like ABCD-EFGH.
 func deviceCode() string {
@@ -99,7 +99,7 @@ func (s *Store) ApproveDevice(code, org, userID string) (machine string, err err
 		return "", err
 	}
 	if taken {
-		return "", fmt.Errorf("a machine named %s %w in %s; run `context-drop join --name ANOTHER-NAME` on the new one", machine, ErrExists, org)
+		return "", fmt.Errorf("a machine named %s %w in %s; run `cdrop join --name ANOTHER-NAME` on the new one", machine, ErrExists, org)
 	}
 	// The machine gets a fresh ten minutes to collect: an approval in the request's last seconds
 	// must not expire before the next poll.
@@ -180,7 +180,7 @@ func deviceError(w http.ResponseWriter, err error) {
 	storeError(w, err)
 }
 
-// handleDeviceStart opens a request for the machine running `context-drop join`.
+// handleDeviceStart opens a request for the machine running `cdrop join`.
 func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 	if !s.accounts() {
 		writeError(w, http.StatusBadRequest, "unsupported", "this server has no sign-in, so nobody can approve a machine in the browser")

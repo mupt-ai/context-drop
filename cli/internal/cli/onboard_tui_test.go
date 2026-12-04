@@ -21,6 +21,7 @@ const (
 	ctrlC = "\x03"
 	ctrlU = "\x15"
 	down  = "\x1b[B"
+	up    = "\x1b[A"
 	tab   = "\t"
 )
 
@@ -33,6 +34,7 @@ const (
 	pageShare    = "Which Agents Can Your Org Reach?"
 	pageFolders  = "Which Folders?"
 	pageAccept   = "Who Can Message Your Agents?"
+	pageStart    = "Who Can Start Agents Here?"
 	pageHarness  = "Set Up Your Agents"
 	pageLaunch   = "Where Should New Agents Open?"
 	pageReview   = "Ready to Set Up"
@@ -52,6 +54,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 		{pageShare, "3"},                  // the agents in some folders
 		{pageFolders, enter},              // ~/code is offered, because an agent works there, and checked
 		{pageAccept, "2"},                 // only my machines may message them
+		{pageStart, enter},                // no: only I start agents here
 		{pageHarness, down + tab + enter}, // not Codex
 	}
 	// Up to the last look, where the terminal goes away: the machine is in the org, as the page said it
@@ -59,7 +62,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	_, screen, err := atTerminal(t, append([]press{
 		{pageWelcome, enter},
 		{pageHow, "2"},
-		{pageInvite, "context-drop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
+		{pageInvite, "cdrop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
 		{pageName, ctrlU + "laptop" + enter},
 	}, append(answers, press{pageReview, ""})...), "setup")
 	if err == nil || !strings.Contains(err.Error(), "this machine is in org acme as laptop, and nothing else was changed") {
@@ -87,8 +90,10 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
-	if got := daemonArgsIn(t); got != "--share "+code+" --accept mine" {
-		t.Errorf("the daemon runs with %q", got)
+	// The folder is kept with the added agents, where the daemon reads it on every scan: its flags
+	// carry only whose messages it takes.
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || !slices.Equal(folders, []string{code}) {
+		t.Errorf("the daemon runs with %q and the machine shares %v", got, folders)
 	}
 	if ran := f.commands(); !strings.Contains(ran, "claude mcp add") || strings.Contains(ran, "codex mcp add") {
 		t.Errorf("ran:\n%s", ran)
@@ -103,7 +108,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// What is left on the terminal: what was done, and what to try.
 	left := screen[strings.LastIndex(screen, pageDone):]
 	left = left[strings.Index(left, "✓"):]
-	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, replies without asking, briefing\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
+	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "cdrop list"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -157,10 +162,11 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	server, token := orgToJoin(t)
 	_, screen, err := atTerminal(t, []press{
 		{pageWelcome, enter},
-		{pageShare, "2"},  // every agent on this machine
-		{pageAccept, esc}, // no: back to what to share
-		{pageShare, "1"},  // only the ones I add
-		{pageAccept, "3"}, // and nobody may message them
+		{pageShare, "2"},   // every agent on this machine
+		{pageAccept, esc},  // no: back to what to share
+		{pageShare, "1"},   // only the ones I add
+		{pageAccept, "3"},  // and nobody may message them
+		{pageStart, enter}, // or start agents here
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "join", "--server", server, "--name", "laptop", token)
@@ -176,7 +182,7 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	}
 
 	before := f.commands()
-	_, _, err = atTerminal(t, []press{{"Context Drop on laptop", enter}, {pageShare, "2"}, {pageAccept, enter}, {pageReview, ctrlC}}, "setup")
+	_, _, err = atTerminal(t, []press{{"Context Drop on laptop", enter}, {pageShare, "2"}, {pageAccept, enter}, {pageStart, enter}, {pageReview, ctrlC}}, "setup")
 	if err == nil || f.commands() != before || daemonArgsIn(t) != "--accept none" {
 		t.Fatalf("ctrl+c on the last look: err %v, daemon %q, ran:\n%s", err, daemonArgsIn(t), strings.TrimPrefix(f.commands(), before))
 	}
@@ -231,7 +237,7 @@ func TestSetupPagesOpenOnWhatTheMachineSharesNow(t *testing.T) {
 	}
 	before := f.commands()
 	// Enter on every page keeps what each opened on.
-	_, screen, err := atTerminal(t, []press{{"Context Drop on box", enter}, {pageShare, enter}, {pageAccept, enter}, {pageNoChange, enter}, {pageDone, enter}}, "setup")
+	_, screen, err := atTerminal(t, []press{{"Context Drop on box", enter}, {pageShare, enter}, {pageAccept, enter}, {pageStart, enter}, {pageNoChange, enter}, {pageDone, enter}}, "setup")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
@@ -249,25 +255,123 @@ func TestSetupPagesWithNoFolderCheckedShareOnlyAddedAgents(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "box", "--invite", token, "--share", code, "--accept", "mine", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if got := daemonArgsIn(t); got != "--share "+code+" --accept mine" {
-		t.Fatalf("the daemon started with %q", got)
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || !slices.Equal(folders, []string{code}) {
+		t.Fatalf("the daemon started with %q and the machine shares %v", got, folders)
 	}
 	_, screen, err := atTerminal(t, []press{
 		{"Context Drop on box", enter},
 		{pageShare, enter},         // opens on the folders it shares now
 		{pageFolders, tab + enter}, // ~/code, unchecked
 		{pageAccept, enter},
+		{pageStart, enter},
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "setup")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
-	if got := daemonArgsIn(t); got != "--accept mine" {
-		t.Errorf("after unchecking every folder the daemon runs with %q", got)
+	if got, folders := daemonArgsIn(t), foldersIn(t, f); got != "--accept mine" || len(folders) != 0 {
+		t.Errorf("after unchecking every folder the daemon runs with %q and the machine shares %v", got, folders)
 	}
 	if !strings.Contains(screen, "Sharing only agents you add") {
 		t.Errorf("the checklist does not say what the machine shares now:\n%s", screen)
+	}
+}
+
+// Messages without asking is one more line under "Give them", checked on a machine that takes messages.
+func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude")
+	server, token := orgToJoin(t)
+	const change = "take messages without asking (`crossSessionInbound` set to" // the page wraps the rest
+	inbound := func() string { return claudeInbound(f.path(".claude/settings.json")) }
+
+	// Nobody may message this machine, so the line opens unchecked and setup leaves the setting alone.
+	_, screen, err := atTerminal(t, []press{
+		{pageWelcome, enter},
+		{pageShare, "1"},
+		{pageAccept, "3"},
+		{pageStart, enter},
+		{pageHarness, enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "join", "--server", server, "--name", "laptop", token)
+	if err != nil {
+		t.Fatalf("join: %v\n%s", err, screen)
+	}
+	if !strings.Contains(screen, "[ ] Messages without asking      for Claude Code sessions that run") {
+		t.Errorf("the page does not offer messages without asking, unchecked:\n%s", screen)
+	}
+	if strings.Contains(screen, change) || inbound() != "" || !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[0]) {
+		t.Errorf("a machine that takes no messages was set to take them (crossSessionInbound %q):\n%s", inbound(), screen)
+	}
+	// Claude Code records the server it was given, as the real `claude mcp add` does.
+	os.WriteFile(f.path(".claude.json"), []byte(`{"mcpServers":{"context-drop":{}}}`), 0o600)
+
+	// The line follows who may message the machine: going back to say nobody unchecks it again.
+	_, screen, err = atTerminal(t, []press{
+		{"Context Drop on laptop", enter},
+		{pageShare, enter},
+		{pageAccept, "1"},
+		{pageStart, enter},
+		{pageHarness, esc},
+		{pageStart, esc},
+		{pageAccept, "3"},
+		{pageStart, enter},
+		{pageHarness, enter},
+		{pageNoChange, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil || inbound() != "" {
+		t.Fatalf("setup, back to nobody: %v, crossSessionInbound %q\n%s", err, inbound(), screen)
+	}
+
+	// On a machine that takes messages it opens checked, and unchecking it leaves the setting alone.
+	_, screen, err = atTerminal(t, []press{
+		{"Context Drop on laptop", enter},
+		{pageShare, enter},
+		{pageAccept, "2"},
+		{pageStart, enter},
+		{pageHarness, down + down + down + down + tab + enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil || inbound() != "" || strings.Contains(screen, change) || daemonArgsIn(t) != "--accept mine" {
+		t.Fatalf("setup with the line unchecked: %v, crossSessionInbound %q, daemon %q\n%s", err, inbound(), daemonArgsIn(t), screen)
+	}
+
+	// Left checked, the last look lists the change before it is made, and the checklist names it after.
+	_, screen, err = atTerminal(t, []press{
+		{"Context Drop on laptop", enter},
+		{pageShare, enter},
+		{pageAccept, enter},
+		{pageStart, enter},
+		{pageHarness, enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "setup")
+	if err != nil || inbound() != "accept" {
+		t.Fatalf("setup: %v, crossSessionInbound %q\n%s", err, inbound(), screen)
+	}
+	if lastLook := screen[strings.LastIndex(screen, pageReview):]; !strings.Contains(lastLook, change) {
+		t.Errorf("the last look does not list the change:\n%s", lastLook)
+	}
+	if left := screen[strings.LastIndex(screen, pageDone):]; !strings.Contains(left, "✓ Claude Code: messages accepted\n") {
+		t.Errorf("the checklist does not name it:\n%s", left)
+	}
+}
+
+// A machine without Claude Code is not asked: no other harness holds messages for its person.
+func TestSetupPagesAskAboutMessagesOnlyWhereClaudeCodeIs(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "codex")
+	_, screen, err := atTerminal(t, []press{{pageHarness, enter}, {pageReview, enter}}, "setup", "agents")
+	if err != nil {
+		t.Fatalf("setup agents: %v\n%s", err, screen)
+	}
+	if strings.Contains(screen, "Messages without asking") || !strings.Contains(screen, "No approval prompts") {
+		t.Errorf("a machine with only Codex was asked about messages:\n%s", screen)
+	}
+	if _, err := os.Stat(f.path(".codex/rules/context-drop.rules")); err != nil {
+		t.Errorf("Codex did not get the reply rule: %v", err)
 	}
 }
 
@@ -276,12 +380,12 @@ func TestContextDropAloneIsSetupOnAMachineNobodySetUp(t *testing.T) {
 	useTempCLIConfig(t)
 	stdout, screen, err := atTerminal(t, []press{{pageWelcome, esc}})
 	if err != nil || !strings.Contains(stdout, "Agents:") {
-		t.Fatalf("context-drop alone, then esc: %v\nscreen: %s\nstdout: %s", err, screen, stdout)
+		t.Fatalf("cdrop alone, then esc: %v\nscreen: %s\nstdout: %s", err, screen, stdout)
 	}
 	// With nobody at a terminal it is the help, as before.
 	stdout, _, err = executeRoot(t)
 	if err != nil || !strings.Contains(stdout, "Agents:") {
-		t.Fatalf("context-drop alone with no terminal: %q, %v", stdout, err)
+		t.Fatalf("cdrop alone with no terminal: %q, %v", stdout, err)
 	}
 }
 
@@ -455,6 +559,7 @@ func TestAddAgentsSaysHowManyItChangesAndTakesOffWhatIsUnchecked(t *testing.T) {
 		{"Context Drop on box", enter},
 		{pageShare, enter},
 		{pageAccept, enter},
+		{pageStart, enter},
 		{pageNoChange, enter},
 		{"Add Agents to acme?", tab + down + tab + enter}, // tab on both: one comes off, the other goes on
 		{pageDone, enter},
@@ -482,7 +587,7 @@ func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
 		found                bool
 		want                 string
 	}{
-		{"a whole command names its server", "context-drop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
+		{"a whole command names its server", "cdrop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
 		{"a tailnet server makes no invites", "cdi_x", tailnet, true, pool.DefaultServer},
 		{"an org's join token may be the tailnet server's", "cdj_x", tailnet, true, tailnet},
 		{"a server named on the command line stays", "cdi_x", "https://ctx.example.com", false, "https://ctx.example.com"},
@@ -490,5 +595,31 @@ func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
 		if got := inviteServer(c.pasted, c.server, c.found); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The start page lists the org's other machines, and starting stays with nobody until one is checked.
+func TestSetupPagesPickWhoMayStartAgentsHere(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	srv, store, token := orgServer(t)
+	if _, _, _, err := store.Join(token, "devbox"); err != nil {
+		t.Fatal(err)
+	}
+	_, screen, err := atTerminal(t, []press{
+		{pageWelcome, enter},
+		{pageShare, "1"},
+		{pageAccept, "3"}, // nobody may message it, which says nothing about starting agents
+		{pageStart, down + down + tab + enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "join", "--server", srv.URL, "--name", "laptop", token)
+	if err != nil {
+		t.Fatalf("join: %v\n%s", err, screen)
+	}
+	if got := daemonArgsIn(t); got != "--accept none --allow-start devbox" {
+		t.Fatalf("the daemon runs with %q\n%s", got, screen)
+	}
+	if !strings.Contains(screen, "✓ Letting devbox start agents here") {
+		t.Errorf("the checklist does not say who may start agents:\n%s", screen)
 	}
 }

@@ -48,6 +48,10 @@ type Env struct {
 	// Converse starts a command to exchange lines with, for the ones that
 	// answer requests on their standard input (a Codex app-server).
 	Converse func(ctx context.Context, name string, args ...string) (Dialog, error)
+	// CodexServer connects to the Codex app-server at remote (ws://, wss://
+	// or unix://; empty for the shared daemon), using codex bin to reach a
+	// socket. Nil leaves Codex messages to `codex queue`.
+	CodexServer func(ctx context.Context, bin, remote, token string) (Dialog, error)
 
 	procOnce sync.Once
 	procs    map[int]Process
@@ -81,6 +85,8 @@ func NewEnv() (*Env, error) {
 		Getenv:    os.Getenv,
 		Signal:    syscall.Kill,
 		Converse:  execDialog,
+
+		CodexServer: dialCodexServer,
 	}, nil
 }
 

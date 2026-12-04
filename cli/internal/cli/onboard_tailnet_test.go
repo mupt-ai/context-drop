@@ -46,7 +46,7 @@ func (ts *tailnetServer) machine(t *testing.T, id tailnet.Identity) {
 	ts.mu.Lock()
 	ts.device = id
 	ts.mu.Unlock()
-	tailscale(t, `{"BackendState":"Running","MagicDNSSuffix":"tail-test.ts.net","Peer":{"nodekey:1":{"HostName":"context-drop","DNSName":"`+tailnetName+`."}}}`, 0)
+	tailscale(t, `{"BackendState":"Running","MagicDNSSuffix":"tail-test.ts.net","Peer":{"nodekey:1":{"HostName":"cdrop","DNSName":"`+tailnetName+`."}}}`, 0)
 }
 
 // onTailnet starts a Context Drop server inside a tailnet, with no machine on it yet.
@@ -109,7 +109,7 @@ func TestSetupOnATailnetStartsAnOrgThenJoinsItFromAnotherDevice(t *testing.T) {
 
 	// Ada is in no org yet: setup says how to start one, and that works with no admin token and no --server.
 	_, _, err := executeRoot(t, "setup", "--name", "laptop", "--no-daemon", "--yes")
-	if err == nil || !strings.Contains(err.Error(), "context-drop init ORG --server "+tailnetOrigin) {
+	if err == nil || !strings.Contains(err.Error(), "cdrop init ORG --server "+tailnetOrigin) {
 		t.Fatalf("setup with no org: %v", err)
 	}
 	if _, stderr, err := executeRoot(t, "init", "acme", "--name", "laptop", "--no-daemon"); err != nil {
@@ -120,7 +120,7 @@ func TestSetupOnATailnetStartsAnOrgThenJoinsItFromAnotherDevice(t *testing.T) {
 	}
 	// Machines join by their device here, so there is no invite to make; it says what to run instead.
 	_, _, err = executeRoot(t, "invite")
-	if err == nil || !strings.Contains(err.Error(), "context-drop join --server "+tailnetOrigin) {
+	if err == nil || !strings.Contains(err.Error(), "cdrop join --server "+tailnetOrigin) {
 		t.Errorf("invite: %v", err)
 	}
 

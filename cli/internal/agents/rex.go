@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 // rexMux drives Rex through the rex CLI. Discovery passes --autostart=false so
@@ -173,6 +174,13 @@ func (rexMux) capture(ctx context.Context, env *Env, at Location, lines int) (st
 func (m rexMux) submit(ctx context.Context, env *Env, at Location, text string) error {
 	if _, err := env.Run(ctx, nil, env.rexBin(), append(rexScope([]string{"send"}, at.scope), "-b", at.Pane, singleLine(text))...); err != nil {
 		return err
+	}
+	// Text and Enter arriving together read as a paste to some agents (Muse Code), which keep the
+	// Enter as part of it and never submit. tmux's submit pauses the same way.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(submitPause):
 	}
 	return m.press(ctx, env, at, "enter")
 }

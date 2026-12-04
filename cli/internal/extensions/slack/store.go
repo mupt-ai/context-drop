@@ -27,6 +27,8 @@ type Workspace struct {
 	SigningSealed string `json:"signing_secret_sealed,omitempty"`
 	// Restricted limits agents to linked members. Off by default: anyone in the workspace can reach agents.
 	Restricted bool `json:"restricted,omitempty"`
+	// Mode says what a person's message to an agent becomes: ModeSend (empty) or ModeAuto.
+	Mode string `json:"mode,omitempty"`
 }
 
 // Member is a Slack user linked to an org. Only members' DMs and thread replies reach agents.
@@ -72,10 +74,10 @@ type state struct {
 const routeTTL = 30 * 24 * time.Hour
 
 // ErrNotInstalled means the org has not connected a Slack workspace.
-var ErrNotInstalled = errors.New("this org has not connected Slack; run `context-drop slack install`, or `slack setup` if it has no Slack app yet")
+var ErrNotInstalled = errors.New("this org has not connected Slack; run `cdrop slack install`, or `slack setup` if it has no Slack app yet")
 
 // ErrNoApp means the org has no Slack app of its own and the server offers none to share.
-var ErrNoApp = errors.New("this org has no Slack app yet; run `context-drop slack setup`")
+var ErrNoApp = errors.New("this org has no Slack app yet; run `cdrop slack setup`")
 
 // creds are what the server needs to install a Slack app and check its requests.
 type creds struct {
@@ -196,6 +198,7 @@ func (e *Ext) install(in Workspace, token string) error {
 		if len(st.Installs) > 0 {
 			old = st.Installs[0].TeamID
 			in.Restricted = st.Installs[0].Restricted
+			in.Mode = st.Installs[0].Mode
 		}
 		in.TokenSealed = sealed
 		in.InstalledAt = time.Now().UTC()
@@ -336,6 +339,33 @@ func (e *Ext) route(org, channel, ts, agent string) error {
 	})
 }
 
+// unroute stops replies going to agents that have ended, and forgets a conversation once none are
+// left. In a channel that is one thread; a DM is one conversation, so it is the DM and every thread
+// in it. An agent that posts there again joins it again. It reports whether any were routed there.
+func (e *Ext) unroute(org, channel, ts string, dm bool, gone []string) (bool, error) {
+	err := e.update(org, func(st *state) error {
+		changed := false
+		for i := range st.Routes {
+			r := &st.Routes[i]
+			if r.Channel != channel || (!dm && r.TS != ts) {
+				continue
+			}
+			n := len(r.Agents)
+			r.Agents = slices.DeleteFunc(r.Agents, func(a string) bool { return slices.Contains(gone, a) })
+			changed = changed || len(r.Agents) != n
+		}
+		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.Channel == channel && len(r.Agents) == 0 })
+		if !changed {
+			return errNoChange
+		}
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // routed returns the agents a conversation's replies go to.
 func (e *Ext) routed(org, channel, ts string) []string {
 	st, _ := e.get(org)
@@ -357,6 +387,20 @@ func (e *Ext) setRestricted(org string, on bool) error {
 			return ErrNotInstalled
 		}
 		st.Installs[0].Restricted = on
+		return nil
+	})
+}
+
+// setMode sets what people's Slack messages to agents become: queued prompts, asks, or either.
+func (e *Ext) setMode(org, mode string) error {
+	return e.update(org, func(st *state) error {
+		if len(st.Installs) == 0 {
+			return ErrNotInstalled
+		}
+		if mode == ModeSend {
+			mode = ""
+		}
+		st.Installs[0].Mode = mode
 		return nil
 	})
 }

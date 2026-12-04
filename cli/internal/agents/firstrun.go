@@ -17,10 +17,10 @@ const (
 const firstRunLines = 40
 
 var (
-	trustScreen = regexp.MustCompile(`(?i)do you trust the (files|contents)|trust this folder|project you created or one you trust|allow codex to work in this folder`)
+	trustScreen = regexp.MustCompile(`(?i)do you trust the (files|contents)|trust this folder|project you created or one you trust|allow codex to work in this folder|do you trust this workspace`)
 	setupScreen = regexp.MustCompile(`(?i)select login method|choose the text style|sign in with chatgpt|do you want to use this api key|provide your own api key`)
-	// A selected menu option: "❯ Yes, I trust this folder", "› 1. Yes, continue".
-	selectedOption = regexp.MustCompile(`^\s*[❯›>]\s*(?:\d+\.\s*)?(.+)$`)
+	// A selected menu option: "❯ Yes, I trust this folder", "› 1. Yes, continue", "⟩ 1  Trust and continue".
+	selectedOption = regexp.MustCompile(`^\s*[❯›>⟩]\s*(?:\d+\.?\s+)?(.+)$`)
 	yesOption      = regexp.MustCompile(`(?i)^(yes\b|trust\b)|\bi trust\b`)
 	noOption       = regexp.MustCompile(`(?i)^(no\b|exit\b|quit\b)`)
 )

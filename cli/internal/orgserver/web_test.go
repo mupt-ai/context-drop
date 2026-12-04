@@ -61,7 +61,7 @@ func TestAMachineInviteAdmitsOneMachineForADay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Command != "context-drop join --server "+o.srv.URL+" "+first.Token || time.Until(first.Expires) > 24*time.Hour || time.Until(first.Expires) < 23*time.Hour {
+	if first.Command != "cdrop join --server "+o.srv.URL+" "+first.Token || time.Until(first.Expires) > 24*time.Hour || time.Until(first.Expires) < 23*time.Hour {
 		t.Fatalf("invite = %+v", first)
 	}
 	if _, err := pool.Join(ctx, nil, o.srv.URL, first.Token, "devbox"); err != nil {

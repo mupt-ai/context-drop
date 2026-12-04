@@ -476,7 +476,7 @@ func (s *Store) PeopleInviteFor(code string) (string, error) {
 	return inv.org, err
 }
 
-// JoinWithLink spends a link for one person and adds them to its org. A link that `context-drop web`
+// JoinWithLink spends a link for one person and adds them to its org. A link that `cdrop web`
 // opened on a machine nobody added also makes that machine the person's: they ran it there, and it is
 // how an org started with `init` gets its first person and that person their first machine.
 func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
@@ -502,7 +502,7 @@ func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
 	return org, by, err
 }
 
-// SpendPersonLink uses up the link `context-drop web` opened, for a person already in its org. It
+// SpendPersonLink uses up the link `cdrop web` opened, for a person already in its org. It
 // claims no machine: someone already in the org who got hold of the link did not necessarily run it.
 func (s *Store) SpendPersonLink(code, userID string) error {
 	if !strings.HasPrefix(code, personLink) {
@@ -516,7 +516,7 @@ func (s *Store) SpendPersonLink(code, userID string) error {
 	})
 }
 
-// claimMachine gives the machine that opened a `context-drop web` link to the person who used it, if
+// claimMachine gives the machine that opened a `cdrop web` link to the person who used it, if
 // nobody added that machine.
 func claimMachine(tx *db.Tx, code, org, machine, userID string) error {
 	if !strings.HasPrefix(code, personLink) {

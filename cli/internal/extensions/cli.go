@@ -17,7 +17,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// CLI is what the context-drop command gives an extension's subcommands.
+// CLI is what the cdrop command gives an extension's subcommands.
 type CLI struct {
 	// Org is this machine's org membership, or an error saying how to join one.
 	Org func() (pool.Membership, error)

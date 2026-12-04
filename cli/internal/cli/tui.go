@@ -914,6 +914,8 @@ type checkPage struct {
 	// changes makes that line count the items whose box is not as the page opened, in place of the
 	// ones checked: for a page of things that are on or off already, like "Save 2 Changes".
 	changes bool
+	// changed is called after a line is checked or unchecked, on a page whose lines depend on each other.
+	changed func()
 	// below draws under the list: what the checked items add up to.
 	below   func(width int) []string
 	problem string
@@ -1034,6 +1036,9 @@ func (p *checkPage) key(k keyPress) nav {
 		if !it.locked {
 			it.checked = !it.checked
 			p.problem = ""
+			if p.changed != nil {
+				p.changed()
+			}
 		}
 	case k.name == "enter":
 		p.picked = -1
@@ -1045,7 +1050,7 @@ func (p *checkPage) key(k keyPress) nav {
 	return navStay
 }
 
-// The questions of the launcher and uploads wizard (`context-drop setup launcher`): each is one page,
+// The questions of the launcher and uploads wizard (`cdrop setup launcher`): each is one page,
 // and leaves its answer in the checklist.
 
 func (t *tui) choose(title, desc string, options []string, def int) (int, error) {

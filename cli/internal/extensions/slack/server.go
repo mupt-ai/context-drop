@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -33,6 +34,9 @@ type Ext struct {
 	SigningSecret string
 	// API is the Slack Web API base; empty means slack.com.
 	API string
+	// Classify reports whether a person's message is only a question, for orgs in auto mode. Nil
+	// means auto mode queues every message.
+	Classify func(ctx context.Context, text string) (bool, error)
 
 	host extensions.Host
 	// ready is set once Register has loaded the extension's state.
@@ -75,6 +79,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/slack/status", h.Authed(e.handleStatus))
 	mux.HandleFunc("POST /v1/{org}/slack/members", h.Authed(e.handleMembers))
 	mux.HandleFunc("POST /v1/{org}/slack/restrict", h.Authed(e.handleRestrict))
+	mux.HandleFunc("POST /v1/{org}/slack/mode", h.Authed(e.handleMode))
 	mux.HandleFunc("POST /v1/{org}/slack/read", h.Authed(e.handleRead))
 	mux.HandleFunc("POST /v1/{org}/slack/api", h.Authed(e.handleAPI))
 	return nil
@@ -318,7 +323,10 @@ type Status struct {
 	TeamID         string    `json:"team_id,omitempty"`
 	BotUserID      string    `json:"bot_user_id,omitempty"`
 	Restricted     bool      `json:"restricted"`
-	Members        []Member  `json:"members"`
+	Mode           string    `json:"mode"`
+	// Classifier says whether the server can tell questions from tasks, which auto mode needs.
+	Classifier bool     `json:"classifier"`
+	Members    []Member `json:"members"`
 }
 
 func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -338,7 +346,9 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 		out.Installed, out.Team, out.TeamID, out.BotUserID = true, in.TeamName, in.TeamID, in.BotUserID
 		out.InstalledAt, out.InstalledAppID = in.InstalledAt, in.AppID
 		out.Restricted = in.Restricted
+		out.Mode = modeOf(in)
 	}
+	out.Classifier = e.Classify != nil
 	extensions.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -358,6 +368,35 @@ func (e *Ext) handleRestrict(w http.ResponseWriter, r *http.Request, c extension
 		return
 	}
 	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"restricted": in.Restricted})
+}
+
+// handleMode sets what people's messages to agents become. Only machines may change it.
+func (e *Ext) handleMode(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+	if !extensions.MachinesOnly(w, c) {
+		return
+	}
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	if !ValidMode(in.Mode) {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("mode %q is not send or auto", in.Mode))
+		return
+	}
+	if err := e.setMode(c.Org, in.Mode); err != nil {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]any{"mode": in.Mode, "classifier": e.Classify != nil})
+}
+
+func modeOf(in Workspace) string {
+	if in.Mode == "" {
+		return ModeSend
+	}
+	return in.Mode
 }
 
 // handleMembers links and unlinks the Slack users whose DMs and thread replies reach agents. Only
@@ -613,6 +652,19 @@ const iconVersion = "1"
 
 // iconURL is where Slack fetches the picture for an agent kind, or "" when there is none or Slack
 // could not reach this server.
+// agentIcon is the picture an agent posts under: its machine's photo, as in the console, or else its
+// harness's. It is "" for no agent.
+func (e *Ext) agentIcon(org, agent string) string {
+	machine, session, ok := pool.SplitID(agent)
+	if !ok {
+		return ""
+	}
+	if photo := e.host.MachinePhoto(org, machine); photo != "" {
+		return photo
+	}
+	return e.iconURL(agents.KindOf(session))
+}
+
 func (e *Ext) iconURL(kind string) string {
 	base := strings.TrimRight(e.host.PublicURL(), "/")
 	if kind == "" || !strings.HasPrefix(base, "https://") {
@@ -661,12 +713,11 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 		text += "\n\n_— " + from + "_"
 	}
 	// Each sender posts under its own name, so several agents in one DM or thread can be told apart.
-	// Without the chat:write.customize scope, Slack ignores it and the footer still names the sender.
+	// An agent's name is the one it has as it posts, so it follows what the agent is doing. Without the
+	// chat:write.customize scope, Slack ignores it and the footer still names the sender.
 	args := map[string]any{"channel": conv.channel, "text": text, "username": from, "unfurl_links": false, "unfurl_media": false}
-	if _, session, ok := pool.SplitID(replyTo); ok {
-		if icon := e.iconURL(agents.KindOf(session)); icon != "" {
-			args["icon_url"] = icon
-		}
+	if icon := e.agentIcon(c.Org, replyTo); icon != "" {
+		args["icon_url"] = icon
 	}
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
@@ -927,7 +978,8 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		// An ask can take as long as a copy of the agent takes to answer.
+		ctx, cancel := context.WithTimeout(context.Background(), pool.AskWait+time.Minute)
 		defer cancel()
 		e.deliver(ctx, org, env.TeamID, env.Event)
 	}()
@@ -978,7 +1030,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	member, ok := e.Member(org, ev.User)
 	if !ok && inst.Restricted {
 		if dm {
-			notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `context-drop slack allow @you`.")
+			notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack allow @you`.")
 		}
 		return
 	}
@@ -994,21 +1046,230 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if !dm {
 		where = "a thread in <#" + ev.Channel + ">"
 	}
-	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop reply %s \"...\"",
+	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
-	var failed []string
-	for _, id := range agents {
-		if perr := e.host.Deliver(ctx, org, id, text, member.Name+" on Slack"); perr != nil {
+	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
+	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
+	// answer says it.
+	react := func(ctx context.Context, method, name string) {
+		_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": name})
+	}
+	var handed atomic.Bool
+	var once sync.Once
+	handOff := func(ctx context.Context) {
+		once.Do(func() {
+			handed.Store(true)
+			react(ctx, "add", reactDelivered)
+		})
+	}
+	watch := extensions.Watch{Message: ev.Channel + "/" + ev.TS, Conversation: ev.Channel + "/" + ev.ThreadTS}
+	ask := e.asks(ctx, org, inst, ev.Text)
+	if !ask {
+		handOff(ctx)
+	}
+	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
+		member.Name, where, ev.Text)
+	who := member.Name + " on Slack"
+	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
+	type reached struct {
+		queued bool
+		err    *pool.Error
+	}
+	results := make([]reached, len(agents))
+	var wg sync.WaitGroup
+	for i, id := range agents {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, ask, question, text, who, watch, handOff)
+			results[i] = reached{queued, perr}
+		}()
+	}
+	wg.Wait()
+	// The asks may have used up the event's time; what's left to say to the person gets its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var failed, gone []string
+	queued := 0
+	for i, id := range agents {
+		perr := results[i].err
+		if perr == nil && results[i].queued {
+			queued++
+		}
+		switch {
+		case perr == nil:
+		case perr.Code == "not_found":
+			// The agent has ended. Say so once and stop routing here, rather than on every reply.
+			gone = append(gone, id)
+		default:
 			e.host.Log().Info("slack delivery failed", "org", org, "agent", id, "err", perr.Message)
 			failed = append(failed, fmt.Sprintf("`%s` (%s)", id, perr.Message))
 		}
 	}
+	if len(gone) > 0 {
+		if _, err := e.unroute(org, ev.Channel, ev.ThreadTS, dm, gone); err != nil {
+			e.host.Log().Warn("slack unroute", "err", err)
+		}
+		notice(endedNotice(gone, len(gone) == len(agents)))
+	}
 	if len(failed) > 0 {
 		notice("Not delivered to " + strings.Join(failed, ", ") + ".")
 	}
-	if len(failed) < len(agents) {
-		_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": "eyes"})
+	if handed.Load() && queued == 0 {
+		react(ctx, "remove", reactDelivered)
 	}
+}
+
+// What a person's message shows: handed to the agents, and taken in by one of them.
+const (
+	reactDelivered = "incoming_envelope"
+	reactRead      = "eyes"
+)
+
+// Receipts tells people what came of their messages: 👀 on a message when an agent takes it in, and,
+// once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
+// has done one or the other, when any took it in.
+func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt) {
+	cl, _, perr := e.client(org)
+	if perr != nil {
+		return
+	}
+	post := func(conv, text string) {
+		channel, thread, _ := strings.Cut(conv, "/")
+		args := map[string]any{"channel": channel, "text": text}
+		if thread != "" {
+			args["thread_ts"] = thread
+		}
+		_, _ = cl.Call(ctx, "chat.postMessage", args)
+	}
+	slow := map[string][]extensions.Receipt{}
+	var convs []string
+	for _, r := range rs {
+		channel, ts, _ := strings.Cut(r.Message, "/")
+		react := func(method, name string) {
+			_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
+		}
+		switch r.State {
+		case extensions.ReceiptRead:
+			react("add", reactRead)
+		case extensions.ReceiptSlow:
+			if slow[r.Conversation] == nil {
+				convs = append(convs, r.Conversation)
+			}
+			slow[r.Conversation] = append(slow[r.Conversation], r)
+			continue
+		case extensions.ReceiptEnded:
+			_, thread, _ := strings.Cut(r.Conversation, "/")
+			// Slack's DM channels start with D; a DM is one conversation, threads and all (see unroute).
+			dm := strings.HasPrefix(channel, "D")
+			changed, err := e.unroute(org, channel, thread, dm, []string{r.Agent})
+			if err != nil {
+				e.host.Log().Warn("slack unroute", "err", err)
+			}
+			if changed {
+				// Who is left to hear a reply, as deliver finds them.
+				left := e.routed(org, channel, thread)
+				if len(left) == 0 && dm {
+					left = e.routed(org, channel, "")
+				}
+				post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
+			}
+		}
+		if r.Waiting == 0 && r.Read > 0 {
+			react("remove", reactDelivered)
+		}
+	}
+	for _, conv := range convs {
+		lines := make([]string, len(slow[conv]))
+		for i, r := range slow[conv] {
+			lines[i] = slowNotice(r.Agent, r.Status)
+		}
+		post(conv, strings.Join(lines, "\n"))
+	}
+}
+
+// slowNotice says why an agent has not taken in a message yet, from what it is doing.
+func slowNotice(agent, status string) string {
+	switch status {
+	case "working":
+		return fmt.Sprintf("`%s` is busy with a long task and will see your message when it finishes.", agent)
+	case "blocked":
+		return fmt.Sprintf("`%s` is waiting on someone at its terminal (a permission prompt or a question) and will see your message after that.", agent)
+	case pool.StatusOffline:
+		return fmt.Sprintf("`%s` hasn't seen your message yet, and its machine is offline, so it can't say when it will.", agent)
+	}
+	return fmt.Sprintf("`%s` hasn't seen your message yet, though it doesn't look busy.", agent)
+}
+
+// unseenNotice tells a person that an agent ended before it saw their message; all is set when no
+// agent is left in the conversation to hear them.
+func unseenNotice(agent string, all bool) string {
+	if all {
+		return fmt.Sprintf("`%s` ended before it saw your message, so no agent will see replies here.", agent)
+	}
+	return fmt.Sprintf("`%s` ended before it saw your message and won't see replies here; the other agents still will.", agent)
+}
+
+// asks reports whether a person's message should be answered by a copy of the agent rather than
+// queued for the agent itself, by the org's mode.
+func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string) bool {
+	if modeOf(inst) != ModeAuto || e.Classify == nil || strings.TrimSpace(text) == "" {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	q, err := e.Classify(cctx, text)
+	if err != nil {
+		e.host.Log().Info("slack classify failed, sending", "org", org, "err", err)
+		return false
+	}
+	return q
+}
+
+// reach asks one agent's copy, when ask is set, and posts its answer; otherwise, or when the copy
+// can't answer or the answer can't be posted, it queues the message for the agent itself, after
+// handOff marks the message as handed over. It reports whether it queued it.
+func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch extensions.Watch, handOff func(context.Context)) (bool, *pool.Error) {
+	if ask {
+		actx, cancel := context.WithTimeout(ctx, pool.AskWait)
+		answer, perr := e.host.Ask(actx, org, id, question, who)
+		cancel()
+		if perr == nil {
+			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			err := e.postAnswer(pctx, cl, ev, threaded, org, e.host.AgentName(org, id), id, answer)
+			cancel()
+			if err == nil {
+				return false, nil
+			}
+			e.host.Log().Info("slack answer not posted, sending", "org", org, "agent", id, "err", err)
+		} else if perr.Code == "not_found" {
+			return false, perr
+		} else {
+			e.host.Log().Info("slack ask failed, sending", "org", org, "agent", id, "err", perr.Message)
+		}
+	}
+	// A fresh deadline: a long ask must not leave the message nowhere.
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	handOff(dctx)
+	return true, e.host.DeliverWatched(dctx, org, id, text, who, watch)
+}
+
+// postAnswer posts what a copy of an agent answered, under the agent's name, where the person asked.
+func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool, org, name, agent, answer string) error {
+	if strings.TrimSpace(answer) == "" {
+		answer = "_(no answer)_"
+	}
+	args := map[string]any{"channel": ev.Channel, "username": name, "unfurl_links": false, "unfurl_media": false,
+		"text": answer + "\n\n_— a copy of agent `" + agent + "` answered; the agent itself didn't see your message_"}
+	if icon := e.agentIcon(org, agent); icon != "" {
+		args["icon_url"] = icon
+	}
+	if threaded {
+		args["thread_ts"] = ev.ThreadTS
+	}
+	_, err := cl.Call(ctx, "chat.postMessage", args)
+	return err
 }
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
@@ -1037,16 +1298,16 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.Connected = true
 		out.Detail = in.TeamName + " · shared app"
 		app = "Shared App"
-		out.Setup = "context-drop slack setup --name 'Your Agents'"
+		out.Setup = "cdrop slack setup --name 'Your Agents'"
 		out.SetupNote = "Optional: make the org its own Slack app, with a name and picture you choose."
 		if st.App != nil {
-			out.Setup = "context-drop slack install"
+			out.Setup = "cdrop slack install"
 			out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 		}
 	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
 		out.Connected = true
 		out.Detail = fmt.Sprintf("%s · “%s” not installed yet", in.TeamName, st.App.Name)
-		out.Setup = "context-drop slack install"
+		out.Setup = "cdrop slack install"
 		out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 	case werr == nil:
 		out.Connected = true
@@ -1057,10 +1318,10 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		}
 	case st.App != nil:
 		out.Detail = fmt.Sprintf("“%s” not installed yet", st.App.Name)
-		out.Setup = "context-drop slack install"
+		out.Setup = "cdrop slack install"
 		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
-		out.Setup = "context-drop slack setup --name 'Your Agents'"
+		out.Setup = "cdrop slack setup --name 'Your Agents'"
 	}
 	if out.Connected {
 		reach := "Anyone in the Workspace"
@@ -1075,6 +1336,11 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 			out.Facts = append(out.Facts, extensions.Fact{Label: "App", Value: app})
 		}
 		out.Facts = append(out.Facts, extensions.Fact{Label: "Who Reaches Agents", Value: reach})
+		mode := modeLabel[modeOf(in)]
+		if modeOf(in) == ModeAuto && e.Classify == nil {
+			mode = "Queued (Auto Needs OPENAI_API_KEY)"
+		}
+		out.Facts = append(out.Facts, extensions.Fact{Label: "Messages to Agents", Value: mode})
 		out.Since, out.By = in.InstalledAt, in.InstalledBy
 	}
 	return out
@@ -1087,3 +1353,22 @@ func notInstalled(app, team string) string {
 	}
 	return fmt.Sprintf("“%s” isn't installed in %s yet.", app, team)
 }
+
+// endedNotice tells a person, once, that agents in their conversation have ended; all is set when
+// no agent is left there to hear them.
+func endedNotice(gone []string, all bool) string {
+	names := make([]string, len(gone))
+	for i, id := range gone {
+		names[i] = "`" + id + "`"
+	}
+	who, verb := strings.Join(names, ", "), "has"
+	if len(gone) > 1 {
+		verb = "have"
+	}
+	if all {
+		return fmt.Sprintf("%s %s ended, so no agent will see replies here.", who, verb)
+	}
+	return fmt.Sprintf("%s %s ended and won't see replies here; the other agents still will.", who, verb)
+}
+
+var modeLabel = map[string]string{ModeSend: "Queued", ModeAuto: "Questions Answered, Tasks Queued"}

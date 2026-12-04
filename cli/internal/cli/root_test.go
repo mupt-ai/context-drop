@@ -40,7 +40,7 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"agy", "briefing", "call", "claude", "codex", "daemon", "delete-org", "deploy", "init", "invite", "join", "leave", "linear", "list", "machines", "mcp", "mods", "muse", "opencode", "pi", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web"}
+	want := []string{"agy", "briefing", "call", "claude", "codex", "daemon", "deploy", "init", "invite", "join", "leave", "linear", "list", "machines", "mcp", "mods", "muse", "opencode", "pi", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
 	}
@@ -55,10 +55,10 @@ func TestHelpListsOnlyTheCommandsPeopleRun(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	// Not listed, and still run: harnesses run mcp and briefing, the service runs daemon, `context-drop
+	// Not listed, and still run: harnesses run mcp and briefing, the service runs daemon, `cdrop
 	// MOD` runs call, init is `setup --new-org`, and the six that start a harness here are named in one
 	// line of the root's help.
-	want := []string{"delete-org", "deploy", "invite", "join", "leave", "linear", "list", "machines", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web"}
+	want := []string{"deploy", "invite", "join", "leave", "linear", "list", "machines", "mods", "read", "reply", "send", "setup", "share", "slack", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("listed commands = %v, want %v", names, want)
 	}
@@ -69,7 +69,7 @@ func TestVersionFlagPrintsWhatTheVersionCommandDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if command, _, _ := executeRoot(t, "version"); flag != command || flag != "context-drop test (abc, 2026-05-23)\n" {
+	if command, _, _ := executeRoot(t, "version"); flag != command || flag != "cdrop test (abc, 2026-05-23)\n" {
 		t.Fatalf("--version = %q, version = %q", flag, command)
 	}
 }
@@ -132,7 +132,7 @@ func TestUploadAndVersionCommands(t *testing.T) {
 		t.Fatalf("upload = %q, %v", stdout, err)
 	}
 	stdout, _, err = executeRoot(t, "version")
-	if err != nil || !strings.Contains(stdout, "context-drop test") {
+	if err != nil || !strings.Contains(stdout, "cdrop test") {
 		t.Fatalf("version = %q, %v", stdout, err)
 	}
 }

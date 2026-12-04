@@ -41,7 +41,7 @@ type piRegistry struct {
 	UpdatedAt   int64  `json:"updatedAt"`
 }
 
-// PiExtensionPath is where `context-drop setup pi` installs the extension.
+// PiExtensionPath is where `cdrop setup pi` installs the extension.
 func (e *Env) PiExtensionPath() string {
 	dir := e.Getenv("PI_CODING_AGENT_DIR")
 	if dir == "" {
@@ -50,7 +50,7 @@ func (e *Env) PiExtensionPath() string {
 	return filepath.Join(dir, "extensions", "context-drop.ts")
 }
 
-// PiBriefingPath is where `context-drop setup agents` installs the briefing extension.
+// PiBriefingPath is where `cdrop setup agents` installs the briefing extension.
 func (e *Env) PiBriefingPath() string {
 	return filepath.Join(filepath.Dir(e.PiExtensionPath()), "context-drop-briefing.ts")
 }
@@ -155,7 +155,7 @@ func (piProvider) Discover(ctx context.Context, env *Env) ([]Session, error) {
 			s.Location = &loc
 			s.Delivery = loc.describe()
 		} else {
-			s.Delivery = "unavailable (run `context-drop setup pi`, then restart pi)"
+			s.Delivery = "unavailable (run `cdrop setup pi`, then restart pi)"
 		}
 		s.ID = MakeID(Pi, s.NativeID)
 		sessions = append(sessions, s)
@@ -243,13 +243,10 @@ func (piProvider) Transcript(_ context.Context, _ *Env, s Session) ([]Message, e
 func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
 	if s.socket == "" {
 		if s.Location != nil {
-			m, err := muxFor(s.Location.Mux)
-			if err != nil {
-				return err
-			}
-			return m.submit(ctx, env, *s.Location, text)
+			// Enter while Pi works queues a steer, taken after the running tool calls.
+			return typeMessage(ctx, env, s, text)
 		}
-		return fmt.Errorf("pi session %s has no Context Drop extension loaded and is not in a tmux, herdr, or rex pane; run `context-drop setup pi` and restart pi", s.ID)
+		return fmt.Errorf("pi session %s has no Context Drop extension loaded and is not in a tmux, herdr, or rex pane; run `cdrop setup pi` and restart pi", s.ID)
 	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "unix", s.socket)

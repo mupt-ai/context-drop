@@ -1,7 +1,7 @@
-// context-drop lock: claims that hold across every machine in the org.
-//   context-drop lock --path src/parser --note "rewriting the tokenizer"
-//   context-drop lock --path src/parser --release
-//   context-drop lock            (lists every held lock)
+// cdrop lock: claims that hold across every machine in the org.
+//   cdrop lock --path src/parser --note "rewriting the tokenizer"
+//   cdrop lock --path src/parser --release
+//   cdrop lock            (lists every held lock)
 import { mod, z } from "@contextdrop/mod"
 
 type Lock = { path: string; by: string; note?: string; at: string }

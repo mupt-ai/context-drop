@@ -3,179 +3,98 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"github.com/spf13/cobra"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/localhome"
+	"github.com/spf13/cobra"
 )
-
-// replyRule is the one command agents may run without asking: answering people on Slack and Linear.
-const replyRule = "Bash(context-drop reply:*)"
-
-const codexRules = `# Written by context-drop: agents may answer people on Slack and Linear without asking.
-prefix_rule(pattern = ["context-drop", "reply"], decision = "allow")
-`
 
 // harnessPart is one thing a person decides about their agents.
 type harnessPart int
 
 const (
-	partTools    harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
-	partReply                       // permission to run `context-drop reply` without asking
-	partBriefing                    // a session-start hook that tells each session who else is running
+	partTools harnessPart = iota // Context Drop itself: an MCP server, or for Pi its extension
+	// partReply is permission to use Context Drop's tools and commands without asking. Context Drop is
+	// meant to run hands off: an agent uses it without stopping to ask, in a harness's auto mode as much
+	// as in one that approves everything. So setup allows every Context Drop tool and every cdrop
+	// command, in each harness that asks. The MCP server is registered as context-drop, so a rule for
+	// its tools names that.
+	partReply
+	partBriefing // a session-start hook that tells each session who else is running
+	partDeliver  // messages reach a session without it asking its person first
 )
 
 // partNames are what setup's pages call each part once it is in place.
-var partNames = map[harnessPart]string{partTools: "tools", partReply: "replies without asking", partBriefing: "briefing"}
+var partNames = map[harnessPart]string{partTools: "tools", partReply: "no approval prompts", partBriefing: "briefing", partDeliver: "messages accepted"}
 
-// harnessKinds are the harnesses setup knows, in the order it lists them, and harnessNames what people
-// call them.
-var (
-	harnessKinds = []string{"claude", "codex", "opencode", "pi", "muse", "agy"}
-	harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "pi": "Pi", "muse": "Muse Code", "agy": "Antigravity"}
-)
-
-// harnessStep is one change to an agent harness's config.
-type harnessStep struct {
-	Kind  string // one of harnessKinds
-	Part  harnessPart
-	What  string
-	Done  bool // already in place
-	apply func() error
+// harness is one agent harness setup knows. What setup gives it and what uninstall takes back sit side
+// by side in its own file, harness_<kind>.go, so a change to one is made beside the other.
+type harness struct {
+	kind string // the name its CLI and its flags use
+	name string // what people call it
+	// steps lists what setup can give the harness, whose CLI is bin.
+	steps func(bin, home, exe string) []harnessStep
+	// removals lists what of Context Drop's the harness's config holds. uninstall finds it by the config,
+	// not the harness's CLI, so a harness that has since been removed is cleaned up too.
+	removals func(r *removals, home string)
 }
 
-// harnessSteps lists what each installed harness can be given: Context Drop's tools (the MCP server, or
-// Pi's extension), where the harness asks before running commands, permission to run
-// `context-drop reply`, and, where the harness runs something as a session starts, the briefing.
+// harnesses are the harnesses setup knows, in the order it lists them.
+var harnesses = []harness{
+	{"claude", "Claude Code", claudeSteps, claudeRemovals},
+	{"codex", "Codex", codexSteps, codexRemovals},
+	{"opencode", "OpenCode", openCodeSteps, openCodeRemovals},
+	{"pi", "Pi", piSteps, piRemovals},
+	{"muse", "Muse Code", museSteps, museRemovals},
+	{"agy", "Antigravity", agySteps, agyRemovals},
+}
+
+// harnessKinds are the harnesses' kinds in setup's order, and harnessNames what people call each.
+var (
+	harnessKinds []string
+	harnessNames = map[string]string{}
+)
+
+func init() {
+	for _, h := range harnesses {
+		harnessKinds, harnessNames[h.kind] = append(harnessKinds, h.kind), h.name
+	}
+}
+
+// harnessSteps lists what each installed harness can be given: Context Drop's tools (an MCP server, and
+// for Pi an extension), permission to use them and its commands without asking where the harness would
+// ask, where the harness runs something as a session starts, the briefing, and, where the harness holds
+// messages for its person to let in, the setting that takes them.
 func harnessSteps(exe string) ([]harnessStep, error) {
 	home, err := userHome()
 	if err != nil {
 		return nil, err
 	}
 	var steps []harnessStep
-	if claude, err := harnessBin("claude"); err == nil {
-		// CLAUDE_CONFIG_DIR moves both files; by default .claude.json sits beside ~/.claude, not in it.
-		state := mcpFile("claude", home)
-		settings := filepath.Join(firstNonEmptyString(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "settings.json")
-		steps = append(steps, harnessStep{
-			Kind: "claude", Part: partTools, What: "MCP server (user scope, in " + shortPath(state) + ")", Done: hasMCP("claude", home),
-			apply: func() error {
-				return runTool(claude, "mcp", "add", "--scope", "user", "context-drop", "--", exe, "mcp")
-			},
-		}, harnessStep{
-			Kind: "claude", Part: partReply, What: "allow `context-drop reply` in " + shortPath(settings), Done: claudeAllows(settings),
-			apply: func() error { return allowInClaude(settings) },
-		}, harnessStep{
-			Kind: "claude", Part: partBriefing, What: "session-start hook in " + shortPath(settings), Done: hasBriefingHook(settings, exe),
-			apply: func() error { return addBriefingHook(settings, exe) },
-		})
-	}
-	if codex, err := harnessBin("codex"); err == nil {
-		dir := firstNonEmptyString(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
-		config, rules, hooks := mcpFile("codex", home), filepath.Join(dir, "rules", "context-drop.rules"), filepath.Join(dir, "hooks.json")
-		steps = append(steps, harnessStep{
-			Kind: "codex", Part: partTools, What: "MCP server in " + shortPath(config), Done: hasMCP("codex", home),
-			apply: func() error { return runTool(codex, "mcp", "add", "context-drop", "--", exe, "mcp") },
-		}, harnessStep{
-			Kind: "codex", Part: partReply, What: "allow `context-drop reply` in " + shortPath(rules), Done: fileHas(rules, codexRules),
-			apply: func() error { return writeFile(rules, []byte(codexRules), 0o644) },
-		}, harnessStep{
-			// Codex skips a hook nobody has trusted, and only its own /hooks can trust one.
-			Kind: "codex", Part: partBriefing, What: "session-start hook in " + shortPath(hooks) + " (then trust it: run /hooks in Codex)", Done: hasBriefingHook(hooks, exe) || codexConfigRuns(config, briefingCommand(exe)),
-			apply: func() error {
-				if codexHasInlineHooks(config) {
-					return fmt.Errorf("%s declares hooks inline, and Codex warns when hooks.json is used beside them; add a SessionStart command hook there that runs `%s`", shortPath(config), briefingCommand(exe))
-				}
-				return addBriefingHook(hooks, exe)
-			},
-		})
-	}
-	if _, err := harnessBin("opencode"); err == nil {
-		dir := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
-		cfg, rules := mcpFile("opencode", home), filepath.Join(dir, "opencode", "AGENTS.md")
-		steps = append(steps, harnessStep{
-			Kind: "opencode", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("opencode", home),
-			apply: func() error { return addOpenCodeMCP(cfg, exe) },
-		}, harnessStep{
-			// OpenCode runs nothing as a session starts, and does not show its model an MCP server's
-			// instructions; its global rules file is what every session reads.
-			Kind: "opencode", Part: partBriefing, What: "note in " + shortPath(rules) + " (no list of sessions: OpenCode has no session-start hook)", Done: fileHasBlock(rules, briefingAbout),
-			apply: func() error { return writeBlock(rules, briefingAbout) },
-		})
-	}
-	if _, err := harnessBin("pi"); err == nil {
-		if env, err := newEnv(); err == nil {
-			path := env.PiExtensionPath()
-			steps = append(steps, harnessStep{
-				Kind: "pi", Part: partTools, What: "extension in " + shortPath(path), Done: fileHas(path, string(agents.PiExtension)),
-				apply: func() error { return writeFile(path, agents.PiExtension, 0o644) },
-			})
-			brief := env.PiBriefingPath()
-			steps = append(steps, harnessStep{
-				Kind: "pi", Part: partBriefing, What: "briefing extension in " + shortPath(brief), Done: fileHas(brief, string(agents.PiBriefing)),
-				apply: func() error { return writeFile(brief, agents.PiBriefing, 0o644) },
-			})
-		}
-	}
-	// Muse Code and Antigravity run something as a session starts only from a plugin. Context Drop
-	// keeps the plugin's files under its own home and hands the folder to the harness, which copies it.
-	plugins := ""
-	if root, err := localhome.Root(); err == nil {
-		plugins = filepath.Join(root, "plugins")
-	}
-	if muse, err := harnessBin("muse"); err == nil {
-		cfg := mcpFile("muse", home)
-		steps = append(steps, harnessStep{
-			Kind: "muse", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("muse", home),
-			apply: func() error { return runTool(muse, "mcp", "add", "context-drop", "--", exe, "mcp") },
-		})
-		if plugins != "" {
-			data := firstNonEmptyString(getenv("XDG_DATA_HOME"), filepath.Join(home, ".local", "share"))
-			src, files := filepath.Join(plugins, "muse", pluginName), museBriefingPlugin(exe)
-			steps = append(steps, harnessStep{
-				// Muse Code runs a plugin's hook only once it is approved, which stays the person's to do.
-				Kind: "muse", Part: partBriefing, What: "plugin with a session-start hook (then approve it: `muse plugins approve " + pluginName + "`)",
-				Done: pluginIn(museInstalledPlugin(filepath.Join(data, "muse")), files),
-				apply: func() error {
-					if err := writePlugin(src, files); err != nil {
-						return err
-					}
-					return runTool(muse, "plugins", "install", src, "--scope", "user")
-				},
-			})
-		}
-	}
-	if agy, err := harnessBin("agy"); err == nil {
-		cfg := mcpFile("agy", home)
-		steps = append(steps, harnessStep{
-			Kind: "agy", Part: partTools, What: "MCP server in " + shortPath(cfg), Done: hasMCP("agy", home),
-			// agy takes flags only before the name, so the command and its argument follow it bare.
-			apply: func() error { return runTool(agy, "mcp", "add", "context-drop", exe, "mcp") },
-		})
-		if plugins != "" {
-			installed := filepath.Join(home, ".gemini", "config", "plugins", pluginName)
-			src, files := filepath.Join(plugins, "agy", pluginName), agyBriefingPlugin(exe)
-			steps = append(steps, harnessStep{
-				Kind: "agy", Part: partBriefing, What: "plugin with a session-start hook in " + shortPath(installed), Done: pluginIn(installed, files),
-				apply: func() error {
-					if err := writePlugin(src, files); err != nil {
-						return err
-					}
-					return runTool(agy, "plugin", "install", src)
-				},
-			})
+	for _, h := range harnesses {
+		if bin, err := harnessBin(h.kind); err == nil {
+			steps = append(steps, h.steps(bin, home, exe)...)
 		}
 	}
 	return steps, nil
 }
 
-// mcpFile is the file a harness keeps its MCP servers in; "" for Pi, which takes an extension instead.
+// harnessStep is one change to an agent harness's config.
+type harnessStep struct {
+	Kind string // one of harnessKinds
+	Part harnessPart
+	What string
+	Done bool // already in place
+	// needsTools is set on a step that changes the harness's Context Drop tools, so it applies only
+	// where they are set up or are being set up in the same run.
+	needsTools bool
+	apply      func() error
+}
+
+// mcpFile is the file a harness keeps its MCP servers in.
 func mcpFile(kind, home string) string {
 	xdg := firstNonEmptyString(getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
 	switch kind {
@@ -190,6 +109,8 @@ func mcpFile(kind, home string) string {
 		return filepath.Join(xdg, "muse", "settings.json")
 	case "agy":
 		return filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	case "pi":
+		return filepath.Join(firstNonEmptyString(getenv("PI_CODING_AGENT_DIR"), filepath.Join(home, ".pi", "agent")), "mcp.json")
 	}
 	return ""
 }
@@ -198,7 +119,7 @@ func mcpFile(kind, home string) string {
 func hasMCP(kind, home string) bool {
 	file := mcpFile(kind, home)
 	switch kind {
-	case "claude", "muse", "agy":
+	case "claude", "muse", "agy", "pi":
 		return hasKey(file, "mcpServers", "context-drop")
 	case "codex":
 		return codexHasMCP(file)
@@ -211,29 +132,20 @@ func hasMCP(kind, home string) bool {
 // pluginName is the plugin Muse Code and Antigravity are given.
 const pluginName = "context-drop"
 
+// pluginSource is where Context Drop keeps its own copy of a harness's plugin, which it hands the
+// harness to install; "" when Context Drop has no home. Muse Code and Antigravity run something as a
+// session starts only from a plugin.
+func pluginSource(kind string) string {
+	root, err := localhome.Root()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(root, "plugins", kind, pluginName)
+}
+
 func pluginManifest() string {
 	return string(mustJSON(map[string]string{"name": pluginName, "version": "1.0.0",
 		"description": "Tells each starting session what Context Drop is for and which agent sessions are running."})) + "\n"
-}
-
-// museBriefingPlugin is the plugin's files for Muse Code, which reads Claude Code's plugin layout, runs
-// the hook as Claude Code does, and gives the session what it prints.
-func museBriefingPlugin(exe string) map[string]string {
-	hook := map[string]any{"type": "command", "command": briefingCommand(exe), "timeout": 10}
-	return map[string]string{
-		".claude-plugin/plugin.json": pluginManifest(),
-		"hooks/hooks.json":           string(mustJSON(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{hook}}}}})) + "\n",
-	}
-}
-
-// agyBriefingPlugin is the plugin's files for Antigravity: its hooks are named, sit in hooks.json at the
-// plugin's root, and hand a session text as JSON (`briefing --as antigravity`).
-func agyBriefingPlugin(exe string) map[string]string {
-	hook := map[string]any{"type": "command", "command": briefingCommand(exe, "--as", "antigravity"), "timeout": 10}
-	return map[string]string{
-		"plugin.json": pluginManifest(),
-		"hooks.json":  string(mustJSON(map[string]any{"briefing": map[string]any{"SessionStart": []any{hook}}})) + "\n",
-	}
 }
 
 // pluginIn reports whether dir holds the plugin's files as they are now.
@@ -258,27 +170,6 @@ func writePlugin(dir string, files map[string]string) error {
 	return nil
 }
 
-// museInstalledPlugin is where Muse Code keeps its copy of the plugin, from its record of what is
-// installed; "" when it has none.
-func museInstalledPlugin(dataDir string) string {
-	data, err := os.ReadFile(filepath.Join(dataDir, "plugins", "installed.json"))
-	if err != nil {
-		return ""
-	}
-	var record struct {
-		Plugins map[string]struct {
-			CachePath string `json:"cache_path"`
-		} `json:"plugins"`
-	}
-	if json.Unmarshal(data, &record) != nil || record.Plugins[pluginName].CachePath == "" {
-		return ""
-	}
-	if path := record.Plugins[pluginName].CachePath; filepath.IsAbs(path) {
-		return path
-	}
-	return filepath.Join(dataDir, record.Plugins[pluginName].CachePath)
-}
-
 // harnessBin finds a harness's CLI the way the rest of Context Drop does: CONTEXT_DROP_<NAME>_BIN, then PATH.
 func harnessBin(name string) (string, error) {
 	if bin := getenv("CONTEXT_DROP_" + strings.ToUpper(name) + "_BIN"); bin != "" {
@@ -293,286 +184,6 @@ func runTool(name string, args ...string) error {
 		return fmt.Errorf("%s %s: %s", filepath.Base(name), strings.Join(args[:2], " "), firstNonEmptyString(strings.TrimSpace(string(out)), err.Error()))
 	}
 	return nil
-}
-
-func fileHas(path, content string) bool {
-	data, err := os.ReadFile(path)
-	return err == nil && string(data) == content
-}
-
-func codexHasMCP(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	s := string(data)
-	return strings.Contains(s, "[mcp_servers.context-drop]") || strings.Contains(s, `[mcp_servers."context-drop"]`)
-}
-
-// hasKey reports whether the JSON file's object at outer has key.
-func hasKey(path, outer, key string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var root map[string]json.RawMessage
-	if json.Unmarshal(data, &root) != nil {
-		return false
-	}
-	var inner map[string]json.RawMessage
-	if json.Unmarshal(root[outer], &inner) != nil {
-		return false
-	}
-	_, ok := inner[key]
-	return ok
-}
-
-func claudeAllows(settings string) bool {
-	data, err := os.ReadFile(settings)
-	if err != nil {
-		return false
-	}
-	var s struct {
-		Permissions struct {
-			Allow []string `json:"allow"`
-		} `json:"permissions"`
-	}
-	if json.Unmarshal(data, &s) != nil {
-		return false
-	}
-	for _, r := range s.Permissions.Allow {
-		if r == replyRule {
-			return true
-		}
-	}
-	return false
-}
-
-// allowInClaude adds the reply rule to Claude Code's permissions.allow, keeping the rest of the file
-// as it was.
-func allowInClaude(settings string) error {
-	return editJSON(settings, func(root *jsonObject) error {
-		perms, err := root.object("permissions")
-		if err != nil {
-			return err
-		}
-		var allow []json.RawMessage
-		if raw, ok := perms.get("allow"); ok {
-			if err := json.Unmarshal(raw, &allow); err != nil {
-				return fmt.Errorf("permissions.allow is not a list")
-			}
-		}
-		rule, _ := json.Marshal(replyRule)
-		perms.set("allow", mustJSON(append(allow, rule)))
-		root.set("permissions", perms.encode())
-		return nil
-	})
-}
-
-// A harness's session-start hooks, as Claude Code's settings.json and Codex's hooks.json both hold
-// them: {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": …}]}]}}.
-type hookGroup struct {
-	Hooks []struct {
-		Command string `json:"command"`
-	} `json:"hooks"`
-}
-
-// isBriefingHook reports whether a hook command is Context Drop's, whichever binary it names.
-func isBriefingHook(command string) bool {
-	return strings.Contains(command, "context-drop") && strings.HasSuffix(command, " briefing --hook")
-}
-
-// hasBriefingHook reports whether the file's session-start hooks run this binary's briefing.
-func hasBriefingHook(path, exe string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var root struct {
-		Hooks struct {
-			SessionStart []hookGroup `json:"SessionStart"`
-		} `json:"hooks"`
-	}
-	if json.Unmarshal(data, &root) != nil {
-		return false
-	}
-	for _, g := range root.Hooks.SessionStart {
-		for _, h := range g.Hooks {
-			if h.Command == briefingCommand(exe) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// addBriefingHook adds the briefing to the file's session-start hooks, in place of one that names a
-// binary that has moved, keeping the rest of the file as it was. It runs however the session starts
-// (new, resumed, cleared, compacted), since each leaves the session without a current list.
-func addBriefingHook(path, exe string) error {
-	return editJSON(path, func(root *jsonObject) error {
-		hooks, err := root.object("hooks")
-		if err != nil {
-			return err
-		}
-		var groups, kept []json.RawMessage
-		if raw, ok := hooks.get("SessionStart"); ok {
-			if err := json.Unmarshal(raw, &groups); err != nil {
-				return fmt.Errorf("hooks.SessionStart is not a list")
-			}
-		}
-		for _, raw := range groups {
-			var g hookGroup
-			if json.Unmarshal(raw, &g) == nil && len(g.Hooks) == 1 && isBriefingHook(g.Hooks[0].Command) {
-				continue
-			}
-			kept = append(kept, raw)
-		}
-		kept = append(kept, mustJSON(map[string]any{"hooks": []map[string]any{{"type": "command", "command": briefingCommand(exe), "timeout": 10}}}))
-		hooks.set("SessionStart", mustJSON(kept))
-		root.set("hooks", hooks.encode())
-		return nil
-	})
-}
-
-// A block of text Context Drop keeps in a person's instructions file, between two marker lines; the
-// rest of the file is theirs.
-const (
-	blockStart = "<!-- context-drop:start (written by `context-drop setup agents`; edit outside these two lines) -->"
-	blockEnd   = "<!-- context-drop:end -->"
-)
-
-func block(text string) string { return blockStart + "\n" + text + "\n" + blockEnd + "\n" }
-
-func fileHasBlock(path, text string) bool {
-	data, err := os.ReadFile(path)
-	return err == nil && strings.Contains(string(data), block(text))
-}
-
-// writeBlock puts the block in the file, in place of an earlier one, or at its end.
-func writeBlock(path, text string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	s := string(data)
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
-	if i := strings.Index(s, blockStart); i >= 0 {
-		if j := strings.Index(s[i:], blockEnd); j >= 0 {
-			rest := strings.TrimPrefix(s[i+j+len(blockEnd):], "\n")
-			return writeFile(path, []byte(s[:i]+block(text)+rest), mode)
-		}
-	}
-	if s != "" && !strings.HasSuffix(s, "\n") {
-		s += "\n"
-	}
-	if s != "" {
-		s += "\n"
-	}
-	return writeFile(path, []byte(s+block(text)), mode)
-}
-
-// codexConfigRuns reports whether Codex's config.toml names the command, as it does once a person
-// who keeps their hooks there has added the briefing by hand.
-func codexConfigRuns(config, command string) bool {
-	data, err := os.ReadFile(config)
-	return err == nil && codexHasInlineHooks(config) && strings.Contains(string(data), command)
-}
-
-// codexHasInlineHooks reports whether Codex's config.toml declares hooks itself.
-func codexHasInlineHooks(config string) bool {
-	data, err := os.ReadFile(config)
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[hooks]") || strings.HasPrefix(line, "[hooks.") || strings.HasPrefix(line, "[[hooks.") {
-			return true
-		}
-	}
-	return false
-}
-
-func addOpenCodeMCP(cfg, exe string) error {
-	return editJSON(cfg, func(root *jsonObject) error {
-		if _, ok := root.get("$schema"); !ok && len(root.keys) == 0 {
-			root.set("$schema", mustJSON("https://opencode.ai/config.json"))
-		}
-		mcp, err := root.object("mcp")
-		if err != nil {
-			return err
-		}
-		mcp.set("context-drop", mustJSON(map[string]any{"type": "local", "command": []string{exe, "mcp"}, "enabled": true}))
-		root.set("mcp", mcp.encode())
-		return nil
-	})
-}
-
-// editJSON rewrites a JSON object file through edit, keeping its keys in order. A missing file starts
-// empty.
-func editJSON(path string, edit func(*jsonObject) error) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	root := &jsonObject{vals: map[string]json.RawMessage{}}
-	if len(bytes.TrimSpace(data)) > 0 {
-		if root, err = parseObject(data); err != nil {
-			return fmt.Errorf("%s: %w", shortPath(path), err)
-		}
-	}
-	if err := edit(root); err != nil {
-		return fmt.Errorf("%s: %w", shortPath(path), err)
-	}
-	var out bytes.Buffer
-	if err := json.Indent(&out, root.encode(), "", "  "); err != nil {
-		return err
-	}
-	out.WriteByte('\n')
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
-	return writeFile(path, out.Bytes(), mode)
-}
-
-// writeFile replaces path in one step, so a harness never reads it half written. A symlinked path (a
-// dotfile manager's) is written through to its target, leaving the link in place.
-func writeFile(path string, data []byte, mode os.FileMode) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
-// jsonObject is a JSON object that keeps its keys' order, so editing a person's config file changes only
-// what it must.
-type jsonObject struct {
-	keys []string
-	vals map[string]json.RawMessage
 }
 
 func parseObject(data []byte) (*jsonObject, error) {
@@ -599,66 +210,23 @@ func parseObject(data []byte) (*jsonObject, error) {
 	return o, nil
 }
 
-func (o *jsonObject) get(k string) (json.RawMessage, bool) {
-	v, ok := o.vals[k]
-	return v, ok
-}
-
-func (o *jsonObject) set(k string, v json.RawMessage) {
-	if _, ok := o.vals[k]; !ok {
-		o.keys = append(o.keys, k)
-	}
-	o.vals[k] = v
-}
-
-// object returns the nested object at k, empty when k is absent.
-func (o *jsonObject) object(k string) (*jsonObject, error) {
-	raw, ok := o.get(k)
-	if !ok || string(bytes.TrimSpace(raw)) == "null" {
-		return &jsonObject{vals: map[string]json.RawMessage{}}, nil
-	}
-	inner, err := parseObject(raw)
-	if err != nil {
-		return nil, fmt.Errorf("%s is not an object", k)
-	}
-	return inner, nil
-}
-
-func (o *jsonObject) encode() []byte {
-	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, k := range o.keys {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.Write(mustJSON(k))
-		b.WriteByte(':')
-		_ = json.Compact(&b, o.vals[k])
-	}
-	b.WriteByte('}')
-	return b.Bytes()
-}
-
-func mustJSON(v any) json.RawMessage {
-	enc, _ := json.Marshal(v)
-	return enc
-}
-
 // agentChoices are what to change in the agent harnesses, as flags.
 type agentChoices struct {
-	yes     bool     // make the changes without asking
-	noMCP   bool     // leave Context Drop's tools (MCP, and Pi's extension) out
-	noReply bool     // leave the permission to run `context-drop reply` out
-	noBrief bool     // leave the session-start briefing out
-	only    []string // --agents: the harnesses to change; all of them when empty
+	yes       bool     // make the changes without asking
+	noMCP     bool     // leave Context Drop's tools (MCP, and Pi's extension) out
+	noReply   bool     // leave the permission to run `cdrop reply` out
+	noBrief   bool     // leave the session-start briefing out
+	noDeliver bool     // leave Claude Code's setting for messages from other sessions as it is
+	only      []string // --agents: the harnesses to change; all of them when empty
 }
 
 func (c *agentChoices) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVarP(&c.yes, "yes", "y", false, "make every change without asking")
 	cmd.Flags().StringSliceVar(&c.only, "agents", nil, "the harnesses to set up: any of "+strings.Join(harnessKinds, ", ")+"; or all (the default), or none")
 	cmd.Flags().BoolVar(&c.noMCP, "no-mcp", false, "don't add Context Drop's tools (MCP, or Pi's extension) to agent harnesses")
-	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "don't let agents run context-drop reply without asking")
+	cmd.Flags().BoolVar(&c.noReply, "no-reply", false, "keep the harness's approval prompts for Context Drop's tools and commands")
 	cmd.Flags().BoolVar(&c.noBrief, "no-briefing", false, "don't tell each starting session what Context Drop is for and who else is running")
+	cmd.Flags().BoolVar(&c.noDeliver, "no-deliver", false, "don't set Claude Code to take messages without asking (crossSessionInbound in its settings)")
 }
 
 func (c agentChoices) check() error {

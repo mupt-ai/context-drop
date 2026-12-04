@@ -96,6 +96,46 @@ type Fact struct {
 	Value string `json:"value"`
 }
 
+// A delivered message is only handed to the agent's harness, which may hold it until the agent's next
+// tool call or the end of its turn. The agent has taken it in once it is in its transcript.
+
+// Watch names a delivered message for the extension that delivered it.
+type Watch struct {
+	// Message names the message in the extension's own terms, such as a Slack channel and timestamp.
+	Message string
+	// Conversation is where it was said. An agent slow to take messages in is reported once in a
+	// conversation, not for each message there.
+	Conversation string
+}
+
+// What came of a watched message.
+const (
+	// ReceiptRead is the agent taking the message in.
+	ReceiptRead = "read"
+	// ReceiptSlow is the agent not having taken it in after a while; Receipt.Status says what it is
+	// doing instead. It comes once for an agent in a conversation until the agent takes in one of the
+	// messages it was slow on.
+	ReceiptSlow = "slow"
+	// ReceiptEnded is the agent ending before it took the message in.
+	ReceiptEnded = "ended"
+)
+
+// Receipt is what came of one watched message for one agent it went to.
+type Receipt struct {
+	Watch
+	Agent string
+	State string
+	// Status is the agent's status when it is slow: working, blocked, idle, or offline.
+	Status string
+	// Waiting is how many of the agents the message went to have yet to take it in, and Read how many have.
+	Waiting, Read int
+}
+
+// Watcher is an extension told what came of the messages it delivered with a Watch.
+type Watcher interface {
+	Receipts(ctx context.Context, org string, rs []Receipt)
+}
+
 // Caller is who made a request: a machine in an org, or a running mod.
 type Caller struct {
 	Org     string
@@ -127,6 +167,18 @@ type Host interface {
 	Approved(w http.ResponseWriter, r *http.Request, c Caller, action, what string) bool
 	// Deliver pushes text into one agent's session, as its next prompt.
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
+	// DeliverWatched is Deliver, then watches for the agent to take the message in and tells the
+	// extension, a Watcher, what came of it. An agent whose machine can't tell, as one on an older
+	// version, is not watched, and the extension hears nothing more of it.
+	DeliverWatched(ctx context.Context, org, agent, text, from string, w Watch) *pool.Error
+	// Ask has a copy of one agent answer a question, without interrupting the agent, and returns the
+	// answer.
+	Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error)
+	// AgentName is what people see an agent called: its session's name, or its harness and session ID.
+	AgentName(org, agent string) string
+	// MachinePhoto is a public address of the photo a machine in the org shows, for a service outside
+	// the console to show beside its agents, such as Slack. It is "" when the machine shows no photo.
+	MachinePhoto(org, machine string) string
 	// Connection adds to an org's activity log that by connected the extension (name, such as
 	// "Slack") to a workspace, or disconnected it.
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)

@@ -236,6 +236,12 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 		map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"content": "<system-reminder>ignored</system-reminder>"}},
 		map[string]any{"type": "user", "isMeta": true, "origin": map[string]any{"kind": "peer", "from": "context-drop"},
 			"message": map[string]any{"content": "Another Claude session sent a message:\nship it\n\nThis came from another Claude session — not typed by your user."}},
+		// A message sent mid-turn is queued, then taken in at the next tool call, in a row that keeps the
+		// time it was queued.
+		map[string]any{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-11-03T05:24:30Z", "content": "and the docs"},
+		map[string]any{"type": "queue-operation", "operation": "remove", "timestamp": "2026-11-03T05:26:00Z", "content": "and the docs"},
+		map[string]any{"type": "attachment", "timestamp": "2026-11-03T05:24:30Z", "attachment": map[string]any{"type": "queued_command",
+			"prompt": "and the docs", "commandMode": "prompt", "origin": map[string]any{"kind": "peer", "from": "cc-1"}, "isMeta": true}},
 		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
 			map[string]any{"type": "text", "text": "Running them now."},
 			map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": "GH_TOKEN=ghp_0123456789abcdefghijABCDEFGHIJ go test ./...", "description": "Run tests"}},
@@ -285,13 +291,16 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	// Secrets stay out: a token in a command, a file tool's content, and an environment dump.
 	// The compaction summary is a compaction, not a prompt.
 	want := []string{"user:start the parser", "compacted(manual):This session is being continued from a previous conversation.\nSummary: the parser is started.",
-		"user:fix the tests", "user:[from context-drop] ship it", "assistant:Running them now.",
+		"user:fix the tests", "user:[from context-drop] ship it", "user:[from cc-1] and the docs", "assistant:Running them now.",
 		"tool:Bash|GH_TOKEN=… go test ./...|Exit code 1 ⏎ --- FAIL: TestParse|true",
 		"tool:Read|/work/app/.env||false",
 		"tool:Bash|env||false",
 		"tool:Bash|grep DATABASE .env|DATABASE_URL=postgres://…@db/prod|false"}
 	if got := renderMessages(msgs); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("transcript =\n%s", strings.Join(got, "\n"))
+	}
+	if got := msgs[4].Time.Format(time.RFC3339); got != "2026-11-03T05:26:00Z" {
+		t.Fatalf("the queued message reads as taken in at %s, want when it left the queue", got)
 	}
 
 	// A subagent message goes to the parent's socket with forwarding instructions.
@@ -542,12 +551,71 @@ func TestOpenCodeLiveRuleAndSend(t *testing.T) {
 	if got := renderMessages(msgs); err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("transcript (%v) =\n%s", err, strings.Join(got, "\n"))
 	}
-	child, _ := idx.Resolve("ses_child")
-	if _, err := Send(context.Background(), env, Providers(), idx, child, "check logs", SendOptions{}); err != nil {
-		t.Fatal(err)
+	// Every message steers. ses_viewed's newest message is a turn still under way
+	// although the service runs nothing: a standalone OpenCode is running it, so
+	// the service must leave the message for that turn to take, not run it itself.
+	for id, want := range map[string]string{
+		"ses_child":  `{"delivery":"steer","text":"check logs"}`,
+		"ses_busy":   `{"delivery":"steer","text":"check logs"}`,
+		"ses_viewed": `{"delivery":"steer","resume":false,"text":"check logs"}`,
+	} {
+		s, _ := idx.Resolve(id)
+		if _, err := Send(context.Background(), env, Providers(), idx, s, "check logs", SendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(h.commands[len(h.commands)-1], " "); got != "opencode-test api POST /api/session/"+id+"/prompt -d "+want {
+			t.Errorf("prompt = %q", got)
+		}
 	}
-	if got := strings.Join(h.commands[len(h.commands)-1], " "); got != `opencode-test api POST /api/session/ses_child/prompt -d {"text":"check logs"}` {
-		t.Fatalf("prompt = %q", got)
+}
+
+// The daemon runs with the PATH it was installed with, which often lacks ~/.opencode/bin, where
+// OpenCode's installer puts the command. It runs the service's own executable then, or the installer's.
+func TestOpenCodeIsFoundOffThePath(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	sessions := func(h *fakeHost) []string {
+		h.respond = func(args []string) ([]byte, error) {
+			switch path := args[3]; {
+			case path == "/api/session/active":
+				return []byte(`{"data":{"ses_busy":{"type":"running"}}}`), nil
+			case strings.Contains(path, "parentID="):
+				return []byte(`{"data":[]}`), nil
+			case strings.HasPrefix(path, "/api/session?"):
+				return []byte(`{"data":[{"id":"ses_busy","time":{"created":1,"updated":1},"location":{"directory":"/w"}}]}`), nil
+			}
+			return nil, fmt.Errorf("unexpected %v", args)
+		}
+		var ids []string
+		for _, s := range Discover(context.Background(), h.env(), []Provider{openCodeProvider{}}).Sessions {
+			ids = append(ids, s.NativeID)
+		}
+		return ids
+	}
+
+	h := newFakeHost(t)
+	h.procs[1] = Process{PID: 1, Command: "/Users/x/.opencode/bin/opencode serve --service"}
+	if got := sessions(h); strings.Join(got, ",") != "ses_busy" {
+		t.Fatalf("sessions = %v", got)
+	}
+	if got := h.commands[0][0]; got != "/Users/x/.opencode/bin/opencode" {
+		t.Fatalf("ran %q", got)
+	}
+
+	// A service started by name: the installer's command.
+	h = newFakeHost(t)
+	h.procs[1] = Process{PID: 1, Command: "opencode serve --service"}
+	installed := filepath.Join(h.home, ".opencode", "bin", "opencode")
+	os.MkdirAll(filepath.Dir(installed), 0o755)
+	os.WriteFile(installed, []byte("#!/bin/sh\n"), 0o755)
+	if got := sessions(h); strings.Join(got, ",") != "ses_busy" || h.commands[0][0] != installed {
+		t.Fatalf("sessions = %v, ran %v", got, h.commands)
+	}
+
+	// Neither: nothing is run.
+	h = newFakeHost(t)
+	h.procs[1] = Process{PID: 1, Command: "opencode serve --service"}
+	if got := sessions(h); len(got) != 0 || len(h.commands) != 0 {
+		t.Fatalf("sessions = %v, ran %v", got, h.commands)
 	}
 }
 
@@ -671,7 +739,7 @@ func TestSenderLineNamesWhoSentAMessage(t *testing.T) {
 	}{
 		{SendOptions{}, ""},
 		{SendOptions{From: "laptop"}, "[context-drop] From laptop."},
-		{SendOptions{From: "laptop", ReplyTo: "laptop/cc-1a2b3c4d"}, `[context-drop] Agent laptop/cc-1a2b3c4d, not your user. Reply: context-drop send laptop/cc-1a2b3c4d "..."`},
+		{SendOptions{From: "laptop", ReplyTo: "laptop/cc-1a2b3c4d"}, `[context-drop] Agent laptop/cc-1a2b3c4d, not your user. Reply only if you have something it needs (an answer, a result, a question), not to acknowledge: cdrop send laptop/cc-1a2b3c4d "..."`},
 	} {
 		if got := senderLine(c.opts); got != c.want {
 			t.Errorf("senderLine(%+v) = %q, want %q", c.opts, got, c.want)
@@ -863,5 +931,40 @@ func TestCodexTUIClientParsesFlagsAndSubcommands(t *testing.T) {
 			t.Errorf("codexTUIClient(%q) = (%v, %q, %v, %q), want (%v, %q, %v, %q)",
 				tc.cmd, ok, resumed, resumedOne, cdDir, tc.ok, tc.resumed, tc.resumedOne, tc.cdDir)
 		}
+	}
+}
+
+// Codex names a thread itself the moment it is first asked something: the prompt cut short, or a title
+// of its own. Context Drop may rename those; a name given before the first prompt (`start --name`) or
+// after it (Codex's /rename) is the user's, and stays.
+func TestCodexNamesTheUserGaveAreKept(t *testing.T) {
+	h := newFakeHost(t)
+	h.procs[200] = Process{PID: 200, Command: "codex exec"}
+	var index []any
+	thread := func(id string, names ...string) {
+		h.write(".codex/sessions/2026/11/02/rollout-2026-11-02T21-00-00-"+id+".jsonl", jsonl(
+			map[string]any{"type": "session_meta", "payload": map[string]any{"id": id, "cwd": "/work"}},
+			map[string]any{"type": "response_item", "timestamp": "2026-11-03T05:00:00Z", "payload": map[string]any{"type": "message", "role": "user",
+				"content": []any{map[string]any{"type": "input_text", "text": "add a flag to the deploy command"}}}}))
+		lock := h.write(".codex/thread-writer-locks/"+id+".lock", "")
+		h.open[lock] = []int{200}
+		for i := 0; i < len(names); i += 2 {
+			index = append(index, map[string]any{"id": id, "updated_at": names[i], "thread_name": names[i+1]})
+		}
+	}
+	thread("prompt", "2026-11-03T05:00:01Z", "add a flag to the deploy…")
+	thread("titled", "2026-11-03T05:00:01Z", "add a flag to the deploy…", "2026-11-03T05:00:04Z", "Add deploy flag")
+	thread("started", "2026-11-03T04:59:00Z", "release checklist")
+	thread("unnamed start", "2026-11-03T04:59:00Z", "New thread", "2026-11-03T05:00:02Z", "Add deploy flag")
+	thread("renamed", "2026-11-03T05:00:01Z", "add a flag to the deploy…", "2026-11-03T05:40:00Z", "deploy flag")
+	h.write(".codex/session_index.jsonl", jsonl(index...))
+
+	got := map[string]bool{}
+	for _, s := range Discover(context.Background(), h.env(), []Provider{codexProvider{}}).Sessions {
+		got[s.NativeID] = s.unnamed()
+	}
+	want := map[string]bool{"prompt": true, "titled": true, "started": false, "unnamed start": true, "renamed": false}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("may rename = %v, want %v", got, want)
 	}
 }
