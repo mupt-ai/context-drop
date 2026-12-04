@@ -87,6 +87,9 @@ type Session struct {
 
 	// internal routing details, not part of the public JSON.
 	socket string
+	// daemonPID is the shared background server hosting this session (such as
+	// Codex's --managed-daemon) when PID points to the interactive TUI client.
+	daemonPID int
 	// derivedName marks a Name its user did not give it: one the agent's program made up from its
 	// directory, or one Context Drop gave it for what it is doing (see Namer), which it may change.
 	derivedName bool

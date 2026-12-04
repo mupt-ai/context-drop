@@ -246,20 +246,27 @@ func followHere(ctx context.Context, l *launch, found func(id string)) (stop fun
 	}
 }
 
-// followHereOnce runs pool.Follow over this kind's sessions, and returns the session of the agent this
-// command started, once it is added; "" until then. That is the session running under this command,
+// followHereOnce runs pool.Follow over every harness's sessions (so an agent of another harness
+// between this command and a session still ends the walk up from that session), and returns the
+// session of the agent this command started, once it is added; "" until then. That is the session running under this command,
 // or, for a harness that keeps its sessions in a server, the one this launch claims.
 func followHereOnce(ctx context.Context, l *launch) string {
 	env, err := newEnv()
 	if err != nil {
 		return ""
 	}
-	provider, err := agents.ProviderFor(allProviders(), l.kind)
-	if err != nil {
+	providers := allProviders()
+	if _, err := agents.ProviderFor(providers, l.kind); err != nil {
 		return ""
 	}
-	providers := []agents.Provider{provider}
 	idx := agents.Discover(ctx, env, providers)
+	// own is this kind's sessions: the only ones this command names, claims, or answers for.
+	own := agents.Index{}
+	for _, s := range idx.Sessions {
+		if s.Agent == l.kind {
+			own.Sessions = append(own.Sessions, s)
+		}
+	}
 	table, err := env.Procs(ctx)
 	if err != nil {
 		return ""
@@ -270,7 +277,7 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	// not seen yet (the daemon added it, and it was taken off before this look), so the sessions under
 	// this command now count too.
 	var under []string
-	for _, s := range idx.Sessions {
+	for _, s := range own.Sessions {
 		if !s.Subagent && runsUnder(table, s.PID, self) {
 			under = append(under, s.ID)
 		}
@@ -300,7 +307,7 @@ func followHereOnce(ctx context.Context, l *launch) string {
 		return ""
 	}
 	added := pool.AddedIDs(l.home)()
-	for _, s := range idx.Sessions {
+	for _, s := range own.Sessions {
 		if s.Subagent || !slices.Contains(added, s.ID) || !runsUnder(table, s.PID, self) {
 			continue
 		}
@@ -318,7 +325,7 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	if !agents.ServerHeld(l.kind) {
 		return ""
 	}
-	return l.claim(ctx, env, idx, table)
+	return l.claim(ctx, env, own, table)
 }
 
 // runsUnder reports whether process pid is ancestor, or a descendant of it.

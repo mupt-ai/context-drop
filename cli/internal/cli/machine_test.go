@@ -34,11 +34,12 @@ type fakeMachine struct {
 	ran   []string
 	procs map[int]agents.Process
 	cwds  map[int]string
+	open  map[string][]int
 }
 
 func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine {
 	t.Helper()
-	f := &fakeMachine{home: t.TempDir(), procs: map[int]agents.Process{}, cwds: map[int]string{}}
+	f := &fakeMachine{home: t.TempDir(), procs: map[int]agents.Process{}, cwds: map[int]string{}, open: map[string][]int{}}
 	t.Setenv("CONTEXT_DROP_HOME", filepath.Join(f.home, ".context-drop"))
 	oldGoos, oldHome, oldExe, oldRun, oldLook, oldGet, oldTerminal, oldRetry, oldEnv, oldProviders, oldSelf := goos, userHome, selfExe, runCombined, lookPath, getenv, hasTerminal, serviceRetry, newEnv, allProviders, selfPID
 	t.Cleanup(func() {
@@ -133,7 +134,11 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 				defer f.mu.Unlock()
 				return maps.Clone(f.procs), nil
 			},
-			OpenFiles: func(context.Context, []string) (map[string][]int, error) { return nil, nil },
+			OpenFiles: func(context.Context, []string) (map[string][]int, error) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return maps.Clone(f.open), nil
+			},
 			Cwds: func(context.Context, []int) (map[int]string, error) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
