@@ -90,7 +90,7 @@
 .settings-card > .btn { justify-self: start; }
 /* The org's Settings, after the Dari console's: one card with the name (and a pencil) over a list of
    facts, and a red-edged Danger Zone. */
-.settings-stack { display: grid; gap: 24px; max-width: 720px; }
+.settings-stack { display: grid; gap: 24px; max-width: 720px; margin: 0 auto; }
 .settings-stack > .settings-card { margin-top: 0; }
 .org-card { gap: 0; padding: 0; overflow: hidden; }
 .org-card-top { display: flex; align-items: center; gap: 14px; padding: 20px; }
