@@ -91,7 +91,9 @@
 /* The org's Settings, after the Dari console's: one card with the name (and a pencil) over a list of
    facts, and a red-edged Danger Zone. */
 .settings-stack { display: grid; gap: 24px; max-width: 720px; margin: 0 auto; }
-.settings-stack > .settings-card { margin-top: 0; }
+.settings-stack > .settings-card { margin-top: 0; max-width: none; }
+/* The org Settings page keeps its heading over the same column the cards fill. */
+#v-org-settings .page-head { max-width: 720px; margin-left: auto; margin-right: auto; }
 .org-card { gap: 0; padding: 0; overflow: hidden; }
 .org-card-top { display: flex; align-items: center; gap: 14px; padding: 20px; }
 .org-photo-btn { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
