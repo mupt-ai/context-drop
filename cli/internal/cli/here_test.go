@@ -538,13 +538,13 @@ func TestACommandLineThatCannotStartAnAgentThroughAProgramSaysHowTo(t *testing.T
 	// The program is not on PATH: `alias cdrop='cdrop '` with `alias claude='wrap claude'` leaves this.
 	err := WithAliasHint(root, []string{"wrap", "claude", "--continue"}, unknown)
 	if !errors.Is(err, unknown) || !strings.Contains(err.Error(), "through a program named `wrap`, and there is none on your PATH") ||
-		!strings.Contains(err.Error(), "it was expanded here to `wrap claude --continue`") || !strings.Contains(err.Error(), `launch_command_claude`) {
+		!strings.Contains(err.Error(), "it was expanded here to `wrap claude --continue`") || !strings.Contains(err.Error(), `add claude = "wrap claude" under [launch_commands]`) {
 		t.Fatalf("hint = %v", err)
 	}
 	// The agent's name is not right after the program: the setting takes the whole command line.
 	err = WithAliasHint(root, []string{"dari", "--profile", "work", "claude", "--continue"}, unknown)
 	if !errors.Is(err, unknown) || !strings.Contains(err.Error(), "only when `claude` comes right after the program's name") ||
-		!strings.Contains(err.Error(), `launch_command_claude in ~/.context-drop/config.toml to the command line that starts it ("dari --profile work claude")`) {
+		!strings.Contains(err.Error(), `add claude = "dari --profile work claude" under [launch_commands] in ~/.context-drop/config.toml`) {
 		t.Fatalf("hint = %v", err)
 	}
 	// Not for a known command that failed, an unknown one with no harness after it, an agent that was
@@ -649,11 +649,11 @@ func TestAHarnessIsStartedThroughAnotherProgram(t *testing.T) {
 	}
 }
 
-// launch_command_KIND is the command line for one kind of agent, before the one for every kind.
+// An agent's entry in [launch_commands] is the command line for it, before the one for every kind.
 func TestAHarnessStartedHereUsesItsOwnLaunchCommand(t *testing.T) {
 	newFakeMachine(t, "darwin", "dari", "codex", "claude")
 	path := useTempCLIConfig(t)
-	if err := os.WriteFile(path, []byte("launch_command = \"dari {agent}\"\nlaunch_command_codex = \"codex --yolo\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("launch_command = \"dari {agent}\"\n\n[launch_commands]\ncodex = \"codex --yolo\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	argv := agentRuns(t, 0, nil)
@@ -668,6 +668,23 @@ func TestAHarnessStartedHereUsesItsOwnLaunchCommand(t *testing.T) {
 	}
 	if want := []string{"/opt/bin/dari", "claude"}; !slices.Equal(*argv, want) {
 		t.Fatalf("claude ran %q, want %q", *argv, want)
+	}
+}
+
+// A config file that is not valid TOML stops `cdrop AGENT` and `cdrop start`, naming the line, rather
+// than starting the agent some other way than it says.
+func TestAnInvalidConfigStopsALaunch(t *testing.T) {
+	newFakeMachine(t, "darwin", "claude", "tmux")
+	path := useTempCLIConfig(t)
+	if err := os.WriteFile(path, []byte("launch_in = tmux\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argv := agentRuns(t, 0, nil)
+	for _, args := range [][]string{{"claude"}, {"start", "claude", "--in", "tmux"}} {
+		_, _, err := executeRoot(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "is not valid TOML") || !strings.Contains(err.Error(), "line 1") || *argv != nil {
+			t.Fatalf("%v: err = %v, ran %q", args, err, *argv)
+		}
 	}
 }
 

@@ -29,7 +29,7 @@ type Machine struct {
 	Home string
 	// LaunchIn and LaunchCommand are the multiplexer and command line Start uses (launch_in and
 	// launch_command in config.toml); empty picks one with agents.DefaultMux and runs the bare agent.
-	// LaunchCommands are the command lines for single agent kinds (launch_command_KIND), each used
+	// LaunchCommands are the command lines for single agent kinds ([launch_commands] in config.toml), each used
 	// instead of LaunchCommand for its kind.
 	LaunchIn       string
 	LaunchCommand  string

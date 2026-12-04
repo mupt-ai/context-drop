@@ -85,7 +85,7 @@ func newHereCommands() []*cobra.Command {
 				"as for any shared agent (`cdrop setup --accept`).\n\n" +
 				"`cdrop PROGRAM " + kind + " ...` starts it through another program on your PATH: `cdrop dari " + kind + "`\n" +
 				"runs `dari " + kind + "`, shared the same way. To have `cdrop " + kind + "` itself do that, set\n" +
-				"launch_command_" + kind + " in ~/.context-drop/config.toml (\"dari " + kind + "\", or \"" + kind + " --some-flag\"), or\n" +
+				kind + " = \"dari " + kind + "\" (or \"" + kind + " --some-flag\") under [launch_commands] in ~/.context-drop/config.toml, or\n" +
 				"launch_command for every agent (\"dari {agent}\"). Shell aliases and functions do not apply: this\n" +
 				"runs the program, not your shell.\n\n" +
 				"On a machine that is in no org, or whose daemon is not running, the agent still starts, and a line\n" +
@@ -170,10 +170,12 @@ func runHere(cmd *cobra.Command, kind, through string, args []string) error {
 	if through != "" {
 		argv = append([]string{through, kind}, args...)
 	} else {
-		command := ""
-		if cfg, err := config.LoadCLIConfig(); err == nil {
-			command = cfg.LaunchCommandFor(kind)
+		// A config that cannot be read stops here, rather than start the agent some other way than it says.
+		cfg, err := config.LoadCLIConfig()
+		if err != nil {
+			return err
 		}
+		command := cfg.LaunchCommandFor(kind)
 		if argv, err = agents.AgentArgv(env, agents.LaunchOptions{Kind: kind, Command: command, Args: args}); err != nil {
 			return err
 		}
@@ -715,7 +717,7 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 			continue
 		}
 		typed := strings.Join(args[:i+2], " ")
-		setting := fmt.Sprintf("set launch_command_%s in ~/.context-drop/config.toml to the command line that starts it (%q), and run `cdrop %s`", word, typed, word)
+		setting := fmt.Sprintf("add %s = %q under [launch_commands] in ~/.context-drop/config.toml, and run `cdrop %s`", word, typed, word)
 		if i > 0 {
 			return fmt.Errorf("%w\n`cdrop PROGRAM %s` starts %s through another program only when `%s` comes right after the program's name, as in `cdrop dari %s`. "+
 				"For `%s`, %s. If `%s` is an alias in your shell, it was expanded here.",

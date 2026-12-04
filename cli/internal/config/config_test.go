@@ -69,8 +69,9 @@ func TestLoadCLIConfigValidationErrors(t *testing.T) {
 	path := useTempConfig(t)
 	for content, want := range map[string]string{
 		"default_ttl = \"bad\"\n": "parse default_ttl",
-		"clipboard = \"maybe\"\n": "parse clipboard",
-		"not a config line\n":     "invalid config line",
+		"clipboard = \"maybe\"\n": "is not valid TOML",
+		"not a config line\n":     "is not valid TOML",
+		"launch_in = tmux\n":      "is not valid TOML",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -216,7 +217,7 @@ func TestLaunchCommandsForSingleAgentsAreReadKeptAndComeFirst(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	t.Setenv("CONTEXT_DROP_CONFIG", path)
 	t.Setenv("CONTEXT_DROP_LAUNCH_COMMAND", "")
-	if err := os.WriteFile(path, []byte("launch_command = \"dari {agent}\"\nlaunch_command_codex = \"codex --yolo\"\nlaunch_command_pi = \"\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("launch_command = \"dari {agent}\"\n\n[launch_commands]\ncodex = \"codex --yolo\"\npi = \"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadCLIConfig()
@@ -238,5 +239,36 @@ func TestLaunchCommandsForSingleAgentsAreReadKeptAndComeFirst(t *testing.T) {
 	again, err := LoadCLIConfig()
 	if err != nil || again.LaunchCommandFor("codex") != "codex --yolo" || again.LaunchCommand != "dari {agent}" {
 		t.Fatalf("after saving: %+v (%v)", again, err)
+	}
+}
+
+// The file is read as TOML: comments after a value, and the dotted form of a table, mean what they
+// say. What is saved is read back the same.
+func TestTheConfigFileIsTOML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("CONTEXT_DROP_CONFIG", path)
+	t.Setenv("CONTEXT_DROP_LAUNCH_IN", "")
+	t.Setenv("CONTEXT_DROP_LAUNCH_COMMAND", "")
+	content := "# where agents open\nlaunch_in = \"tmux\"  # my note\nlaunch_commands.claude = \"dari claude\"\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadCLIConfig()
+	if err != nil || cfg.LaunchIn != "tmux" || cfg.LaunchCommandFor("claude") != "dari claude" {
+		t.Fatalf("config = %+v (%v)", cfg, err)
+	}
+	cfg.SetupDone = true
+	if err := SaveCLIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(path)
+	for _, want := range []string{`launch_in = "tmux"`, "setup_done = true", "[launch_commands]\nclaude = \"dari claude\""} {
+		if !strings.Contains(string(saved), want) {
+			t.Fatalf("saved file has no %q:\n%s", want, saved)
+		}
+	}
+	again, err := LoadCLIConfig()
+	if err != nil || again.LaunchIn != "tmux" || again.LaunchCommandFor("claude") != "dari claude" || !again.SetupDone {
+		t.Fatalf("read back = %+v (%v)", again, err)
 	}
 }
