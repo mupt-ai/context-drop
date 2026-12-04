@@ -630,7 +630,7 @@ function renderOrgSettings() {
   // The page redraws as the org changes, so only a box nobody has typed in follows the org's style.
   const style = $("style-input");
   style.placeholder = state.style_default || "";
-  if (style.value === styleShown) style.value = state.style || "";
+  if (style.value === styleShown && style.value !== (state.style || "")) style.value = state.style || "";
   styleShown = state.style || "";
   show("style-reset", !!state.style);
 }
