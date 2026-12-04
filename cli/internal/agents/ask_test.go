@@ -125,6 +125,27 @@ func TestAskIsAnsweredFromAnOpenCodeSessionsContext(t *testing.T) {
 	lacks(t, call, "You may read files")
 }
 
+// An OpenCode off the PATH answers too: the one its service runs, as list, read, and send use.
+func TestAskFindsOpenCodeOffThePath(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var ran []string
+	env := &Env{
+		Getenv: func(string) string { return "" },
+		Processes: func(context.Context) (map[int]Process, error) {
+			return map[int]Process{1: {PID: 1, Command: "/Users/x/.opencode/bin/opencode serve --service"}}, nil
+		},
+		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			ran = append([]string{name}, args...)
+			return []byte(`{"data":{"text":"It does."}}`), nil
+		},
+	}
+	s := Session{ID: "oc-1a2b3c4d", Agent: OpenCode, NativeID: "ses_1"}
+	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{})
+	if err != nil || got != "It does." || len(ran) == 0 || ran[0] != "/Users/x/.opencode/bin/opencode" {
+		t.Fatalf("answer = %q, %v; ran %v", got, err, ran)
+	}
+}
+
 // A session that cannot be copied has its transcript read, by its own program when that can.
 func TestAskReadsTheTranscriptOfASessionThatCannotBeCopied(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
@@ -247,19 +268,19 @@ func TestAskSaysWhyThereIsNoAnswer(t *testing.T) {
 func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 	env := &Env{Processes: func(context.Context) (map[int]Process, error) {
 		return map[int]Process{
-			2:  {PID: 2, PPID: 1, Command: "/usr/local/bin/context-drop daemon --share-all"},
+			2:  {PID: 2, PPID: 1, Command: "/usr/local/bin/cdrop daemon --share-all"},
 			3:  {PID: 3, PPID: 1, Command: "tmux new-session -d"},
 			4:  {PID: 4, PPID: 3, Command: "muse"},
 			10: {PID: 10, PPID: 3, Command: "claude"},
-			// A copy started by `context-drop send --ask`, and Pi, which shows no arguments, under the daemon.
+			// A copy started by `cdrop send --ask`, and Pi, which shows no arguments, under the daemon.
 			11: {PID: 11, PPID: 1, Command: "claude -p --resume 0000-claude --fork-session --mcp-config /tmp/" + askMark + "-123/mcp.json"},
 			12: {PID: 12, PPID: 2, Command: "pi"},
 			// Muse Code's launcher starts the program that runs the session.
 			13: {PID: 13, PPID: 4, Command: "muse-bin-1.4.25 exec --prompt-file /tmp/" + askMark + "-456/prompt.txt"},
 			14: {PID: 14, PPID: 3, Command: "pi"},
-			// `context-drop pi` (or `cdrop claude`) runs an agent in its own terminal: that one is a
+			// `cdrop pi` (or `cdrop claude`) runs an agent in its own terminal: that one is a
 			// session, though Context Drop is its parent. A copy under `cdrop send --ask` is not.
-			20: {PID: 20, PPID: 3, Command: "/usr/local/bin/context-drop pi --model fast"},
+			20: {PID: 20, PPID: 3, Command: "/usr/local/bin/cdrop pi --model fast"},
 			21: {PID: 21, PPID: 20, Command: "pi"},
 			22: {PID: 22, PPID: 3, Command: "/usr/local/bin/cdrop claude --continue"},
 			23: {PID: 23, PPID: 22, Command: "claude --continue"},

@@ -132,7 +132,7 @@ func (p *setupPlan) pickTailnetOrg() error {
 		q.flags.org = ids[0]
 		return fmt.Errorf("%s can join %s on %s; name one with --org:\n\n  %s", p.tailnetWho(), strings.Join(ids, ", "), host, q.command(false))
 	case p.tailnet.CanCreate:
-		return fmt.Errorf("%s has no org for %s yet. Start one:\n\n  context-drop init ORG --server %s", host, p.tailnetWho(), p.server)
+		return fmt.Errorf("%s has no org for %s yet. Start one:\n\n  cdrop init ORG --server %s", host, p.tailnetWho(), p.server)
 	}
 	return fmt.Errorf("no org on %s lets %s join; ask whoever runs it for a grant", host, p.tailnetWho())
 }

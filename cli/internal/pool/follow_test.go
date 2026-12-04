@@ -386,7 +386,7 @@ func TestSaveSharedKeepsWhatWasAddedSinceTheCommandReadTheFile(t *testing.T) {
 func TestFollowDoesNotShareTheAgentsASharedAgentStarts(t *testing.T) {
 	ctx := context.Background()
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	// 10 is `context-drop claude`; 12 the agent it started, through a wrapper (11); 14 an agent that
+	// 10 is `cdrop claude`; 12 the agent it started, through a wrapper (11); 14 an agent that
 	// one started from its shell (13).
 	env := followEnv(agents.Process{PID: 10, PPID: 1, Start: started}, agents.Process{PID: 11, PPID: 10}, agents.Process{PID: 12, PPID: 11, Start: started},
 		agents.Process{PID: 13, PPID: 12}, agents.Process{PID: 14, PPID: 13})

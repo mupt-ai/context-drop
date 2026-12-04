@@ -150,7 +150,7 @@ func TestWithoutALinearAppTheConsoleShowsTheCommand(t *testing.T) {
 	o, p := newAccounts(t, &linear.Ext{}) // a self-hosted server with no Linear app
 	a, _ := signInAs(t, o, p, ada)
 	a.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil)
-	if i := integration(t, a, "lab", "linear"); i.Connect || i.Setup != "context-drop linear install" {
+	if i := integration(t, a, "lab", "linear"); i.Connect || i.Setup != "cdrop linear install" {
 		t.Fatalf("Linear: %+v, want the command that asks for an API key", i)
 	}
 	if code, _ := clickConnect(t, a, "lab", "linear"); code != http.StatusBadRequest {
@@ -216,7 +216,7 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	if !i.Connected || i.Connect || !strings.HasPrefix(i.Detail, "Acme · “Lab Agents”") {
 		t.Fatalf("Slack after: %+v", i)
 	}
-	if want := []extensions.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
+	if want := []extensions.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
 		t.Fatalf("Slack's facts: %+v by %q since %v setup %q, want %+v by Ada and nothing left to do", i.Facts, i.By, i.Since, i.Setup, want)
 	}
 	if got := logged(t, a, "acme", evConnected); len(got) != 1 || got[0] != "connection.added | Ada Lovelace | Slack | Acme" {

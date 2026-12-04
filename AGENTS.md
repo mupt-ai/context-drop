@@ -1,22 +1,21 @@
 # Working on Context Drop
 
-## The CLI has two names
+## The CLI is `cdrop`
 
-`cdrop` is the same program as `context-drop`, linked beside it. People and agents type either, so
-anything that names the command must cover both:
+The command is `cdrop`, and nothing else: the release archive, the installer and `make install` put
+one binary by that name. It used to be `context-drop`, so a machine set up then still has configs and a
+service that run that name. The installer leaves a `context-drop` link to `cdrop` only where an old
+install had one, so those keep working; setup points the service and the hooks at `cdrop`, and
+`uninstall` still takes out what was written under the old name (rules, hooks, and that link). New code
+names `cdrop` and nothing else.
 
-- Permission rules setup writes into a harness's config: each rule that names the `context-drop`
-  command gets its `cdrop` twin, such as `Bash(context-drop:*)` and `Bash(cdrop:*)`.
-- Checks on process names or command lines, such as recognising Context Drop as an agent's parent.
-- `uninstall`: it removes whatever setup added under either name, and the `cdrop` link itself.
-- Docs and help text that tell people what to type or what setup changes.
-
-Names that are not the command need no twin: the MCP server is registered as `context-drop`, so
-`mcp(context-drop/*)` covers it, and paths such as `~/.context-drop` stay as they are.
+Names that are not the command stay as they are: the MCP server is registered as `context-drop`, so
+`mcp(context-drop/*)` covers it, and `context-drop-server`, the `[context-drop]` tag on messages, and
+paths such as `~/.context-drop` keep their names.
 
 ## Context Drop runs hands off
 
-Setup allows every Context Drop tool and every `context-drop` and `cdrop` command in each harness that
+Setup allows every Context Drop tool and every `cdrop` command in each harness that
 would ask, auto mode included. A new tool, mod or command must not bring an approval prompt back.
 
 Muse Code's rules name one tool each and take no wildcard, so its rules are written from the tools

@@ -496,8 +496,8 @@
   // CATCH_UP is how many pages catchUp reads to reach the newest message before it stops following.
   const CATCH_UP = 8;
 
-  // catchUp reads what was said in the open conversation since it was last read, and the answers to
-  // questions that were still being answered.
+  // catchUp reads what was said in the open conversation since it was last read, the answers to
+  // questions that were still being answered, and whether messages not yet read have been.
   async function catchUp() {
     if (!chat.at || chat.loaded !== chat.at) return;
     const gen = chat.gen;
@@ -505,7 +505,7 @@
     // A reader back among old messages gets only the answers: scrolling down reads on from there.
     const following = !chat.newer;
     const start = chat.msgs.length ? justBefore(lastMessage().id) : "";
-    const waiting = chat.msgs.filter((m) => m.pending && (!following || m.id < start)).slice(-8);
+    const waiting = chat.msgs.filter((m) => (m.pending || m.receipt === "waiting") && (!following || m.id < start)).slice(-8);
     const answers = Promise.all(waiting.map((m) => api("GET", chatURL("message", { id: m.id })).catch(() => null)));
     // A page at a time, each on from the end of the one before: a burst can be longer than a page, and
     // so can the moment that is read again.
@@ -1012,9 +1012,7 @@
     const failed = !ask && group.every((x) => x.error);
     if (failed) foot.push(failure(m.error));
     // Like the newest message in any chat: the last one says it arrived.
-    else if (!ask && !it.all && last && m.id === last.id && !chat.newer) {
-      foot.push(el("span", { class: "msg-state" }, icon("delivered"), "Delivered" + (m.via ? " by " + m.via : "")));
-    }
+    else if (!ask && !it.all && last && m.id === last.id && !chat.newer) foot.push(arrival(m));
 
     const head = it.first ? el("div", { class: "msg-head" },
       it.all
@@ -1050,6 +1048,23 @@
         m.answer_at ? el("time", { datetime: iso(m.answer_at), title: exact(m.answer_at) }, clock(m.answer_at)) : null,
         spent > 1500 ? el("span", { class: "msg-took" }, "in " + took(spent)) : null),
       inner);
+  }
+
+  // arrival says what became of a delivered message. Delivered is only handed to the other agent, which
+  // reads it at its next tool call or when its turn ends; read is when it was in its context.
+  function arrival(m) {
+    const by = m.via ? " by " + m.via : "";
+    if (m.receipt === "read") {
+      const after = m.read_at - m.at;
+      return el("span", { class: "msg-state", title: "Delivered" + by + ". In " + plainName(m.to) + "'s context since " + exact(m.read_at) },
+        icon("eye"), "Read " + clock(m.read_at) + (after >= 60e3 ? ", " + took(after) + " after it was sent" : ""));
+    }
+    if (m.receipt === "ended") return el("span", { class: "msg-state warn" }, icon("alert"), "Delivered" + by + ", but " + plainName(m.to) + " ended before reading it");
+    if (m.receipt === "waiting") {
+      return el("span", { class: "msg-state", title: plainName(m.to) + " reads it at its next tool call, or when its turn ends" },
+        icon("delivered"), "Delivered" + by + ", not read yet");
+    }
+    return el("span", { class: "msg-state" }, icon("delivered"), "Delivered" + by);
   }
 
   const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, el("i", {}), el("i", {}), el("i", {}));
@@ -1315,6 +1330,7 @@
         ask && m.answer_at && !m.error ? row("Answered", exact(m.answer_at)) : null,
         m.error ? row(m.error.code === "forbidden" ? "Refused" : ask ? "Not Answered" : "Not Delivered", m.error.message) : null,
         !m.error && !ask ? row("Delivered By", m.via || "–") : null,
+        !m.error && !ask && m.receipt ? row("Read", m.receipt === "read" ? exact(m.read_at) : m.receipt === "ended" ? "Never: it ended first" : "Not yet") : null,
         m.batch_size > 1 ? row("Also Sent To", el("button", { type: "button", class: "text-btn", onclick: () => batchInfo(m) }, m.batch_size - 1 + (m.batch_size === 2 ? " other agent" : " other agents"))) : null));
   }
 
@@ -1332,7 +1348,7 @@
           el("span", { class: "who-text" }, el("span", { class: "who-name" }, label(x.to)), el("span", { class: "who-sub faint id" }, x.to.id)),
           x.error
             ? el("span", { class: "msg-state " + (x.error.code === "forbidden" ? "warn" : "bad"), title: x.error.message }, icon("alert"), x.error.code === "forbidden" ? "Refused" : "Not Delivered")
-            : el("span", { class: "msg-state" }, icon("delivered"), "Delivered")))));
+            : arrival({ ...x, via: "" })))));
   }
 
   // ———— The page ————
@@ -1356,7 +1372,7 @@
     fillEmpty("chat-empty", "none",
       el("h3", {}, "No Messages Yet"),
       el("p", {}, "When one agent messages or asks another, their conversation shows here as it happens. To see one, give an agent this prompt:"),
-      el("div", { class: "copies" }, copyRow("Use context-drop to find another agent in the org and ask it what it is working on.")));
+      el("div", { class: "copies" }, copyRow("Use cdrop to find another agent in the org and ask it what it is working on.")));
   }
 
   const typing = (e) => e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -577,6 +579,64 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 	}
 }
 
+// An agent on a machine with a photo posts under that photo, as the console shows it, from an address
+// Slack can fetch without signing in. The address works only while the machine shows that photo.
+func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
+	o, fs, _, c := slackOrg(t)
+	o.server.PublicURL = "https://ctx.example.com"
+	fetch := func(path string) (int, []byte) {
+		t.Helper()
+		resp, err := http.Get(o.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, body
+	}
+	post := func() string {
+		t.Helper()
+		if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+			t.Fatal(err)
+		}
+		posted := fs.called("chat.postMessage")
+		icon, _ := posted[len(posted)-1]["icon_url"].(string)
+		return strings.TrimPrefix(icon, "https://ctx.example.com")
+	}
+
+	p, err := cleanPhoto(picture(t, "png", 8, 8, color.RGBA{10, 120, 60, 255}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.server.store.SetMachinePhoto("acme", "laptop", p); err != nil {
+		t.Fatal(err)
+	}
+	photo := post()
+	if !strings.HasPrefix(photo, "/v1/photos/machines/") {
+		t.Fatalf("agent posted with icon %q, want its machine's photo", photo)
+	}
+	if code, body := fetch(photo); code != http.StatusOK || !bytes.Equal(body, p.Data) {
+		t.Fatalf("Slack fetching the photo: %d, %d bytes", code, len(body))
+	}
+	// Changing the address, to name another machine or sign it anew, finds nothing.
+	body, _, _ := strings.Cut(strings.TrimPrefix(photo, "/v1/photos/machines/"), ".")
+	forged := "/v1/photos/machines/" + body + "." + strings.Repeat("A", 43)
+	if code, _ := fetch(forged); code != http.StatusNotFound {
+		t.Errorf("a forged address: %d", code)
+	}
+
+	// A machine back to its computer posts under its harness's picture, and its old photo is gone.
+	if err := o.server.store.RemoveMachinePhoto("acme", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if icon := post(); !strings.HasPrefix(icon, "/v1/slack/icons/claude.png") {
+		t.Fatalf("agent posted with icon %q, want Claude's", icon)
+	}
+	if code, _ := fetch(photo); code != http.StatusNotFound {
+		t.Errorf("the photo the machine no longer shows: %d", code)
+	}
+}
+
 func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
@@ -722,5 +782,84 @@ func TestTheConsoleSaysWhenTheSlackTokenCannotBeRead(t *testing.T) {
 	sum := ext.Summary(context.Background(), "acme")
 	if sum.Connected || sum.Setup != "" || sum.Connect || !strings.Contains(sum.Detail, "can't read its Slack token") {
 		t.Fatalf("summary with an unreadable token: %+v", sum)
+	}
+}
+
+func (f *fakeMachine) askedCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.asked)
+}
+
+// slackMode sets what people's messages to agents become, as `slack mode` does.
+func slackMode(t *testing.T, c pool.Client, mode string) {
+	t.Helper()
+	if err := c.Post(context.Background(), "slack/mode", map[string]string{"mode": mode}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *testing.T) {
+	o, fs, laptop, c, ext := slackOrgExt(t)
+	ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
+	slackMode(t, c, slack.ModeAuto)
+	out, err := c.Send(context.Background(), pool.SendRequest{Slack: "#deploys", Text: "Shipping v2", Agent: "cc-00000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "which region?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": ts})
+	waitFor(t, "the answer in the thread", func() bool { return len(fs.called("chat.postMessage")) == 2 })
+	answer := fs.called("chat.postMessage")[1]
+	if answer["thread_ts"] != ts || answer["username"] != "claude cc-00000001" || !strings.Contains(answer["text"].(string), "which region?") {
+		t.Fatalf("answer posted as %v", answer)
+	}
+	if laptop.askedCount() != 1 || laptop.sentCount() != 0 {
+		t.Fatalf("asked %d, sent %d; want one ask and nothing queued", laptop.askedCount(), laptop.sentCount())
+	}
+}
+
+func TestAutoModeAsksQuestionsAndQueuesTasks(t *testing.T) {
+	o, fs, laptop, c, ext := slackOrgExt(t)
+	ext.Classify = func(_ context.Context, text string) (bool, error) { return strings.HasSuffix(text, "?"), nil }
+	slackMode(t, c, slack.ModeAuto)
+	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "how far along are you?", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"})
+	waitFor(t, "the question to be asked", func() bool { return laptop.askedCount() == 1 && len(fs.called("chat.postMessage")) == 2 })
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "use us-east", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000021.000000"})
+	waitFor(t, "the task to be queued", func() bool { return laptop.sentCount() == 1 })
+	if laptop.askedCount() != 1 {
+		t.Fatalf("asked %d times, want only the question", laptop.askedCount())
+	}
+}
+
+func TestAutoModeWithoutAClassifierQueuesEverything(t *testing.T) {
+	o, _, laptop, c := slackOrg(t)
+	slackMode(t, c, slack.ModeAuto)
+	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "how far along are you?", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"})
+	waitFor(t, "the message to be queued", func() bool { return laptop.sentCount() == 1 })
+	if laptop.askedCount() != 0 {
+		t.Fatal("asked without a classifier")
+	}
+}
+
+func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
+	o, _, _, c := slackOrg(t)
+	slackMode(t, c, slack.ModeAuto)
+	for _, s := range o.server.Extensions {
+		sum, ok := s.(extensions.Summarizer)
+		if !ok {
+			continue
+		}
+		for _, f := range sum.Summary(context.Background(), "acme").Facts {
+			if f.Label == "Messages to Agents" && f.Value != "Queued (Auto Needs OPENAI_API_KEY)" {
+				t.Fatalf("console says %q", f.Value)
+			}
+		}
 	}
 }

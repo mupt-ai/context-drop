@@ -48,14 +48,14 @@ func runLauncherSetup(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if ok, err := ui.confirm("Set Up the Agent Launcher?", "Used by `context-drop start`.", true); err != nil {
+	if ok, err := ui.confirm("Set Up the Agent Launcher?", "Used by `cdrop start`.", true); err != nil {
 		return err
 	} else if ok {
 		if cfg.LaunchIn, cfg.LaunchCommand, err = setupLauncher(ui, cfg.LaunchIn, cfg.LaunchCommand); err != nil {
 			return err
 		}
 	}
-	if ok, err := ui.confirm("Set Up Uploads?", "For `context-drop upload` links. Uses the main server by default.", true); err != nil {
+	if ok, err := ui.confirm("Set Up Uploads?", "For `cdrop upload` links. Uses the main server by default.", true); err != nil {
 		return err
 	} else if ok {
 		if err := setupUploads(ui, &cfg); err != nil {
@@ -75,9 +75,9 @@ func newSetupLauncherCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "launcher",
 		Short: "Choose how `start` opens agents, and where uploads go",
-		Long: "Walks through how `context-drop start` opens agents (in tmux, herdr, or Rex, or in an installed app: the\n" +
+		Long: "Walks through how `cdrop start` opens agents (in tmux, herdr, or Rex, or in an installed app: the\n" +
 			"Claude or Codex desktop app, T3 Code, or Conductor; directly or through a wrapper such as `dari {agent}`)\n" +
-			"and which server `context-drop upload` uses. Saves the answers to ~/.context-drop/config.toml; cancelling\n" +
+			"and which server `cdrop upload` uses. Saves the answers to ~/.context-drop/config.toml; cancelling\n" +
 			"saves nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -97,8 +97,8 @@ func newSetupPiCommand() *cobra.Command {
 		Hidden: true,
 		Short:  "Install the Pi extension that lists and messages Pi sessions",
 		Long: "Writes the Context Drop extension to ~/.pi/agent/extensions/context-drop.ts. Pi sessions started after\n" +
-			"this publish themselves to ~/.context-drop/pi and accept messages from `context-drop send`.\n" +
-			"`context-drop setup` installs it too.",
+			"this publish themselves to ~/.context-drop/pi and accept messages from `cdrop send`.\n" +
+			"`cdrop setup` installs it too.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if printOnly {

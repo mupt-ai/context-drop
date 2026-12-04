@@ -22,7 +22,7 @@ import (
 	"golang.org/x/term"
 )
 
-// ExitStatus is the exit status of a program this one ran in its place: `context-drop claude` ends
+// ExitStatus is the exit status of a program this one ran in its place: `cdrop claude` ends
 // with Claude Code's. It is an error so it travels up from the command, and main exits with it
 // without printing anything.
 type ExitStatus int
@@ -67,7 +67,7 @@ var runForeground = func(ctx context.Context, argv []string) (int, error) {
 	}
 }
 
-// newHereCommands are `context-drop claude`, `context-drop codex`, and the rest: each starts that
+// newHereCommands are `cdrop claude`, `cdrop codex`, and the rest: each starts that
 // harness in this terminal, already on the org's network. They are built-in commands, so an org's
 // mod cannot take one of their names.
 func newHereCommands() []*cobra.Command {
@@ -79,14 +79,14 @@ func newHereCommands() []*cobra.Command {
 			Short: "Start " + name + " in this terminal, on the org's network",
 			Long: "Start " + name + " right here, as typing `" + kind + "` would, with the session on the org's network\n" +
 				"from the start. Everything after `" + kind + "` goes to " + name + " untouched, flags included:\n\n" +
-				"  context-drop " + kind + " " + hereExample(kind) + "\n\n" +
+				"  cdrop " + kind + " " + hereExample(kind) + "\n\n" +
 				"The session stays shared when the agent starts a new conversation, and when you resume it later\n" +
-				"without this command, until `context-drop unshare`. Who may message it is the machine's choice,\n" +
-				"as for any shared agent (`context-drop setup --accept`).\n\n" +
+				"without this command, until `cdrop unshare`. Who may message it is the machine's choice,\n" +
+				"as for any shared agent (`cdrop setup --accept`).\n\n" +
 				"launch_command in ~/.context-drop/config.toml says how agents are started here (\"dari {agent}\"\n" +
 				"runs `dari " + kind + "`). Shell aliases do not apply: this runs the program, not your shell.\n\n" +
 				"On a machine that is in no org, or whose daemon is not running, the agent still starts, and a line\n" +
-				"says it is not reachable. `context-drop start` opens an agent in another pane instead.",
+				"says it is not reachable. `cdrop start` opens an agent in another pane instead.",
 			Hidden:             true, // six more lines in --help; the root's help names them in one
 			DisableFlagParsing: true, // every argument is the harness's, --help included
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -164,7 +164,7 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine 
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
 		return "", "", self, false
 	case !isJoined:
-		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `context-drop setup` to join one.")
+		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `cdrop setup` to join one.")
 		return "", "", self, false
 	}
 	home, err = localhome.Ensure()
@@ -199,7 +199,7 @@ var (
 )
 
 // followHere adds the session of the agent this command started to the added ones, itself, as soon
-// as there is one. The daemon would on its next scan, but a short run (`context-drop claude -p ...`)
+// as there is one. The daemon would on its next scan, but a short run (`cdrop claude -p ...`)
 // can be over before that, or the daemon may not be running: then nothing would have recorded the
 // session, and resuming it later would not be shared. It goes on looking, at the daemon's pace, for
 // as long as the agent runs, and tells found the session under this command each time, so the one
@@ -413,7 +413,7 @@ func newLaunch(ctx context.Context, kind, home string) *launch {
 const claimSlack = 5 * time.Second
 
 // claim shares the session a server-held agent started, and returns the newest one claimed. Nothing
-// ties such a session to this command's process, so it is known the way `context-drop start` knows
+// ties such a session to this command's process, so it is known the way `cdrop start` knows
 // the agent it opened: it is new since the launch and works in this directory. That is only safe to
 // act on when this command's agent is the one interface of its kind open here. With another beside
 // it, a new session could be that one's, and sharing it would put someone's work on the network that
@@ -443,7 +443,7 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 	if len(fresh) == 0 {
 		return last
 	}
-	unseen := "this command could not find its own " + name + " in this folder, so it could not tell which session is its. Add it with `context-drop share`."
+	unseen := "this command could not find its own " + name + " in this folder, so it could not tell which session is its. Add it with `cdrop share`."
 	switch {
 	case err != nil:
 		// The folders could not be read: the next look may read them, so the session is left to claim.
@@ -451,7 +451,7 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		return last
 	case len(clients) > own:
 		// Another interface is in the folder, whether or not this command's own is seen yet.
-		l.pass(fresh, "another "+name+" is open in this folder, so this one's session could not be told from that one's. Add it with `context-drop share`.")
+		l.pass(fresh, "another "+name+" is open in this folder, so this one's session could not be told from that one's. Add it with `cdrop share`.")
 		return last
 	case own == 0 && !l.ownSeen:
 		// None is here yet: this command's own has not settled in the folder. The next look may see it.
@@ -460,7 +460,7 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		l.why = unseen
 		return last
 	case len(fresh) > 1 || own > 1:
-		l.pass(fresh, "more than one new "+name+" session appeared in this folder at once, so this one's could not be told from the others. Add it with `context-drop share`.")
+		l.pass(fresh, "more than one new "+name+" session appeared in this folder at once, so this one's could not be told from the others. Add it with `cdrop share`.")
 		return last
 	}
 	id := fresh[0].ID
@@ -533,7 +533,7 @@ var notSharedAfter = 2 * time.Second
 
 // saidID says which session the agent this command started is, in one line on standard error:
 // "Shared as laptop/cc-9b2e11c7". Whoever started the run needs it to read, message, or resume that
-// session later; anyone else finds it with `context-drop list`. When a person is at the terminal the
+// session later; anyone else finds it with `cdrop list`. When a person is at the terminal the
 // line comes at the end, under the agent's last output, since printing while an agent draws its
 // interface would draw over it. When the output is captured (an agent or a script ran this), it comes
 // as soon as the session is known, so a caller that put the run in the background has it while the
@@ -596,7 +596,7 @@ var errIsTerminal = func(cmd *cobra.Command) bool {
 // WithAliasHint adds, to the error of a command line whose first word is no command, what probably
 // happened when a later word is a harness: with `alias cdrop='cdrop '`, a shell expands an alias for
 // `claude` right after it, and an alias that does not begin with `claude` (a wrapper, a variable)
-// leaves `context-drop dari claude`. Any other error is returned as it is.
+// leaves `cdrop dari claude`. Any other error is returned as it is.
 func WithAliasHint(root *cobra.Command, args []string, err error) error {
 	if err == nil || len(args) < 2 || strings.HasPrefix(args[0], "-") {
 		return err
@@ -608,7 +608,7 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 	}
 	for _, word := range args[1:] {
 		if slices.Contains(agents.Kinds, word) {
-			return fmt.Errorf("%w\nIf `%s` is an alias in your shell, it was expanded here to `%s`. `context-drop %s` takes only %s's own arguments; "+
+			return fmt.Errorf("%w\nIf `%s` is an alias in your shell, it was expanded here to `%s`. `cdrop %s` takes only %s's own arguments; "+
 				"to start it through another program, set launch_command in ~/.context-drop/config.toml (\"%s {agent}\").",
 				err, word, strings.Join(args, " "), word, harnessNames[word], args[0])
 		}

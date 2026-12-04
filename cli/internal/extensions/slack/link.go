@@ -39,7 +39,7 @@ func (e *Ext) handleLink(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	kind, org, machine, ok := e.checkState(state)
 	if !ok || kind != "connect" {
-		extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Run <code>context-drop slack connect</code> again for a fresh link.</p>")
+		extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Run <code>cdrop slack connect</code> again for a fresh link.</p>")
 		return
 	}
 	app, err := e.appFor(org)

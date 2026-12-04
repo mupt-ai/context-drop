@@ -30,7 +30,7 @@ func TestBriefingNamesTheOtherSessionsInThisDirectoryAndCountsTheRest(t *testing
 		t.Errorf("want %s (in this directory) listed and %s (elsewhere) not:\n%s", here, elsewhere, out)
 	}
 	if !strings.Contains(out, "in this directory when this one started (1):") ||
-		!strings.HasSuffix(out, "\n1 more was running elsewhere on this machine; `context-drop list` shows them all.\n") {
+		!strings.HasSuffix(out, "\n1 more was running elsewhere on this machine; `cdrop list` shows them all.\n") {
 		t.Errorf("the briefing does not say how many sessions there are, here and elsewhere:\n%s", out)
 	}
 }
@@ -112,13 +112,13 @@ func TestSetupAgentsAddsTheBriefingToEveryHarnessThatRunsSomethingAtSessionStart
 		}
 	}
 	settings := f.read(t, ".claude/settings.json")
-	if got := strings.Join(sessionStartCommands(t, settings), " | "); got != "~/notes.sh | /opt/bin/context-drop briefing --hook" {
+	if got := strings.Join(sessionStartCommands(t, settings), " | "); got != "~/notes.sh | /opt/bin/cdrop briefing --hook" {
 		t.Errorf("Claude Code's session-start hooks = %s", got)
 	}
 	if !strings.Contains(settings, `"say done"`) || !strings.Contains(settings, `"model": "opus"`) || !strings.Contains(settings, `"matcher": "startup"`) {
 		t.Errorf("the rest of the settings changed:\n%s", settings)
 	}
-	if got := strings.Join(sessionStartCommands(t, f.read(t, ".codex/hooks.json")), " | "); got != "/opt/bin/context-drop briefing --hook" {
+	if got := strings.Join(sessionStartCommands(t, f.read(t, ".codex/hooks.json")), " | "); got != "/opt/bin/cdrop briefing --hook" {
 		t.Errorf("Codex's session-start hooks = %s", got)
 	}
 	if ext := f.read(t, ".pi/agent/extensions/context-drop-briefing.ts"); ext != string(agents.PiBriefing) {
@@ -163,7 +163,7 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 	os.WriteFile(f.path(".codex/config.toml"), []byte(config), 0o600)
 
 	out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
-	if err == nil || !strings.Contains(out+stderr, "/opt/bin/context-drop briefing --hook") {
+	if err == nil || !strings.Contains(out+stderr, "/opt/bin/cdrop briefing --hook") {
 		t.Errorf("want a failure that names the command to add; got %v:\n%s%s", err, out, stderr)
 	}
 	if _, err := os.Stat(f.path(".codex/hooks.json")); !os.IsNotExist(err) {
@@ -174,7 +174,7 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 	}
 
 	// Once the person has added it there, setup finds it and has nothing left to do.
-	added := config + "\n[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"/opt/bin/context-drop briefing --hook\"\n"
+	added := config + "\n[[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"/opt/bin/cdrop briefing --hook\"\n"
 	os.WriteFile(f.path(".codex/config.toml"), []byte(added), 0o600)
 	out, stderr, err = executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
 	if err != nil || !strings.Contains(out, "Nothing to change") {
@@ -184,9 +184,9 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 
 func TestBriefingCommandQuotesABinaryPathAShellWouldSplit(t *testing.T) {
 	for exe, want := range map[string]string{
-		"/opt/bin/context-drop":          "/opt/bin/context-drop briefing --hook",
-		"/Users/a b/bin/context-drop":    "'/Users/a b/bin/context-drop' briefing --hook",
-		"/Users/o'neil/bin/context-drop": `'/Users/o'\''neil/bin/context-drop' briefing --hook`,
+		"/opt/bin/cdrop":          "/opt/bin/cdrop briefing --hook",
+		"/Users/a b/bin/cdrop":    "'/Users/a b/bin/cdrop' briefing --hook",
+		"/Users/o'neil/bin/cdrop": `'/Users/o'\''neil/bin/cdrop' briefing --hook`,
 	} {
 		if got := briefingCommand(exe); got != want || !isBriefingHook(got) {
 			t.Errorf("briefingCommand(%q) = %q, want %q", exe, got, want)
@@ -223,10 +223,10 @@ func TestMuseCodeAndAntigravityGetTheBriefingAsAPluginEachInstallsItself(t *test
 			t.Errorf("did not run %q; ran:\n%s", want, f.commands())
 		}
 	}
-	if got := strings.Join(sessionStartCommands(t, f.read(t, ".context-drop/plugins/muse/context-drop/hooks/hooks.json")), " | "); got != "/opt/bin/context-drop briefing --hook" {
+	if got := strings.Join(sessionStartCommands(t, f.read(t, ".context-drop/plugins/muse/context-drop/hooks/hooks.json")), " | "); got != "/opt/bin/cdrop briefing --hook" {
 		t.Errorf("Muse Code's plugin runs %q at session start", got)
 	}
-	if got := f.read(t, ".context-drop/plugins/agy/context-drop/hooks.json"); got != `{"briefing":{"SessionStart":[{"command":"/opt/bin/context-drop briefing --as antigravity --hook","timeout":10,"type":"command"}]}}`+"\n" {
+	if got := f.read(t, ".context-drop/plugins/agy/context-drop/hooks.json"); got != `{"briefing":{"SessionStart":[{"command":"/opt/bin/cdrop briefing --as antigravity --hook","timeout":10,"type":"command"}]}}`+"\n" {
 		t.Errorf("Antigravity's plugin hooks:\n%s", got)
 	}
 	for _, manifest := range []string{".context-drop/plugins/muse/context-drop/.claude-plugin/plugin.json", ".context-drop/plugins/agy/context-drop/plugin.json"} {
@@ -327,7 +327,7 @@ func TestSetupAllowsContextDropInAntigravity(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes", "--no-reply"); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := os.ReadFile(g.path(path)); err == nil && strings.Contains(string(s), "context-drop") {
+	if s, err := os.ReadFile(g.path(path)); err == nil && (strings.Contains(string(s), "cdrop") || strings.Contains(string(s), "context-drop")) {
 		t.Fatalf("with --no-reply:\n%s", s)
 	}
 }
@@ -338,7 +338,7 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "codex")
 	config := ".codex/config.toml"
 	os.MkdirAll(f.path(".codex"), 0o755)
-	before := "model = \"gpt-5\"\n\n[mcp_servers.context-drop]\ncommand = \"/opt/bin/context-drop\"\nargs = [\"mcp\"]\n\n[mcp_servers.context-drop.env]\nX = \"1\"\n\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app\"\n"
+	before := "model = \"gpt-5\"\n\n[mcp_servers.context-drop]\ncommand = \"/opt/bin/cdrop\"\nargs = [\"mcp\"]\n\n[mcp_servers.context-drop.env]\nX = \"1\"\n\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app\"\n"
 	os.WriteFile(f.path(config), []byte(before), 0o600)
 
 	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
@@ -351,7 +351,7 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	if !codexApprovesTools(f.path(config)) {
 		t.Fatal("codexApprovesTools after setup = false")
 	}
-	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `pattern = ["context-drop"]`) || !strings.Contains(rules, `pattern = ["cdrop"]`) {
+	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `pattern = ["cdrop"]`) {
 		t.Fatalf("rules:\n%s", rules)
 	}
 	// Again: nothing changes.
@@ -402,7 +402,7 @@ func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) 
 	f := newFakeMachine(t, "darwin")
 	f.agent(12, "/work/other")
 	os.MkdirAll(f.path(".gemini/config"), 0o755)
-	os.WriteFile(f.path(".gemini/config/mcp_config.json"), []byte(`{"mcpServers":{"context-drop":{"command":"/opt/bin/context-drop","args":["mcp"]}}}`), 0o600)
+	os.WriteFile(f.path(".gemini/config/mcp_config.json"), []byte(`{"mcpServers":{"context-drop":{"command":"/opt/bin/cdrop","args":["mcp"]}}}`), 0o600)
 	run := func() string {
 		t.Helper()
 		out, _, err := executeRoot(t, "briefing", "--as", "antigravity", "--cwd", "/work/app")
@@ -412,7 +412,7 @@ func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) 
 		return out
 	}
 	// The server only runs on a machine in an org; until then the session has no tools to be pointed at.
-	if out := run(); !strings.Contains(out, "`context-drop list` finds them") {
+	if out := run(); !strings.Contains(out, "`cdrop list` finds them") {
 		t.Errorf("the briefing on a machine in no org:\n%s", out)
 	}
 	server, token := orgToJoin(t)

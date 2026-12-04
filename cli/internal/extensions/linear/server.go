@@ -85,7 +85,7 @@ const routeTTL = 30 * 24 * time.Hour
 var errTaken = errors.New("workspace taken")
 
 // ErrNotInstalled means the org has not connected Linear.
-var ErrNotInstalled = errors.New("this org has not connected Linear; run `context-drop linear install`")
+var ErrNotInstalled = errors.New("this org has not connected Linear; run `cdrop linear install`")
 
 // Name implements extensions.Extension.
 func (e *Ext) Name() string { return Name }
@@ -165,7 +165,7 @@ func (e *Ext) client(ctx context.Context, org string) (Client, *pool.Error) {
 	}
 	tok, err := e.token(ctx, org)
 	if err != nil {
-		return Client{}, pool.Errorf("forbidden", "Linear sign-in expired; run `context-drop linear install` again: %v", err)
+		return Client{}, pool.Errorf("forbidden", "Linear sign-in expired; run `cdrop linear install` again: %v", err)
 	}
 	return Client{Auth: "Bearer " + tok, URL: e.API}, nil
 }
@@ -556,7 +556,7 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	if who == "" {
 		who = "someone"
 	}
-	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: context-drop reply %s%s \"...\"",
+	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: cdrop reply %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
 	for _, id := range rt.Agents {
 		if perr := e.host.Deliver(ctx, org, id, text, who+" on Linear"); perr != nil {
@@ -571,7 +571,7 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	if !ok {
 		// With the server's Linear app, an owner connects it from the dashboard; without one, the CLI
 		// asks for an API key.
-		return extensions.Summary{Title: "Linear", Setup: "context-drop linear install", Connect: e.oauth()}
+		return extensions.Summary{Title: "Linear", Setup: "cdrop linear install", Connect: e.oauth()}
 	}
 	detail := in.Name
 	if in.UserName != "" {

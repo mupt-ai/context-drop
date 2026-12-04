@@ -11,7 +11,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// console opens the org's console as a machine, the way `context-drop web` does.
+// console opens the org's console as a machine, the way `cdrop web` does.
 func (o *org) console(c pool.Client) *browser {
 	o.t.Helper()
 	link, err := c.WebLogin(context.Background())

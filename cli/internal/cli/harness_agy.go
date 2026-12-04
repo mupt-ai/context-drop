@@ -7,10 +7,10 @@ import (
 
 // agyRules let Antigravity use Context Drop's tools and commands without asking, auto mode included
 // (see partReply). oldAgyRules are what earlier versions of setup added, which allowed
-// `context-drop reply` alone; uninstall still takes them out.
+// `reply` alone, or the command under its old name; uninstall still takes them out.
 var (
-	agyRules    = []string{"mcp(context-drop/*)", "command(context-drop)", "command(cdrop)"}
-	oldAgyRules = []string{"command(context-drop reply)", "command(cdrop reply)"}
+	agyRules    = []string{"mcp(context-drop/*)", "command(cdrop)"}
+	oldAgyRules = []string{"command(context-drop)", "command(context-drop reply)", "command(cdrop reply)"}
 )
 
 // agySettings is Antigravity's own settings file, where its permission rules live. It is not the

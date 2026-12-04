@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,38 @@ type fakeMachine struct {
 	entries      []pool.Entry
 	withoutTools bool
 	reads        []pool.ReadOptions
+	// confirms makes it tell when its agents take messages in, as a machine on this version does; one
+	// without predates seen calls. taken is what each agent has taken in, by a part of each message.
+	confirms bool
+	taken    map[string][]string
+}
+
+// takeIn has an agent take in the messages holding text.
+func (f *fakeMachine) takeIn(session, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.taken == nil {
+		f.taken = map[string][]string{}
+	}
+	f.taken[session] = append(f.taken[session], text)
+}
+
+func (f *fakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.confirms {
+		return pool.SeenResult{}, pool.Errorf("unsupported", "this machine's Context Drop does not support \"seen\"; update it")
+	}
+	if !slices.ContainsFunc(f.agents, func(a pool.Agent) bool { return a.ID == f.name+"/"+in.ID }) {
+		return pool.SeenResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	}
+	out := pool.SeenResult{At: make([]int64, len(in.Messages))}
+	for i, m := range in.Messages {
+		if slices.ContainsFunc(f.taken[in.ID], func(t string) bool { return strings.Contains(m.Text, t) }) {
+			out.At[i] = time.Now().UnixMilli()
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
@@ -77,7 +110,11 @@ func (f *fakeMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResul
 		return pool.SendResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
 	f.sent = append(f.sent, in)
-	return pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}, nil
+	res := pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}
+	if f.confirms {
+		res.At = time.Now().UnixMilli()
+	}
+	return res, nil
 }
 
 func agent(machine, session, cwd, role, root, active string) pool.Agent {
@@ -178,7 +215,13 @@ func newOrgOn(t *testing.T, store *Store, exts ...extensions.Extension) *org {
 // join adds a machine and starts its daemon.
 func (o *org) join(local *fakeMachine) pool.Client {
 	o.t.Helper()
-	m, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, local.name)
+	return o.joinAs(local.name, local)
+}
+
+// joinAs joins a machine whose daemon answers with local.
+func (o *org) joinAs(name string, local pool.Local) pool.Client {
+	o.t.Helper()
+	m, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, name)
 	if err != nil {
 		o.t.Fatal(err)
 	}
@@ -359,5 +402,52 @@ func TestAskIsAnsweredOnTheMachineThatRunsTheAgent(t *testing.T) {
 	}
 	if _, err := dc.Ask(ctx, pool.AskRequest{ID: "laptop/cc-00000001"}); code(err) != "bad_request" {
 		t.Fatalf("empty question: %v", err)
+	}
+}
+
+// startingMachine is a machine whose daemon starts agents.
+type startingMachine struct {
+	*fakeMachine
+	started []pool.LocalStart
+}
+
+func (f *startingMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.started = append(f.started, in)
+	return pool.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1"}, nil
+}
+
+func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
+	o := newOrg(t)
+	laptop := &startingMachine{fakeMachine: &fakeMachine{name: "laptop"}}
+	o.joinAs("laptop", laptop)
+	o.join(&fakeMachine{name: "old"})
+	dc := o.join(&fakeMachine{name: "devbox"})
+	ctx := context.Background()
+
+	var res pool.StartResult
+	var err error
+	waitFor(t, "laptop to connect", func() bool {
+		res, err = dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", Dir: "/w", Prompt: "fix it", Agent: "cc-00000009"})
+		return code(err) != "offline"
+	})
+	if err != nil || res.ID != "laptop/cc-0000000a" {
+		t.Fatalf("start = %+v, %v", res, err)
+	}
+	got := laptop.started
+	if len(got) != 1 || got[0].Origin == nil || got[0].Origin.Machine != "devbox" || got[0].ReplyTo != "devbox/cc-00000009" || got[0].Prompt != "fix it" {
+		t.Fatalf("laptop was asked to start %+v", got)
+	}
+	// A daemon that cannot start agents says so.
+	waitFor(t, "old to connect", func() bool {
+		_, err = dc.Start(ctx, pool.StartRequest{Machine: "old", Kind: "claude"})
+		return code(err) != "offline"
+	})
+	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "old", Kind: "claude"}); code(err) != "unsupported" {
+		t.Fatalf("start on a machine without Start: %v", err)
+	}
+	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop"}); code(err) != "bad_request" {
+		t.Fatalf("start with no agent: %v", err)
 	}
 }

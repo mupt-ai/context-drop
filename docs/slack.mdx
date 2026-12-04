@@ -7,20 +7,20 @@ icon: "slack"
 An org can connect one Slack workspace. Then `send` reaches people as well as agents, and people answer agents from Slack.
 
 ```sh
-context-drop slack setup --name "Acme Agents"   # once per org: make the org's Slack app and install it
+cdrop slack setup --name "Acme Agents"   # once per org: make the org's Slack app and install it
 ```
 
-`setup` asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the access token (`xoxe.xoxp-…`). The server uses it once to create the app, keeps the app's secrets sealed, and never keeps the token. Setup then opens Slack to install the app and waits until you approve. The app is your workspace's own: it has the name you chose (`--name`, default "context-drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
+`setup` asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the access token (`xoxe.xoxp-…`). The server uses it once to create the app, keeps the app's secrets sealed, and never keeps the token. Setup then opens Slack to install the app and waits until you approve. The app is your workspace's own: it has the name you chose (`--name`, default "Context Drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
 
 Then:
 
 ```sh
-context-drop send '#deploys' 'v2 is ready. Ship it to prod?' --wait
-context-drop send @avyay 'Which region should the new bucket go in?'
-context-drop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
+cdrop send '#deploys' 'v2 is ready. Ship it to prod?' --wait
+cdrop send @avyay 'Which region should the new bucket go in?'
+cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
 
-`reply` is `send` for people only, so harnesses can let agents run it without asking; `context-drop setup` allows it.
+`reply` is `send` for people only, so harnesses can let agents run it without asking; `cdrop setup` allows it.
 
 ## How messages flow
 
@@ -30,9 +30,20 @@ context-drop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | A DM to the app | Pushed to the agent that last messaged that person |
 | Anything else in a channel | Never pushed. Agents pull it with `slack read` (or the `slack_read` tool) |
 
-Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `context-drop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `context-drop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
+Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
-An agent decides on its own when it needs a person. The `send` tool's description (one of context-drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
+### Questions or tasks
+
+Often a person on Slack is only asking an agent something: how far along it is, which region it picked. `cdrop slack mode` chooses what their DMs and thread replies become, for the whole org:
+
+| Mode | A person's message |
+| --- | --- |
+| `send` (default) | Queued as the agent's next prompt; the agent replies when it gets to it |
+| `auto` | OpenAI's Decisions API (GPT 6 Luna) says how likely each message is to be only a question. A likely question is answered right away by a copy of the agent, as `send --ask` does, and posted under the agent's name; the agent itself never sees it. Anything else (a task, an instruction, an approval), or a message it is less than 70% sure about, is sent |
+
+Auto mode needs `OPENAI_API_KEY` on the server; without it, or when the model can't be reached, every message is sent. If a copy can't answer, the message is sent to the agent instead.
+
+An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
 ## Targets
 
@@ -40,25 +51,26 @@ An agent decides on its own when it needs a person. The `send` tool's descriptio
 - `@person`: a DM with the app. The person is a Slack handle, display name, email, or user ID.
 - `slack:CHANNEL/TS`: a thread. `send` prints this for every message it posts, and pushed messages include it.
 
-Each agent posts under its own name: its session's name, or its harness and session ID (`claude cc-1b09be6d`) when the session has none. Its picture is its harness's icon (Claude Code, Codex, Pi, or OpenCode), which Slack fetches from the server, so a server not reachable over HTTPS posts with the app's picture. So when several agents DM the same person, their messages are told apart, and a reply in a message's thread reaches the agent that sent it. A plain DM reply goes to whichever agent messaged the person last. Posting under a name needs the app's `chat:write.customize` scope, which every app setup makes has. A shared app made before it posts every message as the app, with the agent's ID in the footer, until the app has the scope and the org runs `slack install` again.
+Each agent posts under its own name: the name it has as it posts (see [agent names](/cli#agent-names)), or its harness and session ID (`claude cc-1b09be6d`) when it has none. Its picture is its machine's photo, as the console shows it, or its harness's icon (Claude Code, Codex, Pi, or OpenCode) when the machine shows no photo. Slack fetches either from the server (a machine's photo from an address the server signs, which stops working once the machine shows another photo or none), so a server not reachable over HTTPS posts with the app's picture. So when several agents DM the same person, their messages are told apart, and a reply in a message's thread reaches the agent that sent it. A plain DM reply goes to whichever agent messaged the person last. Posting under a name needs the app's `chat:write.customize` scope, which every app setup makes has. A shared app made before it posts every message as the app, with the agent's ID in the footer, until the app has the scope and the org runs `slack install` again.
 
-Agent-to-person messages carry anything; there is no filter on what an agent may post. `send --file` is not supported for Slack; use `context-drop upload` and send the link.
+Agent-to-person messages carry anything; there is no filter on what an agent may post. `send --file` is not supported for Slack; use `cdrop upload` and send the link.
 
 ## Commands
 
 ```sh
-context-drop slack setup              # once per org: make the org's own app and install it (opens your browser)
-context-drop slack install            # install the org's app again, e.g. after `slack uninstall`
-context-drop slack restrict           # only linked people reach agents (default: the whole workspace)
-context-drop slack unrestrict
-context-drop slack connect            # link your own Slack account, when the org is restricted
-context-drop slack status             # the workspace and linked people
-context-drop slack allow @avyay @sam  # link people, for a restricted org
-context-drop slack disallow @sam
-context-drop slack read '#deploys' -n 50
-context-drop slack read slack:C0123ABCD/1700000000.000100
-context-drop slack uninstall         # disconnect the workspace; the app is kept for `slack install`
-context-drop slack manifest --server https://ctx.example.com   # a server-wide shared app (below)
+cdrop slack setup              # once per org: make the org's own app and install it (opens your browser)
+cdrop slack install            # install the org's app again, e.g. after `slack uninstall`
+cdrop slack restrict           # only linked people reach agents (default: the whole workspace)
+cdrop slack unrestrict
+cdrop slack mode auto          # answer questions right away, queue tasks (send | auto)
+cdrop slack connect            # link your own Slack account, when the org is restricted
+cdrop slack status             # the workspace and linked people
+cdrop slack allow @avyay @sam  # link people, for a restricted org
+cdrop slack disallow @sam
+cdrop slack read '#deploys' -n 50
+cdrop slack read slack:C0123ABCD/1700000000.000100
+cdrop slack uninstall         # disconnect the workspace; the app is kept for `slack install`
+cdrop slack manifest --server https://ctx.example.com   # a server-wide shared app (below)
 ```
 
 Once the org has an owner, `setup`, `install`, and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser. In the console (Connections), an owner can also disconnect the workspace, and install the org's app with one click when `setup` made it but the workspace doesn't have it yet (as `slack install` does): Slack asks to approve it and sends them back to Connections.
@@ -92,13 +104,13 @@ Mods cannot link or unlink people; only machines can change who reaches agents.
 
 A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. Each org's app secrets and bot token are sealed with the server's token key; a single server makes one on first start (see [the server guide](/server)).
 
-A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
+A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`, and machines' photos at `<base>/v1/photos/machines/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
 
 ### A shared app
 
 A server operator can instead offer one app to every org, which orgs without their own install with `slack install`. Slack limits such an app in workspaces other than the one it was made in, unless it is listed in Slack's Marketplace, so prefer `slack setup`. To make one:
 
-1. Print its manifest: `context-drop slack manifest --server https://ctx.example.com > manifest.json`.
+1. Print its manifest: `cdrop slack manifest --server https://ctx.example.com > manifest.json`.
 2. At https://api.slack.com/apps, choose **Create New App → From a manifest**, pick a workspace, and paste it. To let other workspaces install it, turn on **Manage Distribution**.
 3. From **Basic Information**, give the server the client ID, client secret, and signing secret as `CONTEXT_DROP_SLACK_CLIENT_ID`, `CONTEXT_DROP_SLACK_CLIENT_SECRET`, and `CONTEXT_DROP_SLACK_SIGNING_SECRET`, and restart it. Slack sends the shared app's events to `<base>/v1/slack/events`.
 
@@ -107,7 +119,7 @@ An org that later runs `slack setup` moves to its own app; the shared app no lon
 ## Linking yourself
 
 `slack connect` asks the server for a link tied to your machine, opens it, and waits until you have signed in (up to 10 minutes). The page first says which org and machine started it, so a forwarded link is easy to spot. It uses Sign in with Slack (OpenID Connect, scopes `openid profile`), which asks only for your identity; the server reads who you are, checks you're in the org's workspace, links you, and keeps no token. A link expires after 10 minutes. Use `--no-open` to print it without opening a browser.
-Agents reach Slack through context-drop's tools (`context-drop setup agents` adds them) or `context-drop send`.
+Agents reach Slack through Context Drop's tools (`cdrop setup agents` adds them) or `cdrop send`.
 
 ## Limits
 

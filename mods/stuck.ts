@@ -1,4 +1,4 @@
-// context-drop stuck: agents waiting on someone, longest first.
+// cdrop stuck: agents waiting on someone, longest first.
 import { mod, z } from "@contextdrop/mod"
 
 export default mod({

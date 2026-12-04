@@ -87,6 +87,9 @@ type Session struct {
 
 	// internal routing details, not part of the public JSON.
 	socket string
+	// derivedName marks a Name its user did not give it: one the agent's program made up from its
+	// directory, or one Context Drop gave it for what it is doing (see Namer), which it may change.
+	derivedName bool
 }
 
 // Message is one transcript entry: a prompt, a reply, (role "tool") one tool call, or (role "compacted")
@@ -130,11 +133,14 @@ type SendOptions struct {
 }
 
 // senderLine opens a message with who sent it, so an agent of any kind knows
-// the message is not from its user and where to answer.
+// the message is not from its user and where to answer. It says a reply is only
+// for something to say: agents told how to reply answered every message, even
+// an acknowledgement, and each answer can cost the other agent a turn.
 func senderLine(opts SendOptions) string {
 	switch {
 	case strings.TrimSpace(opts.ReplyTo) != "":
-		return fmt.Sprintf("[context-drop] Agent %s, not your user. Reply: context-drop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
+		return fmt.Sprintf("[context-drop] Agent %s, not your user. Reply only if you have something it needs (an answer, a result, a question), "+
+			"not to acknowledge: cdrop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
 	case strings.TrimSpace(opts.From) != "":
 		return fmt.Sprintf("[context-drop] From %s.", strings.TrimSpace(opts.From))
 	}
@@ -210,6 +216,7 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 		}
 	}
 	idx.Sessions = addHosted(env, providers, idx.Sessions)
+	applyNames(env, idx.Sessions)
 	sortSessions(idx.Sessions)
 	return idx
 }
@@ -234,7 +241,7 @@ func withoutAskRuns(ctx context.Context, env *Env, sessions []Session) []Session
 }
 
 // isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent but
-// the one `context-drop claude` runs in its own terminal: the rest it starts open in a multiplexer's
+// the one `cdrop claude` runs in its own terminal: the rest it starts open in a multiplexer's
 // pane. A run a launcher starts in turn (Muse Code's) is known by the directory on its command line;
 // one that hides its command line (Pi's) only by its parent.
 func isAskRun(procs map[int]Process, pid int) bool {
@@ -249,8 +256,8 @@ func isAskRun(procs map[int]Process, pid int) bool {
 	if !ok {
 		return false
 	}
-	// cdrop is the same program under its short name.
-	if base := commandBase(parent.Command); base != "context-drop" && base != "cdrop" {
+	// An install from before the rename may still be run as context-drop.
+	if base := commandBase(parent.Command); base != "cdrop" && base != "context-drop" {
 		return false
 	}
 	words := strings.Fields(parent.Command)
@@ -323,7 +330,7 @@ func (idx Index) Resolve(target string) (Session, error) {
 			return Session{}, fmt.Errorf("%q is ambiguous: %s", target, strings.Join(ids, ", "))
 		}
 	}
-	return Session{}, fmt.Errorf("%w %q; run `context-drop list`", ErrNotFound, target)
+	return Session{}, fmt.Errorf("%w %q; run `cdrop list`", ErrNotFound, target)
 }
 
 // Parent returns the parent of a subagent.

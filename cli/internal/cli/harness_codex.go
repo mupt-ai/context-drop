@@ -9,7 +9,6 @@ import (
 )
 
 const codexRules = `# Written by context-drop: agents may run Context Drop without asking.
-prefix_rule(pattern = ["context-drop"], decision = "allow")
 prefix_rule(pattern = ["cdrop"], decision = "allow")
 `
 
@@ -94,7 +93,20 @@ func codexHasMCP(path string) bool {
 // who keeps their hooks there has added the briefing by hand.
 func codexConfigRuns(config, command string) bool {
 	data, err := os.ReadFile(config)
-	return err == nil && codexHasInlineHooks(config) && strings.Contains(string(data), command)
+	if err != nil || !codexHasInlineHooks(config) {
+		return false
+	}
+	if strings.Contains(string(data), command) {
+		return true
+	}
+	// A hook added before the CLI was named cdrop still runs, through the link left beside it.
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(key) == "command" && isBriefingHook(strings.Trim(strings.TrimSpace(value), `"'`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // codexHasInlineHooks reports whether Codex's config.toml declares hooks itself.
@@ -189,6 +201,6 @@ func codexRemovals(r *removals, home string) {
 	r.hook("codex", filepath.Join(codexDir(home), "hooks.json"))
 	// A hook someone added to config.toml by hand, as setup told them to, is theirs to take out.
 	if codexHasInlineHooks(config) && fileMentions(config, " briefing --hook") {
-		r.notes = append(r.notes, "Codex: "+shortPath(config)+" has a SessionStart hook that runs `context-drop briefing --hook`. You added it yourself, so it is yours to delete.")
+		r.notes = append(r.notes, "Codex: "+shortPath(config)+" has a SessionStart hook that runs `cdrop briefing --hook`. You added it yourself, so it is yours to delete.")
 	}
 }

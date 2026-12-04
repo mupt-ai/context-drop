@@ -46,7 +46,7 @@ func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
 	}
 }
 
-// extensionCommands are `context-drop slack`, `context-drop linear`, and the like.
+// extensionCommands are `cdrop slack`, `cdrop linear`, and the like.
 func extensionCommands() []*cobra.Command {
 	env := extensionCLI()
 	return []*cobra.Command{slack.Command(env), linear.Command(env)}

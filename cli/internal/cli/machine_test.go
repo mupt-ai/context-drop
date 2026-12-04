@@ -46,7 +46,7 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 	})
 	goos = os_
 	userHome = func() (string, error) { return f.home, nil }
-	selfExe = func() (string, error) { return "/opt/bin/context-drop", nil }
+	selfExe = func() (string, error) { return "/opt/bin/cdrop", nil }
 	serviceRetry = 0
 	runCombined = func(name string, args ...string) ([]byte, error) {
 		f.mu.Lock()
@@ -159,7 +159,7 @@ func (f *fakeMachine) inside(pid int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.procs[pid*10] = agents.Process{PID: pid * 10, PPID: pid, Command: "zsh"}
-	f.procs[pid*10+1] = agents.Process{PID: pid*10 + 1, PPID: pid * 10, Command: "context-drop"}
+	f.procs[pid*10+1] = agents.Process{PID: pid*10 + 1, PPID: pid * 10, Command: "cdrop"}
 	selfPID = func() int { return pid*10 + 1 }
 }
 
@@ -287,7 +287,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	}
 
 	plist := f.read(t, "Library/LaunchAgents/dev.contextdrop.daemon.plist")
-	for _, want := range []string{"<string>/opt/bin/context-drop</string>", "<string>daemon</string>", "<string>/opt/bin:/usr/bin</string>", "<key>KeepAlive</key>"} {
+	for _, want := range []string{"<string>/opt/bin/cdrop</string>", "<string>daemon</string>", "<string>/opt/bin:/usr/bin</string>", "<key>KeepAlive</key>"} {
 		if !strings.Contains(plist, want) {
 			t.Errorf("plist lacks %s:\n%s", want, plist)
 		}
@@ -299,11 +299,11 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	ran := f.commands()
 	for _, want := range []string{
 		"launchctl bootstrap gui/",
-		"claude mcp add --scope user context-drop -- /opt/bin/context-drop mcp",
-		"codex mcp add context-drop -- /opt/bin/context-drop mcp",
-		"muse mcp add context-drop -- /opt/bin/context-drop mcp",
-		"agy mcp add context-drop /opt/bin/context-drop mcp",
-		"pi mcp add context-drop -- /opt/bin/context-drop mcp",
+		"claude mcp add --scope user context-drop -- /opt/bin/cdrop mcp",
+		"codex mcp add context-drop -- /opt/bin/cdrop mcp",
+		"muse mcp add context-drop -- /opt/bin/cdrop mcp",
+		"agy mcp add context-drop /opt/bin/cdrop mcp",
+		"pi mcp add context-drop -- /opt/bin/cdrop mcp",
 	} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("did not run %q; ran:\n%s", want, ran)
@@ -331,7 +331,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if info, err := os.Lstat(f.path(".claude/settings.json")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("the settings link was replaced by a file: %v", err)
 	}
-	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["context-drop"], decision = "allow")`) {
+	if rules := f.read(t, ".codex/rules/context-drop.rules"); !strings.Contains(rules, `prefix_rule(pattern = ["cdrop"], decision = "allow")`) {
 		t.Errorf("codex rules:\n%s", rules)
 	}
 
@@ -343,7 +343,7 @@ func TestJoinSetsUpTheDaemonAndEveryHarness(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	if again := f.read(t, ".claude/settings.json"); strings.Count(again, claudeRules[1]) != 1 || strings.Count(again, claudeRules[2]) != 1 {
+	if again := f.read(t, ".claude/settings.json"); strings.Count(again, claudeRules[1]) != 1 {
 		t.Errorf("rule added twice:\n%s", again)
 	}
 
@@ -392,7 +392,7 @@ func TestDaemonInstallOnLinuxIsASystemdUserService(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit := f.read(t, ".config/systemd/user/context-drop.service")
-	for _, want := range []string{`ExecStart="/opt/bin/context-drop" "daemon" "--share-all" "--accept" "mine"`, `Environment="PATH=/opt/bin:/usr/bin"`, "Restart=always", "WantedBy=default.target"} {
+	for _, want := range []string{`ExecStart="/opt/bin/cdrop" "daemon" "--share-all" "--accept" "mine"`, `Environment="PATH=/opt/bin:/usr/bin"`, "Restart=always", "WantedBy=default.target"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit lacks %s:\n%s", want, unit)
 		}
@@ -426,7 +426,7 @@ func TestInitThenInviteAnotherMachine(t *testing.T) {
 		t.Fatalf("init: %q, %v", out, err)
 	}
 	out, _, err := executeRoot(t, "invite")
-	if err != nil || !strings.HasPrefix(out, "context-drop join --server "+srv.URL+" cdi_") {
+	if err != nil || !strings.HasPrefix(out, "cdrop join --server "+srv.URL+" cdi_") {
 		t.Fatalf("invite: %q, %v", out, err)
 	}
 	args := strings.Fields(out)[2:] // the command, as the other machine runs it
@@ -573,7 +573,7 @@ func TestJoinWithNoInviteOnAServerWithoutSignInSaysHowToJoin(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	server, _ := orgToJoin(t)
 	_, _, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--no-daemon", "--no-agents")
-	if err == nil || !strings.Contains(err.Error(), "context-drop invite") {
+	if err == nil || !strings.Contains(err.Error(), "cdrop invite") {
 		t.Fatalf("join with no invite: %v", err)
 	}
 }
