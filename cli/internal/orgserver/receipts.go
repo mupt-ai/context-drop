@@ -151,7 +151,7 @@ func (s *Server) watchReceipts(ctx context.Context) {
 func (s *Server) checkReceipts(ctx context.Context) {
 	now := time.Now()
 	rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, slow, ext, message, conv, chat
-		FROM receipts WHERE state = '' AND check_at <= ? ORDER BY check_at LIMIT 500`, now.UnixMilli())
+		FROM receipts WHERE state = '' AND check_at <= ? ORDER BY check_at, org, ext, message, sent, id LIMIT ?`, now.UnixMilli(), receiptBatch)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("receipts", "err", err)
@@ -168,6 +168,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		}
 	}
 	rows.Close()
+	found = wholeGroups(found)
 	byAgent := map[[2]string][]receipt{}
 	var order [][2]string
 	for _, r := range s.claimReceipts(ctx, found, now) {
@@ -210,6 +211,32 @@ func (s *Server) checkReceipts(ctx context.Context) {
 type dueReceipt struct {
 	receipt
 	next int64
+}
+
+// receiptBatch is the most receipts one pass checks.
+const receiptBatch = 500
+
+// wholeGroups leaves out of a full batch the receipts of its last message, which the limit may have cut
+// in two: they all come due in the next pass, so the message's agents are still judged together. A
+// batch that is one message's receipts and nothing else is kept as it is, or it would never be checked.
+func wholeGroups(found []dueReceipt) []dueReceipt {
+	if len(found) < receiptBatch {
+		return found
+	}
+	last := found[len(found)-1]
+	cut := len(found)
+	for cut > 0 && sameMessage(found[cut-1], last) {
+		cut--
+	}
+	if cut == 0 {
+		return found
+	}
+	return found[:cut]
+}
+
+// sameMessage reports whether two due receipts are for one message, sent and due together.
+func sameMessage(a, b dueReceipt) bool {
+	return a.ext != "" && a.message != "" && a.org == b.org && a.ext == b.ext && a.message == b.message && a.sent == b.sent && a.next == b.next
 }
 
 // claimReceipts claims receipts due a check before they are checked, so servers sharing the database

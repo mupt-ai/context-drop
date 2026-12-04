@@ -257,3 +257,25 @@ func TestTheConsoleShowsWhenAnAgentReadAMessage(t *testing.T) {
 		t.Fatalf("read at %d, before it was sent at %d", m.ReadAt, m.At)
 	}
 }
+
+// A full batch can end partway through one message's receipts; those are left for the next pass, so the
+// message's agents are judged, and reported slow, together. A batch that is all one message is kept.
+func TestAFullBatchLeavesAMessageItCutForTheNextPass(t *testing.T) {
+	due := func(message string, n int) []dueReceipt {
+		var out []dueReceipt
+		for i := range n {
+			out = append(out, dueReceipt{receipt: receipt{id: fmt.Sprintf("%s-%03d", message, i), org: "acme", ext: "slack", message: message, sent: 1}, next: 2})
+		}
+		return out
+	}
+	full := append(due("m1", receiptBatch-3), due("m2", 3)...)
+	if got := wholeGroups(full); len(got) != receiptBatch-3 || got[len(got)-1].message != "m1" {
+		t.Errorf("kept %d receipts, ending with %s; want m1's %d", len(got), got[len(got)-1].message, receiptBatch-3)
+	}
+	if got := wholeGroups(due("m1", receiptBatch)); len(got) != receiptBatch {
+		t.Errorf("one message's batch kept %d receipts, want all %d", len(got), receiptBatch)
+	}
+	if got := wholeGroups(due("m2", 3)); len(got) != 3 {
+		t.Errorf("a batch that is not full kept %d receipts, want 3", len(got))
+	}
+}
