@@ -1,15 +1,80 @@
 name: Release
 
+# Publishes the CLI and deploys contextdrop.dev. Run it by hand from main to cut a prod deploy: it tags
+# main with the next version, publishes that and deploys it. If main already carries a version tag, it
+# only redeploys. Pushing a `v*` tag yourself does the same for that tag.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version the new tag raises
+        type: choice
+        options: [minor, patch, major]
+        default: minor
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  tag:
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      publish: ${{ steps.tag.outputs.publish }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pick the tag
+        id: tag
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Run this from main, not $GITHUB_REF_NAME." >&2
+            exit 1
+          fi
+
+          versions='v[0-9]*.[0-9]*.[0-9]*'
+          here="$(git tag --points-at HEAD --list "$versions" --sort=-v:refname | head -n 1)"
+          if [ -n "$here" ]; then
+            echo "main is already $here; redeploying it."
+            echo "tag=$here" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          latest="$(git tag --list "$versions" --sort=-v:refname | head -n 1)"
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          next="v$major.$minor.$patch"
+
+          # A tag pushed with the workflow's own token starts no second run, so this run publishes it.
+          git tag "$next"
+          git push origin "$next"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.publish == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
 
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +90,7 @@ jobs:
       - name: Build archives
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           mkdir -p dist
 
           build() {
@@ -37,7 +102,7 @@ jobs:
 
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go -C cli build \
               -trimpath \
-              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME} -X main.commit=${GITHUB_SHA::7} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              -ldflags "-s -w -X main.version=${TAG} -X main.commit=${GITHUB_SHA::7} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
               -o "$PWD/dist/cdrop" ./cmd/cdrop
             tar -C dist -czf "$out" cdrop
             rm dist/cdrop
@@ -54,14 +119,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME"
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG"
           fi
 
   deploy:
-    needs: release
+    needs: [tag, release]
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     uses: ./.github/workflows/deploy.yml
     permissions:
       contents: read
