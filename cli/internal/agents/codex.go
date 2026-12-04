@@ -236,6 +236,9 @@ func codexOpenThreads(ctx context.Context, env *Env, procs map[int]Process, cand
 		if c.resumed == "" {
 			continue
 		}
+		// A client that names a thread is that thread's, whether or not it is found here: it is never
+		// paired with another thread in its directory below.
+		claimed[c.proc.PID] = true
 		idx, ok := byNative[c.resumed]
 		if !ok && c.resumedOne {
 			key := strings.ToLower(c.resumed)
@@ -251,7 +254,6 @@ func codexOpenThreads(ctx context.Context, env *Env, procs map[int]Process, cand
 		}
 		open[candidates[idx].NativeID] = true
 		assigned[idx] = c.proc
-		claimed[c.proc.PID] = true
 	}
 
 	// Pass 2: remaining managed-daemon threads match clients in the same directory.
@@ -467,12 +469,25 @@ func codexTUIClient(command string) (ok bool, resumed string, resumedOne bool, c
 			}
 			// Interactive prompt or another interactive subcommand (fork, agents);
 			// continue scanning only for --no-daemon/--remote/-C before returning.
+			// A directory flag after them still picks the session's directory.
 			for j := i + 1; j < len(fields); j++ {
-				if fields[j] == "--" {
+				f := fields[j]
+				if f == "--" {
 					break
 				}
-				if fields[j] == "--no-daemon" || fields[j] == "--remote" || strings.HasPrefix(fields[j], "--remote=") {
+				if f == "--no-daemon" || f == "--remote" || strings.HasPrefix(f, "--remote=") {
 					return false, "", false, ""
+				}
+				switch {
+				case strings.HasPrefix(f, "-C="):
+					cdDir = strings.TrimPrefix(f, "-C=")
+				case strings.HasPrefix(f, "--cd="):
+					cdDir = strings.TrimPrefix(f, "--cd=")
+				case (f == "-C" || f == "--cd") && j+1 < len(fields):
+					cdDir = fields[j+1]
+					j++
+				case strings.HasPrefix(f, "-C") && len(f) > 2:
+					cdDir = f[2:]
 				}
 			}
 			return true, "", false, cdDir

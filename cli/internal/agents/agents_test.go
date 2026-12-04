@@ -903,6 +903,50 @@ func TestCodexManagedDaemonAttributesTUIClientAndIdleResume(t *testing.T) {
 	}
 }
 
+// A client that resumes a named thread is never paired with another thread in its directory: not when
+// the thread it names is not open here, and not when another client already holds it.
+func TestCodexResumeClientsAreNotPairedWithOtherThreads(t *testing.T) {
+	h := newFakeHost(t)
+	now := time.Now()
+	writeThread := func(id, cwd string, created, mod time.Time) {
+		meta := map[string]any{"id": id, "cwd": cwd, "timestamp": created.UTC().Format(time.RFC3339)}
+		path := h.write(fmt.Sprintf(".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-%s.jsonl", id), jsonl(map[string]any{"type": "session_meta", "payload": meta}))
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		lock := h.write(".codex/thread-writer-locks/"+id+".lock", "")
+		h.open[lock] = []int{300}
+	}
+	h.procs[300] = Process{PID: 300, PPID: 1, Command: "codex app-server --listen unix:// --managed-daemon", Start: now.Add(-24 * time.Hour)}
+
+	// Names a thread that is not here; another thread in its directory is active.
+	writeThread("bystander", "/work/c", now.Add(-time.Minute), now.Add(-time.Second))
+	h.procs[320] = Process{PID: 320, PPID: 1, TTY: "/dev/ttys020", Command: "codex resume not-here", Start: now.Add(-30 * time.Second)}
+	h.cwds[320] = "/work/c"
+
+	// Two clients name the same thread: the second is not given the other thread in the directory.
+	writeThread("held", "/work/d", now.Add(-time.Hour), now.Add(-time.Second))
+	writeThread("neighbour", "/work/d", now.Add(-time.Minute), now.Add(-time.Second))
+	h.procs[321] = Process{PID: 321, PPID: 1, TTY: "/dev/ttys021", Command: "codex resume held", Start: now.Add(-40 * time.Second)}
+	h.cwds[321] = "/work/d"
+	h.procs[322] = Process{PID: 322, PPID: 1, TTY: "/dev/ttys022", Command: "codex resume held", Start: now.Add(-30 * time.Second)}
+	h.cwds[322] = "/work/d"
+
+	got := map[string]Session{}
+	for _, s := range Discover(context.Background(), h.env(), []Provider{codexProvider{}}).Sessions {
+		got[s.NativeID] = s
+	}
+	if p := got["held"].PID; p != 321 && p != 322 {
+		t.Errorf("held: PID = %d, want one of the clients that resumed it", p)
+	}
+	want := map[string]int{"bystander": 300, "neighbour": 300}
+	for id, pid := range want {
+		if s, ok := got[id]; !ok || s.PID != pid {
+			t.Errorf("%s: PID = %d (found %v), want %d", id, s.PID, ok, pid)
+		}
+	}
+}
+
 func TestCodexTUIClientParsesFlagsAndSubcommands(t *testing.T) {
 	for _, tc := range []struct {
 		cmd        string
@@ -919,6 +963,9 @@ func TestCodexTUIClientParsesFlagsAndSubcommands(t *testing.T) {
 		{"codex -C/work/attached resume my-thread", true, "my-thread", true, "/work/attached"},
 		{"codex resume release notes", true, "release", false, ""},
 		{"codex resume --last", true, "", false, ""},
+		{"codex fork -C /work/forked", true, "", false, "/work/forked"},
+		{"codex fix the build --cd=/work/late", true, "", false, "/work/late"},
+		{"codex -C /work/early fork --cd /work/late", true, "", false, "/work/late"},
 		{"codex --remote ws://127.0.0.1:9999 resume 01a23863-7edc", false, "", false, ""},
 		{"codex --no-daemon resume 01a23863-7edc", false, "", false, ""},
 		{"codex app-server --listen unix:// --managed-daemon", false, "", false, ""},
