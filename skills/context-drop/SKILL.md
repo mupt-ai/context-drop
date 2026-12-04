@@ -63,7 +63,7 @@ cdrop start claude --cwd /abs/path --prompt "the task and relevant context" --wa
 
 Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
 
-To start one on another machine in the org, add `--machine NAME` (`--cwd` is then an absolute path there). It works only if that machine's owner picked this machine, its owner, or the whole org in setup (`--allow-start`); otherwise it fails with `forbidden`. The new agent is shared, so `start` prints an org ID you can read and message.
+To start one on another machine in the org, add `--machine NAME` (`--cwd` is then an absolute path there). It works only if that machine's owner picked this machine, its owner, or the whole org in setup (`--allow-start`); otherwise it fails with `forbidden`. The other options, `--command`, `--wait`, and agent arguments included, work as they do here. The new agent is shared, so `start` prints an org ID you can read and message.
 
 It opens in a terminal multiplexer, or wherever your user set with `cdrop setup launcher`. To put a `claude` or `codex` agent in an app they watch, name it: `--in t3` (a T3 Code thread) and `codex --in desktop` (the Codex desktop app) run the prompt at once, and `--wait` works; `claude --in desktop` and `--in conductor` only fill the prompt in and wait for your user to send it there.
 
@@ -82,7 +82,7 @@ It prints `To approve this machine, open URL and check that the page shows the c
 - It changes harness config files (it lists them), which is what `--yes` agrees to. If your user did not ask for that, add `--no-agents`.
 - A connected machine shares no agents. Run `cdrop share self` to put yourself on the org's network, or `cdrop share TARGET` for another agent here, only when your user asks. `cdrop unshare` takes one off, and `cdrop list --local` shows which are on.
 - Don't pass `--share-all` or `--share DIR` unless your user asks: they put every agent on the machine, or under a folder, on the network.
-- Don't pass `--allow-start` unless your user asks, and then only with who they named: it lets agents on those machines start agents here, which run with this machine's permissions.
+- Don't pass `--allow-start` unless your user asks, and then only with who they named: it lets agents on those machines start agents here, with any command line, which run with this machine's permissions.
 
 ## Share a file by link
 

@@ -232,7 +232,7 @@ func Errorf(code, format string, args ...any) *Error {
 // Frame is one message on a daemon's connection to the server.
 //
 //	daemon → server: {"type":"agents","agents":[…]}, {"type":"result","id":…,"output"|"error":…}
-//	server → daemon: {"type":"call","id":…,"name":"read"|"send"|"ask"|"start","input":…}
+//	server → daemon: {"type":"call","id":…,"name":"read"|"send"|"ask"|"start"|"start_with","input":…}
 type Frame struct {
 	Type   string          `json:"type"`
 	Agents []Agent         `json:"agents,omitempty"`

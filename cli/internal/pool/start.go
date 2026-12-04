@@ -2,17 +2,93 @@ package pool
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
-// StartWait is how long the server waits for a machine to start an agent: the agent gets a minute to
-// appear, and the first message some more to be delivered.
+// StartWait is how long the server waits for a machine to start an agent with the default launch
+// timeout: the agent gets a minute to appear, and the first message some more to be delivered.
 const StartWait = 3 * time.Minute
+
+// MaxStartTimeout is the longest a caller may give an agent to appear on another machine
+// (StartOptions.Timeout). It keeps the server's wait for the start (StartWaitFor) inside the 16 minutes
+// a Client lets a call run.
+const MaxStartTimeout = 10 * time.Minute
+
+// StartWaitFor is how long the server waits for a machine to start an agent that gets timeout to appear:
+// that, and two minutes more for the first message, as StartWait gives the default minute.
+func StartWaitFor(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		return StartWait
+	}
+	return max(StartWait, min(timeout, MaxStartTimeout)+2*time.Minute)
+}
+
+// The calls that start an agent on a daemon. CallStartWith is CallStart with StartOptions: a daemon from
+// before them answers it unsupported, so it never starts an agent its own way when the caller asked for
+// another.
+const (
+	CallStart     = "start"
+	CallStartWith = "start_with"
+)
+
+// StartOptions are how the caller wants an agent started on another machine, as `cdrop start` takes them
+// on its own. Each one left empty is that machine's choice: its launch_in, its launch_command, a new
+// window, no arguments, and a minute to appear.
+type StartOptions struct {
+	// In is the multiplexer: tmux, herdr, or rex. The apps need a person there to start an agent.
+	In string `json:"in,omitempty"`
+	// Command is the command line that starts the agent instead of its bare executable; "{agent}"
+	// becomes the agent's name, so "dari {agent}" runs `dari claude`.
+	Command string `json:"command,omitempty"`
+	// Session, Window, and Pane name where in the multiplexer to open it (agents.Placement).
+	Session string `json:"session,omitempty"`
+	Window  string `json:"window,omitempty"`
+	Pane    string `json:"pane,omitempty"`
+	// Args go to the agent after its command.
+	Args []string `json:"args,omitempty"`
+	// Timeout bounds the wait for the agent to appear, up to MaxStartTimeout; nil is the machine's own.
+	// Zero, as a local `start --timeout 0`, does not wait.
+	Timeout *time.Duration `json:"timeout,omitempty"`
+}
+
+// Names are the options set, by the words StartResult.Applied uses: in, command, session, window, pane,
+// args, and timeout.
+func (o StartOptions) Names() []string {
+	var names []string
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"in", o.In != ""}, {"command", o.Command != ""}, {"session", o.Session != ""}, {"window", o.Window != ""},
+		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout != nil},
+	} {
+		if f.set {
+			names = append(names, f.name)
+		}
+	}
+	return names
+}
+
+// AppearWithin is the timeout asked for, zero when none is.
+func (o StartOptions) AppearWithin() time.Duration {
+	if o.Timeout == nil {
+		return 0
+	}
+	return *o.Timeout
+}
+
+// At is where in the multiplexer the options open the agent.
+func (o StartOptions) At() agents.Placement {
+	return agents.Placement{Session: o.Session, Window: o.Window, Pane: o.Pane}
+}
 
 // StartRequest is the input of `start`: an agent to start on another machine.
 type StartRequest struct {
@@ -29,6 +105,7 @@ type StartRequest struct {
 	From  string `json:"from,omitempty"`
 	// Agent is the starting agent's session on the calling machine, if an agent starts it.
 	Agent string `json:"agent,omitempty"`
+	StartOptions
 }
 
 // StartResult is what a remote start returns.
@@ -40,9 +117,20 @@ type StartResult struct {
 	Pane   string `json:"pane,omitempty"`
 	// Sent says whether the prompt was delivered.
 	Sent bool `json:"sent,omitempty"`
+	// Applied names the StartOptions the agent was started with (StartOptions.Names). A machine or
+	// server from before them leaves out what it did not pass on or use, which the caller checks.
+	Applied []string `json:"applied,omitempty"`
+	// Prior is how many messages in the agent's transcript already held Prompt when it was sent (a
+	// resumed session may have been asked the same words), so a wait for the reply counts only a match
+	// beyond them (ReplyAfter). A machine from before it leaves it zero: its session is brand new.
+	Prior int `json:"prior,omitempty"`
+	// PriorUnknown is set when the prompt went on the agent's command line and the session it started
+	// holds something from before the launch (its arguments resumed one) or could not be read, so an
+	// earlier copy of the prompt cannot be told from this one: there is no reply to wait for.
+	PriorUnknown bool `json:"prior_unknown,omitempty"`
 }
 
-// LocalStart is the input of a "start" call to a daemon.
+// LocalStart is the input of a "start" or "start_with" call to a daemon.
 type LocalStart struct {
 	Kind    string `json:"kind"`
 	Dir     string `json:"dir,omitempty"`
@@ -53,6 +141,7 @@ type LocalStart struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`
+	StartOptions
 }
 
 // Starter is the optional part of a Local that starts agents.
@@ -164,6 +253,13 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if name == "" {
 		name = kind + "-" + filepath.Base(dir)
 	}
+	// What the caller names wins over this machine's launch_in and launch_command.
+	mux := strings.ToLower(in.In)
+	if mux != "" && !slices.Contains(agents.Multiplexers, mux) {
+		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s", in.In, strings.Join(agents.Multiplexers, ", "))
+	}
+	mux = firstNonEmpty(mux, m.LaunchIn)
+	command := firstNonEmpty(in.Command, m.LaunchCommand)
 	newEnv, providers := m.NewEnv, m.Providers
 	if newEnv == nil {
 		newEnv = agents.NewEnv
@@ -175,16 +271,20 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
+	if in.Timeout != nil {
+		timeout = min(max(*in.Timeout, 0), MaxStartTimeout)
+	}
+	began := time.Now()
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
-		Kind: kind, Dir: dir, Name: name, Mux: m.LaunchIn, Command: m.LaunchCommand,
+		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: in.Args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
-	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane}
+	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
 	if err != nil {
 		return out, Errorf("start_failed", "%v", err)
 	}
 	// Some agents get the prompt on their command line, so it is sent once they launch.
-	atLaunch := agents.PromptAtLaunch(kind, nil)
+	atLaunch := agents.PromptAtLaunch(kind, in.Args)
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
@@ -201,6 +301,14 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		// The agent is up and shared; the caller gets its ID and sees Sent is false.
 		return out, nil
 	}
+	if in.Prompt != "" && atLaunch && len(in.Args) > 0 {
+		// On its command line the prompt is in the transcript as soon as there is one, so it cannot be
+		// counted apart from an earlier copy. A new session holds none, but arguments can resume one, and
+		// what they mean is the agent's to say; the session itself shows it, by holding something from
+		// before this launch.
+		held, err := m.Read(ctx, LocalRead{ID: s.ID, ReadOptions: ReadOptions{All: true}})
+		out.PriorUnknown = (err != nil && !errors.Is(err, fs.ErrNotExist)) || heldBefore(held.Entries, in.Prompt, began)
+	}
 	if in.Prompt != "" && !atLaunch {
 		env, err := newEnv()
 		if err != nil {
@@ -208,6 +316,12 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		}
 		ps := providers()
 		idx := agents.Discover(ctx, env, ps)
+		// A resumed session may already hold this prompt; the reply to it is a match beyond these. If they
+		// cannot be counted, the prompt is not sent: the caller could take an earlier answer for its reply.
+		before, err := m.Read(ctx, LocalRead{ID: s.ID, ReadOptions: ReadOptions{All: true}})
+		if out.Prior, err = priorSent(before.Entries, in.Prompt, err); err != nil {
+			return out, Errorf("start_failed", "started %s, but could not tell what it already held, so the prompt was not sent: %v", out.ID, err)
+		}
 		got, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 		if err != nil {
 			return out, Errorf("start_failed", "started %s but sending the prompt failed: %v", out.ID, err)
@@ -240,4 +354,38 @@ func (m Machine) share(ctx context.Context, newEnv func() (*agents.Env, error), 
 		}
 	}
 	return SaveShared(m.Home, func(string) bool { return true }, now, change)
+}
+
+// priorSent is how many messages already hold the prompt, given a read of the session before it is sent. A
+// session with no transcript file yet is a new one, which holds none; any other failure is not an answer.
+func priorSent(entries []Entry, prompt string, readErr error) (int, error) {
+	switch {
+	case readErr == nil:
+		return CountSent(entries, prompt), nil
+	case errors.Is(readErr, fs.ErrNotExist):
+		return 0, nil
+	}
+	return 0, readErr
+}
+
+// heldBefore reports whether a session started with prompt on its command line, in a launch that began at
+// began, holds anything from before it: a session the launch resumed, not one it made. A new session opens
+// with the prompt, holds it once, and has nothing dated before the launch (by this machine's clock, which
+// also stamped the transcript; compared by the second, as some agents record no finer). Some agents leave
+// a message undated, so a missing time alone says nothing: the order and the count do.
+func heldBefore(entries []Entry, prompt string, began time.Time) bool {
+	began = began.Truncate(time.Second)
+	first := true
+	for _, e := range entries {
+		if t, err := time.Parse(time.RFC3339Nano, e.Time); err == nil && t.Before(began) {
+			return true
+		}
+		if first && (e.Type == "user" || e.Type == "assistant") {
+			first = false
+			if !isSent(e, prompt) {
+				return true
+			}
+		}
+	}
+	return CountSent(entries, prompt) > 1
 }

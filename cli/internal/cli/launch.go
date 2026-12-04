@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,8 +40,11 @@ func newStartCommand() *cobra.Command {
 			"command line, because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
 			"up, as `cdrop share` does.\n\n" +
 			"--machine NAME starts it on another machine in the org instead, if that machine's owner allowed it with\n" +
-			"`cdrop setup` (--allow-start). --cwd is then a path there (default: its home folder), and that machine\n" +
-			"picks the multiplexer and shares the agent, so it prints an ID you can read and message from here.\n\n" +
+			"`cdrop setup` (--allow-start). --cwd is then a path there (default: its home folder). --in (a multiplexer),\n" +
+			"--session, --window, --pane, --command, --timeout (up to 10m), and agent arguments work as they do here,\n" +
+			"and that machine's launch_in and launch_command fill in the ones you leave out. That machine shares the\n" +
+			"agent, so it prints an ID you can read and message from here, --wait reads the reply through the org,\n" +
+			"and --share has nothing to add.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
 			"             the Claude desktop app: a new session in --cwd with --prompt filled into its composer\n" +
@@ -67,7 +71,16 @@ func newStartCommand() *cobra.Command {
 					return err
 				}
 				if machine != m.Machine {
-					return startRemote(cmd, m, pool.StartRequest{Machine: machine, Kind: kind, Dir: dir, Name: name, Prompt: prompt, Trust: trust, Agent: callerAgent(cmd.Context())}, agentArgs, asJSON)
+					// Only what is named here goes: that machine's own config picks the rest, not this one's.
+					opts := pool.StartOptions{In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
+					if cmd.Flags().Changed("timeout") {
+						// Set, even to zero (do not wait), it is this command's, not that machine's minute.
+						opts.Timeout = &timeout
+					}
+					return startRemote(cmd, m, pool.StartRequest{
+						Machine: machine, Kind: kind, Dir: dir, Name: name, Prompt: prompt, Trust: trust,
+						Agent: callerAgent(cmd.Context()), StartOptions: opts,
+					}, wait, waitTimeout, asJSON)
 				}
 			}
 			abs, err := filepath.Abs(firstNonEmptyString(dir, "."))
@@ -201,25 +214,30 @@ func newStartCommand() *cobra.Command {
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "how long to wait for the agent to appear")
 	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", 30*time.Minute, "how long --wait waits for the reply")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the launch result as JSON")
-	cmd.Flags().BoolVar(&share, "share", false, "add the agent to the org's network once it is up, as cdrop share does")
+	cmd.Flags().BoolVar(&share, "share", false, "add the agent to the org's network once it is up, as cdrop share does (--machine always does)")
 	return cmd
 }
 
-// startRemote starts an agent on another machine in the org. That machine picks the multiplexer and the
-// command line, and shares the agent so it can be read and messaged here.
-func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, agentArgs []string, asJSON bool) error {
-	for _, f := range []string{"in", "session", "window", "pane", "command", "wait", "share", "timeout", "wait-timeout"} {
-		if cmd.Flags().Changed(f) {
-			return fmt.Errorf("--%s works only on this machine; --machine %s chooses where and how to start it", f, req.Machine)
-		}
+// startRemote starts an agent on another machine in the org. The options this command takes for a local
+// start go with it, and that machine's own launch_in and launch_command fill in the ones not given. That
+// machine shares the agent, so --share has nothing left to do, and --wait reads it through the org.
+func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, wait bool, waitTimeout time.Duration, asJSON bool) error {
+	if agents.LaunchApp(req.In) != "" {
+		return fmt.Errorf("--in %s opens an app, which needs someone at %s; start it there, or in %s", req.In, req.Machine, strings.Join(agents.Multiplexers, ", "))
 	}
-	if len(agentArgs) > 0 {
-		return fmt.Errorf("agent arguments work only on this machine")
+	if t := req.AppearWithin(); t < 0 || t > pool.MaxStartTimeout {
+		return fmt.Errorf("--timeout with --machine is from 0 to at most %s", pool.MaxStartTimeout)
 	}
 	if req.Dir != "" && !strings.HasPrefix(req.Dir, "/") {
 		return fmt.Errorf("--cwd must be an absolute path on %s", req.Machine)
 	}
+	asked := req.StartOptions.Names()
 	res, err := (pool.Client{Membership: m}).Start(cmd.Context(), req)
+	var perr *pool.Error
+	if len(asked) > 0 && errors.As(err, &perr) && perr.Code == "unsupported" {
+		// A daemon from before StartOptions refuses the call that carries them, and starts nothing.
+		return fmt.Errorf("%s runs a cdrop that cannot start agents with %s: update cdrop on %s", req.Machine, optionWords(asked), req.Machine)
+	}
 	if err != nil {
 		return err
 	}
@@ -238,17 +256,64 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, a
 			fmt.Fprintln(cmd.ErrOrStderr(), "sent the prompt")
 		}
 	}
-	if asJSON {
-		if err := writeJSON(cmd.OutOrStdout(), res); err != nil {
+	printResult := func() error {
+		if asJSON {
+			return writeJSON(cmd.OutOrStdout(), res)
+		}
+		if res.ID != "" {
+			fmt.Fprintln(cmd.OutOrStdout(), res.ID)
+		}
+		return nil
+	}
+	started := firstNonEmptyString(res.ID, req.Kind+" on "+req.Machine)
+	if missing := slices.DeleteFunc(asked, func(o string) bool { return slices.Contains(res.Applied, o) }); len(missing) > 0 {
+		// An older org server (or an older machine behind it) dropped them: the agent runs, but not as asked.
+		if err := printResult(); err != nil {
 			return err
 		}
-	} else if res.ID != "" {
-		fmt.Fprintln(cmd.OutOrStdout(), res.ID)
+		return fmt.Errorf("started %s, but without %s: the org server or %s runs an older cdrop that drops them; update cdrop on %s, and the server", started, optionWords(missing), req.Machine, req.Machine)
 	}
 	if req.Prompt != "" && !res.Sent {
-		return fmt.Errorf("the prompt was not sent to %s", firstNonEmptyString(res.ID, req.Kind+" on "+req.Machine))
+		if err := printResult(); err != nil {
+			return err
+		}
+		return fmt.Errorf("the prompt was not sent to %s", started)
 	}
-	return nil
+	if wait && req.Prompt != "" {
+		switch {
+		case res.ID == "":
+			return fmt.Errorf("%s has not appeared on %s, so there is no reply to wait for", req.Kind, req.Machine)
+		case res.Status != agents.LaunchRegistered:
+			return fmt.Errorf("%s is %s, so there is no reply to wait for yet", res.ID, res.Status)
+		}
+		// Every path reads with the count of what the session held before the prompt, never from zero
+		// alone: the machine counts it (res.Prior) right before it sends the prompt, fails the start if it
+		// cannot, and says when it cannot tell (PriorUnknown, a prompt on the command line of an agent
+		// whose session turned out to hold something from before the launch). A machine from before Prior takes no agent arguments, so its session is new,
+		// holds none, and zero is right.
+		if res.PriorUnknown {
+			if err := printResult(); err != nil {
+				return err
+			}
+			return fmt.Errorf("started %s, but its session could not be told from one its arguments resumed, so there is no telling its reply from an earlier one to the same words; read it with `cdrop read %s`", started, res.ID)
+		}
+		if err := orgWaitReply(cmd, pool.Client{Membership: m}, res.ID, req.Prompt, "", res.Prior, waitTimeout, cmd.ErrOrStderr()); err != nil {
+			return err
+		}
+	}
+	return printResult()
+}
+
+// optionWords names start's options as its flags: --in, --command, ..., and agent arguments for args.
+func optionWords(names []string) string {
+	words := make([]string, len(names))
+	for i, n := range names {
+		words[i] = "--" + n
+		if n == "args" {
+			words[i] = "agent arguments"
+		}
+	}
+	return strings.Join(words, ", ")
 }
 
 // shareStarted puts a session start just made on the org's network.
