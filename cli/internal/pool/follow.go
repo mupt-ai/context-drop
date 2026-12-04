@@ -96,6 +96,12 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 			changed = changed || gone
 			return gone
 		})
+		f.Stopped = slices.DeleteFunc(f.Stopped, func(p SharedProcess) bool {
+			proc, ok := liveTable[p.PID]
+			gone := !ok || !sameProcess(p, proc.PID, proc.Start)
+			changed = changed || gone
+			return gone
+		})
 		added := map[string]bool{}
 		for _, a := range f.Agents {
 			added[a.ID] = true
@@ -181,7 +187,7 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 		return changed
 	}
 	// Most scans change nothing: find that out on a copy, without taking the lock.
-	probe := addedFile{Agents: slices.Clone(snapshot.Agents), Processes: slices.Clone(snapshot.Processes), Removed: snapshot.Removed}
+	probe := addedFile{Agents: slices.Clone(snapshot.Agents), Processes: slices.Clone(snapshot.Processes), Removed: snapshot.Removed, Stopped: slices.Clone(snapshot.Stopped)}
 	if !follow(&probe) {
 		return nil
 	}

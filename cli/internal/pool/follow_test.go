@@ -2,6 +2,7 @@ package pool
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -629,5 +630,40 @@ func TestFollowReSharesAPreviouslyUnsharedSessionWhenResumedUnderANewLauncher(t 
 	f, _ := loadAddedFile(home)
 	if slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == "cc-0000000a" }) {
 		t.Fatalf("re-shared session still in removed: %+v", f.Removed)
+	}
+}
+
+// `unshare` stops following the processes above the session it takes off, for as long as they run: a
+// command that started the agent does not follow itself again, and the record goes when it ends.
+func TestAProcessStoppedFollowingIsNotFollowedAgainWhileItRuns(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	started := time.Now().Add(-time.Minute).Truncate(time.Second)
+	launcher := SharedProcess{PID: 900, Started: started, Added: time.Now().UTC()}
+	if err := FollowProcess(home, launcher); err != nil {
+		t.Fatal(err)
+	}
+	live := func(string) bool { return true }
+	if err := SaveShared(home, live, time.Now(), SharedChange{Stop: []SharedProcess{launcher}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadProcesses(home); len(got) != 0 {
+		t.Fatalf("following %+v after it was stopped", got)
+	}
+	if err := FollowProcess(home, launcher); !errors.Is(err, ErrStopped) {
+		t.Fatalf("FollowProcess = %v, want ErrStopped", err)
+	}
+	// A later process given the same PID is another process.
+	if err := FollowProcess(home, SharedProcess{PID: 900, Started: started.Add(time.Hour), Added: time.Now().UTC()}); err != nil {
+		t.Fatalf("FollowProcess of a new process with that PID = %v", err)
+	}
+
+	// Once it has ended, the record of it goes.
+	env := followEnv(agents.Process{PID: 900, PPID: 1, Start: started.Add(time.Hour)})
+	if err := Follow(ctx, env, nil, agents.Index{}, home, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f, err := loadAddedFile(home)
+	if err != nil || len(f.Stopped) != 0 {
+		t.Fatalf("stopped = %+v (%v) after the process ended", f.Stopped, err)
 	}
 }

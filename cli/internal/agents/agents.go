@@ -482,12 +482,18 @@ func followSession(idx Index, target Session) (Session, bool) {
 	return Session{}, false
 }
 
+// Unsettled reports whether s has an ID that will change: a Pi session started without the Context
+// Drop extension is named by its process ("pid-…") until its first message makes it write a session file.
+func Unsettled(s Session) bool {
+	return s.Agent == Pi && strings.HasPrefix(s.NativeID, "pid-")
+}
+
 // Settle returns s as it is once its ID is stable. A Pi session started
 // without the Context Drop extension is identified by its process ("pid-…")
 // until its first message makes it write a session file; Settle polls until
 // that happens or timeout passes. Other sessions are returned unchanged.
 func Settle(ctx context.Context, newEnv func() (*Env, error), providers []Provider, s Session, timeout, interval time.Duration) Session {
-	if s.Agent != Pi || !strings.HasPrefix(s.NativeID, "pid-") {
+	if !Unsettled(s) {
 		return s
 	}
 	if interval <= 0 {
