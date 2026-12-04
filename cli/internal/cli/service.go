@@ -306,26 +306,9 @@ func systemdService(argv []string, env [][2]string) []byte {
 // serviceArgs are the arguments the installed service runs the daemon with (what follows "daemon"), or
 // ok=false when no service is installed. They are where a machine's sharing is kept.
 func serviceArgs() (args []string, ok bool, err error) {
-	path, err := servicePath()
-	if err != nil {
+	argv, path, err := serviceArgv()
+	if path == "" || err != nil {
 		return nil, false, err
-	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	var argv []string
-	if goos == "darwin" {
-		argv = plistProgramArguments(data)
-	} else {
-		for _, line := range strings.Split(string(data), "\n") {
-			if rest, found := strings.CutPrefix(line, "ExecStart="); found {
-				argv = systemdWords(rest)
-			}
-		}
 	}
 	for i, a := range argv {
 		if a == "daemon" && i > 0 {
@@ -333,6 +316,31 @@ func serviceArgs() (args []string, ok bool, err error) {
 		}
 	}
 	return nil, false, fmt.Errorf("%s does not run `cdrop daemon`", shortPath(path))
+}
+
+// serviceArgv is the command line the installed service runs, binary first, and the service's path, which
+// is "" when no service is installed.
+func serviceArgv() (argv []string, path string, err error) {
+	path, err = servicePath()
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if goos == "darwin" {
+		return plistProgramArguments(data), path, nil
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, found := strings.CutPrefix(line, "ExecStart="); found {
+			argv = systemdWords(rest)
+		}
+	}
+	return argv, path, nil
 }
 
 // plistProgramArguments reads the strings of a launchd plist's ProgramArguments.

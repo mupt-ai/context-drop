@@ -5,7 +5,9 @@
 The command is `cdrop`, and nothing else: the release archive, the installer and `make install` put
 one binary by that name. It used to be `context-drop`, so a machine set up then still has configs and a
 service that run that name. The installer leaves a `context-drop` link to `cdrop` only where an old
-install had one, so those keep working; setup points the service and the hooks at `cdrop`, and
+install had one, so those keep working. `update`, and the daemon when it starts (for a machine an older
+binary updated), leave an install that is still a `context-drop` file the same way
+(`update.Migration`). Setup points the service and the hooks at `cdrop`, and
 `uninstall` still takes out what was written under the old name (rules, hooks, and that link). New code
 names `cdrop` and nothing else.
 

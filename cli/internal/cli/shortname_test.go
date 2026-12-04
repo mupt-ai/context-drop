@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +80,90 @@ func TestUninstallRemovesTheOldLinkWithTheBinary(t *testing.T) {
 	}
 	if got, err := os.ReadFile(f.path("bin/context-drop")); err != nil || string(got) != "someone else's" {
 		t.Fatalf("the other program was removed or changed: %q, %v", got, err)
+	}
+}
+
+// A binary from before this migration updates itself to one that has it, as context-drop, and restarts
+// the daemon onto it. The daemon migrates, so one update is enough: cdrop is the binary, context-drop a
+// link to it.
+func TestTheDaemonGivesAnUpdatedBinaryItsCdropName(t *testing.T) {
+	old := selfExe
+	t.Cleanup(func() { selfExe = old })
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	legacy := filepath.Join(dir, "context-drop")
+	if err := os.WriteFile(legacy, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return legacy, nil }
+	var logged bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logged, nil))
+	migrateOnStart(log)
+	if data, err := os.ReadFile(filepath.Join(dir, "cdrop")); err != nil || string(data) != "binary" {
+		t.Fatalf("cdrop = %q (%v), want the binary", data, err)
+	}
+	if dest, err := os.Readlink(legacy); err != nil || dest != "cdrop" {
+		t.Fatalf("context-drop -> %q (%v), want a link to cdrop", dest, err)
+	}
+	if !strings.Contains(logged.String(), "installed this binary as cdrop") || !strings.Contains(logged.String(), "cdrop setup") {
+		t.Fatalf("log = %q", logged.String())
+	}
+	// At the next login the daemon runs through the link, and nothing is said.
+	logged.Reset()
+	migrateOnStart(log)
+	if logged.Len() != 0 {
+		t.Fatalf("log = %q, want nothing", logged.String())
+	}
+
+	// Another program named cdrop stays, with one line in the log.
+	dir, _ = filepath.EvalSymlinks(t.TempDir())
+	legacy = filepath.Join(dir, "context-drop")
+	os.WriteFile(legacy, []byte("binary"), 0o755)
+	os.WriteFile(filepath.Join(dir, "cdrop"), []byte("someone else's"), 0o755)
+	migrateOnStart(log)
+	if got, _ := os.ReadFile(filepath.Join(dir, "cdrop")); string(got) != "someone else's" {
+		t.Fatalf("the other program became %q", got)
+	}
+	if info, err := os.Lstat(legacy); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("context-drop changed: %v %v", info, err)
+	}
+	if strings.Count(logged.String(), "\n") != 1 || !strings.Contains(logged.String(), "another program") {
+		t.Fatalf("log = %q, want one line saying cdrop is another program", logged.String())
+	}
+}
+
+// An update where this user cannot write (a root-owned /usr/local/bin) changes nothing and gives the
+// command that does it as root: the installer, or, where a cdrop beside context-drop is another program
+// the installer would replace, the update itself.
+func TestUpdateInAFolderItCannotWriteSaysHowToAsRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to any folder")
+	}
+	newFakeMachine(t, "linux")
+	for _, otherCdrop := range []bool{false, true} {
+		dir, _ := filepath.EvalSymlinks(t.TempDir())
+		legacy := filepath.Join(dir, "context-drop")
+		os.WriteFile(legacy, []byte("OLD"), 0o755)
+		files := 1
+		if otherCdrop {
+			os.WriteFile(filepath.Join(dir, "cdrop"), []byte("someone else's"), 0o755)
+			files = 2
+		}
+		os.Chmod(dir, 0o555)
+		t.Cleanup(func() { os.Chmod(dir, 0o755) })
+		selfExe = func() (string, error) { return legacy, nil }
+		_, _, err := executeRoot(t, "update", "--version", "v0.4.0")
+		want := "curl -fsSL https://contextdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DIR=" + dir + " CONTEXT_DROP_VERSION=v0.4.0 bash"
+		if otherCdrop {
+			want = "sudo " + legacy + " update --version v0.4.0"
+		}
+		if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.HasSuffix(err.Error(), want) || !strings.Contains(err.Error(), " setup`") {
+			t.Fatalf("other cdrop %v: err = %v, want it to end with %q", otherCdrop, err, want)
+		}
+		if otherCdrop && (strings.Contains(err.Error(), "install.sh") || !strings.Contains(err.Error(), "another program")) {
+			t.Fatalf("other cdrop: err = %v, want no installer and a word about the other program", err)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != files {
+			t.Fatalf("other cdrop %v: the folder holds %v", otherCdrop, entries)
+		}
 	}
 }
