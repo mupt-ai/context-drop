@@ -182,6 +182,27 @@ func TestSetupLeavesACodexConfigThatDeclaresHooksInlineAloneAndSaysWhatToAdd(t *
 	}
 }
 
+// Codex keeps which hooks.json hooks a person trusted under [hooks.state] in config.toml. That table
+// declares no hooks, so the briefing goes into hooks.json beside the trusted ones.
+func TestSetupAddsTheCodexHookWhenConfigOnlyRecordsTrustedHooks(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "codex")
+	os.MkdirAll(f.path(".codex"), 0o755)
+	config := "model = \"gpt\"\n\n[hooks.state]\n\n[hooks.state.\"" + f.path(".codex/hooks.json") + ":session_start:0:0\"]\ntrusted_hash = \"sha256:abc\"\n"
+	os.WriteFile(f.path(".codex/config.toml"), []byte(config), 0o600)
+	os.WriteFile(f.path(".codex/hooks.json"), []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"}]}]}}`), 0o600)
+
+	out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-mcp", "--no-reply")
+	if err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	if got := strings.Join(sessionStartCommands(t, f.read(t, ".codex/hooks.json")), " | "); got != "~/mine.sh | /opt/bin/cdrop briefing --hook" {
+		t.Errorf("Codex's session-start hooks = %s", got)
+	}
+	if got := f.read(t, ".codex/config.toml"); got != config {
+		t.Errorf("config.toml changed:\n%s", got)
+	}
+}
+
 func TestBriefingCommandQuotesABinaryPathAShellWouldSplit(t *testing.T) {
 	for exe, want := range map[string]string{
 		"/opt/bin/cdrop":          "/opt/bin/cdrop briefing --hook",

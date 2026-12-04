@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -100,6 +102,8 @@ type machineState struct {
 	service   bool
 	installed shareFlags
 	args      []string
+	// exe is the binary the service runs.
+	exe string
 	// share is what the machine shares now: the service's flags, with the shared folders (folders,
 	// kept in shared.json).
 	share   shareFlags
@@ -119,6 +123,9 @@ func readMachineState(f *machineFlags) (machineState, error) {
 	}
 	st.installed, st.service = installedShare()
 	st.args, _, _ = serviceArgs()
+	if argv, _, err := serviceArgv(); err == nil && len(argv) > 0 {
+		st.exe = argv[0]
+	}
 	st.share = st.installed
 	if st.joined {
 		if home, err := localhome.Root(); err == nil {
@@ -264,7 +271,17 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 	}
 	// The arguments the service file has, not the choices read back from them: one written by an older
 	// version, with a flag the daemon no longer takes, is written again.
-	return args, !slices.Equal(args, p.state.args), nil
+	return args, !slices.Equal(args, p.state.args) || p.state.runsLegacyName(), nil
+}
+
+// runsLegacyName reports whether the service runs the binary by its name from before cdrop when it can
+// run cdrop, as a service installed then does until setup writes it again.
+func (st machineState) runsLegacyName() bool {
+	if filepath.Base(st.exe) != update.LegacyName {
+		return false
+	}
+	exe, err := daemonExe()
+	return err == nil && exe != st.exe
 }
 
 // sharedFolders are the folders the machine should share, as absolute paths, and whether that is a

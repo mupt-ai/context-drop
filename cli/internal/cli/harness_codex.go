@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 const codexRules = `# Written by context-drop: agents may run Context Drop without asking.
@@ -109,15 +111,23 @@ func codexConfigRuns(config, command string) bool {
 	return false
 }
 
-// codexHasInlineHooks reports whether Codex's config.toml declares hooks itself.
+// codexHasInlineHooks reports whether Codex's config.toml declares hooks itself: an event under
+// [hooks] with a list of hook groups, such as [[hooks.SessionStart]]. [hooks.state] is where Codex
+// keeps which hooks were trusted, there as soon as anyone trusts one in hooks.json, so it is not one.
 func codexHasInlineHooks(config string) bool {
 	data, err := os.ReadFile(config)
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[hooks]") || strings.HasPrefix(line, "[hooks.") || strings.HasPrefix(line, "[[hooks.") {
+	var cfg struct {
+		Hooks map[string]any `toml:"hooks"`
+	}
+	if _, err := toml.Decode(string(data), &cfg); err != nil {
+		return false // Codex does not run with it either
+	}
+	for _, v := range cfg.Hooks {
+		switch v.(type) {
+		case []map[string]any, []any:
 			return true
 		}
 	}

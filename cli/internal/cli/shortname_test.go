@@ -167,3 +167,59 @@ func TestUpdateInAFolderItCannotWriteSaysHowToAsRoot(t *testing.T) {
 		}
 	}
 }
+
+// A service set up before the CLI was named cdrop runs the context-drop link. Setup run again writes it
+// to run cdrop, as `cdrop update` says it will, though no choice changed.
+func TestSetupMovesAServiceOffTheOldName(t *testing.T) {
+	f, _, _ := joinedMachine(t)
+	legacy := f.path("bin/context-drop")
+	if err := os.WriteFile(legacy, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return legacy, nil }
+	if _, err := installService(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("cdrop", legacy); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+
+	out, stderr, err := executeRoot(t, "setup", "--yes", "--no-agents")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	if argv, _, err := serviceArgv(); err != nil || len(argv) == 0 || argv[0] != f.path("bin/cdrop") {
+		t.Fatalf("the service runs %q (%v), want %s\n%s", argv, err, f.path("bin/cdrop"), out)
+	}
+	if got := daemonArgsIn(t); got != "" {
+		t.Errorf("the daemon's arguments changed to %q", got)
+	}
+}
+
+// Where context-drop is the binary because cdrop is some other program, the service keeps running it,
+// and setup has nothing to change.
+func TestSetupLeavesAServiceOnTheOldNameWhenThatIsTheBinary(t *testing.T) {
+	f, _, _ := joinedMachine(t)
+	legacy := f.path("bin/context-drop")
+	if err := os.WriteFile(legacy, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return legacy, nil }
+	if _, err := installService(nil); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, err := executeRoot(t, "setup", "--yes", "--no-agents")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	if strings.Contains(out, "Daemon running") {
+		t.Errorf("setup restarted the daemon:\n%s", out)
+	}
+	if argv, _, err := serviceArgv(); err != nil || len(argv) == 0 || argv[0] != legacy {
+		t.Fatalf("the service runs %q (%v), want %s", argv, err, legacy)
+	}
+}
