@@ -358,8 +358,10 @@ type launch struct {
 	why string
 	// seen are the sessions found under this command, as the agent moved from one to the next.
 	seen []string
-	// off is set once one of them was taken off the network while this command ran; it stays set.
-	// offID is that session, when it is known.
+	// cur is the session the agent is on: the last one found or claimed.
+	cur string
+	// off is set once the session the agent was on was taken off the network while this command ran;
+	// it stays set. offID is that session, when it is known.
 	off   bool
 	offID string
 	// ownSeen is set once this command's own interface was seen in the folder; exited, once the agent
@@ -386,11 +388,13 @@ func (l *launch) saw(id string) {
 	if !slices.Contains(l.seen, id) {
 		l.seen = append(l.seen, id)
 	}
+	l.cur = id
 }
 
-// takenOff reports whether a person took one of this agent's sessions off the network while it ran
-// (`unshare`): one this command found or claimed, or one of now, the sessions under it at this look.
-// Only what was taken off after the launch counts, so resuming a session taken off last week with
+// takenOff reports whether a person took the session this agent is on off the network while it ran
+// (`unshare`): the last one this command found or claimed, or one of now, the sessions under it at
+// this look. A session the agent has left (before a /clear or /new) is a session of its own: taking
+// that one off says nothing about this one. Only what was taken off after the launch counts, so resuming a session taken off last week with
 // this command is not that. A file that cannot be read is taken for it too, so nothing is shared
 // against a choice that could not be read. Once true it stays true.
 func (l *launch) takenOff(now ...string) bool {
@@ -399,7 +403,10 @@ func (l *launch) takenOff(now ...string) bool {
 	if l.off {
 		return true
 	}
-	ids := append(append(slices.Clone(l.seen), l.mine...), now...)
+	ids := slices.Clone(now)
+	if l.cur != "" {
+		ids = append(ids, l.cur)
+	}
 	if len(ids) == 0 {
 		return false
 	}
@@ -454,11 +461,11 @@ const claimSlack = 5 * time.Second
 func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, table map[int]agents.Process) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	last := ""
-	if len(l.mine) > 0 {
-		last = l.mine[len(l.mine)-1]
-	}
-	fresh := freshSessions(idx.Sessions, l.before, l.mine, l.dir, l.at)
+	// Sessions already found under this command (by their process, while this command's client was the
+	// only one they could belong to) are this agent's too, and not new. Without them, a /new beside
+	// the first conversation looks like two new sessions.
+	last := l.cur
+	fresh := freshSessions(idx.Sessions, l.before, append(slices.Clone(l.mine), l.seen...), l.dir, l.at)
 	if len(fresh) == 0 && l.ownSeen {
 		return last
 	}
@@ -500,15 +507,19 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 	live := func(id string) bool {
 		return slices.ContainsFunc(idx.Sessions, func(s agents.Session) bool { return s.ID == id })
 	}
-	// From makes it the same conversation as the one before, so `unshare` takes them together.
-	add := pool.AddedAgent{ID: id, Added: time.Now().UTC(), From: last}
-	// KeepRemoved: an `unshare` that lands between the look at what was taken off and this save is not
-	// undone by it.
-	if pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{add}, KeepRemoved: true, RemovedSince: l.at}) != nil {
+	// It is added beside the one before, as a session of its own.
+	add := pool.AddedAgent{ID: id, Added: time.Now().UTC()}
+	// KeepRemoved, beside the session the agent was on: an `unshare` of that one which lands between
+	// the look at what was taken off and this save is not undone by it.
+	change := pool.SharedChange{Add: []pool.AddedAgent{add}, KeepRemoved: true, RemovedSince: l.at}
+	if last != "" {
+		change.Beside = []string{last}
+	}
+	if pool.SaveShared(l.home, live, time.Now(), change) != nil {
 		return last
 	}
 	if !slices.Contains(pool.AddedIDs(l.home)(), id) {
-		// Not added: a person took it, or the session it continues, off the network. (claim holds l.mu.)
+		// Not added: a person took it, or the session the agent was on, off the network. (claim holds l.mu.)
 		l.off = true
 		if l.offID == "" {
 			l.offID = last
@@ -516,6 +527,7 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		return last
 	}
 	l.mine = append(l.mine, id)
+	l.cur = id
 	return id
 }
 

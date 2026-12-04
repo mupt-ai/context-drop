@@ -132,27 +132,19 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 		for _, r := range f.Removed {
 			removed[r.ID] = r.Removed
 		}
-		// continues gives the sessions s came from back to the nearest one a person added, as rows to
-		// add: s itself and every session between it and that one, each with its own step (a /clear or
-		// a fork). The ones between are sessions the daemon never saw, such as a fork cleared before its
-		// first scan; recording them keeps one conversation one, whichever of its IDs is unshared later
-		// or resumed. Nothing is returned when the nearest such session was taken off, or there is none.
-		continues := func(s agents.Session) []AddedAgent {
-			links := agents.AncestorIDs(providers, env, s)
-			for k, link := range links {
+		// continues reports whether s came from a session that is added (a /clear, /new, or fork of
+		// it, as the agent's own records say): then it is added too, beside that one. The nearest such
+		// session decides: not when one nearer was taken off, or there is none.
+		continues := func(s agents.Session) bool {
+			for _, link := range agents.AncestorIDs(providers, env, s) {
 				if _, takenOff := removed[link.ID]; takenOff {
-					return nil
+					return false
 				}
-				if !added[link.ID] {
-					continue
+				if added[link.ID] {
+					return true
 				}
-				rows := []AddedAgent{{ID: s.ID, Added: now, From: links[0].ID, Fork: links[0].Fork}}
-				for i := 0; i < k; i++ {
-					rows = append(rows, AddedAgent{ID: links[i].ID, Added: now, From: links[i+1].ID, Fork: links[i+1].Fork})
-				}
-				return rows
 			}
-			return nil
+			return false
 		}
 		for _, s := range idx.Sessions {
 			if s.Subagent || added[s.ID] {
@@ -173,13 +165,14 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 				delete(removed, s.ID)
 				f.Removed = slices.DeleteFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == s.ID })
 			}
-			// A session a shared process moved on to is the same conversation as the one it held.
+			// A session a shared process moved on to is shared as the one it held was.
 			var rows []AddedAgent
-			if i >= 0 {
-				rows = []AddedAgent{{ID: s.ID, Added: now, From: f.Processes[i].Session}}
+			switch {
+			case i >= 0:
+				rows = []AddedAgent{{ID: s.ID, Added: now}}
 				f.Processes[i].Session = s.ID
-			} else {
-				rows = continues(s)
+			case continues(s):
+				rows = []AddedAgent{{ID: s.ID, Added: now}}
 			}
 			for _, row := range rows {
 				if _, takenOff := removed[row.ID]; !added[row.ID] && !takenOff {

@@ -11,18 +11,14 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
-// AddedAgent is one session a person put on the network by hand (`cdrop share`).
+// AddedAgent is one session on the network: one a person added by hand (`cdrop share`), or one added
+// for them because it runs under something they shared (Follow). Each stands alone: a session an agent
+// moved on to (/clear, /new) or forked is added beside the one it came from, and neither is taken off
+// with the other.
 type AddedAgent struct {
 	// ID is the session's ID on this machine, like cc-49901f7f.
 	ID    string    `json:"id"`
 	Added time.Time `json:"added"`
-	// From is the added session this one came from, when the daemon added it for that (Follow): the
-	// session its agent held before a /clear, or the one it was forked from. Empty for a session a
-	// person added.
-	From string `json:"from,omitempty"`
-	// Fork says it was forked from From: a separate conversation, which is taken on and off the network
-	// on its own. Without it, it and From are one conversation under two IDs (SameChat).
-	Fork bool `json:"fork,omitempty"`
 }
 
 // AddedPath is where the added agents are kept under the Context Drop home. The daemon reads it on every
@@ -67,31 +63,6 @@ type SharedProcess struct {
 	// Launcher marks a command that started an agent itself (FollowProcess), not an agent: what is
 	// shared is the agent it started, the nearest session running under it.
 	Launcher bool `json:"launcher,omitempty"`
-}
-
-// SameChat returns the other IDs in list that are the same conversation as id: the sessions its agent
-// held before and after each /clear, which the daemon added for it, in either direction. A fork is a
-// conversation of its own, and is not among them, nor is anything reached only through one.
-func SameChat(list []AddedAgent, id string) []string {
-	var out []string
-	seen := map[string]bool{id: true}
-	for next := []string{id}; len(next) > 0; {
-		var more []string
-		for _, a := range list {
-			if a.From == "" || a.Fork {
-				continue
-			}
-			for _, pair := range [][2]string{{a.From, a.ID}, {a.ID, a.From}} {
-				if slices.Contains(next, pair[0]) && !seen[pair[1]] {
-					seen[pair[1]] = true
-					out = append(out, pair[1])
-					more = append(more, pair[1])
-				}
-			}
-		}
-		next = more
-	}
-	return out
 }
 
 // RemovedAgent is a session a person took off the network. It is kept so that nothing puts the session
@@ -144,8 +115,7 @@ func SaveAdded(home string, list []AddedAgent, live func(id string) bool, now ti
 type SharedChange struct {
 	// Add are sessions to add. One that is already added stays as it is.
 	Add []AddedAgent
-	// Remove are sessions to take off, each with the rest of its conversation (SameChat), and
-	// RemoveAll takes off every one. What is taken off is remembered, so nothing adds it back.
+	// Remove are sessions to take off, each by itself, and RemoveAll takes off every one. What is taken off is remembered, so nothing adds it back.
 	Remove    []string
 	RemoveAll bool
 	// Follow are processes to start following, and Unfollow picks the ones to stop following.
@@ -153,11 +123,12 @@ type SharedChange struct {
 	Unfollow func(SharedProcess) bool
 	// Stop are processes to stop following for as long as they run, whether followed now or not.
 	Stop []SharedProcess
-	// KeepRemoved makes an Add yield to a person's choice: a session taken off, or one that continues a
-	// session taken off (From), is not added. Without it an Add puts a session back on the network, as
-	// sharing one by hand does. A command that adds sessions by itself (the launcher) sets it, so an
-	// `unshare` that lands as it adds is not undone.
+	// KeepRemoved makes an Add yield to a person's choice: a session taken off is not added, and nothing
+	// is added when a session in Beside was taken off. Without it an Add puts a session back on the
+	// network, as sharing one by hand does. A command that adds sessions by itself (the launcher) sets
+	// it, with the session its agent was on in Beside, so an `unshare` that lands as it adds is not undone.
 	KeepRemoved bool
+	Beside      []string
 	// RemovedSince, with KeepRemoved, limits it to removals made at or after this time: an older one is
 	// from before the command began, and does not stop it adding a session.
 	RemovedSince time.Time
@@ -177,9 +148,6 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		gone := map[string]bool{}
 		for _, id := range change.Remove {
 			gone[id] = true
-			for _, also := range SameChat(f.Agents, id) {
-				gone[also] = true
-			}
 		}
 		if change.RemoveAll {
 			for _, a := range f.Agents {
@@ -190,7 +158,7 @@ func SaveShared(home string, live func(id string) bool, now time.Time, change Sh
 		back := map[string]bool{}
 		for _, a := range change.Add {
 			if change.KeepRemoved && slices.ContainsFunc(f.Removed, func(r RemovedAgent) bool {
-				return !r.Removed.Before(change.RemovedSince) && (r.ID == a.ID || (a.From != "" && r.ID == a.From))
+				return !r.Removed.Before(change.RemovedSince) && (r.ID == a.ID || slices.Contains(change.Beside, r.ID))
 			}) {
 				continue
 			}

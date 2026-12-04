@@ -37,8 +37,6 @@ type network struct {
 	// stop are those processes, with when each started, to stop following for as long as they run:
 	// the command that started the agent, if one did, does not follow itself again.
 	stop []pool.SharedProcess
-	// also are sessions that went with the ones named, because they carried them on.
-	also []string
 	// folders are the folders this machine shares, as absolute paths, with this command's own changes
 	// made to them (foldersChanged).
 	folders        []string
@@ -192,29 +190,16 @@ func (n *network) add(id string) bool {
 	return true
 }
 
-// remove takes a session off with the rest of its conversation: the sessions its agent held before and
-// after each /clear. A person who shared a chat and takes it back means the chat, whichever of its IDs
-// they name. Its forks are chats of their own and stay. also lists the others taken off.
+// remove takes a session off. Only the one named: a session its agent moved on to (/clear, /new) or
+// forked is another session, shared or not on its own.
 func (n *network) remove(id string) bool {
-	also := pool.SameChat(n.added, id)
 	before := len(n.added)
-	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id || slices.Contains(also, a.ID) })
+	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id })
 	if len(n.added) == before {
 		return false
 	}
 	n.change.Remove = append(n.change.Remove, id)
-	n.also = append(n.also, also...)
 	return true
-}
-
-// alsoTook says which sessions went with the last ones taken off, for the line that reports it.
-func (n *network) alsoTook() string {
-	if len(n.also) == 0 {
-		return ""
-	}
-	also := strings.Join(n.also, ", ")
-	n.also = nil
-	return " Also took off " + also + ", the same conversation under another ID."
 }
 
 // following notes the process a just-shared session runs in, when it is one to follow (agents.Holder).
@@ -345,8 +330,8 @@ func newUnshareCommand() *cobra.Command {
 		Use:   "unshare (TARGET | DIR)... | --all-agents | --all-folders",
 		Short: "Take agents on this machine, or a shared folder, off the org's network",
 		Long: "Take back `cdrop share`: the org can no longer list, read, or message the agent, as if it were\n" +
-			"not there, and it stays off until it is shared again. The whole conversation goes, whichever of its IDs\n" +
-			"you name: the sessions before and after each /clear. Its forks are their own and stay. TARGET is as\n" +
+			"not there, and it stays off until it is shared again. Only the session you name goes: one its agent\n" +
+			"moved on to (/clear, /new) or forked is a session of its own, and stays as it is. TARGET is as\n" +
 			"for share, `self` included. An agent in a folder this machine shares stays shared until the folder is\n" +
 			"taken off: `cdrop unshare DIR`, with the folder written as a path. On a machine that shares\n" +
 			"every agent, `cdrop setup` changes that.\n\n" +
@@ -412,7 +397,7 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 			if err != nil {
 				// An added session that has ended can still be taken off by its ID.
 				if !add && n.remove(target) {
-					fmt.Fprintf(out, "Took %s off %s's network.%s\n", target, org, n.alsoTook())
+					fmt.Fprintf(out, "Took %s off %s's network.\n", target, org)
 					continue
 				}
 				return err
@@ -439,7 +424,7 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 					fmt.Fprintf(out, "%s is still on %s's network: this machine shares every agent. `cdrop setup` changes what it shares.\n", where, org)
 				}
 			default:
-				fmt.Fprintf(out, "Took %s off %s's network.%s\n", where, org, n.alsoTook())
+				fmt.Fprintf(out, "Took %s off %s's network.\n", where, org)
 			}
 		}
 	}
