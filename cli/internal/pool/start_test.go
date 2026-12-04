@@ -197,18 +197,22 @@ func TestWhatASessionHeldBeforeThePromptIsCountedOrTheStartFails(t *testing.T) {
 func TestASessionHoldingSomethingFromBeforeItsLaunchWasResumed(t *testing.T) {
 	began := time.Date(2026, 12, 3, 10, 0, 5, 400e6, time.UTC)
 	at := func(d time.Duration) string { return began.Add(d).Format(time.RFC3339Nano) }
+	const prompt = "fix the build"
 	for name, c := range map[string]struct {
 		entries []Entry
 		want    bool
 	}{
 		"nothing yet":      {nil, false},
-		"only this launch": {[]Entry{{Type: "user", Text: "fix the build", Time: at(2 * time.Second)}, {Type: "assistant", Text: "done", Time: at(3 * time.Second)}}, false},
+		"only this launch": {[]Entry{{Type: "user", Text: prompt, Time: at(2 * time.Second)}, {Type: "assistant", Text: "done", Time: at(3 * time.Second)}}, false},
 		// An agent that records whole seconds stamps its first line in the second the launch began.
-		"the same second":  {[]Entry{{Type: "user", Text: "fix the build", Time: began.Truncate(time.Second).Format(time.RFC3339)}}, false},
-		"an earlier turn":  {[]Entry{{Type: "user", Text: "fix the build", Time: at(-time.Hour)}, {Type: "user", Text: "fix the build", Time: at(2 * time.Second)}}, true},
-		"no time to go by": {[]Entry{{Type: "user", Text: "fix the build"}}, true},
+		"the same second": {[]Entry{{Type: "user", Text: prompt, Time: began.Truncate(time.Second).Format(time.RFC3339)}}, false},
+		// Antigravity stores a prompt with no time: a new session's is still its own.
+		"an undated prompt":           {[]Entry{{Type: "user", Text: prompt}, {Type: "assistant", Text: "done", Time: at(3 * time.Second)}}, false},
+		"an earlier turn":             {[]Entry{{Type: "user", Text: prompt, Time: at(-time.Hour)}, {Type: "user", Text: prompt, Time: at(2 * time.Second)}}, true},
+		"undated, asked twice":        {[]Entry{{Type: "user", Text: prompt}, {Type: "assistant", Text: "old answer"}, {Type: "user", Text: prompt}}, true},
+		"undated, opens with another": {[]Entry{{Type: "user", Text: "hello"}, {Type: "assistant", Text: "hi"}, {Type: "user", Text: prompt}}, true},
 	} {
-		if got := heldBefore(c.entries, began); got != c.want {
+		if got := heldBefore(c.entries, prompt, began); got != c.want {
 			t.Errorf("%s: heldBefore = %v", name, got)
 		}
 	}

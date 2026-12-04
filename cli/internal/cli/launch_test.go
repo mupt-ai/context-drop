@@ -216,7 +216,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	devbox.unknown = true
 	devbox.mu.Unlock()
 	_, _, err = executeRoot(t, "start", "codex", "--machine", "devbox", "--prompt", "again", "--wait", "--wait-timeout", "2s", "--", "--continue")
-	if err == nil || !strings.Contains(err.Error(), "resumed a session") {
+	if err == nil || !strings.Contains(err.Error(), "one its arguments resumed") {
 		t.Fatalf("start --wait on a session that may be resumed: %v", err)
 	}
 	devbox.mu.Lock()

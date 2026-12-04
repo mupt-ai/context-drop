@@ -307,7 +307,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		// what they mean is the agent's to say; the session itself shows it, by holding something from
 		// before this launch.
 		held, err := m.Read(ctx, LocalRead{ID: s.ID, ReadOptions: ReadOptions{All: true}})
-		out.PriorUnknown = (err != nil && !errors.Is(err, fs.ErrNotExist)) || heldBefore(held.Entries, began)
+		out.PriorUnknown = (err != nil && !errors.Is(err, fs.ErrNotExist)) || heldBefore(held.Entries, in.Prompt, began)
 	}
 	if in.Prompt != "" && !atLaunch {
 		env, err := newEnv()
@@ -368,24 +368,24 @@ func priorSent(entries []Entry, prompt string, readErr error) (int, error) {
 	return 0, readErr
 }
 
-// heldBefore reports whether a transcript has anything from before a launch that began at began, on this
-// machine's clock, which also stamped the transcript: a session the launch resumed, not one it made. An
-// message with no time it can read counts, so a session is called new only when all it said is known to be.
-// Times are compared by the second, as some agents record no finer.
-func heldBefore(entries []Entry, began time.Time) bool {
+// heldBefore reports whether a session started with prompt on its command line, in a launch that began at
+// began, holds anything from before it: a session the launch resumed, not one it made. A new session opens
+// with the prompt, holds it once, and has nothing dated before the launch (by this machine's clock, which
+// also stamped the transcript; compared by the second, as some agents record no finer). Some agents leave
+// a message undated, so a missing time alone says nothing: the order and the count do.
+func heldBefore(entries []Entry, prompt string, began time.Time) bool {
 	began = began.Truncate(time.Second)
+	first := true
 	for _, e := range entries {
-		t, err := time.Parse(time.RFC3339Nano, e.Time)
-		if err != nil {
-			// Only what was said has to be placed; a note the agent left with no time does not.
-			if e.Type == "user" || e.Type == "assistant" {
-				return true
-			}
-			continue
-		}
-		if t.Before(began) {
+		if t, err := time.Parse(time.RFC3339Nano, e.Time); err == nil && t.Before(began) {
 			return true
 		}
+		if first && (e.Type == "user" || e.Type == "assistant") {
+			first = false
+			if !isSent(e, prompt) {
+				return true
+			}
+		}
 	}
-	return false
+	return CountSent(entries, prompt) > 1
 }

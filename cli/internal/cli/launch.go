@@ -295,7 +295,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 			if err := printResult(); err != nil {
 				return err
 			}
-			return fmt.Errorf("started %s, but its arguments resumed a session, so there is no telling its reply from an earlier one to the same words; read it with `cdrop read %s`", started, res.ID)
+			return fmt.Errorf("started %s, but its session could not be told from one its arguments resumed, so there is no telling its reply from an earlier one to the same words; read it with `cdrop read %s`", started, res.ID)
 		}
 		if err := orgWaitReply(cmd, pool.Client{Membership: m}, res.ID, req.Prompt, "", res.Prior, waitTimeout, cmd.ErrOrStderr()); err != nil {
 			return err
