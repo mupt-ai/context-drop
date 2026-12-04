@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -165,5 +166,150 @@ func TestUpdateInAFolderItCannotWriteSaysHowToAsRoot(t *testing.T) {
 		if entries, _ := os.ReadDir(dir); len(entries) != files {
 			t.Fatalf("other cdrop %v: the folder holds %v", otherCdrop, entries)
 		}
+	}
+}
+
+// A service set up before the CLI was named cdrop runs the context-drop link. Setup run again writes it
+// to run cdrop, as `cdrop update` says it will, though no choice changed.
+func TestSetupMovesAServiceOffTheOldName(t *testing.T) {
+	f, _, _ := joinedMachine(t)
+	legacy := f.path("bin/context-drop")
+	if err := os.WriteFile(legacy, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return legacy, nil }
+	if _, err := installService(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("cdrop", legacy); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+
+	out, stderr, err := executeRoot(t, "setup", "--yes", "--no-agents")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	if argv, _, err := serviceArgv(); err != nil || len(argv) == 0 || argv[0] != f.path("bin/cdrop") {
+		t.Fatalf("the service runs %q (%v), want %s\n%s", argv, err, f.path("bin/cdrop"), out)
+	}
+	if got := daemonArgsIn(t); got != "" {
+		t.Errorf("the daemon's arguments changed to %q", got)
+	}
+}
+
+// Where context-drop is the binary because cdrop is some other program, the service keeps running it,
+// and setup has nothing to change.
+func TestSetupLeavesAServiceOnTheOldNameWhenThatIsTheBinary(t *testing.T) {
+	f, _, _ := joinedMachine(t)
+	legacy := f.path("bin/context-drop")
+	if err := os.WriteFile(legacy, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return legacy, nil }
+	if _, err := installService(nil); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, err := executeRoot(t, "setup", "--yes", "--no-agents")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	if strings.Contains(out, "Daemon running") {
+		t.Errorf("setup restarted the daemon:\n%s", out)
+	}
+	if argv, _, err := serviceArgv(); err != nil || len(argv) == 0 || argv[0] != legacy {
+		t.Fatalf("the service runs %q (%v), want %s", argv, err, legacy)
+	}
+}
+
+// A service that runs a context-drop elsewhere, some other binary than this cdrop, stays on it.
+func TestSetupLeavesAServiceOnAnotherBinaryNamedContextDrop(t *testing.T) {
+	f, _, _ := joinedMachine(t)
+	other := f.path("elsewhere/context-drop")
+	os.MkdirAll(filepath.Dir(other), 0o755)
+	if err := os.WriteFile(other, []byte("another build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return other, nil }
+	if _, err := installService(nil); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	out, stderr, err := executeRoot(t, "setup", "--yes", "--no-agents")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	if argv, _, err := serviceArgv(); err != nil || len(argv) == 0 || argv[0] != other {
+		t.Fatalf("the service runs %q (%v), want %s", argv, err, other)
+	}
+}
+
+// Harnesses set up before the CLI was named cdrop run its MCP server through the context-drop link.
+// Setup points each at cdrop, changing nothing else in the entry.
+func TestSetupPointsEachHarnessMCPServerAtCdrop(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "muse", "agy", "pi")
+	os.MkdirAll(f.path("bin"), 0o755)
+	os.WriteFile(f.path("bin/cdrop"), []byte("binary"), 0o755)
+	if err := os.Symlink("cdrop", f.path("bin/context-drop")); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	old, exe := f.path("bin/context-drop"), f.path("bin/cdrop")
+	q := strconv.Quote
+	files := map[string]string{
+		".claude.json":                          `{"numStartups": 3, "mcpServers": {"context-drop": {"type": "stdio", "command": ` + q(old) + `, "args": ["mcp"], "env": {}}}}`,
+		".config/muse/settings.json":            `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
+		".gemini/config/mcp_config.json":        `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
+		".pi/agent/mcp.json":                    `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
+		".config/opencode/opencode.json":        `{"$schema": "https://opencode.ai/config.json", "mcp": {"context-drop": {"type": "local", "command": [` + q(old) + `, "mcp"], "enabled": true}}}`,
+		".codex/config.toml":                    "model = \"gpt\"\n\n[mcp_servers.context-drop]\ndefault_tools_approval_mode = \"approve\"\ncommand = " + q(old) + "\nargs = [\"mcp\"]\n\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n",
+		".claude/settings.json":                 `{"permissions": {"allow": ["Bash(ls:*)", "mcp__context-drop__*", "Bash(context-drop:*)", "Bash(context-drop reply:*)", "Bash(cdrop:*)"]}}`,
+		".gemini/antigravity-cli/settings.json": `{"permissions": {"allow": ["mcp(context-drop/*)", "command(context-drop)", "command(cdrop)"]}}`,
+	}
+	for rel, content := range files {
+		os.MkdirAll(filepath.Dir(f.path(rel)), 0o755)
+		os.WriteFile(f.path(rel), []byte(content), 0o600)
+	}
+
+	for range 2 { // the second run finds everything in place
+		if out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-briefing"); err != nil {
+			t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+		}
+	}
+	for _, kind := range []string{"claude", "codex", "opencode", "muse", "agy", "pi"} {
+		if got := mcpCommand(kind, f.home); got != exe {
+			t.Errorf("%s runs %q, want %s", kind, got, exe)
+		}
+	}
+	if got := f.read(t, ".claude.json"); !strings.Contains(got, `"numStartups": 3`) || !strings.Contains(got, `"type": "stdio"`) || !strings.Contains(got, `"env": {}`) {
+		t.Errorf("the rest of .claude.json changed:\n%s", got)
+	}
+	if got := f.read(t, ".config/opencode/opencode.json"); !strings.Contains(got, `"$schema"`) || !strings.Contains(got, `"enabled": true`) || !strings.Contains(got, `"mcp"
+      ]`) {
+		t.Errorf("opencode.json:\n%s", got)
+	}
+	want := strings.Replace(files[".codex/config.toml"], "command = "+q(old), "command = "+q(exe), 1)
+	if got := f.read(t, ".codex/config.toml"); got != want {
+		t.Errorf("config.toml:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// An MCP server that runs some other binary named context-drop is left on it.
+func TestSetupLeavesAnMCPServerOnAnotherContextDrop(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "pi")
+	os.MkdirAll(f.path("bin"), 0o755)
+	os.WriteFile(f.path("bin/cdrop"), []byte("binary"), 0o755)
+	os.WriteFile(f.path("bin/context-drop"), []byte("another build"), 0o755)
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	os.MkdirAll(f.path(".pi/agent"), 0o755)
+	os.WriteFile(f.path(".pi/agent/mcp.json"), []byte(`{"mcpServers": {"context-drop": {"command": `+strconv.Quote(f.path("bin/context-drop"))+`, "args": ["mcp"]}}}`), 0o600)
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	if got := mcpCommand("pi", f.home); got != f.path("bin/context-drop") {
+		t.Errorf("pi runs %q", got)
 	}
 }
