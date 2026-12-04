@@ -1,16 +1,14 @@
 // make.swift draws the PNGs in this folder, which cdrop shows in terminals that can draw images
-// (icons.go). Run it on a Mac with Rex installed, from the cli folder:
+// (icons.go). Run it on a Mac, from the cli folder:
 //
 //	swift internal/cli/icons/make.swift
 //
-// The agents' glyphs are Rex's (its SuperBlockIcons bundle), set on a tile in each agent's color from
-// harnessMarks; Muse's glyph, which Rex has none of, is the landing page's. The drop is drop.svg, the
-// browser tab's mark before the dari.dev rebrand, in the silver the Braille mark is drawn in, with the
-// drop cut out.
+// Each agent's mark is its glyph (glyphs/, black shapes on clear) in that agent's color from
+// harnessMarks. The drop is drop.svg, a disk with a drop cut out of it, in the silver the Braille mark is
+// drawn in.
 import AppKit
 
 let dir = "internal/cli/icons"
-let rex = Bundle(path: "/Applications/Rex.app/Contents/Resources/SuperBlockIcons_SuperBlockIcons.bundle")!
 
 func color(_ hex: UInt32) -> CGColor {
     CGColor(srgbRed: CGFloat(hex >> 16 & 0xff) / 255, green: CGFloat(hex >> 8 & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
@@ -30,96 +28,53 @@ func save(_ rep: NSBitmapImageRep, _ name: String) {
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
 }
 
-// draw fits an image into rect, keeping its shape.
-func draw(_ img: NSImage, in rect: CGRect) {
-    let k = min(rect.width / img.size.width, rect.height / img.size.height)
-    let w = img.size.width * k, h = img.size.height * k
-    img.draw(in: NSRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
+// fill paints color through a mask: white in the mask is painted, black is left clear.
+func fill(_ ctx: CGContext, _ px: Int, _ mask: CGImage, _ fill: UInt32) {
+    let all = CGRect(x: 0, y: 0, width: px, height: px)
+    ctx.clip(to: all, mask: mask)
+    ctx.setFillColor(color(fill))
+    ctx.fill(all)
 }
 
-// tile is a rounded square in the agent's color with its glyph on it, white or, on a light tile, near
-// black. It leaves a margin, so tiles on lines one under the other do not touch.
-func tile(_ glyph: NSImage, _ fill: UInt32, _ name: String) {
-    let px = 96, margin = 8.0, size = Double(px) - 2 * margin
-    let lum = 0.2126 * Double(fill >> 16 & 0xff) + 0.7152 * Double(fill >> 8 & 0xff) + 0.0722 * Double(fill & 0xff)
-    let ink = lum > 180 ? color(0x1c1c1c) : color(0xffffff)
-    // The glyph alone, as a mask: Rex's glyphs are black shapes it colors itself.
-    let mask = canvas(px) { _ in draw(glyph, in: CGRect(x: margin + size * 0.2, y: margin + size * 0.2, width: size * 0.6, height: size * 0.6)) }
-    let rep = canvas(px) { ctx in
-        let rect = CGRect(x: margin, y: margin, width: size, height: size)
-        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: size * 0.24, cornerHeight: size * 0.24, transform: nil))
-        ctx.setFillColor(color(fill))
-        ctx.fillPath()
-        ctx.saveGState()
-        ctx.clip(to: CGRect(x: 0, y: 0, width: px, height: px), mask: mask.cgImage!.alphaOnly())
-        ctx.setFillColor(ink)
-        ctx.fill(CGRect(x: 0, y: 0, width: px, height: px))
-        ctx.restoreGState()
-    }
-    save(rep, name)
-}
-
-extension CGImage {
-    // alphaOnly is the image's alpha as a grayscale mask, white where it is opaque.
-    func alphaOnly() -> CGImage {
-        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-        ctx.setFillColor(gray: 0, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        ctx.setBlendMode(.normal)
-        // Draw the image white through its own alpha.
-        ctx.clip(to: CGRect(x: 0, y: 0, width: width, height: height), mask: self)
+// grayMask makes a grayscale mask from an image: its alpha, or with lightness, how light it is.
+func grayMask(_ image: CGImage, lightness: Bool = false) -> CGImage {
+    let w = image.width, h = image.height, all = CGRect(x: 0, y: 0, width: w, height: h)
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+    ctx.setFillColor(gray: 0, alpha: 1)
+    ctx.fill(all)
+    if lightness {
+        ctx.draw(image, in: all)
+    } else {
+        ctx.clip(to: all, mask: image)
         ctx.setFillColor(gray: 1, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        return ctx.makeImage()!
+        ctx.fill(all)
     }
+    return ctx.makeImage()!
 }
 
-// glyph is the agent's glyph alone in its color, as large as its box allows with a little room around.
-func glyph(_ glyph: NSImage, _ fill: UInt32, _ name: String) {
+// mark draws an agent's glyph in its color, as large as its box allows with a little room around it.
+func mark(_ name: String, _ hex: UInt32) {
     let px = 96, margin = 9.0
-    let mask = canvas(px) { _ in draw(glyph, in: CGRect(x: margin, y: margin, width: Double(px) - 2 * margin, height: Double(px) - 2 * margin)) }
-    let rep = canvas(px) { ctx in
-        ctx.clip(to: CGRect(x: 0, y: 0, width: px, height: px), mask: mask.cgImage!.alphaOnly())
-        ctx.setFillColor(color(fill))
-        ctx.fill(CGRect(x: 0, y: 0, width: px, height: px))
+    let glyph = NSImage(contentsOfFile: "\(dir)/glyphs/\(name).png")!
+    let shape = canvas(px) { _ in
+        glyph.draw(in: NSRect(x: margin, y: margin, width: Double(px) - 2 * margin, height: Double(px) - 2 * margin))
     }
-    save(rep, name)
+    save(canvas(px) { fill($0, px, grayMask(shape.cgImage!), hex) }, name)
 }
 
-// mark draws each agent's mark: the glyph alone, or with --tiles on a tile.
-let mark = CommandLine.arguments.contains("--tiles") ? tile : glyph
-
-func rexGlyph(_ name: String) -> NSImage { rex.image(forResource: "block-glyph-\(name)")! }
-
-// The tile colors are harnessMarks' 256-color codes: 173, 255, 141, 215, 75, 111.
-mark(rexGlyph("claude"), 0xd7875f, "claude")
-mark(rexGlyph("codex"), 0xeeeeee, "codex")
-mark(rexGlyph("pi"), 0xaf87ff, "pi")
-mark(rexGlyph("opencode"), 0xffaf5f, "opencode")
-mark(NSImage(contentsOfFile: "internal/orgserver/web/logos/muse.svg")!, 0x5fafff, "muse")
-mark(rexGlyph("antigravity"), 0x87afff, "agy")
+// The colors are harnessMarks' 256-color codes: 173, 255, 141, 215, 75, 111.
+mark("claude", 0xd7875f)
+mark("codex", 0xeeeeee)
+mark("pi", 0xaf87ff)
+mark("opencode", 0xffaf5f)
+mark("muse", 0x5fafff)
+mark("agy", 0x87afff)
 
 // The drop: drop.svg with its color fixed (its own follows the browser's scheme), a white disk with the
-// drop cut out, then made silver where it was light and clear elsewhere.
+// drop cut out, then silver where it was white.
 var svg = try! String(contentsOfFile: "\(dir)/drop.svg", encoding: .utf8)
 svg = svg.replacingOccurrences(of: #"<style>.*</style>"#, with: "<style>path{fill:#fff}</style>", options: .regularExpression)
-let dropSVG = NSImage(data: svg.data(using: .utf8)!)!
+let drop = NSImage(data: svg.data(using: .utf8)!)!
 let px = 384
-let lit = canvas(px) { _ in draw(dropSVG, in: CGRect(x: 0, y: 0, width: px, height: px)) }
-let drop = canvas(px) { ctx in
-    ctx.clip(to: CGRect(x: 0, y: 0, width: px, height: px), mask: lit.cgImage!.luminance())
-    ctx.setFillColor(color(0xbcbcbc)) // 256-color 250, ansiSilver
-    ctx.fill(CGRect(x: 0, y: 0, width: px, height: px))
-}
-save(drop, "drop")
-
-extension CGImage {
-    // luminance is the image's lightness as a grayscale mask, black where it is clear.
-    func luminance() -> CGImage {
-        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-        ctx.setFillColor(gray: 0, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        ctx.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return ctx.makeImage()!
-    }
-}
+let white = canvas(px) { _ in drop.draw(in: NSRect(x: 0, y: 0, width: px, height: px)) }
+save(canvas(px) { fill($0, px, grayMask(white.cgImage!, lightness: true), 0xbcbcbc) }, "drop") // 256-color 250, ansiSilver

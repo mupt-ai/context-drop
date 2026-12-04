@@ -17,7 +17,7 @@ import (
 // (icons/drop.svg) in place of the Braille one. They go by kitty's graphics protocol, in its Unicode placeholder
 // form: the picture is sent once, and the cells it covers are characters (U+10EEEE, with marks under them
 // saying which row and column of the picture each one is, colored with the picture's ID). So a page
-// drawing them is still lines of text that clip, pad, and scroll as before. Kitty, Ghostty, and Rex can;
+// drawing them is still lines of text that clip, pad, and scroll as before. kitty and Ghostty can;
 // a terminal that does not answer the question asked when setup opens gets the Braille mark and the
 // symbols in harnessMarks, as before. CONTEXT_DROP_ICONS=0 asks for those anyway.
 
