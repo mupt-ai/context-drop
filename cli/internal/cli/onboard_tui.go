@@ -754,7 +754,7 @@ func (s *setupPages) askHarnesses(first bool) (nav, error) {
 	if s.harness == nil {
 		s.harness = &checkPage{title: "Set Up Your Agents", noun: "Agent"}
 		for i, k := range kinds {
-			it := &checkItem{mark: harnessMarks[k], label: harnessNames[k], checked: p.kinds[k]}
+			it := &checkItem{agent: k, label: harnessNames[k], checked: p.kinds[k]}
 			if i == 0 {
 				it.heading = "Agents"
 			}

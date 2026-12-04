@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -119,6 +120,11 @@ type tui struct {
 	queue []keyPress
 	eof   bool
 	wake  chan struct{}
+	// partial is the start of a terminal's answer that one read ended inside; graphicsOK is whether it
+	// said it takes pictures, and answered closes when it has answered (icons.go).
+	partial    []byte
+	graphicsOK bool
+	answered   chan struct{}
 }
 
 type tuiStep struct{ key, text string }
@@ -140,10 +146,12 @@ func (t *tui) open() {
 		return
 	}
 	t.opened = true
+	ask := false
 	if in, ok := t.in.(*os.File); ok && term.IsTerminal(int(in.Fd())) {
 		fd := int(in.Fd())
 		if state, err := term.MakeRaw(fd); err == nil {
 			t.restore = func() { _ = term.Restore(fd, state) }
+			ask = picturesWanted()
 		}
 	}
 	t.resize()
@@ -161,7 +169,32 @@ func (t *tui) open() {
 			os.Exit(130)
 		}
 	}(t.stopped)
+	answered := make(chan struct{})
+	if ask {
+		t.answered = answered
+		fmt.Fprint(t.out, graphicsQuery)
+	}
 	go t.pump()
+	if ask {
+		t.showPictures(answered)
+	}
+}
+
+// showPictures waits a moment for the terminal to answer whether it takes pictures, and sends them if it
+// does. One that answers late, or not at all, gets the symbols.
+func (t *tui) showPictures(answered chan struct{}) {
+	select {
+	case <-answered:
+	case <-time.After(300 * time.Millisecond):
+	}
+	t.mu.Lock()
+	ok := t.graphicsOK
+	t.mu.Unlock()
+	if ok && sendPictures(t.out) == nil {
+		picturesMu.Lock()
+		picturesOn = true
+		picturesMu.Unlock()
+	}
 }
 
 func (t *tui) resize() {
@@ -178,7 +211,14 @@ func (t *tui) pump() {
 	for {
 		n, err := t.in.Read(buf)
 		t.mu.Lock()
-		t.queue = append(t.queue, parseKeys(buf[:n])...)
+		keys, partial, graphicsOK, answered := terminalAnswers(t.partial, buf[:n])
+		t.partial = partial
+		t.graphicsOK = t.graphicsOK || graphicsOK
+		if answered && t.answered != nil {
+			close(t.answered)
+			t.answered = nil
+		}
+		t.queue = append(t.queue, parseKeys(keys)...)
 		t.eof = t.eof || err != nil
 		t.mu.Unlock()
 		select {
@@ -250,6 +290,12 @@ func (t *tui) giveBack() {
 		t.restore = nil
 	}
 	fmt.Fprint(t.out, "\x1b[?25h\x1b[?1007l\x1b[?1049l")
+	picturesMu.Lock()
+	if picturesOn {
+		forgetPictures(t.out)
+		picturesOn = false
+	}
+	picturesMu.Unlock()
 }
 
 // close returns to the normal screen and leaves the checklist there.
@@ -476,9 +522,17 @@ func (t *tui) checklistFor(width, room int) []string {
 // titleLockup is the mark with the title beside it, over a page in a terminal too narrow for the panel.
 func titleLockup(subtitle string) []string {
 	text := map[int]string{1: ansiBold + "Context Drop" + ansiReset, 2: ansiGray + subtitle + ansiReset}
+	if showingPictures() {
+		// The title starts two cells past the drop, about the height of the blank line under it, so the
+		// drop has as much room to its right as below.
+		lines := lockupDrop.placeholderRows()
+		for i, s := range text {
+			lines[i] += "  " + s
+		}
+		return append(lines, "")
+	}
 	var lines []string
-	for i, row := range markSmall {
-		line := ansiSilver + padRight(row, markWidth(markSmall)) + ansiReset
+	for i, line := range markRows(markSmall) {
 		if s, ok := text[i]; ok {
 			line += "   " + s
 		}
@@ -495,11 +549,7 @@ func titlePanel(width, height int, subtitle string) []string {
 		if inner < markWidth(mark)+2 || height-2 < len(mark)+4 {
 			continue
 		}
-		var with []string
-		for _, row := range mark {
-			with = append(with, ansiSilver+padRight(row, markWidth(mark))+ansiReset)
-		}
-		content = append(append(with, ""), content...)
+		content = append(append(markRows(mark), ""), content...)
 		break
 	}
 	center := func(text string) string {
@@ -604,9 +654,16 @@ func scrollToFocus(page []string, rows int) []string {
 	if start+room >= len(body) {
 		window, start = room, max(len(body)-room, 0)
 	}
-	if start > 0 {
-		above = ansiGray + "  ↑ more" + ansiReset
+	if start == 0 {
+		// Nothing is above, so the line that would say so goes to the list: a page at its top starts
+		// right under the title, as one that fits does.
+		if len(body) <= room+1 {
+			return append(append(body, ""), keys...)
+		}
+		shown := append(slices.Clone(body[:room]), ansiGray+"  ↓ more"+ansiReset)
+		return append(append(shown, ""), keys...)
 	}
+	above = ansiGray + "  ↑ more" + ansiReset
 	shown := append([]string{above}, body[start:min(start+window, len(body))]...)
 	if start+window < len(body) && window < room {
 		shown = append(shown, ansiGray+"  ↓ more"+ansiReset)
@@ -619,7 +676,17 @@ var ansiSequence = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]|\x1b\\][^\x1b]*\x
 func stripANSI(s string) string { return ansiSequence.ReplaceAllString(s, "") }
 
 // visibleWidth counts the cells a styled line takes.
-func visibleWidth(s string) int { return utf8.RuneCountInString(stripANSI(s)) }
+// A combining mark takes no cell of its own, which counts the marks under a picture's placeholder cells
+// (icons.go) right.
+func visibleWidth(s string) int {
+	n := 0
+	for _, r := range stripANSI(s) {
+		if !unicode.Is(unicode.Mn, r) {
+			n++
+		}
+	}
+	return n
+}
 
 func padRight(s string, width int) string {
 	return s + strings.Repeat(" ", max(width-visibleWidth(s), 0))
@@ -632,6 +699,7 @@ func clipANSI(line string, width int) string {
 	}
 	var out strings.Builder
 	visible := 0
+	kept := false
 	for i := 0; i < len(line); {
 		if loc := ansiSequence.FindStringIndex(line[i:]); loc != nil && loc[0] == 0 {
 			out.WriteString(line[i : i+loc[1]])
@@ -639,9 +707,18 @@ func clipANSI(line string, width int) string {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(line[i:])
-		if visible < width {
+		switch {
+		case unicode.Is(unicode.Mn, r):
+			// A combining mark goes with the character before it, kept or not.
+			if kept {
+				out.WriteRune(r)
+			}
+		case visible < width:
 			out.WriteRune(r)
 			visible++
+			kept = true
+		default:
+			kept = false
 		}
 		i += size
 	}
@@ -885,8 +962,8 @@ func (p *inputPage) key(k keyPress) nav {
 type checkItem struct {
 	// heading starts a group with a bold title above this item.
 	heading string
-	// mark is drawn between the circle and the label: a harness's own.
-	mark, label string
+	// agent is the harness whose mark is drawn between the box and the label (agentMark).
+	agent, label string
 	// note follows the label in gray.
 	note    string
 	checked bool
@@ -946,8 +1023,8 @@ func (p *checkPage) lines(width int) []string {
 			label = ansiGray + label + ansiReset
 		}
 		line := cursorMark(i == p.cursor) + checkBox(it) + " "
-		if it.mark != "" {
-			line += it.mark + " "
+		if m := agentMark(it.agent); m != "" {
+			line += m
 		}
 		line += label
 		if room := width - visibleWidth(line) - 2; it.note != "" && room > 8 {
