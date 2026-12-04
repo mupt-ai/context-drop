@@ -1048,6 +1048,8 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
+	style := e.host.Style(org)
+	text = pool.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
 	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
 	// answer says it.
@@ -1069,6 +1071,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
 		member.Name, where, ev.Text)
+	question = pool.WithStyle(question, style) // a copy answers in the org's style too
 	who := member.Name + " on Slack"
 	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
 	type reached struct {

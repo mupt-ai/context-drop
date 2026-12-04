@@ -558,6 +558,7 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	}
 	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: cdrop reply %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
+	text = pool.WithStyle(text, e.host.Style(org))
 	for _, id := range rt.Agents {
 		if perr := e.host.Deliver(ctx, org, id, text, who+" on Linear"); perr != nil {
 			e.host.Log().Info("linear delivery failed", "org", org, "agent", id, "err", perr.Message)

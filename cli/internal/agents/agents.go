@@ -278,7 +278,7 @@ func isCLI(command string) bool {
 var CLICommands = []string{
 	"setup", "list", "ls", "read", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
 	"machines", "join", "init", "daemon", "leave", "linear", "slack", "deploy", "mods", "call", "update",
-	"uninstall", "version", "mcp", "briefing", "help", "completion",
+	"style", "uninstall", "version", "mcp", "briefing", "help", "completion",
 }
 
 // LauncherKind reports whether command is the CLI starting an agent in its own terminal, and which

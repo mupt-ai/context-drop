@@ -484,6 +484,7 @@ func (s *Server) registerPhotos(mux *http.ServeMux) {
 	mux.HandleFunc(publicMachinePhotoRoute, s.handlePublicMachinePhoto)
 	s.registerOrgPhotos(mux)
 	s.registerOrgNames(mux)
+	s.registerStyle(mux)
 }
 
 // machinePhotosFor fills in, on the console's list of an org's machines, the picture each shows and

@@ -487,6 +487,19 @@
             <div><dt>Photo</dt><dd class="org-photo-acts"><button type="button" class="link-btn" id="org-photo-change">Upload</button><button type="button" class="link-btn" id="org-photo-remove" hidden>Remove</button></dd></div>
           </dl>
         </section>
+        <section class="settings-card" aria-labelledby="style-title">
+          <div class="heading"><h2 id="style-title">How Agents Write to People</h2></div>
+          <p class="org-card-sub">Every agent in the org is told this when it messages a person on Slack or Linear. Say what you want: the length, the tone, the format, what to lead with. Agents that are running pick a change up within a minute.</p>
+          <form class="style-form" id="style-form">
+            <label class="sr-only" for="style-input">How agents write to people</label>
+            <textarea class="input style-input" id="style-input" rows="7" maxlength="2000"></textarea>
+            <div id="style-error" class="notice error" role="alert" hidden></div>
+            <div class="org-card-actions">
+              <button type="submit" class="btn primary sm" id="style-save">Save Changes</button>
+              <button type="button" class="btn ghost sm" id="style-reset" hidden>Reset to Default</button>
+            </div>
+          </form>
+        </section>
         <section class="settings-card danger-card" id="delete-org" hidden>
           <div class="heading">
             <h2>Danger Zone</h2>

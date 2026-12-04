@@ -90,8 +90,10 @@
 .settings-card > .btn { justify-self: start; }
 /* The org's Settings, after the Dari console's: one card with the name (and a pencil) over a list of
    facts, and a red-edged Danger Zone. */
-.settings-stack { display: grid; gap: 24px; max-width: 720px; }
-.settings-stack > .settings-card { margin-top: 0; }
+.settings-stack { display: grid; gap: 24px; max-width: 720px; margin: 0 auto; }
+.settings-stack > .settings-card { margin-top: 0; max-width: none; }
+/* The org Settings page keeps its heading over the same column the cards fill. */
+#v-org-settings .page-head { max-width: 720px; margin-left: auto; margin-right: auto; }
 .org-card { gap: 0; padding: 0; overflow: hidden; }
 .org-card-top { display: flex; align-items: center; gap: 14px; padding: 20px; }
 .org-photo-btn { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
@@ -114,6 +116,8 @@
 .org-photo-acts { display: flex; gap: 14px; }
 .link-btn { padding: 0; border: 0; background: none; font: inherit; color: hsl(var(--foreground)); cursor: pointer; text-decoration: underline; text-decoration-color: hsl(var(--faint)); text-underline-offset: 3px; }
 .link-btn:hover { text-decoration-color: currentColor; }
+.style-form { display: grid; gap: 12px; }
+.input.style-input { height: auto; min-height: 120px; padding: 8px 12px; line-height: 20px; resize: vertical; }
 .danger-card { border-color: hsl(var(--destructive) / 0.4); }
 .danger-card h2 { color: hsl(var(--destructive)); }
 .danger-card > .btn { justify-self: start; }
