@@ -102,8 +102,8 @@ func TestStartFailsWhenTheAppTakesThePromptButNoSessionAppears(t *testing.T) {
 	}
 }
 
-// startingRemote is a daemon that starts agents, whose new agent has answered its first prompt by the time
-// it is read. ignores makes it start them its own way, as a machine behind an older server does.
+// startingRemote is a daemon that starts agents, whose new agent answers its first prompt a moment after it
+// starts. ignores makes it start them its own way, as a machine behind an older server does.
 type startingRemote struct {
 	remoteMachine
 	ignores bool
@@ -114,11 +114,17 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.started = append(r.started, in)
-	now := time.Now().UTC()
-	r.entries = append(r.entries,
-		pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
-		pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
-	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != ""}
+	cursor := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		now := time.Now().UTC()
+		r.entries = append(r.entries,
+			pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
+			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+	}()
+	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Cursor: cursor}
 	if !r.ignores {
 		res.Applied = in.Names()
 	}
@@ -142,7 +148,12 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// devbox starts agents; mini runs a daemon from before StartOptions, which cannot start them so.
-	devbox := &startingRemote{}
+	// devbox's agent resumes a session that was already asked the same thing and answered it.
+	earlier := time.Now().UTC().Add(-time.Hour)
+	devbox := &startingRemote{remoteMachine: remoteMachine{entries: []pool.Entry{
+		{Type: "user", Text: "fix the build", Time: earlier.Format(time.RFC3339Nano)},
+		{Type: "assistant", Text: "old answer", Time: earlier.Add(time.Second).Format(time.RFC3339Nano)},
+	}}}
 	for name, local := range map[string]pool.Local{"devbox": devbox, "mini": &remoteMachine{}} {
 		m, err := pool.Join(ctx, nil, srv.URL, token, name)
 		if err != nil {
@@ -165,10 +176,12 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 			break
 		}
 	}
-	if err != nil || strings.TrimSpace(id) != "devbox/cx-00000003" || !strings.Contains(said, "done: fix the build") {
+	// The reply is to this start's prompt, not the earlier answer to the same words.
+	if err != nil || strings.TrimSpace(id) != "devbox/cx-00000003" || !strings.Contains(said, "done: fix the build") || strings.Contains(said, "old answer") {
 		t.Fatalf("start = %q, %v\n%s", id, err, said)
 	}
-	want := pool.StartOptions{Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: 2 * time.Minute}
+	appear := 2 * time.Minute
+	want := pool.StartOptions{Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
 	devbox.mu.Lock()
 	started := devbox.started
 	devbox.mu.Unlock()
@@ -182,6 +195,16 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	}
 	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--timeout", "1h"); err == nil || !strings.Contains(err.Error(), "at most 10m") {
 		t.Fatalf("--timeout 1h: %v", err)
+	}
+	// --timeout 0 goes as asked (do not wait), not as the machine's own minute.
+	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--timeout", "0"); err != nil {
+		t.Fatalf("--timeout 0: %v", err)
+	}
+	devbox.mu.Lock()
+	last := devbox.started[len(devbox.started)-1].Timeout
+	devbox.mu.Unlock()
+	if last == nil || *last != 0 {
+		t.Fatalf("--timeout 0 reached devbox as %v", last)
 	}
 
 	// Options that did not get there make no false success, whichever side is old.

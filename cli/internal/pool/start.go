@@ -29,6 +29,9 @@ func StartWaitFor(timeout time.Duration) time.Duration {
 	return max(StartWait, min(timeout, MaxStartTimeout)+2*time.Minute)
 }
 
+// startLeeway is how long before an agent starts its StartResult.Cursor is.
+const startLeeway = 2 * time.Second
+
 // The calls that start an agent on a daemon. CallStartWith is CallStart with StartOptions: a daemon from
 // before them answers it unsupported, so it never starts an agent its own way when the caller asked for
 // another.
@@ -52,8 +55,9 @@ type StartOptions struct {
 	Pane    string `json:"pane,omitempty"`
 	// Args go to the agent after its command.
 	Args []string `json:"args,omitempty"`
-	// Timeout bounds the wait for the agent to appear, up to MaxStartTimeout.
-	Timeout time.Duration `json:"timeout,omitempty"`
+	// Timeout bounds the wait for the agent to appear, up to MaxStartTimeout; nil is the machine's own.
+	// Zero, as a local `start --timeout 0`, does not wait.
+	Timeout *time.Duration `json:"timeout,omitempty"`
 }
 
 // Names are the options set, by the words StartResult.Applied uses: in, command, session, window, pane,
@@ -65,13 +69,21 @@ func (o StartOptions) Names() []string {
 		set  bool
 	}{
 		{"in", o.In != ""}, {"command", o.Command != ""}, {"session", o.Session != ""}, {"window", o.Window != ""},
-		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout > 0},
+		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout != nil},
 	} {
 		if f.set {
 			names = append(names, f.name)
 		}
 	}
 	return names
+}
+
+// AppearWithin is the timeout asked for, zero when none is.
+func (o StartOptions) AppearWithin() time.Duration {
+	if o.Timeout == nil {
+		return 0
+	}
+	return *o.Timeout
 }
 
 // At is where in the multiplexer the options open the agent.
@@ -109,6 +121,10 @@ type StartResult struct {
 	// Applied names the StartOptions the agent was started with (StartOptions.Names). A machine or
 	// server from before them leaves out what it did not pass on or use, which the caller checks.
 	Applied []string `json:"applied,omitempty"`
+	// Cursor is a read cursor (ReadOptions.After) from just before the agent started, in the starting
+	// machine's clock: a read after it leaves out what a resumed session said before, so a wait for the
+	// reply to Prompt cannot take an earlier answer to the same words.
+	Cursor string `json:"cursor,omitempty"`
 }
 
 // LocalStart is the input of a "start" or "start_with" call to a daemon.
@@ -249,17 +265,20 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		providers = agents.Providers
 	}
 	timeout := m.StartTimeout
-	if in.Timeout > 0 {
-		timeout = min(in.Timeout, MaxStartTimeout)
-	}
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
+	if in.Timeout != nil {
+		timeout = min(max(*in.Timeout, 0), MaxStartTimeout)
+	}
+	// A transcript entry has the time it was written, here; a couple of seconds' leeway covers an agent
+	// that keeps whole seconds, and no earlier turn of a session can be that new.
+	cursor := time.Now().Add(-startLeeway).UTC().Format(time.RFC3339Nano)
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
 		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: in.Args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
-	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
+	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names(), Cursor: cursor}
 	if err != nil {
 		return out, Errorf("start_failed", "%v", err)
 	}

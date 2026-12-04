@@ -74,7 +74,8 @@ func newStartCommand() *cobra.Command {
 					// Only what is named here goes: that machine's own config picks the rest, not this one's.
 					opts := pool.StartOptions{In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
 					if cmd.Flags().Changed("timeout") {
-						opts.Timeout = timeout
+						// Set, even to zero (do not wait), it is this command's, not that machine's minute.
+						opts.Timeout = &timeout
 					}
 					return startRemote(cmd, m, pool.StartRequest{
 						Machine: machine, Kind: kind, Dir: dir, Name: name, Prompt: prompt, Trust: trust,
@@ -224,8 +225,8 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 	if agents.LaunchApp(req.In) != "" {
 		return fmt.Errorf("--in %s opens an app, which needs someone at %s; start it there, or in %s", req.In, req.Machine, strings.Join(agents.Multiplexers, ", "))
 	}
-	if req.Timeout > pool.MaxStartTimeout {
-		return fmt.Errorf("--timeout with --machine is at most %s", pool.MaxStartTimeout)
+	if t := req.AppearWithin(); t < 0 || t > pool.MaxStartTimeout {
+		return fmt.Errorf("--timeout with --machine is from 0 to at most %s", pool.MaxStartTimeout)
 	}
 	if req.Dir != "" && !strings.HasPrefix(req.Dir, "/") {
 		return fmt.Errorf("--cwd must be an absolute path on %s", req.Machine)
@@ -285,8 +286,10 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 		case res.Status != agents.LaunchRegistered:
 			return fmt.Errorf("%s is %s, so there is no reply to wait for yet", res.ID, res.Status)
 		}
-		// A new agent has nothing before its first prompt, so its whole transcript is read.
-		if err := orgWaitReply(cmd, pool.Client{Membership: m}, res.ID, req.Prompt, "", waitTimeout, cmd.ErrOrStderr()); err != nil {
+		// Only what the agent said after it started counts, so a resumed session's earlier answer to the
+		// same words is not taken for this one. A machine from before Cursor started a new session (it
+		// took no agent arguments), which has nothing earlier, so all of it is read.
+		if err := orgWaitReply(cmd, pool.Client{Membership: m}, res.ID, req.Prompt, res.Cursor, waitTimeout, cmd.ErrOrStderr()); err != nil {
 			return err
 		}
 	}

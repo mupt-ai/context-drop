@@ -100,7 +100,9 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	own := Machine{Name: "devbox", LaunchIn: "herdr", LaunchCommand: "own {agent}", StartTimeout: 20 * time.Millisecond}
 
 	m, ran := tmuxMachine(t, own)
-	opts := StartOptions{In: "tmux", Command: "dari {agent}", Session: "work", Args: []string{"--model", "opus"}, Timeout: 30 * time.Millisecond}
+	appear := 30 * time.Millisecond
+	opts := StartOptions{In: "tmux", Command: "dari {agent}", Session: "work", Args: []string{"--model", "opus"}, Timeout: &appear}
+	before := time.Now()
 	res, err := m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix", StartOptions: opts})
 	if err != nil || res.Status != agents.LaunchNotRegistered {
 		t.Fatalf("start = %+v, %v", res, err)
@@ -111,6 +113,22 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	}
 	if !slices.Equal(res.Applied, []string{"in", "command", "session", "args", "timeout"}) {
 		t.Fatalf("applied = %q", res.Applied)
+	}
+	// A wait for the reply reads from just before the agent started.
+	if cursor, err := time.Parse(time.RFC3339Nano, res.Cursor); err != nil || cursor.After(before) || before.Sub(cursor) > 5*time.Second {
+		t.Fatalf("cursor = %q, started at %s", res.Cursor, before)
+	}
+
+	// --timeout 0 does not wait, as it does not on the caller's own machine, rather than taking the
+	// machine's own wait.
+	slow := own
+	slow.StartTimeout = time.Minute
+	m, _ = tmuxMachine(t, slow)
+	zero := time.Duration(0)
+	start := time.Now()
+	res, err = m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, StartOptions: StartOptions{In: "tmux", Timeout: &zero}})
+	if err != nil || res.Status != agents.LaunchStarted || !slices.Contains(res.Applied, "timeout") || time.Since(start) > 10*time.Second {
+		t.Fatalf("start --timeout 0 = %+v, %v after %s", res, err, time.Since(start))
 	}
 
 	// Left out, they are the machine's own: its launch_command, and here its tmux.

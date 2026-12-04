@@ -819,11 +819,11 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 			replyTo = c.machine + "/" + in.Agent
 		}
 	}
-	if in.Timeout < 0 || in.Timeout > pool.MaxStartTimeout {
+	if t := in.AppearWithin(); t < 0 || t > pool.MaxStartTimeout {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to appear must be between 0 and %s", pool.MaxStartTimeout))
 		return
 	}
-	wait := pool.StartWaitFor(in.Timeout)
+	wait := pool.StartWaitFor(in.AppearWithin())
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
 	// The machine decides who may start agents on it: by its owner, by machine, or by person.
 	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
