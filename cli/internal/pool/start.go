@@ -286,7 +286,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	out.Sent = atLaunch && in.Prompt != ""
 	// On its command line the prompt is in the transcript as soon as there is one, so it cannot be counted
 	// apart from an earlier copy. A new session holds none; one the arguments may resume could.
-	out.PriorUnknown = atLaunch && in.Prompt != "" && mayResume(in.Args)
+	out.PriorUnknown = atLaunch && in.Prompt != "" && mayResume(kind, in.Args)
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
 			return out, Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
@@ -361,11 +361,19 @@ func priorSent(entries []Entry, prompt string, readErr error) (int, error) {
 	return 0, readErr
 }
 
-// mayResume reports whether agent arguments can open a session that already has a history.
-func mayResume(args []string) bool {
+// resumeArgs are the arguments that can open a session that already has a history, for the agents that take
+// their prompt on the command line. Codex resumes only through its resume and fork commands, which do not
+// take the prompt at launch, and its -c and -s are config and sandbox, so it has none here.
+var resumeArgs = map[string][]string{
+	agents.OpenCode:    {"-c", "--continue", "-s", "--session", "--fork"},
+	agents.Antigravity: {"-c", "--continue", "-r", "--resume", "--conversation"},
+}
+
+// mayResume reports whether these arguments can make an agent of this kind open a session with a history.
+func mayResume(kind string, args []string) bool {
 	for _, a := range args {
 		name, _, _ := strings.Cut(a, "=")
-		if slices.Contains([]string{"-c", "-r", "-s", "--continue", "--resume", "--session", "--fork", "--fork-session", "resume", "continue", "fork"}, name) {
+		if slices.Contains(resumeArgs[kind], name) {
 			return true
 		}
 	}

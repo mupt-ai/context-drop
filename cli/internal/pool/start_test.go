@@ -195,9 +195,21 @@ func TestWhatASessionHeldBeforeThePromptIsCountedOrTheStartFails(t *testing.T) {
 }
 
 func TestArgumentsThatMayResumeASession(t *testing.T) {
-	for args, want := range map[string]bool{"--model fast": false, "": false, "--continue": true, "resume --last": true, "--session=ses_1": true, "-r": true} {
-		if got := mayResume(strings.Fields(args)); got != want {
-			t.Errorf("mayResume(%q) = %v", args, got)
+	for _, c := range []struct {
+		kind, args string
+		want       bool
+	}{
+		{agents.OpenCode, "--model fast", false},
+		{agents.OpenCode, "", false},
+		{agents.OpenCode, "--continue", true},
+		{agents.OpenCode, "--session=ses_1", true},
+		{agents.OpenCode, "-s ses_1", true},
+		{agents.Antigravity, "-r", true},
+		// Codex's -c is a config override and -s its sandbox: neither resumes a session.
+		{agents.Codex, "-c model=fast -s read-only", false},
+	} {
+		if got := mayResume(c.kind, strings.Fields(c.args)); got != c.want {
+			t.Errorf("mayResume(%s, %q) = %v", c.kind, c.args, got)
 		}
 	}
 }
