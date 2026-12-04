@@ -507,18 +507,52 @@ func shareFolderTarget(out io.Writer, n *network, sessions []agents.Session, tar
 	return nil
 }
 
+// byAgent puts sessions of the same harness together, harnesses in the order they first appear and
+// sessions in their own order within one.
+func byAgent(sessions []agents.Session) []agents.Session {
+	var kinds []string
+	groups := map[string][]agents.Session{}
+	for _, s := range sessions {
+		if _, ok := groups[s.Agent]; !ok {
+			kinds = append(kinds, s.Agent)
+		}
+		groups[s.Agent] = append(groups[s.Agent], s)
+	}
+	var out []agents.Session
+	for _, k := range kinds {
+		out = append(out, groups[k]...)
+	}
+	return out
+}
+
 // agentItems are a machine's live agents as a checklist: each with its harness's mark, name, folder,
 // and status, checked when it is on the network. One the machine shares anyway shows why and stays.
 func agentItems(n *network, sessions []agents.Session) []*checkItem {
 	var items []*checkItem
 	for _, s := range sessions {
-		it := &checkItem{mark: harnessMarks[s.Agent], label: s.ID}
+		it := &checkItem{agent: s.Agent, label: s.ID}
 		// was is whether it was added by hand, which is what checking and unchecking it changes.
 		it.was = slices.Contains(n.ids(), s.ID)
 		setAgentItem(it, n, s, it.was)
 		items = append(items, it)
 	}
 	return items
+}
+
+// agentHeadings are the headings over agents byAgent grouped, one for each agent's line: on the first
+// of each harness its name and how many it has, like "Claude Code · 34", and on the rest none.
+func agentHeadings(sessions []agents.Session) []string {
+	count := map[string]int{}
+	for _, s := range sessions {
+		count[s.Agent]++
+	}
+	headings := make([]string, len(sessions))
+	for i, s := range sessions {
+		if i == 0 || sessions[i-1].Agent != s.Agent {
+			headings[i] = firstNonEmptyString(harnessNames[s.Agent], s.Agent) + ansiReset + ansiGray + fmt.Sprintf(" · %d", count[s.Agent])
+		}
+	}
+	return headings
 }
 
 // setAgentItem draws an agent's line for what the machine shares now: checked as added says, or
@@ -583,7 +617,7 @@ func addFolderPage() *inputPage {
 // runSharePicker is `cdrop share` at a terminal: the folders this machine shares and its agents,
 // to check and uncheck. A folder's agents show as shared while it is checked.
 func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.Index) error {
-	sessions := topLevel(idx.Sessions)
+	sessions := byAgent(topLevel(idx.Sessions))
 	if len(sessions) == 0 && len(n.folders) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No agents are running on this machine. Start one, then run `cdrop share` again; from inside an agent, `cdrop share self`. `cdrop share DIR` shares every agent that works in a folder.")
 		return nil
@@ -601,6 +635,7 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 	}
 	addFolder := &checkItem{label: "Add a folder…", action: true}
 	agentLines := agentItems(n, sessions)
+	headings := agentHeadings(sessions)
 	added := make([]bool, len(sessions)) // whether each agent is checked itself, kept while its folder fixes its line
 	for i, it := range agentLines {
 		added[i] = it.was
@@ -625,15 +660,12 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 			if it := agentLines[i]; !it.locked {
 				added[i] = it.checked
 			}
-			agentLines[i].heading = ""
+			agentLines[i].heading = headings[i]
 			setAgentItem(agentLines[i], n, s, added[i])
 		}
 		addFolder.heading = ""
 		p.items = append(append(slices.Clone(folderItems), addFolder), agentLines...)
 		p.items[0].heading = "Folders"
-		if len(agentLines) > 0 {
-			agentLines[0].heading = "Agents"
-		}
 	}
 	p.changed = layout
 	layout()
