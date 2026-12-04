@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes the CLI and deploys contextdrop.dev. Run it by hand from main to cut a prod deploy: it tags
-# main with the next version, publishes that and deploys it. If main already carries a version tag, it
+# main with the next version once its tests pass, publishes that and deploys it. If main already carries a version tag, it
 # only redeploys. Pushing a `v*` tag yourself does the same for that tag.
 on:
   push:
@@ -16,6 +16,11 @@ on:
 
 permissions:
   contents: write
+
+# One at a time: a second run waits, then finds the first one's tag and release.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   tag:
@@ -33,6 +38,7 @@ jobs:
         id: tag
         env:
           BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -45,28 +51,28 @@ jobs:
             exit 1
           fi
 
-          versions='v[0-9]*.[0-9]*.[0-9]*'
-          here="$(git tag --points-at HEAD --list "$versions" --sort=-v:refname | head -n 1)"
+          versions() { git tag "$@" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r || true; }
+          here="$(versions --points-at HEAD | head -n 1)"
           if [ -n "$here" ]; then
-            echo "main is already $here; redeploying it."
             echo "tag=$here" >> "$GITHUB_OUTPUT"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
+            # A tag without its release is a publish that failed partway: finish it instead of deploying.
+            if gh release view "$here" > /dev/null 2>&1; then
+              echo "main is already $here; redeploying it."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
 
-          latest="$(git tag --list "$versions" --sort=-v:refname | head -n 1)"
+          latest="$(versions | head -n 1)"
           IFS=. read -r major minor patch <<< "${latest#v}"
           case "$BUMP" in
             major) major=$((major + 1)); minor=0; patch=0 ;;
             minor) minor=$((minor + 1)); patch=0 ;;
             patch) patch=$((patch + 1)) ;;
           esac
-          next="v$major.$minor.$patch"
-
-          # A tag pushed with the workflow's own token starts no second run, so this run publishes it.
-          git tag "$next"
-          git push origin "$next"
-          echo "tag=$next" >> "$GITHUB_OUTPUT"
+          echo "tag=v$major.$minor.$patch" >> "$GITHUB_OUTPUT"
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
   release:
@@ -114,6 +120,16 @@ jobs:
           build linux arm64 linux arm64
 
           (cd dist && sha256sum *.tar.gz > "context-drop_${version}_checksums.txt")
+
+      # Only once the tests pass and the archives build, so a tag on main is always a tested commit. A tag
+      # pushed with the workflow's own token starts no second run, so this run publishes it.
+      - name: Tag main
+        if: github.ref_type != 'tag'
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
 
       - name: Publish GitHub release
         env:
