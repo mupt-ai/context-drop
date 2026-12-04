@@ -223,3 +223,25 @@ func TestSetupLeavesAServiceOnTheOldNameWhenThatIsTheBinary(t *testing.T) {
 		t.Fatalf("the service runs %q (%v), want %s", argv, err, legacy)
 	}
 }
+
+// A service that runs a context-drop elsewhere, some other binary than this cdrop, stays on it.
+func TestSetupLeavesAServiceOnAnotherBinaryNamedContextDrop(t *testing.T) {
+	f, _, _ := joinedMachine(t)
+	other := f.path("elsewhere/context-drop")
+	os.MkdirAll(filepath.Dir(other), 0o755)
+	if err := os.WriteFile(other, []byte("another build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return other, nil }
+	if _, err := installService(nil); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	out, stderr, err := executeRoot(t, "setup", "--yes", "--no-agents")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s%s", err, out, stderr)
+	}
+	if argv, _, err := serviceArgv(); err != nil || len(argv) == 0 || argv[0] != other {
+		t.Fatalf("the service runs %q (%v), want %s", argv, err, other)
+	}
+}

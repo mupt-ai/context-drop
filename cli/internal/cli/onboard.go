@@ -274,14 +274,23 @@ func (p *setupPlan) daemonArgs() (args []string, change bool, err error) {
 	return args, !slices.Equal(args, p.state.args) || p.state.runsLegacyName(), nil
 }
 
-// runsLegacyName reports whether the service runs the binary by its name from before cdrop when it can
-// run cdrop, as a service installed then does until setup writes it again.
+// runsLegacyName reports whether the service runs this binary by its name from before cdrop, through
+// the context-drop link left beside it, as a service installed then does until setup writes it again.
+// A context-drop that is some other binary is not this one's to replace.
 func (st machineState) runsLegacyName() bool {
 	if filepath.Base(st.exe) != update.LegacyName {
 		return false
 	}
 	exe, err := daemonExe()
-	return err == nil && exe != st.exe
+	if err != nil || exe == st.exe || filepath.Base(exe) != "cdrop" {
+		return false
+	}
+	old, err := os.Stat(st.exe)
+	if err != nil {
+		return false
+	}
+	self, err := os.Stat(exe)
+	return err == nil && os.SameFile(old, self)
 }
 
 // sharedFolders are the folders the machine should share, as absolute paths, and whether that is a
