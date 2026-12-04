@@ -591,6 +591,34 @@ func TestFollowReadsFreshProcessTableSoANewLauncherIsNotPruned(t *testing.T) {
 	}
 }
 
+// An older launcher above the new one holds the session too, and comes first in the file. It does not
+// keep the newer launcher's resume off the network.
+func TestFollowReSharesUnderANewLauncherBelowAnOlderOne(t *testing.T) {
+	home, ctx := t.TempDir(), context.Background()
+	t0 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	if err := FollowProcess(home, SharedProcess{PID: 10, Started: t0.Add(-time.Minute), Added: t0.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveShared(home, func(string) bool { return false }, t0, SharedChange{Remove: []string{"cc-0000000a"}}); err != nil {
+		t.Fatal(err)
+	}
+	t1 := t0.Add(time.Minute)
+	if err := FollowProcess(home, SharedProcess{PID: 20, Started: t1, Added: t1}); err != nil {
+		t.Fatal(err)
+	}
+	env := followEnv(
+		agents.Process{PID: 10, PPID: 1, Start: t0.Add(-time.Minute)},
+		agents.Process{PID: 20, PPID: 10, Start: t1},
+		agents.Process{PID: 21, PPID: 20, Start: t1, Command: "claude"},
+	)
+	if err := Follow(ctx, env, nil, agents.Index{Sessions: []agents.Session{session("cc-0000000a", 21)}}, home, t1.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := AddedIDs(home)(); !slices.Equal(got, []string{"cc-0000000a"}) {
+		t.Fatalf("added = %v, want cc-0000000a", got)
+	}
+}
+
 // Explicitly resuming a previously-unshared session under a new launcher (`cdrop <agent> --resume`)
 // puts it back on the network, while a launcher from before the unshare does not.
 func TestFollowReSharesAPreviouslyUnsharedSessionWhenResumedUnderANewLauncher(t *testing.T) {

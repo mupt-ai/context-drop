@@ -162,7 +162,12 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 			if removedAt, takenOff := removed[s.ID]; takenOff {
 				// A session taken off stays off unless a person explicitly resumed it
 				// under a launcher (`context-drop <agent>`) started afterwards.
-				if i < 0 || !f.Processes[i].Launcher || !f.Processes[i].Added.After(removedAt) {
+				// Any such launcher holding it counts, not only the first process that does: an older
+				// launcher above it, or one left over, does not keep the newer one's resume off.
+				i = slices.IndexFunc(f.Processes, func(p SharedProcess) bool {
+					return p.Launcher && p.Added.After(removedAt) && s.PID > 0 && holds(p, s)
+				})
+				if i < 0 {
 					continue
 				}
 				delete(removed, s.ID)
