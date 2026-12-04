@@ -2,6 +2,9 @@ package pool
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -173,5 +176,28 @@ func TestAReplyIsTheOneToThisSendNotAnEarlierIdenticalOne(t *testing.T) {
 	}
 	if got, ok := Reply(old, "fix the build"); !ok || len(got) != 2 {
 		t.Fatalf("Reply with nothing earlier = %+v, %v", got, ok)
+	}
+}
+
+func TestWhatASessionHeldBeforeThePromptIsCountedOrTheStartFails(t *testing.T) {
+	held := []Entry{{Type: "user", Text: "fix the build"}, {Type: "assistant", Text: "done"}}
+	if n, err := priorSent(held, "fix the build", nil); n != 1 || err != nil {
+		t.Fatalf("held = %d, %v", n, err)
+	}
+	// No transcript file yet is a new session, which holds nothing.
+	if n, err := priorSent(nil, "fix the build", fmt.Errorf("read transcript: %w", fs.ErrNotExist)); n != 0 || err != nil {
+		t.Fatalf("new session = %d, %v", n, err)
+	}
+	// Any other failure is not "nothing": the start must not send the prompt on it.
+	if _, err := priorSent(nil, "fix the build", errors.New("permission denied")); err == nil {
+		t.Fatal("an unreadable transcript counted as empty")
+	}
+}
+
+func TestArgumentsThatMayResumeASession(t *testing.T) {
+	for args, want := range map[string]bool{"--model fast": false, "": false, "--continue": true, "resume --last": true, "--session=ses_1": true, "-r": true} {
+		if got := mayResume(strings.Fields(args)); got != want {
+			t.Errorf("mayResume(%q) = %v", args, got)
+		}
 	}
 }

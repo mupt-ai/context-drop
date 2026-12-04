@@ -2,6 +2,8 @@ package pool
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,6 +124,9 @@ type StartResult struct {
 	// resumed session may have been asked the same words), so a wait for the reply counts only a match
 	// beyond them (ReplyAfter). A machine from before it leaves it zero: its session is brand new.
 	Prior int `json:"prior,omitempty"`
+	// PriorUnknown is set when the prompt went on the agent's command line along with arguments that can
+	// resume a session, so what the session held before it cannot be told: there is no reply to wait for.
+	PriorUnknown bool `json:"prior_unknown,omitempty"`
 }
 
 // LocalStart is the input of a "start" or "start_with" call to a daemon.
@@ -279,6 +284,9 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	// Some agents get the prompt on their command line, so it is sent once they launch.
 	atLaunch := agents.PromptAtLaunch(kind, in.Args)
 	out.Sent = atLaunch && in.Prompt != ""
+	// On its command line the prompt is in the transcript as soon as there is one, so it cannot be counted
+	// apart from an earlier copy. A new session holds none; one the arguments may resume could.
+	out.PriorUnknown = atLaunch && in.Prompt != "" && mayResume(in.Args)
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
 			return out, Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
@@ -301,10 +309,11 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		}
 		ps := providers()
 		idx := agents.Discover(ctx, env, ps)
-		// A resumed session may already hold this prompt; the reply to it is a match beyond these.
-		// A session with no transcript yet holds none.
-		if before, err := m.Read(ctx, LocalRead{ID: s.ID, ReadOptions: ReadOptions{All: true}}); err == nil {
-			out.Prior = CountSent(before.Entries, in.Prompt)
+		// A resumed session may already hold this prompt; the reply to it is a match beyond these. If they
+		// cannot be counted, the prompt is not sent: the caller could take an earlier answer for its reply.
+		before, err := m.Read(ctx, LocalRead{ID: s.ID, ReadOptions: ReadOptions{All: true}})
+		if out.Prior, err = priorSent(before.Entries, in.Prompt, err); err != nil {
+			return out, Errorf("start_failed", "started %s, but could not tell what it already held, so the prompt was not sent: %v", out.ID, err)
 		}
 		got, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 		if err != nil {
@@ -338,4 +347,27 @@ func (m Machine) share(ctx context.Context, newEnv func() (*agents.Env, error), 
 		}
 	}
 	return SaveShared(m.Home, func(string) bool { return true }, now, change)
+}
+
+// priorSent is how many messages already hold the prompt, given a read of the session before it is sent. A
+// session with no transcript file yet is a new one, which holds none; any other failure is not an answer.
+func priorSent(entries []Entry, prompt string, readErr error) (int, error) {
+	switch {
+	case readErr == nil:
+		return CountSent(entries, prompt), nil
+	case errors.Is(readErr, fs.ErrNotExist):
+		return 0, nil
+	}
+	return 0, readErr
+}
+
+// mayResume reports whether agent arguments can open a session that already has a history.
+func mayResume(args []string) bool {
+	for _, a := range args {
+		name, _, _ := strings.Cut(a, "=")
+		if slices.Contains([]string{"-c", "-r", "-s", "--continue", "--resume", "--session", "--fork", "--fork-session", "resume", "continue", "fork"}, name) {
+			return true
+		}
+	}
+	return false
 }

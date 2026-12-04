@@ -107,6 +107,8 @@ func TestStartFailsWhenTheAppTakesThePromptButNoSessionAppears(t *testing.T) {
 type startingRemote struct {
 	remoteMachine
 	ignores bool
+	// unknown has it say it cannot tell what a resumed session held.
+	unknown bool
 	started []pool.LocalStart
 }
 
@@ -126,7 +128,7 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 			pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
 			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}()
-	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior}
+	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown}
 	if !r.ignores {
 		res.Applied = in.Names()
 	}
@@ -208,6 +210,18 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	if last == nil || *last != 0 {
 		t.Fatalf("--timeout 0 reached devbox as %v", last)
 	}
+
+	// A machine that cannot tell what a resumed session held says so, and the wait does not guess.
+	devbox.mu.Lock()
+	devbox.unknown = true
+	devbox.mu.Unlock()
+	_, _, err = executeRoot(t, "start", "codex", "--machine", "devbox", "--prompt", "again", "--wait", "--wait-timeout", "2s", "--", "--continue")
+	if err == nil || !strings.Contains(err.Error(), "may have resumed a session") {
+		t.Fatalf("start --wait on a session that may be resumed: %v", err)
+	}
+	devbox.mu.Lock()
+	devbox.unknown = false
+	devbox.mu.Unlock()
 
 	// Options that did not get there make no false success, whichever side is old.
 	devbox.mu.Lock()

@@ -286,9 +286,17 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 		case res.Status != agents.LaunchRegistered:
 			return fmt.Errorf("%s is %s, so there is no reply to wait for yet", res.ID, res.Status)
 		}
-		// A resumed session may already hold the prompt and its answer: only a match beyond the res.Prior
-		// the machine counted when it sent it is this one. A machine from before Prior started a new
-		// session, which holds none, so it is zero.
+		// Every path reads with the count of what the session held before the prompt, never from zero
+		// alone: the machine counts it (res.Prior) right before it sends the prompt, fails the start if it
+		// cannot, and says when it cannot tell (PriorUnknown, a prompt on the command line of an agent
+		// that may resume). A machine from before Prior takes no agent arguments, so its session is new,
+		// holds none, and zero is right.
+		if res.PriorUnknown {
+			if err := printResult(); err != nil {
+				return err
+			}
+			return fmt.Errorf("started %s, but its arguments may have resumed a session, so there is no telling its reply from an earlier one to the same words; read it with `cdrop read %s`", started, res.ID)
+		}
 		if err := orgWaitReply(cmd, pool.Client{Membership: m}, res.ID, req.Prompt, "", res.Prior, waitTimeout, cmd.ErrOrStderr()); err != nil {
 			return err
 		}
