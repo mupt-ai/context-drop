@@ -194,24 +194,22 @@ func TestWhatASessionHeldBeforeThePromptIsCountedOrTheStartFails(t *testing.T) {
 	}
 }
 
-func TestArgumentsThatMayResumeASession(t *testing.T) {
-	for _, c := range []struct {
-		kind, args string
-		want       bool
+func TestASessionHoldingSomethingFromBeforeItsLaunchWasResumed(t *testing.T) {
+	began := time.Date(2026, 12, 3, 10, 0, 5, 400e6, time.UTC)
+	at := func(d time.Duration) string { return began.Add(d).Format(time.RFC3339Nano) }
+	for name, c := range map[string]struct {
+		entries []Entry
+		want    bool
 	}{
-		{agents.OpenCode, "--model fast", false},
-		{agents.OpenCode, "", false},
-		{agents.OpenCode, "--continue", true},
-		{agents.OpenCode, "--session=ses_1", true},
-		{agents.OpenCode, "-s ses_1", true},
-		{agents.Antigravity, "-r", true},
-		// Codex's -c is a config override and -s its sandbox: neither resumes a session.
-		{agents.Codex, "-c model=fast -s read-only", false},
-		// Its resume command may follow global flags, where it still gets the prompt at launch.
-		{agents.Codex, "-m fast resume --last", true},
+		"nothing yet":      {nil, false},
+		"only this launch": {[]Entry{{Type: "user", Text: "fix the build", Time: at(2 * time.Second)}, {Type: "assistant", Text: "done", Time: at(3 * time.Second)}}, false},
+		// An agent that records whole seconds stamps its first line in the second the launch began.
+		"the same second":  {[]Entry{{Type: "user", Text: "fix the build", Time: began.Truncate(time.Second).Format(time.RFC3339)}}, false},
+		"an earlier turn":  {[]Entry{{Type: "user", Text: "fix the build", Time: at(-time.Hour)}, {Type: "user", Text: "fix the build", Time: at(2 * time.Second)}}, true},
+		"no time to go by": {[]Entry{{Type: "user", Text: "fix the build"}}, true},
 	} {
-		if got := mayResume(c.kind, strings.Fields(c.args)); got != c.want {
-			t.Errorf("mayResume(%s, %q) = %v", c.kind, c.args, got)
+		if got := heldBefore(c.entries, began); got != c.want {
+			t.Errorf("%s: heldBefore = %v", name, got)
 		}
 	}
 }

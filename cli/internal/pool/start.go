@@ -124,8 +124,9 @@ type StartResult struct {
 	// resumed session may have been asked the same words), so a wait for the reply counts only a match
 	// beyond them (ReplyAfter). A machine from before it leaves it zero: its session is brand new.
 	Prior int `json:"prior,omitempty"`
-	// PriorUnknown is set when the prompt went on the agent's command line along with arguments that can
-	// resume a session, so what the session held before it cannot be told: there is no reply to wait for.
+	// PriorUnknown is set when the prompt went on the agent's command line and the session it started
+	// holds something from before the launch (its arguments resumed one) or could not be read, so an
+	// earlier copy of the prompt cannot be told from this one: there is no reply to wait for.
 	PriorUnknown bool `json:"prior_unknown,omitempty"`
 }
 
@@ -273,6 +274,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if in.Timeout != nil {
 		timeout = min(max(*in.Timeout, 0), MaxStartTimeout)
 	}
+	began := time.Now()
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
 		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: in.Args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
@@ -284,9 +286,6 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	// Some agents get the prompt on their command line, so it is sent once they launch.
 	atLaunch := agents.PromptAtLaunch(kind, in.Args)
 	out.Sent = atLaunch && in.Prompt != ""
-	// On its command line the prompt is in the transcript as soon as there is one, so it cannot be counted
-	// apart from an earlier copy. A new session holds none; one the arguments may resume could.
-	out.PriorUnknown = atLaunch && in.Prompt != "" && mayResume(kind, in.Args)
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
 			return out, Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
@@ -301,6 +300,14 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if res.Status != agents.LaunchRegistered {
 		// The agent is up and shared; the caller gets its ID and sees Sent is false.
 		return out, nil
+	}
+	if in.Prompt != "" && atLaunch && len(in.Args) > 0 {
+		// On its command line the prompt is in the transcript as soon as there is one, so it cannot be
+		// counted apart from an earlier copy. A new session holds none, but arguments can resume one, and
+		// what they mean is the agent's to say; the session itself shows it, by holding something from
+		// before this launch.
+		held, err := m.Read(ctx, LocalRead{ID: s.ID, ReadOptions: ReadOptions{All: true}})
+		out.PriorUnknown = (err != nil && !errors.Is(err, fs.ErrNotExist)) || heldBefore(held.Entries, began)
 	}
 	if in.Prompt != "" && !atLaunch {
 		env, err := newEnv()
@@ -361,20 +368,22 @@ func priorSent(entries []Entry, prompt string, readErr error) (int, error) {
 	return 0, readErr
 }
 
-// resumeArgs are the arguments that can open a session that already has a history, for the agents that take
-// their prompt on the command line. Codex resumes through its resume and fork commands, which may follow
-// its global flags (`codex -m x resume`) and then still get the prompt; its -c and -s are config and sandbox.
-var resumeArgs = map[string][]string{
-	agents.Codex:       {"resume", "fork"},
-	agents.OpenCode:    {"-c", "--continue", "-s", "--session", "--fork"},
-	agents.Antigravity: {"-c", "--continue", "-r", "--resume", "--conversation"},
-}
-
-// mayResume reports whether these arguments can make an agent of this kind open a session with a history.
-func mayResume(kind string, args []string) bool {
-	for _, a := range args {
-		name, _, _ := strings.Cut(a, "=")
-		if slices.Contains(resumeArgs[kind], name) {
+// heldBefore reports whether a transcript has anything from before a launch that began at began, on this
+// machine's clock, which also stamped the transcript: a session the launch resumed, not one it made. An
+// message with no time it can read counts, so a session is called new only when all it said is known to be.
+// Times are compared by the second, as some agents record no finer.
+func heldBefore(entries []Entry, began time.Time) bool {
+	began = began.Truncate(time.Second)
+	for _, e := range entries {
+		t, err := time.Parse(time.RFC3339Nano, e.Time)
+		if err != nil {
+			// Only what was said has to be placed; a note the agent left with no time does not.
+			if e.Type == "user" || e.Type == "assistant" {
+				return true
+			}
+			continue
+		}
+		if t.Before(began) {
 			return true
 		}
 	}
