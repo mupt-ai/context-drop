@@ -134,6 +134,13 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		stop := followHere(cmd.Context(), l, said.found)
 		defer func() {
 			stop()
+			// A server-held agent's last session may appear as its interface exits. One more look, now
+			// that the interface is known to be gone, can claim it (see claim).
+			if agents.ServerHeld(kind) && l.exit() {
+				if id := followHereOnce(context.WithoutCancel(cmd.Context()), l); id != "" {
+					said.found(id)
+				}
+			}
 			offID, off := l.offSession()
 			said.finish(l.whyNot(), off, offID)
 		}()
@@ -294,12 +301,19 @@ func followHereOnce(ctx context.Context, l *launch) string {
 	}
 	added := pool.AddedIDs(l.home)()
 	for _, s := range idx.Sessions {
+		if s.Subagent || !slices.Contains(added, s.ID) || !runsUnder(table, s.PID, self) {
+			continue
+		}
 		// A session whose ID is about to change is not named: a caller that read it would be left with
 		// a session that is no longer live. It is named once its ID is stable.
-		if !s.Subagent && slices.Contains(added, s.ID) && runsUnder(table, s.PID, self) && !agents.Unsettled(s) {
-			l.saw(s.ID)
-			return s.ID
+		if agents.Unsettled(s) {
+			l.mu.Lock()
+			l.unsettled = true
+			l.mu.Unlock()
+			continue
 		}
+		l.saw(s.ID)
+		return s.ID
 	}
 	if !agents.ServerHeld(l.kind) {
 		return ""
@@ -341,9 +355,21 @@ type launch struct {
 	// offID is that session, when it is known.
 	off   bool
 	offID string
-	// ownSeen is set once this command's own interface was seen in the folder. After that its absence
-	// means it has exited, not that it has not settled in yet.
-	ownSeen bool
+	// ownSeen is set once this command's own interface was seen in the folder; exited, once the agent
+	// has exited. With both, its absence from the folder is that it is gone, not a look that missed it.
+	ownSeen, exited bool
+	// unsettled is set when the agent's session was found but its ID was not yet the one it keeps
+	// (agents.Unsettled): the agent had not saved its session.
+	unsettled bool
+}
+
+// exit records that the agent has exited, and says whether a look may still claim a session for it:
+// its own interface was seen while it ran.
+func (l *launch) exit() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.exited = true
+	return l.ownSeen && !l.off
 }
 
 // saw notes a session found under this command.
@@ -453,10 +479,10 @@ func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, t
 		// Another interface is in the folder, whether or not this command's own is seen yet.
 		l.pass(fresh, "another "+name+" is open in this folder, so this one's session could not be told from that one's. Add it with `cdrop share`.")
 		return last
-	case own == 0 && !l.ownSeen:
-		// None is here yet: this command's own has not settled in the folder. The next look may see it.
-		// Once it has been seen, its absence is that it has exited, with no other interface open here:
-		// a session that appears now is its last.
+	case own == 0 && !(l.ownSeen && l.exited):
+		// None is here: this command's own has not settled in the folder yet, or a look missed it. The
+		// next look may see it. Once it was seen and the agent has exited, its absence is that it is
+		// gone, with no other interface open here: a session that appears now is its last.
 		l.why = unseen
 		return last
 	case len(fresh) > 1 || own > 1:
@@ -522,6 +548,8 @@ func (l *launch) whyNot() string {
 		return ""
 	case l.why != "":
 		return l.why
+	case l.unsettled:
+		return harnessNames[l.kind] + " exited before it saved its session, so there was nothing to share."
 	case time.Since(l.at) >= notSharedAfter:
 		return "no session of this agent was found while it ran."
 	}

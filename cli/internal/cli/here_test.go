@@ -279,9 +279,17 @@ func TestAServerHeldAgentClaimsWhatAppearsAsItExits(t *testing.T) {
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old"), table); id != "" {
 		t.Fatalf("claimed %q with nothing new", id)
 	}
-	delete(table, 901)
 	cwds := map[int]string{}
 	env.Cwds = func(context.Context, []int) (map[int]string, error) { return cwds, nil }
+	// A look that misses the interface while the agent still runs is not its exit: another Codex's
+	// session could be the new one.
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-last"), table); id != "" {
+		t.Fatalf("claimed %q on a look that missed a running interface", id)
+	}
+	delete(table, 901)
+	if !l.exit() {
+		t.Fatal("exit says no claim is left to make")
+	}
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-last"), table); id != "cx-last" {
 		t.Fatalf("claimed %q, want cx-last", id)
 	}
@@ -290,6 +298,7 @@ func TestAServerHeldAgentClaimsWhatAppearsAsItExits(t *testing.T) {
 	table, _ = env.Procs(ctx)
 	delete(table, 901)
 	env.Cwds = func(context.Context, []int) (map[int]string, error) { return cwds, nil }
+	l.exit()
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-last"), table); id != "" {
 		t.Fatalf("claimed %q without ever seeing its own interface", id)
 	}
@@ -958,6 +967,46 @@ func TestAHarnessStartedHereDoesNotNameASessionWhoseIDWillChange(t *testing.T) {
 	}
 	if strings.Contains(stderr, placeholder) || stable == "" || strings.Count(stderr, "Shared as ") != 1 || !strings.Contains(stderr, "Shared as laptop/"+stable+"\n") {
 		t.Fatalf("stderr = %q, want one line naming %s and never %s", stderr, stable, placeholder)
+	}
+}
+
+// A Pi that exits before its first message never saved a session: the last line says so, rather than
+// that no session was found.
+func TestAHarnessStartedHereSaysAnUnsavedSessionHadNothingToShare(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "pi")
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon := hereFollowSoon
+	hereFollowSoon = 5 * time.Millisecond
+	t.Cleanup(func() { hereFollowSoon = oldSoon })
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop pi", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	placeholder := f.agent(51, "/work/app")
+	f.mu.Lock()
+	p := f.procs[51]
+	p.PPID = 900
+	f.procs[51] = p
+	f.mu.Unlock()
+	agentRuns(t, 0, func() {
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), placeholder) {
+				time.Sleep(50 * time.Millisecond)
+				return
+			}
+		}
+		t.Error("the placeholder was never added")
+	})
+	_, stderr, err := executeRoot(t, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stderr, placeholder) || !strings.Contains(stderr, "Not shared: Pi exited before it saved its session") {
+		t.Fatalf("stderr = %q", stderr)
 	}
 }
 
