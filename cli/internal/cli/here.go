@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // ExitStatus is the exit status of a program this one ran in its place: `cdrop claude` ends
@@ -124,8 +127,23 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 		return fmt.Errorf("%s isn't installed here: no `%s` on your PATH", harnessNames[kind], argv[0])
 	}
 	argv[0] = path
-	if home, shared := shareHere(cmd, env, kind); shared {
-		defer followHere(cmd.Context(), kind, home)()
+	if home, machine, self, shared := shareHere(cmd, env, kind); shared {
+		said := &saidID{out: cmd.ErrOrStderr(), machine: machine, now: !errIsTerminal(cmd)}
+		l := newLaunch(cmd.Context(), kind, home)
+		l.self = self
+		stop := followHere(cmd.Context(), l, said.found)
+		defer func() {
+			stop()
+			// A server-held agent's last session may appear as its interface exits. One more look, now
+			// that the interface is known to be gone, can claim it (see claim).
+			if agents.ServerHeld(kind) && l.exit() {
+				if id := followHereOnce(context.WithoutCancel(cmd.Context()), l); id != "" {
+					said.found(id)
+				}
+			}
+			offID, off := l.offSession()
+			said.finish(l.whyNot(), off, offID)
+		}()
 	}
 	status, err := runForeground(cmd.Context(), argv)
 	if err != nil {
@@ -137,27 +155,24 @@ func runHere(cmd *cobra.Command, kind string, args []string) error {
 	return nil
 }
 
-// shareHere puts the agent about to start on the org's network, and says so in one line on standard
-// error, where it stays out of output that is piped or saved. The agent has no session yet, so what
-// is shared is this process: whatever session runs under it is added (pool.Follow), by followHere
-// first and by the daemon from then on. Nothing here stops the agent from starting. It returns the
-// Context Drop home when the process is being followed.
-func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, shared bool) {
+// shareHere gets ready to put the agent about to start on the org's network, and says so in one line
+// on standard error, where it stays out of output that is piped or saved. The agent has no session
+// yet, so what is noted is this process: a session that runs under it is added (pool.Follow), by
+// followHere first and by the daemon from then on. A harness that keeps its sessions in a server has
+// none under this process; followHere finds those another way (launch.claim). Nothing here stops the
+// agent from starting. It returns the Context Drop home and this machine's name in the org when the
+// agent's session is to be shared.
+func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine string, self pool.SharedProcess, shared bool) {
 	errOut := cmd.ErrOrStderr()
 	m, isJoined, err := joined()
 	switch {
 	case err != nil:
 		// In an org, perhaps, with a membership file that cannot be read: say that, not "join one".
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
-		return "", false
+		return "", "", self, false
 	case !isJoined:
 		fmt.Fprintln(errOut, "Not shared: this machine isn't in an org. Run `cdrop setup` to join one.")
-		return "", false
-	}
-	if kind == agents.OpenCode {
-		// Its sessions live in a background service, not under this process, so none can be told to be this one.
-		fmt.Fprintf(errOut, "Not shared yet: OpenCode keeps its sessions in a background service. Once this one is up, add it with `cdrop share`.\n")
-		return "", false
+		return "", "", self, false
 	}
 	home, err = localhome.Ensure()
 	if err == nil {
@@ -167,16 +182,19 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home string, s
 		if !ok || proc.Start.IsZero() {
 			err = errors.New("could not read when this command started, so its agent cannot be told from a later process")
 		} else {
-			err = pool.FollowProcess(home, pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()})
+			self = pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()}
+			err = pool.FollowProcess(home, self)
 		}
 	}
 	if err != nil {
 		fmt.Fprintf(errOut, "Not shared: %v\n", err)
-		return "", false
+		return "", "", self, false
 	}
-	fmt.Fprintf(errOut, "Sharing with %s as %s\n", m.Org, m.Machine)
+	// What is about to happen, not what has: the line that says it is shared names the session, once
+	// there is one (saidID), and if there never is, the last line says so.
+	fmt.Fprintf(errOut, "This session will be shared with %s as %s.\n", m.Org, m.Machine)
 	warnDaemon(cmd, true)
-	return home, true
+	return home, m.Machine, self, true
 }
 
 // How often followHere looks for the agent's session: quickly while it is coming up, then at the
@@ -190,15 +208,15 @@ var (
 // followHere adds the session of the agent this command started to the added ones, itself, as soon
 // as there is one. The daemon would on its next scan, but a short run (`cdrop claude -p ...`)
 // can be over before that, or the daemon may not be running: then nothing would have recorded the
-// session, and resuming it later would not be shared. It stops once the session is added and the
-// daemon is there to follow it from then on; with no daemon it keeps on, so a new conversation in
-// the agent is added too. The returned function ends it.
+// session, and resuming it later would not be shared. It goes on looking, at the daemon's pace, for
+// as long as the agent runs, and tells found the session under this command each time, so the one
+// the agent ends on is known after a /clear. The returned function ends it.
 //
 // A session can only be found while its agent runs, so it looks at once and then again a moment after
 // each look ends, and a look that has begun is finished even when the agent has just exited. What
 // is left is a run over in less than one look, about a quarter of a second: shorter than an agent
 // takes to answer anything.
-func followHere(ctx context.Context, kind, home string) (stop func()) {
+func followHere(ctx context.Context, l *launch, found func(id string)) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -210,11 +228,14 @@ func followHere(ctx context.Context, kind, home string) (stop func()) {
 				return
 			case <-time.After(wait):
 			}
-			if followHereOnce(context.WithoutCancel(ctx), kind, home) && daemonRunning() {
-				return
+			id := followHereOnce(context.WithoutCancel(ctx), l)
+			if id != "" {
+				found(id)
 			}
+			// Quickly until the session is known, then at the daemon's pace for as long as the agent
+			// runs, to see the session it holds after a /clear.
 			wait = hereFollowSoon
-			if look >= hereFollowQuick {
+			if look >= hereFollowQuick || id != "" {
 				wait = hereFollowLater
 			}
 		}
@@ -225,45 +246,379 @@ func followHere(ctx context.Context, kind, home string) (stop func()) {
 	}
 }
 
-// followHereOnce runs pool.Follow over this kind's sessions, and reports whether a session that runs
-// under this command is now added.
-func followHereOnce(ctx context.Context, kind, home string) bool {
+// followHereOnce runs pool.Follow over this kind's sessions, and returns the session of the agent this
+// command started, once it is added; "" until then. That is the session running under this command,
+// or, for a harness that keeps its sessions in a server, the one this launch claims.
+func followHereOnce(ctx context.Context, l *launch) string {
 	env, err := newEnv()
 	if err != nil {
-		return false
+		return ""
 	}
-	provider, err := agents.ProviderFor(allProviders(), kind)
+	provider, err := agents.ProviderFor(allProviders(), l.kind)
 	if err != nil {
-		return false
+		return ""
 	}
 	providers := []agents.Provider{provider}
 	idx := agents.Discover(ctx, env, providers)
-	if pool.Follow(ctx, env, providers, idx, home, time.Now()) != nil {
-		return false
-	}
 	table, err := env.Procs(ctx)
 	if err != nil {
-		return false
+		return ""
 	}
-	added := pool.AddedIDs(home)()
 	self := selfPID()
+	// Once a person has taken this agent's session off the network, this command shares nothing more:
+	// not its next conversation, nor a session it would claim. The session may be one this command has
+	// not seen yet (the daemon added it, and it was taken off before this look), so the sessions under
+	// this command now count too.
+	var under []string
 	for _, s := range idx.Sessions {
-		if s.Subagent || !slices.Contains(added, s.ID) {
+		if !s.Subagent && runsUnder(table, s.PID, self) {
+			under = append(under, s.ID)
+		}
+	}
+	if l.takenOff(under...) {
+		return ""
+	}
+	// This command's entry, written again: a daemon from v0.19.0 removes one written while it scans,
+	// taking it for a process that has ended. Writing it back before this look's Follow keeps the
+	// agent's session shared whichever daemon runs.
+	if l.self.PID != 0 {
+		if err := pool.FollowProcess(l.home, l.self); err != nil {
+			var stopped *pool.StoppedError
+			if errors.As(err, &stopped) {
+				// `unshare` took off a session of this agent and stopped following this command.
+				l.mu.Lock()
+				l.off = true
+				if l.offID == "" {
+					l.offID = stopped.Session
+				}
+				l.mu.Unlock()
+			}
+			return ""
+		}
+	}
+	if pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
+		return ""
+	}
+	added := pool.AddedIDs(l.home)()
+	for _, s := range idx.Sessions {
+		if s.Subagent || !slices.Contains(added, s.ID) || !runsUnder(table, s.PID, self) {
 			continue
 		}
-		for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
-			if pid == self {
-				return true
-			}
+		// A session whose ID is about to change is not named: a caller that read it would be left with
+		// a session that is no longer live. It is named once its ID is stable.
+		if agents.Unsettled(s) {
+			l.mu.Lock()
+			l.unsettled = true
+			l.mu.Unlock()
+			continue
+		}
+		l.saw(s.ID)
+		return s.ID
+	}
+	if !agents.ServerHeld(l.kind) {
+		return ""
+	}
+	return l.claim(ctx, env, idx, table)
+}
+
+// runsUnder reports whether process pid is ancestor, or a descendant of it.
+func runsUnder(table map[int]agents.Process, pid, ancestor int) bool {
+	for seen := 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
+		if pid == ancestor {
+			return true
 		}
 	}
 	return false
 }
 
-// daemonRunning reports whether this machine's daemon service is up, to take over following.
-func daemonRunning() bool {
-	st, ok, err := readService()
-	return err == nil && ok && st.Running
+// launch is what this command knows of the agent it started, to tell that agent's sessions from
+// everyone else's when they do not run under this command: Codex's interface hands its sessions to
+// Codex's app-server, and OpenCode's to its service.
+type launch struct {
+	kind, home, dir string
+	// self is this command's entry in shared.json, which the agent it starts is shared through.
+	self pool.SharedProcess
+	at   time.Time
+	// before are the sessions that are not this agent's to claim: those of its kind that were there
+	// already, and any that appeared while it could not be told whose they were.
+	before map[string]bool
+
+	mu sync.Mutex
+	// mine are the sessions claimed for this agent, oldest first: its first, and each one it started
+	// after that (a new conversation).
+	mine []string
+	// why is the reason a new session that appeared here was not claimed, in words for the last line.
+	why string
+	// seen are the sessions found under this command, as the agent moved from one to the next.
+	seen []string
+	// off is set once one of them was taken off the network while this command ran; it stays set.
+	// offID is that session, when it is known.
+	off   bool
+	offID string
+	// ownSeen is set once this command's own interface was seen in the folder; exited, once the agent
+	// has exited. With both, its absence from the folder is that it is gone, not a look that missed it.
+	ownSeen, exited bool
+	// unsettled is set when the agent's session was found but its ID was not yet the one it keeps
+	// (agents.Unsettled): the agent had not saved its session.
+	unsettled bool
+}
+
+// exit records that the agent has exited, and says whether a look may still claim a session for it:
+// its own interface was seen while it ran.
+func (l *launch) exit() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.exited = true
+	return l.ownSeen && !l.off
+}
+
+// saw notes a session found under this command.
+func (l *launch) saw(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !slices.Contains(l.seen, id) {
+		l.seen = append(l.seen, id)
+	}
+}
+
+// takenOff reports whether a person took one of this agent's sessions off the network while it ran
+// (`unshare`): one this command found or claimed, or one of now, the sessions under it at this look.
+// Only what was taken off after the launch counts, so resuming a session taken off last week with
+// this command is not that. A file that cannot be read is taken for it too, so nothing is shared
+// against a choice that could not be read. Once true it stays true.
+func (l *launch) takenOff(now ...string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.off {
+		return true
+	}
+	ids := append(append(slices.Clone(l.seen), l.mine...), now...)
+	if len(ids) == 0 {
+		return false
+	}
+	removed, err := pool.LoadRemoved(l.home)
+	if err != nil {
+		l.off = true
+		return true
+	}
+	for _, r := range removed {
+		if slices.Contains(ids, r.ID) && !r.Removed.Before(l.at) {
+			l.off, l.offID = true, r.ID
+		}
+	}
+	return l.off
+}
+
+// offSession says whether a session of this agent was taken off while it ran, and which, if known.
+func (l *launch) offSession() (id string, off bool) {
+	off = l.takenOff()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.offID, off
+}
+
+func newLaunch(ctx context.Context, kind, home string) *launch {
+	l := &launch{kind: kind, home: home, at: time.Now(), before: map[string]bool{}}
+	if dir, err := os.Getwd(); err == nil {
+		l.dir = agents.CanonicalDir(dir)
+	}
+	if !agents.ServerHeld(kind) {
+		return l
+	}
+	if env, err := newEnv(); err == nil {
+		if provider, err := agents.ProviderFor(allProviders(), kind); err == nil {
+			for _, s := range agents.Discover(ctx, env, []agents.Provider{provider}).Sessions {
+				l.before[s.ID] = true
+			}
+		}
+	}
+	return l
+}
+
+// claimSlack allows for clocks and timestamps that are a little apart.
+const claimSlack = 5 * time.Second
+
+// claim shares the session a server-held agent started, and returns the newest one claimed. Nothing
+// ties such a session to this command's process, so it is known the way `cdrop start` knows
+// the agent it opened: it is new since the launch and works in this directory. That is only safe to
+// act on when this command's agent is the one interface of its kind open here. With another beside
+// it, a new session could be that one's, and sharing it would put someone's work on the network that
+// nobody asked to share: then nothing is claimed, and the command says so when it ends.
+func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, table map[int]agents.Process) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	last := ""
+	if len(l.mine) > 0 {
+		last = l.mine[len(l.mine)-1]
+	}
+	fresh := freshSessions(idx.Sessions, l.before, l.mine, l.dir, l.at)
+	if len(fresh) == 0 && l.ownSeen {
+		return last
+	}
+	name := harnessNames[l.kind]
+	clients, err := agents.ClientsIn(ctx, env, l.kind, l.dir)
+	own := 0
+	for _, c := range clients {
+		if runsUnder(table, c.PID, selfPID()) {
+			own++
+		}
+	}
+	if own > 0 {
+		l.ownSeen = true
+	}
+	if len(fresh) == 0 {
+		return last
+	}
+	unseen := "this command could not find its own " + name + " in this folder, so it could not tell which session is its. Add it with `cdrop share`."
+	switch {
+	case err != nil:
+		// The folders could not be read: the next look may read them, so the session is left to claim.
+		l.why = unseen
+		return last
+	case len(clients) > own:
+		// Another interface is in the folder, whether or not this command's own is seen yet.
+		l.pass(fresh, "another "+name+" is open in this folder, so this one's session could not be told from that one's. Add it with `cdrop share`.")
+		return last
+	case own == 0 && !(l.ownSeen && l.exited):
+		// None is here: this command's own has not settled in the folder yet, or a look missed it. The
+		// next look may see it. Once it was seen and the agent has exited, its absence is that it is
+		// gone, with no other interface open here: a session that appears now is its last.
+		l.why = unseen
+		return last
+	case len(fresh) > 1 || own > 1:
+		l.pass(fresh, "more than one new "+name+" session appeared in this folder at once, so this one's could not be told from the others. Add it with `cdrop share`.")
+		return last
+	}
+	id := fresh[0].ID
+	live := func(id string) bool {
+		return slices.ContainsFunc(idx.Sessions, func(s agents.Session) bool { return s.ID == id })
+	}
+	// From makes it the same conversation as the one before, so `unshare` takes them together.
+	add := pool.AddedAgent{ID: id, Added: time.Now().UTC(), From: last}
+	// KeepRemoved: an `unshare` that lands between the look at what was taken off and this save is not
+	// undone by it.
+	if pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Add: []pool.AddedAgent{add}, KeepRemoved: true, RemovedSince: l.at}) != nil {
+		return last
+	}
+	if !slices.Contains(pool.AddedIDs(l.home)(), id) {
+		// Not added: a person took it, or the session it continues, off the network. (claim holds l.mu.)
+		l.off = true
+		if l.offID == "" {
+			l.offID = last
+		}
+		return last
+	}
+	l.mine = append(l.mine, id)
+	return id
+}
+
+// pass gives up on sessions that could be someone else's, for good. Were they left to claim, a later
+// look, after the other interface had closed, would find one new session beside one interface and
+// share it, though the interface that left may have made it.
+func (l *launch) pass(fresh []agents.Session, why string) {
+	for _, s := range fresh {
+		l.before[s.ID] = true
+	}
+	l.why = why
+}
+
+// freshSessions are the top-level sessions that could be this launch's: in its directory, not there
+// before it, not claimed yet, and not begun before it.
+func freshSessions(sessions []agents.Session, before map[string]bool, mine []string, dir string, at time.Time) []agents.Session {
+	var fresh []agents.Session
+	for _, s := range sessions {
+		if s.Subagent || before[s.ID] || slices.Contains(mine, s.ID) || agents.CanonicalDir(s.Cwd) != dir {
+			continue
+		}
+		if !s.StartedAt.IsZero() && s.StartedAt.Before(at.Add(-claimSlack)) {
+			continue
+		}
+		fresh = append(fresh, s)
+	}
+	return fresh
+}
+
+// whyNot says why this launch shared no session, for the line that ends the run: "" when one was
+// shared, and when the agent was gone too soon to have had one (it printed its help, say).
+func (l *launch) whyNot() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case len(l.mine) > 0:
+		return ""
+	case l.why != "":
+		return l.why
+	case l.unsettled:
+		return harnessNames[l.kind] + " exited before it saved its session, so there was nothing to share."
+	case time.Since(l.at) >= notSharedAfter:
+		return "no session of this agent was found while it ran."
+	}
+	return ""
+}
+
+// notSharedAfter is how long an agent must have run for "no session was found" to be worth saying.
+var notSharedAfter = 2 * time.Second
+
+// saidID says which session the agent this command started is, in one line on standard error:
+// "Shared as laptop/cc-9b2e11c7". Whoever started the run needs it to read, message, or resume that
+// session later; anyone else finds it with `cdrop list`. When a person is at the terminal the
+// line comes at the end, under the agent's last output, since printing while an agent draws its
+// interface would draw over it. When the output is captured (an agent or a script ran this), it comes
+// as soon as the session is known, so a caller that put the run in the background has it while the
+// agent works, and again at the end if the agent has moved on to another session since.
+type saidID struct {
+	out     io.Writer
+	machine string
+	// now says to print as soon as the session is known, rather than only at the end.
+	now bool
+
+	mu sync.Mutex
+	// last is the session last seen under this command; said, the one last printed.
+	last, said string
+}
+
+// found is told the session under this command each time it is seen: a /clear changes it.
+func (s *saidID) found(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last = id
+	if s.now && s.said == "" {
+		s.say(id)
+	}
+}
+
+// finish prints the session the agent ended on, if it was not the last thing said. When no session
+// was ever found it says so, with why, unless there is nothing to say (whyNot). When a person took the
+// agent's session off the network while it ran (takenOff), it says that instead: the session is not
+// shared, whatever was printed while it was.
+func (s *saidID) finish(whyNot string, takenOff bool, offID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if offID == "" {
+		offID = s.last
+	}
+	switch {
+	case takenOff && offID != "":
+		fmt.Fprintf(s.out, "Not shared: %s/%s was taken off the network while it ran.\n", s.machine, offID)
+	case takenOff:
+		fmt.Fprintln(s.out, "Not shared: this agent's session was taken off the network while it ran.")
+	case s.last != "" && s.last != s.said:
+		s.say(s.last)
+	case s.last == "" && whyNot != "":
+		fmt.Fprintf(s.out, "Not shared: %s\n", whyNot)
+	}
+}
+
+func (s *saidID) say(id string) {
+	fmt.Fprintf(s.out, "Shared as %s/%s\n", s.machine, id)
+	s.said = id
+}
+
+// errIsTerminal reports whether standard error is a terminal, so a person is reading it. A seam for
+// tests.
+var errIsTerminal = func(cmd *cobra.Command) bool {
+	f, ok := cmd.ErrOrStderr().(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // WithAliasHint adds, to the error of a command line whose first word is no command, what probably
