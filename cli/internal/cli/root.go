@@ -59,7 +59,11 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		// On a machine nobody has set up, `cdrop` alone is setup. Leaving it shows the help.
 		if _, isJoined, err := joined(); err == nil && !isJoined && hasTerminal(cmd) {
-			if cfg, err := config.LoadCLIConfigFile(); err == nil && !cfg.Configured() {
+			cfg, err := config.LoadCLIConfigFile()
+			if err != nil {
+				return err
+			}
+			if !cfg.Configured() {
 				if err := runMachineSetup(cmd, &machineFlags{server: pool.DefaultServer, share: shareFlags{accept: pool.AcceptOrg}}); !errors.Is(err, errSetupLeft) {
 					return err
 				}

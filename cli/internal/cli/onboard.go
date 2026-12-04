@@ -463,8 +463,12 @@ func (p *setupPlan) apply(report func(setupChange)) {
 		}
 		p.result.Agents = append(p.result.Agents, r)
 	}
-	// Setup ran: `cdrop` alone stops offering it.
-	if cfg, err := config.LoadCLIConfigFile(); err == nil && (!cfg.SetupDone || p.launchChange()) {
+	// Setup ran: `cdrop` alone stops offering it. A config file that cannot be read is not written over,
+	// since it may hold settings; setup says what is wrong with it.
+	cfg, err := config.LoadCLIConfigFile()
+	if err != nil {
+		fail(setupChange{Text: "saving setup to ~/.context-drop/config.toml", Err: err})
+	} else if !cfg.SetupDone || p.launchChange() {
 		cfg.SetupDone = true
 		if p.launchChange() {
 			cfg.LaunchIn = p.launchIn
