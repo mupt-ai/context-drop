@@ -14,7 +14,6 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -699,14 +698,10 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 	return nil
 }
 
-// isLauncher reports whether command is `cdrop <harness>` (or the same under the CLI's old name, from
-// an install made before the rename): a command that starts an agent and follows itself so the agent is
-// shared.
+// isLauncher reports whether command is `cdrop <harness>`, or `cdrop PROGRAM <harness>` (the same
+// under the CLI's old name, from an install made before the rename): a command that starts an agent
+// and follows itself so the agent is shared.
 func isLauncher(command string) bool {
-	fields := strings.Fields(command)
-	if len(fields) < 2 {
-		return false
-	}
-	name := filepath.Base(fields[0])
-	return (name == "cdrop" || name == update.LegacyName) && slices.Contains(agents.Kinds, fields[1])
+	_, ok := agents.LauncherKind(command)
+	return ok
 }

@@ -531,23 +531,176 @@ func TestAHarnessStartedHereSaysWhenTheDaemonIsNotRunning(t *testing.T) {
 	}
 }
 
-func TestAnExpandedAliasIsExplainedWhenTheCommandIsUnknown(t *testing.T) {
+func TestACommandLineThatCannotStartAnAgentThroughAProgramSaysHowTo(t *testing.T) {
+	newFakeMachine(t, "darwin", "claude", "dari")
 	root := NewRootCommand(BuildInfo{})
-	unknown := errors.New(`unknown command "dari"`)
-	// `alias cdrop='cdrop '` with `alias claude='dari claude'` leaves this.
-	err := WithAliasHint(root, []string{"dari", "claude", "--continue"}, unknown)
-	if !errors.Is(err, unknown) || !strings.Contains(err.Error(), "If `claude` is an alias in your shell, it was expanded here to `dari claude --continue`") ||
-		!strings.Contains(err.Error(), `"dari {agent}"`) {
+	unknown := errors.New(`unknown command "wrap"`)
+	// The program is not on PATH: `alias cdrop='cdrop '` with `alias claude='wrap claude'` leaves this.
+	err := WithAliasHint(root, []string{"wrap", "claude", "--continue"}, unknown)
+	if !errors.Is(err, unknown) || !strings.Contains(err.Error(), "through a program named `wrap`, and there is none on your PATH") ||
+		!strings.Contains(err.Error(), "it was expanded here to `wrap claude --continue`") || !strings.Contains(err.Error(), `add claude = "wrap claude" under [launch_commands]`) {
 		t.Fatalf("hint = %v", err)
 	}
-	// Not for a known command that failed, an unknown one with no harness after it, or no error.
-	for _, args := range [][]string{{"send", "claude", "hello"}, {"dari", "status"}, {"dari"}} {
-		if got := WithAliasHint(root, args, unknown); got != unknown {
-			t.Errorf("WithAliasHint(%v) = %v, want the error as it was", args, got)
+	// The agent's name is not right after the program: the setting takes the whole command line.
+	err = WithAliasHint(root, []string{"dari", "--profile", "work", "claude", "--continue"}, unknown)
+	if !errors.Is(err, unknown) || !strings.Contains(err.Error(), "only when `claude` comes right after the program's name") ||
+		!strings.Contains(err.Error(), `add claude = "dari --profile work claude" under [launch_commands] in ~/.context-drop/config.toml`) {
+		t.Fatalf("hint = %v", err)
+	}
+	// Not for a known command that failed, an unknown one with no harness after it, an agent that was
+	// started through the program and failed by itself, another kind of error, or no error.
+	failed := errors.New("exit status 2")
+	for _, c := range []struct {
+		args []string
+		err  error
+	}{
+		{[]string{"send", "claude", "hello"}, unknown},
+		{[]string{"dari", "status"}, unknown},
+		{[]string{"dari"}, unknown},
+		{[]string{"dari", "claude", "--continue"}, unknown},
+		{[]string{"wrap", "claude"}, failed},
+	} {
+		if got := WithAliasHint(root, c.args, c.err); got != c.err {
+			t.Errorf("WithAliasHint(%v) = %v, want the error as it was", c.args, got)
 		}
 	}
-	if WithAliasHint(root, []string{"dari", "claude"}, nil) != nil {
+	if WithAliasHint(root, []string{"wrap", "claude"}, nil) != nil {
 		t.Error("a hint without an error")
+	}
+}
+
+// `cdrop PROGRAM AGENT ...` starts the agent through that program, as it was typed, and shares it as
+// `cdrop AGENT` does.
+func TestAHarnessIsStartedThroughAnotherProgram(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex", "dari")
+	root := NewRootCommand(BuildInfo{})
+	through := func(args ...string) []string { return CommandArgs(root, args) }
+
+	argv := agentRuns(t, 0, nil)
+	if _, _, err := executeRoot(t, through("dari", "claude", "--continue", "--model", "codex")...); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/opt/bin/dari", "claude", "--continue", "--model", "codex"}; !slices.Equal(*argv, want) {
+		t.Fatalf("ran %q, want %q", *argv, want)
+	}
+	// What was typed is run: a launch command in the config is not put in front of it as well.
+	t.Setenv("CONTEXT_DROP_LAUNCH_COMMAND", "dari {agent}")
+	*argv = nil
+	if _, _, err := executeRoot(t, through("dari", "codex", "resume", "--last")...); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/opt/bin/dari", "codex", "resume", "--last"}; !slices.Equal(*argv, want) {
+		t.Fatalf("ran %q, want %q", *argv, want)
+	}
+	t.Setenv("CONTEXT_DROP_LAUNCH_COMMAND", "")
+
+	// Left as they are: this CLI's own commands, a program that is not on PATH, an agent's name that
+	// is not right after the program, and a harness started by its own name.
+	for _, args := range [][]string{
+		{"send", "claude", "hello"}, {"start", "claude"}, {"help", "claude"}, {"wrap", "claude"},
+		{"dari", "--profile", "work", "claude"}, {"dari"}, {"dari", "status"}, {"--json", "claude"},
+	} {
+		if got := LaunchThroughArgs(root, args); !slices.Equal(got, args) {
+			t.Errorf("LaunchThroughArgs(%v) = %v, want it as it was", args, got)
+		}
+	}
+	if got := through("claude", "--continue"); !slices.Equal(got, []string{"claude", "--continue"}) {
+		t.Errorf("CommandArgs(claude --continue) = %v", got)
+	}
+
+	// It is on the org's network like any agent started here.
+	server, token := orgToJoin(t)
+	if out, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon"); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	home := filepath.Join(f.home, ".context-drop")
+	oldSoon := hereFollowSoon
+	hereFollowSoon = 5 * time.Millisecond
+	t.Cleanup(func() { hereFollowSoon = oldSoon })
+	selfPID = func() int { return 900 }
+	f.mu.Lock()
+	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "cdrop dari claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.procs[901] = agents.Process{PID: 901, PPID: 900, Command: "dari claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
+	f.mu.Unlock()
+	var session string
+	agentRuns(t, 0, func() {
+		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
+		f.mu.Lock()
+		p := f.procs[51]
+		p.PPID = 901
+		f.procs[51] = p
+		f.mu.Unlock()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if slices.Contains(pool.AddedIDs(home)(), session) {
+				return
+			}
+		}
+		t.Errorf("the session was not added: %v", pool.AddedIDs(home)())
+	})
+	_, errOut, err := executeRoot(t, through("dari", "claude")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut, "This session will be shared with acme as laptop.") || !strings.Contains(errOut, "Shared as laptop/"+session) {
+		t.Fatalf("stderr = %q, want %s shared and named", errOut, session)
+	}
+	if !isLauncher("cdrop dari claude --continue") || !isLauncher("/opt/bin/cdrop dari codex") || isLauncher("cdrop send claude hello") || isLauncher("cdrop dari status") {
+		t.Fatal("isLauncher does not tell a launch through a program from another command")
+	}
+}
+
+// An agent's entry in [launch_commands] is the command line for it, before the one for every kind.
+func TestAHarnessStartedHereUsesItsOwnLaunchCommand(t *testing.T) {
+	newFakeMachine(t, "darwin", "dari", "codex", "claude")
+	path := useTempCLIConfig(t)
+	if err := os.WriteFile(path, []byte("launch_command = \"dari {agent}\"\n\n[launch_commands]\ncodex = \"codex --yolo\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argv := agentRuns(t, 0, nil)
+	if _, _, err := executeRoot(t, "codex", "resume", "--last"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/opt/bin/codex", "--yolo", "resume", "--last"}; !slices.Equal(*argv, want) {
+		t.Fatalf("codex ran %q, want %q", *argv, want)
+	}
+	if _, _, err := executeRoot(t, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/opt/bin/dari", "claude"}; !slices.Equal(*argv, want) {
+		t.Fatalf("claude ran %q, want %q", *argv, want)
+	}
+}
+
+// A config file that is not valid TOML stops `cdrop AGENT` and `cdrop start`, naming the line, rather
+// than starting the agent some other way than it says.
+func TestAnInvalidConfigStopsALaunch(t *testing.T) {
+	newFakeMachine(t, "darwin", "claude", "tmux")
+	path := useTempCLIConfig(t)
+	if err := os.WriteFile(path, []byte("launch_in = tmux\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argv := agentRuns(t, 0, nil)
+	for _, args := range [][]string{{"claude"}, {"start", "claude", "--in", "tmux"}} {
+		_, _, err := executeRoot(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "is not valid TOML") || !strings.Contains(err.Error(), "line 1") || *argv != nil {
+			t.Fatalf("%v: err = %v, ran %q", args, err, *argv)
+		}
+	}
+}
+
+// Every command of this CLI is in agents.CLICommands, which is how a process's command line is told
+// from one that starts an agent through a program of that name.
+func TestTheAgentsPackageKnowsEveryCommand(t *testing.T) {
+	root := NewRootCommand(BuildInfo{})
+	for _, c := range root.Commands() {
+		for _, name := range append([]string{c.Name()}, c.Aliases...) {
+			if slices.Contains(agents.Kinds, name) || name == launchThrough {
+				continue
+			}
+			if !slices.Contains(agents.CLICommands, name) {
+				t.Errorf("agents.CLICommands has no %q", name)
+			}
+		}
 	}
 }
 

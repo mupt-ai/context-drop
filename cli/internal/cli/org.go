@@ -337,12 +337,17 @@ func newDaemonCommand() *cobra.Command {
 			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}
 			if who := share.starters(); len(who) > 0 {
 				log.Info("letting others start agents here", "who", strings.Join(who, ","))
-				if cfg, err := config.LoadCLIConfig(); err == nil {
+				// The daemon keeps the machine connected whatever the config says: one it cannot read leaves
+				// agents started from elsewhere to the defaults, and says so in the log.
+				if cfg, err := config.LoadCLIConfig(); err != nil {
+					log.Warn("agents started from other machines use the defaults", "err", err)
+				} else {
 					// An app needs a person to send the first message; remote starts use a multiplexer.
 					if agents.LaunchApp(cfg.LaunchIn) == "" {
 						machine.LaunchIn = strings.ToLower(cfg.LaunchIn)
 					}
 					machine.LaunchCommand = cfg.LaunchCommand
+					machine.LaunchCommands = cfg.LaunchCommands
 				}
 			}
 			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters()}

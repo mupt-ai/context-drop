@@ -176,3 +176,21 @@ func TestSetupGeneratesTokenForSelfHostedServer(t *testing.T) {
 		t.Errorf("screen = %s", screen)
 	}
 }
+
+// A config file that is not valid TOML is not written over, and setup says what is wrong with it.
+func TestSetupReportsAConfigItCannotRead(t *testing.T) {
+	newFakeMachine(t, "darwin", "claude")
+	path := useTempCLIConfig(t)
+	bad := []byte("launch_in = tmux\n")
+	if err := os.WriteFile(path, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server, token := orgToJoin(t)
+	out, errOut, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--yes", "--no-agents", "--no-daemon")
+	if err == nil || !strings.Contains(out+errOut, "is not valid TOML") || !strings.Contains(out+errOut, "line 1") {
+		t.Fatalf("setup: err %v\n%s%s", err, out, errOut)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(bad) {
+		t.Fatalf("config was written over: %q", got)
+	}
+}

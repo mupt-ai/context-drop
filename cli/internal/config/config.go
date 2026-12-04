@@ -1,7 +1,7 @@
 package config
 
 import (
-	"bufio"
+	"bytes"
 	"fmt"
 	"net/url"
 	"os"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 
 	"contextdrop.dev/context-drop/internal/localhome"
 )
@@ -26,9 +28,22 @@ type CLIConfig struct {
 	// LaunchCommand starts agents instead of their bare executable; "{agent}"
 	// becomes the agent kind, e.g. "dari {agent}".
 	LaunchCommand string
+	// LaunchCommands are command lines for single agent kinds, by kind (the [launch_commands] table:
+	// codex = "codex --yolo"), each used instead of LaunchCommand for its kind.
+	LaunchCommands map[string]string
 	// SetupDone records that `cdrop setup` finished, even if every
 	// answer kept a default, so it is not offered again.
 	SetupDone bool
+}
+
+// LaunchCommandFor is the command line that starts agents of kind here: its own
+// (launch_commands.KIND) when there is one, or the one for every kind (launch_command); "" for the
+// agent's bare executable.
+func (c CLIConfig) LaunchCommandFor(kind string) string {
+	if command := strings.TrimSpace(c.LaunchCommands[kind]); command != "" {
+		return command
+	}
+	return c.LaunchCommand
 }
 
 func DefaultCLIConfig() CLIConfig {
@@ -83,54 +98,59 @@ func LoadCLIConfig() (CLIConfig, error) {
 	return cfg, nil
 }
 
+// configFile is config.toml as it is written. Each field is a pointer, so a key the file leaves out
+// keeps its default. Keys it does not know are ignored, so a key removed in a later version is harmless.
+type configFile struct {
+	Endpoint       *string           `toml:"endpoint"`
+	UploadToken    *string           `toml:"upload_token"`
+	DefaultTTL     *string           `toml:"default_ttl"`
+	Clipboard      *bool             `toml:"clipboard"`
+	LaunchIn       *string           `toml:"launch_in"`
+	LaunchCommand  *string           `toml:"launch_command"`
+	LaunchCommands map[string]string `toml:"launch_commands"`
+	SetupDone      *bool             `toml:"setup_done"`
+}
+
 func loadCLIConfigFile(path string, cfg *CLIConfig) error {
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			return fmt.Errorf("invalid config line %q", line)
-		}
-		key = strings.TrimSpace(key)
-		value = unquote(strings.TrimSpace(value))
-		switch key {
-		case "endpoint":
-			cfg.Endpoint = value
-		case "upload_token":
-			cfg.UploadToken = value
-		case "default_ttl":
-			d, err := time.ParseDuration(value)
-			if err != nil {
-				return fmt.Errorf("parse default_ttl: %w", err)
-			}
-			cfg.DefaultTTL = d
-		case "clipboard":
-			b, err := strconv.ParseBool(value)
-			if err != nil {
-				return fmt.Errorf("parse clipboard: %w", err)
-			}
-			cfg.Clipboard = b
-		case "launch_in":
-			cfg.LaunchIn = value
-		case "launch_command":
-			cfg.LaunchCommand = value
-		case "setup_done":
-			cfg.SetupDone = value == "true"
+	var f configFile
+	if _, err := toml.Decode(string(data), &f); err != nil {
+		return fmt.Errorf("%s is not valid TOML: %w", path, err)
+	}
+	for dst, src := range map[*string]*string{&cfg.Endpoint: f.Endpoint, &cfg.UploadToken: f.UploadToken, &cfg.LaunchIn: f.LaunchIn, &cfg.LaunchCommand: f.LaunchCommand} {
+		if src != nil {
+			*dst = *src
 		}
 	}
-	return scanner.Err()
+	if f.DefaultTTL != nil {
+		d, err := time.ParseDuration(*f.DefaultTTL)
+		if err != nil {
+			return fmt.Errorf("parse default_ttl: %w", err)
+		}
+		cfg.DefaultTTL = d
+	}
+	if f.Clipboard != nil {
+		cfg.Clipboard = *f.Clipboard
+	}
+	if f.SetupDone != nil {
+		cfg.SetupDone = *f.SetupDone
+	}
+	for kind, command := range f.LaunchCommands {
+		if strings.TrimSpace(command) == "" {
+			continue
+		}
+		if cfg.LaunchCommands == nil {
+			cfg.LaunchCommands = map[string]string{}
+		}
+		cfg.LaunchCommands[kind] = command
+	}
+	return nil
 }
 
 func SaveCLIConfig(cfg CLIConfig) error {
@@ -145,25 +165,33 @@ func SaveCLIConfig(cfg CLIConfig) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	content := fmt.Sprintf(
-		"endpoint = %q\nupload_token = %q\ndefault_ttl = %q\nclipboard = %t\n",
-		cfg.Endpoint,
-		cfg.UploadToken,
-		cfg.DefaultTTL.String(),
-		cfg.Clipboard,
-	)
-	for _, kv := range [][2]string{
-		{"launch_in", cfg.LaunchIn},
-		{"launch_command", cfg.LaunchCommand},
-	} {
-		if kv[1] != "" {
-			content += fmt.Sprintf("%s = %q\n", kv[0], kv[1])
+	var commands map[string]string
+	for kind, command := range cfg.LaunchCommands {
+		if strings.TrimSpace(command) == "" {
+			continue
 		}
+		if commands == nil {
+			commands = map[string]string{}
+		}
+		commands[kind] = command
 	}
-	if cfg.SetupDone {
-		content += "setup_done = true\n"
+	saved := struct {
+		Endpoint       string            `toml:"endpoint"`
+		UploadToken    string            `toml:"upload_token"`
+		DefaultTTL     string            `toml:"default_ttl"`
+		Clipboard      bool              `toml:"clipboard"`
+		LaunchIn       string            `toml:"launch_in,omitempty"`
+		LaunchCommand  string            `toml:"launch_command,omitempty"`
+		SetupDone      bool              `toml:"setup_done,omitempty"`
+		LaunchCommands map[string]string `toml:"launch_commands,omitempty"`
+	}{cfg.Endpoint, cfg.UploadToken, cfg.DefaultTTL.String(), cfg.Clipboard, cfg.LaunchIn, cfg.LaunchCommand, cfg.SetupDone, commands}
+	var buf bytes.Buffer
+	enc := toml.NewEncoder(&buf)
+	enc.Indent = ""
+	if err := enc.Encode(saved); err != nil {
+		return err
 	}
-	return os.WriteFile(path, []byte(content), 0o600)
+	return os.WriteFile(path, buf.Bytes(), 0o600)
 }
 
 func withoutRuntimeEnvOverrides(path string, cfg CLIConfig) (CLIConfig, error) {
@@ -400,15 +428,6 @@ func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 }
 
 // unquote accepts TOML-style basic ("...") and literal ('...') strings and bare values.
-func unquote(value string) string {
-	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
-		if v, err := strconv.Unquote(value); err == nil {
-			return v
-		}
-	}
-	return strings.Trim(value, `"'`)
-}
-
 // LoadCLIConfigFile reads only the config file, without environment
 // overrides, so it can be edited and saved back.
 func LoadCLIConfigFile() (CLIConfig, error) {
@@ -422,7 +441,7 @@ func LoadCLIConfigFile() (CLIConfig, error) {
 
 // Configured reports whether setup has run or the launcher has been set up.
 func (c CLIConfig) Configured() bool {
-	return c.SetupDone || c.LaunchIn != "" || c.LaunchCommand != ""
+	return c.SetupDone || c.LaunchIn != "" || c.LaunchCommand != "" || len(c.LaunchCommands) > 0
 }
 
 // firstEnv is the first of the named environment variables that is set.

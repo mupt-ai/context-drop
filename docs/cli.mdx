@@ -293,11 +293,14 @@ Start that agent in this terminal, in this directory, as typing its name would, 
 cdrop claude --continue --fork-session
 cdrop codex resume --last
 cdrop pi --model fast
+cdrop dari claude --continue    # through another program: runs `dari claude --continue`
 ```
 
 - **What is shared.** The agent has no session when it starts, so this command shares its own process, and whatever session runs under it is added: the first one, and the next when the agent starts a new conversation. The command adds the first itself, as soon as it exists, so a run that is over in a second (`-p`) is recorded even before the daemon looks (Claude Code's `/clear`). The session stays on the network after the agent exits, so resuming it later with plain `claude --resume` is still shared. `cdrop unshare` takes it off.
 - **Who may message it** is the machine's choice, as for any shared agent (`setup --accept`).
-- **What runs.** `launch_command` in `~/.context-drop/config.toml`, with `{agent}` filled in (`"dari {agent}"` runs `dari claude`), else the agent's executable. It runs the program, not your shell, so shell aliases do not apply. If you want them to, `alias cdrop='cdrop '` makes your shell expand an alias for the word after `cdrop`; that works for an alias that begins with the agent's name (`claude --some-flag`), and one that does not (a wrapper, a variable, `cd dir && claude`) leaves a command line this cannot run, which the error then explains.
+- **What runs.** The agent's own launch command in `~/.context-drop/config.toml` if it has one (`codex = "codex --yolo"` or `claude = "dari claude"` under `[launch_commands]`), else `launch_command`, the one for every agent, with `{agent}` filled in (`"dari {agent}"` runs `dari claude`), else the agent's executable. Your arguments are added after it.
+- **Through another program.** `cdrop PROGRAM AGENT ...` runs `PROGRAM AGENT ...` and shares the agent the same way: `cdrop dari claude --continue` runs `dari claude --continue`. PROGRAM is a program on your `PATH` and the agent's name comes right after it. What you type is what runs, so a launch command in the config is not added to it. A command of `cdrop` itself always comes first, and a program on your `PATH` comes before a mod of the same name (`cdrop call NAME` still calls the mod). For a longer command line (`dari --profile work claude`, `env FOO=1 claude`), use the agent's launch command.
+- **Shell aliases and functions.** It runs the program, not your shell, so an alias or a function named `claude` does not apply to `cdrop claude`; put what it does in `claude = "..."` under `[launch_commands]`. `alias cdrop='cdrop '` makes your shell expand an alias for the word after `cdrop`: that works for an alias that begins with the agent's name (`claude --some-flag`) or with a program and then the agent's name (`dari claude`). Anything else (a variable, `cd dir && claude`) leaves a command line this cannot run, which the error then explains. A shell never expands a function this way.
 - **Its output and exit status are the agent's.** What this command says goes to standard error, so it stays out of output you pipe or save (`cdrop claude -p '...' > out.txt`): `This session will be shared with ORG as MACHINE.` before the agent starts, and `Shared as MACHINE/ID` once the session exists (at the end when a person is at the terminal, as soon as it is known when the output is captured). If no session was shared, the last line is `Not shared:` with the reason.
 - **It names the session.** `Shared as MACHINE/ID` on standard error says which session to read, message, or resume later. With a person at the terminal it comes at the end, under the agent's last output; when the output is captured (an agent or a script ran it) it comes as soon as the session is known, and again at the end if a `/clear` moved the agent to a newer session. Nothing is printed if no session was found, as for OpenCode and interactive Codex, whose sessions do not run under this command.
 - **Codex and OpenCode.** Their interface hands its sessions to a background server (Codex's app-server, OpenCode's service), so none runs under this command. The session that appears in this directory after the launch is taken to be the agent's, as `start` takes it, and each new conversation it starts after that (`/new`, `/clear`) is shared too, beside the one before, which Codex keeps open. That is only done while this is the one Codex (or OpenCode) open in the directory: with another beside it a new session could be that one's, so nothing is shared and the last line says to add it with `cdrop share`. A session is created by the agent's first message, so it is shared from then.
@@ -322,7 +325,7 @@ Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigra
 
   `--session` alone opens a new window there (a tab in herdr). `--window` or `--pane` opens a new pane split to the right of that window's focused pane, or of that pane. `start` never types into an existing pane. For example, `cdrop start claude --in rex --session calm-prairie` runs `rex run -s calm-prairie …`, and adding `--pane reviewer` splits beside the block labelled `reviewer`. Herdr commands reach the herdr session you are in (or `HERDR_SESSION`).
 - `--cwd` defaults to the current directory, and `--name` labels the window, tab, or block (default `AGENT-DIRNAME`). A tmux split has no label.
-- `--command` (or `launch_command`) is the command line that starts the agent. `{agent}` becomes the agent name, so `dari {agent}` runs `dari claude`, `dari codex`, and so on. Without it, the agent's executable runs directly. Arguments after `--` are appended.
+- `--command` (or the agent's own entry in `[launch_commands]` in the config, or `launch_command` for every agent) is the command line that starts the agent. `{agent}` becomes the agent name, so `dari {agent}` runs `dari claude`, `dari codex`, and so on. Without it, the agent's executable runs directly. Arguments after `--` are appended.
 - `--prompt` sends a first message once the agent is up, and `--wait` prints the reply. OpenCode, Codex, and Antigravity get the prompt on their command line, because they only create a session when they receive one.
 - `--share` adds the agent to the org's network once it is up, as [`cdrop share`](#cdrop-share-target---json) does.
 - `--timeout` (default 60s) bounds the wait for the agent to appear. If it does not appear in time, `start` prints the pane and exits. If a prompt was given, it fails because the prompt was not sent.
@@ -368,6 +371,25 @@ At a terminal it is one page: check the harnesses and the parts (messages withou
 
 Pages for how `start` opens agents (a multiplexer, or an installed app that runs agents: the Claude or Codex desktop app, T3 Code, or Conductor; and the launch command, which an app does not use) and where uploads go (the main server or one you run). It writes `~/.context-drop/config.toml` at the end; cancelling saves nothing. It needs a terminal.
 
+### The launch command
+
+How an agent is started here, by `cdrop AGENT` in this terminal and by `cdrop start` in a new pane. Without one, the agent's own executable runs (`claude`, `codex`, ...). Set it in `~/.context-drop/config.toml`, which is TOML; a file that is not valid TOML is an error that names the line:
+
+```toml
+launch_command = "dari {agent}"    # every agent: `dari claude`, `dari codex`, ...
+
+[launch_commands]                  # one agent each, in place of launch_command
+codex = "codex --yolo"
+claude = "dari claude"
+```
+
+- **`launch_command`** is for every agent, with `{agent}` filled in with the agent's name. `setup launcher` asks for it.
+- **`[launch_commands]`** has a command line for one agent each (`claude`, `codex`, `pi`, `opencode`, `muse`, `agy`), used in place of `launch_command` for that agent. `launch_commands.codex = "codex --yolo"` before any table says the same. It is the whole command line, so it can put a program in front of the agent or flags behind it; this is where a shell alias or function for the agent goes, since `cdrop` runs programs, not your shell.
+- Your arguments are added after it: with the lines above, `cdrop codex resume --last` runs `codex --yolo resume --last`.
+- **For one run**, name the program on the command line instead: `cdrop dari claude` runs `dari claude` whatever the config says, and `cdrop start claude --command "dari claude"` does the same in a new pane.
+- A machine that lets others start agents on it (`--allow-start`) uses its own launch commands for those, unless the caller gives `--command`.
+- `CONTEXT_DROP_LAUNCH_COMMAND` overrides `launch_command` for one command; `[launch_commands]` is set in the file only.
+
 ### `cdrop setup pi [--print]`
 
 Not listed in `--help`: `setup agents` installs the extension with everything else.
@@ -378,7 +400,7 @@ Install the Pi extension at `~/.pi/agent/extensions/context-drop.ts` (or under `
 
 - `CONTEXT_DROP_HOME` relocates `~/.context-drop`.
 - `CONTEXT_DROP_<AGENT>_BIN` overrides an executable, e.g. `CONTEXT_DROP_CODEX_BIN`, `CONTEXT_DROP_OPENCODE_BIN`, `CONTEXT_DROP_TMUX_BIN`, `CONTEXT_DROP_HERDR_BIN`, `CONTEXT_DROP_REX_BIN`. Rex is otherwise found through `REX_BIN_DIR`, `PATH`, or the Rex app bundle.
-- `CONTEXT_DROP_LAUNCH_IN` and `CONTEXT_DROP_LAUNCH_COMMAND` set the `start` defaults. `launch_in` is `tmux`, `herdr`, `rex`, `desktop`, `t3-code`, or `conductor`.
+- `CONTEXT_DROP_LAUNCH_IN` and `CONTEXT_DROP_LAUNCH_COMMAND` set `launch_in` and `launch_command` ([the launch command](#the-launch-command)). `launch_in` is `tmux`, `herdr`, `rex`, `desktop`, `t3-code`, or `conductor`.
 - `CODEX_HOME` and `PI_CODING_AGENT_DIR` are honoured.
 
 Discovery uses `ps` and `lsof`.

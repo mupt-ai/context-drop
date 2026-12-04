@@ -259,12 +259,43 @@ func isAskRun(procs map[int]Process, pid int) bool {
 	if !ok {
 		return false
 	}
-	// An install from before the rename may still be run as context-drop.
-	if base := commandBase(parent.Command); base != "cdrop" && base != "context-drop" {
+	if !isCLI(parent.Command) {
 		return false
 	}
-	words := strings.Fields(parent.Command)
-	return len(words) < 2 || !slices.Contains(Kinds, words[1])
+	_, launcher := LauncherKind(parent.Command)
+	return !launcher
+}
+
+// isCLI reports whether a command line is Context Drop's CLI. An install from before the rename may
+// still be run as context-drop.
+func isCLI(command string) bool {
+	base := commandBase(command)
+	return base == "cdrop" || base == "context-drop"
+}
+
+// CLICommands are the CLI's own commands, by name: the words that, after `cdrop`, are never a program
+// to start an agent through. The CLI's tests hold this to the commands it has.
+var CLICommands = []string{
+	"setup", "list", "ls", "read", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
+	"machines", "join", "init", "daemon", "leave", "linear", "slack", "deploy", "mods", "call", "update",
+	"uninstall", "version", "mcp", "briefing", "help", "completion",
+}
+
+// LauncherKind reports whether command is the CLI starting an agent in its own terminal, and which
+// kind: `cdrop claude ...`, or through another program, `cdrop dari claude ...` (the program, then the
+// kind). Such a command follows itself, so the agent it starts is shared.
+func LauncherKind(command string) (kind string, ok bool) {
+	words := strings.Fields(command)
+	if len(words) < 2 || !isCLI(command) {
+		return "", false
+	}
+	if slices.Contains(Kinds, words[1]) {
+		return words[1], true
+	}
+	if len(words) > 2 && slices.Contains(Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(CLICommands, words[1]) {
+		return words[2], true
+	}
+	return "", false
 }
 
 // sortSessions orders top-level sessions by agent then native ID, with each
