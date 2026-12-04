@@ -2,11 +2,15 @@ package orgserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -134,6 +138,52 @@ func TestReceiptsSentTogetherComeDueTogether(t *testing.T) {
 		}
 		if !a.After(sent.Add(waited)) || a.Sub(sent)%grid != 0 {
 			t.Errorf("after %v: next check %v after sending, want a later multiple of %v", waited, a.Sub(sent), grid)
+		}
+	}
+}
+
+func TestServersSharingADatabaseClaimAMessagesReceiptsWhole(t *testing.T) {
+	store := testStore(t)
+	a, b := New(store, "admin-secret", nil), New(store, "admin-secret", nil)
+	agents := []string{"laptop/cc-00000001", "laptop/cc-00000002", "devbox/cx-00000003", "devbox/cx-00000004"}
+	due := func(message string) []dueReceipt {
+		rows, err := store.db.Query(`SELECT id, org, agent, sent, check_at, ext, message FROM receipts WHERE message = ?`, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []dueReceipt
+		for rows.Next() {
+			var d dueReceipt
+			if err := rows.Scan(&d.id, &d.org, &d.agent, &d.sent, &d.next, &d.ext, &d.message); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, d)
+		}
+		return out
+	}
+	for i := range 50 {
+		message := fmt.Sprintf("C0000DEP/17000001%02d.000000", i)
+		for _, id := range agents {
+			a.watch("acme", id, "ship it", pool.SendResult{At: 1}, "slack", extensions.Watch{Message: message, Conversation: "C0000DEP/1700000000.000000"}, "")
+		}
+		found := due(message)
+		if len(found) != len(agents) || found[0].sent != found[len(found)-1].sent {
+			t.Fatalf("receipts %+v, want one for each agent, sent together", found)
+		}
+		// Both servers find the receipts due, the database handing each the ones due at the same time in
+		// its own order, and claim them at the same moment.
+		reversed := slices.Clone(found)
+		slices.Reverse(reversed)
+		now := time.Now().Add(time.Minute)
+		var byA, byB []receipt
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); byA = a.claimReceipts(context.Background(), found, now) }()
+		go func() { defer wg.Done(); byB = b.claimReceipts(context.Background(), reversed, now) }()
+		wg.Wait()
+		if len(byA)+len(byB) != len(agents) || (len(byA) > 0 && len(byB) > 0) {
+			t.Fatalf("message %d: one server claimed %d receipts and the other %d, want one server to claim all %d", i, len(byA), len(byB), len(agents))
 		}
 	}
 }

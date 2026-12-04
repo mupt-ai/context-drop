@@ -3,6 +3,8 @@ package orgserver
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -156,13 +158,9 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		}
 		return
 	}
-	type due struct {
-		receipt
-		next int64
-	}
-	var found []due
+	var found []dueReceipt
 	for rows.Next() {
-		var d due
+		var d dueReceipt
 		var slow int
 		if rows.Scan(&d.id, &d.org, &d.agent, &d.body, &d.delivered, &d.sent, &d.next, &slow, &d.ext, &d.message, &d.conv, &d.chat) == nil {
 			d.slow = slow != 0
@@ -170,23 +168,14 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		}
 	}
 	rows.Close()
-	// Claim each before checking it, so servers sharing the database don't check one twice.
 	byAgent := map[[2]string][]receipt{}
 	var order [][2]string
-	for _, d := range found {
-		next := nextCheck(time.UnixMilli(d.sent), now).UnixMilli()
-		res, err := s.store.db.ExecContext(ctx, `UPDATE receipts SET check_at = ? WHERE id = ? AND check_at = ? AND state = ''`, next, d.id, d.next)
-		if err != nil {
-			continue
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			continue
-		}
-		k := [2]string{d.org, d.agent}
+	for _, r := range s.claimReceipts(ctx, found, now) {
+		k := [2]string{r.org, r.agent}
 		if byAgent[k] == nil {
 			order = append(order, k)
 		}
-		byAgent[k] = append(byAgent[k], d.receipt)
+		byAgent[k] = append(byAgent[k], r)
 	}
 	if len(order) == 0 {
 		return
@@ -215,6 +204,60 @@ func (s *Server) checkReceipts(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// dueReceipt is a receipt due a check, and when it was due.
+type dueReceipt struct {
+	receipt
+	next int64
+}
+
+// claimReceipts claims receipts due a check before they are checked, so servers sharing the database
+// don't check one twice, and returns those this server claimed. The receipts of one message, which come
+// due together (alignReceipts), are claimed together: one server checks them all in one pass, finds
+// every agent slow to take the message in at once, and the conversation hears of them in one notice.
+// Whoever claims the group's first receipt by ID claims the rest; a server that loses it leaves them all.
+func (s *Server) claimReceipts(ctx context.Context, found []dueReceipt, now time.Time) []receipt {
+	type key struct {
+		org, ext, message, id string
+		sent, next            int64
+	}
+	groups := map[key][]dueReceipt{}
+	var order []key
+	for _, d := range found {
+		k := key{org: d.org, ext: d.ext, message: d.message, sent: d.sent, next: d.next}
+		if d.ext == "" || d.message == "" {
+			k = key{id: d.id}
+		}
+		if groups[k] == nil {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], d)
+	}
+	claim := func(d dueReceipt) bool {
+		next := nextCheck(time.UnixMilli(d.sent), now).UnixMilli()
+		res, err := s.store.db.ExecContext(ctx, `UPDATE receipts SET check_at = ? WHERE id = ? AND check_at = ? AND state = ''`, next, d.id, d.next)
+		if err != nil {
+			return false
+		}
+		n, _ := res.RowsAffected()
+		return n == 1
+	}
+	var out []receipt
+	for _, k := range order {
+		group := groups[k]
+		slices.SortFunc(group, func(a, b dueReceipt) int { return strings.Compare(a.id, b.id) })
+		if !claim(group[0]) {
+			continue
+		}
+		out = append(out, group[0].receipt)
+		for _, d := range group[1:] {
+			if claim(d) {
+				out = append(out, d.receipt)
+			}
+		}
+	}
+	return out
 }
 
 // told is a receipt an extension hears about.
