@@ -29,9 +29,6 @@ func StartWaitFor(timeout time.Duration) time.Duration {
 	return max(StartWait, min(timeout, MaxStartTimeout)+2*time.Minute)
 }
 
-// startLeeway is how long before an agent starts its StartResult.Cursor is.
-const startLeeway = 2 * time.Second
-
 // The calls that start an agent on a daemon. CallStartWith is CallStart with StartOptions: a daemon from
 // before them answers it unsupported, so it never starts an agent its own way when the caller asked for
 // another.
@@ -121,10 +118,10 @@ type StartResult struct {
 	// Applied names the StartOptions the agent was started with (StartOptions.Names). A machine or
 	// server from before them leaves out what it did not pass on or use, which the caller checks.
 	Applied []string `json:"applied,omitempty"`
-	// Cursor is a read cursor (ReadOptions.After) from just before the agent started, in the starting
-	// machine's clock: a read after it leaves out what a resumed session said before, so a wait for the
-	// reply to Prompt cannot take an earlier answer to the same words.
-	Cursor string `json:"cursor,omitempty"`
+	// Prior is how many messages in the agent's transcript already held Prompt when it was sent (a
+	// resumed session may have been asked the same words), so a wait for the reply counts only a match
+	// beyond them (ReplyAfter). A machine from before it leaves it zero: its session is brand new.
+	Prior int `json:"prior,omitempty"`
 }
 
 // LocalStart is the input of a "start" or "start_with" call to a daemon.
@@ -271,14 +268,11 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if in.Timeout != nil {
 		timeout = min(max(*in.Timeout, 0), MaxStartTimeout)
 	}
-	// A transcript entry has the time it was written, here; a couple of seconds' leeway covers an agent
-	// that keeps whole seconds, and no earlier turn of a session can be that new.
-	cursor := time.Now().Add(-startLeeway).UTC().Format(time.RFC3339Nano)
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
 		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: in.Args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
-	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names(), Cursor: cursor}
+	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
 	if err != nil {
 		return out, Errorf("start_failed", "%v", err)
 	}
@@ -307,6 +301,11 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		}
 		ps := providers()
 		idx := agents.Discover(ctx, env, ps)
+		// A resumed session may already hold this prompt; the reply to it is a match beyond these.
+		// A session with no transcript yet holds none.
+		if before, err := m.Read(ctx, LocalRead{ID: s.ID, ReadOptions: ReadOptions{All: true}}); err == nil {
+			out.Prior = CountSent(before.Entries, in.Prompt)
+		}
 		got, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 		if err != nil {
 			return out, Errorf("start_failed", "started %s but sending the prompt failed: %v", out.ID, err)

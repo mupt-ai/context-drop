@@ -102,7 +102,6 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	m, ran := tmuxMachine(t, own)
 	appear := 30 * time.Millisecond
 	opts := StartOptions{In: "tmux", Command: "dari {agent}", Session: "work", Args: []string{"--model", "opus"}, Timeout: &appear}
-	before := time.Now()
 	res, err := m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix", StartOptions: opts})
 	if err != nil || res.Status != agents.LaunchNotRegistered {
 		t.Fatalf("start = %+v, %v", res, err)
@@ -113,10 +112,6 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	}
 	if !slices.Equal(res.Applied, []string{"in", "command", "session", "args", "timeout"}) {
 		t.Fatalf("applied = %q", res.Applied)
-	}
-	// A wait for the reply reads from just before the agent started.
-	if cursor, err := time.Parse(time.RFC3339Nano, res.Cursor); err != nil || cursor.After(before) || before.Sub(cursor) > 5*time.Second {
-		t.Fatalf("cursor = %q, started at %s", res.Cursor, before)
 	}
 
 	// --timeout 0 does not wait, as it does not on the caller's own machine, rather than taking the
@@ -156,5 +151,27 @@ func TestTheServerWaitsForALongerStartWithinTheClientsTimeout(t *testing.T) {
 	// The server writes its answer a minute after its wait at the latest, and a Client gives up at 16.
 	if got := StartWaitFor(time.Hour); got != StartWaitFor(MaxStartTimeout) || got+time.Minute >= 16*time.Minute {
 		t.Fatalf("an hour's start waits %s", got)
+	}
+}
+
+func TestAReplyIsTheOneToThisSendNotAnEarlierIdenticalOne(t *testing.T) {
+	old := []Entry{{Type: "user", Text: "fix the build"}, {Type: "assistant", Text: "old answer"}}
+	if n := CountSent(old, "fix  the build"); n != 1 {
+		t.Fatalf("count = %d", n)
+	}
+	// Sent again, but not answered: the earlier answer is not the reply.
+	asked := append(slices.Clone(old), Entry{Type: "user", Text: "[context-drop] fix the build"})
+	if got, ok := ReplyAfter(asked, "fix the build", 1); ok {
+		t.Fatalf("took %+v for the reply", got)
+	}
+	if _, ok := ReplyAfter(old, "fix the build", 1); ok {
+		t.Fatal("took an earlier answer")
+	}
+	answered := append(slices.Clone(asked), Entry{Type: "assistant", Text: "new answer"})
+	if got, ok := ReplyAfter(answered, "fix the build", 1); !ok || got[len(got)-1].Text != "new answer" {
+		t.Fatalf("reply = %+v, %v", got, ok)
+	}
+	if got, ok := Reply(old, "fix the build"); !ok || len(got) != 2 {
+		t.Fatalf("Reply with nothing earlier = %+v, %v", got, ok)
 	}
 }

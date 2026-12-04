@@ -114,17 +114,19 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.started = append(r.started, in)
-	cursor := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
+	// As the machine does, it counts what already holds the prompt before the prompt goes.
+	prior := pool.CountSent(r.entries, in.Prompt)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		now := time.Now().UTC()
+		// Stamped well behind this machine's clock: the wait does not go by time.
+		now := time.Now().UTC().Add(-time.Minute)
 		r.entries = append(r.entries,
 			pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
 			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}()
-	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Cursor: cursor}
+	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior}
 	if !r.ignores {
 		res.Applied = in.Names()
 	}
@@ -149,7 +151,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	defer cancel()
 	// devbox starts agents; mini runs a daemon from before StartOptions, which cannot start them so.
 	// devbox's agent resumes a session that was already asked the same thing and answered it.
-	earlier := time.Now().UTC().Add(-time.Hour)
+	earlier := time.Now().UTC()
 	devbox := &startingRemote{remoteMachine: remoteMachine{entries: []pool.Entry{
 		{Type: "user", Text: "fix the build", Time: earlier.Format(time.RFC3339Nano)},
 		{Type: "assistant", Text: "old answer", Time: earlier.Add(time.Second).Format(time.RFC3339Nano)},

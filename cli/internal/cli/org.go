@@ -835,12 +835,12 @@ func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent st
 	if err := orgSend(cmd, m, pool.Selector{ID: id}, text, from, agent); err != nil {
 		return err
 	}
-	return orgWaitReply(cmd, c, id, text, before.Cursor, timeout, cmd.OutOrStdout())
+	return orgWaitReply(cmd, c, id, text, before.Cursor, 0, timeout, cmd.OutOrStdout())
 }
 
 // orgWaitReply reads an org agent, from after the cursor (empty: from its start), until it has answered
-// text and settled, and prints the answer to w.
-func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, timeout time.Duration, w io.Writer) error {
+// text and settled, and prints the answer to w. prior is how many entries held text before it was sent.
+func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, prior int, timeout time.Duration, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 	defer cancel()
 	unchanged, last := 0, -1
@@ -858,7 +858,7 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, tim
 			}
 			status := res.Agent.Status
 			settled := status == "idle" || status == "blocked" || (status == "unknown" && unchanged >= 3)
-			if reply, ok := pool.Reply(res.Entries, text); ok && settled {
+			if reply, ok := pool.ReplyAfter(res.Entries, text, prior); ok && settled {
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s is %s\n", id, status)
 				printEntries(w, reply)
 				return nil
