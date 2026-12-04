@@ -71,6 +71,17 @@ func checkAfter(waited time.Duration) time.Duration {
 	return 60 * receiptEvery
 }
 
+// nextCheck is when to check a receipt sent at sent again, after a check at now. Checks fall on a grid
+// counted from sent, so receipts sent at the same moment, such as one message's to each agent in a
+// conversation, come due together, are checked in the same pass, and are found slow in the same pass:
+// the extension hears of every slow agent at once, and tells the conversation once. Every step is a
+// whole number of the first, so the grid holds as checks grow further apart.
+func nextCheck(sent, now time.Time) time.Time {
+	waited := max(now.Sub(sent), 0)
+	step := checkAfter(waited)
+	return sent.Add((waited/step + 1) * step)
+}
+
 // watch starts watching for agent to take in a message the server delivered, when its machine can
 // tell (res.At is set). ext names the extension that delivered it, which hears what came of it; chat
 // is the message's ID on the Messages page. It reports whether it is watching.
@@ -86,7 +97,28 @@ func (s *Server) watch(org, agent, body string, res pool.SendResult, ext string,
 		s.log.Warn("watching a message", "org", org, "err", err)
 		return false
 	}
+	if ext != "" && w.Message != "" {
+		s.alignReceipts(org, ext, w.Message, now)
+	}
 	return true
+}
+
+// alignReceipts has the receipts of one message an extension delivered to several agents count as sent
+// when the first agent got it, and come due together. The agents get it one after another, or at once
+// from several goroutines, a moment apart; aligned, they are checked in the same pass from then on
+// (nextCheck), found slow in the same pass, and the conversation hears of them in one notice. Each
+// delivery aligns after it is recorded, so the last one to finish sees them all. Only receipts sent
+// lately count, so an agent handed the message much later still has its time to take it in.
+func (s *Server) alignReceipts(org, ext, message string, now time.Time) {
+	since := now.Add(-readSlow / 2).UnixMilli()
+	const these = `org = ? AND ext = ? AND message = ? AND state = '' AND sent >= ?`
+	if _, err := s.store.db.Exec(`UPDATE receipts SET
+			sent = (SELECT min(sent) FROM receipts WHERE `+these+`),
+			check_at = (SELECT min(check_at) FROM receipts WHERE `+these+`)
+		WHERE `+these,
+		org, ext, message, since, org, ext, message, since, org, ext, message, since); err != nil {
+		s.log.Warn("watching a message", "org", org, "err", err)
+	}
 }
 
 // receipt is one message the server is watching for an agent to take in.
@@ -142,7 +174,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	byAgent := map[[2]string][]receipt{}
 	var order [][2]string
 	for _, d := range found {
-		next := now.Add(checkAfter(now.Sub(time.UnixMilli(d.sent)))).UnixMilli()
+		next := nextCheck(time.UnixMilli(d.sent), now).UnixMilli()
 		res, err := s.store.db.ExecContext(ctx, `UPDATE receipts SET check_at = ? WHERE id = ? AND check_at = ? AND state = ''`, next, d.id, d.next)
 		if err != nil {
 			continue
@@ -168,7 +200,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		limit <- struct{}{}
 		go func() {
 			defer func() { <-limit; wg.Done() }()
-			for _, r := range s.checkAgent(ctx, k[0], k[1], byAgent[k]) {
+			for _, r := range s.checkAgent(ctx, now, k[0], k[1], byAgent[k]) {
 				mu.Lock()
 				heard[[2]string{r.ext, k[0]}] = append(heard[[2]string{r.ext, k[0]}], r.Receipt)
 				mu.Unlock()
@@ -192,8 +224,10 @@ type told struct {
 }
 
 // checkAgent asks an agent's machine whether the agent has taken in its receipts' messages, records
-// what it says, and returns what the extensions that delivered them should hear.
-func (s *Server) checkAgent(ctx context.Context, org, agent string, rs []receipt) []told {
+// what it says, and returns what the extensions that delivered them should hear. How long a message
+// has waited is counted to now, when the pass began, not to when the machine answered: agents checked
+// in the same pass are judged at the same moment, however long each machine took.
+func (s *Server) checkAgent(ctx context.Context, now time.Time, org, agent string, rs []receipt) []told {
 	machine, session, ok := pool.SplitID(agent)
 	if !ok {
 		return nil
@@ -213,7 +247,7 @@ func (s *Server) checkAgent(ctx context.Context, org, agent string, rs []receipt
 	var out []told
 	status := ""
 	for i, r := range rs {
-		waited := time.Since(time.UnixMilli(r.sent))
+		waited := now.Sub(time.UnixMilli(r.sent))
 		switch {
 		case perr == nil && i < len(seen.At) && seen.At[i] > 0:
 			out = append(out, s.settle(r, receiptRead, seen.At[i])...)

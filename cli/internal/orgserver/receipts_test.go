@@ -122,6 +122,22 @@ func TestASlowAgentIsReportedOnceInAThreadThenSeesTheMessages(t *testing.T) {
 	}
 }
 
+func TestReceiptsSentTogetherComeDueTogether(t *testing.T) {
+	sent := time.UnixMilli(1_700_000_000_000)
+	grid := checkAfter(0)
+	// Two receipts sent at the same moment and checked a moment apart are next due at the same time,
+	// before readSlow and after it, where checks grow further apart.
+	for _, waited := range []time.Duration{0, receiptEvery, readSlow - receiptEvery, readSlow + receiptEvery, 40 * time.Minute} {
+		a, b := nextCheck(sent, sent.Add(waited)), nextCheck(sent, sent.Add(waited+time.Millisecond))
+		if !a.Equal(b) {
+			t.Errorf("after %v: next checks %v and %v after sending, want the same", waited, a.Sub(sent), b.Sub(sent))
+		}
+		if !a.After(sent.Add(waited)) || a.Sub(sent)%grid != 0 {
+			t.Errorf("after %v: next check %v after sending, want a later multiple of %v", waited, a.Sub(sent), grid)
+		}
+	}
+}
+
 func TestAnAgentThatEndsBeforeSeeingAMessageIsReportedOnce(t *testing.T) {
 	o, fs, laptop, thread := twoAgentThread(t)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "ship it", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000", "thread_ts": thread})
