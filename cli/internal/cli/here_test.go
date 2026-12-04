@@ -203,13 +203,13 @@ func TestAServerHeldAgentsSessionsAreSharedAsTheyAppear(t *testing.T) {
 	if id := l.claim(ctx, env, idx, table); id != "cx-first" {
 		t.Fatalf("claimed %q, want cx-first", id)
 	}
-	// A new conversation in the same agent carries the first one on.
+	// A new conversation in the same agent is shared beside the first.
 	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id != "cx-second" {
 		t.Fatalf("claimed %q, want cx-second", id)
 	}
 	list, _ := pool.LoadAdded(l.home)
-	if len(list) != 2 || list[0].ID != "cx-first" || list[1].ID != "cx-second" || list[1].From != "cx-first" || list[1].Fork {
-		t.Fatalf("added = %+v, want the two, the second carrying the first on", list)
+	if len(list) != 2 || list[0].ID != "cx-first" || list[1].ID != "cx-second" {
+		t.Fatalf("added = %+v, want the two", list)
 	}
 	if why := l.whyNot(); why != "" {
 		t.Fatalf("whyNot = %q after sharing", why)
@@ -272,7 +272,7 @@ func TestAServerHeldAgentStillClaimsASessionTakenOffBeforeItBegan(t *testing.T) 
 
 // The first conversation was found by its process (it was the one session the client could hold).
 // A /new then leaves two open beside each other, and neither is told by its process any more. The new
-// one is claimed, continuing the first; the first is not counted as a second new session.
+// one is claimed; the first is not counted as a second new session.
 func TestAServerHeldAgentClaimsANewConversationBesideOneItFoundByProcess(t *testing.T) {
 	ctx := context.Background()
 	l, env := serverHeld(t, "/work/app")
@@ -284,9 +284,38 @@ func TestAServerHeldAgentClaimsANewConversationBesideOneItFoundByProcess(t *test
 	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-second" {
 		t.Fatalf("added %v, want only cx-second", got)
 	}
-	f, err := pool.LoadAdded(l.home)
-	if err != nil || len(f) != 1 || f[0].From != "cx-first" {
-		t.Fatalf("added %+v (%v), want cx-second continuing cx-first", f, err)
+}
+
+// Taking off a session the agent has left says nothing about the one it is on: this command goes on
+// sharing. Taking off the one it is on stops it.
+func TestAServerHeldAgentGoesOnSharingWhenASessionItLeftIsTakenOff(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	table, _ := env.Procs(ctx)
+	live := func(string) bool { return true }
+	if got := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first"), table); got != "cx-first" {
+		t.Fatalf("claimed %q, want cx-first", got)
+	}
+	if got := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); got != "cx-second" {
+		t.Fatalf("claimed %q, want cx-second", got)
+	}
+	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Remove: []string{"cx-first"}}); err != nil {
+		t.Fatal(err)
+	}
+	if l.takenOff() {
+		t.Fatal("stopped sharing after a session it had left was taken off")
+	}
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second", "cx-third"), table); id != "cx-third" {
+		t.Fatalf("claimed %q, want cx-third", id)
+	}
+	if got := pool.AddedIDs(l.home)(); !slices.Equal(got, []string{"cx-second", "cx-third"}) {
+		t.Fatalf("added %v, want cx-second and cx-third", got)
+	}
+	if err := pool.SaveShared(l.home, live, time.Now(), pool.SharedChange{Remove: []string{"cx-third"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !l.takenOff() {
+		t.Fatal("still sharing after the session it is on was taken off")
 	}
 }
 
