@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -243,5 +244,72 @@ func TestSetupLeavesAServiceOnAnotherBinaryNamedContextDrop(t *testing.T) {
 	}
 	if argv, _, err := serviceArgv(); err != nil || len(argv) == 0 || argv[0] != other {
 		t.Fatalf("the service runs %q (%v), want %s", argv, err, other)
+	}
+}
+
+// Harnesses set up before the CLI was named cdrop run its MCP server through the context-drop link.
+// Setup points each at cdrop, changing nothing else in the entry.
+func TestSetupPointsEachHarnessMCPServerAtCdrop(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "claude", "codex", "opencode", "muse", "agy", "pi")
+	os.MkdirAll(f.path("bin"), 0o755)
+	os.WriteFile(f.path("bin/cdrop"), []byte("binary"), 0o755)
+	if err := os.Symlink("cdrop", f.path("bin/context-drop")); err != nil {
+		t.Fatal(err)
+	}
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	old, exe := f.path("bin/context-drop"), f.path("bin/cdrop")
+	q := strconv.Quote
+	files := map[string]string{
+		".claude.json":                          `{"numStartups": 3, "mcpServers": {"context-drop": {"type": "stdio", "command": ` + q(old) + `, "args": ["mcp"], "env": {}}}}`,
+		".config/muse/settings.json":            `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
+		".gemini/config/mcp_config.json":        `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
+		".pi/agent/mcp.json":                    `{"mcpServers": {"context-drop": {"command": ` + q(old) + `, "args": ["mcp"]}}}`,
+		".config/opencode/opencode.json":        `{"$schema": "https://opencode.ai/config.json", "mcp": {"context-drop": {"type": "local", "command": [` + q(old) + `, "mcp"], "enabled": true}}}`,
+		".codex/config.toml":                    "model = \"gpt\"\n\n[mcp_servers.context-drop]\ndefault_tools_approval_mode = \"approve\"\ncommand = " + q(old) + "\nargs = [\"mcp\"]\n\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n",
+		".claude/settings.json":                 `{"permissions": {"allow": ["Bash(ls:*)", "mcp__context-drop__*", "Bash(context-drop:*)", "Bash(context-drop reply:*)", "Bash(cdrop:*)"]}}`,
+		".gemini/antigravity-cli/settings.json": `{"permissions": {"allow": ["mcp(context-drop/*)", "command(context-drop)", "command(cdrop)"]}}`,
+	}
+	for rel, content := range files {
+		os.MkdirAll(filepath.Dir(f.path(rel)), 0o755)
+		os.WriteFile(f.path(rel), []byte(content), 0o600)
+	}
+
+	for range 2 { // the second run finds everything in place
+		if out, stderr, err := executeRoot(t, "setup", "agents", "--yes", "--no-briefing"); err != nil {
+			t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+		}
+	}
+	for _, kind := range []string{"claude", "codex", "opencode", "muse", "agy", "pi"} {
+		if got := mcpCommand(kind, f.home); got != exe {
+			t.Errorf("%s runs %q, want %s", kind, got, exe)
+		}
+	}
+	if got := f.read(t, ".claude.json"); !strings.Contains(got, `"numStartups": 3`) || !strings.Contains(got, `"type": "stdio"`) || !strings.Contains(got, `"env": {}`) {
+		t.Errorf("the rest of .claude.json changed:\n%s", got)
+	}
+	if got := f.read(t, ".config/opencode/opencode.json"); !strings.Contains(got, `"$schema"`) || !strings.Contains(got, `"enabled": true`) || !strings.Contains(got, `"mcp"
+      ]`) {
+		t.Errorf("opencode.json:\n%s", got)
+	}
+	want := strings.Replace(files[".codex/config.toml"], "command = "+q(old), "command = "+q(exe), 1)
+	if got := f.read(t, ".codex/config.toml"); got != want {
+		t.Errorf("config.toml:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// An MCP server that runs some other binary named context-drop is left on it.
+func TestSetupLeavesAnMCPServerOnAnotherContextDrop(t *testing.T) {
+	f := newFakeMachine(t, "darwin", "pi")
+	os.MkdirAll(f.path("bin"), 0o755)
+	os.WriteFile(f.path("bin/cdrop"), []byte("binary"), 0o755)
+	os.WriteFile(f.path("bin/context-drop"), []byte("another build"), 0o755)
+	selfExe = func() (string, error) { return f.path("bin/cdrop"), nil }
+	os.MkdirAll(f.path(".pi/agent"), 0o755)
+	os.WriteFile(f.path(".pi/agent/mcp.json"), []byte(`{"mcpServers": {"context-drop": {"command": `+strconv.Quote(f.path("bin/context-drop"))+`, "args": ["mcp"]}}}`), 0o600)
+	if out, stderr, err := executeRoot(t, "setup", "agents", "--yes"); err != nil {
+		t.Fatalf("setup agents: %v\n%s%s", err, out, stderr)
+	}
+	if got := mcpCommand("pi", f.home); got != f.path("bin/context-drop") {
+		t.Errorf("pi runs %q", got)
 	}
 }

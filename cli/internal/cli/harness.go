@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/internal/localhome"
+	"contextdrop.dev/context-drop/internal/update"
+	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 )
 
@@ -77,6 +80,14 @@ func harnessSteps(exe string) ([]harnessStep, error) {
 	for _, h := range harnesses {
 		if bin, err := harnessBin(h.kind); err == nil {
 			steps = append(steps, h.steps(bin, home, exe)...)
+			if old := legacyMCPCommand(h.kind, home, exe); old != "" {
+				kind := h.kind
+				steps = append(steps, harnessStep{
+					Kind: kind, Part: partTools, What: "MCP server runs " + shortPath(exe) + ", not " + shortPath(old) + " (in " + shortPath(mcpFile(kind, home)) + ")",
+					needsTools: true,
+					apply:      func() error { return setMCPCommand(kind, home, exe) },
+				})
+			}
 		}
 	}
 	return steps, nil
@@ -127,6 +138,118 @@ func hasMCP(kind, home string) bool {
 		return hasKey(file, "mcp", "context-drop")
 	}
 	return false
+}
+
+// mcpCommand is the program the harness runs for Context Drop's MCP server, "" when it has none.
+func mcpCommand(kind, home string) string {
+	file := mcpFile(kind, home)
+	if kind == "codex" {
+		var cfg struct {
+			Servers map[string]struct {
+				Command string `toml:"command"`
+			} `toml:"mcp_servers"`
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return ""
+		}
+		if _, err := toml.Decode(string(data), &cfg); err != nil {
+			return ""
+		}
+		return cfg.Servers["context-drop"].Command
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return ""
+	}
+	root, err := parseObject(data)
+	if err != nil {
+		return ""
+	}
+	servers, err := root.object(mcpServersKey(kind))
+	if err != nil {
+		return ""
+	}
+	entry, err := servers.object("context-drop")
+	if err != nil {
+		return ""
+	}
+	raw, _ := entry.get("command")
+	if kind == "opencode" { // the command and its arguments in one list
+		var argv []string
+		if json.Unmarshal(raw, &argv) == nil && len(argv) > 0 {
+			return argv[0]
+		}
+		return ""
+	}
+	var command string
+	_ = json.Unmarshal(raw, &command)
+	return command
+}
+
+// mcpServersKey is the key of the object a harness's JSON config keeps its MCP servers under.
+func mcpServersKey(kind string) string {
+	if kind == "opencode" {
+		return "mcp"
+	}
+	return "mcpServers"
+}
+
+// legacyMCPCommand is the context-drop the harness runs for Context Drop's MCP server when that is this
+// binary by its name from before cdrop, a link an older install left; "" otherwise. A context-drop
+// that is another binary is not this one's to replace.
+func legacyMCPCommand(kind, home, exe string) string {
+	command := mcpCommand(kind, home)
+	if filepath.Base(command) != update.LegacyName || filepath.Base(exe) != "cdrop" || !sameFile(command, exe) {
+		return ""
+	}
+	return command
+}
+
+// sameFile reports whether two paths are one file, through any links.
+func sameFile(a, b string) bool {
+	if a == b {
+		return false // nothing to move between
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// setMCPCommand points the harness's Context Drop MCP server at exe, changing nothing else in its entry.
+func setMCPCommand(kind, home, exe string) error {
+	file := mcpFile(kind, home)
+	if kind == "codex" {
+		return setCodexMCPCommand(file, exe)
+	}
+	return editJSON(file, func(root *jsonObject) error {
+		key := mcpServersKey(kind)
+		servers, err := root.object(key)
+		if err != nil {
+			return err
+		}
+		entry, err := servers.object("context-drop")
+		if err != nil {
+			return err
+		}
+		if kind == "opencode" {
+			raw, _ := entry.get("command")
+			var argv []string
+			if err := json.Unmarshal(raw, &argv); err != nil || len(argv) == 0 {
+				return fmt.Errorf("context-drop has no command")
+			}
+			argv[0] = exe
+			entry.set("command", mustJSON(argv))
+		} else {
+			entry.set("command", mustJSON(exe))
+		}
+		servers.set("context-drop", entry.encode())
+		root.set(key, servers.encode())
+		return nil
+	})
 }
 
 // pluginName is the plugin Muse Code and Antigravity are given.

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -81,6 +82,39 @@ done:
 	}
 	return writeFile(config, []byte(strings.Join(lines, "\n")), mode)
 }
+
+// setCodexMCPCommand points the command line of the context-drop server's table in Codex's config.toml
+// at exe, leaving the rest of the file as it is.
+func setCodexMCPCommand(config, exe string) error {
+	data, err := os.ReadFile(config)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	in, done := false, false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "[") {
+			in = codexMCPHeader.MatchString(line)
+			continue
+		}
+		if in && codexCommandLine.MatchString(line) {
+			lines[i] = "command = " + strconv.Quote(exe)
+			done = true
+			break
+		}
+	}
+	if !done {
+		return fmt.Errorf("%s: the context-drop server has no command line", shortPath(config))
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(config); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return writeFile(config, []byte(strings.Join(lines, "\n")), mode)
+}
+
+// codexCommandLine is the line that names a server's command in Codex's config.toml.
+var codexCommandLine = regexp.MustCompile(`^\s*command\s*=`)
 
 func codexHasMCP(path string) bool {
 	data, err := os.ReadFile(path)

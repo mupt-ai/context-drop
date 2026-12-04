@@ -282,15 +282,7 @@ func (st machineState) runsLegacyName() bool {
 		return false
 	}
 	exe, err := daemonExe()
-	if err != nil || exe == st.exe || filepath.Base(exe) != "cdrop" {
-		return false
-	}
-	old, err := os.Stat(st.exe)
-	if err != nil {
-		return false
-	}
-	self, err := os.Stat(exe)
-	return err == nil && os.SameFile(old, self)
+	return err == nil && filepath.Base(exe) == "cdrop" && sameFile(st.exe, exe)
 }
 
 // sharedFolders are the folders the machine should share, as absolute paths, and whether that is a
