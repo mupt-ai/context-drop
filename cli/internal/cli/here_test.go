@@ -270,6 +270,26 @@ func TestAServerHeldAgentStillClaimsASessionTakenOffBeforeItBegan(t *testing.T) 
 	}
 }
 
+// The first conversation was found by its process (it was the one session the client could hold).
+// A /new then leaves two open beside each other, and neither is told by its process any more. The new
+// one is claimed, continuing the first; the first is not counted as a second new session.
+func TestAServerHeldAgentClaimsANewConversationBesideOneItFoundByProcess(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	table, _ := env.Procs(ctx)
+	l.saw("cx-first")
+	if id := l.claim(ctx, env, threads("/work/app", "cx-old", "cx-first", "cx-second"), table); id != "cx-second" {
+		t.Fatalf("claimed %q, want cx-second", id)
+	}
+	if got := pool.AddedIDs(l.home)(); len(got) != 1 || got[0] != "cx-second" {
+		t.Fatalf("added %v, want only cx-second", got)
+	}
+	f, err := pool.LoadAdded(l.home)
+	if err != nil || len(f) != 1 || f[0].From != "cx-first" {
+		t.Fatalf("added %+v (%v), want cx-second continuing cx-first", f, err)
+	}
+}
+
 // A session that appears as the agent exits is its own when its interface was seen here and nothing
 // else is open: the last look has no client left to see.
 func TestAServerHeldAgentClaimsWhatAppearsAsItExits(t *testing.T) {

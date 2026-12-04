@@ -454,11 +454,17 @@ const claimSlack = 5 * time.Second
 func (l *launch) claim(ctx context.Context, env *agents.Env, idx agents.Index, table map[int]agents.Process) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Sessions already found under this command (by their process, while this command's client was the
+	// only one they could belong to) are this agent's too: not new, and the one a new conversation
+	// continues. Without them, a /new beside the first conversation looks like two new sessions.
 	last := ""
-	if len(l.mine) > 0 {
+	switch {
+	case len(l.mine) > 0:
 		last = l.mine[len(l.mine)-1]
+	case len(l.seen) > 0:
+		last = l.seen[len(l.seen)-1]
 	}
-	fresh := freshSessions(idx.Sessions, l.before, l.mine, l.dir, l.at)
+	fresh := freshSessions(idx.Sessions, l.before, append(slices.Clone(l.mine), l.seen...), l.dir, l.at)
 	if len(fresh) == 0 && l.ownSeen {
 		return last
 	}
