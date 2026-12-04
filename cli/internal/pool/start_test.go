@@ -207,6 +207,8 @@ func TestArgumentsThatMayResumeASession(t *testing.T) {
 		{agents.Antigravity, "-r", true},
 		// Codex's -c is a config override and -s its sandbox: neither resumes a session.
 		{agents.Codex, "-c model=fast -s read-only", false},
+		// Its resume command may follow global flags, where it still gets the prompt at launch.
+		{agents.Codex, "-m fast resume --last", true},
 	} {
 		if got := mayResume(c.kind, strings.Fields(c.args)); got != c.want {
 			t.Errorf("mayResume(%s, %q) = %v", c.kind, c.args, got)

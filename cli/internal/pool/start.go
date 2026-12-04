@@ -362,9 +362,10 @@ func priorSent(entries []Entry, prompt string, readErr error) (int, error) {
 }
 
 // resumeArgs are the arguments that can open a session that already has a history, for the agents that take
-// their prompt on the command line. Codex resumes only through its resume and fork commands, which do not
-// take the prompt at launch, and its -c and -s are config and sandbox, so it has none here.
+// their prompt on the command line. Codex resumes through its resume and fork commands, which may follow
+// its global flags (`codex -m x resume`) and then still get the prompt; its -c and -s are config and sandbox.
 var resumeArgs = map[string][]string{
+	agents.Codex:       {"resume", "fork"},
 	agents.OpenCode:    {"-c", "--continue", "-s", "--session", "--fork"},
 	agents.Antigravity: {"-c", "--continue", "-r", "--resume", "--conversation"},
 }
