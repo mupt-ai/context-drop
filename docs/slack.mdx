@@ -45,6 +45,8 @@ Auto mode needs `OPENAI_API_KEY` on the server; without it, or when the model ca
 
 An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
+How it writes is yours to say. `cdrop style '...'`, or **Settings** in the console, tells every agent in the org how to write to people: how long, what tone, what format. See [`style`](/cli#cdrop-style-text----reset).
+
 ## Targets
 
 - `#channel`: a public or private channel the app can see. The app joins public channels on its first post.
@@ -63,6 +65,7 @@ cdrop slack install            # install the org's app again, e.g. after `slack 
 cdrop slack restrict           # only linked people reach agents (default: the whole workspace)
 cdrop slack unrestrict
 cdrop slack mode auto          # answer questions right away, queue tasks (send | auto)
+cdrop style 'Two sentences.'   # how agents write to people, for the whole org
 cdrop slack connect            # link your own Slack account, when the org is restricted
 cdrop slack status             # the workspace and linked people
 cdrop slack allow @avyay @sam  # link people, for a restricted org

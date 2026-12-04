@@ -50,6 +50,7 @@ cdrop slack read '#deploys' -n 20                           # read a channel
 ```
 
 - **Ask a person when you need them:** a decision or approval only they can make, access or information you don't have, or you're stuck after trying. Don't ask about things you can find out or decide yourself.
+- **Write the way the org asked.** `cdrop style` prints how this org wants its people written to. Read it before your first message to a person, and follow it.
 - **Replies come back to you.** A reply in a thread you started, or in your DM, arrives as your next prompt. You don't need to wait or poll.
 - **Channels are pull-only.** Channel messages not addressed to you are never pushed. Read them with `slack read` when they matter.
 - **Only linked people reach agents.** Anyone else is told they aren't linked.

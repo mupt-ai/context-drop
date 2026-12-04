@@ -727,6 +727,10 @@ type webState struct {
 	OrgPhoto string `json:"org_photo,omitempty"`
 	// OrgName is what the org is called: the name its owners gave it, else its ID.
 	OrgName string `json:"org_name"`
+	// Style is how the org's owners said agents write to people, and StyleDefault what agents are told
+	// where they haven't.
+	Style        string `json:"style"`
+	StyleDefault string `json:"style_default"`
 	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
 	ChatDays int `json:"chat_days"`
 }
@@ -756,7 +760,8 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil,
-		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org)}
+		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
+		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
 	if role == roleOwner {
 		if out.Invites, err = s.store.PendingInvites(org); err != nil {
 			storeError(w, err)

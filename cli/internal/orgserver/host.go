@@ -150,7 +150,8 @@ func (h host) Connection(r *http.Request, org, by, name, workspace string, conne
 	h.s.record(r, org, e)
 }
 
-func (h host) HasOrg(org string) bool { return h.s.store.HasOrg(org) }
+func (h host) HasOrg(org string) bool  { return h.s.store.HasOrg(org) }
+func (h host) Style(org string) string { return h.s.store.Style(org) }
 func (h host) Each(name string, fn func(string, json.RawMessage) error) error {
 	return h.s.store.EachExtension(name, fn)
 }

@@ -1048,6 +1048,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
+	text = pool.WithStyle(text, e.host.Style(org))
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
 	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
 	// answer says it.

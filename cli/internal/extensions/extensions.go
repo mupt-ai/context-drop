@@ -182,6 +182,9 @@ type Host interface {
 	// Connection adds to an org's activity log that by connected the extension (name, such as
 	// "Slack") to a workspace, or disconnected it.
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)
+	// Style is how the org's owners said agents write to people; empty when they haven't (see
+	// pool.WithStyle).
+	Style(org string) string
 	// HasOrg reports whether an org exists.
 	HasOrg(org string) bool
 	// Each calls fn with every org's saved state for the extension.

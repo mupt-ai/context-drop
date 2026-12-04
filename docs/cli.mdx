@@ -242,6 +242,19 @@ Print the agent's status and directory, then its last `N` messages (default 20, 
 
 `send` for people only: TARGET is `#channel`, `@person`, `slack:CHANNEL/TS`, or `linear:ENG-123`, and any agent target is refused. Because it can only reach people, harnesses can let agents run it without asking (`setup agents`), and the messages people send agents name it as the way to answer. `--wait` prints the first replies on Slack.
 
+### `cdrop style [TEXT... | --reset]`
+
+Say how the org's agents write when they message a person, on Slack or Linear: the length, the tone, the format, what to lead with, what to leave out. With no text it prints what agents are told now. Use `-` as TEXT to read it from stdin; it can have up to 2000 characters. `--reset` goes back to what agents are told in an org that hasn't said ("Make each message stand on its own: what you are doing, what you need, and the options.").
+
+```sh
+cdrop style 'Two or three sentences, no headers or bullet lists. Lead with what you need from me.'
+cdrop style - < style.md
+cdrop style
+cdrop style --reset
+```
+
+It is for the whole org. Any of its machines can set it, and so can an owner in the console, under **Settings**. Agents are told it where they write to people: it takes the place of that last sentence in the `send` tool's description, and it comes under each message a person sends an agent, beside the `cdrop reply` that answers them. An agent that is already running picks a change up within a minute. An agent with no Context Drop tools sees it under people's messages, and can run `cdrop style` before it writes to someone first.
+
 ### `cdrop send --ask TARGET QUESTION...`
 
 Answer QUESTION for the agent without interrupting it: the agent never sees the question, and nothing is saved. The agent's own program answers, on the machine that runs it, so no other one has to be installed there. Use it for what the agent knows or has done; anything it must agree to or act on is a message.
