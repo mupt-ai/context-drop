@@ -132,24 +132,38 @@ func TestTheDaemonGivesAnUpdatedBinaryItsCdropName(t *testing.T) {
 }
 
 // An update where this user cannot write (a root-owned /usr/local/bin) changes nothing and gives the
-// command that does it as root.
+// command that does it as root: the installer, or, where a cdrop beside context-drop is another program
+// the installer would replace, the update itself.
 func TestUpdateInAFolderItCannotWriteSaysHowToAsRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes to any folder")
 	}
 	newFakeMachine(t, "linux")
-	dir, _ := filepath.EvalSymlinks(t.TempDir())
-	legacy := filepath.Join(dir, "context-drop")
-	os.WriteFile(legacy, []byte("OLD"), 0o755)
-	os.Chmod(dir, 0o555)
-	t.Cleanup(func() { os.Chmod(dir, 0o755) })
-	selfExe = func() (string, error) { return legacy, nil }
-	_, _, err := executeRoot(t, "update", "--version", "v0.4.0")
-	want := "curl -fsSL https://contextdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DIR=" + dir + " CONTEXT_DROP_VERSION=v0.4.0 bash"
-	if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "cdrop setup") {
-		t.Fatalf("err = %v, want the root install command %q", err, want)
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
-		t.Fatalf("the folder holds %v", entries)
+	for _, otherCdrop := range []bool{false, true} {
+		dir, _ := filepath.EvalSymlinks(t.TempDir())
+		legacy := filepath.Join(dir, "context-drop")
+		os.WriteFile(legacy, []byte("OLD"), 0o755)
+		files := 1
+		if otherCdrop {
+			os.WriteFile(filepath.Join(dir, "cdrop"), []byte("someone else's"), 0o755)
+			files = 2
+		}
+		os.Chmod(dir, 0o555)
+		t.Cleanup(func() { os.Chmod(dir, 0o755) })
+		selfExe = func() (string, error) { return legacy, nil }
+		_, _, err := executeRoot(t, "update", "--version", "v0.4.0")
+		want := "curl -fsSL https://contextdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DIR=" + dir + " CONTEXT_DROP_VERSION=v0.4.0 bash"
+		if otherCdrop {
+			want = "sudo " + legacy + " update --version v0.4.0"
+		}
+		if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.HasSuffix(err.Error(), want) || !strings.Contains(err.Error(), " setup`") {
+			t.Fatalf("other cdrop %v: err = %v, want it to end with %q", otherCdrop, err, want)
+		}
+		if otherCdrop && (strings.Contains(err.Error(), "install.sh") || !strings.Contains(err.Error(), "another program")) {
+			t.Fatalf("other cdrop: err = %v, want no installer and a word about the other program", err)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != files {
+			t.Fatalf("other cdrop %v: the folder holds %v", otherCdrop, entries)
+		}
 	}
 }

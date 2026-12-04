@@ -50,7 +50,11 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 			if version == "" && current == "dev" {
 				return fmt.Errorf("this binary was built from source (version dev); run `cdrop update --version %s` to install a release over it", want)
 			}
-			notWritable := func(err error) error {
+			notWritable := func(err error, otherCdrop string) error {
+				if otherCdrop != "" {
+					// The installer always writes cdrop, so it would replace the other program.
+					return fmt.Errorf("%v, so nothing was changed. %s is another program, which the installer would replace, so update %s where it is as root, then run `%s setup` to restart the daemon:\n  sudo %s update --version %s", err, otherCdrop, update.LegacyName, update.LegacyName, shellWord(target), want)
+				}
 				return fmt.Errorf("%v, so nothing was changed. To update, install as root, then run `cdrop setup`:\n  %s", err, rootInstall(filepath.Dir(target), want))
 			}
 			if current == want {
@@ -58,7 +62,7 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 				m, done, err := update.Migrate(target)
 				switch {
 				case errors.Is(err, update.ErrNotWritable):
-					return notWritable(err)
+					return notWritable(err, "")
 				case errors.Is(err, update.ErrOtherCdrop):
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s is another program, so it was left as it is and %s keeps its name\n", m.Cdrop, update.LegacyName)
 				case err != nil:
@@ -74,7 +78,7 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 			}
 			res, err := update.Install(cmd.Context(), client, want, target)
 			if errors.Is(err, update.ErrNotWritable) {
-				return notWritable(err)
+				return notWritable(err, res.OtherCdrop)
 			}
 			if err != nil {
 				return fmt.Errorf("update failed, %s was not changed: %w", target, err)
@@ -107,14 +111,19 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 // rootInstall is the installer command that puts version in dir as root, for a folder this user cannot
 // write to. version may be empty, for the latest.
 func rootInstall(dir, version string) string {
-	if strings.ContainsAny(dir, " '\"\\$`!*?[]{}()<>|&;#~") {
-		dir = "'" + strings.ReplaceAll(dir, "'", `'\''`) + "'"
-	}
-	env := "CONTEXT_DROP_INSTALL_DIR=" + dir
+	env := "CONTEXT_DROP_INSTALL_DIR=" + shellWord(dir)
 	if version != "" {
 		env += " CONTEXT_DROP_VERSION=" + version
 	}
 	return "curl -fsSL https://contextdrop.dev/install.sh | sudo env " + env + " bash"
+}
+
+// shellWord quotes s for a shell command line when it needs it.
+func shellWord(s string) string {
+	if strings.ContainsAny(s, " '\"\\$`!*?[]{}()<>|&;#~") {
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return s
 }
 
 // serviceRunsLegacyName reports whether the installed service runs the binary by its name from before

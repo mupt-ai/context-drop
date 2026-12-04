@@ -164,6 +164,47 @@ func TestInstallGivesAnInstallFromBeforeCdropItsName(t *testing.T) {
 	}
 }
 
+// When context-drop cannot be made a link, cdrop is put back as it was, so the error is true that nothing
+// changed, and the next update does not take the new cdrop for another program but migrates.
+func TestInstallRetriesAMigrationWhoseLinkFailed(t *testing.T) {
+	for name, cdrop := range map[string]string{"no cdrop": "", "a cdrop link to it": "context-drop"} {
+		t.Run(name, func(t *testing.T) {
+			release(t, "v0.4.0", "NEW-BINARY", false)
+			dir := t.TempDir()
+			target := filepath.Join(dir, "context-drop")
+			os.WriteFile(target, []byte("OLD"), 0o755)
+			if cdrop != "" {
+				os.Symlink(cdrop, filepath.Join(dir, "cdrop"))
+			}
+			// A folder where the link is staged makes the link step fail.
+			block := filepath.Join(dir, fmt.Sprintf(".context-drop.link.%d", os.Getpid()))
+			os.MkdirAll(filepath.Join(block, "x"), 0o755)
+			_, err := Install(context.Background(), http.DefaultClient, "v0.4.0", target)
+			if err == nil || !strings.Contains(err.Error(), "put back as they were") {
+				t.Fatalf("err = %v, want the link step to fail and be undone", err)
+			}
+			if data, _ := os.ReadFile(target); string(data) != "OLD" {
+				t.Fatalf("context-drop = %q", data)
+			}
+			if dest, _ := os.Readlink(filepath.Join(dir, "cdrop")); dest != cdrop {
+				t.Fatalf("cdrop -> %q, want it as it was (%q)", dest, cdrop)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "cdrop")); cdrop == "" && !os.IsNotExist(err) {
+				t.Fatalf("cdrop is still there: %v", err)
+			}
+
+			os.RemoveAll(block)
+			res, err := Install(context.Background(), http.DefaultClient, "v0.4.0", target)
+			if err != nil || !res.Migrated {
+				t.Fatalf("retry: %+v, %v; want a migration", res, err)
+			}
+			if dest, err := os.Readlink(target); err != nil || dest != "cdrop" {
+				t.Fatalf("retry: context-drop -> %q (%v), want a link to cdrop", dest, err)
+			}
+		})
+	}
+}
+
 // A cdrop beside an old install that is some other program is not touched; context-drop is updated where
 // it is, and the result says why it kept its name.
 func TestInstallLeavesAnotherCdropAlone(t *testing.T) {

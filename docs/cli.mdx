@@ -416,7 +416,7 @@ Agent sessions that are already running keep what they loaded until they restart
 
 Download the latest release (or `--version V`, older ones included), check its checksum, replace this binary with it, and restart the daemon's service onto it. `--check` only prints the current and available versions. A binary built from source reports version `dev` and needs `--version`.
 
-**An install from before the rename** is a file named `context-drop`. `update` puts the new release beside it as `cdrop` and turns `context-drop` into a link to it, the same end state as the installer, each step by a rename, so `context-drop` runs a whole binary at every moment. A `cdrop` there that is another program is left as it is, and `context-drop` is updated where it is. An up-to-date `context-drop` gets its `cdrop` name the same way. The service and the harness configs keep naming `context-drop`, which works through the link; `update` says to run `cdrop setup`, which points them at `cdrop`.
+**An install from before the rename** is a file named `context-drop`. `update` puts the new release beside it as `cdrop` and turns `context-drop` into a link to it, the same end state as the installer, each step by a rename, so `context-drop` runs a whole binary at every moment. If `context-drop` cannot be made a link, `cdrop` is put back as it was, and the next `update` tries again. A `cdrop` there that is another program is left as it is, and `context-drop` is updated where it is. An up-to-date `context-drop` gets its `cdrop` name the same way. The service and the harness configs keep naming `context-drop`, which works through the link; `update` says to run `cdrop setup`, which points them at `cdrop`.
 
 An older binary updates without knowing any of this: it installs the new release as `context-drop` and restarts the daemon, and the daemon, the first of the new binary to run, makes the same move when it starts. Where it cannot (a folder this user cannot write to, or another program named `cdrop`), it leaves everything as it is and says why in its log, once each time it starts.
 
@@ -425,6 +425,8 @@ An older binary updates without knowing any of this: it installs the new release
 ```sh
 curl -fsSL https://contextdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DIR=/usr/local/bin CONTEXT_DROP_VERSION=v0.24.0 bash
 ```
+
+Where a `cdrop` beside an old `context-drop` is another program, which the installer would replace, it prints `sudo /usr/local/bin/context-drop update --version V` instead, which updates `context-drop` where it is, then `context-drop setup` restarts the daemon.
 
 ## `cdrop version`, `cdrop --version`
 

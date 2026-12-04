@@ -217,8 +217,8 @@ func NeedsMigration(target string) (Migration, bool, error) {
 }
 
 // Run puts bin at m.Cdrop and then makes m.Legacy a link to it, each by a rename, so context-drop is a
-// whole binary at every moment, and a failure partway leaves it the one it was. bin may be m.Legacy
-// itself.
+// whole binary at every moment. When the link cannot be made, cdrop is put back as it was, so both are
+// as they were and the next try migrates again. bin may be m.Legacy itself.
 func (m Migration) Run(bin string) error {
 	dir := filepath.Dir(m.Legacy)
 	staged := filepath.Join(dir, fmt.Sprintf(".cdrop.new.%d", os.Getpid()))
@@ -226,21 +226,39 @@ func (m Migration) Run(bin string) error {
 		os.Remove(staged)
 		return fmt.Errorf("cannot write next to %s: %w", m.Legacy, err)
 	}
+	// What cdrop was (nothing, or a link to context-drop), to put back: a cdrop file left beside a
+	// context-drop file would look like another program to the next try.
+	was, _ := os.Readlink(m.Cdrop)
 	if err := os.Rename(staged, m.Cdrop); err != nil {
 		os.Remove(staged)
 		return fmt.Errorf("cannot write %s: %w", m.Cdrop, err)
 	}
-	link := filepath.Join(dir, fmt.Sprintf(".context-drop.link.%d", os.Getpid()))
-	os.Remove(link)
-	err := os.Symlink(Name, link)
+	err := linkAs(Name, m.Legacy)
 	if err == nil {
-		err = os.Rename(link, m.Legacy)
+		return nil
+	}
+	undo := os.Remove(m.Cdrop)
+	if was != "" {
+		undo = linkAs(was, m.Cdrop)
+	}
+	if undo != nil {
+		return fmt.Errorf("%s could not be made a link to %s (%w), and the new %s could not be taken out again (%v): remove it and update again", m.Legacy, m.Cdrop, err, m.Cdrop, undo)
+	}
+	return fmt.Errorf("%s could not be made a link to %s, so both were put back as they were: %w", m.Legacy, m.Cdrop, err)
+}
+
+// linkAs makes path a symbolic link to dest, replacing what is there by a rename.
+func linkAs(dest, path string) error {
+	link := filepath.Join(filepath.Dir(path), fmt.Sprintf(".%s.link.%d", filepath.Base(path), os.Getpid()))
+	os.Remove(link)
+	err := os.Symlink(dest, link)
+	if err == nil {
+		err = os.Rename(link, path)
 	}
 	if err != nil {
 		os.Remove(link)
-		return fmt.Errorf("%s is in place, but %s could not be made a link to it and is the binary it was: %w", m.Cdrop, m.Legacy, err)
 	}
-	return nil
+	return err
 }
 
 // Migrate migrates the binary at exe, a path with no links left in it, onto itself when it is an install
