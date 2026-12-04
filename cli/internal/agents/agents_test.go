@@ -1015,3 +1015,35 @@ func TestCodexNamesTheUserGaveAreKept(t *testing.T) {
 		t.Fatalf("may rename = %v, want %v", got, want)
 	}
 }
+
+func TestLauncherKindTellsALaunchFromAnotherCommand(t *testing.T) {
+	for command, want := range map[string]string{
+		"cdrop claude --resume x":            Claude,
+		"/opt/bin/cdrop codex":               Codex,
+		"context-drop pi -p hi":              Pi,
+		"cdrop dari claude --continue":       Claude,
+		"/Users/u/.local/bin/cdrop dari agy": Antigravity,
+		"cdrop list":                         "",
+		"cdrop send claude hello":            "",
+		"cdrop start codex --prompt hi":      "",
+		"cdrop --json claude":                "",
+		"cdrop dari status":                  "",
+		"cdrop dari --profile work claude":   "",
+		"dari claude":                        "",
+		"cdrop":                              "",
+	} {
+		if got, ok := LauncherKind(command); got != want || ok != (want != "") {
+			t.Errorf("LauncherKind(%q) = %q, %v, want %q", command, got, ok, want)
+		}
+	}
+	// An agent whose parent starts it through a program is that launch's agent, not a question's run.
+	procs := map[int]Process{
+		10: {PID: 10, PPID: 1, Command: "cdrop dari claude"},
+		11: {PID: 11, PPID: 10, Command: "claude"},
+		20: {PID: 20, PPID: 1, Command: "cdrop mcp"},
+		21: {PID: 21, PPID: 20, Command: "claude"},
+	}
+	if isAskRun(procs, 11) || !isAskRun(procs, 21) {
+		t.Fatalf("isAskRun: under a launch through a program %v, under `cdrop mcp` %v", isAskRun(procs, 11), isAskRun(procs, 21))
+	}
+}

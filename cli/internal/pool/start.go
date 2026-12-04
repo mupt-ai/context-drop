@@ -259,7 +259,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s", in.In, strings.Join(agents.Multiplexers, ", "))
 	}
 	mux = firstNonEmpty(mux, m.LaunchIn)
-	command := firstNonEmpty(in.Command, m.LaunchCommand)
+	command := firstNonEmpty(in.Command, m.LaunchCommands[kind], m.LaunchCommand)
 	newEnv, providers := m.NewEnv, m.Providers
 	if newEnv == nil {
 		newEnv = agents.NewEnv

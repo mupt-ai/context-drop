@@ -343,6 +343,7 @@ func newDaemonCommand() *cobra.Command {
 						machine.LaunchIn = strings.ToLower(cfg.LaunchIn)
 					}
 					machine.LaunchCommand = cfg.LaunchCommand
+					machine.LaunchCommands = cfg.LaunchCommands
 				}
 			}
 			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters()}

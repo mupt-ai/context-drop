@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -26,9 +27,22 @@ type CLIConfig struct {
 	// LaunchCommand starts agents instead of their bare executable; "{agent}"
 	// becomes the agent kind, e.g. "dari {agent}".
 	LaunchCommand string
+	// LaunchCommands are command lines for single agent kinds (launch_command_codex = "codex --yolo"),
+	// each used instead of LaunchCommand for its kind.
+	LaunchCommands map[string]string
 	// SetupDone records that `cdrop setup` finished, even if every
 	// answer kept a default, so it is not offered again.
 	SetupDone bool
+}
+
+// LaunchCommandFor is the command line that starts agents of kind here: its own
+// (launch_command_KIND) when there is one, or the one for every kind (launch_command); "" for the
+// agent's bare executable.
+func (c CLIConfig) LaunchCommandFor(kind string) string {
+	if command := strings.TrimSpace(c.LaunchCommands[kind]); command != "" {
+		return command
+	}
+	return c.LaunchCommand
 }
 
 func DefaultCLIConfig() CLIConfig {
@@ -126,6 +140,13 @@ func loadCLIConfigFile(path string, cfg *CLIConfig) error {
 			cfg.LaunchIn = value
 		case "launch_command":
 			cfg.LaunchCommand = value
+		default:
+			if kind, ok := strings.CutPrefix(key, "launch_command_"); ok && kind != "" && value != "" {
+				if cfg.LaunchCommands == nil {
+					cfg.LaunchCommands = map[string]string{}
+				}
+				cfg.LaunchCommands[kind] = value
+			}
 		case "setup_done":
 			cfg.SetupDone = value == "true"
 		}
@@ -158,6 +179,16 @@ func SaveCLIConfig(cfg CLIConfig) error {
 	} {
 		if kv[1] != "" {
 			content += fmt.Sprintf("%s = %q\n", kv[0], kv[1])
+		}
+	}
+	kinds := make([]string, 0, len(cfg.LaunchCommands))
+	for kind := range cfg.LaunchCommands {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	for _, kind := range kinds {
+		if cfg.LaunchCommands[kind] != "" {
+			content += fmt.Sprintf("launch_command_%s = %q\n", kind, cfg.LaunchCommands[kind])
 		}
 	}
 	if cfg.SetupDone {
@@ -422,7 +453,7 @@ func LoadCLIConfigFile() (CLIConfig, error) {
 
 // Configured reports whether setup has run or the launcher has been set up.
 func (c CLIConfig) Configured() bool {
-	return c.SetupDone || c.LaunchIn != "" || c.LaunchCommand != ""
+	return c.SetupDone || c.LaunchIn != "" || c.LaunchCommand != "" || len(c.LaunchCommands) > 0
 }
 
 // firstEnv is the first of the named environment variables that is set.

@@ -83,18 +83,67 @@ func newHereCommands() []*cobra.Command {
 				"The session stays shared when the agent starts a new conversation, and when you resume it later\n" +
 				"without this command, until `cdrop unshare`. Who may message it is the machine's choice,\n" +
 				"as for any shared agent (`cdrop setup --accept`).\n\n" +
-				"launch_command in ~/.context-drop/config.toml says how agents are started here (\"dari {agent}\"\n" +
-				"runs `dari " + kind + "`). Shell aliases do not apply: this runs the program, not your shell.\n\n" +
+				"`cdrop PROGRAM " + kind + " ...` starts it through another program on your PATH: `cdrop dari " + kind + "`\n" +
+				"runs `dari " + kind + "`, shared the same way. To have `cdrop " + kind + "` itself do that, set\n" +
+				"launch_command_" + kind + " in ~/.context-drop/config.toml (\"dari " + kind + "\", or \"" + kind + " --some-flag\"), or\n" +
+				"launch_command for every agent (\"dari {agent}\"). Shell aliases and functions do not apply: this\n" +
+				"runs the program, not your shell.\n\n" +
 				"On a machine that is in no org, or whose daemon is not running, the agent still starts, and a line\n" +
 				"says it is not reachable. `cdrop start` opens an agent in another pane instead.",
 			Hidden:             true, // six more lines in --help; the root's help names them in one
 			DisableFlagParsing: true, // every argument is the harness's, --help included
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return runHere(cmd, kind, args)
+				return runHere(cmd, kind, "", args)
 			},
 		})
 	}
+	out = append(out, &cobra.Command{
+		// What `cdrop PROGRAM AGENT ...` runs (LaunchThroughArgs): the agent, started through PROGRAM.
+		Use:                launchThrough + " PROGRAM AGENT [ARGS...]",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Args:               cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !slices.Contains(agents.Kinds, args[1]) {
+				return fmt.Errorf("unsupported agent %q (want %s)", args[1], strings.Join(agents.Kinds, ", "))
+			}
+			return runHere(cmd, args[1], args[0], args[2:])
+		},
+	})
 	return out
+}
+
+// launchThrough is the hidden command behind `cdrop PROGRAM AGENT ...`. No mod can be named with a
+// leading underscore, so it takes no name from them.
+const launchThrough = "_through"
+
+// LaunchThroughArgs rewrites `cdrop PROGRAM AGENT ...` into the hidden command that starts AGENT
+// through PROGRAM (`cdrop dari claude` runs `dari claude`, on the org's network like `cdrop claude`).
+// It applies when PROGRAM is not a command of this CLI, is a program on PATH, and the word after it is
+// an agent's name; anything else is returned as it is. A program on PATH comes before a mod of the
+// same name, which `cdrop call NAME` still reaches.
+func LaunchThroughArgs(root *cobra.Command, args []string) []string {
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") || args[0] == "help" || !slices.Contains(agents.Kinds, args[1]) {
+		return args
+	}
+	for _, c := range root.Commands() {
+		if c.Name() == args[0] || c.HasAlias(args[0]) {
+			return args
+		}
+	}
+	if _, err := lookPath(args[0]); err != nil {
+		return args
+	}
+	return append([]string{launchThrough}, args...)
+}
+
+// CommandArgs is the command line as the root command takes it: a program to start an agent through
+// (LaunchThroughArgs), or a mod called by its name (ModCallArgs), made into the command that runs it.
+func CommandArgs(root *cobra.Command, args []string) []string {
+	if through := LaunchThroughArgs(root, args); len(through) != len(args) {
+		return through
+	}
+	return ModCallArgs(root, args)
 }
 
 func hereExample(kind string) string {
@@ -109,18 +158,25 @@ func hereExample(kind string) string {
 	return "'Fix the failing tests'"
 }
 
-func runHere(cmd *cobra.Command, kind string, args []string) error {
+// runHere starts an agent of kind in this terminal. through, when set, is the program it was asked to
+// start it through (`cdrop dari claude`): then `through kind args...` is run as it was typed, and
+// the launch command in the config is left out, so it is not applied twice.
+func runHere(cmd *cobra.Command, kind, through string, args []string) error {
 	env, err := newEnv()
 	if err != nil {
 		return err
 	}
-	command := ""
-	if cfg, err := config.LoadCLIConfig(); err == nil {
-		command = cfg.LaunchCommand
-	}
-	argv, err := agents.AgentArgv(env, agents.LaunchOptions{Kind: kind, Command: command, Args: args})
-	if err != nil {
-		return err
+	var argv []string
+	if through != "" {
+		argv = append([]string{through, kind}, args...)
+	} else {
+		command := ""
+		if cfg, err := config.LoadCLIConfig(); err == nil {
+			command = cfg.LaunchCommandFor(kind)
+		}
+		if argv, err = agents.AgentArgv(env, agents.LaunchOptions{Kind: kind, Command: command, Args: args}); err != nil {
+			return err
+		}
 	}
 	path, err := lookPath(argv[0])
 	if err != nil {
@@ -641,11 +697,12 @@ var errIsTerminal = func(cmd *cobra.Command) bool {
 }
 
 // WithAliasHint adds, to the error of a command line whose first word is no command, what probably
-// happened when a later word is a harness: with `alias cdrop='cdrop '`, a shell expands an alias for
-// `claude` right after it, and an alias that does not begin with `claude` (a wrapper, a variable)
-// leaves `cdrop dari claude`. Any other error is returned as it is.
+// happened when a later word is a harness: someone meant to start that agent through another program,
+// typed out or by a shell alias (with `alias cdrop='cdrop '`, a shell expands an alias for `claude`
+// right after it). `cdrop PROGRAM AGENT` does that when PROGRAM is on PATH (LaunchThroughArgs); this
+// is for the command lines it does not take. Any other error is returned as it is.
 func WithAliasHint(root *cobra.Command, args []string, err error) error {
-	if err == nil || len(args) < 2 || strings.HasPrefix(args[0], "-") {
+	if err == nil || len(args) < 2 || strings.HasPrefix(args[0], "-") || !strings.Contains(err.Error(), "unknown command") {
 		return err
 	}
 	for _, c := range root.Commands() {
@@ -653,12 +710,23 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 			return err
 		}
 	}
-	for _, word := range args[1:] {
-		if slices.Contains(agents.Kinds, word) {
-			return fmt.Errorf("%w\nIf `%s` is an alias in your shell, it was expanded here to `%s`. `cdrop %s` takes only %s's own arguments; "+
-				"to start it through another program, set launch_command in ~/.context-drop/config.toml (\"%s {agent}\").",
-				err, word, strings.Join(args, " "), word, harnessNames[word], args[0])
+	for i, word := range args[1:] {
+		if !slices.Contains(agents.Kinds, word) {
+			continue
 		}
+		typed := strings.Join(args[:i+2], " ")
+		setting := fmt.Sprintf("set launch_command_%s in ~/.context-drop/config.toml to the command line that starts it (%q), and run `cdrop %s`", word, typed, word)
+		if i > 0 {
+			return fmt.Errorf("%w\n`cdrop PROGRAM %s` starts %s through another program only when `%s` comes right after the program's name, as in `cdrop dari %s`. "+
+				"For `%s`, %s. If `%s` is an alias in your shell, it was expanded here.",
+				err, word, harnessNames[word], word, word, typed, setting, word)
+		}
+		if _, lerr := lookPath(args[0]); lerr == nil {
+			return err // it was started through that program: the error is the run's own
+		}
+		return fmt.Errorf("%w\n`cdrop %s` starts %s through a program named `%s`, and there is none on your PATH. "+
+			"If `%s` is an alias in your shell, it was expanded here to `%s`: to start it that way, %s.",
+			err, typed, harnessNames[word], args[0], word, strings.Join(args, " "), setting)
 	}
 	return err
 }
