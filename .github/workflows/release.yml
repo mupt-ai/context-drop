@@ -17,9 +17,10 @@ on:
 permissions:
   contents: write
 
-# One at a time: a second run waits, then finds the first one's tag and release.
+# Runs from main go one at a time: a second one waits, then finds the first one's tag and release. Each
+# pushed tag is its own group, so none waits behind another and gets dropped.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -55,8 +56,11 @@ jobs:
           here="$(versions --points-at HEAD | head -n 1)"
           if [ -n "$here" ]; then
             echo "tag=$here" >> "$GITHUB_OUTPUT"
-            # A tag without its release is a publish that failed partway: finish it instead of deploying.
-            if gh release view "$here" > /dev/null 2>&1; then
+            # A tag whose release is missing, a draft or short of its checksums is a publish that failed
+            # partway: finish it instead of deploying.
+            published="$(gh release view "$here" --json isDraft,assets \
+              --jq '(.isDraft | not) and any(.assets[]; .name | endswith("_checksums.txt"))' 2> /dev/null || true)"
+            if [ "$published" = true ]; then
               echo "main is already $here; redeploying it."
               echo "publish=false" >> "$GITHUB_OUTPUT"
             else
@@ -121,24 +125,18 @@ jobs:
 
           (cd dist && sha256sum *.tar.gz > "context-drop_${version}_checksums.txt")
 
-      # Only once the tests pass and the archives build, so a tag on main is always a tested commit. A tag
-      # pushed with the workflow's own token starts no second run, so this run publishes it.
-      - name: Tag main
-        if: github.ref_type != 'tag'
-        run: |
-          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
-            git tag "$TAG"
-            git push origin "$TAG"
-          fi
-
+      # On a run from main this creates the tag too, and only here, once the tests pass and the archives
+      # build, so a version tag on main is always a tested, published commit. A tag made with the workflow's
+      # own token starts no second run.
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --draft=false
           else
-            gh release create "$TAG" dist/* --verify-tag --title "$TAG"
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG"
           fi
 
   deploy:
