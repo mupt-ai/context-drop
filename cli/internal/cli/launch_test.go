@@ -48,7 +48,7 @@ func TestListFiltersByTheAppHostingASession(t *testing.T) {
 		ids[map[int]string{700: "t3", 800: "conductor"}[parent]] = agents.MakeID(agents.Claude, native)
 	}
 	for in, want := range map[string][]string{"t3": {ids["t3"]}, "conductor": {ids["conductor"]}, "desktop": {ids["t3"], ids["conductor"]}} {
-		out, _, err := executeRoot(t, "list", "--local", "--in", in)
+		out, _, err := executeRoot(t, "list", "--all", "--local", "--in", in)
 		if err != nil {
 			t.Fatal(err)
 		}
