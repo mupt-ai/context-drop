@@ -102,8 +102,8 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 	return s
 }
 
-// Run keeps this server's presence alive, relays calls from other servers, and sweeps old rows, until
-// ctx ends; then it marks its machines offline.
+// Run keeps this server's presence alive, relays calls from other servers, samples each org's counts
+// for its trend, and sweeps old rows, until ctx ends; then it marks its machines offline.
 func (s *Server) Run(ctx context.Context) {
 	if s.relay.dsn != "" {
 		go s.relay.listen(ctx)
@@ -114,6 +114,8 @@ func (s *Server) Run(ctx context.Context) {
 	defer beat.Stop()
 	sweep := time.NewTicker(10 * time.Minute)
 	defer sweep.Stop()
+	trend := time.NewTicker(trendStep)
+	defer trend.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -128,6 +130,8 @@ func (s *Server) Run(ctx context.Context) {
 			if s.relay.dsn != "" {
 				s.dropStale()
 			}
+		case <-trend.C:
+			s.sampleTrends()
 		case <-sweep.C:
 			if err := s.store.Sweep(); err != nil {
 				s.log.Warn("sweep", "err", err)
@@ -840,6 +844,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
+	}
+	var res pool.StartResult
+	if json.Unmarshal(out, &res) == nil {
+		s.noteStarter(c.org, c.machine, replyTo, res)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)

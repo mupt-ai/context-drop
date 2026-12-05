@@ -19,3 +19,12 @@
 .select .select-button[aria-expanded="true"] { border-color: hsl(var(--foreground) / 0.4); }
 .select .select-button:disabled { opacity: .5; cursor: default; }
 .select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A drop-down to type in: it shows the chosen option until opened, then that option as a hint. */
+.select .select-search { cursor: pointer; }
+.select .select-search[aria-expanded="true"] { cursor: text; }
+.select .select-search::placeholder { color: hsl(var(--faint)); }
+.float-none { padding: 8px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.float-option > .avatar { flex: none; }
+.float-option > .avatar.blank { background: none; border-color: transparent; color: hsl(var(--faint)); }
+.select .float-option > .avatar .icon { position: static; }
