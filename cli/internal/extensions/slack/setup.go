@@ -17,7 +17,7 @@ import (
 )
 
 // DefaultAppName is the app's name in Slack when the org picks none.
-const DefaultAppName = "Context Drop"
+const DefaultAppName = "Drop"
 
 // configTokensPage is where a person makes an app configuration token.
 const configTokensPage = "https://api.slack.com/apps"
