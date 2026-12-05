@@ -114,54 +114,390 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 }
 
 // codexOpenThreads drops threads that are only loaded in the shared app-server
-// daemon. The daemon keeps a thread's writer lock after its terminal client
-// exits, so such a thread counts as open only while a Codex client runs in the
-// thread's directory and the thread has been active since that client started.
+// daemon, and attributes open managed-daemon threads to their interactive Codex
+// TUI client when that client can be identified unambiguously.
+//
+// The shared daemon keeps a thread's writer lock after its terminal client
+// exits, so a daemon-held thread counts as open only when a live Codex TUI
+// client explicitly names it (`codex resume <id>`), or when a Codex TUI client
+// runs in the thread's directory and the thread has been active (rollout or TUI
+// reference file modified) since that client started. Attributing the thread to
+// its TUI client lets mux location, `context-drop codex`, and `stop` target the
+// terminal running that thread rather than the shared daemon, while daemonPID
+// keeps `self` resolution working for commands the daemon executes.
+//
 // Threads held by a dedicated process (codex exec, a private app-server) are
 // open for as long as that process runs.
 func codexOpenThreads(ctx context.Context, env *Env, procs map[int]Process, candidates []Session) []Session {
-	var clients []Process
+	type codexClient struct {
+		proc       Process
+		dir        string
+		cdArg      string
+		resumed    string
+		resumedOne bool // true when no extra positional token followed resumed
+	}
+	var clients []codexClient
 	for _, p := range procs {
-		if commandBase(p.Command) == "codex" && p.TTY != "" && !strings.Contains(p.Command, " app-server") {
-			clients = append(clients, p)
+		if p.TTY == "" {
+			continue
+		}
+		ok, resumed, resumedOne, cdDir := codexTUIClient(p.Command)
+		if !ok {
+			continue
+		}
+		c := codexClient{proc: p, cdArg: cdDir, resumed: resumed, resumedOne: resumedOne}
+		if filepath.IsAbs(cdDir) && isDirPath(cdDir) {
+			c.dir = canonicalDir(cdDir)
+		}
+		clients = append(clients, c)
+	}
+	// Deterministic order: newest start first, then highest PID, so if two clients
+	// ever name the same thread, the most recently opened one wins.
+	sort.Slice(clients, func(i, j int) bool {
+		if !clients[i].proc.Start.Equal(clients[j].proc.Start) {
+			return clients[i].proc.Start.After(clients[j].proc.Start)
+		}
+		return clients[i].proc.PID > clients[j].proc.PID
+	})
+	var needCwd []int
+	for _, c := range clients {
+		if c.dir == "" {
+			needCwd = append(needCwd, c.proc.PID)
 		}
 	}
-	clientStart := map[string]time.Time{}
-	if len(clients) > 0 {
-		pids := make([]int, len(clients))
-		for i, c := range clients {
-			pids[i] = c.PID
-		}
-		cwds, _ := env.Cwds(ctx, pids)
-		for _, c := range clients {
-			dir := canonicalDir(cwds[c.PID])
-			if t, ok := clientStart[dir]; dir != "" && (!ok || c.Start.Before(t)) {
-				clientStart[dir] = c.Start
+	if len(needCwd) > 0 {
+		cwds, _ := env.Cwds(ctx, needCwd)
+		for i := range clients {
+			if clients[i].dir == "" {
+				cwd := cwds[clients[i].proc.PID]
+				if clients[i].cdArg != "" && !filepath.IsAbs(clients[i].cdArg) && cwd != "" {
+					if joined := filepath.Join(cwd, clients[i].cdArg); isDirPath(joined) {
+						cwd = joined
+					}
+				}
+				clients[i].dir = canonicalDir(cwd)
 			}
 		}
 	}
-	open := map[string]bool{}
-	for _, s := range candidates {
+
+	home := env.codexHome()
+	isManaged := make([]bool, len(candidates))
+	refTimes := make([]time.Time, len(candidates))
+	for i, s := range candidates {
 		holder := procs[s.PID]
-		if !strings.Contains(holder.Command, "--managed-daemon") {
+		isManaged[i] = strings.Contains(holder.Command, "--managed-daemon")
+		if isManaged[i] {
+			refTimes[i] = modTime(filepath.Join(home, "tui-thread-reference-capabilities", s.NativeID))
+		}
+	}
+	// activeSince reports whether managed candidate i was active after client c
+	// started. A reference file touched right after a daemon restart (within 30s
+	// of the daemon starting) does not count as activity for an older client that
+	// predates the restart, so restarting the daemon does not resurrect dormant
+	// threads.
+	activeSince := func(i int, c Process) bool {
+		cutoff := c.Start.Add(-5 * time.Second)
+		if !candidates[i].UpdatedAt.Before(cutoff) {
+			return true
+		}
+		ref := refTimes[i]
+		if ref.IsZero() || ref.Before(cutoff) {
+			return false
+		}
+		holderStart := procs[candidates[i].PID].Start
+		if !holderStart.IsZero() && c.Start.Before(holderStart.Add(-5*time.Second)) && !ref.After(holderStart.Add(30*time.Second)) {
+			return false
+		}
+		return true
+	}
+
+	// Pass 1: clients that explicitly name a thread (`codex resume <id-or-name>`).
+	// Match native IDs first; match unique thread names only when no extra
+	// positional tokens followed (so space-split quoted names cannot match a
+	// different thread named after the first word).
+	byNative := map[string]int{}
+	nameCount := map[string]int{}
+	byName := map[string]int{}
+	for i, s := range candidates {
+		if !isManaged[i] || s.Subagent {
+			continue
+		}
+		byNative[s.NativeID] = i
+		if s.Name != "" {
+			key := strings.ToLower(s.Name)
+			nameCount[key]++
+			byName[key] = i
+		}
+	}
+	open := map[string]bool{}
+	assigned := map[int]Process{} // candidate index -> TUI client
+	claimed := map[int]bool{}     // client PID -> claimed by an explicit resume or 1-to-1 match
+	for _, c := range clients {
+		if c.resumed == "" {
+			continue
+		}
+		// A client that names a thread is that thread's, whether or not it is found here: it is never
+		// paired with another thread in its directory below.
+		claimed[c.proc.PID] = true
+		idx, ok := byNative[c.resumed]
+		if !ok && c.resumedOne {
+			key := strings.ToLower(c.resumed)
+			if nameCount[key] == 1 {
+				idx, ok = byName[key]
+			}
+		}
+		if !ok {
+			continue
+		}
+		if _, already := assigned[idx]; already {
+			continue
+		}
+		open[candidates[idx].NativeID] = true
+		assigned[idx] = c.proc
+	}
+
+	// Pass 2: remaining managed-daemon threads match clients in the same directory.
+	clientsByDir := map[string][]codexClient{}
+	for _, c := range clients {
+		if c.dir == "" {
+			continue
+		}
+		clientsByDir[c.dir] = append(clientsByDir[c.dir], c)
+	}
+	unmatchedByDir := map[string][]int{}
+	for i, s := range candidates {
+		if !isManaged[i] {
 			open[s.NativeID] = true
 			continue
 		}
-		start, ok := clientStart[canonicalDir(s.Cwd)]
-		if ok && s.Cwd != "" && !s.UpdatedAt.Before(start.Add(-5*time.Second)) {
+		if s.Subagent {
+			continue
+		}
+		if open[s.NativeID] {
+			continue
+		}
+		dir := canonicalDir(s.Cwd)
+		if dir == "" {
+			continue
+		}
+		for _, c := range clientsByDir[dir] {
+			if activeSince(i, c.proc) {
+				open[s.NativeID] = true
+				unmatchedByDir[dir] = append(unmatchedByDir[dir], i)
+				break
+			}
+		}
+	}
+
+	// Attribute remaining open managed-daemon threads to a TUI client only when
+	// the pairing is 1-to-1 (exactly one unclaimed client matches the thread AND
+	// that client matches only that one unassigned thread). Multiple open threads
+	// eligible for a single surviving client stay on the shared daemon PID so a
+	// recently closed private thread in the same directory is never attributed to
+	// (or shared/stopped through) an unrelated surviving client.
+	for dir, indices := range unmatchedByDir {
+		dirClients := clientsByDir[dir]
+		for {
+			var unclaimed []codexClient
+			for _, c := range dirClients {
+				if !claimed[c.proc.PID] {
+					unclaimed = append(unclaimed, c)
+				}
+			}
+			if len(unclaimed) == 0 {
+				break
+			}
+			threadClients := map[int][]Process{}
+			clientThreads := map[int][]int{}
+			for _, idx := range indices {
+				if _, ok := assigned[idx]; ok {
+					continue
+				}
+				for _, c := range unclaimed {
+					if activeSince(idx, c.proc) {
+						threadClients[idx] = append(threadClients[idx], c.proc)
+						clientThreads[c.proc.PID] = append(clientThreads[c.proc.PID], idx)
+					}
+				}
+			}
+			progressed := false
+			for _, idx := range indices {
+				cs := threadClients[idx]
+				if len(cs) == 1 && len(clientThreads[cs[0].PID]) == 1 {
+					assigned[idx] = cs[0]
+					claimed[cs[0].PID] = true
+					progressed = true
+				}
+			}
+			if !progressed {
+				break
+			}
+		}
+	}
+
+	// Apply client PIDs to top-level threads, and propagate open status and
+	// client attribution transitively through nested subagents.
+	parentClient := map[string]Process{}
+	for i := range candidates {
+		if !isManaged[i] || candidates[i].Subagent {
+			continue
+		}
+		if c, ok := assigned[i]; ok {
+			candidates[i].daemonPID = candidates[i].PID
+			candidates[i].PID = c.PID
+			candidates[i].TTY = c.TTY
+			parentClient[candidates[i].NativeID] = c
+		}
+	}
+	for {
+		progressed := false
+		for _, s := range candidates {
+			if !s.Subagent || open[s.NativeID] || !open[s.ParentNativeID] {
+				continue
+			}
 			open[s.NativeID] = true
+			if c, ok := parentClient[s.ParentNativeID]; ok {
+				parentClient[s.NativeID] = c
+			}
+			progressed = true
+		}
+		if !progressed {
+			break
 		}
 	}
 	var sessions []Session
 	for _, s := range candidates {
 		if s.Subagent {
 			s.ParentID = MakeID(Codex, s.ParentNativeID)
+			if c, ok := parentClient[s.ParentNativeID]; ok {
+				s.daemonPID = s.PID
+				s.PID = c.PID
+				s.TTY = c.TTY
+			}
 		}
-		if open[s.NativeID] || (s.Subagent && open[s.ParentNativeID]) {
+		if open[s.NativeID] {
 			sessions = append(sessions, s)
 		}
 	}
 	return sessions
+}
+
+func isDirPath(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// codexNonTUISubcommands are Codex CLI subcommands that do not run an
+// interactive TUI attached to the shared managed daemon.
+var codexNonTUISubcommands = map[string]bool{
+	"app-server": true, "exec": true, "e": true, "review": true, "login": true, "logout": true,
+	"mcp": true, "plugin": true, "remote-control": true, "app": true, "completion": true,
+	"update": true, "doctor": true, "sandbox": true, "debug": true, "apply": true, "a": true,
+	"queue": true, "archive": true, "delete": true, "migrate-rollouts": true,
+	"migrate-nfs-db": true, "unarchive": true, "cloud": true, "exec-server": true,
+	"features": true, "help": true,
+}
+
+// codexValueFlags are Codex CLI options that consume the following argument.
+var codexValueFlags = map[string]bool{
+	"-c": true, "--config": true, "--enable": true, "--disable": true,
+	"--remote": true, "--remote-auth-token-env": true,
+	"-i": true, "--image": true, "-m": true, "--model": true,
+	"--local-provider": true, "-p": true, "--profile": true,
+	"-s": true, "--sandbox": true, "-C": true, "--cd": true,
+	"--add-dir": true, "-a": true, "--ask-for-approval": true,
+}
+
+// codexTUIClient reports whether command is an interactive Codex TUI client
+// attached to the local managed daemon, returning any explicit session ID or
+// name passed to `codex resume`, whether that token was the sole positional
+// argument after `resume`, and any `-C`/`--cd` working directory override.
+func codexTUIClient(command string) (ok bool, resumed string, resumedOne bool, cdDir string) {
+	fields := strings.Fields(command)
+	if len(fields) == 0 || filepath.Base(fields[0]) != "codex" {
+		return false, "", false, ""
+	}
+	inResume := false
+	resumePos := 0
+	for i := 1; i < len(fields); i++ {
+		tok := fields[i]
+		if tok == "--" {
+			if inResume {
+				for j := i + 1; j < len(fields); j++ {
+					if resumed == "" {
+						resumed = fields[j]
+					}
+					resumePos++
+				}
+			}
+			break
+		}
+		if strings.HasPrefix(tok, "-") {
+			if tok == "--no-daemon" || tok == "--remote" || strings.HasPrefix(tok, "--remote=") {
+				return false, "", false, ""
+			}
+			if strings.HasPrefix(tok, "-C=") {
+				cdDir = strings.TrimPrefix(tok, "-C=")
+				continue
+			}
+			if strings.HasPrefix(tok, "-C") && len(tok) > 2 {
+				cdDir = tok[2:]
+				continue
+			}
+			if strings.HasPrefix(tok, "--cd=") {
+				cdDir = strings.TrimPrefix(tok, "--cd=")
+				continue
+			}
+			if strings.Contains(tok, "=") {
+				continue
+			}
+			if codexValueFlags[tok] {
+				if (tok == "-C" || tok == "--cd") && i+1 < len(fields) {
+					cdDir = fields[i+1]
+				}
+				i++
+			}
+			continue
+		}
+		if !inResume {
+			if codexNonTUISubcommands[tok] {
+				return false, "", false, ""
+			}
+			if tok == "resume" {
+				inResume = true
+				continue
+			}
+			// Interactive prompt or another interactive subcommand (fork, agents);
+			// continue scanning only for --no-daemon/--remote/-C before returning.
+			// A directory flag after them still picks the session's directory.
+			for j := i + 1; j < len(fields); j++ {
+				f := fields[j]
+				if f == "--" {
+					break
+				}
+				if f == "--no-daemon" || f == "--remote" || strings.HasPrefix(f, "--remote=") {
+					return false, "", false, ""
+				}
+				switch {
+				case strings.HasPrefix(f, "-C="):
+					cdDir = strings.TrimPrefix(f, "-C=")
+				case strings.HasPrefix(f, "--cd="):
+					cdDir = strings.TrimPrefix(f, "--cd=")
+				case (f == "-C" || f == "--cd") && j+1 < len(fields):
+					cdDir = fields[j+1]
+					j++
+				case strings.HasPrefix(f, "-C") && len(f) > 2:
+					cdDir = f[2:]
+				}
+			}
+			return true, "", false, cdDir
+		}
+		if resumed == "" {
+			resumed = tok
+		}
+		resumePos++
+	}
+	return true, resumed, resumePos == 1, cdDir
 }
 
 func codexParent(payload map[string]any) string {
@@ -203,7 +539,7 @@ const codexRetitle = 2 * time.Minute
 // user first asks a thread something, Codex names it the prompt, cut short, or a title of its own, or
 // one and then the other ("hello", then "Greet the user"), within moments. asked is when the user
 // first asked it something, zero before they have. A name set before then, such as one given with
-// `context-drop start --name`, or one set later, as with Codex's /rename, is the user's.
+// `cdrop start --name`, or one set later, as with Codex's /rename, is the user's.
 func (n codexName) derived(asked time.Time) bool {
 	if n.name == "" || n.name == codexPlaceholder {
 		return true
@@ -382,19 +718,23 @@ func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string,
 	args := []string{"queue", "--thread", s.NativeID, "--message", text}
 	var extraEnv []string
 	var remote, token string
-	if procs, err := env.Procs(ctx); err == nil {
-		var tokenFile string
-		if remote, tokenFile = codexRemote(procs[s.PID].Command); remote != "" {
-			// The thread lives in a private app-server rather than the shared daemon.
-			args = append(args, "--remote", remote)
-			if tokenFile != "" {
-				raw, err := os.ReadFile(tokenFile)
-				if err != nil {
-					return fmt.Errorf("read Codex app-server token: %w", err)
+	// A thread of the shared managed daemon, attributed to its interactive client, is queued through
+	// that daemon: the client's command line is not an app-server's.
+	if s.daemonPID == 0 {
+		if procs, err := env.Procs(ctx); err == nil {
+			var tokenFile string
+			if remote, tokenFile = codexRemote(procs[s.PID].Command); remote != "" {
+				// The thread lives in a private app-server rather than the shared daemon.
+				args = append(args, "--remote", remote)
+				if tokenFile != "" {
+					raw, err := os.ReadFile(tokenFile)
+					if err != nil {
+						return fmt.Errorf("read Codex app-server token: %w", err)
+					}
+					token = strings.TrimSpace(string(raw))
+					args = append(args, "--remote-auth-token-env", codexTokenEnv)
+					extraEnv = append(extraEnv, codexTokenEnv+"="+token)
 				}
-				token = strings.TrimSpace(string(raw))
-				args = append(args, "--remote-auth-token-env", codexTokenEnv)
-				extraEnv = append(extraEnv, codexTokenEnv+"="+token)
 			}
 		}
 	}

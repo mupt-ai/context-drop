@@ -817,6 +817,18 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	if laptop.askedCount() != 1 || laptop.sentCount() != 0 {
 		t.Fatalf("asked %d, sent %d; want one ask and nothing queued", laptop.askedCount(), laptop.sentCount())
 	}
+	// The copy that answers is told the org's style too: its answer is what the person reads.
+	style := "One sentence."
+	if err := c.Post(context.Background(), "style", pool.StyleRequest{Text: &style}, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "which zone?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000012.000000", "thread_ts": ts})
+	waitFor(t, "the second question", func() bool { return laptop.askedCount() == 2 })
+	laptop.mu.Lock()
+	defer laptop.mu.Unlock()
+	if q := laptop.asked[1].Question; !strings.Contains(q, "which zone?") || !strings.HasSuffix(q, pool.StyleNote(style)) {
+		t.Fatalf("the copy was asked %q", q)
+	}
 }
 
 func TestAutoModeAsksQuestionsAndQueuesTasks(t *testing.T) {

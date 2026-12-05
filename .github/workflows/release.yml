@@ -1,15 +1,91 @@
 name: Release
 
+# Publishes the CLI and deploys contextdrop.dev. Run it by hand from main to cut a prod deploy: it tags
+# main with the next version once its tests pass, publishes that and deploys it. If main already carries a version tag, it
+# only redeploys. Pushing a `v*` tag yourself does the same for that tag.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version the new tag raises
+        type: choice
+        options: [minor, patch, major]
+        default: minor
 
 permissions:
   contents: write
 
+# One at a time, deploy included, so releases reach production in the order they were asked for and a
+# second run from main finds the first one's tag and release. GitHub keeps one waiting run: with three at
+# once the middle one is dropped, and the last, which carries the newest code, still ships.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  release:
+  tag:
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      publish: ${{ steps.tag.outputs.publish }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pick the tag
+        id: tag
+        env:
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Run this from main, not $GITHUB_REF_NAME." >&2
+            exit 1
+          fi
+
+          versions() { git tag "$@" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r || true; }
+          here="$(versions --points-at HEAD | head -n 1)"
+          if [ -n "$here" ]; then
+            echo "tag=$here" >> "$GITHUB_OUTPUT"
+            # A tag whose release is missing, a draft or short of its checksums is a publish that failed
+            # partway: finish it instead of deploying.
+            published="$(gh release view "$here" --json isDraft,assets \
+              --jq '(.isDraft | not) and any(.assets[]; .name | endswith("_checksums.txt"))' 2> /dev/null || true)"
+            if [ "$published" = true ]; then
+              echo "main is already $here; redeploying it."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          latest="$(versions | head -n 1)"
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          echo "tag=v$major.$minor.$patch" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.publish == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
 
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +101,7 @@ jobs:
       - name: Build archives
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           mkdir -p dist
 
           build() {
@@ -37,10 +113,10 @@ jobs:
 
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go -C cli build \
               -trimpath \
-              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME} -X main.commit=${GITHUB_SHA::7} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              -o "$PWD/dist/context-drop" ./cmd/context-drop
-            tar -C dist -czf "$out" context-drop
-            rm dist/context-drop
+              -ldflags "-s -w -X main.version=${TAG} -X main.commit=${GITHUB_SHA::7} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              -o "$PWD/dist/cdrop" ./cmd/cdrop
+            tar -C dist -czf "$out" cdrop
+            rm dist/cdrop
           }
 
           build darwin amd64 macOS x86_64
@@ -50,18 +126,40 @@ jobs:
 
           (cd dist && sha256sum *.tar.gz > "context-drop_${version}_checksums.txt")
 
+      # Only once the tests pass and the archives build, so a version tag on main is always a tested
+      # commit. A tag pushed with the workflow's own token starts no second run, so this run publishes it.
+      # The push is plain git because the releases API refuses to make a tag on a commit that changes a
+      # workflow; the wait is for that API to see the tag before the release is made from it.
+      - name: Tag main
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+          for i in $(seq 1 12); do
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then exit 0; fi
+            sleep 5
+          done
+          echo "GitHub does not list $TAG yet." >&2
+          exit 1
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --draft=false
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME"
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG"
           fi
 
   deploy:
-    needs: release
+    needs: [tag, release]
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     uses: ./.github/workflows/deploy.yml
     permissions:
       contents: read

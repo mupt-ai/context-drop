@@ -18,7 +18,7 @@ import (
 )
 
 // Connecting a machine to an org shares none of its agents. An agent is on the org's network once
-// someone on the machine adds it (`context-drop share`), and the list of added agents lives on the
+// someone on the machine adds it (`cdrop share`), and the list of added agents lives on the
 // machine, where its daemon enforces it: the server never hears of the others.
 
 // network is what this machine shares, read the way its daemon does: whether the installed service
@@ -33,8 +33,9 @@ type network struct {
 	change pool.SharedChange
 	// unfollow are the PIDs of the agent processes this command stops following.
 	unfollow []int
-	// also are sessions that went with the ones named, because they carried them on.
-	also []string
+	// stop are those processes, with when each started, to stop following for as long as they run:
+	// the command that started the agent, if one did, does not follow itself again.
+	stop []pool.SharedProcess
 	// folders are the folders this machine shares, as absolute paths, with this command's own changes
 	// made to them (foldersChanged).
 	folders        []string
@@ -188,29 +189,16 @@ func (n *network) add(id string) bool {
 	return true
 }
 
-// remove takes a session off with the rest of its conversation: the sessions its agent held before and
-// after each /clear. A person who shared a chat and takes it back means the chat, whichever of its IDs
-// they name. Its forks are chats of their own and stay. also lists the others taken off.
+// remove takes a session off. Only the one named: a session its agent moved on to (/clear, /new) or
+// forked is another session, shared or not on its own.
 func (n *network) remove(id string) bool {
-	also := pool.SameChat(n.added, id)
 	before := len(n.added)
-	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id || slices.Contains(also, a.ID) })
+	n.added = slices.DeleteFunc(n.added, func(a pool.AddedAgent) bool { return a.ID == id })
 	if len(n.added) == before {
 		return false
 	}
 	n.change.Remove = append(n.change.Remove, id)
-	n.also = append(n.also, also...)
 	return true
-}
-
-// alsoTook says which sessions went with the last ones taken off, for the line that reports it.
-func (n *network) alsoTook() string {
-	if len(n.also) == 0 {
-		return ""
-	}
-	also := strings.Join(n.also, ", ")
-	n.also = nil
-	return " Also took off " + also + ", the same conversation under another ID."
 }
 
 // following notes the process a just-shared session runs in, when it is one to follow (agents.Holder).
@@ -235,6 +223,11 @@ func (n *network) unfollowing(ctx context.Context, env *agents.Env, s agents.Ses
 	}
 	for pid, seen := s.PID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
 		n.unfollow = append(n.unfollow, pid)
+		// Only the agent and a command that started it would follow themselves again; the shell and
+		// terminal above them never do.
+		if p, ok := table[pid]; ok && !p.Start.IsZero() && (pid == s.PID || isLauncher(p.Command)) {
+			n.stop = append(n.stop, pool.SharedProcess{PID: pid, Started: p.Start, Added: time.Now().UTC(), Session: s.ID})
+		}
 	}
 }
 
@@ -244,6 +237,7 @@ func (n *network) save(idx agents.Index) error {
 	}
 	if len(n.unfollow) > 0 {
 		n.change.Unfollow = func(p pool.SharedProcess) bool { return slices.Contains(n.unfollow, p.PID) }
+		n.change.Stop = n.stop
 	}
 	if n.foldersChanged {
 		n.change.Folders = &n.folders
@@ -281,7 +275,7 @@ func shareTarget(cmd *cobra.Command, env *agents.Env, idx agents.Index, machine,
 	if target == "self" {
 		s, err := agents.Self(cmd.Context(), env, idx, selfPID())
 		if errors.Is(err, agents.ErrNoSelf) {
-			return s, fmt.Errorf("`self` is the agent running this command, and this is not running inside one; name an agent from `context-drop list --local`")
+			return s, fmt.Errorf("`self` is the agent running this command, and this is not running inside one; name an agent from `cdrop list --local`")
 		}
 		return s, err
 	}
@@ -310,16 +304,16 @@ func newShareCommand() *cobra.Command {
 		Short: "Add agents on this machine, or every agent in a folder, to the org's network",
 		Long: "A machine in an org shares no agents until you add them. `share` puts agents on the org's network:\n" +
 			"the org can then list and read them, and message them if this machine accepts messages (see\n" +
-			"`context-drop setup`). Everything else on the machine stays invisible to the org.\n\n" +
-			"TARGET is an ID, a unique prefix, or a session name, as `context-drop list --local` shows them, or `self`:\n" +
+			"`cdrop setup`). Everything else on the machine stays invisible to the org.\n\n" +
+			"TARGET is an ID, a unique prefix, or a session name, as `cdrop list --local` shows them, or `self`:\n" +
 			"the agent running the command, which is how an agent adds itself when its person asks it to. With no\n" +
 			"TARGET at a terminal, it opens a picker of this machine's shared folders and agents to check and\n" +
 			"uncheck; anywhere else it prints what is on the network now.\n\n" +
 			"DIR is a folder, written as a path (`~/code`, `./app`, `.`): every agent working in it or below it is\n" +
-			"on the network, now and as agents start there, until `context-drop unshare DIR`.\n\n" +
+			"on the network, now and as agents start there, until `cdrop unshare DIR`.\n\n" +
 			"A subagent follows the session it runs in. Sharing takes effect within a couple of seconds, and lasts\n" +
-			"until `context-drop unshare`: an agent that starts a new conversation (Claude Code's /clear) stays\n" +
-			"shared, and so does a fork of a shared Claude Code session. `context-drop start AGENT --share` starts\n" +
+			"until `cdrop unshare`: an agent that starts a new conversation (Claude Code's /clear) stays\n" +
+			"shared, and so does a fork of a shared Claude Code session. `cdrop start AGENT --share` starts\n" +
 			"an agent already shared.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runShare(cmd, args, true, false, false, asJSON)
@@ -334,12 +328,12 @@ func newUnshareCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "unshare (TARGET | DIR)... | --all-agents | --all-folders",
 		Short: "Take agents on this machine, or a shared folder, off the org's network",
-		Long: "Take back `context-drop share`: the org can no longer list, read, or message the agent, as if it were\n" +
-			"not there, and it stays off until it is shared again. The whole conversation goes, whichever of its IDs\n" +
-			"you name: the sessions before and after each /clear. Its forks are their own and stay. TARGET is as\n" +
+		Long: "Take back `cdrop share`: the org can no longer list, read, or message the agent, as if it were\n" +
+			"not there, and it stays off until it is shared again. Only the session you name goes: one its agent\n" +
+			"moved on to (/clear, /new) or forked is a session of its own, and stays as it is. TARGET is as\n" +
 			"for share, `self` included. An agent in a folder this machine shares stays shared until the folder is\n" +
-			"taken off: `context-drop unshare DIR`, with the folder written as a path. On a machine that shares\n" +
-			"every agent, `context-drop setup` changes that.\n\n" +
+			"taken off: `cdrop unshare DIR`, with the folder written as a path. On a machine that shares\n" +
+			"every agent, `cdrop setup` changes that.\n\n" +
 			"--all-agents takes off every agent added by hand and leaves shared folders as they are; --all-folders\n" +
 			"takes off every shared folder and leaves the added agents. Give both to share nothing by hand.",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -402,7 +396,7 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 			if err != nil {
 				// An added session that has ended can still be taken off by its ID.
 				if !add && n.remove(target) {
-					fmt.Fprintf(out, "Took %s off %s's network.%s\n", target, org, n.alsoTook())
+					fmt.Fprintf(out, "Took %s off %s's network.\n", target, org)
 					continue
 				}
 				return err
@@ -424,12 +418,12 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 				fmt.Fprintf(out, "%s is not on %s's network.\n", where, org)
 			case n.by(s) != "":
 				if dir := n.folderOf(s.Cwd); n.by(s) == pool.SharedFolder && dir != "" {
-					fmt.Fprintf(out, "%s is still on %s's network: this machine shares %s. `context-drop unshare %s` takes the folder off.\n", where, org, shortPath(dir), shortPath(dir))
+					fmt.Fprintf(out, "%s is still on %s's network: this machine shares %s. `cdrop unshare %s` takes the folder off.\n", where, org, shortPath(dir), shortPath(dir))
 				} else {
-					fmt.Fprintf(out, "%s is still on %s's network: this machine shares every agent. `context-drop setup` changes what it shares.\n", where, org)
+					fmt.Fprintf(out, "%s is still on %s's network: this machine shares every agent. `cdrop setup` changes what it shares.\n", where, org)
 				}
 			default:
-				fmt.Fprintf(out, "Took %s off %s's network.%s\n", where, org, n.alsoTook())
+				fmt.Fprintf(out, "Took %s off %s's network.\n", where, org)
 			}
 		}
 	}
@@ -449,7 +443,7 @@ func runShare(cmd *cobra.Command, targets []string, add, allAgents, allFolders, 
 	}
 	if len(targets) == 0 && !all {
 		if len(on) == 0 {
-			fmt.Fprintf(out, "None of this machine's agents are on %s's network. Add one with `context-drop share TARGET` (`context-drop list --local` shows them).\n", org)
+			fmt.Fprintf(out, "None of this machine's agents are on %s's network. Add one with `cdrop share TARGET` (`cdrop list --local` shows them).\n", org)
 		}
 		for _, dir := range n.folders {
 			fmt.Fprintf(out, "%s  folder\n", shortPath(dir))
@@ -472,13 +466,13 @@ func warnDaemon(cmd *cobra.Command, shared bool) {
 	switch {
 	case err != nil:
 	case !ok:
-		fmt.Fprintln(cmd.ErrOrStderr(), "The daemon is not installed here, so the org cannot reach this machine until `context-drop daemon` runs; `context-drop setup` installs it.")
+		fmt.Fprintln(cmd.ErrOrStderr(), "The daemon is not installed here, so the org cannot reach this machine until `cdrop daemon` runs; `cdrop setup` installs it.")
 	case !st.Running:
 		why := ""
 		if e, ok := lastDaemonError(); ok {
 			why = " (" + e.Msg + ")"
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "The daemon is installed but not running%s, so the org cannot reach this machine; `context-drop daemon status` says more.\n", why)
+		fmt.Fprintf(cmd.ErrOrStderr(), "The daemon is installed but not running%s, so the org cannot reach this machine; `cdrop daemon status` says more.\n", why)
 	}
 }
 
@@ -491,7 +485,7 @@ func shareFolderTarget(out io.Writer, n *network, sessions []agents.Session, tar
 		case n.unshareFolder(dir):
 			fmt.Fprintf(out, "Took %s off %s's network. Agents there that were added by hand stay on it.\n", shortPath(dir), org)
 		case n.shared.All:
-			fmt.Fprintf(out, "%s is not a shared folder: this machine shares every agent. `context-drop setup` changes what it shares.\n", shortPath(dir))
+			fmt.Fprintf(out, "%s is not a shared folder: this machine shares every agent. `cdrop setup` changes what it shares.\n", shortPath(dir))
 		default:
 			fmt.Fprintf(out, "%s is not a shared folder.\n", shortPath(dir))
 		}
@@ -513,18 +507,52 @@ func shareFolderTarget(out io.Writer, n *network, sessions []agents.Session, tar
 	return nil
 }
 
+// byAgent puts sessions of the same harness together, harnesses in the order they first appear and
+// sessions in their own order within one.
+func byAgent(sessions []agents.Session) []agents.Session {
+	var kinds []string
+	groups := map[string][]agents.Session{}
+	for _, s := range sessions {
+		if _, ok := groups[s.Agent]; !ok {
+			kinds = append(kinds, s.Agent)
+		}
+		groups[s.Agent] = append(groups[s.Agent], s)
+	}
+	var out []agents.Session
+	for _, k := range kinds {
+		out = append(out, groups[k]...)
+	}
+	return out
+}
+
 // agentItems are a machine's live agents as a checklist: each with its harness's mark, name, folder,
 // and status, checked when it is on the network. One the machine shares anyway shows why and stays.
 func agentItems(n *network, sessions []agents.Session) []*checkItem {
 	var items []*checkItem
 	for _, s := range sessions {
-		it := &checkItem{mark: harnessMarks[s.Agent], label: s.ID}
+		it := &checkItem{agent: s.Agent, label: s.ID}
 		// was is whether it was added by hand, which is what checking and unchecking it changes.
 		it.was = slices.Contains(n.ids(), s.ID)
 		setAgentItem(it, n, s, it.was)
 		items = append(items, it)
 	}
 	return items
+}
+
+// agentHeadings are the headings over agents byAgent grouped, one for each agent's line: on the first
+// of each harness its name and how many it has, like "Claude Code · 34", and on the rest none.
+func agentHeadings(sessions []agents.Session) []string {
+	count := map[string]int{}
+	for _, s := range sessions {
+		count[s.Agent]++
+	}
+	headings := make([]string, len(sessions))
+	for i, s := range sessions {
+		if i == 0 || sessions[i-1].Agent != s.Agent {
+			headings[i] = firstNonEmptyString(harnessNames[s.Agent], s.Agent) + ansiReset + ansiGray + fmt.Sprintf(" · %d", count[s.Agent])
+		}
+	}
+	return headings
 }
 
 // setAgentItem draws an agent's line for what the machine shares now: checked as added says, or
@@ -586,12 +614,12 @@ func addFolderPage() *inputPage {
 		}}
 }
 
-// runSharePicker is `context-drop share` at a terminal: the folders this machine shares and its agents,
+// runSharePicker is `cdrop share` at a terminal: the folders this machine shares and its agents,
 // to check and uncheck. A folder's agents show as shared while it is checked.
 func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.Index) error {
-	sessions := topLevel(idx.Sessions)
+	sessions := byAgent(topLevel(idx.Sessions))
 	if len(sessions) == 0 && len(n.folders) == 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "No agents are running on this machine. Start one, then run `context-drop share` again; from inside an agent, `context-drop share self`. `context-drop share DIR` shares every agent that works in a folder.")
+		fmt.Fprintln(cmd.OutOrStdout(), "No agents are running on this machine. Start one, then run `cdrop share` again; from inside an agent, `cdrop share self`. `cdrop share DIR` shares every agent that works in a folder.")
 		return nil
 	}
 	t := newTUI(cmd, "Agents on the network")
@@ -607,6 +635,7 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 	}
 	addFolder := &checkItem{label: "Add a folder…", action: true}
 	agentLines := agentItems(n, sessions)
+	headings := agentHeadings(sessions)
 	added := make([]bool, len(sessions)) // whether each agent is checked itself, kept while its folder fixes its line
 	for i, it := range agentLines {
 		added[i] = it.was
@@ -631,15 +660,12 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 			if it := agentLines[i]; !it.locked {
 				added[i] = it.checked
 			}
-			agentLines[i].heading = ""
+			agentLines[i].heading = headings[i]
 			setAgentItem(agentLines[i], n, s, added[i])
 		}
 		addFolder.heading = ""
 		p.items = append(append(slices.Clone(folderItems), addFolder), agentLines...)
 		p.items[0].heading = "Folders"
-		if len(agentLines) > 0 {
-			agentLines[0].heading = "Agents"
-		}
 	}
 	p.changed = layout
 	layout()
@@ -702,4 +728,12 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 	t.close()
 	warnDaemon(cmd, len(shared)+len(picked) > 0)
 	return nil
+}
+
+// isLauncher reports whether command is `cdrop <harness>`, or `cdrop PROGRAM <harness>` (the same
+// under the CLI's old name, from an install made before the rename): a command that starts an agent
+// and follows itself so the agent is shared.
+func isLauncher(command string) bool {
+	_, ok := agents.LauncherKind(command)
+	return ok
 }

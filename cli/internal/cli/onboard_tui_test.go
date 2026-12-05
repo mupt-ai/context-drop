@@ -34,7 +34,7 @@ const (
 	pageShare    = "Which Agents Can Your Org Reach?"
 	pageFolders  = "Which Folders?"
 	pageAccept   = "Who Can Message Your Agents?"
-	pageStart    = "Let Other Machines Start Agents Here?"
+	pageStart    = "Who Can Start Agents Here?"
 	pageHarness  = "Set Up Your Agents"
 	pageLaunch   = "Where Should New Agents Open?"
 	pageReview   = "Ready to Set Up"
@@ -62,7 +62,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	_, screen, err := atTerminal(t, append([]press{
 		{pageWelcome, enter},
 		{pageHow, "2"},
-		{pageInvite, "context-drop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
+		{pageInvite, "cdrop join --server " + server + " " + token + enter}, // pasted as `invite` prints it
 		{pageName, ctrlU + "laptop" + enter},
 	}, append(answers, press{pageReview, ""})...), "setup")
 	if err == nil || !strings.Contains(err.Error(), "this machine is in org acme as laptop, and nothing else was changed") {
@@ -108,7 +108,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// What is left on the terminal: what was done, and what to try.
 	left := screen[strings.LastIndex(screen, pageDone):]
 	left = left[strings.Index(left, "✓"):]
-	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "context-drop list"} {
+	for _, want := range []string{"✓ Sharing agents in ~/code\n", "✓ Claude Code: tools, no approval prompts, briefing, messages accepted\n", "✓ Shared " + elsewhere + " with acme\n", "cdrop list"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("the terminal was not left with %q:\n%s", want, left)
 		}
@@ -162,10 +162,11 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	server, token := orgToJoin(t)
 	_, screen, err := atTerminal(t, []press{
 		{pageWelcome, enter},
-		{pageShare, "2"},  // every agent on this machine
-		{pageAccept, esc}, // no: back to what to share
-		{pageShare, "1"},  // only the ones I add
-		{pageAccept, "3"}, // and nobody may message them
+		{pageShare, "2"},   // every agent on this machine
+		{pageAccept, esc},  // no: back to what to share
+		{pageShare, "1"},   // only the ones I add
+		{pageAccept, "3"},  // and nobody may message them
+		{pageStart, enter}, // or start agents here
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "join", "--server", server, "--name", "laptop", token)
@@ -181,7 +182,7 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	}
 
 	before := f.commands()
-	_, _, err = atTerminal(t, []press{{"Context Drop on laptop", enter}, {pageShare, "2"}, {pageAccept, enter}, {pageReview, ctrlC}}, "setup")
+	_, _, err = atTerminal(t, []press{{"Context Drop on laptop", enter}, {pageShare, "2"}, {pageAccept, enter}, {pageStart, enter}, {pageReview, ctrlC}}, "setup")
 	if err == nil || f.commands() != before || daemonArgsIn(t) != "--accept none" {
 		t.Fatalf("ctrl+c on the last look: err %v, daemon %q, ran:\n%s", err, daemonArgsIn(t), strings.TrimPrefix(f.commands(), before))
 	}
@@ -289,6 +290,7 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{pageWelcome, enter},
 		{pageShare, "1"},
 		{pageAccept, "3"},
+		{pageStart, enter},
 		{pageHarness, enter},
 		{pageReview, enter},
 		{pageDone, enter},
@@ -314,6 +316,7 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{pageHarness, esc},
 		{pageStart, esc},
 		{pageAccept, "3"},
+		{pageStart, enter},
 		{pageHarness, enter},
 		{pageNoChange, enter},
 		{pageDone, enter},
@@ -377,12 +380,12 @@ func TestContextDropAloneIsSetupOnAMachineNobodySetUp(t *testing.T) {
 	useTempCLIConfig(t)
 	stdout, screen, err := atTerminal(t, []press{{pageWelcome, esc}})
 	if err != nil || !strings.Contains(stdout, "Agents:") {
-		t.Fatalf("context-drop alone, then esc: %v\nscreen: %s\nstdout: %s", err, screen, stdout)
+		t.Fatalf("cdrop alone, then esc: %v\nscreen: %s\nstdout: %s", err, screen, stdout)
 	}
 	// With nobody at a terminal it is the help, as before.
 	stdout, _, err = executeRoot(t)
 	if err != nil || !strings.Contains(stdout, "Agents:") {
-		t.Fatalf("context-drop alone with no terminal: %q, %v", stdout, err)
+		t.Fatalf("cdrop alone with no terminal: %q, %v", stdout, err)
 	}
 }
 
@@ -584,7 +587,7 @@ func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
 		found                bool
 		want                 string
 	}{
-		{"a whole command names its server", "context-drop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
+		{"a whole command names its server", "cdrop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
 		{"a tailnet server makes no invites", "cdi_x", tailnet, true, pool.DefaultServer},
 		{"an org's join token may be the tailnet server's", "cdj_x", tailnet, true, tailnet},
 		{"a server named on the command line stays", "cdi_x", "https://ctx.example.com", false, "https://ctx.example.com"},
@@ -592,5 +595,31 @@ func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
 		if got := inviteServer(c.pasted, c.server, c.found); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The start page lists the org's other machines, and starting stays with nobody until one is checked.
+func TestSetupPagesPickWhoMayStartAgentsHere(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	srv, store, token := orgServer(t)
+	if _, _, _, err := store.Join(token, "devbox"); err != nil {
+		t.Fatal(err)
+	}
+	_, screen, err := atTerminal(t, []press{
+		{pageWelcome, enter},
+		{pageShare, "1"},
+		{pageAccept, "3"}, // nobody may message it, which says nothing about starting agents
+		{pageStart, down + down + tab + enter},
+		{pageReview, enter},
+		{pageDone, enter},
+	}, "join", "--server", srv.URL, "--name", "laptop", token)
+	if err != nil {
+		t.Fatalf("join: %v\n%s", err, screen)
+	}
+	if got := daemonArgsIn(t); got != "--accept none --allow-start devbox" {
+		t.Fatalf("the daemon runs with %q\n%s", got, screen)
+	}
+	if !strings.Contains(screen, "✓ Letting devbox start agents here") {
+		t.Errorf("the checklist does not say who may start agents:\n%s", screen)
 	}
 }

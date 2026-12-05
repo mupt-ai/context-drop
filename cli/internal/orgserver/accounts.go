@@ -411,7 +411,7 @@ func (s *Store) Owners(org string) ([]string, error) {
 
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
-	"presence", "relay", "extension_state", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "org_names",
+	"presence", "relay", "extension_state", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "org_names", "org_styles",
 	"personal_agents", "oauth_codes"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
@@ -480,7 +480,7 @@ func (s *Store) PeopleInviteFor(code string) (string, error) {
 	return inv.org, err
 }
 
-// JoinWithLink spends a link for one person and adds them to its org. A link that `context-drop web`
+// JoinWithLink spends a link for one person and adds them to its org. A link that `cdrop web`
 // opened on a machine nobody added also makes that machine the person's: they ran it there, and it is
 // how an org started with `init` gets its first person and that person their first machine.
 func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
@@ -506,7 +506,7 @@ func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
 	return org, by, err
 }
 
-// SpendPersonLink uses up the link `context-drop web` opened, for a person already in its org. It
+// SpendPersonLink uses up the link `cdrop web` opened, for a person already in its org. It
 // claims no machine: someone already in the org who got hold of the link did not necessarily run it.
 func (s *Store) SpendPersonLink(code, userID string) error {
 	if !strings.HasPrefix(code, personLink) {
@@ -520,7 +520,7 @@ func (s *Store) SpendPersonLink(code, userID string) error {
 	})
 }
 
-// claimMachine gives the machine that opened a `context-drop web` link to the person who used it, if
+// claimMachine gives the machine that opened a `cdrop web` link to the person who used it, if
 // nobody added that machine.
 func claimMachine(tx *db.Tx, code, org, machine, userID string) error {
 	if !strings.HasPrefix(code, personLink) {

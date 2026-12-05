@@ -135,7 +135,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			if before.AppID != "" && !again {
-				return fmt.Errorf("org %s already has its Slack app %q (%s); `context-drop slack install` installs it again, and `slack setup --new` makes another",
+				return fmt.Errorf("org %s already has its Slack app %q (%s); `cdrop slack install` installs it again, and `slack setup --new` makes another",
 					m.Org, before.AppName, before.AppID)
 			}
 			in := bufio.NewReader(cmd.InOrStdin())
@@ -191,7 +191,7 @@ func waitForInstall(ctx context.Context, c pool.Client, appID string, since time
 		}
 		select {
 		case <-ctx.Done():
-			return Status{}, fmt.Errorf("timed out after %s waiting for the install; run `context-drop slack install` to try again", connectTimeout)
+			return Status{}, fmt.Errorf("timed out after %s waiting for the install; run `cdrop slack install` to try again", connectTimeout)
 		case <-time.After(connectEvery):
 		}
 	}

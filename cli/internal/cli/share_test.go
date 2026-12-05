@@ -336,7 +336,7 @@ func TestShareAFolderPutsItsAgentsOnTheNetworkWithoutARestart(t *testing.T) {
 
 	// An agent in it stays on the network when taken off by itself, and is told how to take the folder off.
 	out, _, err = executeRoot(t, "unshare", inCode)
-	if err != nil || !strings.Contains(out, "is still on acme's network: this machine shares "+shortPath(code)) || !strings.Contains(out, "context-drop unshare "+shortPath(code)) {
+	if err != nil || !strings.Contains(out, "is still on acme's network: this machine shares "+shortPath(code)) || !strings.Contains(out, "cdrop unshare "+shortPath(code)) {
 		t.Fatalf("unshare an agent in a shared folder: %q, %v", out, err)
 	}
 	if !org.reaches("laptop/" + inCode) {

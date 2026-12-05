@@ -4,7 +4,7 @@ description: "Commands an org adds: one TypeScript file each, run on the org's s
 icon: "puzzle-piece"
 ---
 
-A mod is a command an org adds to context-drop. It is one TypeScript file, deployed to the org's server, and it behaves like a built-in command: `context-drop <name>` runs it, agents see it as a tool, and anything with a credential can call it over HTTP. Mods run on the server, never on the org's machines, and can do only what their `can` list grants.
+A mod is a command an org adds to context-drop. It is one TypeScript file, deployed to the org's server, and it behaves like a built-in command: `cdrop <name>` runs it, agents see it as a tool, and anything with a credential can call it over HTTP. Mods run on the server, never on the org's machines, and can do only what their `can` list grants.
 
 ```ts
 // stuck.ts
@@ -22,8 +22,8 @@ export default mod({
 ```
 
 ```bash
-context-drop deploy stuck.ts        # live for the org at once
-context-drop stuck --machine devbox # call it like any command
+cdrop deploy stuck.ts        # live for the org at once
+cdrop stuck --machine devbox # call it like any command
 ```
 
 Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree/main/mods): `stuck` and `lock` (an org-wide lock on a path).
@@ -35,7 +35,7 @@ Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree
 | Field | What it is |
 |---|---|
 | `name` | The command name: lowercase letters, digits, and dashes. A built-in name always wins over a mod's, and a mod cannot be called `claude`, `codex`, `pi`, `opencode`, `muse`, or `agy`: those start an agent. |
-| `description` | One line, shown in `context-drop mods` and to agents. |
+| `description` | One line, shown in `cdrop mods` and to agents. |
 | `input` | A schema built with `z` (below). The CLI turns flags into this input; agents see it as the tool's parameters. |
 | `can` | The capabilities it uses. Anything not listed fails. |
 | `run(input, cd)` | Does the work and returns the result: text prints as is, a list of objects as a table, anything else as JSON. |
@@ -57,19 +57,19 @@ Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree
 ## Managing mods
 
 ```bash
-context-drop deploy FILE    # add the mod, or replace the one with the same name; an owner of the org, if it has one, approves it in the browser
-context-drop mods           # every mod with its capabilities and author
-context-drop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
+cdrop deploy FILE    # add the mod, or replace the one with the same name; an owner of the org, if it has one, approves it in the browser
+cdrop mods           # every mod with its capabilities and author
+cdrop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 ```
 
-`context-drop NAME ...` is the same as `context-drop call NAME ...` when NAME is not a built-in command. Deploying again replaces the mod; its key-value data stays.
+`cdrop NAME ...` is the same as `cdrop call NAME ...` when NAME is not a built-in command. Deploying again replaces the mod; its key-value data stays.
 
 ## Agents
 
-Agents that have context-drop's tools get `list`, `read`, `send`, `ask`, and every deployed mod as tools, and are told when the list changes, so a new mod reaches them without a restart. `context-drop setup` adds the tools, and `setup agents` adds them by themselves:
+Agents that have Context Drop's tools get `list`, `read`, `send`, `ask`, and every deployed mod as tools, and are told when the list changes, so a new mod reaches them without a restart. `cdrop setup` adds the tools, and `setup agents` adds them by themselves:
 
 ```bash
-context-drop setup agents
+cdrop setup agents
 ```
 
 ## How it runs

@@ -98,9 +98,9 @@ func newUninstallCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "uninstall [--agents-only] [--yes]",
 		Short: "Take Context Drop off this machine, and out of your agents' config",
-		Long: "Undo everything `context-drop setup` did, and remove Context Drop.\n\n" +
+		Long: "Undo everything `cdrop setup` did, and remove Context Drop.\n\n" +
 			"In each agent harness it takes out what setup put in and nothing else: the context-drop MCP server, the\n" +
-			"permission to run `context-drop reply`, Claude Code's setting to take messages without asking, the\n" +
+			"permission to run `cdrop reply`, Claude Code's setting to take messages without asking, the\n" +
 			"session-start briefing (a hook, a plugin, or the note in OpenCode's AGENTS.md), and Pi's extensions. The\n" +
 			"rest of each file stays as you had it.\n\n" +
 			"Then it removes this machine from its org, stops and removes the daemon's service, and deletes\n" +
@@ -168,7 +168,7 @@ func newUninstallCommand() *cobra.Command {
 				return fmt.Errorf("the rest is removed, but not %s (see above)", strings.Join(left, ", or "))
 			}
 			if agentsOnly {
-				fmt.Fprintln(out, "Your agents' config is as it was before Context Drop. Sessions that are running keep what they loaded until\nthey restart. `context-drop setup agents` puts it back.")
+				fmt.Fprintln(out, "Your agents' config is as it was before Context Drop. Sessions that are running keep what they loaded until\nthey restart. `cdrop setup agents` puts it back.")
 				return nil
 			}
 			fmt.Fprintln(out, "Context Drop is off this machine. Agent sessions that are running keep what they loaded until they restart.\nTo install it again: curl -fsSL https://contextdrop.dev/install.sh | bash")
@@ -194,12 +194,12 @@ func machineRemovals(cmd *cobra.Command) (todo []removal, notes []string, err er
 	// A membership that cannot be read is deleted with the rest, and there is no credential to leave with.
 	m, isJoined, err := joined()
 	if err != nil {
-		notes = append(notes, fmt.Sprintf("This machine's org membership could not be read (%s), so its org may still list it. Remove it in the console, or with `context-drop machines rm` on another machine.", oneLine(err)))
+		notes = append(notes, fmt.Sprintf("This machine's org membership could not be read (%s), so its org may still list it. Remove it in the console, or with `cdrop machines rm` on another machine.", oneLine(err)))
 	}
 	if isJoined {
 		add("its place in org "+m.Org+", as "+m.Machine, func() error {
 			if err := (pool.Client{Membership: m}).Leave(cmd.Context()); err != nil {
-				return fmt.Errorf("the server did not confirm, so the org still lists it (%v); remove it in the console, or with `context-drop machines rm %s` on another machine", err, m.Machine)
+				return fmt.Errorf("the server did not confirm, so the org still lists it (%v); remove it in the console, or with `cdrop machines rm %s` on another machine", err, m.Machine)
 			}
 			return nil
 		})
@@ -234,7 +234,7 @@ func machineRemovals(cmd *cobra.Command) (todo []removal, notes []string, err er
 }
 
 // ownBinaries are the files that are this binary: the one running, what it links to when it is a link,
-// and `context-drop` on PATH when that is a link to it. A `go run` build is nobody's to delete.
+// and `cdrop` on PATH when that is a link to it, and the old `context-drop` link beside it. A `go run` build is nobody's to delete.
 func ownBinaries() []string {
 	exe, err := selfExe()
 	if err != nil || strings.Contains(exe, string(filepath.Separator)+"go-build") {
@@ -254,16 +254,16 @@ func ownBinaries() []string {
 	if info.Mode()&os.ModeSymlink != 0 {
 		bins = append(bins, real(exe))
 	}
-	if onPath, err := lookPath("context-drop"); err == nil && !slices.Contains(bins, onPath) && real(onPath) == real(exe) {
+	if onPath, err := lookPath("cdrop"); err == nil && !slices.Contains(bins, onPath) && real(onPath) == real(exe) {
 		bins = append(bins, onPath)
 	}
-	// cdrop is this binary under its short name: a link beside it, which would be left pointing at
+	// A context-drop link beside it, left from before the CLI was named cdrop, would be left pointing at
 	// nothing. One that is some other program stays.
 	// in names a file by its folder's real path, so one link reached by two spellings of its folder
 	// (/var and /private/var) is listed once.
 	in := func(p string) string { return filepath.Join(real(filepath.Dir(p)), filepath.Base(p)) }
 	for _, bin := range slices.Clone(bins) {
-		short := filepath.Join(filepath.Dir(bin), update.ShortName)
+		short := filepath.Join(filepath.Dir(bin), update.LegacyName)
 		info, err := os.Lstat(short)
 		if err != nil || info.Mode()&os.ModeSymlink == 0 || real(short) != real(exe) {
 			continue

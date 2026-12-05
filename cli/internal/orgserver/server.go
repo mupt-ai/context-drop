@@ -53,7 +53,7 @@ type Server struct {
 	// ClientIP names the address a request came from, for rate limits; nil uses RemoteAddr.
 	ClientIP func(*http.Request) string
 	// Logins are the ways people sign in to the dashboard. With none, the server has no accounts: a
-	// machine opens the dashboard with `context-drop web` and joins with an invite.
+	// machine opens the dashboard with `cdrop web` and joins with an invite.
 	Logins []*Login
 	// Tailnet is set when the server runs inside a Tailscale network: requests that arrive over it
 	// carry who they come from (see tailnet.go), which stands in for sign-in and for invites.
@@ -222,7 +222,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/invite", s.authed(s.handleInvite))
 	mux.HandleFunc("GET /v1/{org}/connect", s.authed(s.handleConnect))
 	mux.HandleFunc("POST /v1/{org}/leave", s.authed(s.handleLeave))
-	mux.HandleFunc("POST /v1/{org}/delete", s.authed(s.handleDeleteOrg))
 	mux.HandleFunc("POST /v1/{org}/machines", s.authed(s.handleMachines))
 	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
@@ -452,64 +451,6 @@ func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request, c caller) {
 	s.log.Info("machine left", "org", c.org, "machine", c.machine)
 	s.record(r, c.org, Event{Event: evMachineLeft, Actor: c.machine, Target: c.machine})
 	writeJSON(w, http.StatusOK, map[string]bool{"left": true})
-}
-
-// handleDeleteOrg deletes the org for `context-drop delete-org`, run on a machine in it that names the
-// org to confirm. In an org with an owner, an owner approves it. An org with nobody to ask lets a
-// machine delete it only when the machine could already remove every other machine in it, so deleting
-// never gets past a machine's choice of whose messages it takes (see machines.go).
-func (s *Server) handleDeleteOrg(w http.ResponseWriter, r *http.Request, c caller) {
-	if !machinesOnly(w, c) {
-		return
-	}
-	var in struct {
-		Name string `json:"name"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if in.Name != c.org {
-		writeError(w, http.StatusBadRequest, "bad_request", "name the org, "+c.org+", to delete it")
-		return
-	}
-	owned, err := s.store.HasOwner(c.org)
-	if err != nil {
-		storeError(w, err)
-		return
-	}
-	if owned {
-		if !s.approved(w, r, c.org, c.machine, change{action: actOrgDelete, subject: c.org}) {
-			return
-		}
-	} else {
-		list, err := s.store.Machines(c.org)
-		if err != nil {
-			storeError(w, err)
-			return
-		}
-		var kept []string
-		for _, m := range list {
-			if perr, _ := refusal(c.org, remover{machine: c.machine}, list, m); m.Name != c.machine && perr != nil {
-				kept = append(kept, m.Name)
-			}
-		}
-		if len(kept) > 0 {
-			msg := fmt.Sprintf("%s chose whose messages it takes, and only a machine added by the same person can remove it, so this machine cannot delete %s; run `context-drop leave` on it first",
-				strings.Join(kept, ", "), c.org)
-			if len(kept) > 1 {
-				msg = fmt.Sprintf("%s chose whose messages they take, and only a machine added by the same person can remove each, so this machine cannot delete %s; run `context-drop leave` on them first",
-					strings.Join(kept, ", "), c.org)
-			}
-			if s.accounts() {
-				msg += ", or open the console (`context-drop web`): the first person in becomes the org's owner, and can delete it there"
-			}
-			writeError(w, http.StatusForbidden, "forbidden", msg)
-			return
-		}
-	}
-	if s.deleteOrg(w, r, c.org, c.machine, "machine", c.machine) {
-		writeJSON(w, http.StatusOK, map[string]string{"deleted": c.org})
-	}
 }
 
 // disconnect closes the connection this server holds for a machine that is no longer in its org,
@@ -916,11 +857,22 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 			replyTo = c.machine + "/" + in.Agent
 		}
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.StartWait + time.Minute))
-	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine)}
-	out, perr := s.callFor(r.Context(), pool.StartWait, c.org, in.Machine, "start", pool.LocalStart{
+	if t := in.AppearWithin(); t < 0 || t > pool.MaxStartTimeout {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to appear must be between 0 and %s", pool.MaxStartTimeout))
+		return
+	}
+	wait := pool.StartWaitFor(in.AppearWithin())
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
+	// The machine decides who may start agents on it: by its owner, by machine, or by person.
+	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
+	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
+	method := pool.CallStart
+	if len(in.StartOptions.Names()) > 0 {
+		method = pool.CallStartWith
+	}
+	out, perr := s.callFor(r.Context(), wait, c.org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
-		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin,
+		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin, StartOptions: in.StartOptions,
 	})
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
 	if perr != nil {

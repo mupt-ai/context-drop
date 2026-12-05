@@ -1069,7 +1069,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	member, ok := e.Member(org, ev.User)
 	if !ok && inst.Restricted {
 		if dm {
-			notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `context-drop slack allow @you`.")
+			notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack allow @you`.")
 		}
 		return
 	}
@@ -1085,8 +1085,10 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if !dm {
 		where = "a thread in <#" + ev.Channel + ">"
 	}
-	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: context-drop reply %s \"...\"",
+	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
 		member.Name, where, ev.Text, replyRef)
+	style := e.host.Style(org)
+	text = pool.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
 	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
 	// answer says it.
@@ -1108,6 +1110,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
 		member.Name, where, ev.Text)
+	question = pool.WithStyle(question, style) // a copy answers in the org's style too
 	who := member.Name + " on Slack"
 	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
 	type reached struct {
@@ -1368,16 +1371,16 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.Connected = true
 		out.Detail = in.TeamName + " · shared app"
 		app = "Shared App"
-		out.Setup = "context-drop slack setup --name 'Your Agents'"
+		out.Setup = "cdrop slack setup --name 'Your Agents'"
 		out.SetupNote = "Optional: make the org its own Slack app, with a name and picture you choose."
 		if st.App != nil {
-			out.Setup = "context-drop slack install"
+			out.Setup = "cdrop slack install"
 			out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 		}
 	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
 		out.Connected = true
 		out.Detail = fmt.Sprintf("%s · “%s” not installed yet", in.TeamName, st.App.Name)
-		out.Setup = "context-drop slack install"
+		out.Setup = "cdrop slack install"
 		out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 	case werr == nil:
 		out.Connected = true
@@ -1388,10 +1391,10 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		}
 	case st.App != nil:
 		out.Detail = fmt.Sprintf("“%s” not installed yet", st.App.Name)
-		out.Setup = "context-drop slack install"
+		out.Setup = "cdrop slack install"
 		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
-		out.Setup = "context-drop slack setup --name 'Your Agents'"
+		out.Setup = "cdrop slack setup --name 'Your Agents'"
 	}
 	if out.Connected {
 		reach := "Anyone in the Workspace"

@@ -5,11 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 const codexRules = `# Written by context-drop: agents may run Context Drop without asking.
-prefix_rule(pattern = ["context-drop"], decision = "allow")
 prefix_rule(pattern = ["cdrop"], decision = "allow")
 `
 
@@ -81,6 +83,39 @@ done:
 	return writeFile(config, []byte(strings.Join(lines, "\n")), mode)
 }
 
+// setCodexMCPCommand points the command line of the context-drop server's table in Codex's config.toml
+// at exe, leaving the rest of the file as it is.
+func setCodexMCPCommand(config, exe string) error {
+	data, err := os.ReadFile(config)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	in, done := false, false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "[") {
+			in = codexMCPHeader.MatchString(line)
+			continue
+		}
+		if in && codexCommandLine.MatchString(line) {
+			lines[i] = "command = " + strconv.Quote(exe)
+			done = true
+			break
+		}
+	}
+	if !done {
+		return fmt.Errorf("%s: the context-drop server has no command line", shortPath(config))
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(config); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return writeFile(config, []byte(strings.Join(lines, "\n")), mode)
+}
+
+// codexCommandLine is the line that names a server's command in Codex's config.toml.
+var codexCommandLine = regexp.MustCompile(`^\s*command\s*=`)
+
 func codexHasMCP(path string) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -94,18 +129,39 @@ func codexHasMCP(path string) bool {
 // who keeps their hooks there has added the briefing by hand.
 func codexConfigRuns(config, command string) bool {
 	data, err := os.ReadFile(config)
-	return err == nil && codexHasInlineHooks(config) && strings.Contains(string(data), command)
+	if err != nil || !codexHasInlineHooks(config) {
+		return false
+	}
+	if strings.Contains(string(data), command) {
+		return true
+	}
+	// A hook added before the CLI was named cdrop still runs, through the link left beside it.
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(key) == "command" && isBriefingHook(strings.Trim(strings.TrimSpace(value), `"'`)) {
+			return true
+		}
+	}
+	return false
 }
 
-// codexHasInlineHooks reports whether Codex's config.toml declares hooks itself.
+// codexHasInlineHooks reports whether Codex's config.toml declares hooks itself: an event under
+// [hooks] with a list of hook groups, such as [[hooks.SessionStart]]. [hooks.state] is where Codex
+// keeps which hooks were trusted, there as soon as anyone trusts one in hooks.json, so it is not one.
 func codexHasInlineHooks(config string) bool {
 	data, err := os.ReadFile(config)
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[hooks]") || strings.HasPrefix(line, "[hooks.") || strings.HasPrefix(line, "[[hooks.") {
+	var cfg struct {
+		Hooks map[string]any `toml:"hooks"`
+	}
+	if _, err := toml.Decode(string(data), &cfg); err != nil {
+		return false // Codex does not run with it either
+	}
+	for _, v := range cfg.Hooks {
+		switch v.(type) {
+		case []map[string]any, []any:
 			return true
 		}
 	}
@@ -189,6 +245,6 @@ func codexRemovals(r *removals, home string) {
 	r.hook("codex", filepath.Join(codexDir(home), "hooks.json"))
 	// A hook someone added to config.toml by hand, as setup told them to, is theirs to take out.
 	if codexHasInlineHooks(config) && fileMentions(config, " briefing --hook") {
-		r.notes = append(r.notes, "Codex: "+shortPath(config)+" has a SessionStart hook that runs `context-drop briefing --hook`. You added it yourself, so it is yours to delete.")
+		r.notes = append(r.notes, "Codex: "+shortPath(config)+" has a SessionStart hook that runs `cdrop briefing --hook`. You added it yourself, so it is yours to delete.")
 	}
 }

@@ -30,9 +30,24 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 	if err != nil || len(snapshot.Agents)+len(snapshot.Processes) == 0 {
 		return err
 	}
-	table, err := env.Procs(ctx)
+	// Use discovery's process snapshot (discTable) to attribute discovered sessions
+	// to their launcher/holder ancestry, so PID reuse or quick exits between
+	// discovery and Follow cannot misattribute or drop an already-discovered session.
+	// Read a fresh process snapshot *after* loading shared.json (liveTable) solely
+	// to prune exited processes, so a `context-drop <agent>` launcher that started
+	// while discovery was in flight is not pruned as dead.
+	discTable, err := env.Procs(ctx)
 	if err != nil {
 		return err
+	}
+	liveTable, err := env.FreshProcs(ctx)
+	if err != nil {
+		return err
+	}
+	inSnapshot := func(p SharedProcess) bool {
+		return slices.ContainsFunc(snapshot.Processes, func(q SharedProcess) bool {
+			return sameProcess(q, p.PID, p.Started)
+		})
 	}
 	// agentPIDs are the processes that are themselves an agent's.
 	agentPIDs := map[int]bool{}
@@ -47,11 +62,18 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 	// the same work, and nobody added it.
 	holds := func(p SharedProcess, s agents.Session) bool {
 		if !p.Launcher {
+			proc, ok := discTable[p.PID]
+			if !ok || !sameProcess(p, proc.PID, proc.Start) {
+				return false
+			}
 			return s.PID == p.PID && !slices.ContainsFunc(idx.Sessions, func(other agents.Session) bool {
 				return other.PID == s.PID && !other.Subagent && other.ID != s.ID
 			})
 		}
-		for pid, seen := table[s.PID].PPID, 0; pid > 1 && seen < 64; pid, seen = table[pid].PPID, seen+1 {
+		if proc, ok := discTable[p.PID]; !ok || !sameProcess(p, proc.PID, proc.Start) {
+			return false
+		}
+		for pid, seen := discTable[s.PID].PPID, 0; pid > 1 && seen < 64; pid, seen = discTable[pid].PPID, seen+1 {
 			if pid == p.PID {
 				return true
 			}
@@ -64,7 +86,18 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 	follow := func(f *addedFile) bool {
 		changed := false
 		f.Processes = slices.DeleteFunc(f.Processes, func(p SharedProcess) bool {
-			proc, ok := table[p.PID]
+			if !inSnapshot(p) {
+				// Added concurrently after snapshot was read; leave it for the next scan
+				// even if liveTable still shows an older occupant of the reused PID.
+				return false
+			}
+			proc, ok := liveTable[p.PID]
+			gone := !ok || !sameProcess(p, proc.PID, proc.Start)
+			changed = changed || gone
+			return gone
+		})
+		f.Stopped = slices.DeleteFunc(f.Stopped, func(p SharedProcess) bool {
+			proc, ok := liveTable[p.PID]
 			gone := !ok || !sameProcess(p, proc.PID, proc.Start)
 			changed = changed || gone
 			return gone
@@ -95,46 +128,54 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 			}
 		}
 		note()
-		removed := map[string]bool{}
+		removed := map[string]time.Time{}
 		for _, r := range f.Removed {
-			removed[r.ID] = true
+			removed[r.ID] = r.Removed
 		}
-		// continues gives the sessions s came from back to the nearest one a person added, as rows to
-		// add: s itself and every session between it and that one, each with its own step (a /clear or
-		// a fork). The ones between are sessions the daemon never saw, such as a fork cleared before its
-		// first scan; recording them keeps one conversation one, whichever of its IDs is unshared later
-		// or resumed. Nothing is returned when the nearest such session was taken off, or there is none.
-		continues := func(s agents.Session) []AddedAgent {
-			links := agents.AncestorIDs(providers, env, s)
-			for k, link := range links {
-				if removed[link.ID] {
-					return nil
+		// continues reports whether s came from a session that is added (a /clear, /new, or fork of
+		// it, as the agent's own records say): then it is added too, beside that one. The nearest such
+		// session decides: not when one nearer was taken off, or there is none.
+		continues := func(s agents.Session) bool {
+			for _, link := range agents.AncestorIDs(providers, env, s) {
+				if _, takenOff := removed[link.ID]; takenOff {
+					return false
 				}
-				if !added[link.ID] {
-					continue
+				if added[link.ID] {
+					return true
 				}
-				rows := []AddedAgent{{ID: s.ID, Added: now, From: links[0].ID, Fork: links[0].Fork}}
-				for i := 0; i < k; i++ {
-					rows = append(rows, AddedAgent{ID: links[i].ID, Added: now, From: links[i+1].ID, Fork: links[i+1].Fork})
-				}
-				return rows
 			}
-			return nil
+			return false
 		}
 		for _, s := range idx.Sessions {
-			if s.Subagent || added[s.ID] || removed[s.ID] {
+			if s.Subagent || added[s.ID] {
 				continue
 			}
-			// A session a shared process moved on to is the same conversation as the one it held.
+			i := slices.IndexFunc(f.Processes, func(p SharedProcess) bool { return s.PID > 0 && holds(p, s) })
+			if removedAt, takenOff := removed[s.ID]; takenOff {
+				// A session taken off stays off unless a person explicitly resumed it
+				// under a launcher (`context-drop <agent>`) started afterwards.
+				// Any such launcher holding it counts, not only the first process that does: an older
+				// launcher above it, or one left over, does not keep the newer one's resume off.
+				i = slices.IndexFunc(f.Processes, func(p SharedProcess) bool {
+					return p.Launcher && p.Added.After(removedAt) && s.PID > 0 && holds(p, s)
+				})
+				if i < 0 {
+					continue
+				}
+				delete(removed, s.ID)
+				f.Removed = slices.DeleteFunc(f.Removed, func(r RemovedAgent) bool { return r.ID == s.ID })
+			}
+			// A session a shared process moved on to is shared as the one it held was.
 			var rows []AddedAgent
-			if i := slices.IndexFunc(f.Processes, func(p SharedProcess) bool { return s.PID > 0 && holds(p, s) }); i >= 0 {
-				rows = []AddedAgent{{ID: s.ID, Added: now, From: f.Processes[i].Session}}
+			switch {
+			case i >= 0:
+				rows = []AddedAgent{{ID: s.ID, Added: now}}
 				f.Processes[i].Session = s.ID
-			} else {
-				rows = continues(s)
+			case continues(s):
+				rows = []AddedAgent{{ID: s.ID, Added: now}}
 			}
 			for _, row := range rows {
-				if !added[row.ID] && !removed[row.ID] {
+				if _, takenOff := removed[row.ID]; !added[row.ID] && !takenOff {
 					f.Agents = append(f.Agents, row)
 					added[row.ID], changed = true, true
 				}
@@ -144,7 +185,7 @@ func Follow(ctx context.Context, env *agents.Env, providers []agents.Provider, i
 		return changed
 	}
 	// Most scans change nothing: find that out on a copy, without taking the lock.
-	probe := addedFile{Agents: slices.Clone(snapshot.Agents), Processes: slices.Clone(snapshot.Processes), Removed: snapshot.Removed}
+	probe := addedFile{Agents: slices.Clone(snapshot.Agents), Processes: slices.Clone(snapshot.Processes), Removed: snapshot.Removed, Stopped: slices.Clone(snapshot.Stopped)}
 	if !follow(&probe) {
 		return nil
 	}

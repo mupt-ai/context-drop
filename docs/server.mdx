@@ -4,7 +4,7 @@ description: "Run your own server: one binary, no database to run."
 icon: "server"
 ---
 
-The context-drop server is a self-hosted TTL file store. It exposes health checks, one optionally authenticated upload endpoint, and opaque public download URLs. It has no chains, machine pairing, inboxes, handoffs, listing, pull, or delete APIs.
+The Context Drop server is a self-hosted TTL file store. It exposes health checks, one optionally authenticated upload endpoint, and opaque public download URLs. It has no chains, machine pairing, inboxes, handoffs, listing, pull, or delete APIs.
 
 ## Self-host in a minute
 
@@ -66,7 +66,7 @@ Configure the same token for uploads:
 ```sh
 export CONTEXT_DROP_ENDPOINT=http://localhost:8080
 export CONTEXT_DROP_UPLOAD_TOKEN='replace-with-a-long-random-secret'
-context-drop upload ./example.txt
+cdrop upload ./example.txt
 ```
 
 ## Google Cloud Storage
@@ -75,7 +75,7 @@ context-drop upload ./example.txt
 CONTEXT_DROP_UPLOAD_TOKEN='replace-with-a-long-random-secret' \
 CONTEXT_DROP_STORAGE=gcs \
 CONTEXT_DROP_GCS_BUCKET=your-bucket \
-CONTEXT_DROP_GCS_PREFIX=context-drop \
+CONTEXT_DROP_GCS_PREFIX=cdrop \
 CONTEXT_DROP_BASE_URL=https://drop.example.com \
 CONTEXT_DROP_ADDR=:8080 \
 CONTEXT_DROP_DEFAULT_TTL=24h \
@@ -117,7 +117,7 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR` | no | `262144000` | Anonymous upload bytes per client IP per hour; `0` disables. |
 | `CONTEXT_DROP_PROXY_HOPS` | behind a proxy | `0` | Trusted proxies appending to `X-Forwarded-For`; the client is the entry that many from the right. |
 | `CONTEXT_DROP_ADMIN_TOKEN` | to create orgs | unset | Bearer token for `POST /v1/orgs` and `POST /v1/orgs/{org}/join-token`; unset disables both. |
-| `CONTEXT_DROP_OPEN_SIGNUP` | no | unset | `true` lets anyone start an org with `context-drop setup --new-org`, 5 an hour from each address. |
+| `CONTEXT_DROP_OPEN_SIGNUP` | no | unset | `true` lets anyone start an org with `cdrop setup --new-org`, 5 an hour from each address. |
 | `CONTEXT_DROP_MESSAGE_DAYS` | no | `30` | Days the server keeps what agents said to each other, for the console's [Messages page](#the-messages-page); `0` keeps none. |
 | `CONTEXT_DROP_DATABASE_URL` | no | unset | Postgres URL or DSN. Servers sharing one database act as one server; unset uses SQLite (`CONTEXT_DROP_ORG_STATE`). `context-drop-server import ORGS_JSON [MODS_DIR]` copies an older server's state in. |
 | `CONTEXT_DROP_ORG_STATE` | no | `<data dir>/orgs.db` | SQLite database of orgs, joined machines (credentials stored as hashes), and extensions' state. An `orgs.json` beside it from an older server is imported once. With GCS storage it is copied to `state/` in the bucket every 5 minutes when it changed, and restored from there when the disk has none. |
@@ -138,7 +138,7 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_GITHUB_URL`, `CONTEXT_DROP_GITHUB_API_URL` | for GitHub Enterprise Server | github.com | The GitHub to sign in at: `https://HOST` and `https://HOST/api/v3`. |
 | `CONTEXT_DROP_TAILSCALE` | no | unset | `true` runs the server [inside your Tailscale network](#on-a-tailnet). It changes two defaults: `CONTEXT_DROP_ADDR` becomes `127.0.0.1:8080`, and `CONTEXT_DROP_BASE_URL` the server's address in the tailnet. |
 | `TS_AUTHKEY` | no | unset | The auth key the server joins the tailnet with, the first time. Unset, it logs a link to open instead. |
-| `CONTEXT_DROP_TAILSCALE_HOSTNAME` | no | `context-drop` | The server's name in the tailnet. The CLI finds a server by the default name; one renamed takes `--server`. |
+| `CONTEXT_DROP_TAILSCALE_HOSTNAME` | no | `cdrop` | The server's name in the tailnet. The CLI finds a server by the default name; one renamed takes `--server`. |
 | `CONTEXT_DROP_TAILSCALE_DIR` | no | `<data dir>/tailscale` | The server's tailnet device keys. Keep it with the database: without it, a restart is a new device. |
 | `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` | no | unset | `true` takes orgs' people only from the [tailnet policy's grants](#people-from-the-tailnet-policy). |
 | `CONTEXT_DROP_TAILSCALE_FUNNEL` | for Slack and Linear | unset | `true` also serves [Slack's and Linear's webhooks](#slack-and-linear-on-a-tailnet), and nothing else, to the internet through Tailscale Funnel. |
@@ -148,19 +148,19 @@ docker run --rm -p 8080:8080 \
 The server also hosts orgs: pools of agents across machines. Start one from the first machine:
 
 ```sh
-context-drop setup --new-org acme --server https://ctx.example.com --admin-token "$CONTEXT_DROP_ADMIN_TOKEN"
-context-drop invite    # prints the join command for the next machine
+cdrop setup --new-org acme --server https://ctx.example.com --admin-token "$CONTEXT_DROP_ADMIN_TOKEN"
+cdrop invite    # prints the join command for the next machine
 ```
 
-With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start an org without the admin token, up to 5 an hour from each address. Without it and without an admin token, nobody can start one. Members make invites (`context-drop invite`, or the dashboard): each adds one machine, within 24 hours. An owner sees the invites nobody has used and can revoke them. `POST /v1/orgs` with the admin token still makes an org with an org-wide join token (`POST /v1/orgs/acme/join-token` replaces it), for scripts.
+With `CONTEXT_DROP_OPEN_SIGNUP=true`, anyone who can reach the server can start an org without the admin token, up to 5 an hour from each address. Without it and without an admin token, nobody can start one. Members make invites (`cdrop invite`, or the dashboard): each adds one machine, within 24 hours. An owner sees the invites nobody has used and can revoke them. `POST /v1/orgs` with the admin token still makes an org with an org-wide join token (`POST /v1/orgs/acme/join-token` replaces it), for scripts.
 
-Each org has a dashboard at the root of the server (`/`), which `context-drop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages (as `context-drop read` prints them: each run of tool calls cut to its last four, counting the rest, so a busy agent's transcript stays small), what agents said to each other (the [Messages page](#the-messages-page)), invites, Slack and Linear, and the org's activity.
+Each org has a dashboard at the root of the server (`/`), which `cdrop web` opens signed in as the machine that ran it: a one-time link, traded for a 12-hour session that ends early if the machine leaves the org. It shows the org's machines and agents, agents' latest messages (as `cdrop read` prints them: each run of tool calls cut to its last four, counting the rest, so a busy agent's transcript stays small), what agents said to each other (the [Messages page](#the-messages-page)), invites, Slack and Linear, and the org's activity.
 
 Getting a machine into an org is close to running commands on every machine in it, since a message becomes an agent's next prompt. So:
 
 - **Invites are single-use**: one machine (24 hours) or one person (7 days) each.
 - **Each machine chooses whose messages it takes** (`--accept`, see the [CLI reference](/cli#orgs)), and its daemon enforces it.
-- **Machines can be removed** from the console (an owner removes any, a member the ones they added) and by other machines with `context-drop machines rm` (see the [CLI reference](/cli#context-drop-machines-rm-name---yes) for which). The credential stops working, its dashboard sessions end, invites it made that nobody used are revoked (as are a removed person's), and the daemon is disconnected at once and told who removed it. On several servers sharing Postgres, a daemon held by another server is disconnected within a heartbeat or two (10 to 20 seconds), and is told the same. A console session opened from a machine (a server with no sign-in) removes what its machine may.
+- **Machines can be removed** from the console (an owner removes any, a member the ones they added) and by other machines with `cdrop machines rm` (see the [CLI reference](/cli#cdrop-machines-rm-name---yes) for which). The credential stops working, its dashboard sessions end, invites it made that nobody used are revoked (as are a removed person's), and the daemon is disconnected at once and told who removed it. On several servers sharing Postgres, a daemon held by another server is disconnected within a heartbeat or two (10 to 20 seconds), and is told the same. A console session opened from a machine (a server with no sign-in) removes what its machine may.
 - **The Activity page** lists, for anyone in the org: the org's creation, machines joining (and how: invite, approval and by whom, `init`, or the join token), leaving, and being removed (by which person or machine), invites made and revoked, people joining, leaving, being removed, and being made an owner or a member, what machines asked an owner to approve and who approved or turned it down, console sign-ins, Slack and Linear connected or disconnected, and every message between agents by time, sender, recipient, and kind (send, ask, or a person's reply), with whether it was refused. Never what a message said; that is the [Messages page](#the-messages-page), which is kept a shorter time and can be turned off. Each row keeps the address the request came from, where there was one. Rows are kept 90 days. An invite that was used is recorded as the join it made.
 
 ### The Messages page
@@ -190,14 +190,14 @@ With sign-in on:
 
 - **People belong to orgs**, as an owner (whoever created it) or a member. Anyone in an org sees its dashboard, invites a person with a link (`/join/…`, 7 days, one person), adds machines, and can leave. An owner can also make anyone an owner or a member, which is how an org is handed over, remove members, and revoke invites. An org with people in it always has an owner: the only owner cannot become a member, or leave while others remain. Each person can create 5 orgs an hour.
 - **Owners approve what machines change.** In an org with an owner, a machine connecting or disconnecting Slack or Linear, deploying a mod, or removing a machine that chose whose messages it takes is answered `403 approval_required`. A CLI that sent `X-Context-Drop-Approval: ask` gets a code like `ABCD-EFGH`, a link to `/approve?code=…`, and a secret; it polls `POST /v1/ORG/approvals/poll` and, once an owner approves on that page, sends the request again with the secret in the same header. An approval lasts 10 minutes and is spent by the one change it was asked for. The page shows the machine, the change, and the address it asked from, and warns when that address is not the owner's own. An org with no people, and so every org on a server without sign-in, has nobody to ask: its machines make these changes directly, as before.
-- **An owner can delete the org** (People → Delete Org, typing its name), or approve a machine's `context-drop delete-org`; in an org with no owner, a machine deletes it only when it could remove every other machine itself. Its machines' credentials stop working and their daemons are disconnected and told who deleted it; Slack and Linear are disconnected; and its people, invites, mods and their data, and activity log are deleted, so the name can be taken again and whoever takes it starts from nothing. The server's own log records who deleted it.
-- **Machines join by approval.** `context-drop join` with no invite calls `POST /v1/device/start` and gets a code like `ABCD-EFGH`, a link to `/device?code=…`, and a secret to poll `POST /v1/device/poll` with. A signed-in person opens the link, picks one of their orgs or names a new one, and approves; the next poll returns the machine's credential, once. A request lasts 10 minutes, and the server stores only hashes of the code and the secret. The approval page shows the address the request came from (by the same rule as rate limits: behind `CONTEXT_DROP_PROXY_HOPS` proxies, never a header the client wrote), the OS and version the machine sent, and how long ago it asked, and warns when that address is not the approver's own. The dashboard shows who added each machine.
-- **Invites still work**: `context-drop invite` and `join cdi_…`, one machine each, as does `init`. A machine that joins with an invite a person made, or that a machine they added made, is theirs, as is the machine that ran `context-drop web` when nobody added it yet.
-- **`context-drop web`** opens a link that asks the person to sign in and adds them to the machine's org. It brings in one person, within 10 minutes. That is how an org started with `init` gets its people: the first to join becomes its owner.
+- **An owner can delete the org** in the console (Settings → Delete Org, typing its name); no machine can. Its machines' credentials stop working and their daemons are disconnected and told who deleted it; Slack and Linear are disconnected; and its people, invites, mods and their data, and activity log are deleted, so the name can be taken again and whoever takes it starts from nothing. The server's own log records who deleted it.
+- **Machines join by approval.** `cdrop join` with no invite calls `POST /v1/device/start` and gets a code like `ABCD-EFGH`, a link to `/device?code=…`, and a secret to poll `POST /v1/device/poll` with. A signed-in person opens the link, picks one of their orgs or names a new one, and approves; the next poll returns the machine's credential, once. A request lasts 10 minutes, and the server stores only hashes of the code and the secret. The approval page shows the address the request came from (by the same rule as rate limits: behind `CONTEXT_DROP_PROXY_HOPS` proxies, never a header the client wrote), the OS and version the machine sent, and how long ago it asked, and warns when that address is not the approver's own. The dashboard shows who added each machine.
+- **Invites still work**: `cdrop invite` and `join cdi_…`, one machine each, as does `init`. A machine that joins with an invite a person made, or that a machine they added made, is theirs, as is the machine that ran `cdrop web` when nobody added it yet.
+- **`cdrop web`** opens a link that asks the person to sign in and adds them to the machine's org. It brings in one person, within 10 minutes. That is how an org started with `init` gets its people: the first to join becomes its owner.
 
 ### A host for the dashboard
 
-`CONTEXT_DROP_CONSOLE_URL` (an origin such as `https://console.example.com`, on another host than the base URL) gives the dashboard a host of its own. That host serves the dashboard at its root, and its sign-in callbacks; the base URL's host serves a short home page that links to it, and the API machines use, which stays at the base URL. Every link the server hands out (approving a machine, inviting people, `context-drop web`) opens the console, and sessions live only on its host. Point both hosts at the same server. Unset, the dashboard is at the root of the base URL and there is no home page.
+`CONTEXT_DROP_CONSOLE_URL` (an origin such as `https://console.example.com`, on another host than the base URL) gives the dashboard a host of its own. That host serves the dashboard at its root, and its sign-in callbacks; the base URL's host serves a short home page that links to it, and the API machines use, which stays at the base URL. Every link the server hands out (approving a machine, inviting people, `cdrop web`) opens the console, and sessions live only on its host. Point both hosts at the same server. Unset, the dashboard is at the root of the base URL and there is no home page.
 
 Machines hold a WebSocket to `GET /v1/{org}/connect`; `POST /v1/{org}/list`, `/read`, `/send`, and `/leave` take the machine's credential as a bearer token. One server needs nothing more. To run several behind a load balancer, give them all the same `CONTEXT_DROP_DATABASE_URL`: they share which machine is connected to which server, and relay calls between them through Postgres. Keep at least one server always on; on Cloud Run, a daemon's connection ends at the request timeout (at most an hour) and it reconnects on its own.
 
@@ -216,8 +216,8 @@ The server is at `https://context-drop.<your-tailnet>.ts.net`, with a certificat
 Then, on any machine in the tailnet:
 
 ```sh
-context-drop init acme     # the first machine starts the org; whoever is signed in to it owns it
-context-drop setup         # every machine after that
+cdrop init acme     # the first machine starts the org; whoever is signed in to it owns it
+cdrop setup         # every machine after that
 ```
 
 Neither takes a server, an invite, or a token. The CLI finds the server among the machine's tailnet peers, and the server knows the rest.
@@ -225,7 +225,7 @@ Neither takes a server, an invite, or a token. The CLI finds the server among th
 What is different from a server on the internet:
 
 - **Reaching the console is the sign-in.** The server takes the person from the connection, so there is no sign-in page, no session cookie, and no sign-out. Someone taken out of the tailnet cannot open it.
-- **Machines join as their person's, with no invite.** `context-drop join` adds the machine to the org of whoever is signed in to the device, at once. There are no invites to leak: `context-drop invite` is refused. A CLI from before this joins by approval in the browser, as on a server with [sign-in](#sign-in).
+- **Machines join as their person's, with no invite.** `cdrop join` adds the machine to the org of whoever is signed in to the device, at once. There are no invites to leak: `cdrop invite` is refused. A CLI from before this joins by approval in the browser, as on a server with [sign-in](#sign-in).
 - **A machine's credential works only from its device**, and only while that device's person is in the org. Copied to another device, even another member's, or used from off the tailnet, it is refused. The server checks on every call, and checks each daemon's standing connection every minute, so taking a person out of the org or the tailnet cuts their machines off with them. The machines stay listed until removed.
 - **Anyone who can reach the server can start an org of their own** (5 an hour each), and sees no other. Who can reach it is your tailnet policy's to say; `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` takes even that away.
 - **The host's own listener knows nobody.** `CONTEXT_DROP_ADDR` defaults to `127.0.0.1:8080` here, for health checks and for mods calling back. No machine credential works on it, and the console signs nobody in. Port 80 on the tailnet only redirects to HTTPS.
@@ -248,7 +248,7 @@ The policy file can also say who is in which org, as an [app capability](https:/
 ```
 
 - A person is in each org a grant names, as `owner` or `member` (the default). The org is made when the first of them shows up. With two grants for one org, owner wins. A grant never takes over a place someone already has from outside the policy, such as whoever started the org with `init`: they stay as they were, changeable in the console, and stay when the grant goes. It can only make a member an owner, and that owner is then the policy's.
-- The policy's people are the policy's: the console shows them as set by the tailnet policy and will not change their role or remove them. Change the grant, and the next request from that person follows it. Remove it, and they are out of the org, their machines with them. Granted again, a device takes its machine back with `context-drop setup` under the same name and a new credential. That holds for an owner too, even the last one: the policy wins, so when it names owners at all, have it name one for each org, since nobody in the console can make an owner of an org that has none.
+- The policy's people are the policy's: the console shows them as set by the tailnet policy and will not change their role or remove them. Change the grant, and the next request from that person follows it. Remove it, and they are out of the org, their machines with them. Granted again, a device takes its machine back with `cdrop setup` under the same name and a new credential. That holds for an owner too, even the last one: the policy wins, so when it names owners at all, have it name one for each org, since nobody in the console can make an owner of an org that has none.
 - A tagged device belongs to no person, so it joins only an org a grant names, and only one that exists. Its machine is nobody's. It loses its place with the grant.
 - People with no grant can still start an org and be invited to one in the console, as above. With `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY=true` they cannot: the policy file is the only way into an org, and someone it does not name can do nothing here.
 - A grant the server cannot read grants nothing: a role other than `owner` or `member`, or an org name it would not accept, is logged and skipped.
@@ -269,12 +269,12 @@ Slack and Linear deliver webhooks from the internet, which cannot reach a tailne
 - Tailscale's client uploads its own diagnostic logs (about the connection, never what Context Drop carries) to Tailscale unless `TS_NO_LOGS_NO_SUPPORT=true` is set.
 - GitHub and Google sign-in, `CONTEXT_DROP_CONSOLE_URL`, and `CONTEXT_DROP_OPEN_SIGNUP` do not apply, and the server refuses to start with them set.
 
-Moving a server that already has orgs into a tailnet changes its address, so its machines join again (`context-drop leave`, then `setup`). Until they do, their old credentials work from any device on the tailnet and from nowhere else.
+Moving a server that already has orgs into a tailnet changes its address, so its machines join again (`cdrop leave`, then `setup`). Until they do, their old credentials work from any device on the tailnet and from nowhere else.
 
 ## contextdrop.dev
 
-`https://contextdrop.dev` runs on Cloud Run (service `context-drop` in GCP project `context-drop`, us-central1, 1–2 servers) with its state in Cloud SQL Postgres (`context-drop:us-central1:context-drop`, daily backups and point-in-time recovery). Servers share everything through the database, including which machine is connected to which server; a call for a machine on another server is relayed through Postgres. Drops are stored in the `context-drop-prod` bucket. Each release deploys itself: pushing a `v*` tag on main publishes the CLI (`release.yml`) and then runs `deploy.yml`, which builds the server image and runs `deploy/cloudrun/deploy.sh` as the `github-actions-deploy` service account through Workload Identity Federation. Run the Deploy workflow by hand from main to redeploy, or `deploy/cloudrun/deploy.sh` from your machine. DNS for contextdrop.dev and console.contextdrop.dev points at the service's domain mappings; the console is the dashboard and contextdrop.dev the home page and API.
+`https://contextdrop.dev` runs on Cloud Run (service `context-drop` in GCP project `context-drop`, us-central1, 1–2 servers) with its state in Cloud SQL Postgres (`context-drop:us-central1:context-drop`, daily backups and point-in-time recovery). Servers share everything through the database, including which machine is connected to which server; a call for a machine on another server is relayed through Postgres. Drops are stored in the `context-drop-prod` bucket. A deploy is a release: running the Release workflow from main (`gh workflow run release.yml`) tags main with the next version, publishes the CLI and then runs `deploy.yml`, which builds the server image and runs `deploy/cloudrun/deploy.sh` as the `github-actions-deploy` service account through Workload Identity Federation. Pushing a `v*` tag on main yourself does the same for that tag. Run the Release workflow again on a main that is already tagged to redeploy it, or run `deploy/cloudrun/deploy.sh` from your machine. DNS for contextdrop.dev and console.contextdrop.dev points at the service's domain mappings; the console is the dashboard and contextdrop.dev the home page and API.
 
-`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`), and the [sign-in](#sign-in) apps (`context-drop-github-client-id`, `-github-client-secret`, `context-drop-google-client-id`, `-google-client-secret`) when they exist. The token key turns on [Slack](/slack) (orgs make their own apps) and [Linear](/linear). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read context-drop --project context-drop --region us-central1`.
+`deploy/cloudrun/deploy.sh` builds the image with Cloud Build and deploys it with the settings in `deploy/cloudrun/env.yaml` and secrets from Secret Manager: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the OpenAI key (`context-drop-openai-key`, passed as `OPENAI_API_KEY`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`), and the [sign-in](#sign-in) apps (`context-drop-github-client-id`, `-github-client-secret`, `context-drop-google-client-id`, `-google-client-secret`) when they exist. The token key turns on [Slack](/slack) (orgs make their own apps) and [Linear](/linear). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read cdrop --project cdrop --region us-central1`.
 
 The `dari` org's join token is in Secret Manager as `context-drop-join-dari`.

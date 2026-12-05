@@ -43,7 +43,7 @@ type LaunchOptions struct {
 
 // Launch statuses.
 const (
-	// LaunchRegistered: the agent appears in `context-drop list` and accepts messages.
+	// LaunchRegistered: the agent appears in `cdrop list` and accepts messages.
 	LaunchRegistered = "registered"
 	// LaunchWaitingForTrust: the agent is waiting for its folder to be trusted.
 	LaunchWaitingForTrust = "waiting_for_trust"
@@ -91,7 +91,7 @@ func DefaultMux(env *Env) (string, error) {
 }
 
 // AgentArgv is the command that starts an agent: its executable, or opts.Command with "{agent}" filled
-// in, followed by opts.Args. `context-drop claude` runs it in the caller's own terminal.
+// in, followed by opts.Args. `cdrop claude` runs it in the caller's own terminal.
 func AgentArgv(env *Env, opts LaunchOptions) ([]string, error) { return agentArgv(env, opts) }
 
 // agentArgv builds the command that starts an agent.
@@ -142,7 +142,7 @@ var agyOneShot = []string{"-p", "--print", "--prompt", "-i", "--prompt-interacti
 
 // PromptAtLaunch reports whether an agent started with these arguments takes its first prompt on its
 // command line. OpenCode and Codex create a session only when they receive a message, so one started
-// without a prompt never appears in `context-drop list`, and waiting for it to appear before sending
+// without a prompt never appears in `cdrop list`, and waiting for it to appear before sending
 // the prompt would wait for ever. Antigravity does the same with a new conversation. OpenCode takes
 // it as --prompt, Antigravity as --prompt-interactive, Codex as its last argument. A command of the
 // agent's own (Codex's resume, fork, exec; Antigravity's conversations, mcp) is left alone: its

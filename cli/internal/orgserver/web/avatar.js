@@ -627,7 +627,33 @@ function renderOrgSettings() {
   $("org-id-text").textContent = state.org;
   $("org-photo-change").textContent = state.org_photo ? "Replace" : "Upload";
   show("org-photo-remove", !!state.org_photo);
+  // The page redraws as the org changes, so only a box nobody has typed in follows the org's style.
+  const style = $("style-input");
+  style.placeholder = state.style_default || "";
+  if (style.value === styleShown && style.value !== (state.style || "")) style.value = state.style || "";
+  styleShown = state.style || "";
+  show("style-reset", !!state.style);
 }
+
+// ———— How agents write to people ————
+
+// styleShown is the org's style as the box last showed it: a box that still holds it is untouched.
+let styleShown = "";
+
+// saveStyle sets how the org's agents write to people; an empty text goes back to the default, which
+// the box shows as its placeholder.
+function saveStyle(button, text) {
+  return changeSetting({ button, error: "style-error", retry: "style-input", onPage: "org-settings" },
+    () => api("PUT", inOrg("org/style"), { text }), async () => {
+      $("style-input").value = styleShown; // untouched again, so the redraw shows what was saved
+      await refresh();
+    });
+}
+document.getElementById("style-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  saveStyle($("style-save"), $("style-input").value.trim());
+});
+document.getElementById("style-reset").addEventListener("click", () => saveStyle($("style-reset"), ""));
 
 // changeOrg makes a change to the org on its Settings page (its photo or its name), then redraws
 // everything that shows the org.

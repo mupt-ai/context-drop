@@ -1,10 +1,9 @@
 name: Deploy
 
-# Deploys contextdrop.dev to Cloud Run. A release (release.yml) runs it after publishing; run it by hand
-# from main to redeploy.
+# Deploys contextdrop.dev to Cloud Run. Only a release (release.yml) runs it, after publishing, so what is
+# deployed always carries a version tag.
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read

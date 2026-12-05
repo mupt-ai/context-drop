@@ -20,14 +20,14 @@ import (
 // admin, still works for scripts.
 
 const (
-	// machineInviteTTL is how long an invite for a machine (`context-drop invite`) works.
+	// machineInviteTTL is how long an invite for a machine (`cdrop invite`) works.
 	machineInviteTTL = 24 * time.Hour
 	// inviteKept is how long a used, revoked, or expired invite is kept, so whoever tries it hears which.
 	inviteKept = 7 * 24 * time.Hour
 )
 
 // The kinds of invite, by their prefix: one for a machine, and two for a person, one that someone in
-// the org shares and one that `context-drop web` opens.
+// the org shares and one that `cdrop web` opens.
 const (
 	machineInvite = "cdi_"
 	peopleLink    = "cdv_"
@@ -67,7 +67,7 @@ type goneError struct{ Code, Msg string }
 
 func (e *goneError) Error() string { return e.Msg }
 
-var errNoMachineInvite = fmt.Errorf("invite %w; ask someone in the org for a new one (`context-drop invite`)", ErrNotFound)
+var errNoMachineInvite = fmt.Errorf("invite %w; ask someone in the org for a new one (`cdrop invite`)", ErrNotFound)
 
 // inviteRow is the part of a live invite a join needs.
 type inviteRow struct{ org, createdBy string }
@@ -81,7 +81,7 @@ func liveInvite(row *sql.Row, token string) (inviteRow, error) {
 	err := row.Scan(&inv.org, &inv.createdBy, &expires, &used, &revoked)
 	again := "ask someone in the org for a new one"
 	if strings.HasPrefix(token, machineInvite) {
-		again += " (`context-drop invite`)"
+		again += " (`cdrop invite`)"
 	}
 	switch {
 	case db.NoRows(err) && strings.HasPrefix(token, machineInvite):
@@ -332,7 +332,7 @@ func (s *Server) client(r *http.Request) string {
 
 // joinCommand is what a new machine runs to join: with an invite, or with none, by approval in the browser.
 func joinCommand(origin, invite string) string {
-	cmd := "context-drop join"
+	cmd := "cdrop join"
 	if origin != pool.DefaultServer {
 		cmd += " --server " + origin
 	}

@@ -39,8 +39,14 @@ func Self(ctx context.Context, env *Env, idx Index, pid int) (Session, error) {
 func SelfCandidates(ctx context.Context, env *Env, idx Index, pid int) ([]Session, error) {
 	byPID := map[int][]Session{}
 	for _, s := range idx.Sessions {
-		if !s.Subagent && s.PID > 0 {
+		if s.Subagent {
+			continue
+		}
+		if s.PID > 0 {
 			byPID[s.PID] = append(byPID[s.PID], s)
+		}
+		if s.daemonPID > 0 && s.daemonPID != s.PID {
+			byPID[s.daemonPID] = append(byPID[s.daemonPID], s)
 		}
 	}
 	procs, err := env.Procs(ctx)

@@ -17,7 +17,7 @@ func stoppedService(t *testing.T, log string) string {
 	}
 	path, _ := servicePath()
 	os.MkdirAll(filepath.Dir(path), 0o755)
-	os.WriteFile(path, launchdPlist([]string{"/opt/bin/context-drop", "daemon", "--share", "/x"}, nil, ""), 0o644)
+	os.WriteFile(path, launchdPlist([]string{"/opt/bin/cdrop", "daemon", "--share", "/x"}, nil, ""), 0o644)
 	logPath := filepath.Join(f.home, ".context-drop", "daemon.log")
 	os.MkdirAll(filepath.Dir(logPath), 0o755)
 	os.WriteFile(logPath, []byte(log), 0o644)
@@ -30,7 +30,7 @@ func TestDaemonStatusSaysWhyTheDaemonStopped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"installed but not running", "It last stopped with: unknown flag: --share", "daemon.log, just now", "Run `context-drop setup`"} {
+	for _, want := range []string{"installed but not running", "It last stopped with: unknown flag: --share", "daemon.log, just now", "Run `cdrop setup`"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status says %q, want %q in it", out, want)
 		}

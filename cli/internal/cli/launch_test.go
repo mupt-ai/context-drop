@@ -1,13 +1,20 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 func TestStartOpensAnAgentTheChosenAppCannotStartInAMultiplexer(t *testing.T) {
@@ -92,5 +99,145 @@ func TestStartFailsWhenTheAppTakesThePromptButNoSessionAppears(t *testing.T) {
 	id, _, err := executeRoot(t, "start", "claude", "--in", "t3", "--cwd", t.TempDir(), "--prompt", "fix the build", "--wait", "--timeout", "20ms")
 	if err == nil || !strings.Contains(err.Error(), "started t3 code thread t-1, but its claude session has not appeared") || strings.TrimSpace(id) != "" {
 		t.Fatalf("start = %q, %v\n%s", id, err, f.commands())
+	}
+}
+
+// startingRemote is a daemon that starts agents, whose new agent answers its first prompt a moment after it
+// starts. ignores makes it start them its own way, as a machine behind an older server does.
+type startingRemote struct {
+	remoteMachine
+	ignores bool
+	// unknown has it say it cannot tell what a resumed session held.
+	unknown bool
+	started []pool.LocalStart
+}
+
+func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.started = append(r.started, in)
+	// As the machine does, it counts what already holds the prompt before the prompt goes.
+	prior := pool.CountSent(r.entries, in.Prompt)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		// Stamped well behind this machine's clock: the wait does not go by time.
+		now := time.Now().UTC().Add(-time.Minute)
+		r.entries = append(r.entries,
+			pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
+			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+	}()
+	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown}
+	if !r.ignores {
+		res.Applied = in.Names()
+	}
+	return res, nil
+}
+
+func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
+	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := store.CreateOrg("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	orgserver.New(store, "", nil).Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// devbox starts agents; mini runs a daemon from before StartOptions, which cannot start them so.
+	// devbox's agent resumes a session that was already asked the same thing and answered it.
+	earlier := time.Now().UTC()
+	devbox := &startingRemote{remoteMachine: remoteMachine{entries: []pool.Entry{
+		{Type: "user", Text: "fix the build", Time: earlier.Format(time.RFC3339Nano)},
+		{Type: "assistant", Text: "old answer", Time: earlier.Add(time.Second).Format(time.RFC3339Nano)},
+	}}}
+	for name, local := range map[string]pool.Local{"devbox": devbox, "mini": &remoteMachine{}} {
+		m, err := pool.Join(ctx, nil, srv.URL, token, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go pool.Daemon{Membership: m, Local: local, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	}
+	if _, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents", token); err != nil {
+		t.Fatal(err)
+	}
+	old := orgWaitEvery
+	t.Cleanup(func() { orgWaitEvery = old })
+	orgWaitEvery = 10 * time.Millisecond
+
+	args := []string{"start", "codex", "--machine", "devbox", "--command", "dari codex", "--session", "work", "--share",
+		"--prompt", "fix the build", "--wait", "--wait-timeout", "5s", "--timeout", "2m", "--", "--model", "fast"}
+	var id, said string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if id, said, err = executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "not connected") || time.Now().After(deadline) {
+			break
+		}
+	}
+	// The reply is to this start's prompt, not the earlier answer to the same words.
+	if err != nil || strings.TrimSpace(id) != "devbox/cx-00000003" || !strings.Contains(said, "done: fix the build") || strings.Contains(said, "old answer") {
+		t.Fatalf("start = %q, %v\n%s", id, err, said)
+	}
+	appear := 2 * time.Minute
+	want := pool.StartOptions{Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
+	devbox.mu.Lock()
+	started := devbox.started
+	devbox.mu.Unlock()
+	if len(started) != 1 || !reflect.DeepEqual(started[0].StartOptions, want) || started[0].Prompt != "fix the build" {
+		t.Fatalf("devbox was asked to start %+v", started)
+	}
+
+	// An app needs someone at that machine, and the server waits only so long.
+	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--in", "desktop"); err == nil || !strings.Contains(err.Error(), "opens an app") {
+		t.Fatalf("--in desktop: %v", err)
+	}
+	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--timeout", "1h"); err == nil || !strings.Contains(err.Error(), "at most 10m") {
+		t.Fatalf("--timeout 1h: %v", err)
+	}
+	// --timeout 0 goes as asked (do not wait), not as the machine's own minute.
+	if _, _, err := executeRoot(t, "start", "claude", "--machine", "devbox", "--timeout", "0"); err != nil {
+		t.Fatalf("--timeout 0: %v", err)
+	}
+	devbox.mu.Lock()
+	last := devbox.started[len(devbox.started)-1].Timeout
+	devbox.mu.Unlock()
+	if last == nil || *last != 0 {
+		t.Fatalf("--timeout 0 reached devbox as %v", last)
+	}
+
+	// A machine that cannot tell what a resumed session held says so, and the wait does not guess.
+	devbox.mu.Lock()
+	devbox.unknown = true
+	devbox.mu.Unlock()
+	_, _, err = executeRoot(t, "start", "codex", "--machine", "devbox", "--prompt", "again", "--wait", "--wait-timeout", "2s", "--", "--continue")
+	if err == nil || !strings.Contains(err.Error(), "one its arguments resumed") {
+		t.Fatalf("start --wait on a session that may be resumed: %v", err)
+	}
+	devbox.mu.Lock()
+	devbox.unknown = false
+	devbox.mu.Unlock()
+
+	// Options that did not get there make no false success, whichever side is old.
+	devbox.mu.Lock()
+	devbox.ignores = true
+	devbox.mu.Unlock()
+	id, _, err = executeRoot(t, "start", "claude", "--machine", "devbox", "--command", "dari claude")
+	if err == nil || !strings.Contains(err.Error(), "without --command") || !strings.Contains(err.Error(), "update cdrop on devbox") || strings.TrimSpace(id) != "devbox/cx-00000003" {
+		t.Fatalf("start where --command was dropped = %q, %v", id, err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		_, _, err = executeRoot(t, "start", "claude", "--machine", "mini", "--command", "dari claude")
+		if err == nil || !strings.Contains(err.Error(), "not connected") || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "update cdrop on mini") {
+		t.Fatalf("start on an old daemon: %v", err)
 	}
 }

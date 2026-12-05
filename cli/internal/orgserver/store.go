@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + personalSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + personalSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -590,7 +590,7 @@ func (s *Store) Join(token, machine string) (org, credential, invitedBy string, 
 		return nil
 	})
 	if db.Duplicate(err) {
-		return "", "", "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `context-drop leave` on it first", machine, ErrExists, org)
+		return "", "", "", fmt.Errorf("machine %s %w in %s; choose another name with --name, or run `cdrop leave` on it first", machine, ErrExists, org)
 	}
 	if err != nil {
 		return "", "", "", err
@@ -676,6 +676,13 @@ func (s *Store) SameOwner(org, a, b string) bool {
 	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners x JOIN machine_owners y ON y.org = x.org AND y.user_id = x.user_id
 		WHERE x.org = ? AND x.machine = ? AND y.machine = ?`, org, a, b).Scan(&n)
 	return err == nil && n > 0
+}
+
+// Owner is the ID of the person who added a machine, or "" when nobody did.
+func (s *Store) Owner(org, machine string) string {
+	var id string
+	_ = s.db.QueryRow(`SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?`, org, machine).Scan(&id)
+	return id
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }

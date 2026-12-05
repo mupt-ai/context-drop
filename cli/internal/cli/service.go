@@ -73,26 +73,22 @@ func daemonExe() (string, error) {
 		return "", err
 	}
 	if strings.Contains(exe, string(filepath.Separator)+"go-build") {
-		return "", fmt.Errorf("%s is a temporary `go run` build; install context-drop and run it from there", exe)
+		return "", fmt.Errorf("%s is a temporary `go run` build; install cdrop and run it from there", exe)
 	}
-	return fullNameExe(exe), nil
+	return currentNameExe(exe), nil
 }
 
-// fullNameExe is the binary under its own name when exe is its cdrop link, so the service and every
-// harness config name one path whichever name set them up, and a second setup finds the first's work.
-func fullNameExe(exe string) string {
-	if filepath.Base(exe) != update.ShortName {
+// currentNameExe is the binary under its own name when exe is a link left by the name the CLI had before
+// cdrop, so the service and every harness config name one path whichever name set them up, and a second
+// setup finds the first's work.
+func currentNameExe(exe string) string {
+	if filepath.Base(exe) != update.LegacyName {
 		return exe
 	}
-	full := filepath.Join(filepath.Dir(exe), "context-drop")
-	short, err := os.Stat(exe)
-	if err != nil {
-		return exe
+	if real, err := filepath.EvalSymlinks(exe); err == nil && filepath.Base(real) == "cdrop" {
+		return real
 	}
-	if long, err := os.Stat(full); err != nil || !os.SameFile(short, long) {
-		return exe
-	}
-	return full
+	return exe
 }
 
 // serviceEnv is the environment the daemon needs: this shell's PATH, so it finds tmux, codex, and the
@@ -107,7 +103,7 @@ func serviceEnv() [][2]string {
 	return env
 }
 
-// installService writes the service for `context-drop daemon ARGS` and (re)starts it. It returns how to
+// installService writes the service for `cdrop daemon ARGS` and (re)starts it. It returns how to
 // see the daemon's logs.
 func installService(args []string) (string, error) {
 	path, err := servicePath()
@@ -310,33 +306,41 @@ func systemdService(argv []string, env [][2]string) []byte {
 // serviceArgs are the arguments the installed service runs the daemon with (what follows "daemon"), or
 // ok=false when no service is installed. They are where a machine's sharing is kept.
 func serviceArgs() (args []string, ok bool, err error) {
-	path, err := servicePath()
-	if err != nil {
+	argv, path, err := serviceArgv()
+	if path == "" || err != nil {
 		return nil, false, err
-	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	var argv []string
-	if goos == "darwin" {
-		argv = plistProgramArguments(data)
-	} else {
-		for _, line := range strings.Split(string(data), "\n") {
-			if rest, found := strings.CutPrefix(line, "ExecStart="); found {
-				argv = systemdWords(rest)
-			}
-		}
 	}
 	for i, a := range argv {
 		if a == "daemon" && i > 0 {
 			return argv[i+1:], true, nil
 		}
 	}
-	return nil, false, fmt.Errorf("%s does not run `context-drop daemon`", shortPath(path))
+	return nil, false, fmt.Errorf("%s does not run `cdrop daemon`", shortPath(path))
+}
+
+// serviceArgv is the command line the installed service runs, binary first, and the service's path, which
+// is "" when no service is installed.
+func serviceArgv() (argv []string, path string, err error) {
+	path, err = servicePath()
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if goos == "darwin" {
+		return plistProgramArguments(data), path, nil
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, found := strings.CutPrefix(line, "ExecStart="); found {
+			argv = systemdWords(rest)
+		}
+	}
+	return argv, path, nil
 }
 
 // plistProgramArguments reads the strings of a launchd plist's ProgramArguments.

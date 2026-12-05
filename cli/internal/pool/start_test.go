@@ -2,7 +2,16 @@ package pool
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/agents"
 )
 
 type starterStub struct {
@@ -15,28 +24,37 @@ func (m *starterStub) Start(_ context.Context, in LocalStart) (StartResult, erro
 	return StartResult{ID: "laptop/cc-0000000a", Status: "registered"}, nil
 }
 
-func TestStartNeedsTheMachineToAllowItAndTakeMessagesFromTheCaller(t *testing.T) {
+func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 	ctx := context.Background()
-	mine := &Origin{Machine: "desk", SameOwner: true}
-	theirs := &Origin{Machine: "other"}
+	mine := &Origin{Machine: "desk", SameOwner: true, Owner: "u_me"}
+	ada := &Origin{Machine: "ada-mbp", Owner: "u_ada"}
+	bob := &Origin{Machine: "bob-mbp", Owner: "u_bob"}
 	for _, tc := range []struct {
 		name   string
-		shared Shared
+		allow  []string
 		origin *Origin
 		want   string // error code, or "" for started
 	}{
-		{"off by default", Shared{Machine: "laptop"}, mine, "forbidden"},
-		{"allowed, org", Shared{Machine: "laptop", AllowStart: true}, theirs, ""},
-		{"allowed, mine, own machine", Shared{Machine: "laptop", AllowStart: true, Accept: AcceptMine}, mine, ""},
-		{"allowed, mine, someone else's", Shared{Machine: "laptop", AllowStart: true, Accept: AcceptMine}, theirs, "forbidden"},
-		{"allowed, takes no messages", Shared{Machine: "laptop", AllowStart: true, Accept: AcceptNone}, mine, "forbidden"},
-		{"a mod or Slack", Shared{Machine: "laptop", AllowStart: true}, &Origin{}, "forbidden"},
-		{"an old server", Shared{Machine: "laptop", AllowStart: true}, nil, "forbidden"},
+		{"nobody by default", nil, mine, "forbidden"},
+		{"the org", []string{StartOrg}, bob, ""},
+		{"my machines, mine", []string{StartMine}, mine, ""},
+		{"my machines, someone else's", []string{StartMine}, ada, "forbidden"},
+		{"a person, theirs", []string{"u_ada"}, ada, ""},
+		{"a person, someone else's", []string{"u_ada"}, bob, "forbidden"},
+		{"a machine, it", []string{"bob-mbp"}, bob, ""},
+		{"a machine, another", []string{"bob-mbp"}, ada, "forbidden"},
+		{"several", []string{"u_ada", "bob-mbp"}, bob, ""},
+		{"a machine named org, it", []string{"machine:org"}, &Origin{Machine: "org"}, ""},
+		{"a machine named org, another", []string{"machine:org"}, bob, "forbidden"},
+		{"my machines, a machine named mine", []string{StartMine}, &Origin{Machine: "mine"}, "forbidden"},
+		{"a mod or Slack", []string{StartOrg}, &Origin{}, "forbidden"},
+		{"an old server", []string{StartOrg}, nil, "forbidden"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local := &starterStub{}
-			tc.shared.Local = local
-			_, err := tc.shared.Start(ctx, LocalStart{Kind: "claude", Origin: tc.origin})
+			// Who may message the machine has no say: the list alone decides.
+			shared := Shared{Local: local, Machine: "laptop", Accept: AcceptNone, AllowStart: tc.allow}
+			_, err := shared.Start(ctx, LocalStart{Kind: "claude", Origin: tc.origin})
 			if errCode(err) != tc.want {
 				t.Fatalf("Start: %v, want code %q", err, tc.want)
 			}
@@ -44,5 +62,158 @@ func TestStartNeedsTheMachineToAllowItAndTakeMessagesFromTheCaller(t *testing.T)
 				t.Fatalf("started = %d", len(local.started))
 			}
 		})
+	}
+}
+
+// tmuxMachine is a machine whose tmux opens every new pane as %9 and runs nothing in it, so the agent
+// never appears. ran is every command it was asked to run.
+func tmuxMachine(t *testing.T, m Machine) (Machine, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var ran []string
+	home := t.TempDir()
+	m.NewEnv = func() (*agents.Env, error) {
+		return &agents.Env{
+			Home:      home,
+			Getenv:    func(string) string { return "" },
+			Processes: func(context.Context) (map[int]agents.Process, error) { return map[int]agents.Process{}, nil },
+			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+				mu.Lock()
+				ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+				mu.Unlock()
+				if name == "tmux" && len(args) > 0 && (args[0] == "new-window" || args[0] == "split-window") {
+					return []byte("%9\twork\t1\n"), nil
+				}
+				return nil, nil
+			},
+		}, nil
+	}
+	m.Providers = func() []agents.Provider {
+		return slices.DeleteFunc(agents.Providers(), func(p agents.Provider) bool { return p.Kind() != agents.Claude })
+	}
+	return m, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(ran)
+	}
+}
+
+func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	own := Machine{Name: "devbox", LaunchIn: "herdr", LaunchCommand: "own {agent}", StartTimeout: 20 * time.Millisecond}
+
+	m, ran := tmuxMachine(t, own)
+	appear := 30 * time.Millisecond
+	opts := StartOptions{In: "tmux", Command: "dari {agent}", Session: "work", Args: []string{"--model", "opus"}, Timeout: &appear}
+	res, err := m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix", StartOptions: opts})
+	if err != nil || res.Status != agents.LaunchNotRegistered {
+		t.Fatalf("start = %+v, %v", res, err)
+	}
+	want := "tmux new-window -t work: -n fix -c " + dir + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --model opus"
+	if !slices.Contains(ran(), want) {
+		t.Fatalf("ran %q, want %q", ran(), want)
+	}
+	if !slices.Equal(res.Applied, []string{"in", "command", "session", "args", "timeout"}) {
+		t.Fatalf("applied = %q", res.Applied)
+	}
+
+	// --timeout 0 does not wait, as it does not on the caller's own machine, rather than taking the
+	// machine's own wait.
+	slow := own
+	slow.StartTimeout = time.Minute
+	m, _ = tmuxMachine(t, slow)
+	zero := time.Duration(0)
+	start := time.Now()
+	res, err = m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, StartOptions: StartOptions{In: "tmux", Timeout: &zero}})
+	if err != nil || res.Status != agents.LaunchStarted || !slices.Contains(res.Applied, "timeout") || time.Since(start) > 10*time.Second {
+		t.Fatalf("start --timeout 0 = %+v, %v after %s", res, err, time.Since(start))
+	}
+
+	// Left out, they are the machine's own: its launch_command, and here its tmux.
+	own.LaunchIn = "tmux"
+	m, ran = tmuxMachine(t, own)
+	res, err = m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix"})
+	if err != nil || len(res.Applied) != 0 || !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, "-- own claude") }) {
+		t.Fatalf("start = %+v, %v; ran %q", res, err, ran())
+	}
+
+	// An app needs someone at the machine to start the agent, so nothing is opened.
+	m, ran = tmuxMachine(t, own)
+	if _, err := m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, StartOptions: StartOptions{In: "desktop"}}); errCode(err) != "bad_request" || len(ran()) != 0 {
+		t.Fatalf("start --in desktop: %v; ran %q", err, ran())
+	}
+}
+
+func TestTheServerWaitsForALongerStartWithinTheClientsTimeout(t *testing.T) {
+	if StartWaitFor(0) != StartWait || StartWaitFor(30*time.Second) != StartWait {
+		t.Fatalf("the default minute waits %s", StartWaitFor(0))
+	}
+	if got := StartWaitFor(5 * time.Minute); got != 7*time.Minute {
+		t.Fatalf("a 5m start waits %s", got)
+	}
+	// The server writes its answer a minute after its wait at the latest, and a Client gives up at 16.
+	if got := StartWaitFor(time.Hour); got != StartWaitFor(MaxStartTimeout) || got+time.Minute >= 16*time.Minute {
+		t.Fatalf("an hour's start waits %s", got)
+	}
+}
+
+func TestAReplyIsTheOneToThisSendNotAnEarlierIdenticalOne(t *testing.T) {
+	old := []Entry{{Type: "user", Text: "fix the build"}, {Type: "assistant", Text: "old answer"}}
+	if n := CountSent(old, "fix  the build"); n != 1 {
+		t.Fatalf("count = %d", n)
+	}
+	// Sent again, but not answered: the earlier answer is not the reply.
+	asked := append(slices.Clone(old), Entry{Type: "user", Text: "[context-drop] fix the build"})
+	if got, ok := ReplyAfter(asked, "fix the build", 1); ok {
+		t.Fatalf("took %+v for the reply", got)
+	}
+	if _, ok := ReplyAfter(old, "fix the build", 1); ok {
+		t.Fatal("took an earlier answer")
+	}
+	answered := append(slices.Clone(asked), Entry{Type: "assistant", Text: "new answer"})
+	if got, ok := ReplyAfter(answered, "fix the build", 1); !ok || got[len(got)-1].Text != "new answer" {
+		t.Fatalf("reply = %+v, %v", got, ok)
+	}
+	if got, ok := Reply(old, "fix the build"); !ok || len(got) != 2 {
+		t.Fatalf("Reply with nothing earlier = %+v, %v", got, ok)
+	}
+}
+
+func TestWhatASessionHeldBeforeThePromptIsCountedOrTheStartFails(t *testing.T) {
+	held := []Entry{{Type: "user", Text: "fix the build"}, {Type: "assistant", Text: "done"}}
+	if n, err := priorSent(held, "fix the build", nil); n != 1 || err != nil {
+		t.Fatalf("held = %d, %v", n, err)
+	}
+	// No transcript file yet is a new session, which holds nothing.
+	if n, err := priorSent(nil, "fix the build", fmt.Errorf("read transcript: %w", fs.ErrNotExist)); n != 0 || err != nil {
+		t.Fatalf("new session = %d, %v", n, err)
+	}
+	// Any other failure is not "nothing": the start must not send the prompt on it.
+	if _, err := priorSent(nil, "fix the build", errors.New("permission denied")); err == nil {
+		t.Fatal("an unreadable transcript counted as empty")
+	}
+}
+
+func TestASessionHoldingSomethingFromBeforeItsLaunchWasResumed(t *testing.T) {
+	began := time.Date(2026, 12, 3, 10, 0, 5, 400e6, time.UTC)
+	at := func(d time.Duration) string { return began.Add(d).Format(time.RFC3339Nano) }
+	const prompt = "fix the build"
+	for name, c := range map[string]struct {
+		entries []Entry
+		want    bool
+	}{
+		"nothing yet":      {nil, false},
+		"only this launch": {[]Entry{{Type: "user", Text: prompt, Time: at(2 * time.Second)}, {Type: "assistant", Text: "done", Time: at(3 * time.Second)}}, false},
+		// An agent that records whole seconds stamps its first line in the second the launch began.
+		"the same second": {[]Entry{{Type: "user", Text: prompt, Time: began.Truncate(time.Second).Format(time.RFC3339)}}, false},
+		// Antigravity stores a prompt with no time: a new session's is still its own.
+		"an undated prompt":           {[]Entry{{Type: "user", Text: prompt}, {Type: "assistant", Text: "done", Time: at(3 * time.Second)}}, false},
+		"an earlier turn":             {[]Entry{{Type: "user", Text: prompt, Time: at(-time.Hour)}, {Type: "user", Text: prompt, Time: at(2 * time.Second)}}, true},
+		"undated, asked twice":        {[]Entry{{Type: "user", Text: prompt}, {Type: "assistant", Text: "old answer"}, {Type: "user", Text: prompt}}, true},
+		"undated, opens with another": {[]Entry{{Type: "user", Text: "hello"}, {Type: "assistant", Text: "hi"}, {Type: "user", Text: prompt}}, true},
+	} {
+		if got := heldBefore(c.entries, prompt, began); got != c.want {
+			t.Errorf("%s: heldBefore = %v", name, got)
+		}
 	}
 }

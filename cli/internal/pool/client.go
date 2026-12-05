@@ -29,7 +29,7 @@ type Membership struct {
 func MembershipPath(home string) string { return filepath.Join(home, "org.json") }
 
 // ErrNotJoined means this machine has not joined an org.
-var ErrNotJoined = errors.New("this machine has not joined an org; run `context-drop setup`")
+var ErrNotJoined = errors.New("this machine has not joined an org; run `cdrop setup`")
 
 // LoadMembership reads the saved membership.
 func LoadMembership(home string) (Membership, error) {
@@ -45,7 +45,7 @@ func LoadMembership(home string) (Membership, error) {
 		return m, fmt.Errorf("read %s: %w", MembershipPath(home), err)
 	}
 	if m.Server == "" || m.Org == "" || m.Machine == "" || m.Credential == "" {
-		return m, fmt.Errorf("%s is incomplete; remove it, then run `context-drop setup`", MembershipPath(home))
+		return m, fmt.Errorf("%s is incomplete; remove it, then run `cdrop setup`", MembershipPath(home))
 	}
 	return m, nil
 }
@@ -307,11 +307,6 @@ func (c Client) Post(ctx context.Context, path string, in, out any) error {
 // Leave removes this machine from the org.
 func (c Client) Leave(ctx context.Context) error {
 	return c.call(ctx, "leave", struct{}{}, nil)
-}
-
-// DeleteOrg deletes the org this machine is in, named to confirm, for every machine and person in it.
-func (c Client) DeleteOrg(ctx context.Context, name string) error {
-	return c.call(ctx, "delete", map[string]string{"name": name}, nil)
 }
 
 // MachineInfo is a machine in an org, as `machines` and the console show it.

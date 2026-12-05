@@ -20,7 +20,7 @@ import (
 // Capabilities a mod may list in `can`.
 var capabilities = []string{"list", "read", "send", "call", "kv", "slack", "linear"}
 
-// Reserved are names no mod can take: `context-drop claude` and the rest start that agent, and a
+// Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
 // built-in command always wins over a mod, so a mod by one of these names could never be run by it.
 var Reserved = []string{"claude", "codex", "pi", "opencode", "muse", "agy"}
 
@@ -82,7 +82,7 @@ func check(m Meta) error {
 		return errf("bad_request", "mod name %q: use lowercase letters, digits, and dashes, starting with a letter", m.Name)
 	}
 	if slices.Contains(Reserved, m.Name) {
-		return errf("bad_request", "a mod can't be called %s: `context-drop %s` starts that agent. Give it another name.", m.Name, m.Name)
+		return errf("bad_request", "a mod can't be called %s: `cdrop %s` starts that agent. Give it another name.", m.Name, m.Name)
 	}
 	for _, c := range m.Can {
 		known := false
@@ -118,7 +118,7 @@ func (s *Service) Deploy(org, author, source string, meta Meta) (Summary, error)
 	return summaryOf(&m), nil
 }
 
-// Summary is one row of `context-drop mods`.
+// Summary is one row of `cdrop mods`.
 type Summary struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`

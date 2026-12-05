@@ -11,12 +11,12 @@ import (
 )
 
 // Who may take a machine out of an org. A person does it in the console: an owner removes any machine,
-// a member the ones they added. A machine does it with `context-drop machines rm`, or in the console
-// session `context-drop web` opened for it: machines already hold full power over a machine that takes
+// a member the ones they added. A machine does it with `cdrop machines rm`, or in the console
+// session `cdrop web` opened for it: machines already hold full power over a machine that takes
 // messages from the whole org, since a message becomes its agents' next prompt, so any of them may
 // remove it. One that chose `--accept mine` or `none` is removed only by the machines added by the
 // person who added it; any other machine needs an owner's approval (see approvals.go), and in an org
-// with no owner to ask is refused. A machine never removes itself this way: `context-drop leave` also
+// with no owner to ask is refused. A machine never removes itself this way: `cdrop leave` also
 // forgets the org on the machine and stops its daemon's service.
 
 // Machines lists an org's machines, whether each is connected now, and when each last reported.
@@ -68,7 +68,7 @@ func refusal(org string, by remover, machines []pool.MachineInfo, m pool.Machine
 		return pool.Errorf("forbidden", "only an owner of %s, or whoever added %s, removes it", org, m.Name), false
 	}
 	if m.Name == by.machine {
-		return pool.Errorf("bad_request", "%s is this machine; run `context-drop leave` on it instead", m.Name), false
+		return pool.Errorf("bad_request", "%s is this machine; run `cdrop leave` on it instead", m.Name), false
 	}
 	if m.Accept == "" || m.Accept == pool.AcceptOrg {
 		return nil, false
@@ -145,9 +145,9 @@ func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name
 				return false
 			}
 		default: // nobody to ask: say what does remove it
-			how := "; run `context-drop leave` on " + name + " instead"
+			how := "; run `cdrop leave` on " + name + " instead"
 			if s.accounts() {
-				how += ", or open the console (`context-drop web`): the first person in becomes the org's owner, and can remove it there"
+				how += ", or open the console (`cdrop web`): the first person in becomes the org's owner, and can remove it there"
 			}
 			writeError(w, statusFor(perr), perr.Code, perr.Message+how)
 			return false
@@ -163,7 +163,7 @@ func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name
 	return true
 }
 
-// handleMachines lists the org's machines for `context-drop machines`.
+// handleMachines lists the org's machines for `cdrop machines`.
 func (s *Server) handleMachines(w http.ResponseWriter, r *http.Request, c caller) {
 	if !machinesOnly(w, c) {
 		return
@@ -176,7 +176,7 @@ func (s *Server) handleMachines(w http.ResponseWriter, r *http.Request, c caller
 	writeJSON(w, http.StatusOK, list)
 }
 
-// handleRemoveMachine removes another machine for `context-drop machines rm`.
+// handleRemoveMachine removes another machine for `cdrop machines rm`.
 func (s *Server) handleRemoveMachine(w http.ResponseWriter, r *http.Request, c caller) {
 	if !machinesOnly(w, c) {
 		return

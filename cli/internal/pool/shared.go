@@ -13,7 +13,7 @@ import (
 type Shared struct {
 	Local Local
 	All   bool
-	// Folders returns the folders shared by hand (`context-drop share DIR`), as absolute paths. Like
+	// Folders returns the folders shared by hand (`cdrop share DIR`), as absolute paths. Like
 	// Added it is asked every time, so sharing one takes effect at once.
 	Folders func() []string
 	// Added returns the session IDs added by hand, like cc-49901f7f. It is asked every time, so adding
@@ -23,9 +23,9 @@ type Shared struct {
 	Machine string
 	// Accept is AcceptOrg (the default when empty), AcceptMine, or AcceptNone.
 	Accept string
-	// AllowStart lets the machines Accept takes messages from start new agents here. Off unless the
-	// machine's owner turns it on.
-	AllowStart bool
+	// AllowStart is who may start new agents here (StartOrg, StartMine, machine names, people's IDs),
+	// whatever Accept says about messages. Empty, the default, is nobody.
+	AllowStart []string
 }
 
 // Why an agent is shared, as SharedBy reports it.

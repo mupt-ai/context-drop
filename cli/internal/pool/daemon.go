@@ -188,7 +188,7 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, err
 		}
 		return local.Seen(ctx, in)
-	case "start":
+	case CallStart, CallStartWith:
 		var in LocalStart
 		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err

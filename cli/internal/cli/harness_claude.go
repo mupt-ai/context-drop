@@ -9,11 +9,11 @@ import (
 )
 
 // claudeRules let Claude Code use Context Drop's tools and commands without asking (see partReply).
-// oldClaudeRules are what earlier versions of setup added, which allowed `context-drop reply` alone;
+// oldClaudeRules are what earlier versions of setup added, which allowed `reply` alone, or the command under its old name;
 // uninstall still takes them out.
 var (
-	claudeRules    = []string{"mcp__context-drop__*", "Bash(context-drop:*)", "Bash(cdrop:*)"}
-	oldClaudeRules = []string{"Bash(context-drop reply:*)", "Bash(cdrop reply:*)"}
+	claudeRules    = []string{"mcp__context-drop__*", "Bash(cdrop:*)"}
+	oldClaudeRules = []string{"Bash(context-drop:*)", "Bash(context-drop reply:*)", "Bash(cdrop reply:*)"}
 )
 
 // claudeSettings is Claude Code's user settings file, which holds its permission rules and hooks.

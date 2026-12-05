@@ -87,6 +87,9 @@ type Session struct {
 
 	// internal routing details, not part of the public JSON.
 	socket string
+	// daemonPID is the shared background server hosting this session (such as
+	// Codex's --managed-daemon) when PID points to the interactive TUI client.
+	daemonPID int
 	// derivedName marks a Name its user did not give it: one the agent's program made up from its
 	// directory, or one Context Drop gave it for what it is doing (see Namer), which it may change.
 	derivedName bool
@@ -140,7 +143,7 @@ func senderLine(opts SendOptions) string {
 	switch {
 	case strings.TrimSpace(opts.ReplyTo) != "":
 		return fmt.Sprintf("[context-drop] Agent %s, not your user. Reply only if you have something it needs (an answer, a result, a question), "+
-			"not to acknowledge: context-drop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
+			"not to acknowledge: cdrop send %s \"...\"", opts.ReplyTo, opts.ReplyTo)
 	case strings.TrimSpace(opts.From) != "":
 		return fmt.Sprintf("[context-drop] From %s.", strings.TrimSpace(opts.From))
 	}
@@ -241,7 +244,7 @@ func withoutAskRuns(ctx context.Context, env *Env, sessions []Session) []Session
 }
 
 // isAskRun reports whether pid is a run Ask started. Context Drop is the parent of no other agent but
-// the one `context-drop claude` runs in its own terminal: the rest it starts open in a multiplexer's
+// the one `cdrop claude` runs in its own terminal: the rest it starts open in a multiplexer's
 // pane. A run a launcher starts in turn (Muse Code's) is known by the directory on its command line;
 // one that hides its command line (Pi's) only by its parent.
 func isAskRun(procs map[int]Process, pid int) bool {
@@ -256,12 +259,43 @@ func isAskRun(procs map[int]Process, pid int) bool {
 	if !ok {
 		return false
 	}
-	// cdrop is the same program under its short name.
-	if base := commandBase(parent.Command); base != "context-drop" && base != "cdrop" {
+	if !isCLI(parent.Command) {
 		return false
 	}
-	words := strings.Fields(parent.Command)
-	return len(words) < 2 || !slices.Contains(Kinds, words[1])
+	_, launcher := LauncherKind(parent.Command)
+	return !launcher
+}
+
+// isCLI reports whether a command line is Context Drop's CLI. An install from before the rename may
+// still be run as context-drop.
+func isCLI(command string) bool {
+	base := commandBase(command)
+	return base == "cdrop" || base == "context-drop"
+}
+
+// CLICommands are the CLI's own commands, by name: the words that, after `cdrop`, are never a program
+// to start an agent through. The CLI's tests hold this to the commands it has.
+var CLICommands = []string{
+	"setup", "list", "ls", "read", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
+	"machines", "join", "init", "daemon", "leave", "linear", "slack", "deploy", "mods", "call", "update",
+	"style", "chief", "uninstall", "version", "mcp", "briefing", "help", "completion",
+}
+
+// LauncherKind reports whether command is the CLI starting an agent in its own terminal, and which
+// kind: `cdrop claude ...`, or through another program, `cdrop dari claude ...` (the program, then the
+// kind). Such a command follows itself, so the agent it starts is shared.
+func LauncherKind(command string) (kind string, ok bool) {
+	words := strings.Fields(command)
+	if len(words) < 2 || !isCLI(command) {
+		return "", false
+	}
+	if slices.Contains(Kinds, words[1]) {
+		return words[1], true
+	}
+	if len(words) > 2 && slices.Contains(Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(CLICommands, words[1]) {
+		return words[2], true
+	}
+	return "", false
 }
 
 // sortSessions orders top-level sessions by agent then native ID, with each
@@ -330,7 +364,7 @@ func (idx Index) Resolve(target string) (Session, error) {
 			return Session{}, fmt.Errorf("%q is ambiguous: %s", target, strings.Join(ids, ", "))
 		}
 	}
-	return Session{}, fmt.Errorf("%w %q; run `context-drop list`", ErrNotFound, target)
+	return Session{}, fmt.Errorf("%w %q; run `cdrop list`", ErrNotFound, target)
 }
 
 // Parent returns the parent of a subagent.
@@ -479,12 +513,18 @@ func followSession(idx Index, target Session) (Session, bool) {
 	return Session{}, false
 }
 
+// Unsettled reports whether s has an ID that will change: a Pi session started without the Context
+// Drop extension is named by its process ("pid-…") until its first message makes it write a session file.
+func Unsettled(s Session) bool {
+	return s.Agent == Pi && strings.HasPrefix(s.NativeID, "pid-")
+}
+
 // Settle returns s as it is once its ID is stable. A Pi session started
 // without the Context Drop extension is identified by its process ("pid-…")
 // until its first message makes it write a session file; Settle polls until
 // that happens or timeout passes. Other sessions are returned unchanged.
 func Settle(ctx context.Context, newEnv func() (*Env, error), providers []Provider, s Session, timeout, interval time.Duration) Session {
-	if s.Agent != Pi || !strings.HasPrefix(s.NativeID, "pid-") {
+	if !Unsettled(s) {
 		return s
 	}
 	if interval <= 0 {

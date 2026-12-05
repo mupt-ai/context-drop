@@ -7,19 +7,27 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-func TestAllowStartIsOffByDefaultAndSurvivesTheServiceArgs(t *testing.T) {
-	if args, _ := (shareFlags{accept: pool.AcceptOrg}).daemonArgs(); slices.Contains(args, "--allow-start") {
-		t.Fatalf("default daemon args %q allow starting agents", args)
+func TestAllowStartIsNobodyByDefaultAndSurvivesTheServiceArgs(t *testing.T) {
+	for _, f := range []shareFlags{{}, {allowStart: []string{"nobody"}}} {
+		if args, _ := f.daemonArgs(); slices.Contains(args, "--allow-start") {
+			t.Fatalf("daemon args %q for %q allow starting agents", args, f.allowStart)
+		}
 	}
-	f := shareFlags{accept: pool.AcceptMine, allowStart: true}
+	// Who may start agents does not depend on who may message them.
+	f := shareFlags{accept: pool.AcceptNone, allowStart: []string{pool.StartMine, "u_ada", "devbox", "machine:nobody"}}
 	args, err := f.daemonArgs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back := shareFromArgs(args); !back.allowStart || back.acceptance() != pool.AcceptMine {
+	if back := shareFromArgs(args); !slices.Equal(back.starters(), f.allowStart) || back.acceptance() != pool.AcceptNone {
 		t.Fatalf("args %q read back as %+v", args, back)
 	}
-	if err := (shareFlags{accept: pool.AcceptNone, allowStart: true}).check(); err == nil {
-		t.Fatal("--allow-start with --accept none was taken")
+	for _, bad := range [][]string{{"nobody", "devbox"}, {"Dev Box"}} {
+		if err := (shareFlags{allowStart: bad}).check(); err == nil {
+			t.Fatalf("--allow-start %q was taken", bad)
+		}
+	}
+	if got := startersPhrase([]string{pool.StartMine, "u_ada", "machine:org"}, map[string]string{"u_ada": "Ada"}); got != "your machines, Ada and org" {
+		t.Fatalf("phrase = %q", got)
 	}
 }

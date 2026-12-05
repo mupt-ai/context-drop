@@ -96,6 +96,14 @@ func (e *Env) Procs(ctx context.Context) (map[int]Process, error) {
 	return e.procs, e.procErr
 }
 
+// FreshProcs reads the process table now, bypassing the snapshot cached on e.
+func (e *Env) FreshProcs(ctx context.Context) (map[int]Process, error) {
+	if e.Processes != nil {
+		return e.Processes(ctx)
+	}
+	return e.Procs(ctx)
+}
+
 // Alive reports whether pid is in the process table.
 func (e *Env) Alive(ctx context.Context, pid int) (Process, bool) {
 	if pid <= 0 {

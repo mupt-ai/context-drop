@@ -28,7 +28,7 @@ func TestRunVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "context-drop") || stderr.Len() != 0 {
+	if !strings.Contains(stdout.String(), "cdrop") || stderr.Len() != 0 {
 		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }
@@ -41,7 +41,7 @@ func TestMainErrorExits(t *testing.T) {
 	code := -1
 	exit = func(c int) { code = c }
 
-	oldArgs := setArgs([]string{"context-drop", "token", "create"})
+	oldArgs := setArgs([]string{"cdrop", "token", "create"})
 	defer setArgs(oldArgs)
 	main()
 	if code != 1 {
