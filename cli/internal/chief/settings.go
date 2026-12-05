@@ -324,12 +324,12 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := ""
 	err = e.update(c.Org, in.Name, func(ch *chief) error {
-		pending, convos, box := ch.Pending, ch.Convos, ch.Box
+		pending, convos, box, failed := ch.Pending, ch.Convos, ch.Box, ch.Failed
 		if box != "" && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed) {
 			drop, box = box, ""
 		}
 		*ch = draft
-		ch.Pending, ch.Convos, ch.Box = pending, convos, box
+		ch.Pending, ch.Convos, ch.Box, ch.Failed = pending, convos, box, failed
 		ch.KeySealed = sealed
 		ch.Model = Model{}
 		if sealed != "" {
