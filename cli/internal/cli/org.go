@@ -546,13 +546,19 @@ func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]org
 	if err != nil {
 		return nil, err
 	}
+	return withHere(ctx, m, sel, shared), nil
+}
+
+// withHere adds this machine's sessions to the org's agents: those the org does not have, and those it
+// has as offline. shared must hold every agent of this machine the org has that sel selects.
+func withHere(ctx context.Context, m pool.Membership, sel pool.Selector, shared []pool.Agent) []orgAgent {
 	list := make([]orgAgent, len(shared))
 	at := map[string]int{}
 	for i, a := range shared {
 		list[i], at[a.ID] = orgAgent{Agent: a}, i
 	}
 	if sel.Machine != "" && sel.Machine != m.Machine {
-		return list, nil
+		return list
 	}
 	// What this machine cannot find out about itself leaves the org's list as it is.
 	mine, _ := here(m).Agents(ctx)
@@ -566,15 +572,25 @@ func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]org
 			list[i] = orgAgent{Agent: a, HereOnly: true}
 		}
 	}
-	return list, nil
+	return list
 }
 
-func orgList(cmd *cobra.Command, m pool.Membership, sel pool.Selector, topLevelOnly, asJSON bool) error {
-	list, err := orgAgents(cmd.Context(), m, sel)
+// orgList prints the agents `list` shows across the org. The server picks the other machines' agents,
+// so a large org sends only those; a server older than that sends them all, and they are picked here.
+func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON bool) error {
+	q.Limit = pool.ListCap
+	page, err := (pool.Client{Membership: m}).ListView(cmd.Context(), q)
+	if errors.Is(err, pool.ErrUnsupported) {
+		page.Agents, err = (pool.Client{Membership: m}).List(cmd.Context(), q.Selector)
+	}
 	if err != nil {
 		return err
 	}
-	if topLevelOnly {
+	if page.Matched > pool.ListCap {
+		return errListTooLong(page.Matched)
+	}
+	list := withHere(cmd.Context(), m, q.Selector, page.Agents)
+	if q.TopLevel {
 		kept := list[:0]
 		for _, a := range list {
 			if a.Role == pool.RoleMain {
@@ -583,11 +599,24 @@ func orgList(cmd *cobra.Command, m pool.Membership, sel pool.Selector, topLevelO
 		}
 		list = kept
 	}
+	list, hidden := pool.Arrange(q.View, list, func(a orgAgent) pool.Row { return pool.AgentRow(a.Agent) })
+	hidden += page.Hidden
+	if len(list) > pool.ListCap {
+		return errListTooLong(len(list))
+	}
 	if asJSON {
+		if list == nil {
+			list = []orgAgent{}
+		}
 		return writeJSON(cmd.OutOrStdout(), list)
 	}
 	if len(list) == 0 {
-		fmt.Fprintf(cmd.OutOrStdout(), "No agents in org %s.\n", m.Org)
+		if hidden > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "No agents in org %s are working or blocked.\n", m.Org)
+		} else {
+			fmt.Fprintf(cmd.OutOrStdout(), "No agents in org %s.\n", m.Org)
+		}
+		sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 		return nil
 	}
 	hereOnly := 0
@@ -622,6 +651,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, sel pool.Selector, topLevelO
 	if err := w.Flush(); err != nil {
 		return err
 	}
+	sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 	if hereOnly > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "%d on this machine are here only: commands run here reach them, the rest of %s does not. `cdrop share` adds them.\n", hereOnly, m.Org)
 	}

@@ -87,24 +87,24 @@ func TestListShowsAndFiltersByPlace(t *testing.T) {
 	fakeMuxHost(t, "")
 	rexID, tmuxID := agents.MakeID(agents.Claude, "in-rex"), agents.MakeID(agents.Claude, "in-tmux")
 
-	stdout, _, err := executeRoot(t, "list")
+	stdout, _, err := executeRoot(t, "list", "--all")
 	if err != nil || !strings.Contains(stdout, "WHERE") || !strings.Contains(stdout, "rex calm-prairie/reviewer") || !strings.Contains(stdout, "tmux work:2 %3") {
 		t.Fatalf("list = %q, %v", stdout, err)
 	}
 
-	stdout, _, err = executeRoot(t, "list", "--json", "--in", "rex", "--session", "calm-prairie", "--pane", "reviewer")
+	stdout, _, err = executeRoot(t, "list", "--all", "--json", "--in", "rex", "--session", "calm-prairie", "--pane", "reviewer")
 	var listed []agents.Session
 	if err != nil || json.Unmarshal([]byte(stdout), &listed) != nil || len(listed) != 1 || listed[0].ID != rexID ||
 		listed[0].Location == nil || listed[0].Location.Pane != "block:b1" || listed[0].Location.Session != "calm-prairie" {
 		t.Fatalf("list --in rex = %s (%v)", stdout, err)
 	}
 
-	stdout, _, err = executeRoot(t, "list", "--window", "editor")
+	stdout, _, err = executeRoot(t, "list", "--all", "--window", "editor")
 	if err != nil || !strings.Contains(stdout, tmuxID) || strings.Contains(stdout, rexID) {
 		t.Fatalf("list --window = %q, %v", stdout, err)
 	}
 
-	stdout, _, err = executeRoot(t, "list", "--in", "herdr")
+	stdout, _, err = executeRoot(t, "list", "--all", "--in", "herdr")
 	if err != nil || !strings.Contains(stdout, "No live agent sessions") {
 		t.Fatalf("list --in herdr = %q, %v", stdout, err)
 	}

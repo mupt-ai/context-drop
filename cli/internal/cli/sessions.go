@@ -42,8 +42,9 @@ func newListCommand() *cobra.Command {
 	var asJSON, topLevelOnly bool
 	var filter sessionFilter
 	var org orgFlags
+	var all bool
 	cmd := &cobra.Command{
-		Use:     "list",
+		Use:     "list [SEARCH...]",
 		Aliases: []string{"ls"},
 		Short:   "List live agents and their subagents",
 		Long: "List every live Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity session on this machine, including subagents.\n" +
@@ -57,9 +58,14 @@ func newListCommand() *cobra.Command {
 			"connected) says `here only` under NETWORK: read, send, and --ask reach it from this machine, and\n" +
 			"`cdrop share` puts it on the network. --local shows only this machine's sessions, with their local\n" +
 			"IDs and why each is on the network: `added` for the ones you put there with `cdrop share`, `folder`\n" +
-			"or `all` where the machine shares them anyway, and `-` for the rest.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+			"or `all` where the machine shares them anyway, and `-` for the rest.\n\n" +
+			"It lists the agents that are busy: blocked ones (waiting for an approval or an answer) first, then the\n" +
+			"working. --all lists the idle ones too, and in an org the offline. SEARCH keeps the agents whose ID,\n" +
+			"name, machine, directory, agent kind, or WHERE has every word in it, ignoring case. List prints at most\n" +
+			"1000 agents: past that, search or filter for the ones you want.",
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			view := pool.View{All: all, Search: strings.Fields(strings.ToLower(strings.Join(args, " ")))}
 			if !org.local {
 				m, isJoined, err := joined()
 				if err != nil {
@@ -70,7 +76,7 @@ func newListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return orgList(cmd, m, sel, topLevelOnly, asJSON)
+					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, TopLevel: topLevelOnly}, asJSON)
 				}
 			}
 			if org.machine != "" {
@@ -99,6 +105,16 @@ func newListCommand() *cobra.Command {
 			if topLevelOnly {
 				sessions = topLevel(sessions)
 			}
+			sessions, hidden := pool.Arrange(view, sessions, func(s agents.Session) pool.Row {
+				r := pool.Row{ID: s.ID, Status: s.Status, Text: []string{s.ID, s.Agent, s.Name, s.Title, s.Cwd, shortPath(s.Cwd), where(s)}}
+				if s.Subagent {
+					r.Root = s.ParentID
+				}
+				return r
+			})
+			if len(sessions) > pool.ListCap {
+				return errListTooLong(len(sessions))
+			}
 			// On a machine in an org, NETWORK says which of its agents the org can reach, and why.
 			var net *network
 			if _, isJoined, _ := joined(); isJoined {
@@ -123,7 +139,12 @@ func newListCommand() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), out)
 			}
 			if len(sessions) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "No live agent sessions.")
+				if hidden > 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "No agent sessions are working or blocked.")
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "No live agent sessions.")
+				}
+				sayHidden(cmd.ErrOrStderr(), hidden, "idle")
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
@@ -137,23 +158,22 @@ func newListCommand() *cobra.Command {
 				if s.Subagent {
 					id = "└ " + id
 				}
-				where := "-"
-				if s.Location != nil {
-					where = s.Location.String()
-				} else if s.App != "" {
-					where = agents.AppLabel(s.App)
-				}
-				row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where)
+				row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, s.Agent, s.Status, ago(s.UpdatedAt), shortPath(s.Cwd), label(s), where(s))
 				if net != nil {
 					row += "\t" + firstNonEmptyString(net.by(s), "-")
 				}
 				fmt.Fprintln(w, row)
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			sayHidden(cmd.ErrOrStderr(), hidden, "idle")
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.Flags().BoolVar(&topLevelOnly, "top-level", false, "hide subagents")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "also list idle agents, and offline ones in an org")
 	filter.register(cmd, "only show")
 	org.register(cmd, "only show")
 	return cmd
@@ -512,6 +532,17 @@ func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// where is the WHERE column: the pane a session runs in, or the app hosting it.
+func where(s agents.Session) string {
+	if s.Location != nil {
+		return s.Location.String()
+	}
+	if s.App != "" {
+		return agents.AppLabel(s.App)
+	}
+	return "-"
 }
 
 func label(s agents.Session) string {

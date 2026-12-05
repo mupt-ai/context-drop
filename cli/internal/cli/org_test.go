@@ -120,7 +120,7 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	var list []pool.Agent
 	deadline := time.Now().Add(5 * time.Second)
 	for len(list) == 0 && time.Now().Before(deadline) {
-		out, _, err = executeRoot(t, "list", "--json", "--machine", "devbox")
+		out, _, err = executeRoot(t, "list", "--all", "--json", "--machine", "devbox")
 		if err != nil {
 			t.Fatal(err)
 		}

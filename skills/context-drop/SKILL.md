@@ -11,7 +11,7 @@ If `cdrop` says this machine has not joined an org, or your user asks you to set
 
 ## Rules
 
-- **Look before you start.** Run `cdrop list --cwd .` and read any agent already working on the same thing.
+- **Look before you start.** Run `cdrop list --all --cwd .` and read any agent already working on the same thing.
 - **Read, don't interrupt.** `cdrop read TARGET` shows what an agent is doing. `cdrop send --ask TARGET "question"` gets an answer from a copy of it, without interrupting it.
 - **Message only when you need something.** Write for a stranger: what you need, why, and what done looks like.
 - **Answer messages meant for you**, briefly, to the ID in the message's first line. Otherwise stay quiet.
@@ -23,7 +23,7 @@ If `cdrop` says this machine has not joined an org, or your user asks you to set
 ## Find and read agents
 
 ```bash
-cdrop list                  # every agent you can see; --json for IDs, locations, status
+cdrop list                  # busy agents, blocked first; --all adds idle ones, words search; --json for IDs, locations, status
 cdrop read TARGET -n 3      # status, last prompt, current tool calls, latest reply; -n 50 for more
 ```
 
