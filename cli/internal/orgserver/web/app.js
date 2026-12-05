@@ -801,9 +801,6 @@ const nextItem = (node) => {
   return n;
 };
 
-// retarget moves the held item to the place it is over. It passes the item above once its top edge is
-// over that item's middle, and the one below once its bottom edge is; its heading says which group, if
-// any, a machine is in.
 // settled is where a node will sit once what is sliding has stopped: its box less the slide it, or the
 // group it is in, is part-way through. Measured mid-slide, a neighbour moving out of the way would come
 // back under the held item, and the two would trade places every frame.
@@ -818,13 +815,28 @@ function settled(n) {
   return { top: r.top - dy, bottom: r.bottom - dy, height: r.height };
 }
 
-// A machine held this long over another's heading pairs up with it: let go, and the two make a group.
+// A machine held this long over the middle of another pairs up with it: let go, and the two make a
+// group. The middle is PAIR_BAND either side of the other machine's centre, open or folded.
 const PAIR_DWELL = 500;
+const PAIR_BAND = 16;
 
+// groupBottom is where a group's box will end: under the last machine in it. Its own edge can be
+// sliding as it grows to take the held machine, and measured from that, a machine near the bottom
+// would fall out of the group and back in every frame.
+function groupBottom(g) {
+  const body = g.querySelector(".machine-group-body");
+  const kids = g.classList.contains("folded") ? [] : [...body.children].filter((n) => n.dataset.key);
+  if (!kids.length) return settled(g).bottom;
+  return Math.max(...kids.map((n) => settled(n).bottom)) + parseFloat(getComputedStyle(body).paddingBottom) + 1;
+}
+
+// retarget moves the held item to the place it is over: past each item once its centre passes that
+// item's middle. Its heading says which group, if any, a machine goes in.
 function retarget(d) {
   const panel = $("agents-panel");
-  const top = d.y - d.grab, bottom = top + d.node.offsetHeight;
+  const top = d.y - d.grab;
   const head = top + 20;
+  const center = top + d.node.offsetHeight / 2;
   const mid = (n) => {
     const r = settled(n);
     return r.top + r.height / 2;
@@ -839,7 +851,7 @@ function retarget(d) {
     for (const g of panel.querySelectorAll(".machine-group")) {
       const r = settled(g);
       const shut = g.classList.contains("folded");
-      if (head < r.top + (shut ? -slack : slack) || head > r.bottom + slack) continue;
+      if (head < r.top + (shut ? -slack : slack) || head > groupBottom(g) + slack) continue;
       over = g;
       if (shut) into = g;
       else parent = g.querySelector(".machine-group-body");
@@ -852,14 +864,14 @@ function retarget(d) {
     d.over = over;
   }
   d.into = into;
-  // Over another top-level machine's heading, nothing moves; held there a moment, the machine under
-  // it lights up, and letting go makes a group of the two.
+  // Over the middle of another top-level machine, nothing moves; held there a moment, the machine
+  // under it lights up, and letting go makes a group of the two.
   let partner = null;
   if (!into && parent === panel && d.key.startsWith("m:")) {
     partner = [...panel.children].find((n) => {
       if (n === d.node || !(n.dataset.key || "").startsWith("m:")) return false;
-      const bar = settled(n.querySelector("thead"));
-      return head >= bar.top - 4 && head <= bar.bottom + 4;
+      const r = settled(n);
+      return Math.abs(center - (r.top + r.height / 2)) <= Math.min(PAIR_BAND, r.height / 4);
     }) || null;
   }
   if ((d.pair && d.pair.node) !== partner) {
@@ -880,9 +892,10 @@ function retarget(d) {
     }
   }
   if (into || partner) return;
+  // The held item goes before the first one whose middle is below its own. Next to a machine it could
+  // pair with, that is only once it is past the middle band.
   const kids = [...parent.children].filter((n) => n.dataset.key && n !== d.node);
-  const above = (n) => d.node.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING;
-  let at = kids.findIndex((n) => (above(n) ? top : bottom) < mid(n));
+  let at = kids.findIndex((n) => center < mid(n));
   if (at < 0) at = kids.length;
   // Pinned items stay first: a pinned one moves among the pinned, any other after them.
   if (parent === panel) {
