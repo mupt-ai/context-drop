@@ -331,12 +331,19 @@ const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]
 
 // copyCell is a piece of a row's text that a press copies; a border on hover says so. Dragging to
 // select part of it is not a press.
+// copiedCell is the text a copy cell copied while it shows so; a row drawn again meanwhile keeps it.
+let copiedCell = "";
 function copyCell(text, shown, cls) {
-  const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : ""), title: "Copy", onclick: (e) => {
+  const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : "") + (copiedCell === text ? " copied" : ""), title: "Copy", onclick: (e) => {
     e.stopPropagation();
     if (getSelection().isCollapsed) copyText(text, cell, (on) => {
-      cell.classList.toggle("copied", on);
-      if (on) showCopied(cell);
+      if (!on && copiedCell !== text) return; // something else was copied since
+      copiedCell = on ? text : "";
+      // The cell may have been drawn again since it was clicked: the mark goes from whichever shows it.
+      for (const c of document.querySelectorAll(".copy-cell.copied")) c.classList.remove("copied");
+      if (!on) return;
+      cell.classList.add("copied");
+      showCopied(cell);
     });
   } }, shown === undefined ? text : shown);
   return cell;
