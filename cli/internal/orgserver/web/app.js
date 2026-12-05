@@ -331,19 +331,24 @@ const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]
 
 // copyCell is a piece of a row's text that a press copies; a border on hover says so. Dragging to
 // select part of it is not a press.
-// copiedCell is the text a copy cell copied while it shows so; a row drawn again meanwhile keeps it.
-let copiedCell = "";
-function copyCell(text, shown, cls) {
-  const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : "") + (copiedCell === text ? " copied" : ""), title: "Copy", onclick: (e) => {
+// copied is the cell that was copied last, by its key (which agent, which column), so the row being drawn
+// again keeps its mark; seq tells the latest copy from earlier ones still counting down.
+const copied = { key: "", seq: 0 };
+function copyCell(key, text, shown, cls) {
+  const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : "") + (copied.key === key ? " copied" : ""), "data-copy": key, title: "Copy", onclick: (e) => {
     e.stopPropagation();
-    if (getSelection().isCollapsed) copyText(text, cell, (on) => {
-      if (!on && copiedCell !== text) return; // something else was copied since
-      copiedCell = on ? text : "";
-      // The cell may have been drawn again since it was clicked: the mark goes from whichever shows it.
+    if (!getSelection().isCollapsed) return;
+    const seq = ++copied.seq;
+    copyText(text, cell, (on) => {
+      if (seq !== copied.seq) return; // a later copy has the mark now
+      copied.key = on ? key : "";
       for (const c of document.querySelectorAll(".copy-cell.copied")) c.classList.remove("copied");
       if (!on) return;
-      cell.classList.add("copied");
-      showCopied(cell);
+      // The row may have been drawn again while the clipboard took the text: mark the cell shown now.
+      const now = [...document.querySelectorAll(".copy-cell")].find((c) => c.dataset.copy === key);
+      if (!now) return;
+      now.classList.add("copied");
+      showCopied(now);
     });
   } }, shown === undefined ? text : shown);
   return cell;
@@ -374,7 +379,11 @@ function agentRow(a, depth) {
   // The machine is named once, in its group's heading; a row shows only what the agent is.
   const harness = el("span", { class: "agent-harness", "aria-hidden": "true" }, agentLogo(a.kind));
   const name = a.agent_type || a.name || "";
-  const cells = { id: copyCell(a.id, a.id, "id"), folder: a.cwd ? copyCell(a.cwd, shortPath(a.cwd)) : null, name: name ? copyCell(name) : null };
+  const cells = {
+    id: copyCell(a.id + " id", a.id, a.id, "id"),
+    folder: a.cwd ? copyCell(a.id + " folder", a.cwd, shortPath(a.cwd)) : null,
+    name: name ? copyCell(a.id + " name", name) : null,
+  };
   return el("tr", {
     class: "agent" + (isOpen ? " open" : ""),
     style: "--depth: " + depth,
