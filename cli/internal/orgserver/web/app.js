@@ -891,6 +891,9 @@ function retarget(d) {
       d.pair = pair;
     }
   }
+  // A machine brought out of a group over another goes beside it, after it, so the one it is over stays
+  // put; let go before they pair, it stays there.
+  if (partner && d.node.parentNode !== panel) moveHeld(d, panel, partner.nextSibling);
   if (into || partner) return;
   // The held item goes before the first one whose middle is below its own. Next to a machine it could
   // pair with, that is only once it is past the middle band.
@@ -904,9 +907,14 @@ function retarget(d) {
   }
   const next = kids[at] || null;
   if (d.node.parentNode === parent && nextItem(d.node) === next) return;
+  moveHeld(d, parent, next);
+}
+
+// moveHeld puts the held item in parent before next, the rest sliding round it. Going into a group or out
+// of one, it takes its new width and inset gradually.
+function moveHeld(d, parent, next) {
   const was = d.node.getBoundingClientRect();
   slide(() => parent.insertBefore(d.node, next), d.node);
-  // Going into a group or out of one, the held item takes its new width and inset gradually.
   const now = d.node.getBoundingClientRect();
   if (!calm.matches && Math.abs(was.width - now.width) > 0.5) {
     d.node.animate([{ marginLeft: was.left - now.left + "px", width: was.width + "px" }, { marginLeft: "0px", width: now.width + "px" }], { duration: 150, easing: "ease-out" });
