@@ -65,7 +65,7 @@ func newListCommand() *cobra.Command {
 			"1000 agents: past that, search or filter for the ones you want.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			view := pool.View{All: all, Search: strings.Fields(strings.ToLower(strings.Join(args, " ")))}
+			view := pool.View{All: all, Search: searchWords(args), TopLevel: topLevelOnly}
 			if !org.local {
 				m, isJoined, err := joined()
 				if err != nil {
@@ -76,7 +76,7 @@ func newListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, TopLevel: topLevelOnly}, asJSON)
+					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view}, asJSON)
 				}
 			}
 			if org.machine != "" {
@@ -102,11 +102,8 @@ func newListCommand() *cobra.Command {
 				}
 				sessions = kept
 			}
-			if topLevelOnly {
-				sessions = topLevel(sessions)
-			}
 			sessions, hidden := pool.Arrange(view, sessions, func(s agents.Session) pool.Row {
-				r := pool.Row{ID: s.ID, Status: s.Status, Text: []string{s.ID, s.Agent, s.Name, s.Title, s.Cwd, shortPath(s.Cwd), where(s)}}
+				r := pool.Row{ID: s.ID, Status: s.Status, Text: []string{s.ID, s.Agent, s.Name, s.Title, s.Cwd, where(s)}}
 				if s.Subagent {
 					r.Root = s.ParentID
 				}
@@ -121,6 +118,7 @@ func newListCommand() *cobra.Command {
 				net, _ = readNetwork()
 			}
 			if asJSON {
+				sayHidden(cmd.ErrOrStderr(), hidden, "idle")
 				if net == nil {
 					if sessions == nil {
 						sessions = []agents.Session{}
@@ -639,4 +637,17 @@ func sendAsk(cmd *cobra.Command, target, question, from string) error {
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), answer)
 	return nil
+}
+
+// searchWords is `list`'s search: one word per argument word, with a leading ~ standing for the home
+// directory as CWD prints it.
+func searchWords(args []string) []string {
+	words := strings.Fields(strings.Join(args, " "))
+	home, _ := userHome()
+	for i, w := range words {
+		if home != "" && (w == "~" || strings.HasPrefix(w, "~/")) {
+			words[i] = home + w[1:]
+		}
+	}
+	return words
 }

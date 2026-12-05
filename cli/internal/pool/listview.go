@@ -11,10 +11,12 @@ import (
 const ListCap = 1000
 
 // View is how `cdrop list` picks its rows: busy agents, blocked ones first, and idle (or offline) ones
-// only with All; with a Search, only the agents that have every one of its words.
+// only with All; with a Search, only the agents that have every one of its words; with TopLevel, no
+// subagents.
 type View struct {
-	All    bool     `json:"all,omitempty"`
-	Search []string `json:"search,omitempty"`
+	All      bool     `json:"all,omitempty"`
+	Search   []string `json:"search,omitempty"`
+	TopLevel bool     `json:"top_level,omitempty"`
 }
 
 // Row is what a View reads of one listed agent.
@@ -63,14 +65,17 @@ func (v View) Matches(r Row) bool {
 	return true
 }
 
-// Arrange keeps the rows the view shows, in its order, and counts the idle and offline ones it leaves
-// out. A main session moves with its subagents: it stays when any of them is busy, and they are listed
-// under it. Within each rank the order given holds.
+// Arrange keeps the rows the view shows, in its order, and counts the ones the search finds that it
+// leaves out for being idle or offline. A main session and its subagents are one group, ranked by its
+// busiest member whether the search or TopLevel shows that member or not: the main session leads the
+// group and shows while any of it is busy, and an idle subagent shows only with All. Within each rank
+// the order given holds.
 func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden int) {
 	type member struct {
 		row T
 		// rank is the row's own; a main session's is -1, so it shows with its group.
-		rank int
+		rank         int
+		found, under bool
 	}
 	type group struct {
 		rank    int
@@ -80,9 +85,6 @@ func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden in
 	byRoot := map[string]*group{}
 	for _, row := range rows {
 		r := describe(row)
-		if !v.Matches(r) {
-			continue
-		}
 		key := r.Root
 		if key == "" {
 			key = r.ID
@@ -98,16 +100,18 @@ func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden in
 		if r.Root == "" {
 			own = -1
 		}
-		g.members = append(g.members, member{row, own})
+		g.members = append(g.members, member{row: row, rank: own, found: v.Matches(r), under: r.Root != ""})
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return groups[i].rank < groups[j].rank })
 	for _, g := range groups {
 		// The main session leads its group, wherever its subagents were given.
 		sort.SliceStable(g.members, func(i, j int) bool { return g.members[i].rank == -1 && g.members[j].rank != -1 })
 		for _, m := range g.members {
-			if v.All || g.rank < 2 && m.rank < 2 {
+			switch {
+			case !m.found || v.TopLevel && m.under:
+			case v.All || g.rank < 2 && m.rank < 2:
 				kept = append(kept, m.row)
-			} else {
+			default:
 				hidden++
 			}
 		}
@@ -115,48 +119,66 @@ func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden in
 	return kept, hidden
 }
 
-// ListQuery asks the server for the agents `cdrop list` shows.
+// Listed is an agent as `cdrop list` shows it on a machine in an org.
+type Listed struct {
+	Agent
+	// HereOnly is set for a session on the listing machine that the org cannot reach: the machine does
+	// not share it, or its daemon is not connected. Commands run on that machine reach it all the same.
+	HereOnly bool `json:"here_only,omitempty"`
+}
+
+// WithHere is the org's agents that sel selects, with the sessions the machine named here found on
+// itself (mine) among them: those the org does not have, and those it has as offline. The server knows
+// only what each machine's daemon shares, and an agent works beside the rest of its machine's sessions
+// whether the org sees them or not.
+func WithHere(org []Agent, sel Selector, here string, mine []Agent) []Listed {
+	var list []Listed
+	at := map[string]int{}
+	for _, a := range org {
+		if sel.Matches(a) {
+			at[a.ID] = len(list)
+			list = append(list, Listed{Agent: a})
+		}
+	}
+	for _, a := range mine {
+		if here == "" || a.Machine != here || !sel.Matches(a) {
+			continue
+		}
+		if i, ok := at[a.ID]; !ok {
+			list = append(list, Listed{Agent: a, HereOnly: true})
+		} else if list[i].Status == StatusOffline {
+			list[i] = Listed{Agent: a, HereOnly: true}
+		}
+	}
+	return list
+}
+
+// ListQuery asks for the agents `cdrop list` shows. The server answers it so that a large org sends
+// only those; a machine whose server is older than that answers it itself, from every agent.
 type ListQuery struct {
 	Selector Selector `json:"selector"`
 	View     View     `json:"view"`
-	// TopLevel leaves out subagents.
-	TopLevel bool `json:"top_level,omitempty"`
+	// Here is what the asking machine found running on itself, which the org may not have.
+	Here []Agent `json:"here,omitempty"`
 	// Limit is the most agents the page holds; past it, the page holds none and says how many match.
 	Limit int `json:"limit,omitempty"`
 }
 
-// ListPage is the server's answer to a ListQuery. The asking machine's own agents are in it whatever
-// their status, and count in neither number: it sees what runs on it for itself, and lists them by that.
+// ListPage is the answer to a ListQuery: the agents to list, in order.
 type ListPage struct {
-	Agents []Agent `json:"agents"`
-	// Matched is how many of the other machines' agents the view keeps; Hidden how many it leaves out.
+	Agents []Listed `json:"agents"`
+	// Matched is how many agents the view keeps, Hidden how many it leaves out for being idle or offline.
 	Matched int `json:"matched"`
 	Hidden  int `json:"hidden"`
 }
 
-// Page picks a ListQuery's agents out of the org's, in the order given, for the machine named here.
-func (q ListQuery) Page(list []Agent, here string) ListPage {
-	selected := func(a Agent) bool { return q.Selector.Matches(a) && (!q.TopLevel || a.Role == RoleMain) }
-	mine := func(a Agent) bool { return here != "" && a.Machine == here }
-	var others []Agent
-	for _, a := range list {
-		if selected(a) && !mine(a) {
-			others = append(others, a)
-		}
-	}
-	kept, hidden := Arrange(q.View, others, AgentRow)
-	page := ListPage{Agents: []Agent{}, Matched: len(kept), Hidden: hidden}
-	if q.Limit > 0 && len(kept) > q.Limit {
-		return page
-	}
-	keep := make(map[string]bool, len(kept))
-	for _, a := range kept {
-		keep[a.ID] = true
-	}
-	for _, a := range list {
-		if selected(a) && (keep[a.ID] || mine(a) && q.View.Matches(AgentRow(a))) {
-			page.Agents = append(page.Agents, a)
-		}
+// Page answers the query from the org's agents, for the machine named here.
+func (q ListQuery) Page(org []Agent, here string) ListPage {
+	list := WithHere(org, q.Selector, here, q.Here)
+	kept, hidden := Arrange(q.View, list, func(a Listed) Row { return AgentRow(a.Agent) })
+	page := ListPage{Agents: []Listed{}, Matched: len(kept), Hidden: hidden}
+	if q.Limit <= 0 || len(kept) <= q.Limit {
+		page.Agents = append(page.Agents, kept...)
 	}
 	return page
 }

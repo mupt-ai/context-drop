@@ -64,13 +64,16 @@ func TestListShowsBusyAgentsBlockedFirstAndIdleOnesWithAll(t *testing.T) {
 		return agents.Session{ID: id, Agent: agents.Pi, NativeID: id, Status: status, Name: name, Cwd: "/work/" + name,
 			ParentID: parent, ParentNativeID: parent, Subagent: parent != ""}
 	}
+	home, _ := userHome()
+	blocked := session("pi-blocked", agents.StatusBlocked, "deploy", "")
+	blocked.Cwd = home + "/code/deploy"
 	withSessions(t,
 		session("pi-working", agents.StatusWorking, "api", ""),
 		session("pi-idlesub", agents.StatusIdle, "api tests", "pi-working"),
 		session("pi-idle", agents.StatusIdle, "docs", ""),
 		session("pi-quiet", agents.StatusIdle, "billing", ""),
 		session("pi-busysub", agents.StatusWorking, "billing export", "pi-quiet"),
-		session("pi-blocked", agents.StatusBlocked, "deploy", ""),
+		blocked,
 	)
 
 	// Busy agents only, blocked first, then in discovery's order (by native ID); an idle main stays
@@ -88,10 +91,27 @@ func TestListShowsBusyAgentsBlockedFirstAndIdleOnesWithAll(t *testing.T) {
 		t.Fatalf("list --all = %q, want %q (%v)\n%s", got, want, err, out)
 	}
 
-	// A search keeps the agents with every word in their name, directory, or ID.
-	out, _, err = executeRoot(t, "list", "-a", "BILLING", "export")
-	if got := strings.Join(listedIDs(out), " "); err != nil || got != "pi-busysub" {
-		t.Fatalf("list -a billing export = %q (%v)\n%s", got, err, out)
+	// --json leaves out the same agents, and says so where a reader of the JSON does not look.
+	if _, said, err := executeRoot(t, "list", "--json"); err != nil || !strings.Contains(said, "2 more are idle") {
+		t.Errorf("list --json did not say what it left out: %q (%v)", said, err)
+	}
+
+	// A search keeps the agents with every word in their name, directory, or ID, and ~ is the home
+	// directory as CWD prints it.
+	for search, want := range map[string]string{"BILLING export": "pi-busysub", "~/code": "pi-blocked"} {
+		out, _, err = executeRoot(t, "list", "-a", search)
+		if got := strings.Join(listedIDs(out), " "); err != nil || got != want {
+			t.Fatalf("list -a %s = %q, want %q (%v)\n%s", search, got, want, err, out)
+		}
+	}
+
+	// A main session that is idle still shows while a subagent of it is busy, whether or not the
+	// subagent is listed.
+	for _, args := range [][]string{{"--top-level"}, {"--top-level", "billing"}} {
+		out, _, err = executeRoot(t, append([]string{"list"}, args...)...)
+		if got, want := strings.Join(listedIDs(out), " "), map[int]string{1: "pi-blocked pi-quiet pi-working", 2: "pi-quiet"}[len(args)]; err != nil || got != want {
+			t.Fatalf("list %v = %q, want %q (%v)\n%s", args, got, want, err, out)
+		}
 	}
 }
 

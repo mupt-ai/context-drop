@@ -525,63 +525,41 @@ func (f orgFlags) selector(filter sessionFilter) (pool.Selector, error) {
 	return sel, nil
 }
 
-// orgAgent is an agent as `list` shows it on a machine in an org.
-type orgAgent struct {
-	pool.Agent
-	// HereOnly is set for a session on this machine that the org cannot reach: the machine does not
-	// share it, or its daemon is not connected. Commands run on this machine reach it all the same.
-	HereOnly bool `json:"here_only,omitempty"`
-}
-
 // here is this machine, for the calls that reach its own sessions without the server.
 func here(m pool.Membership) pool.Machine {
 	return pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders}
 }
 
-// orgAgents lists the org's agents, with every session on this machine among them. The server knows
-// only what each machine's daemon shares, and an agent here works beside the rest of this machine's
-// sessions whether the org sees them or not.
-func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]orgAgent, error) {
+// mine is this machine's sessions, when sel can select them. What this machine cannot find out about
+// itself leaves the org's list as it is.
+func mine(ctx context.Context, m pool.Membership, sel pool.Selector) []pool.Agent {
+	if sel.Machine != "" && sel.Machine != m.Machine {
+		return nil
+	}
+	list, _ := here(m).Agents(ctx)
+	return list
+}
+
+// orgAgents lists the org's agents, with every session on this machine among them.
+func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]pool.Listed, error) {
 	shared, err := (pool.Client{Membership: m}).List(ctx, sel)
 	if err != nil {
 		return nil, err
 	}
-	return withHere(ctx, m, sel, shared), nil
+	return pool.WithHere(shared, sel, m.Machine, mine(ctx, m, sel)), nil
 }
 
-// withHere adds this machine's sessions to the org's agents: those the org does not have, and those it
-// has as offline. shared must hold every agent of this machine the org has that sel selects.
-func withHere(ctx context.Context, m pool.Membership, sel pool.Selector, shared []pool.Agent) []orgAgent {
-	list := make([]orgAgent, len(shared))
-	at := map[string]int{}
-	for i, a := range shared {
-		list[i], at[a.ID] = orgAgent{Agent: a}, i
-	}
-	if sel.Machine != "" && sel.Machine != m.Machine {
-		return list
-	}
-	// What this machine cannot find out about itself leaves the org's list as it is.
-	mine, _ := here(m).Agents(ctx)
-	for _, a := range mine {
-		if !sel.Matches(a) {
-			continue
-		}
-		if i, ok := at[a.ID]; !ok {
-			list = append(list, orgAgent{Agent: a, HereOnly: true})
-		} else if list[i].Status == pool.StatusOffline {
-			list[i] = orgAgent{Agent: a, HereOnly: true}
-		}
-	}
-	return list
-}
-
-// orgList prints the agents `list` shows across the org. The server picks the other machines' agents,
-// so a large org sends only those; a server older than that sends them all, and they are picked here.
+// orgList prints the agents `list` shows across the org. The server picks them, so a large org sends
+// only those; a server older than that sends every agent, and they are picked here the same way.
 func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON bool) error {
-	q.Limit = pool.ListCap
-	page, err := (pool.Client{Membership: m}).ListView(cmd.Context(), q)
+	q.Here, q.Limit = mine(cmd.Context(), m, q.Selector), pool.ListCap
+	client := pool.Client{Membership: m}
+	page, err := client.ListView(cmd.Context(), q)
 	if errors.Is(err, pool.ErrUnsupported) {
-		page.Agents, err = (pool.Client{Membership: m}).List(cmd.Context(), q.Selector)
+		var shared []pool.Agent
+		if shared, err = client.List(cmd.Context(), q.Selector); err == nil {
+			page = q.Page(shared, m.Machine)
+		}
 	}
 	if err != nil {
 		return err
@@ -589,25 +567,9 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	if page.Matched > pool.ListCap {
 		return errListTooLong(page.Matched)
 	}
-	list := withHere(cmd.Context(), m, q.Selector, page.Agents)
-	if q.TopLevel {
-		kept := list[:0]
-		for _, a := range list {
-			if a.Role == pool.RoleMain {
-				kept = append(kept, a)
-			}
-		}
-		list = kept
-	}
-	list, hidden := pool.Arrange(q.View, list, func(a orgAgent) pool.Row { return pool.AgentRow(a.Agent) })
-	hidden += page.Hidden
-	if len(list) > pool.ListCap {
-		return errListTooLong(len(list))
-	}
+	list, hidden := page.Agents, page.Hidden
 	if asJSON {
-		if list == nil {
-			list = []orgAgent{}
-		}
+		sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 		return writeJSON(cmd.OutOrStdout(), list)
 	}
 	if len(list) == 0 {

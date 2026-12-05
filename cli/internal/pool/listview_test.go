@@ -6,16 +6,28 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
-// The asking machine lists its own agents from what it finds itself, so the server sends them all and
-// it can tell which the org has; the other machines' idle agents stay on the server.
-func TestPageSendsTheAskingMachineItsOwnAgentsWhateverTheirStatus(t *testing.T) {
-	list := []Agent{
-		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: agents.StatusIdle},
-		{ID: "devbox/pi-2", Machine: "devbox", Role: RoleMain, Status: agents.StatusIdle},
-		{ID: "devbox/pi-3", Machine: "devbox", Role: RoleMain, Status: agents.StatusWorking},
+// The asking machine's sessions join the org's before anything is picked, so a session the org has is
+// never taken for one it cannot reach, whatever the search or the status.
+func TestPageMarksHereOnlyFromEveryAgentNotFromThoseListed(t *testing.T) {
+	org := []Agent{
+		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: agents.StatusIdle, Name: "api"},
+		{ID: "devbox/pi-2", Machine: "devbox", Role: RoleMain, Status: agents.StatusIdle, Name: "api"},
 	}
-	page := ListQuery{}.Page(list, "laptop")
-	if len(page.Agents) != 2 || page.Agents[0].ID != "laptop/pi-1" || page.Agents[1].ID != "devbox/pi-3" || page.Matched != 1 || page.Hidden != 1 {
+	here := []Agent{
+		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: agents.StatusIdle, Name: "api"},
+		{ID: "laptop/pi-3", Machine: "laptop", Role: RoleMain, Status: agents.StatusWorking, Name: "api docs"},
+	}
+	page := ListQuery{View: View{All: true, Search: []string{"api"}}, Here: here}.Page(org, "laptop")
+	got := map[string]bool{}
+	for _, a := range page.Agents {
+		got[a.ID] = a.HereOnly
+	}
+	if len(page.Agents) != 3 || got["laptop/pi-1"] || !got["laptop/pi-3"] || got["devbox/pi-2"] {
+		t.Fatalf("page = %+v", page)
+	}
+	// Without All, the idle ones are counted, not sent.
+	page = ListQuery{Here: here}.Page(org, "laptop")
+	if len(page.Agents) != 1 || page.Agents[0].ID != "laptop/pi-3" || page.Hidden != 2 || page.Matched != 1 {
 		t.Fatalf("page = %+v", page)
 	}
 }
