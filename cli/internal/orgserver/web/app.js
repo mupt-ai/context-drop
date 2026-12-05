@@ -420,6 +420,19 @@ function lineage(a) {
   return el("div", { class: "agent-lineage" }, ...lines.map((parts) => el("div", { class: "lineage-line" }, icon("to"), el("span", {}, ...parts))));
 }
 
+// withLineage keeps an open agent's lineage up to date as it is drawn: what it has started since, and
+// which of those agents still run, change while it stays open.
+function withLineage(row, a) {
+  const key = JSON.stringify([startedFrom(a), agentPerson(a), startedHere(a).map((id) => [id, state.agents.some((x) => x.id === id)])]);
+  if (row.lineage === key) return row;
+  row.lineage = key;
+  const details = row.querySelector(".agent-details");
+  details.querySelector(".agent-lineage")?.remove();
+  const now = lineage(a);
+  if (now) details.prepend(now);
+  return row;
+}
+
 // agentLink names an agent and, while it runs, opens it (showAgent).
 function agentLink(id) {
   if (!state.agents.some((a) => a.id === id)) return el("span", { class: "id muted", title: "No longer running" }, id);
@@ -1071,7 +1084,7 @@ function machineCard(card, name, rows, running, machine, filtered) {
   card.querySelector("table").setAttribute("aria-label", "Agents on " + name);
   const body = card.querySelector("tbody");
   body.hidden = folded;
-  sync(body, folded ? [] : agentTree(rows).flatMap(([a, depth]) => [agentRow(a, depth), ...(open.has(a.id) ? [open.get(a.id)] : [])]));
+  sync(body, folded ? [] : agentTree(rows).flatMap(([a, depth]) => [agentRow(a, depth), ...(open.has(a.id) ? [withLineage(open.get(a.id), a)] : [])]));
   return card;
 }
 
@@ -1270,9 +1283,8 @@ function toggleAgent(id) {
     entriesGlide(box, box.offsetHeight, 0).finished.catch(() => {}).then(done);
     return;
   }
-  const a = state.agents.find((x) => x.id === id);
   const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "agent-details" },
-    a ? lineage(a) : null, el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
+    el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
   open.set(id, fresh);
   renderAgents();
   if (fresh.isConnected && !calm.matches) {
