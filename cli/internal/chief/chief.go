@@ -210,21 +210,31 @@ func (e *Ext) Front(org string, from extensions.Sender) (string, bool) {
 	if pick == "" {
 		return "", false
 	}
-	if from.Channel != "" && !slices.Contains(st.Chiefs[pick].Convos, from.Channel) {
-		// It may answer where it was asked, whatever channels it was given.
-		err := e.update(org, pick, func(c *chief) error {
-			c.Convos = append(slices.DeleteFunc(c.Convos, func(ch string) bool { return ch == from.Channel }), from.Channel)
-			if len(c.Convos) > maxConvos {
-				c.Convos = c.Convos[len(c.Convos)-maxConvos:]
-			}
-			return nil
-		})
-		if err != nil {
-			e.host.Log().Warn("chief", "org", org, "err", err)
-		}
-		e.forget(org)
-	}
 	return AgentID(org, pick), true
+}
+
+// Reached implements extensions.Fronter: a chief may answer where it was asked, whatever channels it was
+// given. This is told only of messages that were delivered to it, never of ones the app turned away.
+func (e *Ext) Reached(org, agent, channel string) {
+	machine, _, ok := pool.SplitID(agent)
+	if !e.ready || channel == "" || !ok || !pool.IsChiefMachine(machine) {
+		return
+	}
+	name := strings.TrimPrefix(machine, pool.ChiefPrefix)
+	if c := e.recent(org).Chiefs[name]; c == nil || slices.Contains(c.Convos, channel) {
+		return
+	}
+	err := e.update(org, name, func(c *chief) error {
+		c.Convos = append(slices.DeleteFunc(c.Convos, func(ch string) bool { return ch == channel }), channel)
+		if len(c.Convos) > maxConvos {
+			c.Convos = c.Convos[len(c.Convos)-maxConvos:]
+		}
+		return nil
+	})
+	if err != nil {
+		e.host.Log().Warn("chief", "org", org, "err", err)
+	}
+	e.forget(org)
 }
 
 // AsApp implements extensions.Fronter: chiefs post as the org's app itself.

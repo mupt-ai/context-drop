@@ -146,6 +146,13 @@ func (h host) AsApp(org, agent string) bool {
 	}
 	return false
 }
+func (h host) Reached(org, agent, channel string) {
+	for _, e := range h.s.Extensions {
+		if f, ok := e.(extensions.Fronter); ok {
+			f.Reached(org, agent, channel)
+		}
+	}
+}
 func (h host) MayReach(org, machine string, r extensions.Reach) error {
 	for _, e := range h.s.Extensions {
 		if l, ok := e.(extensions.Limiter); ok {

@@ -81,6 +81,9 @@ type Fronter interface {
 	Front(org string, from Sender) (agent string, ok bool)
 	// AsApp reports whether an agent speaks as the org's app itself, as a front agent does.
 	AsApp(org, agent string) bool
+	// Reached is told that a message in channel was delivered to agent, which may then answer there. It is
+	// not told of messages that were turned away.
+	Reached(org, agent, channel string)
 }
 
 // Sender is a person who said something to the org's app.
@@ -266,6 +269,8 @@ type Host interface {
 	// app, as a front agent does.
 	Front(org string, from Sender) (agent string, ok bool)
 	AsApp(org, agent string) bool
+	// Reached tells the front extensions that a message in channel was delivered to agent.
+	Reached(org, agent, channel string)
 	// MayReach returns an error, meant for the caller, when an extension limits machine from reaching r.
 	MayReach(org, machine string, r Reach) error
 	// Person returns the person who added a machine to the org: their user ID and name, empty when the

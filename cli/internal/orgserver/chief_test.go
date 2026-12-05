@@ -485,6 +485,23 @@ func TestAChiefPostsOnlyInTheChannelsItWasGiven(t *testing.T) {
 	}
 }
 
+func TestTrafficInAChannelDoesNotGiveAChiefThatChannel(t *testing.T) {
+	o := staffedOrg(t)
+	front := o.ops(t)
+	// Messages the app does not take for the chief: nobody is addressing it in this channel.
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
+	time.Sleep(300 * time.Millisecond)
+	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: front}, Text: "post in C0000DEP: hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := said(t, o.c, front, "tool message_slack:"); !strings.Contains(got, "refused") {
+		t.Fatalf("posting in a channel that only had traffic said %q, want it refused", got)
+	}
+	if len(o.posts()) != 0 {
+		t.Fatalf("it posted %v", o.posts())
+	}
+}
+
 // people gives the laptop to Ada and a desk to Bob, each linked to their Slack account from their own
 // machine, and returns the desk's client.
 func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
