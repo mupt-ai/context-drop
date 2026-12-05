@@ -3,6 +3,7 @@ package pool
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 )
@@ -10,8 +11,11 @@ import (
 // ListCap is the most agents `cdrop list` prints. Past it, a search or a filter narrows the list first.
 const ListCap = 1000
 
-// View is how `cdrop list` picks its rows: busy agents, blocked ones first, and idle (or offline) ones
-// only with All; with a Search, only the agents that have every one of its words; with TopLevel, no
+// RecentWindow is how recently an idle agent was active for `cdrop list` to still show it.
+const RecentWindow = time.Hour
+
+// View is how `cdrop list` picks its rows: busy agents, blocked ones first, then idle ones that were active
+// within RecentWindow, and the rest of the idle (and the offline) ones only with All; with a Search, only the agents that have every one of its words; with TopLevel, no
 // subagents.
 type View struct {
 	All      bool     `json:"all,omitempty"`
@@ -22,6 +26,8 @@ type View struct {
 // Row is what a View reads of one listed agent.
 type Row struct {
 	ID, Status string
+	// Active is when the agent last did anything; zero when unknown.
+	Active time.Time
 	// Root is the main session a subagent runs in; empty for a main session.
 	Root string
 	// Text is what a search looks in.
@@ -30,7 +36,8 @@ type Row struct {
 
 // AgentRow is an org agent as a View reads it.
 func AgentRow(a Agent) Row {
-	r := Row{ID: a.ID, Status: a.Status, Text: []string{a.ID, a.Machine, a.Kind, a.AgentType, a.Name, a.Cwd, a.LocationLabel}}
+	active, _ := time.Parse(time.RFC3339Nano, a.LastActive)
+	r := Row{ID: a.ID, Status: a.Status, Active: active, Text: []string{a.ID, a.Machine, a.Kind, a.AgentType, a.Name, a.Cwd, a.LocationLabel}}
 	if a.Role != RoleMain {
 		r.Root = a.Root
 		if r.Root == "" {
@@ -40,13 +47,19 @@ func AgentRow(a Agent) Row {
 	return r
 }
 
-// rank orders statuses: blocked first, then the working (and unknown), then idle and offline.
-func rank(status string) int {
-	switch status {
+// rank orders rows: blocked first, then the working (and unknown), then the idle that were active within
+// RecentWindow of now, then the other idle and the offline. Rows ranked below 3 are the ones list shows.
+func rank(r Row, now time.Time) int {
+	switch r.Status {
 	case agents.StatusBlocked:
 		return 0
-	case agents.StatusIdle, StatusOffline:
-		return 2
+	case agents.StatusIdle:
+		if !r.Active.IsZero() && now.Sub(r.Active) <= RecentWindow {
+			return 2
+		}
+		return 3
+	case StatusOffline:
+		return 3
 	}
 	return 1
 }
@@ -68,7 +81,8 @@ func (v View) Matches(r Row) bool {
 // Arrange keeps the rows the view shows, in its order, and counts the ones the search finds that it
 // leaves out for being idle or offline. A main session and its subagents are one group, ranked by its
 // busiest member whether the search or TopLevel shows that member or not: the main session leads the
-// group and shows while any of it is busy, and an idle subagent shows only with All. Within each rank
+// group and shows while any of it is busy or recently active, and a subagent shows only with All unless it
+// is itself busy or recently active. Within each rank
 // the order given holds.
 func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden int) {
 	type member struct {
@@ -81,6 +95,7 @@ func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden in
 		rank    int
 		members []member
 	}
+	now := time.Now()
 	var groups []*group
 	byRoot := map[string]*group{}
 	for _, row := range rows {
@@ -91,11 +106,11 @@ func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden in
 		}
 		g := byRoot[key]
 		if g == nil {
-			g = &group{rank: 2}
+			g = &group{rank: 3}
 			byRoot[key] = g
 			groups = append(groups, g)
 		}
-		own := rank(r.Status)
+		own := rank(r, now)
 		g.rank = min(g.rank, own)
 		if r.Root == "" {
 			own = -1
@@ -109,7 +124,7 @@ func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden in
 		for _, m := range g.members {
 			switch {
 			case !m.found || v.TopLevel && m.under:
-			case v.All || g.rank < 2 && m.rank < 2:
+			case v.All || g.rank < 3 && m.rank < 3:
 				kept = append(kept, m.row)
 			default:
 				hidden++
