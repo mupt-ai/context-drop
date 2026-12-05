@@ -75,6 +75,9 @@ func size(m msg) int {
 // message to the chief so no tool result is left without its call. cut is where it starts, and total how
 // much the whole conversation is.
 func window(msgs []msg) (view []msg, cut, total int) {
+	for _, m := range msgs {
+		total += size(m)
+	}
 	used := 0
 	start := len(msgs)
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -84,7 +87,6 @@ func window(msgs []msg) (view []msg, cut, total int) {
 		}
 		start = i
 	}
-	total = used
 	for start < len(msgs) && msgs[start].Role != "user" {
 		start++
 	}
@@ -110,12 +112,6 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return "", err
 	}
-	model, key, err := r.e.config(st)
-	if err != nil {
-		return err.Error(), nil
-	}
-	system, given := systemPrompt(r.org, st), st.tools()
-	defs := toolsFor(given)
 	c, err := r.load()
 	if err != nil {
 		return "", err
@@ -126,6 +122,12 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 			return "", err
 		}
 	}
+	model, key, err := r.e.config(st)
+	if err != nil {
+		return err.Error(), nil
+	}
+	system, given := systemPrompt(r.org, st), st.tools()
+	defs := toolsFor(given)
 	for step := 0; step < maxSteps; step++ {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -240,4 +242,44 @@ func (c *convo) transcript() []agents.Message {
 		}
 	}
 	return out
+}
+
+// closing is what ends a turn that did not finish so the conversation is one a model accepts again: a
+// result for each call that has none, saying it was not run, and a note of why.
+func closing(msgs []msg, why string) []msg {
+	if len(msgs) == 0 {
+		return nil
+	}
+	var out []msg
+	if ai := lastIndex(msgs, "assistant"); ai >= 0 {
+		answered := map[string]bool{}
+		for _, m := range msgs[ai+1:] {
+			if m.Role == "tool" {
+				answered[m.Call] = true
+			}
+		}
+		for _, cl := range msgs[ai].Calls {
+			if !answered[cl.ID] {
+				out = append(out, msg{Role: "tool", Call: cl.ID, Name: cl.Name, Failed: true, Text: "Not run: " + why})
+			}
+		}
+	}
+	if last := msgs[len(msgs)-1]; len(out) > 0 || last.Role != "assistant" || len(last.Calls) > 0 {
+		out = append(out, msg{Role: "assistant", Text: "(stopped without an answer: " + why + ")"})
+	}
+	return out
+}
+
+// repair appends what closes a turn that did not finish.
+func (r *runner) repair(why string) {
+	c, err := r.load()
+	if err != nil {
+		return
+	}
+	for _, m := range closing(c.msgs, why) {
+		if err := r.add(c, m); err != nil {
+			r.log().Warn("chief: a turn that did not finish was not closed", "err", err)
+			return
+		}
+	}
 }

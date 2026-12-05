@@ -148,7 +148,9 @@ func (r *runner) work(ctx context.Context, j job) {
 		return
 	case tries > maxTries:
 		log.Warn("chief: gave up on a message", "tries", maxTries)
-		r.finish(ctx, j, fmt.Sprintf("gave up on a message after starting it %d times", maxTries))
+		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
+		r.repair(why)
+		r.finish(ctx, j, why)
 		return
 	}
 	r.mu.Lock()
@@ -164,7 +166,9 @@ func (r *runner) work(ctx context.Context, j job) {
 		return
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("chief: a message ran too long and was stopped", "after", r.e.turnTimeout())
-		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
+		why := "a message ran longer than " + r.e.turnTimeout().String() + " and was stopped"
+		r.repair(why)
+		r.finish(ctx, j, why)
 	case errors.Is(err, extensions.ErrWritten):
 		// Another server wrote the conversation's next place: it has the chief now.
 		log.Warn("chief: another server is writing its conversation")
@@ -175,6 +179,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	default:
 		if failed != "" {
 			log.Warn("chief: a message got no answer", "why", oneLine(failed, 300))
+			r.repair("the model did not answer: " + oneLine(failed, 200))
 		}
 		r.finish(ctx, j, failed)
 	}

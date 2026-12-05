@@ -102,3 +102,14 @@ func TestTheModelIsShownTheNewestTurnsThatFitAndNeverAResultWithoutItsCall(t *te
 		t.Fatalf("the window starts at %d with a %s message, want a message to the chief after the oldest turn", cut, view[0].Role)
 	}
 }
+
+func TestATurnCutOffAfterACallIsClosedWithItsResultAndANote(t *testing.T) {
+	cut := []msg{{Role: "user", Text: "hi"}, {Role: "assistant", Calls: []call{{ID: "a", Name: "bash"}, {ID: "b", Name: "list_agents"}}}, {Role: "tool", Call: "a", Text: "done"}}
+	got := closing(cut, "it ran too long")
+	if len(got) != 2 || got[0].Role != "tool" || got[0].Call != "b" || !got[0].Failed || got[1].Role != "assistant" {
+		t.Fatalf("closing a turn cut off after calls gave %+v, want the result b lacks and a note", got)
+	}
+	if got := closing([]msg{{Role: "user", Text: "hi"}, {Role: "assistant", Text: "answer"}}, "x"); len(got) != 0 {
+		t.Fatalf("a turn that was answered was closed with %+v", got)
+	}
+}

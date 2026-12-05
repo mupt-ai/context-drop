@@ -110,6 +110,24 @@ func (f *fakeModel) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 		}
 	}
+	// Like a real provider, it refuses a conversation where a tool call has no result right after it.
+	for i, m := range in.Messages {
+		for _, b := range content(m.Content) {
+			if m.Role != "assistant" || b.Type != "tool_use" {
+				continue
+			}
+			ok := i+1 < len(in.Messages)
+			if ok {
+				ok = false
+				for _, r := range content(in.Messages[i+1].Content) {
+					ok = ok || (r.Type == "tool_result" && r.ToolUseID == b.ID)
+				}
+			}
+			if !ok {
+				return reply(400, map[string]any{"error": map[string]any{"message": "tool_use " + b.ID + " has no tool_result"}})
+			}
+		}
+	}
 	last := in.Messages[len(in.Messages)-1]
 	for _, b := range content(last.Content) {
 		if b.Type == "tool_result" {
@@ -118,6 +136,9 @@ func (f *fakeModel) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	if result != nil {
+		if strings.HasSuffix(said, ": break") {
+			return reply(400, map[string]any{"error": map[string]any{"message": "the model refused"}})
+		}
 		if strings.HasPrefix(said, "run: ") || postInRE.MatchString(said) || said == "list agents" {
 			return say("tool " + tool + ": " + result.Content)
 		}
@@ -132,6 +153,9 @@ func (f *fakeModel) RoundTrip(req *http.Request) (*http.Response, error) {
 		id := fmt.Sprintf("toolu_%d", f.n)
 		f.mu.Unlock()
 		return reply(200, map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": args}}})
+	}
+	if said == "break" {
+		return reply(400, map[string]any{"error": map[string]any{"message": "the model refused"}})
 	}
 	if said == "stall once" && f.stall {
 		stalled := false
@@ -816,4 +840,20 @@ func TestTwoServersRunOneChiefAndTheOtherTakesItOver(t *testing.T) {
 	if !finished(on(c, left), "through "+a.srv.URL)() {
 		t.Fatal("the chief lost its conversation when it moved")
 	}
+}
+
+func TestAChiefAnswersTheNextMessageAfterItsModelFailedInTheMiddleOfOne(t *testing.T) {
+	o := newOrg(t, newChief(t, ""))
+	c := o.join(&fakeMachine{name: "laptop"})
+	agent := staff(t, c)
+	ctx := context.Background()
+	// The model fails after a tool call, with the call's result in the conversation.
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "post in C0000DEP: break"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the failed message to be let go", func() bool { return waiting(c) == 0 })
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the answer after the failure", func() bool { return handledOnce(c, agent, "after") })
 }
