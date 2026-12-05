@@ -331,25 +331,28 @@ const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]
 
 // copyCell is a piece of a row's text that a press copies; a border on hover says so. Dragging to
 // select part of it is not a press.
-// copied is the cell that was copied last, by its key (which agent, which column), so the row being drawn
-// again keeps its mark; mark is that copy's own, which tells it from earlier ones still counting down.
-const copied = { key: "", mark: null };
+// copied is the cell copied last, by its key (which agent, which column), so the row being drawn again
+// keeps its mark. Clicks are numbered: a copy that succeeds takes the mark unless a later click's copy
+// already has, and one timer takes it off two seconds after the latest; a failed copy changes nothing.
+const copied = { key: "", clicks: 0, owner: 0, timer: 0 };
+const paintCopied = () => {
+  for (const c of document.querySelectorAll(".copy-cell")) c.classList.toggle("copied", !!copied.key && c.dataset.copy === copied.key);
+};
 function copyCell(key, text, shown, cls) {
   const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : "") + (copied.key === key ? " copied" : ""), "data-copy": key, title: "Copy", onclick: (e) => {
     e.stopPropagation();
     if (!getSelection().isCollapsed) return;
-    let mine = null; // set when this copy succeeds; a failed one never takes the mark
+    const click = ++copied.clicks;
     copyText(text, cell, (on) => {
-      if (on) copied.mark = mine = {};
-      else if (copied.mark !== mine) return; // a later copy has the mark now
-      copied.key = on ? key : "";
-      for (const c of document.querySelectorAll(".copy-cell.copied")) c.classList.remove("copied");
-      if (!on) return;
-      // The row may have been drawn again while the clipboard took the text: mark the cell shown now.
+      if (!on || click < copied.owner) return;
+      copied.owner = click;
+      copied.key = key;
+      paintCopied();
+      clearTimeout(copied.timer);
+      copied.timer = setTimeout(() => { copied.key = ""; paintCopied(); }, 2000);
+      // The row may have been drawn again while the clipboard took the text: the label goes by the cell shown now.
       const now = [...document.querySelectorAll(".copy-cell")].find((c) => c.dataset.copy === key);
-      if (!now) return;
-      now.classList.add("copied");
-      showCopied(now);
+      if (now) showCopied(now);
     });
   } }, shown === undefined ? text : shown);
   return cell;
