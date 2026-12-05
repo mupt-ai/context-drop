@@ -130,3 +130,4 @@ Agents reach Slack through Context Drop's tools (`cdrop setup agents` adds them)
 - Routes from threads and DMs to agents last 30 days after their last use.
 - Bot tokens do not rotate (`token_rotation_enabled: false`).
 - `slack setup --new` makes another app and moves the org to it; delete the old one at https://api.slack.com/apps.
+- `slack uninstall --app` also forgets the org's own app, so the org goes back to the server's shared app, if it has one.
