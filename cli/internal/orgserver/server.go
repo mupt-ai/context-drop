@@ -210,6 +210,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/machines", s.authed(s.handleMachines))
 	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
+	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.handleListView))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
@@ -631,6 +632,21 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// handleListView answers `cdrop list`: the agents its view keeps, so a large org sends only those. The
+// sessions the asking machine found on itself count only for that machine.
+func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller) {
+	if !allowed(w, c, "list") {
+		return
+	}
+	var q pool.ListQuery
+	// A machine with many sessions sends them all, so this takes more than other calls.
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&q); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, q.Page(s.agents(c.org), c.machine))
 }
 
 // call relays one call to a machine and waits for its result.

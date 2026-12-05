@@ -58,7 +58,7 @@ func TestASharedAgentStaysSharedWhenItStartsANewConversation(t *testing.T) {
 	// /clear: process 50 now holds a session with another ID. Nobody shares it again.
 	second := f.claude(t, 50, "22222222-bbbb", "/work/app")
 	org.lists("laptop", "laptop/"+second)
-	if out, _, err := executeRoot(t, "list", "--local"); err != nil || !rowHas(out, second, "added") || !rowHas(out, other, "-") {
+	if out, _, err := executeRoot(t, "list", "--all", "--local"); err != nil || !rowHas(out, second, "added") || !rowHas(out, other, "-") {
 		t.Fatalf("list --local after the new conversation: %v\n%s", err, out)
 	}
 

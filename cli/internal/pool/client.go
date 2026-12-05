@@ -195,6 +195,9 @@ type Approval struct {
 // approvalWait is how long the server lets a request for approval stand.
 const approvalWait = 10 * time.Minute
 
+// ErrUnsupported is a call the org's server does not have: one older than the call.
+var ErrUnsupported = errors.New("the org's server does not have this call")
+
 // do calls an org endpoint. A change an owner has to approve is asked for, waited on, and then made.
 func (c Client) do(ctx context.Context, client *http.Client, path string, in, out any) error {
 	url := c.Server + "/v1/" + c.Org + "/"
@@ -235,6 +238,13 @@ func (c Client) do(ctx context.Context, client *http.Client, path string, in, ou
 func (c Client) List(ctx context.Context, sel Selector) ([]Agent, error) {
 	var out []Agent
 	return out, c.call(ctx, "list", sel, &out)
+}
+
+// ListView returns the agents `cdrop list` shows, picked on the server so a large org sends only
+// those. A server older than the call answers ErrUnsupported; List has every agent.
+func (c Client) ListView(ctx context.Context, q ListQuery) (ListPage, error) {
+	var out ListPage
+	return out, c.call(ctx, "list/view", q, &out)
 }
 
 // Read returns an agent's transcript.
@@ -386,6 +396,9 @@ func do(ctx context.Context, client *http.Client, url, credential, approval stri
 		}
 		if json.Unmarshal(raw, &e) == nil && e.Error != nil {
 			return e.Error
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("%w: %s", ErrUnsupported, strings.TrimSpace(string(raw)))
 		}
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(raw)))
 	}

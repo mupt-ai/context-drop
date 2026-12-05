@@ -32,13 +32,15 @@ cdrop list
 ```
 
 ```text
-ID             AGENT     STATUS   ACTIVE  CWD          NAME                          WHERE
-cc-6a79295a    claude    working  now     ~/code/app   app-ee                        rex calm-prairie/app
-└ cc-43eeb069  claude    idle     2m      ~/code/app   sleeper — general-purpose     rex calm-prairie/app
-cx-739b53b2    codex     idle     5m      ~/code/api                                 tmux work:2 %5
-pi-0b9d88cf    pi        idle     now     ~/code/site  fix the nav                   herdr w1:p2
-oc-079ea5e4    opencode  idle     12m     ~/code/cli   Quick acknowledgment request  -
+ID             AGENT     STATUS   ACTIVE  CWD          NAME                      WHERE
+cx-739b53b2    codex     blocked  5m      ~/code/api   billing migration         tmux work:2 %5
+cc-6a79295a    claude    working  now     ~/code/app   app-ee                    rex calm-prairie/app
+└ cc-43eeb069  claude    working  now     ~/code/app   tests — general-purpose   rex calm-prairie/app
+pi-0b9d88cf    pi        working  now     ~/code/site  fix the nav               herdr w1:p2
+2 more are idle; --all lists them.
 ```
+
+`list` shows the agents that are busy, the blocked ones (waiting on an approval or an answer) first. `--all` adds the idle ones, and words after `list` search names, machines, directories, and IDs: `cdrop list devbox billing`.
 
 ## Usage
 

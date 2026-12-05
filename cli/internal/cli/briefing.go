@@ -113,7 +113,7 @@ func newBriefingCommand() *cobra.Command {
 					others = append(others, s)
 				}
 			}
-			about, lister := briefingAbout, "`cdrop list`"
+			about, lister := briefingAbout, "`cdrop list --all`"
 			if briefingHasTools(kind) {
 				about, lister = briefingTools, "`list`"
 			}

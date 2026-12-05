@@ -1,0 +1,184 @@
+package pool
+
+import (
+	"sort"
+	"strings"
+
+	"contextdrop.dev/context-drop/internal/agents"
+)
+
+// ListCap is the most agents `cdrop list` prints. Past it, a search or a filter narrows the list first.
+const ListCap = 1000
+
+// View is how `cdrop list` picks its rows: busy agents, blocked ones first, and idle (or offline) ones
+// only with All; with a Search, only the agents that have every one of its words; with TopLevel, no
+// subagents.
+type View struct {
+	All      bool     `json:"all,omitempty"`
+	Search   []string `json:"search,omitempty"`
+	TopLevel bool     `json:"top_level,omitempty"`
+}
+
+// Row is what a View reads of one listed agent.
+type Row struct {
+	ID, Status string
+	// Root is the main session a subagent runs in; empty for a main session.
+	Root string
+	// Text is what a search looks in.
+	Text []string
+}
+
+// AgentRow is an org agent as a View reads it.
+func AgentRow(a Agent) Row {
+	r := Row{ID: a.ID, Status: a.Status, Text: []string{a.ID, a.Machine, a.Kind, a.AgentType, a.Name, a.Cwd, a.LocationLabel}}
+	if a.Role != RoleMain {
+		r.Root = a.Root
+		if r.Root == "" {
+			r.Root = a.Parent
+		}
+	}
+	return r
+}
+
+// rank orders statuses: blocked first, then the working (and unknown), then idle and offline.
+func rank(status string) int {
+	switch status {
+	case agents.StatusBlocked:
+		return 0
+	case agents.StatusIdle, StatusOffline:
+		return 2
+	}
+	return 1
+}
+
+// Matches reports whether every word of the search is in the row, ignoring case.
+func (v View) Matches(r Row) bool {
+	if len(v.Search) == 0 {
+		return true
+	}
+	text := strings.ToLower(strings.Join(r.Text, "\x00"))
+	for _, word := range v.Search {
+		if !strings.Contains(text, strings.ToLower(word)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Arrange keeps the rows the view shows, in its order, and counts the ones the search finds that it
+// leaves out for being idle or offline. A main session and its subagents are one group, ranked by its
+// busiest member whether the search or TopLevel shows that member or not: the main session leads the
+// group and shows while any of it is busy, and an idle subagent shows only with All. Within each rank
+// the order given holds.
+func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden int) {
+	type member struct {
+		row T
+		// rank is the row's own; a main session's is -1, so it shows with its group.
+		rank         int
+		found, under bool
+	}
+	type group struct {
+		rank    int
+		members []member
+	}
+	var groups []*group
+	byRoot := map[string]*group{}
+	for _, row := range rows {
+		r := describe(row)
+		key := r.Root
+		if key == "" {
+			key = r.ID
+		}
+		g := byRoot[key]
+		if g == nil {
+			g = &group{rank: 2}
+			byRoot[key] = g
+			groups = append(groups, g)
+		}
+		own := rank(r.Status)
+		g.rank = min(g.rank, own)
+		if r.Root == "" {
+			own = -1
+		}
+		g.members = append(g.members, member{row: row, rank: own, found: v.Matches(r), under: r.Root != ""})
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].rank < groups[j].rank })
+	for _, g := range groups {
+		// The main session leads its group, wherever its subagents were given.
+		sort.SliceStable(g.members, func(i, j int) bool { return g.members[i].rank == -1 && g.members[j].rank != -1 })
+		for _, m := range g.members {
+			switch {
+			case !m.found || v.TopLevel && m.under:
+			case v.All || g.rank < 2 && m.rank < 2:
+				kept = append(kept, m.row)
+			default:
+				hidden++
+			}
+		}
+	}
+	return kept, hidden
+}
+
+// Listed is an agent as `cdrop list` shows it on a machine in an org.
+type Listed struct {
+	Agent
+	// HereOnly is set for a session on the listing machine that the org cannot reach: the machine does
+	// not share it, or its daemon is not connected. Commands run on that machine reach it all the same.
+	HereOnly bool `json:"here_only,omitempty"`
+}
+
+// WithHere is the org's agents that sel selects, with the sessions the machine named here found on
+// itself (mine) among them: those the org does not have, and those it has as offline. The server knows
+// only what each machine's daemon shares, and an agent works beside the rest of its machine's sessions
+// whether the org sees them or not.
+func WithHere(org []Agent, sel Selector, here string, mine []Agent) []Listed {
+	var list []Listed
+	at := map[string]int{}
+	for _, a := range org {
+		if sel.Matches(a) {
+			at[a.ID] = len(list)
+			list = append(list, Listed{Agent: a})
+		}
+	}
+	for _, a := range mine {
+		if here == "" || a.Machine != here || !sel.Matches(a) {
+			continue
+		}
+		if i, ok := at[a.ID]; !ok {
+			list = append(list, Listed{Agent: a, HereOnly: true})
+		} else if list[i].Status == StatusOffline {
+			list[i] = Listed{Agent: a, HereOnly: true}
+		}
+	}
+	return list
+}
+
+// ListQuery asks for the agents `cdrop list` shows. The server answers it so that a large org sends
+// only those; a machine whose server is older than that answers it itself, from every agent.
+type ListQuery struct {
+	Selector Selector `json:"selector"`
+	View     View     `json:"view"`
+	// Here is what the asking machine found running on itself, which the org may not have.
+	Here []Agent `json:"here,omitempty"`
+	// Limit is the most agents the page holds; past it, the page holds none and says how many match.
+	Limit int `json:"limit,omitempty"`
+}
+
+// ListPage is the answer to a ListQuery: the agents to list, in order.
+type ListPage struct {
+	Agents []Listed `json:"agents"`
+	// Matched is how many agents the view keeps, Hidden how many it leaves out for being idle or offline.
+	Matched int `json:"matched"`
+	Hidden  int `json:"hidden"`
+}
+
+// Page answers the query from the org's agents, for the machine named here.
+func (q ListQuery) Page(org []Agent, here string) ListPage {
+	list := WithHere(org, q.Selector, here, q.Here)
+	kept, hidden := Arrange(q.View, list, func(a Listed) Row { return AgentRow(a.Agent) })
+	page := ListPage{Agents: []Listed{}, Matched: len(kept), Hidden: hidden}
+	if q.Limit <= 0 || len(kept) <= q.Limit {
+		page.Agents = append(page.Agents, kept...)
+	}
+	return page
+}

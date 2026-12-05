@@ -30,7 +30,7 @@ func TestBriefingNamesTheOtherSessionsInThisDirectoryAndCountsTheRest(t *testing
 		t.Errorf("want %s (in this directory) listed and %s (elsewhere) not:\n%s", here, elsewhere, out)
 	}
 	if !strings.Contains(out, "in this directory when this one started (1):") ||
-		!strings.HasSuffix(out, "\n1 more was running elsewhere on this machine; `cdrop list` shows them all.\n") {
+		!strings.HasSuffix(out, "\n1 more was running elsewhere on this machine; `cdrop list --all` shows them all.\n") {
 		t.Errorf("the briefing does not say how many sessions there are, here and elsewhere:\n%s", out)
 	}
 }
