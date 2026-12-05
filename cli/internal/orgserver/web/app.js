@@ -896,8 +896,14 @@ function retarget(d) {
     }
   }
   // A machine brought out of a group over another goes beside it, after it, so the one it is over stays
-  // put; let go before they pair, it stays there.
-  if (partner && d.node.parentNode !== panel) moveHeld(d, panel, partner.nextSibling);
+  // put; let go before they pair, it stays there. Beside a pinned one, that is after the last pinned.
+  if (partner && d.node.parentNode !== panel) {
+    let next = partner.nextSibling;
+    if (isPinned(partner.dataset.key) && !isPinned(d.key)) {
+      next = [...panel.children].find((n) => n !== d.node && n.dataset.key && !isPinned(n.dataset.key)) || null;
+    }
+    moveHeld(d, panel, next);
+  }
   if (into || partner) return;
   // The held item goes before the first one whose middle is below its own. Next to a machine it could
   // pair with, that is only once it is past the middle band.
