@@ -52,29 +52,35 @@ export function removeFiles(path) {
 export async function openStore(path, log) {
 	for (let again = true; ; again = false) {
 		const db = await openNodeSqliteDatabase(path);
-		await db.exec(`CREATE TABLE IF NOT EXISTS ${LOG} (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL, id TEXT NOT NULL)`);
-		await db.run(`INSERT OR IGNORE INTO ${LOG} VALUES (1, 0, '')`);
-		const at = await db.get(`SELECT seq, id FROM ${LOG}`);
-		const opened = await log.open(at.seq, at.id);
-		if (opened.reset) {
-			// The file is not a beginning of this log (another conversation's, or one the log was cut from).
-			await db.close();
-			removeFiles(path);
-			if (!again) throw new Error("the log did not start from the beginning");
-			continue;
+		try {
+			await db.exec(`CREATE TABLE IF NOT EXISTS ${LOG} (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL, id TEXT NOT NULL)`);
+			await db.run(`INSERT OR IGNORE INTO ${LOG} VALUES (1, 0, '')`);
+			const at = await db.get(`SELECT seq, id FROM ${LOG}`);
+			const opened = await log.open(at.seq, at.id);
+			if (opened.reset) {
+				// The file is not a beginning of this log (another conversation's, or one the log was cut from).
+				await db.close();
+				removeFiles(path);
+				if (!again) throw new Error("the log did not start from the beginning");
+				continue;
+			}
+			for (const entry of opened.entries ?? []) {
+				await db.transaction(async (tx) => {
+					for (const [sql, params] of JSON.parse(entry.data)) {
+						if (params === undefined) await tx.exec(sql);
+						else await tx.run(sql, ...params.map(decode));
+					}
+					await mark(tx, entry);
+				});
+				at.seq = entry.seq;
+				at.id = entry.id;
+			}
+			return { db, at };
+		} catch (error) {
+			// Not a file left open: it would stay locked, and the next message cannot use it.
+			await db.close().catch(() => {});
+			throw error;
 		}
-		for (const entry of opened.entries ?? []) {
-			await db.transaction(async (tx) => {
-				for (const [sql, params] of JSON.parse(entry.data)) {
-					if (params === undefined) await tx.exec(sql);
-					else await tx.run(sql, ...params.map(decode));
-				}
-				await mark(tx, entry);
-			});
-			at.seq = entry.seq;
-			at.id = entry.id;
-		}
-		return { db, at };
 	}
 }
 
