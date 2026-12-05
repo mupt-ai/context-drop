@@ -511,8 +511,18 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 
 // unhost takes a chief that is gone off the org's agent list, unless it has been made again meanwhile.
 func (e *Ext) unhost(org, name string) {
-	if _, err := e.get(org, name); errors.Is(err, errNoChief) {
+	var err error
+	for try := 0; try < 3; try++ {
+		if _, err = e.get(org, name); err == nil || errors.Is(err, errNoChief) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	switch {
+	case errors.Is(err, errNoChief):
 		e.host.Unhost(org, Machine(name))
+	case err != nil:
+		e.host.Log().Warn("chief: a removed chief may still be listed", "org", org, "chief", name, "err", err)
 	}
 }
 
