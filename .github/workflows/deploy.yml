@@ -1,6 +1,6 @@
 name: Deploy
 
-# Deploys contextdrop.dev to Cloud Run. Only a release (release.yml) runs it, after publishing, so what is
+# Deploys contextdrop.dev to Cloud Run with Terraform (deploy/terraform). Only a release (release.yml) runs it, after publishing, so what is
 # deployed always carries a version tag.
 on:
   workflow_call:
@@ -37,6 +37,11 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.14.2
+          terraform_wrapper: false
+
       - name: Build and push the image
         run: |
           image="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}/server:${GITHUB_SHA::7}"
@@ -45,8 +50,15 @@ jobs:
           docker push "$image"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
 
+      - name: Plan
+        working-directory: deploy/terraform
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          terraform plan -input=false -no-color -var "project=${{ vars.GCP_PROJECT_ID }}" -var "region=${{ vars.GCP_REGION }}" -var "image=$IMAGE" -out plan
+
       - name: Deploy to Cloud Run
-        run: deploy/cloudrun/deploy.sh
+        working-directory: deploy/terraform
+        run: terraform apply -input=false plan
 
       - name: Check it is up
         run: |

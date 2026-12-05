@@ -113,6 +113,12 @@ The server calls each chief's model itself, with the chief's key, and runs each 
 
 It works the same on a [tailnet](/server#on-a-tailnet): a chief's machine is the server's own, so it needs no device and no invite. Slack reaches it only with Funnel on, like any agent.
 
+## On a server of their own
+
+A chief's whole state is in the database, so chiefs can run on a server of their own, apart from the one that takes web and Slack traffic. Start a second server on the same database and set `CONTEXT_DROP_CHIEFS=off` on the first. The first still makes, changes, and lists chiefs and takes what people say to the app; the second runs them. A message to a chief goes to whichever server runs it, as it does between any two servers on one database.
+
+The second server needs the model and E2B keys as the first does, since it checks and runs the chiefs' tools. It must stay up while chiefs are wanted: a chief is on the org's network only while a server hosts it. On Cloud Run that means at least one instance, with CPU always allocated. It can be private, as only its own chiefs call it. The repo's [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) sets both servers up.
+
 ## Limits
 
 - A chief cannot start or stop the org's agents, and does not answer `send --ask`.

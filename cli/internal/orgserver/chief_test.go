@@ -857,3 +857,34 @@ func TestAChiefAnswersTheNextMessageAfterItsModelFailedInTheMiddleOfOne(t *testi
 	}
 	waitFor(t, "the answer after the failure", func() bool { return handledOnce(c, agent, "after") })
 }
+
+func TestAServerThatIsOffLeavesTheChiefsToAnother(t *testing.T) {
+	store := testStore(t)
+	off := newChief(t, "")
+	off.Off = true
+	first := newOrgOn(t, store, off)
+	c := first.join(&fakeMachine{name: "laptop"})
+	ctx := context.Background()
+	var st chief.Status
+	if err := c.Post(ctx, "chief/create", chief.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	first.server.mu.Lock()
+	hosted := len(first.server.hosted)
+	first.server.mu.Unlock()
+	if hosted != 0 {
+		t.Fatalf("a server that is off hosts %d chiefs", hosted)
+	}
+	// Another server, on the same database, runs it.
+	second := newOrgOn(t, store, newChief(t, ""))
+	c.Server = second.srv.URL
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: st.Agent}, Text: "hello"}); err != nil {
+		// Its machine may not be up yet.
+		waitFor(t, "the chief to be up on the other server", func() bool {
+			_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: st.Agent}, Text: "hello"})
+			return err == nil
+		})
+	}
+	waitFor(t, "the answer", func() bool { return handledOnce(c, st.Agent, "hello") })
+}

@@ -55,6 +55,9 @@ type Ext struct {
 	// Sandbox is the E2B account chiefs' computers are made in, for orgs that bring no E2B key; nil
 	// when the server has none.
 	Sandbox *sandbox.E2B
+	// Off stops this server running chiefs: it still makes, changes, and lists them, and others run
+	// them, so a server of their own can take the work.
+	Off bool
 	// HTTP is the client for model calls (default http.DefaultClient).
 	HTTP *http.Client
 	// TurnTimeout bounds the work one message sets off (default 20 minutes).
@@ -257,7 +260,7 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 // Run implements extensions.Background: it runs every chief of every org, on whichever server gets to
 // each first, until ctx ends.
 func (e *Ext) Run(ctx context.Context) {
-	if !e.ready {
+	if !e.ready || e.Off {
 		return
 	}
 	t := time.NewTicker(e.every())
@@ -455,6 +458,9 @@ func (e *Ext) handleList(w http.ResponseWriter, _ *http.Request, c extensions.Ca
 
 // waitRunning waits a moment for this server to have a chief up.
 func (e *Ext) waitRunning(ctx context.Context, org, name string, d time.Duration) {
+	if e.Off {
+		return // another server runs it
+	}
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		if r := e.runner(org, name); r != nil {

@@ -284,7 +284,9 @@ type ServerConfig struct {
 	// ChiefKey is a model key for the chiefs of staff of orgs that bring none; without it, every
 	// org brings its own. ChiefProvider, ChiefModel, and ChiefBaseURL say what it
 	// is a key for, when the key alone does not.
-	ChiefKey      string
+	ChiefKey string
+	// ChiefsOff stops this server running chiefs of staff, for a server of their own to run them.
+	ChiefsOff     bool
 	ChiefProvider string
 	ChiefModel    string
 	ChiefBaseURL  string
@@ -392,6 +394,13 @@ func LoadServerConfig() (ServerConfig, error) {
 		if cfg.MessageDays, err = strconv.Atoi(v); err != nil || cfg.MessageDays < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
 		}
+	}
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEFS"))); v {
+	case "", "on":
+	case "off":
+		cfg.ChiefsOff = true
+	default:
+		return cfg, fmt.Errorf("CONTEXT_DROP_CHIEFS is on or off, got %q", v)
 	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {

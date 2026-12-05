@@ -93,6 +93,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
+  CONTEXT_DROP_CHIEFS                off keeps this server from running chiefs of staff, for another to run them (default on)
   CONTEXT_DROP_CHIEF_KEY             a model API key for the chiefs of orgs that bring none (unset: every
                                      org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
   CONTEXT_DROP_CHIEF_PROVIDER        whose key that is, when the key does not show it
@@ -299,7 +300,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 
 // newChief is the extension that runs orgs' chiefs of staff, which an org has none of until it makes one.
 func newChief(cfg config.ServerConfig) *chief.Ext {
-	ext := &chief.Ext{Key: cfg.ChiefKey, Default: chief.Model{Provider: cfg.ChiefProvider, Model: cfg.ChiefModel, BaseURL: cfg.ChiefBaseURL}}
+	ext := &chief.Ext{Off: cfg.ChiefsOff, Key: cfg.ChiefKey, Default: chief.Model{Provider: cfg.ChiefProvider, Model: cfg.ChiefModel, BaseURL: cfg.ChiefBaseURL}}
 	if cfg.E2BKey != "" {
 		ext.Sandbox = &sandbox.E2B{Key: cfg.E2BKey, Template: cfg.E2BTemplate}
 	}
