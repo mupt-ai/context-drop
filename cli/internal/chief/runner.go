@@ -66,15 +66,15 @@ func (r *runner) state() (up bool, failed string) {
 func (r *runner) run(ctx context.Context) {
 	defer close(r.done)
 	for ctx.Err() == nil {
-		if _, err := r.e.get(r.org, r.name); errors.Is(err, errNoChief) {
-			return // removed: hosting it again would list it
-		}
 		hctx, stop := context.WithCancel(ctx)
-		h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
-		if err == nil {
-			r.serve(hctx, h)
-		} else if !errors.Is(err, extensions.ErrHeld) {
-			r.e.host.Log().Warn("chief", "org", r.org, "chief", r.name, "err", err)
+		// A chief that is gone is not hosted again, which would list it; sync stops this runner soon.
+		if _, err := r.e.get(r.org, r.name); !errors.Is(err, errNoChief) {
+			h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
+			if err == nil {
+				r.serve(hctx, h)
+			} else if !errors.Is(err, extensions.ErrHeld) {
+				r.e.host.Log().Warn("chief", "org", r.org, "chief", r.name, "err", err)
+			}
 		}
 		stop()
 		select {

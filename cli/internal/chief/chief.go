@@ -316,7 +316,7 @@ func (e *Ext) sync(ctx context.Context) {
 	for _, r := range stopped {
 		r.stop()
 		// A server that tried to host the chief while it was being removed may have listed it again.
-		e.host.Unhost(r.org, Machine(r.name))
+		e.unhost(r.org, r.name)
 	}
 }
 
@@ -496,7 +496,7 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 	if run != nil {
 		run.stop()
 	}
-	e.host.Unhost(org, Machine(name))
+	e.unhost(org, name)
 	if gone.Box != "" {
 		e.throwAway(org, *gone, gone.Box)
 	}
@@ -507,6 +507,13 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 	}
 	e.wake()
 	return true, nil
+}
+
+// unhost takes a chief that is gone off the org's agent list, unless it has been made again meanwhile.
+func (e *Ext) unhost(org, name string) {
+	if _, err := e.get(org, name); errors.Is(err, errNoChief) {
+		e.host.Unhost(org, Machine(name))
+	}
 }
 
 // throwAway kills a chief's computer, in the E2B account c had it in.
