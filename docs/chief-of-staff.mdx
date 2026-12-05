@@ -4,7 +4,7 @@ description: "Agents on the server that are always on, for the org or for one pe
 icon: "tower-broadcast"
 ---
 
-A chief of staff is an agent that lives on the org's server, not on anyone's computer. It runs on [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), so its conversation is one persistent session, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
+A chief of staff is an agent that lives on the org's server, not on anyone's computer. Its conversation is one persistent session kept in the server's database, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
 
 ```sh
 context-drop chief create ops              # the org's
@@ -93,43 +93,21 @@ Each chief is an agent like any other: `chief-NAME/pi-…` in `context-drop list
 
 ## What it keeps
 
-pi-durable commits every step to the chief's storage before it shows: the message, each model request, each tool call.
+A chief keeps nothing on a server but what is in the database. Its conversation is a log there: each message to it, each answer of its model, and each tool's result, added as it happens. A turn loads the log, asks the model, runs the tools the model calls, and adds each step. No process stays up between messages.
 
-- **Its conversation.** One session per chief, for as long as the chief is kept.
-- **A message in progress.** If the server, or the chief's process, stops in the middle of one, the next start carries on from the last step committed. A model request that was cut off is sent again. A read that was cut off runs again. Anything else that was cut off, a message or a command on its computer, is not run twice: the model is told it was interrupted and decides.
-
-The conversation is kept in the server's database, not on the server's disk. The server writes each commit to its database before the chief's process makes it to its own storage, a SQLite file under `CONTEXT_DROP_CHIEF_DIR`. So that file is only one server's working copy:
-
-- A server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning.
-- Servers that share a database hand a chief to each other; the next one carries on from the last commit.
+- **Its conversation.** One log per chief, for as long as the chief is kept. The model is shown the newest part that fits (about 400 KB), and older turns are cut from the log.
+- **A message in progress.** If the server stops in the middle of one, the next server to run the chief carries on from the last step in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides.
+- **Any server.** A server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a chief to each other.
 
 ## The server's side
 
-The server runs each chief as a process of its own, started on the first message and stopped after ten idle minutes. It runs in [Deno](https://deno.com)'s sandbox, as mods do. The process can:
-
-- read pi-durable, and read and write its own directory;
-- reach the server and the model's API.
-
-It cannot run a program, read the server's files or another chief's directory, or reach any other address. Its tools are calls to the server, which runs them; the E2B key stays on the server.
-
-The Docker image has Deno and pi-durable. Elsewhere, with Deno installed:
-
-```sh
-context-drop-server install-pi-durable /opt/pi-durable
-export CONTEXT_DROP_PI_DURABLE=/opt/pi-durable
-```
-
-That installs the versions the server was built with, checks every package against its checksum, and runs no package's install script.
+The server calls each chief's model itself, with the chief's key, and runs each tool the model calls after checking it against what the chief was given. No third-party code runs on the server for a chief, and its only compute of its own is its E2B computer.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CONTEXT_DROP_PI_DURABLE` | unset | Where pi-durable is installed. |
-| `CONTEXT_DROP_DENO` | `deno` on PATH | The Deno executable, which mods use too. |
 | `CONTEXT_DROP_CHIEF_KEY` | unset | A model key for orgs that bring none. Unset, every chief brings its own. |
 | `CONTEXT_DROP_CHIEF_PROVIDER`, `_MODEL` | from the key | Whose key that is, and the model. |
 | `CONTEXT_DROP_CHIEF_BASE_URL` | unset | An OpenAI-compatible endpoint the key is for, instead of a provider. |
-| `CONTEXT_DROP_CHIEF_DIR` | `<data dir>/chief` | Each chief's working copy of its storage. |
-| `CONTEXT_DROP_CHIEF_MAX` | `4` | Chiefs the server runs at once, a process each. One more chief's message waits for another's to go idle. |
 | `CONTEXT_DROP_E2B_KEY` | unset | An E2B key for chiefs' computers, for chiefs with no key of their own. |
 | `CONTEXT_DROP_E2B_TEMPLATE` | `base` | The E2B template their computers are made from. |
 
@@ -140,5 +118,4 @@ It works the same on a [tailnet](/server#on-a-tailnet): a chief's machine is the
 - A chief cannot start or stop the org's agents, and does not answer `send --ask`.
 - A personal chief knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal chief posted in reaches it whoever they are.
 - With `CONTEXT_DROP_CHIEF_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
-- pi-durable is experimental, and its API changes between releases: the server pins 1.7.0.
-- A server with no file of the conversation starts from a whole copy the database keeps, saved after every message. Past 64 MB the copy is no longer saved, and such a server replays every commit since the last one, which is slow.
+- A conversation is not summarized: when it outgrows what the model is shown, the oldest turns are cut.

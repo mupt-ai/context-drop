@@ -281,11 +281,6 @@ type ServerConfig struct {
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
-	// PiDurable is the directory pi-durable is installed in (the one holding its node_modules). Orgs'
-	// chiefs of staff run on it, in Deno: without it, no org can have one.
-	PiDurable string
-	// ChiefDir holds each chief of staff's storage; empty puts it under DataDir.
-	ChiefDir string
 	// ChiefKey is a model key for the chiefs of staff of orgs that bring none; without it, every
 	// org brings its own. ChiefProvider, ChiefModel, and ChiefBaseURL say what it
 	// is a key for, when the key alone does not.
@@ -293,8 +288,6 @@ type ServerConfig struct {
 	ChiefProvider string
 	ChiefModel    string
 	ChiefBaseURL  string
-	// ChiefMax is how many chiefs' hosts the server runs at once; 0 uses the default.
-	ChiefMax int
 	// E2BKey is the E2B account chiefs' computers are made in, for orgs that bring no E2B key of their
 	// own; without it, a chief has a computer only when its org brings a key. E2BTemplate is the E2B
 	// template they are made from; empty is E2B's base image.
@@ -334,9 +327,7 @@ func LoadServerConfig() (ServerConfig, error) {
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
 		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
-		PiDurable:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_PI_DURABLE")),
 
-		ChiefDir:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_DIR")),
 		ChiefKey:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_KEY")),
 		ChiefProvider: strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_PROVIDER")),
 		ChiefModel:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_MODEL")),
@@ -400,11 +391,6 @@ func LoadServerConfig() (ServerConfig, error) {
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MESSAGE_DAYS")); v != "" {
 		if cfg.MessageDays, err = strconv.Atoi(v); err != nil || cfg.MessageDays < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
-		}
-	}
-	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_MAX")); v != "" {
-		if cfg.ChiefMax, err = strconv.Atoi(v); err != nil || cfg.ChiefMax < 1 {
-			return cfg, fmt.Errorf("CONTEXT_DROP_CHIEF_MAX must be a whole number of chiefs of staff, 1 or more, got %q", v)
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {

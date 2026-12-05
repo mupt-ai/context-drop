@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -12,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,252 +24,141 @@ import (
 	"contextdrop.dev/context-drop/internal/sandbox"
 )
 
-// A chief of staff's tests run it with a stand-in for its host (host.mjs on pi-durable): this test
-// binary, started again with FAKE_HOST set, speaking the host's JSON lines. It has no model. It does
-// what a model would be told to: it answers a Slack message with message_slack and an agent with
-// message_agent, and does what a message spells out ("run: CMD", "post in TO: TEXT", "list agents"),
-// through the same /chief/tool calls the real tools make, with the credential the server gave it. What
-// a spelled-out tool says back goes in its transcript. Like pi-durable it keeps the conversation in its
-// storage, commits a message before it works on it, and takes a message submitted twice as one. Like
-// host.mjs it sends each commit to the server before it makes it to its file, and opens the file as
-// the server says.
+// A chief of staff's tests run it against a stand-in for its model: an HTTP transport that answers
+// Anthropic's Messages API, the key being "sk-ant-…". It has no intelligence. It does what a model would
+// be told to: it answers a Slack message with message_slack and an agent with message_agent, and does
+// what a message spells out ("run: CMD", "post in TO: TEXT", "list agents"), by calling the tool, and
+// says what the tool said back as "tool NAME: RESULT". Every other message is answered "handled: TEXT".
+// The server runs each tool call, as it does for a real model's.
 
-func TestMain(m *testing.M) {
-	if os.Getenv("FAKE_HOST") != "" {
-		fakeHost(os.Args[1:])
-		return
-	}
-	os.Exit(m.Run())
+type fakeModel struct {
+	// stall makes the model hang, once, on a message that says "stall once", as when the server running
+	// the chief is stopped in the middle of it. stalled is closed when it does.
+	stall   bool
+	stalled chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	n       int
 }
 
-// fakeHostPath writes the launcher the server runs as Deno.
-func fakeHostPath(t *testing.T) string {
-	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "deno")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nFAKE_HOST=1 exec '"+self+"' \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return path
+var (
+	channelRE = regexp.MustCompile(`(?m)^channel: (\S+)$`)
+	threadRE  = regexp.MustCompile(`(?m)^thread: (\S+)$`)
+	fromAgent = regexp.MustCompile(`From agent (\S+)\.`)
+	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
+)
+
+type block struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	ToolUseID string          `json:"tool_use_id"`
+	Content   string          `json:"content"`
+	Input     json.RawMessage `json:"input"`
 }
 
-// fakeRow is one line of the stand-in's storage: a message, or that the message ID is answered. Each is
-// one commit, Seq, named Commit.
-type fakeRow struct {
-	Seq    int64  `json:"seq"`
-	Commit string `json:"commit"`
-	ID     string `json:"id,omitempty"`
-	Role   string `json:"role"`
-	Text   string `json:"text,omitempty"`
+// content reads a message's content, which is a string or blocks.
+func content(raw json.RawMessage) []block {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return []block{{Type: "text", Text: text}}
+	}
+	var blocks []block
+	_ = json.Unmarshal(raw, &blocks)
+	return blocks
 }
 
-// fakeLine is one line from the server.
-type fakeLine struct {
-	Type, ID, Text, Path, Error string
-	Replace                     *string
-	Entries                     []struct {
-		Seq      int64
-		ID, Data string
+func (f *fakeModel) RoundTrip(req *http.Request) (*http.Response, error) {
+	reply := func(code int, v any) (*http.Response, error) {
+		raw, _ := json.Marshal(v)
+		return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw)), Request: req}, nil
 	}
-}
-
-func fakeHost(args []string) {
-	key := ""
-	for _, name := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "CONTEXT_DROP_MODEL_KEY"} {
-		key += os.Getenv(name)
+	if strings.Contains(req.Header.Get("x-api-key"), "wrong") {
+		return reply(401, map[string]any{"type": "error", "error": map[string]any{"type": "authentication_error", "message": "invalid x-api-key"}})
 	}
-	if slices.Contains(args, "--check") {
-		// The one prompt that tries a model before a chief is made.
-		if strings.Contains(key, "wrong") {
-			fmt.Fprintln(os.Stderr, `model_error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)
-			os.Exit(1)
-		}
-		return
+	var in struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
 	}
-	store, given := os.Getenv("CHIEF_STORE"), strings.Split(os.Getenv("CHIEF_TOOLS"), ",")
-	out := json.NewEncoder(os.Stdout)
-	in := bufio.NewReader(os.Stdin)
-	// next returns the server's next line of one type, or of any; lines passed over are kept for later.
-	var later []fakeLine
-	next := func(kind string) fakeLine {
-		if kind == "" && len(later) > 0 {
-			line := later[0]
-			later = later[1:]
-			return line
-		}
-		for {
-			raw, err := in.ReadBytes('\n')
-			if err != nil {
-				os.Exit(0) // the server is gone
+	if err := json.NewDecoder(req.Body).Decode(&in); err != nil || len(in.Messages) == 0 {
+		return reply(400, map[string]any{"error": map[string]any{"message": "bad request"}})
+	}
+	given := map[string]bool{}
+	for _, t := range in.Tools {
+		given[t.Name] = true
+	}
+	say := func(text string) (*http.Response, error) {
+		return reply(200, map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}})
+	}
+	// said is the last line of the last message a person or agent sent, and full all of it.
+	said, full, tool := "", "", ""
+	var result *block
+	for _, m := range in.Messages {
+		for _, b := range content(m.Content) {
+			switch {
+			case m.Role == "user" && b.Type == "text":
+				full = b.Text
+				said = b.Text[strings.LastIndex(b.Text, "\n")+1:]
+			case m.Role == "assistant" && b.Type == "tool_use":
+				tool = b.Name
 			}
-			var line fakeLine
-			if json.Unmarshal(raw, &line) != nil {
-				continue
-			}
-			if kind == "" || line.Type == kind {
-				return line
-			}
-			later = append(later, line)
 		}
 	}
-	write := func(row fakeRow) {
-		f, err := os.OpenFile(store, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			os.Exit(1)
-		}
-		defer f.Close()
-		_ = json.NewEncoder(f).Encode(row)
-	}
-	// The file is opened as the server says: replaced when it is not the log's, then brought up to it.
-	var rows []fakeRow
-	for restored := false; ; restored = true {
-		rows = nil
-		if raw, err := os.ReadFile(store); err == nil {
-			for _, line := range bytes.Split(raw, []byte("\n")) {
-				var row fakeRow
-				if json.Unmarshal(line, &row) == nil && row.Role != "" {
-					rows = append(rows, row)
-				}
-			}
-		}
-		var last fakeRow
-		if len(rows) > 0 {
-			last = rows[len(rows)-1]
-		}
-		_ = out.Encode(map[string]any{"type": "open", "seq": last.Seq, "id": last.Commit, "restored": restored})
-		opened := next("opened")
-		if opened.Error != "" {
-			os.Exit(1)
-		}
-		if opened.Replace != nil {
-			_ = os.Remove(store)
-			if *opened.Replace != "" {
-				_ = os.Rename(*opened.Replace, store)
-			}
-			continue
-		}
-		for _, e := range opened.Entries {
-			var row fakeRow
-			_ = json.Unmarshal([]byte(e.Data), &row)
-			rows = append(rows, row)
-			write(row)
-		}
-		break
-	}
-	commit := func(row fakeRow) {
-		if len(rows) > 0 {
-			row.Seq = rows[len(rows)-1].Seq
-		}
-		row.Seq, row.Commit = row.Seq+1, fmt.Sprint(time.Now().UnixNano())
-		data, _ := json.Marshal(row)
-		_ = out.Encode(map[string]any{"type": "commit", "seq": row.Seq, "id": row.Commit, "data": string(data)})
-		if next("committed").Error != "" {
-			os.Exit(1)
-		}
-		rows = append(rows, row)
-		write(row)
-	}
-	has := func(id, role string) bool {
-		return slices.ContainsFunc(rows, func(r fakeRow) bool { return r.ID == id && r.Role == role })
-	}
-	// tool calls one of the chief's tools as host.mjs does, when it was given it, and says what came back.
-	tool := func(name string, args map[string]any) string {
-		if !slices.Contains(given, name) {
-			return "no such tool"
-		}
-		raw, _ := json.Marshal(map[string]any{"tool": name, "args": args})
-		req, _ := http.NewRequest("POST", os.Getenv("CONTEXT_DROP_API")+"/v1/"+os.Getenv("CONTEXT_DROP_ORG")+"/chief/tool", bytes.NewReader(raw))
-		req.Header.Set("Authorization", "Bearer "+os.Getenv("CONTEXT_DROP_TOKEN"))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return err.Error()
-		}
-		defer resp.Body.Close()
-		var res struct {
-			Text  string `json:"text"`
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.NewDecoder(resp.Body).Decode(&res)
-		if res.Error.Message != "" {
-			return "refused: " + res.Error.Message
-		}
-		return res.Text
-	}
-	channel := regexp.MustCompile(`(?m)^channel: (\S+)$`)
-	thread := regexp.MustCompile(`(?m)^thread: (\S+)$`)
-	fromAgent := regexp.MustCompile(`From agent (\S+)\.`)
-	postIn := regexp.MustCompile(`^post in (\S+): (.*)$`)
-	_ = out.Encode(map[string]string{"type": "ready"})
-	for {
-		cmd := next("")
-		switch cmd.Type {
-		case "stop":
-			return
-		case "read":
-			entries := []map[string]string{}
-			for _, r := range rows {
-				if r.Role == "user" || r.Role == "assistant" {
-					entries = append(entries, map[string]string{"role": r.Role, "text": r.Text, "time": time.Now().UTC().Format(time.RFC3339)})
-				}
-			}
-			_ = out.Encode(map[string]any{"type": "entries", "id": cmd.ID, "entries": entries})
-		case "snapshot":
-			raw, _ := os.ReadFile(store)
-			_ = os.WriteFile(cmd.Path, raw, 0o600)
-			var seq int64
-			if len(rows) > 0 {
-				seq = rows[len(rows)-1].Seq
-			}
-			_ = out.Encode(map[string]any{"type": "snapshot", "id": cmd.ID, "seq": seq})
-		case "submit":
-			// A message the storage already holds was committed by an earlier host, which did not finish it.
-			fresh := !has(cmd.ID, "user")
-			if fresh {
-				commit(fakeRow{ID: cmd.ID, Role: "user", Text: cmd.Text})
-			}
-			said := cmd.Text[strings.LastIndex(cmd.Text, "\n")+1:]
-			if said == "stall once" && fresh {
-				_ = os.WriteFile("stalled", nil, 0o600)
-				continue // the host that takes this message never finishes it, as when its server is stopped
-			}
-			if said == "die once" && fresh {
-				os.Exit(1) // the host that takes this message dies in the middle of it
-			}
-			if said == "lose the disk once" && fresh {
-				// The host dies in the middle of the message and its file goes with it, as when a server
-				// with no lasting disk stops without warning.
-				_ = os.Remove(store)
-				os.Exit(1)
-			}
-			if !has(cmd.ID, "done") {
-				switch m := postIn.FindStringSubmatch(said); {
-				case strings.HasPrefix(said, "run: "):
-					commit(fakeRow{Role: "assistant", Text: "tool bash: " + tool("bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")})})
-				case m != nil:
-					commit(fakeRow{Role: "assistant", Text: "tool message_slack: " + tool("message_slack", map[string]any{"to": m[1], "text": m[2]})})
-				case said == "list agents":
-					commit(fakeRow{Role: "assistant", Text: "tool list_agents: " + tool("list_agents", map[string]any{})})
-				case channel.MatchString(cmd.Text):
-					args := map[string]any{"to": channel.FindStringSubmatch(cmd.Text)[1], "text": "you said: " + said}
-					if m := thread.FindStringSubmatch(cmd.Text); m != nil {
-						args["thread"] = m[1]
-					}
-					tool("message_slack", args)
-				case fromAgent.MatchString(cmd.Text):
-					tool("message_agent", map[string]any{"id": fromAgent.FindStringSubmatch(cmd.Text)[1], "text": "you said: " + said})
-				}
-				commit(fakeRow{Role: "assistant", Text: "handled: " + said})
-				commit(fakeRow{ID: cmd.ID, Role: "done"})
-			}
-			_ = out.Encode(map[string]string{"type": "settled", "id": cmd.ID})
+	last := in.Messages[len(in.Messages)-1]
+	for _, b := range content(last.Content) {
+		if b.Type == "tool_result" {
+			b := b
+			result = &b
 		}
 	}
+	if result != nil {
+		if strings.HasPrefix(said, "run: ") || postInRE.MatchString(said) || said == "list agents" {
+			return say("tool " + tool + ": " + result.Content)
+		}
+		return say("handled: " + said)
+	}
+	use := func(name string, args map[string]any) (*http.Response, error) {
+		if !given[name] {
+			return say("tool " + name + ": no such tool")
+		}
+		f.mu.Lock()
+		f.n++
+		id := fmt.Sprintf("toolu_%d", f.n)
+		f.mu.Unlock()
+		return reply(200, map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": args}}})
+	}
+	if said == "stall once" && f.stall {
+		stalled := false
+		f.once.Do(func() { stalled = true })
+		if stalled {
+			close(f.stalled)
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+	}
+	switch m := postInRE.FindStringSubmatch(said); {
+	case strings.HasPrefix(said, "run: "):
+		return use("bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")})
+	case m != nil:
+		return use("message_slack", map[string]any{"to": m[1], "text": m[2]})
+	case said == "list agents":
+		return use("list_agents", map[string]any{})
+	case channelRE.MatchString(full):
+		args := map[string]any{"to": channelRE.FindStringSubmatch(full)[1], "text": "you said: " + said}
+		if m := threadRE.FindStringSubmatch(full); m != nil {
+			args["thread"] = m[1]
+		}
+		return use("message_slack", args)
+	case fromAgent.MatchString(full):
+		return use("message_agent", map[string]any{"id": fromAgent.FindStringSubmatch(full)[1], "text": "you said: " + said})
+	}
+	return say("handled: " + said)
 }
 
 // staffed is an org on Slack whose server can run chiefs of staff, with one laptop agent.
@@ -280,12 +167,11 @@ type staffed struct {
 	slack  *fakeSlack
 	laptop *fakeMachine
 	c      pool.Client
-	// dir is where the server keeps chiefs' storage.
-	dir string
 }
 
-func newChief(t *testing.T, dir string) *chief.Ext {
-	return &chief.Ext{Deno: fakeHostPath(t), Runtime: t.TempDir(), Dir: dir, Every: 20 * time.Millisecond}
+// newChief is a chief extension whose model is the stand-in.
+func newChief(t *testing.T, _ string) *chief.Ext {
+	return &chief.Ext{Every: 20 * time.Millisecond, HTTP: &http.Client{Transport: &fakeModel{}}}
 }
 
 func staffedOrg(t *testing.T, exts ...*chief.Ext) *staffed {
@@ -306,7 +192,7 @@ func staffedOrg(t *testing.T, exts ...*chief.Ext) *staffed {
 	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
-	return &staffed{org: o, slack: fs, laptop: laptop, c: c, dir: ch.Dir}
+	return &staffed{org: o, slack: fs, laptop: laptop, c: c}
 }
 
 // create makes a chief of staff from c, with a key of the org's own unless the settings name one, and
@@ -802,76 +688,28 @@ func handledOnce(c pool.Client, agent, text string) bool {
 
 func TestAMessageAServerStoppedInTheMiddleOfIsCarriedOnByTheNext(t *testing.T) {
 	store := testStore(t)
-	dir := t.TempDir()
-	first := newOrgOn(t, store, newChief(t, dir))
+	stalling := &fakeModel{stall: true, stalled: make(chan struct{})}
+	one := newChief(t, "")
+	one.HTTP = &http.Client{Transport: stalling}
+	first := newOrgOn(t, store, one)
 	c := first.join(&fakeMachine{name: "laptop"})
 	ctx := context.Background()
 	agent := staff(t, c)
 	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the host to be in the middle of the message", func() bool {
-		_, err := os.Stat(filepath.Join(dir, "acme", "ops", "stalled"))
-		return err == nil
-	})
+	select {
+	case <-stalling.stalled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the model was never asked")
+	}
 	first.stop()
 
-	// The next server has a disk of its own: what the first had committed of the message comes with
-	// the storage, so the message is carried on with, not begun again.
-	second := newOrgOn(t, store, newChief(t, t.TempDir()))
+	// The next server has nothing of the first's: the message and what the first had of it are in the
+	// database, so the message is carried on with, not begun again.
+	second := newOrgOn(t, store, newChief(t, ""))
 	c.Server = second.srv.URL
 	waitFor(t, "the next server to finish the message", func() bool { return handledOnce(c, agent, "stall once") })
-}
-
-func TestAHostThatDiesInTheMiddleOfAMessageIsStartedAgainAndFinishesIt(t *testing.T) {
-	o := newOrg(t, newChief(t, t.TempDir()))
-	c := o.join(&fakeMachine{name: "laptop"})
-	agent := staff(t, c)
-	if _, err := c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "die once"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "a new host to finish the message", func() bool { return handledOnce(c, agent, "die once") })
-}
-
-func TestAMessageWhoseHostAndDiskAreLostInTheMiddleOfItIsCarriedOnFromTheDatabase(t *testing.T) {
-	o := newOrg(t, newChief(t, t.TempDir()))
-	c := o.join(&fakeMachine{name: "laptop"})
-	ctx := context.Background()
-	agent := staff(t, c)
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "earlier"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the first message to be finished", func() bool { return handledOnce(c, agent, "earlier") })
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "lose the disk once"}); err != nil {
-		t.Fatal(err)
-	}
-	// No copy was saved since the message came, and the file is gone: the commits the server kept are
-	// all the next host has of it, on top of the copy saved after the message before.
-	waitFor(t, "a new host to finish the message", func() bool {
-		return handledOnce(c, agent, "lose the disk once") && handledOnce(c, agent, "earlier")
-	})
-}
-
-func TestAServerAtItsLimitOfHostsGivesAnIdleChiefsPlaceToTheNext(t *testing.T) {
-	ext := newChief(t, t.TempDir())
-	ext.Max = 1
-	o := newOrg(t, ext)
-	c := o.join(&fakeMachine{name: "laptop"})
-	ctx := context.Background()
-	answered := func(name, text string) {
-		t.Helper()
-		var st chief.Status
-		if err := c.Post(ctx, "chief/create", chief.Settings{Name: name, Key: "sk-ant-right"}, &st); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: st.Agent}, Text: text}); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, name+" to finish its message", func() bool { return handledOnce(c, st.Agent, text) })
-	}
-	// The first chief's host stays up, idle, after its message; the second chief's message needs its place.
-	answered("ops", "first")
-	answered("releases", "second")
 }
 
 func TestAHostedMachinesCredentialEndsWithItsHosting(t *testing.T) {

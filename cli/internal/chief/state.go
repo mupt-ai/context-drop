@@ -1,12 +1,8 @@
 package chief
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"encoding/base64"
 	"errors"
-	"io"
 	"math"
 	"slices"
 	"strings"
@@ -148,69 +144,12 @@ func (e *Ext) change(org string, fn func(*orgState) error) error {
 	return err
 }
 
-// logName is the log a chief's commits are kept in, and sessionName where the copy of its storage is.
-// They are apart from the org's state so that reading its chiefs does not read their conversations.
-func logName(chief string) string     { return Name + "-log/" + chief }
-func sessionName(chief string) string { return Name + "-session/" + chief }
+// logName is the log a chief's conversation is kept in, apart from the org's state so that reading its
+// chiefs does not read their conversations.
+func logName(chief string) string { return Name + "-log/" + chief }
 
-// maxSession is the largest storage copied to the database, in bytes.
-const maxSession = 64 << 20
-
-// snapshot is a whole copy of a chief's pi-durable storage, which a server with no file of its own
-// starts from, so the log of commits need go back no further.
-type snapshot struct {
-	// Data is the SQLite database, gzipped and base64-encoded.
-	Data string `json:"data,omitempty"`
-	// Seq is the commit the copy holds.
-	Seq int64     `json:"seq,omitempty"`
-	At  time.Time `json:"at,omitzero"`
-}
-
-func (e *Ext) saveSession(org, name string, file []byte, seq int64) error {
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(file); err != nil {
-		return err
-	}
-	if err := zw.Close(); err != nil {
-		return err
-	}
-	var snap snapshot
-	return e.host.Update(context.Background(), sessionName(name), org, &snap, func() error {
-		snap = snapshot{Data: base64.StdEncoding.EncodeToString(buf.Bytes()), Seq: seq, At: time.Now().UTC()}
-		return nil
-	})
-}
-
-// loadSession returns the saved copy of a chief's storage and the commit it holds, or nil when there is
-// none.
-func (e *Ext) loadSession(org, name string) ([]byte, int64, error) {
-	var snap snapshot
-	if ok, err := e.host.Get(sessionName(name), org, &snap); err != nil || !ok || snap.Data == "" {
-		return nil, 0, err
-	}
-	raw, err := base64.StdEncoding.DecodeString(snap.Data)
-	if err != nil {
-		return nil, 0, err
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return nil, 0, err
-	}
-	file, err := io.ReadAll(io.LimitReader(zr, maxSession))
-	return file, snap.Seq, err
-}
-
-// forgetSession deletes a chief's conversation: the saved copy and the log.
+// forgetSession deletes a chief's conversation.
 func (e *Ext) forgetSession(org, name string) error {
-	var snap snapshot
-	err := e.host.Update(context.Background(), sessionName(name), org, &snap, func() error {
-		snap = snapshot{}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
 	return e.host.Trim(logName(name), org, math.MaxInt64)
 }
 

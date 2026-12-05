@@ -189,9 +189,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		return Model{}, "", false
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-	l := e.launch(org, name)
-	l.Model, l.Key = model, key
-	if err := l.check(r.Context()); err != nil {
+	if err := e.check(r.Context(), model, key); err != nil {
 		extensions.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
 		return Model{}, "", false
 	}
@@ -218,7 +216,7 @@ func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensions.Cal
 }
 
 func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) || !e.available(w) {
+	if !extensions.MachinesOnly(w, c) {
 		return
 	}
 	var in Settings
@@ -287,7 +285,7 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 }
 
 func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) || !e.available(w) {
+	if !extensions.MachinesOnly(w, c) {
 		return
 	}
 	var in Settings
@@ -355,10 +353,6 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		return
 	}
 	e.forget(c.Org)
-	// A running one starts again with its new settings before its next message.
-	if run := e.runner(c.Org, in.Name); run != nil {
-		run.reload()
-	}
 	e.answer(w, c.Org, in.Name)
 }
 
@@ -404,15 +398,6 @@ func (e *Ext) answer(w http.ResponseWriter, org, name string) {
 		return
 	}
 	extensions.WriteJSON(w, http.StatusOK, e.status(org, cur))
-}
-
-// available refuses a request on a server that cannot run a chief of staff.
-func (e *Ext) available(w http.ResponseWriter) bool {
-	if !e.can() {
-		extensions.WriteError(w, http.StatusNotImplemented, "unsupported", "this server cannot run a chief of staff: it has no pi-durable (set CONTEXT_DROP_PI_DURABLE, or use the server's Docker image)")
-		return false
-	}
-	return true
 }
 
 func mapValues[K comparable, V any](m map[K]V) []V {

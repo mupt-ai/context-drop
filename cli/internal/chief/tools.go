@@ -20,10 +20,9 @@ import (
 	"contextdrop.dev/context-drop/internal/sandbox"
 )
 
-// A chief's tools run here, not in its host: the host's tools each call /chief/tool with the credential
-// of the machine the chief runs on, and the server checks every call against what the chief was given
-// before it does anything. The host never holds a key but the model's: its computer is reached from
-// here, with the server's or the org's E2B key.
+// A chief's tools run here, and the server checks every call against what the chief was given before it
+// does anything. Its computer is reached from here, with the server's or the org's E2B key; the chief
+// itself never holds a key.
 
 // tool is one call of a tool, as the host sends it.
 type tool struct {

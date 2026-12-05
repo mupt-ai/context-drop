@@ -4,7 +4,7 @@
 // A chief of staff works for the org or for one person. Whoever makes it chooses what it is given: the
 // machines whose agents it reads and messages, whether it messages anyone in the org or only its person,
 // the Slack channels it posts in and reads, its tools, and whether it has a computer of its own (an E2B
-// sandbox). Each runs on pi-durable, Pi's durable agent harness (see host.go), as one more agent in the
+// sandbox). Each thinks by calling its model's API itself (see loop.go), as one more agent in the
 // org, `chief-<name>/pi-…`, listed, read, and messaged like any other. What people say to the org's
 // Slack app goes to one: a DM to the person's own chief when they have one, and anything else to the
 // org's front chief. It reaches the org only through its tools, each checked here against what it was
@@ -21,8 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -50,11 +48,6 @@ func AgentID(org, name string) string { return Machine(name) + "/" + Session(org
 
 // Ext runs the chiefs of staff of every org.
 type Ext struct {
-	// Deno is the Deno executable hosts run in, and Runtime the directory pi-durable is installed in.
-	// Without both, no org can have a chief of staff.
-	Deno, Runtime string
-	// Dir holds each chief's storage, under its org's name and its own.
-	Dir string
 	// Default is the model for chiefs whose org brings no key of its own, and Key its key. Without a
 	// key, every org brings its own.
 	Default Model
@@ -62,12 +55,8 @@ type Ext struct {
 	// Sandbox is the E2B account chiefs' computers are made in, for orgs that bring no E2B key; nil
 	// when the server has none.
 	Sandbox *sandbox.E2B
-	// Max is how many chiefs' hosts this server runs at once (default 4). A message that would start
-	// one more waits for another chief's to go idle.
-	Max int
-	// IdleAfter is how long a host stays up with nothing to do (default 10 minutes); its storage is on
-	// disk, so the next message starts it again.
-	IdleAfter time.Duration
+	// HTTP is the client for model calls (default http.DefaultClient).
+	HTTP *http.Client
 	// TurnTimeout bounds the work one message sets off (default 20 minutes).
 	TurnTimeout time.Duration
 	// Every is how often the orgs' chiefs are read again, to pick up what another server changed
@@ -77,7 +66,6 @@ type Ext struct {
 	host  extensions.Host
 	ready bool
 	kick  chan struct{}
-	slots chan struct{} // one for each running host
 
 	mu      sync.Mutex
 	runners map[string]*runner // by org and chief, as runnerKey makes them
@@ -109,11 +97,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	e.kick = make(chan struct{}, 1)
 	e.runners = map[string]*runner{}
 	e.cache = map[string]cached{}
-	if e.Max <= 0 {
-		e.Max = 4
-	}
-	e.slots = make(chan struct{}, e.Max)
-	if e.can() && e.Key != "" {
+	if e.Key != "" {
 		var err error
 		if e.Default, err = e.Default.complete(e.Key); err != nil {
 			return fmt.Errorf("the server's model for chiefs of staff: %w", err)
@@ -126,13 +110,6 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/chief/tool", h.Authed(e.handleTool))
 	e.ready = true
 	return nil
-}
-
-func (e *Ext) idleAfter() time.Duration {
-	if e.IdleAfter > 0 {
-		return e.IdleAfter
-	}
-	return 10 * time.Minute
 }
 
 func (e *Ext) turnTimeout() time.Duration {
@@ -148,9 +125,6 @@ func (e *Ext) every() time.Duration {
 	}
 	return 10 * time.Second
 }
-
-// can reports whether this server has what a chief runs on.
-func (e *Ext) can() bool { return e.Deno != "" && e.Runtime != "" }
 
 // recent returns the org's chiefs as read at most a few seconds ago: another server may have changed
 // them, and a few seconds of the old answer does no harm.
@@ -181,7 +155,7 @@ func (e *Ext) forget(org string) {
 // Front implements extensions.Fronter. A DM from a person goes to their own chief, when they have one;
 // anything else said to the app goes to the org's front chief.
 func (e *Ext) Front(org string, from extensions.Sender) (string, bool) {
-	if !e.ready || !e.can() {
+	if !e.ready {
 		return "", false
 	}
 	st := e.recent(org)
@@ -283,7 +257,7 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 // Run implements extensions.Background: it runs every chief of every org, on whichever server gets to
 // each first, until ctx ends.
 func (e *Ext) Run(ctx context.Context) {
-	if !e.ready || !e.can() {
+	if !e.ready {
 		return
 	}
 	t := time.NewTicker(e.every())
@@ -341,38 +315,6 @@ func (e *Ext) sync(ctx context.Context) {
 	}
 }
 
-// acquire takes a place for one more host, waiting for one when the server runs as many as it may.
-// Chiefs whose host has nothing to do give theirs up.
-func (e *Ext) acquire(ctx context.Context, asker *runner) error {
-	for {
-		select {
-		case e.slots <- struct{}{}:
-			return nil
-		default:
-		}
-		e.mu.Lock()
-		others := make([]*runner, 0, len(e.runners))
-		for _, r := range e.runners {
-			if r != asker {
-				others = append(others, r)
-			}
-		}
-		e.mu.Unlock()
-		for _, r := range others {
-			r.yield()
-		}
-		select {
-		case e.slots <- struct{}{}:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
-		}
-	}
-}
-
-func (e *Ext) release() { <-e.slots }
-
 func (e *Ext) wake() {
 	select {
 	case e.kick <- struct{}{}:
@@ -418,14 +360,6 @@ func (e *Ext) e2b(c chief) (*sandbox.E2B, error) {
 	return e.Sandbox, nil
 }
 
-func (e *Ext) dir(org, name string) string { return filepath.Join(e.Dir, org, name) }
-
-// launch is how a chief's host is started, before the model and the rest are filled in.
-func (e *Ext) launch(org, name string) launch {
-	// Org names do not begin with a dot, so the cache is no org's directory.
-	return launch{Deno: e.Deno, Runtime: e.Runtime, Dir: e.dir(org, name), Cache: filepath.Join(e.Dir, ".cache")}
-}
-
 // Status is a chief of staff as `chief list` shows it.
 type Status struct {
 	Name string `json:"name"`
@@ -461,9 +395,8 @@ type Status struct {
 
 // List is what `chief list` returns.
 type List struct {
-	// Available is whether this server can run chiefs of staff; ServerModel whether it has a model for
+	// ServerModel is whether it has a model for
 	// orgs that bring no key, and ServerSandbox an E2B account for orgs that bring none.
-	Available     bool     `json:"available"`
 	ServerModel   bool     `json:"server_model"`
 	ServerSandbox bool     `json:"server_sandbox"`
 	Chiefs        []Status `json:"chiefs"`
@@ -500,7 +433,7 @@ func (e *Ext) list(org string) (List, error) {
 	if err != nil {
 		return List{}, err
 	}
-	out := List{Available: e.can(), ServerModel: e.Key != "", ServerSandbox: e.Sandbox != nil && e.Sandbox.Key != "", Chiefs: []Status{}}
+	out := List{ServerModel: e.Key != "", ServerSandbox: e.Sandbox != nil && e.Sandbox.Key != "", Chiefs: []Status{}}
 	for _, c := range st.Chiefs {
 		out.Chiefs = append(out.Chiefs, e.status(org, *c))
 	}
@@ -562,7 +495,6 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 		if err := e.forgetSession(org, name); err != nil {
 			return true, err
 		}
-		_ = os.RemoveAll(e.dir(org, name))
 	}
 	e.wake()
 	return true, nil
@@ -605,10 +537,6 @@ func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
 // Summary implements extensions.Summarizer, for the console.
 func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	out := extensions.Summary{Title: "Chiefs of Staff"}
-	if !e.ready || !e.can() {
-		out.Detail = "This server has no pi-durable to run them on."
-		return out
-	}
 	l, err := e.list(org)
 	if err != nil {
 		out.Detail = "Could not read the org's chiefs of staff."

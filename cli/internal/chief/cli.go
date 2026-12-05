@@ -18,7 +18,7 @@ func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "chief",
 		Short: "Give the org, or yourself, a chief of staff: an agent that is always on, on the server",
-		Long: "A chief of staff is an agent the org's server keeps running: a durable session (pi-durable) that remembers its\n" +
+		Long: "A chief of staff is an agent the org's server keeps running: it remembers its\n" +
 			"conversation. It reads and messages the org's agents, answers people on Slack, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
 			"what it is given: its machines, who it messages, its Slack channels, and its tools.\n\n" +
@@ -211,9 +211,6 @@ func listCommand(env extensions.CLI) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			switch {
-			case !l.Available:
-				fmt.Fprintf(out, "The server of org %s cannot run a chief of staff: it has no pi-durable.\n", m.Org)
-				return nil
 			case len(l.Chiefs) == 0:
 				fmt.Fprintf(out, "Org %s has no chief of staff. Make one with `context-drop chief create NAME`.\n", m.Org)
 				return nil
