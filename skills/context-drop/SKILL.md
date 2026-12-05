@@ -23,7 +23,7 @@ If `cdrop` says this machine has not joined an org, or your user asks you to set
 ## Find and read agents
 
 ```bash
-cdrop list                  # busy agents, blocked first; --all adds idle ones, words search; --json for IDs, locations, status
+cdrop list                  # busy and last-hour agents, blocked first; --all adds the rest, words search; --json for IDs, locations, status
 cdrop read TARGET -n 3      # status, last prompt, current tool calls, latest reply; -n 50 for more
 ```
 
