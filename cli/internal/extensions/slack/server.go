@@ -258,9 +258,8 @@ func (e *Ext) installFrom(r *http.Request, org, by, code string) (team, linked s
 	return got.TeamName, linked, nil
 }
 
-// ConnectURL implements extensions.Connecter. An owner installs the org's own app (`slack setup`
-// makes it) from the dashboard when the workspace doesn't have it yet. The server's shared app is left
-// to the CLI: which app an org should start on is not settled here.
+// ConnectURL implements extensions.Connecter. An owner installs the org's app from the dashboard when
+// the workspace doesn't have it yet: its own (`slack setup` makes it), or else the server's shared app.
 func (e *Ext) ConnectURL(org, state string) (string, bool) {
 	if !e.canInstall(org) {
 		return "", false
@@ -278,11 +277,15 @@ func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	return err
 }
 
-// canInstall reports whether the org has its own app that its workspace has not installed.
+// canInstall reports whether the org has an app its workspace has not installed: its own, or else the
+// server's shared app when the org has no workspace yet.
 func (e *Ext) canInstall(org string) bool {
 	st, err := e.get(org)
-	if err != nil || st.App == nil {
+	if err != nil {
 		return false
+	}
+	if st.App == nil {
+		return e.ClientID != "" && len(st.Installs) == 0
 	}
 	return len(st.Installs) == 0 || st.Installs[0].AppID != st.App.AppID
 }
@@ -1288,7 +1291,7 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.Link, out.LinkText = "https://api.slack.com/apps/"+st.App.AppID+"/general", "Edit App"
 	}
 	app := "" // the app the workspace has, as the dashboard names it
-	// An owner installs the org's own app from the dashboard, as `slack install` does.
+	// An owner installs the org's app from the dashboard, as `slack install` does.
 	out.Connect = e.canInstall(org)
 	switch {
 	case werr != nil && !errors.Is(werr, ErrNotInstalled):
