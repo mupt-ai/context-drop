@@ -733,6 +733,8 @@ type webState struct {
 	StyleDefault string `json:"style_default"`
 	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
 	ChatDays int `json:"chat_days"`
+	// Trend is the org's counts over the last day, oldest first, for the graphs beside them.
+	Trend []TrendPoint `json:"trend"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -762,6 +764,10 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extensions.Summary{}, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
+	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
+		storeError(w, err)
+		return
+	}
 	if role == roleOwner {
 		if out.Invites, err = s.store.PendingInvites(org); err != nil {
 			storeError(w, err)
