@@ -332,15 +332,16 @@ const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]
 // copyCell is a piece of a row's text that a press copies; a border on hover says so. Dragging to
 // select part of it is not a press.
 // copied is the cell that was copied last, by its key (which agent, which column), so the row being drawn
-// again keeps its mark; seq tells the latest copy from earlier ones still counting down.
-const copied = { key: "", seq: 0 };
+// again keeps its mark; mark is that copy's own, which tells it from earlier ones still counting down.
+const copied = { key: "", mark: null };
 function copyCell(key, text, shown, cls) {
   const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : "") + (copied.key === key ? " copied" : ""), "data-copy": key, title: "Copy", onclick: (e) => {
     e.stopPropagation();
     if (!getSelection().isCollapsed) return;
-    const seq = ++copied.seq;
+    let mine = null; // set when this copy succeeds; a failed one never takes the mark
     copyText(text, cell, (on) => {
-      if (seq !== copied.seq) return; // a later copy has the mark now
+      if (on) copied.mark = mine = {};
+      else if (copied.mark !== mine) return; // a later copy has the mark now
       copied.key = on ? key : "";
       for (const c of document.querySelectorAll(".copy-cell.copied")) c.classList.remove("copied");
       if (!on) return;
