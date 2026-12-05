@@ -258,10 +258,13 @@ const machineOwner = (name) => {
   const m = state.machines.find((m) => m.name === name);
   return m && m.added_by_id ? { id: m.added_by_id, name: m.added_by } : null;
 };
-const agentPerson = (a) => {
-  const started = state.started_by || {};
-  return started[a.id] || (a.root && started[a.root]) || (machineOwner(agentMachine(a)) || {}).id;
-};
+const startedBy = (id) => (state.started_by || {})[id];
+const agentPerson = (a) =>
+  (startedBy(a.id) || (a.root && startedBy(a.root)) || {}).person || (machineOwner(agentMachine(a)) || {}).id;
+// startedFrom is the agent (an org ID) or the machine (a bare name) that started this one with
+// `cdrop start`, and startedHere the agents this one started on other machines.
+const startedFrom = (a) => (startedBy(a.id) || {}).from || "";
+const startedHere = (a) => Object.keys(state.started_by || {}).filter((id) => state.started_by[id].from === a.id);
 const personNamed = (id) => {
   const p = state.people.find((p) => p.id === id);
   if (p) return p;
@@ -374,7 +377,7 @@ function agentRow(a, depth) {
       if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(a.id);
     },
   },
-    el("td", { title: agentHarness(a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, agentHarness(a.kind)), cells.id)),
+    el("td", { title: agentHarness(a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, agentHarness(a.kind)), cells.id, fromMark(a))),
     el("td", {}, status(a.status)),
     el("td", { class: "muted agent-active" }, ago(when(a.last_active))),
     ownerCell(a),
@@ -383,12 +386,44 @@ function agentRow(a, depth) {
   );
 }
 
+// fromMark marks an agent started from another machine; its details say from where.
+function fromMark(a) {
+  const from = startedFrom(a);
+  if (!from) return null;
+  const text = "Started from " + from;
+  return el("span", { class: "agent-from", title: text }, icon("to"), el("span", { class: "sr-only" }, text));
+}
+
 // ownerCell shows who started the agent (agentPerson): their photo, or their initials, named on hover.
 function ownerCell(a) {
   const id = agentPerson(a);
   if (!id) return el("td", { class: "agent-owner muted" }, "–");
   const p = personNamed(id);
-  return el("td", { class: "agent-owner", title: p.name }, personAvatar(p, "sm"), el("span", { class: "sr-only" }, p.name));
+  const from = startedFrom(a);
+  const title = p.name + (from ? " · started from " + from : "");
+  return el("td", { class: "agent-owner", title }, personAvatar(p, "sm"), el("span", { class: "sr-only" }, title));
+}
+
+// lineage says, above an open agent's messages, what started it from another machine and what it
+// started on others, each agent a link to its row.
+function lineage(a) {
+  const lines = [];
+  const from = startedFrom(a);
+  if (from) {
+    const who = personNamed(agentPerson(a)).name;
+    lines.push(from.includes("/")
+      ? ["Started from ", agentLink(from), " for " + who]
+      : ["Started by " + who + " from ", el("span", { class: "id" }, from)]);
+  }
+  for (const id of startedHere(a)) lines.push(["Started ", agentLink(id)]);
+  if (!lines.length) return null;
+  return el("div", { class: "agent-lineage" }, ...lines.map((parts) => el("div", { class: "lineage-line" }, icon("to"), el("span", {}, ...parts))));
+}
+
+// agentLink names an agent and, while it runs, opens it (showAgent).
+function agentLink(id) {
+  if (!state.agents.some((a) => a.id === id)) return el("span", { class: "id muted", title: "No longer running" }, id);
+  return el("button", { type: "button", class: "id lineage-link", onclick: (e) => { e.stopPropagation(); showAgent(id); } }, id);
 }
 
 // withParents adds the agents that started any of these, so a subagent never shows without its parent.
@@ -1192,15 +1227,29 @@ function renderAgentsEmpty() {
     agentChips());
 }
 
-// showAgent opens the Agents page on one agent's transcript.
+// showAgent opens the Agents page on one agent's transcript: it unfolds the agent's machine and group if
+// they are folded, brings its row into view, and flashes the row once so the eye finds it.
 function showAgent(id) {
   const agent = state.agents.find((a) => a.id === id);
   if (!agent) return;
   if (!agentMatches()(agent)) clearAgentFilters();
+  const name = agentMachine(agent);
+  const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));
+  if (shut.length) layout.folded = layout.folded.filter((k) => !shut.includes(k));
   if (!open.has(id)) toggleAgent(id);
+  if (shut.length) saveLayout();
   else renderAgents();
   location.hash = "#agents";
-  requestAnimationFrame(() => agentToggle(id)?.closest("tr").scrollIntoView({ block: "center" }));
+  requestAnimationFrame(() => {
+    const toggle = agentToggle(id);
+    const line = toggle?.closest("tr");
+    if (!line) return;
+    line.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
+    line.classList.remove("flash");
+    void line.offsetWidth; // so the flash runs again on a second click
+    line.classList.add("flash");
+    toggle.focus({ preventScroll: true });
+  });
 }
 
 // toggleAgent opens an agent's latest messages under its row, or closes them; they slide open and shut.
@@ -1208,7 +1257,7 @@ function toggleAgent(id) {
   const row = open.get(id);
   if (row) {
     if (row.closing) return;
-    const box = row.querySelector(".entries");
+    const box = row.querySelector(".agent-details");
     const done = () => {
       if (open.get(id) !== row) return;
       open.delete(id);
@@ -1221,23 +1270,25 @@ function toggleAgent(id) {
     entriesGlide(box, box.offsetHeight, 0).finished.catch(() => {}).then(done);
     return;
   }
-  const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…"))));
+  const a = state.agents.find((x) => x.id === id);
+  const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "agent-details" },
+    a ? lineage(a) : null, el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
   open.set(id, fresh);
   renderAgents();
   if (fresh.isConnected && !calm.matches) {
-    const box = fresh.querySelector(".entries");
+    const box = fresh.querySelector(".agent-details");
     entriesGlide(box, 0, box.offsetHeight);
   }
 }
 
-// entriesGlide slides an agent's messages from one height to another. A table row can't be animated
+// entriesGlide slides an agent's details from one height to another. A table row can't be animated
 // itself; the box in it can. Lower than its padding, the padding shrinks with it, so at 0 nothing shows.
 function entriesGlide(box, from, to) {
   for (const a of box.getAnimations()) a.cancel();
   const style = getComputedStyle(box);
   const top = parseFloat(style.paddingTop), bottom = parseFloat(style.paddingBottom);
   const frame = (h) => {
-    const k = Math.min(1, h / (top + bottom));
+    const k = top + bottom ? Math.min(1, h / (top + bottom)) : 1;
     return { height: h + "px", paddingTop: top * k + "px", paddingBottom: bottom * k + "px", overflow: "hidden" };
   };
   return box.animate([frame(from), frame(to)], { duration: 180, easing: "ease-out" });
@@ -1255,16 +1306,17 @@ async function loadMessages(id) {
   }
   const seen = JSON.stringify([entries, note]);
   if (open.get(id) !== row || row.seen === seen) return;
-  const box = row.firstChild.firstChild;
+  const details = row.querySelector(".agent-details");
+  const box = row.querySelector(".entries");
   // Stay on the newest message unless the reader scrolled up.
   const follow = row.seen === undefined || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
   row.seen = seen;
-  const was = box.getBoundingClientRect().height; // where it is now, opening or not
+  const was = details.getBoundingClientRect().height; // where it is now, opening or not
   box.replaceChildren(...(note ? [el("p", { class: "muted" }, note)] : transcript(entries)));
-  // From "Loading…" to the messages, the box grows to them from wherever it is rather than jumping.
+  // From "Loading…" to the messages, the details grow to them from wherever they are rather than jumping.
   if (!row.closing && !calm.matches && row.isConnected) {
-    for (const a of box.getAnimations()) a.cancel();
-    if (Math.abs(box.offsetHeight - was) > 1) entriesGlide(box, was, box.offsetHeight);
+    for (const a of details.getAnimations()) a.cancel();
+    if (Math.abs(details.offsetHeight - was) > 1) entriesGlide(details, was, details.offsetHeight);
   }
   if (follow) box.scrollTop = box.scrollHeight;
 }

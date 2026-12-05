@@ -446,6 +446,23 @@ tr.agent.open .agent-toggle .icon { transform: rotate(90deg); color: hsl(var(--f
 /* An open agent's latest messages hang from a rail under its row's chevron: each entry is a small square on the
    rail, its kind and time above what it said. Prompts sit in a quiet box; tool calls read as code. */
 tr.transcript td { height: auto; padding: 0; background: hsl(var(--background)); white-space: normal; }
+/* Where an agent started from another machine came from, and what it started: above its messages, the
+   arrow on their rail (.entries --rail) and the words in line with their text (--rail + --to-text). */
+.agent-lineage { display: grid; gap: 4px; padding: 14px 24px 0 14px; font-size: 12px; line-height: 18px; color: hsl(var(--muted-foreground)); }
+.lineage-line { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.lineage-line > .icon { flex: none; width: 12px; height: 12px; color: hsl(var(--faint)); }
+.lineage-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lineage-link { padding: 0; border: 0; background: none; color: hsl(var(--foreground)); cursor: pointer; text-decoration: underline; text-decoration-color: hsl(var(--border)); text-underline-offset: 3px; }
+.lineage-link:hover { text-decoration-color: currentColor; }
+.lineage-link:focus-visible { box-shadow: 0 0 0 1px hsl(var(--brand)); border-radius: 2px; }
+.agent-lineage .id { font-size: 12px; }
+/* Marks an agent started from another machine, after its ID. */
+.agent-from { flex: none; display: inline-flex; color: hsl(var(--faint)); }
+.agent-from .icon { width: 12px; height: 12px; }
+/* A row that a lineage link went to flashes once. */
+tr.agent.flash td { animation: row-flash 1.2s ease-out; }
+@keyframes row-flash { from { background: hsl(var(--brand) / 0.18); } }
+@media (prefers-reduced-motion: reduce) { tr.agent.flash td { animation: none; } }
 .entries {
   /* --rail is where the line runs, and --to-text how far the text starts past it; the squares sit on the line. */
   --rail: 20px; --to-text: 20px; position: relative; display: grid; gap: 14px; max-height: 480px; overflow-y: auto;
@@ -609,6 +626,8 @@ dialog.intro-dialog { max-width: 680px; }
   .agents thead th:nth-child(5) { width: auto; }
   tr.agent td:nth-child(5) { padding-right: 36px; }
   .entries { --rail: 12px; --to-text: 14px; }
+  .agent-lineage { padding-left: 6px; }
+  .lineage-line { gap: 8px; }
   /* The list of connections lies across the top. */
   .conns { grid-template-columns: minmax(0, 1fr); }
   .conn-list { grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; border-right: 0; border-bottom: 1px solid hsl(var(--border)); }

@@ -39,16 +39,23 @@ func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
 		t.Fatalf("started by %q, want devbox's owner", got)
 	}
 	// An agent that was itself started from elsewhere passes on whoever started it.
-	if err := store.RecordStarter(org, "devbox/cc-00000009", "u_ben"); err != nil {
+	if err := store.RecordStarter(org, "devbox/cc-00000009", Started{Person: "u_ben", From: "laptop"}); err != nil {
 		t.Fatal(err)
 	}
 	res = start("cc-00000009")
 	if got := store.Starter(org, res.ID); got != "u_ben" {
 		t.Fatalf("started by %q, want whoever started the agent that asked", got)
 	}
+	// The agent that asked is kept beside the person, to follow the chain back.
 	all, err := store.Starters(org)
-	if err != nil || all[res.ID] != "u_ben" {
-		t.Fatalf("starters %v, %v", all, err)
+	if want := (Started{Person: "u_ben", From: "devbox/cc-00000009"}); err != nil || all[res.ID] != want {
+		t.Fatalf("starters %v, %v, want %v", all, err, want)
+	}
+
+	// A person running cdrop start themselves is the asking machine's owner, from that machine.
+	res = start("")
+	if all, _ := store.Starters(org); all[res.ID] != (Started{Person: "u_avyay", From: "devbox"}) {
+		t.Fatalf("started by %v, want devbox's owner from devbox", all[res.ID])
 	}
 
 	// A month on, a sweep forgets it.

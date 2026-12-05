@@ -735,8 +735,8 @@ type webState struct {
 	ChatDays int `json:"chat_days"`
 	// Trend is the org's counts over the last day, oldest first, for the graphs beside them.
 	Trend []TrendPoint `json:"trend"`
-	// StartedBy maps each agent started from another machine to the person who started it (starters.go).
-	StartedBy map[string]string `json:"started_by,omitempty"`
+	// StartedBy maps each agent started from another machine to who started it (starters.go).
+	StartedBy map[string]Started `json:"started_by,omitempty"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
