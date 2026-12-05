@@ -630,6 +630,11 @@ func TestAChiefsComputerIsItsOwnSandboxKeptBetweenMessagesAndThrownAwayWithIt(t 
 	if !slices.Contains(e2b.killed, "sbx2") {
 		t.Fatalf("removing the chief left its sandbox; killed %v", e2b.killed)
 	}
+	// It is not listed afterwards, not even as an offline agent.
+	waitFor(t, "the removed chief to leave the org's agent list", func() bool {
+		list, err := o.server.store.Agents("acme")
+		return err == nil && !slices.ContainsFunc(list, func(a pool.Agent) bool { return a.ID == front })
+	})
 }
 
 func TestMakingAChiefTriesTheModelAndKeepsTheKeySealed(t *testing.T) {

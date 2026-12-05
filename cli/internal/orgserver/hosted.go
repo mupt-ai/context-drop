@@ -187,4 +187,9 @@ func (h host) Hosted(org, machine string) bool {
 	_, found, err := h.s.store.Where(org, machine)
 	return err == nil && found
 }
+func (h host) Unhost(org, machine string) {
+	if err := h.s.store.Forget(org, machine); err != nil {
+		h.s.log.Warn("presence", "err", err)
+	}
+}
 func (h host) Loopback() string { return h.s.Loopback }

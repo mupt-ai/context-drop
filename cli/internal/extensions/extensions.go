@@ -286,6 +286,9 @@ type Host interface {
 	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
 	// Hosted reports whether some server runs a hosted machine of the org's now.
 	Hosted(org, machine string) bool
+	// Unhost forgets a hosted machine that is gone for good, and the agents it last reported, so the
+	// org no longer lists them as offline.
+	Unhost(org, machine string)
 	// HasMachine reports whether a machine someone joined has this name.
 	HasMachine(org, machine string) bool
 	// Loopback is the address this server answers itself at, for the processes it runs.

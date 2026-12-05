@@ -494,6 +494,7 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 	if run != nil {
 		run.stop()
 	}
+	e.host.Unhost(org, Machine(name))
 	if gone.Box != "" {
 		e.throwAway(org, *gone, gone.Box)
 	}
