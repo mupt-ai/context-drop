@@ -65,14 +65,20 @@ type Server struct {
 	// (default a minute).
 	BoundCheck   time.Duration
 	tailnetUsers sync.Map // the people the tailnet has named, by what it said of them
+	// Loopback is the address this server answers itself at, for the processes extensions run.
+	Loopback string
+	// HostedScan is how often a hosted machine's agents are read (default 2s).
+	HostedScan time.Duration
 	// ChatKept is how long messages between agents are kept for the console's Messages page (default
 	// DefaultChatKept); zero or less keeps none.
 	ChatKept time.Duration
 	signups  limiter
 	devices  limiter
+	clients  limiter
 
 	mu       sync.Mutex
-	machines map[key]*machine // the connections this server holds
+	machines map[key]*machine // the connections this server holds, and the machines it hosts
+	hosted   map[string]key   // hosted machines, by the credential their own calls carry
 	seq      atomic.Uint64
 	relay    relay
 }
@@ -82,7 +88,9 @@ type key struct{ org, name string }
 // machine is a connection this server holds, and the calls waiting on it. Its agents are kept in the
 // database, so every server sees them.
 type machine struct {
-	conn    *websocket.Conn
+	conn *websocket.Conn
+	// local answers the calls of a machine the server hosts itself (see hosted.go), which has no conn.
+	local   pool.Local
 	id      string    // the connection's ID in the presence table
 	since   time.Time // when the connection was made
 	pending map[string]chan pool.Frame
@@ -110,6 +118,14 @@ func (s *Server) Run(ctx context.Context) {
 		go s.relay.pickUp(ctx)
 	}
 	go s.watchReceipts(ctx)
+	// Run returns once its extensions have stopped what they were doing.
+	var background sync.WaitGroup
+	defer background.Wait()
+	for _, e := range s.Extensions {
+		if b, ok := e.(extensions.Background); ok {
+			background.Go(func() { b.Run(ctx) })
+		}
+	}
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
 	sweep := time.NewTicker(10 * time.Minute)
@@ -136,6 +152,9 @@ func (s *Server) Run(ctx context.Context) {
 				s.log.Warn("sweep", "err", err)
 			}
 			if err := s.store.sweepReceipts(); err != nil {
+				s.log.Warn("sweep", "err", err)
+			}
+			if err := s.store.sweepPersonal(); err != nil {
 				s.log.Warn("sweep", "err", err)
 			}
 		}
@@ -221,6 +240,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerConnect(mux)
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
+	s.registerPersonal(mux)
 	if s == nil {
 		return
 	}
@@ -352,6 +372,11 @@ func (c caller) may(capability string) bool { return c.mod == nil || c.mod.Can[c
 func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := bearer(r)
+		// A machine the server hosts is the server's own, so its credential is asked nothing more.
+		if k, ok := s.hostedCaller(tok); ok && k.org == r.PathValue("org") {
+			h(w, r, caller{org: k.org, machine: k.name})
+			return
+		}
 		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil {
 			if g, ok := s.Mods.Grant(tok); ok && g.Org == r.PathValue("org") {
 				h(w, r, caller{org: g.Org, mod: &g})
@@ -672,6 +697,19 @@ func (s *Server) callLocal(ctx context.Context, timeout time.Duration, org, name
 	ch := make(chan pool.Frame, 1)
 	s.mu.Lock()
 	m := s.machines[key{org, name}]
+	if m != nil && m.local != nil {
+		local := m.local
+		s.mu.Unlock()
+		out, err := pool.Dispatch(ctx, local, method, raw)
+		if err != nil {
+			return nil, pool.AsError(err)
+		}
+		res, err := json.Marshal(out)
+		if err != nil {
+			return nil, pool.AsError(err)
+		}
+		return res, nil
+	}
 	if m == nil || m.conn == nil {
 		s.mu.Unlock()
 		return nil, pool.Errorf("offline", "machine %s is not connected", name)

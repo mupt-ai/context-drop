@@ -281,6 +281,20 @@ type ServerConfig struct {
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
+	// ChiefKey is a model key for the chiefs of staff of orgs that bring none; without it, every
+	// org brings its own. ChiefProvider, ChiefModel, and ChiefBaseURL say what it
+	// is a key for, when the key alone does not.
+	ChiefKey string
+	// ChiefsOff stops this server running chiefs of staff, for a server of their own to run them.
+	ChiefsOff     bool
+	ChiefProvider string
+	ChiefModel    string
+	ChiefBaseURL  string
+	// E2BKey is the E2B account chiefs' computers are made in, for orgs that bring no E2B key of their
+	// own; without it, a chief has a computer only when its org brings a key. E2BTemplate is the E2B
+	// template they are made from; empty is E2B's base image.
+	E2BKey      string
+	E2BTemplate string
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -315,7 +329,14 @@ func LoadServerConfig() (ServerConfig, error) {
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
 		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
-		MaxBytes:    envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
+
+		ChiefKey:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_KEY")),
+		ChiefProvider: strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_PROVIDER")),
+		ChiefModel:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_MODEL")),
+		ChiefBaseURL:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_BASE_URL")),
+		E2BKey:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_KEY")),
+		E2BTemplate:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_TEMPLATE")),
+		MaxBytes:      envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
 		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),
@@ -373,6 +394,13 @@ func LoadServerConfig() (ServerConfig, error) {
 		if cfg.MessageDays, err = strconv.Atoi(v); err != nil || cfg.MessageDays < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
 		}
+	}
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEFS"))); v {
+	case "", "on":
+	case "off":
+		cfg.ChiefsOff = true
+	default:
+		return cfg, fmt.Errorf("CONTEXT_DROP_CHIEFS is on or off, got %q", v)
 	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {

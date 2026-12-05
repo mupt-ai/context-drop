@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/api"
+	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/sandbox"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
 )
@@ -91,6 +93,15 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
+  CONTEXT_DROP_CHIEFS                off keeps this server from running chiefs of staff, for another to run them (default on)
+  CONTEXT_DROP_CHIEF_KEY             a model API key for the chiefs of orgs that bring none (unset: every
+                                     org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
+  CONTEXT_DROP_CHIEF_PROVIDER        whose key that is, when the key does not show it
+  CONTEXT_DROP_CHIEF_MODEL           the model for it (default: the provider's usual one)
+  CONTEXT_DROP_CHIEF_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
+  CONTEXT_DROP_E2B_KEY               an E2B API key for chiefs' computers, for orgs that bring none
+                                     (unset: a chief has a computer only with its org's own key)
+  CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
 `
 
 func wantsHelp(args []string) bool {
@@ -140,9 +151,22 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startCleanup(ctx, store, cfg)
-	go orgs.Run(ctx)
+	ran := make(chan struct{})
+	go func() {
+		orgs.Run(ctx)
+		close(ran)
+	}()
 
-	return serve(ctx, httpServer, cfg, onTailnet...)
+	err = serve(ctx, httpServer, cfg, onTailnet...)
+	// The org server puts away what it was in the middle of, such as a chief of staff's conversation,
+	// before the process goes; a server told to stop is given seconds, so it is not waited on for long.
+	stop()
+	select {
+	case <-ran:
+	case <-time.After(8 * time.Second):
+		slog.Warn("stopped before the org server had put everything away")
+	}
+	return err
 }
 
 // listening is a listener the server serves beside its main one, and what it serves there.
@@ -269,7 +293,18 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
 	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model)})
+	s.Loopback = loopback(cfg.Addr)
+	s.Extensions = append(s.Extensions, newChief(cfg))
 	return s, nil
+}
+
+// newChief is the extension that runs orgs' chiefs of staff, which an org has none of until it makes one.
+func newChief(cfg config.ServerConfig) *chief.Ext {
+	ext := &chief.Ext{Off: cfg.ChiefsOff, Key: cfg.ChiefKey, Default: chief.Model{Provider: cfg.ChiefProvider, Model: cfg.ChiefModel, BaseURL: cfg.ChiefBaseURL}}
+	if cfg.E2BKey != "" {
+		ext.Sandbox = &sandbox.E2B{Key: cfg.E2BKey, Template: cfg.E2BTemplate}
+	}
+	return ext
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

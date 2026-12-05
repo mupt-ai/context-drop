@@ -190,8 +190,8 @@ func (s *Store) CreateOrgWith(org, machine string) (string, error) {
 	if !orgID.MatchString(org) || org == "orgs" {
 		return "", ErrBadName
 	}
-	if !pool.ValidMachineName(machine) {
-		return "", ErrBadName
+	if err := joinName(machine); err != nil {
+		return "", err
 	}
 	cred := "cdm_" + secret()
 	s.mu.Lock()
