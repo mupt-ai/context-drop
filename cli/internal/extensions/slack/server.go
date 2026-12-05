@@ -294,7 +294,14 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect", "") {
 		return
 	}
-	if err := e.uninstall(c.Org); err != nil {
+	var in struct {
+		App bool `json:"app"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if err := e.uninstall(c.Org, in.App); err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
@@ -308,7 +315,7 @@ func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
 	if errors.Is(err, ErrNotInstalled) {
 		return false, nil
 	}
-	return true, e.uninstall(org)
+	return true, e.uninstall(org, false)
 }
 
 // Status is what `slack status` returns.
