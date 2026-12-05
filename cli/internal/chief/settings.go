@@ -188,6 +188,10 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		bad(w, "%v", err)
 		return Model{}, "", false
 	}
+	if e.off() {
+		extensions.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run chiefs of staff; set CONTEXT_DROP_CHIEF_WORKER to the address of one (see chief-worker)")
+		return Model{}, "", false
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 	if err := e.check(r.Context(), model, key); err != nil {
 		extensions.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))

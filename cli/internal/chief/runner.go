@@ -152,7 +152,6 @@ func (r *runner) work(ctx context.Context, j job) {
 	case tries > maxTries:
 		log.Warn("chief: gave up on a message", "tries", maxTries)
 		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
-		r.repair(why)
 		r.finish(ctx, j, why)
 		return
 	}
@@ -169,20 +168,19 @@ func (r *runner) work(ctx context.Context, j job) {
 		return
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("chief: a message ran too long and was stopped", "after", r.e.turnTimeout())
-		why := "a message ran longer than " + r.e.turnTimeout().String() + " and was stopped"
-		r.repair(why)
-		r.finish(ctx, j, why)
+		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
 	case errors.Is(err, extensions.ErrWritten):
 		// Another server wrote the conversation's next place: it has the chief now.
 		log.Warn("chief: another server is writing its conversation")
 		pause(ctx, r.e.every())
 	case err != nil:
-		log.Warn("chief: a message was not finished", "err", err)
-		pause(ctx, 5*time.Second)
+		// The worker was not there, or failed; it picks the message up from the log. Each try is counted, so
+		// the wait grows with them: a worker that is starting or being replaced gets some time.
+		log.Warn("chief: a message was not finished", "err", err, "try", tries)
+		pause(ctx, time.Duration(tries)*r.e.retry())
 	default:
 		if failed != "" {
 			log.Warn("chief: a message got no answer", "why", oneLine(failed, 300))
-			r.repair("the model did not answer: " + oneLine(failed, 200))
 		}
 		r.finish(ctx, j, failed)
 	}
@@ -285,7 +283,7 @@ func (r *runner) mine(id string) error {
 }
 
 // Read implements pool.Local: the chief's conversation, read from the log, also in the middle of a message.
-func (r *runner) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
 	if err := r.mine(in.ID); err != nil {
 		return pool.ReadResult{}, err
 	}
@@ -296,11 +294,14 @@ func (r *runner) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, er
 	if !hosting {
 		return pool.ReadResult{}, pool.Errorf("offline", "the chief of staff is starting; try again in a moment")
 	}
-	c, err := r.load()
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	msgs, err := r.transcript(ctx, token)
 	if err != nil {
 		return pool.ReadResult{}, err
 	}
-	return pool.Narrow(r.agent(), pool.FromMessages(c.transcript()), in.ReadOptions), nil
+	return pool.Narrow(r.agent(), pool.FromMessages(msgs), in.ReadOptions), nil
 }
 
 // Send implements pool.Local: a message for the chief joins its queue, and is kept until the chief has

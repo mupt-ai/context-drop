@@ -78,7 +78,6 @@ type Server struct {
 
 	mu       sync.Mutex
 	machines map[key]*machine // the connections this server holds, and the machines it hosts
-	hosted   map[string]key   // hosted machines, by the credential their own calls carry
 	seq      atomic.Uint64
 	relay    relay
 }

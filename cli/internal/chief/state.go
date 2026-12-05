@@ -90,7 +90,7 @@ type job struct {
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server
 // every time must not stop it forever.
-const maxTries = 3
+const maxTries = 5
 
 // maxPending is how many unfinished messages a chief holds; more are refused.
 const maxPending = 200

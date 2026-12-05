@@ -93,15 +93,31 @@ Each chief is an agent like any other: `chief-NAME/pi-…` in `context-drop list
 
 ## What it keeps
 
-A chief keeps nothing on a server but what is in the database. Its conversation is a log there: each message to it, each answer of its model, and each tool's result, added as it happens. A turn loads the log, asks the model, runs the tools the model calls, and adds each step. No process stays up between messages.
+A chief runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the chief, each request to its model, and each tool call and result. Nothing a chief needs lives anywhere else.
 
-- **Its conversation.** One log per chief, for as long as the chief is kept. The model is shown the newest part that fits (about 400 KB), and older turns are cut from the log.
-- **A message in progress.** If the server stops in the middle of one, the next server to run the chief carries on from the last step in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides.
-- **Any server.** A server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a chief to each other.
+- **Its conversation.** One log per chief, for as long as the chief is kept. `chief remove` keeps it for a chief made again under the name; `--forget` deletes it.
+- **A message in progress.** If the worker or the server stops in the middle of one, the next one to take the chief carries on from the last commit in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides. A message sent twice runs once.
+- **Any worker, any server.** The files pi-durable works from are only a copy of the log, rebuilt on whichever worker takes the chief's next message. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a chief to each other.
+
+## The worker
+
+The server does not run pi-durable itself. The chiefs' worker, in `chief-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the chief's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the chief, for everything else: its log, and every tool, which the server checks against what the chief was given and then runs. The worker holds the model key only for the message it is running, and never a key of the chief's computer.
+
+Any number of workers can run; the more chiefs and messages, the more it scales. Only the server may call it.
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `CONTEXT_DROP_CHIEF_WORKER` | server | The worker's address. Unset, this server runs no chiefs. |
+| `CONTEXT_DROP_CHIEF_WORKER_TOKEN` | server | The secret it calls the worker with. Required with the address. |
+| `CONTEXT_DROP_CHIEF_API` | server | The address the worker reaches this server at (default: the base URL). |
+| `CHIEF_WORKER_TOKEN` | worker | The secret it takes calls with. Required. |
+| `PORT`, `CHIEF_WORKER_DIR` | worker | Where it listens (8080), and where it keeps its copy of logs (`/tmp/chief-worker`). |
+
+A worker whose address ends in `.run.app` is called with the server's Google identity, so on Cloud Run only its service account may call it.
+
+To try one on a machine: `cd chief-worker && npm ci && CHIEF_WORKER_TOKEN=secret node src/server.mjs`, then start the server with `CONTEXT_DROP_CHIEF_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_CHIEF_WORKER_TOKEN=secret`. The worker's image is `chief-worker/Dockerfile`.
 
 ## The server's side
-
-The server calls each chief's model itself, with the chief's key, and runs each tool the model calls after checking it against what the chief was given. No third-party code runs on the server for a chief, and its only compute of its own is its E2B computer.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -111,17 +127,11 @@ The server calls each chief's model itself, with the chief's key, and runs each 
 | `CONTEXT_DROP_E2B_KEY` | unset | An E2B key for chiefs' computers, for chiefs with no key of their own. |
 | `CONTEXT_DROP_E2B_TEMPLATE` | `base` | The E2B template their computers are made from. |
 
-It works the same on a [tailnet](/server#on-a-tailnet): a chief's machine is the server's own, so it needs no device and no invite. Slack reaches it only with Funnel on, like any agent.
-
-## On a server of their own
-
-A chief's whole state is in the database, so chiefs can run on a server of their own, apart from the one that takes web and Slack traffic. Start a second server on the same database and set `CONTEXT_DROP_CHIEFS=off` on the first. The first still makes, changes, and lists chiefs and takes what people say to the app; the second runs them. A message to a chief goes to whichever server runs it, as it does between any two servers on one database.
-
-The second server needs the model and E2B keys as the first does, since it checks and runs the chiefs' tools. It must stay up while chiefs are wanted: a chief is on the org's network only while a server hosts it. On Cloud Run that means at least one instance, with CPU always allocated. It can be private, as only its own chiefs call it. The repo's [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) sets both servers up.
+A chief is on the org's network while a server hosts it, so a server that has a worker set keeps its chiefs up. On Cloud Run the server's CPU is always allocated for this. It works the same on a [tailnet](/server#on-a-tailnet): a chief's machine is the server's own, so it needs no device and no invite. Slack reaches it only with Funnel on, like any agent. The repo's [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) deploys the worker as its own Cloud Run service next to the server.
 
 ## Limits
 
 - A chief cannot start or stop the org's agents, and does not answer `send --ask`.
 - A personal chief knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal chief posted in reaches it whoever they are.
 - With `CONTEXT_DROP_CHIEF_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
-- A conversation is not summarized: when it outgrows what the model is shown, the oldest turns are cut.
+- The log is kept whole, so a worker that starts cold replays all of it; a chief with a very long history starts slower.

@@ -4,9 +4,11 @@
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
-# Google, and the chiefs' model and E2B keys are on only when their secrets exist.
+# Google, the chiefs' model and E2B keys, and the chiefs' worker are on only when their secrets exist.
 
 locals {
+  worker_token_secret = "context-drop-chief-worker-token"
+
   # The secrets that are always given: the database and the admin token. Each is a variable's name to a
   # secret's ID.
   required_secrets = {
@@ -22,6 +24,8 @@ locals {
     openai    = { OPENAI_API_KEY = "context-drop-openai-key" }
     chiefs    = { CONTEXT_DROP_CHIEF_KEY = "context-drop-chief-key" }
     e2b       = { CONTEXT_DROP_E2B_KEY = "context-drop-e2b-key" }
+    # The secret the server calls the chiefs' worker with, and the worker takes calls with.
+    worker = { CONTEXT_DROP_CHIEF_WORKER_TOKEN = local.worker_token_secret }
     slack = {
       CONTEXT_DROP_SLACK_CLIENT_ID      = "context-drop-slack-client-id"
       CONTEXT_DROP_SLACK_CLIENT_SECRET  = "context-drop-slack-client-secret"
@@ -146,9 +150,13 @@ resource "google_artifact_registry_repository" "images" {
 # ── the servers ────────────────────────────────────────────────────────────
 
 # Each server holds up to DATABASE_CONNS connections plus one listening for relayed calls, and a deploy runs
-# old and new servers at once. The public service at 2 servers × (3 + 1) and the chiefs' at 1 × (2 + 1),
-# each doubled while a deploy runs, is at most 22 connections, under db-f1-micro's 25. More servers or
-# connections need a larger database_tier.
+# old and new servers at once: 2 servers × (5 + 1), doubled while a deploy runs, is at most 24 connections,
+# under db-f1-micro's 25. More servers or connections need a larger database_tier.
+
+locals {
+  # The chiefs' worker is deployed once its image is given and the secret it takes calls with exists.
+  worker = var.worker_image != "" && contains(local.existing_secrets, local.worker_token_secret)
+}
 
 module "public" {
   source = "./modules/server"
@@ -162,32 +170,25 @@ module "public" {
   max_instances     = var.max_instances
   secrets           = local.secrets
   env = merge(local.env, {
-    CONTEXT_DROP_DATABASE_CONNS = "3"
-    # With a server of their own, chiefs of staff are not run here.
-    CONTEXT_DROP_CHIEFS = var.chiefs_service ? "off" : "on"
-  })
+    CONTEXT_DROP_DATABASE_CONNS = "5"
+  }, local.worker ? { CONTEXT_DROP_CHIEF_WORKER = module.worker[0].url } : {})
 
   depends_on = [google_project_iam_member.server, google_storage_bucket_iam_member.server]
 }
 
-# Chiefs of staff run here: private, since only its own chiefs call it, with a server always up because a
-# chief is on the org's network only while a server hosts it.
-module "chiefs" {
-  count  = var.chiefs_service ? 1 : 0
-  source = "./modules/server"
+# Chiefs of staff think here: pi-durable, which the server calls for each message and which calls the
+# server back for the chief's log and tools. Only the server may call it.
+module "worker" {
+  count  = local.worker ? 1 : 0
+  source = "./modules/worker"
 
-  name              = var.chiefs_service_name
-  location          = var.region
-  image             = var.image
-  service_account   = google_service_account.server.email
-  cloudsql_instance = google_sql_database_instance.main.connection_name
-  public            = false
-  max_instances     = 1
-  secrets           = local.secrets
-  env = merge(local.env, {
-    CONTEXT_DROP_DATABASE_CONNS = "2"
-    CONTEXT_DROP_CHIEFS         = "on"
-  })
+  name          = var.worker_service_name
+  location      = var.region
+  image         = var.worker_image
+  token_secret  = local.worker_token_secret
+  caller        = google_service_account.server.member
+  min_instances = var.worker_min_instances
+  max_instances = var.worker_max_instances
 
-  depends_on = [google_project_iam_member.server, google_storage_bucket_iam_member.server]
+  depends_on = [google_project_service.apis]
 }

@@ -27,16 +27,28 @@ variable "max_instances" {
   default     = 2
 }
 
-variable "chiefs_service" {
-  description = "Run chiefs of staff on a server of their own (a private Cloud Run service) and keep the public one from running them."
-  type        = bool
-  default     = true
+variable "worker_image" {
+  description = "The chiefs' worker image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/chief-worker:TAG. Empty leaves chiefs of staff off."
+  type        = string
+  default     = ""
 }
 
-variable "chiefs_service_name" {
-  description = "The Cloud Run service that runs chiefs of staff."
+variable "worker_service_name" {
+  description = "The Cloud Run service that runs the chiefs' worker."
   type        = string
-  default     = "context-drop-chiefs"
+  default     = "context-drop-chief-worker"
+}
+
+variable "worker_min_instances" {
+  description = "How many workers stay up."
+  type        = number
+  default     = 1
+}
+
+variable "worker_max_instances" {
+  description = "The most workers it runs."
+  type        = number
+  default     = 5
 }
 
 variable "database_tier" {

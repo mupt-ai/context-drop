@@ -55,13 +55,18 @@ type Ext struct {
 	// Sandbox is the E2B account chiefs' computers are made in, for orgs that bring no E2B key; nil
 	// when the server has none.
 	Sandbox *sandbox.E2B
-	// Off stops this server running chiefs: it still makes, changes, and lists them, and others run
-	// them, so a server of their own can take the work.
-	Off bool
-	// HTTP is the client for model calls (default http.DefaultClient).
+	// Worker is the address of the chiefs' worker, which runs their conversations on pi-durable (see
+	// worker.go), and WorkerToken the secret it takes calls with. Without one, this server runs no chiefs.
+	Worker, WorkerToken string
+	// API is the address the worker reaches this server at (default: the server's own address).
+	API string
+	// HTTP is the client for calls to the worker (default http.DefaultClient).
 	HTTP *http.Client
 	// TurnTimeout bounds the work one message sets off (default 20 minutes).
 	TurnTimeout time.Duration
+	// Retry is how long a message waits to be tried again after the worker failed it, times the tries so
+	// far (default 10 seconds).
+	Retry time.Duration
 	// Every is how often the orgs' chiefs are read again, to pick up what another server changed
 	// (default 10 seconds).
 	Every time.Duration
@@ -111,6 +116,8 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/chief/remove", h.Authed(e.handleRemove))
 	mux.HandleFunc("POST /v1/{org}/chief/list", h.Authed(e.handleList))
 	mux.HandleFunc("POST /v1/{org}/chief/tool", h.Authed(e.handleTool))
+	mux.HandleFunc("POST /v1/{org}/chief/log/open", h.Authed(e.handleLogOpen))
+	mux.HandleFunc("POST /v1/{org}/chief/log/commit", h.Authed(e.handleLogCommit))
 	e.ready = true
 	return nil
 }
@@ -120,6 +127,13 @@ func (e *Ext) turnTimeout() time.Duration {
 		return e.TurnTimeout
 	}
 	return 20 * time.Minute
+}
+
+func (e *Ext) retry() time.Duration {
+	if e.Retry > 0 {
+		return e.Retry
+	}
+	return 10 * time.Second
 }
 
 func (e *Ext) every() time.Duration {
@@ -260,7 +274,7 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 // Run implements extensions.Background: it runs every chief of every org, on whichever server gets to
 // each first, until ctx ends.
 func (e *Ext) Run(ctx context.Context) {
-	if !e.ready || e.Off {
+	if !e.ready || e.off() {
 		return
 	}
 	t := time.NewTicker(e.every())
@@ -460,8 +474,8 @@ func (e *Ext) handleList(w http.ResponseWriter, _ *http.Request, c extensions.Ca
 
 // waitRunning waits a moment for this server to have a chief up.
 func (e *Ext) waitRunning(ctx context.Context, org, name string, d time.Duration) {
-	if e.Off {
-		return // another server runs it
+	if e.off() {
+		return
 	}
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
@@ -497,6 +511,7 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 		run.stop()
 	}
 	e.unhost(org, name)
+	e.forgetWorker(org, name)
 	if gone.Box != "" {
 		e.throwAway(org, *gone, gone.Box)
 	}

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,21 +25,25 @@ import (
 	"contextdrop.dev/context-drop/internal/sandbox"
 )
 
-// A chief of staff's tests run it against a stand-in for its model: an HTTP transport that answers
-// Anthropic's Messages API, the key being "sk-ant-…". It has no intelligence. It does what a model would
-// be told to: it answers a Slack message with message_slack and an agent with message_agent, and does
-// what a message spells out ("run: CMD", "post in TO: TEXT", "list agents"), by calling the tool, and
+// A chief of staff's tests run it against a stand-in for the chiefs' worker (chief-worker), which runs
+// pi-durable and a model. The stand-in has no intelligence. Like the worker, it keeps nothing of its own: a
+// chief's conversation is the log it reads and writes on the server. It does what a model would be told
+// to: it answers a Slack message with message_slack and an agent with message_agent, and does what a
+// message spells out ("run: CMD", "post in TO: TEXT", "list agents"), by calling the tool as the chief, and
 // says what the tool said back as "tool NAME: RESULT". Every other message is answered "handled: TEXT".
-// The server runs each tool call, as it does for a real model's.
+// The server checks and runs each tool call, as it does for the real worker's.
 
-type fakeModel struct {
-	// stall makes the model hang, once, on a message that says "stall once", as when the server running
-	// the chief is stopped in the middle of it. stalled is closed when it does.
+const workerSecret = "worker-secret"
+
+type fakeWorker struct {
+	*httptest.Server
+	// stall makes the worker hang, once, on a message that says "stall once", as when the worker or the
+	// server running the chief is stopped in the middle of it. stalled is closed when it does.
 	stall   bool
 	stalled chan struct{}
 	once    sync.Once
-	mu      sync.Mutex
-	n       int
+	// down makes the worker refuse that many turns, as a worker that is starting or being replaced does.
+	down atomic.Int32
 }
 
 var (
@@ -48,141 +53,234 @@ var (
 	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
 )
 
-type block struct {
-	Type      string          `json:"type"`
-	Text      string          `json:"text"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	ToolUseID string          `json:"tool_use_id"`
-	Content   string          `json:"content"`
-	Input     json.RawMessage `json:"input"`
+// entry is what the stand-in keeps in the chief's log, and what the worker reads out of it.
+type entry struct {
+	Role   string `json:"role"`
+	Job    string `json:"job,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Input  string `json:"input,omitempty"`
+	Result string `json:"result,omitempty"`
+	Failed bool   `json:"failed,omitempty"`
 }
 
-// content reads a message's content, which is a string or blocks.
-func content(raw json.RawMessage) []block {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return []block{{Type: "text", Text: text}}
-	}
-	var blocks []block
-	_ = json.Unmarshal(raw, &blocks)
-	return blocks
+func newFakeWorker(t *testing.T) *fakeWorker {
+	f := &fakeWorker{}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
 }
 
-func (f *fakeModel) RoundTrip(req *http.Request) (*http.Response, error) {
-	reply := func(code int, v any) (*http.Response, error) {
-		raw, _ := json.Marshal(v)
-		return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw)), Request: req}, nil
+// logAt is a chief's log, as the server holds it.
+type logAt struct {
+	api, org, token string
+	last            int64
+	entries         []entry
+}
+
+func (l *logAt) call(path string, in, out any) (int, error) {
+	raw, _ := json.Marshal(in)
+	req, _ := http.NewRequest(http.MethodPost, l.api+"/v1/"+l.org+"/chief/"+path, bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+l.token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
 	}
-	if strings.Contains(req.Header.Get("x-api-key"), "wrong") {
-		return reply(401, map[string]any{"type": "error", "error": map[string]any{"type": "authentication_error", "message": "invalid x-api-key"}})
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode == http.StatusOK && out != nil {
+		return res.StatusCode, json.Unmarshal(body, out)
+	}
+	if res.StatusCode != http.StatusOK {
+		return res.StatusCode, fmt.Errorf("%s: %s", res.Status, body)
+	}
+	return res.StatusCode, nil
+}
+
+func (l *logAt) load() error {
+	var opened struct {
+		Entries []struct {
+			Seq  int64  `json:"seq"`
+			Data string `json:"data"`
+		} `json:"entries"`
+	}
+	if _, err := l.call("log/open", map[string]any{"seq": 0, "id": ""}, &opened); err != nil {
+		return err
+	}
+	l.last, l.entries = 0, nil
+	for _, e := range opened.Entries {
+		var en entry
+		if json.Unmarshal([]byte(e.Data), &en) == nil {
+			l.entries = append(l.entries, en)
+		}
+		l.last = e.Seq
+	}
+	return nil
+}
+
+// add commits one entry. It reports 409 when another worker wrote the place first.
+func (l *logAt) add(en entry) (int, error) {
+	data, _ := json.Marshal(en)
+	code, err := l.call("log/commit", map[string]any{"seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
+	if err == nil {
+		l.last++
+		l.entries = append(l.entries, en)
+	}
+	return code, err
+}
+
+func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
+	send := func(code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	if r.Header.Get("X-Chief-Token") != workerSecret {
+		send(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
 	}
 	var in struct {
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
+		Org, Chief, ID, Text, API, Token, Key, System string
+		Model                                         struct{ Provider, Model string }
+		Tools                                         []struct{ Name string }
 	}
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil || len(in.Messages) == 0 {
-		return reply(400, map[string]any{"error": map[string]any{"message": "bad request"}})
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
 	}
+	log := &logAt{api: in.API, org: in.Org, token: in.Token}
+	switch r.URL.Path {
+	case "/v1/check":
+		if strings.Contains(in.Key, "wrong") {
+			send(http.StatusOK, map[string]string{"failed": "401: invalid x-api-key"})
+			return
+		}
+		send(http.StatusOK, map[string]string{"failed": ""})
+	case "/v1/forget":
+		send(http.StatusOK, struct{}{})
+	case "/v1/read":
+		if err := log.load(); err != nil {
+			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		var out []entry
+		for _, e := range log.entries {
+			if e.Role == "user" || e.Role == "assistant" || e.Role == "tool" {
+				out = append(out, e)
+			}
+		}
+		send(http.StatusOK, map[string]any{"entries": out})
+	case "/v1/turn":
+		if f.down.Add(-1) >= 0 {
+			send(http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"})
+			return
+		}
+		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools)
+		switch {
+		case code == http.StatusConflict:
+			send(http.StatusConflict, map[string]any{"error": "another server is writing this chief's conversation", "written": true})
+		case err != nil:
+			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		default:
+			send(http.StatusOK, map[string]string{"failed": failed})
+		}
+	default:
+		send(http.StatusNotFound, map[string]string{"error": "not found"})
+	}
+}
+
+func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tools []struct{ Name string }) (failed string, code int, err error) {
+	if err := log.load(); err != nil {
+		return "", 0, err
+	}
+	// Sending a message twice runs it once.
+	at := slices.IndexFunc(log.entries, func(e entry) bool { return e.Role == "user" && e.Job == id })
+	if at < 0 {
+		if code, err := log.add(entry{Role: "user", Job: id, Text: text}); err != nil {
+			return "", code, err
+		}
+		at = len(log.entries) - 1
+	}
+	if slices.ContainsFunc(log.entries[at+1:], func(e entry) bool { return e.Role == "assistant" }) {
+		return "", 0, nil
+	}
+	said := text[strings.LastIndex(text, "\n")+1:]
 	given := map[string]bool{}
-	for _, t := range in.Tools {
+	for _, t := range tools {
 		given[t.Name] = true
 	}
-	say := func(text string) (*http.Response, error) {
-		return reply(200, map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}})
-	}
-	// said is the last line of the last message a person or agent sent, and full all of it.
-	said, full, tool := "", "", ""
-	var result *block
-	for _, m := range in.Messages {
-		for _, b := range content(m.Content) {
-			switch {
-			case m.Role == "user" && b.Type == "text":
-				full = b.Text
-				said = b.Text[strings.LastIndex(b.Text, "\n")+1:]
-			case m.Role == "assistant" && b.Type == "tool_use":
-				tool = b.Name
-			}
-		}
-	}
-	// Like a real provider, it refuses a conversation where a tool call has no result right after it.
-	for i, m := range in.Messages {
-		for _, b := range content(m.Content) {
-			if m.Role != "assistant" || b.Type != "tool_use" {
-				continue
-			}
-			ok := i+1 < len(in.Messages)
-			if ok {
-				ok = false
-				for _, r := range content(in.Messages[i+1].Content) {
-					ok = ok || (r.Type == "tool_result" && r.ToolUseID == b.ID)
-				}
-			}
-			if !ok {
-				return reply(400, map[string]any{"error": map[string]any{"message": "tool_use " + b.ID + " has no tool_result"}})
-			}
-		}
-	}
-	last := in.Messages[len(in.Messages)-1]
-	for _, b := range content(last.Content) {
-		if b.Type == "tool_result" {
-			b := b
-			result = &b
-		}
-	}
-	if result != nil {
-		if strings.HasSuffix(said, ": break") {
-			return reply(400, map[string]any{"error": map[string]any{"message": "the model refused"}})
-		}
-		if strings.HasPrefix(said, "run: ") || postInRE.MatchString(said) || said == "list agents" {
-			return say("tool " + tool + ": " + result.Content)
-		}
-		return say("handled: " + said)
-	}
-	use := func(name string, args map[string]any) (*http.Response, error) {
-		if !given[name] {
-			return say("tool " + name + ": no such tool")
-		}
-		f.mu.Lock()
-		f.n++
-		id := fmt.Sprintf("toolu_%d", f.n)
-		f.mu.Unlock()
-		return reply(200, map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": args}}})
+	done := func(e entry) (string, int, error) {
+		code, err := log.add(e)
+		return "", code, err
 	}
 	if said == "break" {
-		return reply(400, map[string]any{"error": map[string]any{"message": "the model refused"}})
+		return "400: the model refused", 0, nil
 	}
 	if said == "stall once" && f.stall {
 		stalled := false
 		f.once.Do(func() { stalled = true })
 		if stalled {
 			close(f.stalled)
-			<-req.Context().Done()
-			return nil, req.Context().Err()
+			<-ctx.Done()
+			return "", 0, ctx.Err()
 		}
 	}
+	name, args := "", map[string]any{}
 	switch m := postInRE.FindStringSubmatch(said); {
 	case strings.HasPrefix(said, "run: "):
-		return use("bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")})
+		name, args = "bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")}
 	case m != nil:
-		return use("message_slack", map[string]any{"to": m[1], "text": m[2]})
+		name, args = "message_slack", map[string]any{"to": m[1], "text": m[2]}
 	case said == "list agents":
-		return use("list_agents", map[string]any{})
-	case channelRE.MatchString(full):
-		args := map[string]any{"to": channelRE.FindStringSubmatch(full)[1], "text": "you said: " + said}
-		if m := threadRE.FindStringSubmatch(full); m != nil {
+		name = "list_agents"
+	case channelRE.MatchString(text):
+		name, args = "message_slack", map[string]any{"to": channelRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
+		if m := threadRE.FindStringSubmatch(text); m != nil {
 			args["thread"] = m[1]
 		}
-		return use("message_slack", args)
-	case fromAgent.MatchString(full):
-		return use("message_agent", map[string]any{"id": fromAgent.FindStringSubmatch(full)[1], "text": "you said: " + said})
+	case fromAgent.MatchString(text):
+		name, args = "message_agent", map[string]any{"id": fromAgent.FindStringSubmatch(text)[1], "text": "you said: " + said}
+	default:
+		return done(entry{Role: "assistant", Text: "handled: " + said})
 	}
-	return say("handled: " + said)
+	if !given[name] {
+		return done(entry{Role: "assistant", Text: "tool " + name + ": no such tool"})
+	}
+	// A call the log already has the result of is not made again.
+	var result entry
+	if i := slices.IndexFunc(log.entries[at+1:], func(e entry) bool { return e.Role == "tool" }); i >= 0 {
+		result = log.entries[at+1+i]
+	} else {
+		raw, _ := json.Marshal(args)
+		result = entry{Role: "tool", Name: name, Input: string(raw)}
+		body, _ := json.Marshal(map[string]any{"tool": name, "args": args})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, log.api+"/v1/"+log.org+"/chief/tool", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+log.token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", 0, err
+		}
+		out, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode == http.StatusOK {
+			var ok struct{ Text string }
+			_ = json.Unmarshal(out, &ok)
+			result.Result = ok.Text
+		} else {
+			var bad struct{ Error struct{ Message string } }
+			_ = json.Unmarshal(out, &bad)
+			result.Result, result.Failed = "refused: "+bad.Error.Message, true
+		}
+		if code, err := log.add(result); err != nil {
+			return "", code, err
+		}
+	}
+	if strings.HasSuffix(said, ": break") {
+		return "400: the model refused", 0, nil
+	}
+	return done(entry{Role: "assistant", Text: "tool " + name + ": " + result.Result})
 }
 
 // staffed is an org on Slack whose server can run chiefs of staff, with one laptop agent.
@@ -193,9 +291,9 @@ type staffed struct {
 	c      pool.Client
 }
 
-// newChief is a chief extension whose model is the stand-in.
+// newChief is a chief extension whose worker is the stand-in.
 func newChief(t *testing.T, _ string) *chief.Ext {
-	return &chief.Ext{Every: 20 * time.Millisecond, HTTP: &http.Client{Transport: &fakeModel{}}}
+	return &chief.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: newFakeWorker(t).URL, WorkerToken: workerSecret}
 }
 
 func staffedOrg(t *testing.T, exts ...*chief.Ext) *staffed {
@@ -717,9 +815,10 @@ func handledOnce(c pool.Client, agent, text string) bool {
 
 func TestAMessageAServerStoppedInTheMiddleOfIsCarriedOnByTheNext(t *testing.T) {
 	store := testStore(t)
-	stalling := &fakeModel{stall: true, stalled: make(chan struct{})}
+	stalling := newFakeWorker(t)
+	stalling.stall, stalling.stalled = true, make(chan struct{})
 	one := newChief(t, "")
-	one.HTTP = &http.Client{Transport: stalling}
+	one.Worker = stalling.URL
 	first := newOrgOn(t, store, one)
 	c := first.join(&fakeMachine{name: "laptop"})
 	ctx := context.Background()
@@ -809,9 +908,8 @@ func TestTwoServersRunOneChiefAndTheOtherTakesItOver(t *testing.T) {
 	ctx := context.Background()
 	agent := staff(t, c)
 	hosts := func(o *org) bool {
-		o.server.mu.Lock()
-		defer o.server.mu.Unlock()
-		return len(o.server.hosted) == 1
+		server, found, err := o.server.store.Where("acme", chief.Machine("ops"))
+		return err == nil && found && server == o.server.ID
 	}
 	finished := func(c pool.Client, text string) func() bool {
 		return func() bool { return handledOnce(c, agent, text) && waiting(c) == 0 }
@@ -863,33 +961,51 @@ func TestAChiefAnswersTheNextMessageAfterItsModelFailedInTheMiddleOfOne(t *testi
 	waitFor(t, "the answer after the failure", func() bool { return handledOnce(c, agent, "after") })
 }
 
-func TestAServerThatIsOffLeavesTheChiefsToAnother(t *testing.T) {
+func TestAServerWithNoWorkerRunsNoChiefsAndSaysWhy(t *testing.T) {
+	o := newOrg(t, &chief.Ext{Every: 20 * time.Millisecond})
+	c := o.join(&fakeMachine{name: "laptop"})
+	err := c.Post(context.Background(), "chief/create", chief.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+	if code(err) != "no_worker" || !strings.Contains(err.Error(), "CONTEXT_DROP_CHIEF_WORKER") {
+		t.Fatalf("making a chief with no worker: %v, want no_worker, naming the setting", err)
+	}
+}
+
+// A chief's own calls (its log and its tools) carry a credential that any server sharing the database
+// knows, since the worker reaches whichever server the load balancer gives it.
+func TestAHostedMachinesCredentialIsKnownToEveryServerAndEndsWithItsHosting(t *testing.T) {
 	store := testStore(t)
-	off := newChief(t, "")
-	off.Off = true
-	first := newOrgOn(t, store, off)
-	c := first.join(&fakeMachine{name: "laptop"})
-	ctx := context.Background()
-	var st chief.Status
-	if err := c.Post(ctx, "chief/create", chief.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+	a, b := newOrgOn(t, store), newOrgOn(t, store)
+	ctx, stop := context.WithCancel(context.Background())
+	name := chief.Machine("ops")
+	h, err := a.server.hostMachine(ctx, "acme", name, &fakeMachine{name: name})
+	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
-	first.server.mu.Lock()
-	hosted := len(first.server.hosted)
-	first.server.mu.Unlock()
-	if hosted != 0 {
-		t.Fatalf("a server that is off hosts %d chiefs", hosted)
+	via := func(o *org) pool.Client {
+		return pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: name, Credential: h.Credential}}
 	}
-	// Another server, on the same database, runs it.
-	second := newOrgOn(t, store, newChief(t, ""))
-	c.Server = second.srv.URL
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: st.Agent}, Text: "hello"}); err != nil {
-		// Its machine may not be up yet.
-		waitFor(t, "the chief to be up on the other server", func() bool {
-			_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: st.Agent}, Text: "hello"})
-			return err == nil
-		})
+	for _, o := range []*org{a, b} {
+		if _, err := via(o).List(context.Background(), pool.Selector{All: true}); err != nil {
+			t.Fatalf("the hosted machine's call to %s was refused: %v", o.srv.URL, err)
+		}
 	}
-	waitFor(t, "the answer", func() bool { return handledOnce(c, st.Agent, "hello") })
+	stop()
+	waitFor(t, "the credential to stop working on the other server", func() bool {
+		_, err := via(b).List(context.Background(), pool.Selector{All: true})
+		return err != nil
+	})
+}
+
+func TestAMessageWaitsOutAWorkerThatIsDownAndIsAnsweredOnce(t *testing.T) {
+	worker := newFakeWorker(t)
+	ext := newChief(t, "")
+	ext.Worker = worker.URL
+	o := newOrg(t, ext)
+	c := o.join(&fakeMachine{name: "laptop"})
+	agent := staff(t, c)
+	worker.down.Store(3)
+	if _, err := c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "hold on"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the message to be answered once the worker is back", func() bool { return handledOnce(c, agent, "hold on") && waiting(c) == 0 })
 }

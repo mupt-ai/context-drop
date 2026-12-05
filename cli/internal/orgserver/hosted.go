@@ -52,16 +52,19 @@ func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.L
 	} else if found && server != s.ID {
 		return extensions.Hosting{}, extensions.ErrHeld
 	}
-	k, conn, cred := key{org, name}, newID(), hostedPrefix+secret()
+	k, conn := key{org, name}, newID()
+	// The credential says who it is for and which hosting it belongs to, sealed with the server's key: any
+	// server sharing the database knows it, and it stops working when another server takes the machine.
+	sealed, err := s.store.Seal(strings.Join([]string{org, name, conn}, "\n"))
+	if err != nil {
+		return extensions.Hosting{}, err
+	}
+	cred := hostedPrefix + sealed
 	if err := s.store.Connected(org, name, s.ID, conn); err != nil {
 		return extensions.Hosting{}, err
 	}
 	s.mu.Lock()
 	s.machines[k] = &machine{local: local, id: conn, since: time.Now()}
-	if s.hosted == nil {
-		s.hosted = map[string]key{}
-	}
-	s.hosted[cred] = k
 	s.mu.Unlock()
 	lost := make(chan struct{})
 	go func() {
@@ -70,7 +73,6 @@ func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.L
 		if m := s.machines[k]; m != nil && m.id == conn {
 			delete(s.machines, k)
 		}
-		delete(s.hosted, cred)
 		s.mu.Unlock()
 		if err := s.store.Disconnected(org, name, conn); err != nil {
 			s.log.Warn("presence", "err", err)
@@ -113,15 +115,29 @@ func (s *Server) hostedScan() time.Duration {
 	return 2 * time.Second
 }
 
-// hostedCaller returns the hosted machine a credential belongs to, while this server runs it.
+// hostedCaller returns the hosted machine a credential belongs to, while some live server runs it under
+// the hosting the credential was made for.
 func (s *Server) hostedCaller(tok string) (key, bool) {
-	if !strings.HasPrefix(tok, hostedPrefix) {
+	sealed, ok := strings.CutPrefix(tok, hostedPrefix)
+	if !ok {
 		return key{}, false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k, ok := s.hosted[tok]
-	return k, ok
+	plain, err := s.store.Unseal(sealed)
+	if err != nil {
+		return key{}, false
+	}
+	parts := strings.Split(plain, "\n")
+	if len(parts) != 3 {
+		return key{}, false
+	}
+	k := key{parts[0], parts[1]}
+	if conn, found, err := s.store.Holder(k.org, k.name); err != nil || !found || conn != parts[2] {
+		return key{}, false
+	}
+	if _, live, err := s.store.Where(k.org, k.name); err != nil || !live {
+		return key{}, false
+	}
+	return k, true
 }
 
 // front returns the front agent for what a person said to the org's app, from the extension that

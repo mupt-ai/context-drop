@@ -2,8 +2,9 @@ package chief
 
 import "slices"
 
-// What the model is told of each tool. Reading changes nothing, so a read cut off by a restart runs
-// again; anything else is never run twice, and one cut off comes back to the model as interrupted.
+// What the model is told of each tool, which the worker is sent with every message. Reading changes
+// nothing, so a read cut off by a restart runs again; anything else is never run twice, and one cut off
+// comes back to the model as interrupted.
 
 func object(required []string, props map[string]any) map[string]any {
 	s := map[string]any{"type": "object", "properties": props}
@@ -25,7 +26,7 @@ var (
 )
 
 // toolDefs are the tools a chief may have, by name.
-var toolDefs = map[string]toolDef{
+var toolDefs = map[string]toolSpec{
 	"message_slack": {Name: "message_slack", Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
 		"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
 		"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
@@ -77,10 +78,11 @@ var safeToRepeat = []string{"read_slack", "list_agents", "read_agent", "ask_agen
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 
 // toolsFor are the tools the model is told of, for a chief with these.
-func toolsFor(names []string) []toolDef {
-	out := make([]toolDef, 0, len(names))
+func toolsFor(names []string) []toolSpec {
+	out := make([]toolSpec, 0, len(names))
 	for _, n := range names {
 		if d, ok := toolDefs[n]; ok {
+			d.Safe = isSafe(n)
 			out = append(out, d)
 		}
 	}

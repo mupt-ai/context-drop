@@ -285,11 +285,15 @@ type ServerConfig struct {
 	// org brings its own. ChiefProvider, ChiefModel, and ChiefBaseURL say what it
 	// is a key for, when the key alone does not.
 	ChiefKey string
-	// ChiefsOff stops this server running chiefs of staff, for a server of their own to run them.
-	ChiefsOff     bool
-	ChiefProvider string
-	ChiefModel    string
-	ChiefBaseURL  string
+	// ChiefWorker is the address of the chiefs' worker, which runs their conversations on pi-durable, and
+	// ChiefWorkerToken the secret it takes calls with. Without a worker, this server runs no chiefs.
+	// ChiefAPI is the address the worker reaches this server at (default: the base URL).
+	ChiefWorker      string
+	ChiefWorkerToken string
+	ChiefAPI         string
+	ChiefProvider    string
+	ChiefModel       string
+	ChiefBaseURL     string
 	// E2BKey is the E2B account chiefs' computers are made in, for orgs that bring no E2B key of their
 	// own; without it, a chief has a computer only when its org brings a key. E2BTemplate is the E2B
 	// template they are made from; empty is E2B's base image.
@@ -395,12 +399,11 @@ func LoadServerConfig() (ServerConfig, error) {
 			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
 		}
 	}
-	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEFS"))); v {
-	case "", "on":
-	case "off":
-		cfg.ChiefsOff = true
-	default:
-		return cfg, fmt.Errorf("CONTEXT_DROP_CHIEFS is on or off, got %q", v)
+	cfg.ChiefWorker = strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_WORKER")), "/")
+	cfg.ChiefWorkerToken = strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_WORKER_TOKEN"))
+	cfg.ChiefAPI = strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CHIEF_API")), "/")
+	if cfg.ChiefWorker != "" && cfg.ChiefWorkerToken == "" {
+		return cfg, fmt.Errorf("CONTEXT_DROP_CHIEF_WORKER needs CONTEXT_DROP_CHIEF_WORKER_TOKEN, the secret the worker takes calls with")
 	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {
