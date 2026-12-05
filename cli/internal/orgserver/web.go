@@ -735,6 +735,8 @@ type webState struct {
 	ChatDays int `json:"chat_days"`
 	// Trend is the org's counts over the last day, oldest first, for the graphs beside them.
 	Trend []TrendPoint `json:"trend"`
+	// StartedBy maps each agent started from another machine to the person who started it (starters.go).
+	StartedBy map[string]string `json:"started_by,omitempty"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -765,6 +767,10 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
+		storeError(w, err)
+		return
+	}
+	if out.StartedBy, err = s.store.Starters(org); err != nil {
 		storeError(w, err)
 		return
 	}

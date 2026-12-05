@@ -845,6 +845,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
 	}
+	var res pool.StartResult
+	if json.Unmarshal(out, &res) == nil {
+		s.noteStarter(c.org, c.machine, replyTo, res)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }

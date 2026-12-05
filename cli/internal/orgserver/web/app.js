@@ -252,12 +252,16 @@ const note = (text) => el("p", { class: "note" }, text);
 const agentMachine = (a) => a.machine || a.id.split("/")[0];
 const agentHarness = (kind) => KINDS[kind] || kind;
 const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
-// An agent's person is whoever its machine belongs to.
+// An agent's person is whoever started it: the server knows who, for an agent started from another
+// machine (with its subagents); any other was started on its machine, by the machine's owner.
 const machineOwner = (name) => {
   const m = state.machines.find((m) => m.name === name);
   return m && m.added_by_id ? { id: m.added_by_id, name: m.added_by } : null;
 };
-const agentPerson = (a) => (machineOwner(agentMachine(a)) || {}).id;
+const agentPerson = (a) => {
+  const started = state.started_by || {};
+  return started[a.id] || (a.root && started[a.root]) || (machineOwner(agentMachine(a)) || {}).id;
+};
 const personNamed = (id) => {
   const p = state.people.find((p) => p.id === id);
   if (p) return p;
@@ -282,7 +286,7 @@ function agentMatches() {
   return (a) => {
     if (!filters.every(([value, key]) => !value || key(a) === value)) return false;
     if (!words.length) return true;
-    const text = [a.id, agentMachine(a), (machineOwner(agentMachine(a)) || {}).name, a.kind, agentHarness(a.kind), STATUSES[agentStatus(a)],
+    const text = [a.id, agentMachine(a), agentPerson(a) && personNamed(agentPerson(a)).name, a.kind, agentHarness(a.kind), STATUSES[agentStatus(a)],
       a.cwd, shortPath(a.cwd), a.name, a.agent_type].join(" ").toLowerCase();
     return words.every((word) => text.includes(word));
   };
@@ -379,11 +383,11 @@ function agentRow(a, depth) {
   );
 }
 
-// ownerCell shows whose machine the agent runs on: their photo, or their initials, named on hover.
+// ownerCell shows who started the agent (agentPerson): their photo, or their initials, named on hover.
 function ownerCell(a) {
-  const owner = machineOwner(agentMachine(a));
-  if (!owner) return el("td", { class: "agent-owner muted" }, "–");
-  const p = personNamed(owner.id);
+  const id = agentPerson(a);
+  if (!id) return el("td", { class: "agent-owner muted" }, "–");
+  const p = personNamed(id);
   return el("td", { class: "agent-owner", title: p.name }, personAvatar(p, "sm"), el("span", { class: "sr-only" }, p.name));
 }
 
