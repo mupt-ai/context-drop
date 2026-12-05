@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var convoMsgs = []msg{
@@ -111,5 +112,16 @@ func TestATurnCutOffAfterACallIsClosedWithItsResultAndANote(t *testing.T) {
 	}
 	if got := closing([]msg{{Role: "user", Text: "hi"}, {Role: "assistant", Text: "answer"}}, "x"); len(got) != 0 {
 		t.Fatalf("a turn that was answered was closed with %+v", got)
+	}
+}
+
+func TestALongResultKeepsItsStartAndItsEndWholeCharacters(t *testing.T) {
+	long := strings.Repeat("é", maxResult) + "THE CURSOR"
+	got := shorten(long)
+	if len(got) >= len(long) || !strings.HasSuffix(got, "THE CURSOR") || !utf8.ValidString(got) {
+		t.Fatalf("a result of %d bytes became %d, valid %v, want its end kept and whole characters", len(long), len(got), utf8.ValidString(got))
+	}
+	if short := "small"; shorten(short) != short {
+		t.Fatal("a short result was changed")
 	}
 }

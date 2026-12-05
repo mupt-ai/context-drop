@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -21,7 +22,7 @@ import (
 const maxSteps = 40
 
 // maxResult is the most of one tool result that goes in the conversation.
-const maxResult = 64 << 10
+const maxResult = 160 << 10
 
 // windowBytes is how much of the conversation the model is shown. Older turns are left out of what it
 // sees, and cut from the log once it holds twice as much.
@@ -215,9 +216,7 @@ func (r *runner) runTool(ctx context.Context, c *convo, resumed bool, st chief, 
 			res.Text = out
 		}
 		// What a tool returns goes in the conversation, which the model reads whole each time.
-		if len(res.Text) > maxResult {
-			res.Text = res.Text[:maxResult] + "\n… (cut: more than the conversation keeps of one result)"
-		}
+		res.Text = shorten(res.Text)
 	}
 	return res
 }
@@ -289,4 +288,21 @@ func (r *runner) repair(why string) {
 			return
 		}
 	}
+}
+
+// shorten keeps the start and the end of a result bigger than maxResult, which is where tools put what the
+// model reads on from (a note, or the cursor of a read), cutting only between characters.
+func shorten(s string) string {
+	if len(s) <= maxResult {
+		return s
+	}
+	head, tail := maxResult/4, maxResult-maxResult/4
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	cut := len(s) - tail
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return s[:head] + "\n… (the middle is cut: more than the conversation keeps of one result)\n" + s[cut:]
 }
