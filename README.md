@@ -40,7 +40,7 @@ pi-0b9d88cf    pi        working  now     ~/code/site  fix the nav              
 2 more are idle; --all lists them.
 ```
 
-`list` shows the agents that are busy, the blocked ones (waiting on an approval or an answer) first. `--all` adds the idle ones, and words after `list` search names, machines, directories, and IDs: `cdrop list devbox billing`.
+`list` shows the agents that are busy, the blocked ones (waiting on an approval or an answer) first, then the idle ones active in the last hour. `--all` adds the rest of the idle ones, and words after `list` search names, machines, directories, and IDs: `cdrop list devbox billing`.
 
 ## Usage
 

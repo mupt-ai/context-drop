@@ -60,7 +60,8 @@ func newListCommand() *cobra.Command {
 			"IDs and why each is on the network: `added` for the ones you put there with `cdrop share`, `folder`\n" +
 			"or `all` where the machine shares them anyway, and `-` for the rest.\n\n" +
 			"It lists the agents that are busy: blocked ones (waiting for an approval or an answer) first, then the\n" +
-			"working. --all lists the idle ones too, and in an org the offline. SEARCH keeps the agents whose ID,\n" +
+			"working, then the idle ones active in the last hour. --all lists the rest of the idle ones too, and in\n" +
+			"an org the offline. SEARCH keeps the agents whose ID,\n" +
 			"name, machine, directory, agent kind, or WHERE has every word in it, ignoring case. List prints at most\n" +
 			"1000 agents: past that, search or filter for the ones you want.",
 		Args: cobra.ArbitraryArgs,
@@ -103,7 +104,7 @@ func newListCommand() *cobra.Command {
 				sessions = kept
 			}
 			sessions, hidden := pool.Arrange(view, sessions, func(s agents.Session) pool.Row {
-				r := pool.Row{ID: s.ID, Status: s.Status, Text: []string{s.ID, s.Agent, s.Name, s.Title, s.Cwd, where(s)}}
+				r := pool.Row{ID: s.ID, Status: s.Status, Active: s.UpdatedAt, Text: []string{s.ID, s.Agent, s.Name, s.Title, s.Cwd, where(s)}}
 				if s.Subagent {
 					r.Root = s.ParentID
 				}

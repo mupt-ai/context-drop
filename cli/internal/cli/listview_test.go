@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/orgserver"
@@ -67,7 +68,12 @@ func TestListShowsBusyAgentsBlockedFirstAndIdleOnesWithAll(t *testing.T) {
 	home, _ := userHome()
 	blocked := session("pi-blocked", agents.StatusBlocked, "deploy", "")
 	blocked.Cwd = home + "/code/deploy"
-	withSessions(t,
+	// Idle, but active within the hour; the other idle sessions have no activity time at all.
+	recent := session("pi-recent", agents.StatusIdle, "lint", "")
+	recent.UpdatedAt = time.Now().Add(-20 * time.Minute)
+	stale := session("pi-stale", agents.StatusIdle, "old spike", "")
+	stale.UpdatedAt = time.Now().Add(-2 * time.Hour)
+	withSessions(t, recent, stale,
 		session("pi-working", agents.StatusWorking, "api", ""),
 		session("pi-idlesub", agents.StatusIdle, "api tests", "pi-working"),
 		session("pi-idle", agents.StatusIdle, "docs", ""),
@@ -76,23 +82,24 @@ func TestListShowsBusyAgentsBlockedFirstAndIdleOnesWithAll(t *testing.T) {
 		blocked,
 	)
 
-	// Busy agents only, blocked first, then in discovery's order (by native ID); an idle main stays
-	// above its busy subagent, and an idle subagent goes.
+	// Busy agents and the idle ones active within the hour, blocked first, then working, then those, each
+	// in discovery's order (by native ID); an idle main stays above its busy subagent, and an idle
+	// subagent goes.
 	out, said, err := executeRoot(t, "list")
-	if got, want := strings.Join(listedIDs(out), " "), "pi-blocked pi-quiet pi-busysub pi-working"; err != nil || got != want {
+	if got, want := strings.Join(listedIDs(out), " "), "pi-blocked pi-quiet pi-busysub pi-working pi-recent"; err != nil || got != want {
 		t.Fatalf("list = %q, want %q (%v)\n%s", got, want, err, out)
 	}
-	if !strings.Contains(said, "2 more are idle; --all lists them.") {
+	if !strings.Contains(said, "3 more are idle; --all lists them.") {
 		t.Errorf("list did not say what it left out: %q", said)
 	}
 
 	out, _, err = executeRoot(t, "list", "--all")
-	if got, want := strings.Join(listedIDs(out), " "), "pi-blocked pi-quiet pi-busysub pi-working pi-idlesub pi-idle"; err != nil || got != want {
+	if got, want := strings.Join(listedIDs(out), " "), "pi-blocked pi-quiet pi-busysub pi-working pi-idlesub pi-recent pi-idle pi-stale"; err != nil || got != want {
 		t.Fatalf("list --all = %q, want %q (%v)\n%s", got, want, err, out)
 	}
 
 	// --json leaves out the same agents, and says so where a reader of the JSON does not look.
-	if _, said, err := executeRoot(t, "list", "--json"); err != nil || !strings.Contains(said, "2 more are idle") {
+	if _, said, err := executeRoot(t, "list", "--json"); err != nil || !strings.Contains(said, "3 more are idle") {
 		t.Errorf("list --json did not say what it left out: %q (%v)", said, err)
 	}
 
@@ -109,7 +116,7 @@ func TestListShowsBusyAgentsBlockedFirstAndIdleOnesWithAll(t *testing.T) {
 	// subagent is listed.
 	for _, args := range [][]string{{"--top-level"}, {"--top-level", "billing"}} {
 		out, _, err = executeRoot(t, append([]string{"list"}, args...)...)
-		if got, want := strings.Join(listedIDs(out), " "), map[int]string{1: "pi-blocked pi-quiet pi-working", 2: "pi-quiet"}[len(args)]; err != nil || got != want {
+		if got, want := strings.Join(listedIDs(out), " "), map[int]string{1: "pi-blocked pi-quiet pi-working pi-recent", 2: "pi-quiet"}[len(args)]; err != nil || got != want {
 			t.Fatalf("list %v = %q, want %q (%v)\n%s", args, got, want, err, out)
 		}
 	}
@@ -191,16 +198,17 @@ func TestListInAnOrgShowsBusyAgentsWhateverTheServer(t *testing.T) {
 				pool.Agent{ID: "pi-idlesub", Status: agents.StatusIdle, Name: "api tests", Root: "pi-working"},
 				pool.Agent{ID: "pi-idle", Status: agents.StatusIdle, Name: "docs", LastActive: "2026-12-04T10:00:02Z"},
 				pool.Agent{ID: "pi-blocked", Status: agents.StatusBlocked, Name: "deploy", LastActive: "2026-12-04T10:00:01Z"},
+				pool.Agent{ID: "pi-recent", Status: agents.StatusIdle, Name: "lint", LastActive: time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339Nano)},
 			)
 			out, said, err := executeRoot(t, "list")
-			if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working"; err != nil || got != want {
+			if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-recent"; err != nil || got != want {
 				t.Fatalf("list = %q, want %q (%v)\n%s", got, want, err, out)
 			}
 			if !strings.Contains(said, "2 more are idle or offline; --all lists them.") {
 				t.Errorf("list did not say what it left out: %q", said)
 			}
 			out, _, err = executeRoot(t, "list", "--all")
-			if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-idlesub devbox/pi-idle"; err != nil || got != want {
+			if got, want := strings.Join(listedIDs(out), " "), "devbox/pi-blocked devbox/pi-working devbox/pi-idlesub devbox/pi-recent devbox/pi-idle"; err != nil || got != want {
 				t.Fatalf("list --all = %q, want %q (%v)\n%s", got, want, err, out)
 			}
 			out, _, err = executeRoot(t, "list", "-a", "devbox", "DOCS")
