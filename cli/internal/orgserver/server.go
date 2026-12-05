@@ -110,8 +110,8 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 	return s
 }
 
-// Run keeps this server's presence alive, relays calls from other servers, and sweeps old rows, until
-// ctx ends; then it marks its machines offline.
+// Run keeps this server's presence alive, relays calls from other servers, samples each org's counts
+// for its trend, and sweeps old rows, until ctx ends; then it marks its machines offline.
 func (s *Server) Run(ctx context.Context) {
 	if s.relay.dsn != "" {
 		go s.relay.listen(ctx)
@@ -130,6 +130,8 @@ func (s *Server) Run(ctx context.Context) {
 	defer beat.Stop()
 	sweep := time.NewTicker(10 * time.Minute)
 	defer sweep.Stop()
+	trend := time.NewTicker(trendStep)
+	defer trend.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -144,6 +146,8 @@ func (s *Server) Run(ctx context.Context) {
 			if s.relay.dsn != "" {
 				s.dropStale()
 			}
+		case <-trend.C:
+			s.sampleTrends()
 		case <-sweep.C:
 			if err := s.store.Sweep(); err != nil {
 				s.log.Warn("sweep", "err", err)
@@ -225,6 +229,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/machines", s.authed(s.handleMachines))
 	mux.HandleFunc("POST /v1/{org}/machines/remove", s.authed(s.handleRemoveMachine))
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
+	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.handleListView))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.handleRead))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
@@ -654,6 +659,21 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// handleListView answers `cdrop list`: the agents its view keeps, so a large org sends only those. The
+// sessions the asking machine found on itself count only for that machine.
+func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller) {
+	if !allowed(w, c, "list") {
+		return
+	}
+	var q pool.ListQuery
+	// A machine with many sessions sends them all, so this takes more than other calls.
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&q); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, q.Page(s.agents(c.org), c.machine))
+}
+
 // call relays one call to a machine and waits for its result.
 func (s *Server) call(ctx context.Context, org, name, method string, input any) (json.RawMessage, *pool.Error) {
 	timeout := s.CallTimeout
@@ -878,6 +898,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
+	}
+	var res pool.StartResult
+	if json.Unmarshal(out, &res) == nil {
+		s.noteStarter(c.org, c.machine, replyTo, res)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)

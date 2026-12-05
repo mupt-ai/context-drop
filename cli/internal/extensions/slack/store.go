@@ -219,14 +219,17 @@ func (e *Ext) install(in Workspace, token string) error {
 }
 
 // uninstall forgets an org's workspace, its members, and its routes. It keeps the org's own app, so
-// `slack install` can put it back.
-func (e *Ext) uninstall(org string) error {
+// `slack install` can put it back, unless dropApp is set: then the org goes back to the server's shared app.
+func (e *Ext) uninstall(org string, dropApp bool) error {
 	var teams []string
 	err := e.update(org, func(st *state) error {
 		for _, i := range st.Installs {
 			teams = append(teams, i.TeamID)
 		}
 		*st = state{App: st.App}
+		if dropApp {
+			st.App = nil
+		}
 		return nil
 	})
 	if err != nil {

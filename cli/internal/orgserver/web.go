@@ -737,6 +737,10 @@ type webState struct {
 	// connected that this session may see.
 	MCPURL         string          `json:"mcp_url"`
 	PersonalAgents []PersonalAgent `json:"personal_agents"`
+	// Trend is the org's counts over the last day, oldest first, for the graphs beside them.
+	Trend []TrendPoint `json:"trend"`
+	// StartedBy maps each agent started from another machine to who started it (starters.go).
+	StartedBy map[string]Started `json:"started_by,omitempty"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -768,6 +772,14 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
 	out.MCPURL = s.mcpURL(r)
 	if out.PersonalAgents, err = s.personalAgents(org, role, c); err != nil {
+		storeError(w, err)
+		return
+	}
+	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
+		storeError(w, err)
+		return
+	}
+	if out.StartedBy, err = s.store.Starters(org); err != nil {
 		storeError(w, err)
 		return
 	}

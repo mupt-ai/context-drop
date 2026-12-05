@@ -258,10 +258,34 @@ const note = (text) => el("p", { class: "note" }, text);
 const agentMachine = (a) => a.machine || a.id.split("/")[0];
 const agentHarness = (kind) => KINDS[kind] || kind;
 const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
+// An agent's person is whoever started it: the server knows who, for an agent started from another
+// machine (with its subagents); any other was started on its machine, by the machine's owner.
+const machineOwner = (name) => {
+  const m = state.machines.find((m) => m.name === name);
+  return m && m.added_by_id ? { id: m.added_by_id, name: m.added_by } : null;
+};
+const startedBy = (id) => (state.started_by || {})[id];
+const agentPerson = (a) =>
+  (startedBy(a.id) || (a.root && startedBy(a.root)) || {}).person || (machineOwner(agentMachine(a)) || {}).id;
+// startedFrom is the agent (an org ID) or the machine (a bare name) that started this one with
+// `cdrop start`, and startedHere the agents this one started on other machines.
+const startedFrom = (a) => (startedBy(a.id) || {}).from || "";
+const startedHere = (a) => Object.keys(state.started_by || {}).filter((id) => state.started_by[id].from === a.id);
+const personNamed = (id) => {
+  const p = state.people.find((p) => p.id === id);
+  if (p) return p;
+  const m = state.machines.find((m) => m.added_by_id === id);
+  return { id, name: m ? m.added_by : id };
+};
 const agentFilters = {
   "agents-machine": [agentMachine, (name) => name],
+  "agents-person": [agentPerson, (id) => personNamed(id).name],
   "agents-harness": [(a) => a.kind, agentHarness],
   "agents-status": [agentStatus, (key) => STATUSES[key]],
+};
+// Each person in the people filter's list shows their photo; "All people" a blank of the same size.
+const filterLeads = {
+  "agents-person": (option) => option.value ? personAvatar(personNamed(option.value), "sm") : el("span", { class: "avatar sm blank", "aria-hidden": "true" }, icon("users")),
 };
 
 function agentMatches() {
@@ -271,7 +295,7 @@ function agentMatches() {
   return (a) => {
     if (!filters.every(([value, key]) => !value || key(a) === value)) return false;
     if (!words.length) return true;
-    const text = [a.id, agentMachine(a), a.kind, agentHarness(a.kind), STATUSES[agentStatus(a)],
+    const text = [a.id, agentMachine(a), agentPerson(a) && personNamed(agentPerson(a)).name, a.kind, agentHarness(a.kind), STATUSES[agentStatus(a)],
       a.cwd, shortPath(a.cwd), a.name, a.agent_type].join(" ").toLowerCase();
     return words.every((word) => text.includes(word));
   };
@@ -288,6 +312,8 @@ function updateAgentFilters(agents) {
     const sorted = [...values].sort((a, b) => label(a).localeCompare(label(b)));
     sync(select, [options.get(""), ...sorted.map((key) => options.get(key) || el("option", { value: key }, label(key)))]);
     if (select.value !== value) select.value = value;
+    // With nobody to choose, the people filter stays out of the way.
+    if (id === "agents-person") select.closest(".agent-filter").hidden = !values.size;
   }
 }
 
@@ -296,7 +322,7 @@ function clearAgentFilters() {
 }
 
 function bindAgentFilters() {
-  for (const id of Object.keys(agentFilters)) pageSelect($(id));
+  for (const id of Object.keys(agentFilters)) pageSelect($(id), { search: true, lead: filterLeads[id] });
   $("agents-search").addEventListener("input", () => renderAgents(false));
   for (const id of Object.keys(agentFilters)) $(id).addEventListener("change", () => renderAgents(false));
   $("agents-clear").addEventListener("click", () => {
@@ -309,44 +335,824 @@ function bindAgentFilters() {
 
 const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]")].find((b) => b.dataset.agent === id);
 
-function agentRow(a) {
+// copyCell is a piece of a row's text that a press copies; a border on hover says so. Dragging to
+// select part of it is not a press.
+// copied is the cell whose text is on the clipboard, by its key (which agent, which column), so the row
+// being drawn again keeps its mark. Each copy that succeeds takes the mark, as its text is the clipboard's
+// now, and one timer takes it off two seconds after the last; a failed copy changes nothing.
+const copied = { key: "", timer: 0 };
+const paintCopied = () => {
+  for (const c of document.querySelectorAll(".copy-cell")) c.classList.toggle("copied", !!copied.key && c.dataset.copy === copied.key);
+};
+function copyCell(key, text, shown, cls) {
+  const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : "") + (copied.key === key ? " copied" : ""), "data-copy": key, title: "Copy", onclick: (e) => {
+    e.stopPropagation();
+    if (!getSelection().isCollapsed) return;
+    copyText(text, cell, (on) => {
+      if (!on) return; // the timer below takes the mark off, not copyText's own
+      copied.key = key;
+      paintCopied();
+      clearTimeout(copied.timer);
+      copied.timer = setTimeout(() => { copied.key = ""; paintCopied(); }, 2000);
+      // The row may have been drawn again while the clipboard took the text: the label goes by the cell shown now.
+      const now = [...document.querySelectorAll(".copy-cell")].find((c) => c.dataset.copy === key);
+      if (now) showCopied(now);
+    });
+  } }, shown === undefined ? text : shown);
+  return cell;
+}
+
+// showCopied says "Copied" over what was just copied, for a moment. Screen readers hear it from
+// copyText's status line.
+let copiedTip = null;
+function showCopied(node) {
+  if (!copiedTip) {
+    copiedTip = el("div", { class: "copied-tip", "aria-hidden": "true" }, "Copied");
+    document.body.append(copiedTip);
+    addEventListener("scroll", () => copiedTip.classList.remove("show"), { passive: true, capture: true });
+  }
+  const r = node.getBoundingClientRect();
+  copiedTip.style.left = r.left + r.width / 2 + "px";
+  copiedTip.style.top = r.top + "px";
+  copiedTip.classList.add("show");
+  clearTimeout(copiedTip.timer);
+  copiedTip.timer = setTimeout(() => copiedTip.classList.remove("show"), 1200);
+}
+
+function agentRow(a, depth) {
   const isOpen = open.has(a.id);
-  const toggle = el("button", { type: "button", class: "icon-btn sm", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id,
+  const toggle = el("button", { type: "button", class: "icon-btn sm agent-toggle", "data-agent": a.id, "aria-expanded": String(isOpen), "aria-label": "Messages from " + a.id,
     onclick: (e) => { e.stopPropagation(); toggleAgent(a.id); } }, icon("chevron"));
   if (isOpen) toggle.setAttribute("aria-controls", open.get(a.id).id);
   // The machine is named once, in its group's heading; a row shows only what the agent is.
   const harness = el("span", { class: "agent-harness", "aria-hidden": "true" }, agentLogo(a.kind));
+  const name = a.agent_type || a.name || "";
+  const cells = {
+    id: copyCell(a.id + " id", a.id, a.id, "id"),
+    folder: a.cwd ? copyCell(a.id + " folder", a.cwd, shortPath(a.cwd)) : null,
+    name: name ? copyCell(a.id + " name", name) : null,
+  };
   return el("tr", {
-    class: "agent" + (a.role === "main" ? "" : " sub") + (isOpen ? " open" : ""),
+    class: "agent" + (isOpen ? " open" : ""),
+    style: "--depth: " + depth,
     // Dragging to select an ID is not a click on the row.
     onclick: (e) => {
       const sel = getSelection();
       if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(a.id);
     },
   },
-    el("td", { title: agentHarness(a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, agentHarness(a.kind)), el("span", { class: "id" }, a.id))),
+    el("td", { title: agentHarness(a.kind) + " · " + a.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, agentHarness(a.kind)), cells.id, fromMark(a))),
     el("td", {}, status(a.status)),
     el("td", { class: "muted agent-active" }, ago(when(a.last_active))),
-    el("td", { class: "path", title: a.cwd }, shortPath(a.cwd)),
-    el("td", { title: a.name || "" }, a.agent_type || a.name || ""),
+    ownerCell(a),
+    el("td", { class: "path", title: a.cwd }, cells.folder || shortPath(a.cwd)),
+    el("td", { class: "agent-name", title: a.name || "" }, cells.name),
   );
 }
 
+// fromMark marks an agent started from another machine; its details say from where.
+function fromMark(a) {
+  const from = startedFrom(a);
+  if (!from) return null;
+  const text = "Started from " + from;
+  return el("span", { class: "agent-from", title: text }, icon("to"), el("span", { class: "sr-only" }, text));
+}
+
+// ownerCell shows who started the agent (agentPerson): their photo, or their initials, named on hover.
+function ownerCell(a) {
+  const id = agentPerson(a);
+  if (!id) return el("td", { class: "agent-owner muted" }, "–");
+  const p = personNamed(id);
+  const from = startedFrom(a);
+  const title = p.name + (from ? " · started from " + from : "");
+  return el("td", { class: "agent-owner", title }, personAvatar(p, "sm"), el("span", { class: "sr-only" }, title));
+}
+
+// lineage says, above an open agent's messages, what started it from another machine and what it
+// started on others, each agent a link to its row.
+function lineage(a) {
+  const lines = [];
+  const from = startedFrom(a);
+  if (from) {
+    const who = personNamed(agentPerson(a)).name;
+    lines.push(from.includes("/")
+      ? ["Started from ", agentLink(from), " for " + who]
+      : ["Started by " + who + " from ", el("span", { class: "id" }, from)]);
+  }
+  for (const id of startedHere(a)) lines.push(["Started ", agentLink(id)]);
+  if (!lines.length) return null;
+  return el("div", { class: "agent-lineage" }, ...lines.map((parts) => el("div", { class: "lineage-line" }, icon("to"), el("span", {}, ...parts))));
+}
+
+// withLineage keeps an open agent's lineage up to date as it is drawn: what it started, which of those
+// agents still run, and who started it can all change while it stays open. It is replaced only when what
+// it shows differs, so a link being focused or hovered is not swapped out on every refresh.
+function withLineage(row, a) {
+  const now = lineage(a);
+  const html = now ? now.outerHTML : "";
+  if (row.lineage === html) return row;
+  row.lineage = html;
+  const details = row.querySelector(".agent-details");
+  details.querySelector(".agent-lineage")?.remove();
+  if (now) details.prepend(now);
+  return row;
+}
+
+// agentLink names an agent and, while it runs, opens it (showAgent).
+function agentLink(id) {
+  if (!state.agents.some((a) => a.id === id)) return el("span", { class: "id muted", title: "No longer running" }, id);
+  return el("button", { type: "button", class: "id lineage-link", onclick: (e) => { e.stopPropagation(); showAgent(id); } }, id);
+}
+
+// withParents adds the agents that started any of these, so a subagent never shows without its parent.
+function withParents(list) {
+  const byId = new Map(state.agents.map((a) => [a.id, a]));
+  const ids = new Set(list.map((a) => a.id));
+  const out = [...list];
+  for (let a of list) {
+    while (a.role !== "main" && a.parent && byId.has(a.parent) && !ids.has(a.parent)) {
+      a = byId.get(a.parent);
+      ids.add(a.id);
+      out.push(a);
+    }
+  }
+  return out;
+}
+
+// agentTree orders one machine's agents with each subagent right under the agent that started it, as
+// [agent, depth] pairs. Siblings go working first, then by when they last did something; an agent counts
+// as working, and as recent, while anything under it is.
+function agentTree(rows) {
+  const ids = new Set(rows.map((a) => a.id));
+  const kids = new Map();
+  const roots = [];
+  for (const a of rows) {
+    if (a.role === "main" || !a.parent || a.parent === a.id || !ids.has(a.parent)) roots.push(a);
+    else kids.set(a.parent, [...(kids.get(a.parent) || []), a]);
+  }
+  const busy = new Map();
+  const latest = new Map();
+  const measure = (a) => {
+    if (busy.has(a.id)) return;
+    busy.set(a.id, a.status === "working");
+    latest.set(a.id, when(a.last_active) || 0);
+    for (const k of kids.get(a.id) || []) {
+      measure(k);
+      if (busy.get(k.id)) busy.set(a.id, true);
+      latest.set(a.id, Math.max(latest.get(a.id), latest.get(k.id)));
+    }
+  };
+  rows.forEach(measure);
+  const order = (list) => list.sort((a, b) => busy.get(b.id) - busy.get(a.id) || latest.get(b.id) - latest.get(a.id) || a.id.localeCompare(b.id));
+  const out = [];
+  const placed = new Set();
+  const walk = (a, depth) => {
+    if (placed.has(a.id)) return;
+    placed.add(a.id);
+    out.push([a, depth]);
+    for (const k of order(kids.get(a.id) || [])) walk(k, depth + 1);
+  };
+  for (const a of order(roots)) walk(a, 0);
+  for (const a of rows) walk(a, 0); // only agents whose parents start each other, which can't happen
+  return out;
+}
+
+// ———— The Agents page's layout ————
+
+// Each person arranges the Agents page for themselves, kept in this browser for each org: the order of
+// machines and of the groups of machines they make, which ones are pinned to the top, and which are
+// folded to their heading. A machine the layout doesn't place yet keeps the order the page first showed
+// it in, so nothing moves while the page is open; one that appears later joins at the end.
+// An item is "m:<machine>" or "g:<group ID>".
+const layout = { org: null, order: [], pinned: [], folded: [], groups: {} };
+let firstSeen = []; // machines in the order this page first showed them
+let drawn = { top: [], groups: {} }; // what the page shows now, in order: for moving with the keyboard
+const drawnNodes = new Map(); // each item's card or group on the page, kept while it is shown, folded or not
+
+function loadLayout() {
+  if (layout.org === org) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("cd-agents:" + org)); } catch {}
+  const strings = (v) => (Array.isArray(v) ? v.filter((s) => typeof s === "string") : []);
+  const groups = {};
+  for (const [id, g] of Object.entries((saved && saved.groups) || {})) {
+    if (g && typeof g.name === "string") groups[id] = { name: g.name, machines: strings(g.machines) };
+  }
+  Object.assign(layout, { org, order: strings(saved && saved.order), pinned: strings(saved && saved.pinned), folded: strings(saved && saved.folded), groups });
+  firstSeen = [];
+}
+
+function saveLayout() {
+  const { order, pinned, folded, groups } = layout;
+  try { localStorage.setItem("cd-agents:" + org, JSON.stringify({ order, pinned, folded, groups })); } catch {}
+  renderAgents(false);
+}
+
+const groupOf = (name) => Object.keys(layout.groups).find((id) => layout.groups[id].machines.includes(name)) || "";
+const isPinned = (key) => layout.pinned.includes(key);
+const isFolded = (key) => layout.folded.includes(key);
+const itemName = (key) => (key.startsWith("g:") ? layout.groups[key.slice(2)].name : key.slice(2));
+
+// topLevel is every item at the top of the page, in order: pinned ones first, each part in the order
+// the person left it, then machines the layout doesn't place yet in the order the page first showed them.
+function topLevel() {
+  const keys = new Set();
+  for (const k of layout.order) if (k.startsWith("g:") ? layout.groups[k.slice(2)] : !groupOf(k.slice(2))) keys.add(k);
+  for (const id of Object.keys(layout.groups)) keys.add("g:" + id);
+  for (const name of firstSeen) if (!groupOf(name)) keys.add("m:" + name);
+  return [...keys].filter(isPinned).concat([...keys].filter((k) => !isPinned(k)));
+}
+
+// tidy writes the order down as the page shows it and drops what no longer exists: a group left empty.
+function tidy() {
+  for (const [id, g] of Object.entries(layout.groups)) if (!g.machines.length) delete layout.groups[id];
+  const gone = (k) => k.startsWith("g:") && !layout.groups[k.slice(2)];
+  layout.pinned = layout.pinned.filter((k) => !gone(k));
+  layout.folded = layout.folded.filter((k) => !gone(k));
+  layout.order = topLevel();
+}
+
+// place moves an item to the top level, before another item or last, or a machine into a group, before
+// one of its machines or last. Pinned items stay first, so one dropped among the others joins their end.
+function place(key, to) {
+  layout.order = topLevel().filter((k) => k !== key);
+  const name = key.slice(2);
+  if (key.startsWith("m:")) for (const g of Object.values(layout.groups)) g.machines = g.machines.filter((m) => m !== name);
+  if (to.group) {
+    // A machine in a group goes where its group goes.
+    layout.pinned = layout.pinned.filter((k) => k !== key);
+    const list = layout.groups[to.group].machines;
+    const at = to.before ? list.indexOf(to.before) : -1;
+    list.splice(at < 0 ? list.length : at, 0, name);
+  } else {
+    const at = to.before ? layout.order.indexOf(to.before) : -1;
+    layout.order.splice(at < 0 ? layout.order.length : at, 0, key);
+  }
+  tidy();
+  saveLayout();
+}
+
+function setPinned(key, on) {
+  layout.order = topLevel();
+  layout.pinned = layout.pinned.filter((k) => k !== key).concat(on ? [key] : []);
+  tidy();
+  saveLayout();
+}
+
+// toggleFolded folds an item to its heading or opens it again, the rest of the page gliding with it:
+// folding, what is under the heading slides away before it goes; opening, it slides into view. Only
+// the part on screen glides: an item running past the bottom of the window starts closing where it
+// is seen, so its labels fade as its edge moves, and opens only as far as the window shows.
+const folding = new WeakSet(); // items sliding shut
+function toggleFolded(key) {
+  const node = drawnNodes.get(key);
+  const shut = !isFolded(key);
+  const apply = () => {
+    layout.folded = shut ? layout.folded.concat(key) : layout.folded.filter((k) => k !== key);
+    saveLayout();
+  };
+  if (!node || !node.isConnected || calm.matches) return apply();
+  if (folding.has(node)) return;
+  const glide = (from, to) => node.animate([{ height: from + "px", overflow: "hidden" }, { height: to + "px", overflow: "hidden" }], { duration: 200, easing: "ease-out" });
+  const was = node.offsetHeight;
+  const seen = Math.max(0, innerHeight - node.getBoundingClientRect().top);
+  // The heading stays where it was clicked: the browser neither shifts the page to keep an element
+  // below in place, nor pulls it down when the page gets shorter than where it is scrolled to.
+  const root = document.documentElement;
+  root.style.overflowAnchor = "none";
+  const settle = () => { root.style.overflowAnchor = ""; };
+  if (!shut) {
+    apply();
+    glide(was, Math.max(was, Math.min(node.offsetHeight, seen))).finished.catch(() => {}).then(() => { fitScroll(); settle(); });
+    return;
+  }
+  const head = node.querySelector("thead, .machine-group-head");
+  const closed = head.offsetHeight + node.offsetHeight - node.clientHeight;
+  folding.add(node);
+  node.classList.add("closing");
+  holdScroll(was - closed);
+  glide(Math.max(closed, Math.min(was, seen)), closed).finished.catch(() => {}).then(() => {
+    folding.delete(node);
+    node.classList.remove("closing");
+    apply();
+    fitScroll();
+    settle();
+  });
+}
+
+// newGroup puts a machine in a group of its own, where the machine was. It is pinned if the machine was.
+// newGroup asks for a name and makes a group of the machine key, where it is. With partner, another
+// machine at the top level, the group goes where the partner is and holds the two of them.
+function newGroup(key, partner) {
+  askGroupName("New Group", "", (name) => {
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const was = key.startsWith("m:") && groupOf(key.slice(2));
+    const spot = partner || (was ? "g:" + was : key);
+    layout.order = topLevel();
+    layout.groups[id] = { name, machines: [] };
+    layout.order.splice(layout.order.indexOf(spot), 0, "g:" + id);
+    if (isPinned(spot)) layout.pinned.push("g:" + id);
+    if (partner) place(partner, { group: id });
+    place(key, { group: id });
+  });
+}
+
+function renameGroup(id) {
+  askGroupName("Rename Group", layout.groups[id].name, (name) => {
+    layout.groups[id].name = name;
+    saveLayout();
+  });
+}
+
+// ungroup puts a group's machines back at the top level, where the group was.
+function ungroup(id) {
+  const key = "g:" + id;
+  layout.order = topLevel();
+  const machines = layout.groups[id].machines.map((m) => "m:" + m);
+  layout.order.splice(layout.order.indexOf(key), 1, ...machines);
+  if (isPinned(key)) layout.pinned.push(...machines);
+  delete layout.groups[id];
+  tidy();
+  saveLayout();
+}
+
+function askGroupName(title, value, done) {
+  const input = el("input", { class: "input", id: "group-name", maxlength: "48", autocomplete: "off", spellcheck: "false", required: "" });
+  input.value = value;
+  const form = el("form", { class: "form dialog-form", onsubmit: (e) => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) return;
+    $("dialog").close();
+    done(name);
+  } },
+  el("label", { class: "field left" }, el("span", {}, "Name"), input),
+  el("div", { class: "actions" },
+    el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"),
+    el("button", { type: "submit", class: "btn primary" }, value ? "Save" : "Create Group")));
+  openDialog(title, "", form);
+  input.focus();
+  input.select();
+}
+
+// itemActions are what a top-level item's menu offers: pinning, and for a group its name and breaking
+// it up, for a machine the group to put it in. A machine inside a group has no menu: it is dragged.
+function itemActions(key) {
+  const pin = isPinned(key) ? { icon: "pin-off", label: "Unpin", run: () => setPinned(key, false) } : { icon: "pin", label: "Pin to Top", run: () => setPinned(key, true) };
+  if (key.startsWith("g:")) {
+    const group = key.slice(2);
+    return [pin, { icon: "pencil", label: "Rename Group", run: () => renameGroup(group) }, null, { icon: "folder-out", label: "Ungroup", run: () => ungroup(group) }];
+  }
+  // With groups to choose from, one item opens the list of them; with none, there is only a new one to make.
+  const groups = Object.entries(layout.groups);
+  const fresh = { icon: "folder-plus", label: "New Group…", run: () => newGroup(key) };
+  if (!groups.length) return [pin, fresh];
+  return [pin, { icon: "folder", label: "Move to", run: (button) => itemMenu(button, key,
+    [...groups.map(([id, g]) => ({ icon: "folder", label: g.name, run: () => place(key, { group: id }) })), null, fresh],
+    "Move " + itemName(key) + " to", "Move to") }];
+}
+
+// itemMenu opens an item's actions from its button, in the top layer so the card's edges don't clip it.
+let itemMenuOpen = null;
+function itemMenu(button, key, actions, label, heading) {
+  const was = itemMenuOpen && itemMenuOpen.button;
+  if (itemMenuOpen) itemMenuOpen.close();
+  if (was === button) return;
+  const list = el("div", { class: "float-list item-menu", popover: "manual", role: "menu", "aria-label": label || "Arrange " + itemName(key) });
+  const close = () => {
+    float.hide();
+    list.remove();
+    button.setAttribute("aria-expanded", "false");
+    itemMenuOpen = null;
+  };
+  if (heading) list.append(el("div", { class: "menu-label" }, heading));
+  for (const item of actions || itemActions(key)) {
+    if (!item) {
+      if (list.lastChild && list.lastChild.className !== "menu-sep") list.append(el("div", { class: "menu-sep", role: "separator" }));
+      continue;
+    }
+    list.append(el("button", { type: "button", class: "menu-item", role: "menuitem", tabindex: "-1", onclick: () => {
+      close();
+      button.focus();
+      item.run(button);
+    } }, icon(item.icon), el("span", {}, item.label)));
+  }
+  if (list.lastChild && list.lastChild.className === "menu-sep") list.lastChild.remove();
+  const items = () => [...list.querySelectorAll(".menu-item")];
+  list.addEventListener("keydown", (e) => {
+    const all = items();
+    const at = all.indexOf(document.activeElement);
+    if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault();
+      close();
+      button.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      all[(at + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      all[e.key === "Home" ? 0 : all.length - 1].focus();
+    }
+  });
+  document.body.append(list);
+  const float = floating(list, button, close, true);
+  button.setAttribute("aria-expanded", "true");
+  float.show();
+  items()[0]?.focus();
+  itemMenuOpen = { button, close };
+}
+
+// ———— Dragging machines and groups into place ————
+
+// An item is picked up by its heading and follows the pointer, up and down only. Only what is under its
+// own heading folds away, so the heading stays under the pointer. The others slide out of its way as it passes; a machine can go
+// into a group too, or onto a folded group's heading. Esc puts it back where it was.
+let dragging = null;
+let dropped = false; // a press that ended a drag is not a click on the heading
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+// slide makes a change to the page's items, then lets each glide from where it was to where it is now.
+function slide(change, held) {
+  const panel = $("agents-panel");
+  const items = [...panel.querySelectorAll(".agent-card, .machine-group")].filter((n) => !held || !held.contains(n));
+  const was = new Map(items.map((n) => [n, n.getBoundingClientRect()]));
+  for (const n of items) for (const a of n.getAnimations()) a.cancel();
+  change();
+  if (calm.matches) return;
+  const moved = new Map(items.map((n) => [n, was.get(n).top - n.getBoundingClientRect().top]));
+  for (const n of items) {
+    // A card inside a group moves with it; only what it moves besides that is its own.
+    const outer = n.parentElement.closest(".machine-group");
+    const dy = moved.get(n) - (moved.get(outer) || 0);
+    if (Math.abs(dy) > 0.5) n.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
+    // A group making room for a machine, or closing up after one, grows or shrinks to its new size.
+    const from = was.get(n).height, to = n.offsetHeight;
+    if (n.classList.contains("machine-group") && Math.abs(from - to) > 0.5) {
+      n.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 150, easing: "ease-out" });
+    }
+  }
+}
+
+// Holding a machine hides its agents, and dropping one into a folded group hides it, so the page
+// can get shorter than where it is scrolled to, and the browser would pull everything down to fit.
+// holdScroll keeps room under the list first; fitScroll trims that room to what the scroll
+// position still needs, and lets it go as the page scrolls back up.
+let reserve = 0;
+function holdScroll(extra) {
+  reserve += extra;
+  $("agents-panel").style.paddingBottom = reserve + "px";
+}
+function fitScroll() {
+  const natural = document.documentElement.scrollHeight - reserve;
+  reserve = scrollY > 0 ? Math.max(0, Math.ceil(scrollY + innerHeight - natural)) : 0;
+  $("agents-panel").style.paddingBottom = reserve ? reserve + "px" : "";
+  if (reserve) addEventListener("scroll", fitScroll, { passive: true });
+  else removeEventListener("scroll", fitScroll);
+}
+
+function draggable(node, handle) {
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.pointerType === "touch" || e.target.closest("button") || dragging) return;
+    const start = e.clientY;
+    const wait = (m) => {
+      if (Math.abs(m.clientY - start) < 4) return;
+      stop();
+      lift(node, m);
+    };
+    const stop = () => {
+      removeEventListener("pointermove", wait);
+      removeEventListener("pointerup", stop);
+    };
+    addEventListener("pointermove", wait);
+    addEventListener("pointerup", stop);
+  });
+}
+
+function lift(node, e) {
+  if (itemMenuOpen) itemMenuOpen.close();
+  getSelection().removeAllRanges();
+  const top = node.getBoundingClientRect().top;
+  dragging = { key: node.dataset.key, node, grab: e.clientY - top, y: e.clientY, home: [node.parentNode, node.nextSibling], into: null, over: null, pair: null, frame: 0 };
+  holdScroll(node.offsetHeight);
+  slide(() => node.classList.add("held"), node);
+  fitScroll();
+  // While a group grows to take the item, the place it left is already gone: keep that much spare.
+  holdScroll(node.offsetHeight + 16);
+  document.documentElement.classList.add("holding");
+  addEventListener("pointermove", dragMove);
+  addEventListener("pointerup", dragEnd);
+  addEventListener("pointercancel", dragCancel);
+  addEventListener("keydown", dragKey, true);
+  dragging.frame = requestAnimationFrame(follow);
+}
+
+const dragMove = (e) => { dragging.y = e.clientY; };
+const dragEnd = () => drop(false);
+const dragCancel = () => drop(true);
+function dragKey(e) {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  e.stopPropagation();
+  drop(true);
+}
+
+// follow runs every frame while an item is held: it scrolls near the window's edges, moves the item
+// to the place under the pointer, and keeps it under the pointer.
+function follow() {
+  const d = dragging;
+  const edge = 56;
+  let by = d.y < edge ? d.y - edge : d.y > innerHeight - edge ? d.y - innerHeight + edge : 0;
+  // Scrolling down stops at the end of the list, not in the room kept under it.
+  if (by > 0) by = Math.min(by / 3, document.documentElement.scrollHeight - reserve - innerHeight - scrollY);
+  else by /= 3;
+  if (by > 0 || by < 0) scrollBy(0, by);
+  retarget(d);
+  d.node.style.transform = "";
+  d.node.style.transform = `translateY(${d.y - d.grab - d.node.getBoundingClientRect().top}px)`;
+  d.frame = requestAnimationFrame(follow);
+}
+
+const nextItem = (node) => {
+  let n = node.nextElementSibling;
+  while (n && !n.dataset.key) n = n.nextElementSibling;
+  return n;
+};
+
+// settled is where a node will sit once what is sliding has stopped: its box less the slide it, or the
+// group it is in, is part-way through. Measured mid-slide, a neighbour moving out of the way would come
+// back under the held item, and the two would trade places every frame.
+function settled(n) {
+  const panel = $("agents-panel");
+  const r = n.getBoundingClientRect();
+  let dy = 0;
+  for (let p = n; p && p !== panel; p = p.parentElement) {
+    const t = getComputedStyle(p).transform;
+    if (t && t !== "none") dy += new DOMMatrixReadOnly(t).m42;
+  }
+  return { top: r.top - dy, bottom: r.bottom - dy, height: r.height };
+}
+
+// A machine held this long over the middle of another pairs up with it: let go, and the two make a
+// group. The middle is PAIR_BAND either side of the other machine's centre, open or folded.
+const PAIR_DWELL = 500;
+const PAIR_BAND = 16;
+
+// groupBottom is where a group's box will end: under the last machine in it. Its own edge can be
+// sliding as it grows to take the held machine, and measured from that, a machine near the bottom
+// would fall out of the group and back in every frame.
+function groupBottom(g) {
+  const body = g.querySelector(".machine-group-body");
+  const kids = g.classList.contains("folded") ? [] : [...body.children].filter((n) => n.dataset.key);
+  if (!kids.length) return settled(g).bottom;
+  return Math.max(...kids.map((n) => settled(n).bottom)) + parseFloat(getComputedStyle(body).paddingBottom) + 1;
+}
+
+// retarget moves the held item to the place it is over: past each item once its centre passes that
+// item's middle. Its heading says which group, if any, a machine goes in.
+function retarget(d) {
+  const panel = $("agents-panel");
+  const top = d.y - d.grab;
+  const head = top + 20;
+  const center = top + d.node.offsetHeight / 2;
+  const mid = (n) => {
+    const r = settled(n);
+    return r.top + r.height / 2;
+  };
+  let parent = panel;
+  let into = null;
+  // A machine whose heading is over a group goes inside it, with some room to spare: anywhere on a
+  // folded group, or a little past its edges, takes it.
+  let over = null;
+  if (d.key.startsWith("m:")) {
+    const slack = 14;
+    for (const g of panel.querySelectorAll(".machine-group")) {
+      const r = settled(g);
+      const shut = g.classList.contains("folded");
+      if (head < r.top + (shut ? -slack : slack) || head > groupBottom(g) + slack) continue;
+      over = g;
+      if (shut) into = g;
+      else parent = g.querySelector(".machine-group-body");
+      break;
+    }
+  }
+  if (d.over !== over) {
+    if (d.over) d.over.classList.remove("drop-into");
+    if (over) over.classList.add("drop-into");
+    d.over = over;
+  }
+  d.into = into;
+  // Over the middle of another top-level machine, nothing moves; held there a moment, the machine
+  // under it lights up, and letting go makes a group of the two.
+  let partner = null;
+  if (!into && parent === panel && d.key.startsWith("m:")) {
+    partner = [...panel.children].find((n) => {
+      if (n === d.node || !(n.dataset.key || "").startsWith("m:")) return false;
+      const r = settled(n);
+      return Math.abs(center - (r.top + r.height / 2)) <= Math.min(PAIR_BAND, r.height / 4);
+    }) || null;
+  }
+  if ((d.pair && d.pair.node) !== partner) {
+    if (d.pair) {
+      clearTimeout(d.pair.timer);
+      d.pair.node.classList.remove("drop-into");
+      d.node.classList.remove("drop-into");
+    }
+    d.pair = null;
+    if (partner) {
+      const pair = { node: partner, ready: false };
+      pair.timer = setTimeout(() => {
+        pair.ready = true;
+        partner.classList.add("drop-into");
+        d.node.classList.add("drop-into");
+      }, PAIR_DWELL);
+      d.pair = pair;
+    }
+  }
+  // A machine brought out of a group over another goes beside it, after it, so the one it is over stays
+  // put; let go before they pair, it stays there. Beside a pinned one, that is after the last pinned.
+  if (partner && d.node.parentNode !== panel) {
+    let next = partner.nextSibling;
+    if (isPinned(partner.dataset.key) && !isPinned(d.key)) {
+      next = [...panel.children].find((n) => n !== d.node && n.dataset.key && !isPinned(n.dataset.key)) || null;
+    }
+    moveHeld(d, panel, next);
+  }
+  if (into || partner) return;
+  // The held item goes before the first one whose middle is below its own. Next to a machine it could
+  // pair with, that is only once it is past the middle band.
+  const kids = [...parent.children].filter((n) => n.dataset.key && n !== d.node);
+  let at = kids.findIndex((n) => center < mid(n));
+  if (at < 0) at = kids.length;
+  // Pinned items stay first: a pinned one moves among the pinned, any other after them.
+  if (parent === panel) {
+    const pinned = kids.filter((n) => isPinned(n.dataset.key)).length;
+    at = isPinned(d.key) ? Math.min(at, pinned) : Math.max(at, pinned);
+  }
+  const next = kids[at] || null;
+  if (d.node.parentNode === parent && nextItem(d.node) === next) return;
+  moveHeld(d, parent, next);
+}
+
+// moveHeld puts the held item in parent before next, the rest sliding round it. Going into a group or out
+// of one, it takes its new width and inset gradually.
+function moveHeld(d, parent, next) {
+  const was = d.node.getBoundingClientRect();
+  slide(() => parent.insertBefore(d.node, next), d.node);
+  const now = d.node.getBoundingClientRect();
+  if (!calm.matches && Math.abs(was.width - now.width) > 0.5) {
+    d.node.animate([{ marginLeft: was.left - now.left + "px", width: was.width + "px" }, { marginLeft: "0px", width: now.width + "px" }], { duration: 150, easing: "ease-out" });
+  }
+}
+
+// drop lets go of the held item where it is, or with cancel back where it came from.
+function drop(cancel) {
+  const d = dragging;
+  cancelAnimationFrame(d.frame);
+  removeEventListener("pointermove", dragMove);
+  removeEventListener("pointerup", dragEnd);
+  removeEventListener("pointercancel", dragCancel);
+  removeEventListener("keydown", dragKey, true);
+  if (cancel) {
+    const [parent, next] = d.home;
+    slide(() => parent.insertBefore(d.node, next && next.parentNode === parent ? next : null), d.node);
+  }
+  const seen = d.node.getBoundingClientRect().top;
+  d.node.style.transform = "";
+  d.node.classList.remove("held");
+  if (d.over) d.over.classList.remove("drop-into");
+  const pair = d.pair && d.pair.ready && !cancel ? d.pair.node.dataset.key : null;
+  if (d.pair) {
+    clearTimeout(d.pair.timer);
+    d.pair.node.classList.remove("drop-into");
+    d.node.classList.remove("drop-into");
+  }
+  document.documentElement.classList.remove("holding");
+  dragging = null;
+  dropped = true;
+  setTimeout(() => { dropped = false; });
+  const parent = d.node.parentNode;
+  const next = nextItem(d.node);
+  holdScroll(d.node.offsetHeight + 16);
+  if (cancel) renderAgents(false);
+  else if (pair) {
+    // It goes back while the group is named; the group takes both once it has a name.
+    renderAgents(false);
+    newGroup(d.key, pair);
+  } else if (d.into) place(d.key, { group: d.into.dataset.key.slice(2) });
+  else if (parent.classList.contains("machine-group-body")) place(d.key, { group: parent.parentNode.dataset.key.slice(2), before: next ? next.dataset.key.slice(2) : null });
+  else place(d.key, { before: next ? next.dataset.key : null });
+  fitScroll();
+  // The item glides from where it was let go into its place.
+  if (!d.node.isConnected) return;
+  const left = d.node.getBoundingClientRect().top - seen;
+  if (Math.abs(left) > 0.5 && !calm.matches) d.node.animate([{ transform: `translateY(${-left}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
+}
+
+// ———— Drawing the Agents page ————
+
+// headingFold sets an item's fold button: folding hides its agents, or its machines, under the heading.
+// While a search or filter is on, nothing is folded: what it found shows.
+function headingFold(button, key, folded, filtered) {
+  button.hidden = filtered;
+  button.setAttribute("aria-expanded", String(!folded));
+  button.setAttribute("aria-label", (folded ? "Expand " : "Collapse ") + itemName(key));
+}
+
+// itemTools are the buttons at the end of an item's heading: the pin, shown while it is pinned, which
+// unpins it, and the menu to pin, move, and group it. A press anywhere on the heading folds the item;
+// the fold button shows nothing and is the keyboard's way to do the same.
+function itemTools(key) {
+  return el("span", { class: "item-tools" },
+    el("button", { type: "button", class: "icon-btn sm pin-btn", hidden: "", onclick: () => setPinned(key, false) }, icon("pin")),
+    el("button", { type: "button", class: "sr-only fold", onclick: () => toggleFolded(key) }),
+    el("button", { type: "button", class: "icon-btn sm item-more", "aria-haspopup": "menu", "aria-expanded": "false",
+      onclick: (e) => itemMenu(e.currentTarget, key) }, icon("more")));
+}
+
+function setTools(node, key) {
+  const pin = node.querySelector(".pin-btn");
+  pin.hidden = !isPinned(key);
+  pin.setAttribute("aria-label", "Unpin " + itemName(key));
+  pin.title = "Unpin";
+  node.querySelector(".item-more").setAttribute("aria-label", "Arrange " + itemName(key));
+}
+
+// foldOnClick folds an item from a click anywhere on its heading, but not from one that ended a drag
+// or selected text, or while a search shows everything.
+function foldOnClick(head, fold, key) {
+  head.addEventListener("click", (e) => {
+    if (!e.target.closest("button") && !fold.hidden && !dropped && getSelection().isCollapsed) toggleFolded(key);
+  });
+}
+
+function machineCard(card, name, rows, running, machine, filtered) {
+  const key = "m:" + name;
+  if (!card) {
+    card = el("div", { class: "agent-card", "data-machine": name, "data-key": key }, $("agents-table-template").content.cloneNode(true));
+    const head = card.querySelector("thead");
+    card.querySelector(".agent-group-head").append(itemTools(key));
+    foldOnClick(head, card.querySelector(".fold"), key);
+    draggable(card, head);
+  }
+  const face = card.querySelector(".agent-group-avatar");
+  const faceKey = JSON.stringify([machine && machine.photo, machine && machine.photo_source]);
+  if (face.dataset.key !== faceKey) {
+    face.dataset.key = faceKey;
+    face.replaceChildren((machine && window.machineAvatar?.(machine, "agent-group-photo")) || icon("monitor", "icon agent-group-photo"));
+  }
+  const folded = !filtered && isFolded(key);
+  card.classList.toggle("folded", folded);
+  headingFold(card.querySelector(".fold"), key, folded, filtered);
+  setTools(card, key);
+  card.querySelector(".agent-group-name").textContent = name;
+  card.querySelector(".agent-group-detail").textContent = rows.length + (rows.length === 1 ? " agent" : " agents") + (running ? " · " + running + " working" : "");
+  card.querySelector("table").setAttribute("aria-label", "Agents on " + name);
+  const body = card.querySelector("tbody");
+  body.hidden = folded;
+  sync(body, folded ? [] : agentTree(rows).flatMap(([a, depth]) => [agentRow(a, depth), ...(open.has(a.id) ? [withLineage(open.get(a.id), a)] : [])]));
+  return card;
+}
+
+function groupSection(section, id, n, cards, counts, folded, filtered) {
+  const key = "g:" + id;
+  if (!section) {
+    const head = el("div", { class: "machine-group-head" }, el("span", { class: "machine-group-icon" }, icon("layers")),
+      el("span", { class: "machine-group-name" }), el("span", { class: "machine-group-detail" }), itemTools(key));
+    foldOnClick(head, head.querySelector(".fold"), key);
+    section = el("section", { class: "machine-group", "data-key": key }, head, el("div", { class: "machine-group-body" }));
+    draggable(section, head);
+  }
+  const g = layout.groups[id];
+  section.classList.toggle("folded", folded);
+  section.setAttribute("aria-label", g.name);
+  headingFold(section.querySelector(".fold"), key, folded, filtered);
+  setTools(section, key);
+  section.querySelector(".machine-group-name").textContent = g.name;
+  section.querySelector(".machine-group-detail").textContent = n + (n === 1 ? " machine · " : " machines · ") +
+    counts.agents + (counts.agents === 1 ? " agent" : " agents") + (counts.working ? " · " + counts.working + " working" : "");
+  const body = section.querySelector(".machine-group-body");
+  body.hidden = folded;
+  sync(body, folded ? [] : cards);
+  return section;
+}
+
 function renderAgents(loadTranscripts = true) {
+  if (dragging) return; // the page is drawn again when the item is let go
   const focused = document.activeElement?.dataset.agent;
   // A subagent shows while it is recent; finished ones would bury the sessions people care about.
   const now = Date.now();
-  const eligible = state.agents.filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3);
+  const eligible = withParents(state.agents.filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3));
   const ids = new Set(eligible.map((a) => a.id));
   for (const id of open.keys()) if (!ids.has(id)) open.delete(id);
   updateAgentFilters(eligible);
-  const shown = eligible.filter(agentMatches());
+  const matched = eligible.filter(agentMatches());
+  const shown = withParents(matched);
   const filtered = !!$("agents-search").value.trim() || Object.keys(agentFilters).some((id) => $(id).value);
   show("agents-filters", eligible.length > 0 || filtered);
   // The count shows only while a search or filter hides some agents; each group names its own.
   show("agents-summary", filtered);
   show("agents-clear", filtered);
-  const count = (filtered ? shown.length + " of " + eligible.length : shown.length) + (eligible.length === 1 ? " agent" : " agents");
+  const count = (filtered ? matched.length + " of " + eligible.length : matched.length) + (eligible.length === 1 ? " agent" : " agents");
   if ($("agents-count").textContent !== count) $("agents-count").textContent = count;
   show("agents-panel", shown.length > 0);
   show("agents-empty", shown.length === 0);
@@ -355,37 +1161,59 @@ function renderAgents(loadTranscripts = true) {
     else renderAgentsEmpty();
   }
 
-  const groups = new Map();
+  const byMachine = new Map();
   const working = (a) => Number(a.status === "working");
-  const active = (a) => when(a.last_active) || 0;
-  for (const a of shown) {
+  for (const a of eligible) {
     const name = agentMachine(a);
-    if (!groups.has(name)) groups.set(name, { name, rows: [], working: 0, latest: 0 });
-    const group = groups.get(name);
-    group.rows.push(a);
-    group.working += working(a);
-    group.latest = Math.max(group.latest, active(a));
+    if (!byMachine.has(name)) byMachine.set(name, { name, rows: [], working: 0, latest: 0 });
+    const m = byMachine.get(name);
+    m.working += working(a);
+    m.latest = Math.max(m.latest, when(a.last_active) || 0);
   }
+  for (const a of shown) byMachine.get(agentMachine(a)).rows.push(a);
+  // Machines first seen now go after the rest, the busiest and most recent first; after that they stay put.
+  loadLayout();
+  const fresh = [...byMachine.values()].filter((m) => !firstSeen.includes(m.name));
+  fresh.sort((a, b) => Number(b.working > 0) - Number(a.working > 0) || b.latest - a.latest || a.name.localeCompare(b.name));
+  firstSeen.push(...fresh.map((m) => m.name));
+
   const panel = $("agents-panel");
-  const cards = new Map([...panel.children].map((card) => [card.dataset.machine, card]));
   const machines = new Map(state.machines.map((machine) => [machine.name, machine]));
-  const ordered = [...groups.values()].sort((a, b) => Number(b.working > 0) - Number(a.working > 0) || b.latest - a.latest || a.name.localeCompare(b.name));
-  sync(panel, ordered.map(({ name, rows, working: running }) => {
-    const card = cards.get(name) || el("div", { class: "agent-card", "data-machine": name }, $("agents-table-template").content.cloneNode(true));
-    const machine = machines.get(name);
-    const face = card.querySelector(".agent-group-avatar");
-    const faceKey = JSON.stringify([machine && machine.photo, machine && machine.photo_source]);
-    if (face.dataset.key !== faceKey) {
-      face.dataset.key = faceKey;
-      face.replaceChildren((machine && window.machineAvatar?.(machine, "agent-group-photo")) || icon("monitor", "icon agent-group-photo"));
+  const busy = (name) => byMachine.get(name).rows.reduce((n, a) => n + working(a), 0);
+  const card = (name) => {
+    const node = machineCard(drawnNodes.get("m:" + name), name, byMachine.get(name).rows, busy(name), machines.get(name), filtered);
+    drawnNodes.set("m:" + name, node);
+    return node;
+  };
+  const has = (name) => byMachine.get(name)?.rows.length > 0;
+  drawn = { top: [], groups: {} };
+  const nodes = [];
+  for (const key of topLevel()) {
+    if (key.startsWith("m:")) {
+      if (!has(key.slice(2))) continue;
+      drawn.top.push(key);
+      nodes.push(card(key.slice(2)));
+      continue;
     }
-    card.querySelector(".agent-group-name").textContent = name;
-    card.querySelector(".agent-group-detail").textContent = rows.length + (rows.length === 1 ? " agent" : " agents") + (running ? " · " + running + " working" : "");
-    card.querySelector("table").setAttribute("aria-label", "Agents on " + name);
-    rows.sort((a, b) => working(b) - working(a) || active(b) - active(a) || a.id.localeCompare(b.id));
-    sync(card.querySelector("tbody"), rows.flatMap((a) => [agentRow(a), ...(open.has(a.id) ? [open.get(a.id)] : [])]));
-    return card;
-  }));
+    const id = key.slice(2);
+    const inside = layout.groups[id].machines.filter(has);
+    if (!inside.length) continue;
+    drawn.top.push(key);
+    drawn.groups[id] = inside;
+    const counts = { agents: 0, working: 0 };
+    for (const name of inside) {
+      counts.agents += byMachine.get(name).rows.length;
+      counts.working += busy(name);
+    }
+    const folded = !filtered && isFolded(key);
+    const node = groupSection(drawnNodes.get(key), id, inside.length, folded ? [] : inside.map(card), counts, folded, filtered);
+    drawnNodes.set(key, node);
+    nodes.push(node);
+  }
+  // Cards and groups that left the page are made again if they come back.
+  const kept = new Set([...drawn.top, ...Object.values(drawn.groups).flat().map((name) => "m:" + name)]);
+  for (const key of drawnNodes.keys()) if (!kept.has(key)) drawnNodes.delete(key);
+  sync(panel, nodes);
   if (focused) {
     const again = agentToggle(focused) || ($("agents-filters").hidden ? $("v-agents").querySelector(".add-machine") : $("agents-search"));
     // Without scrolling: the reader may have moved on down the page.
@@ -437,21 +1265,70 @@ function renderAgentsEmpty() {
     agentChips());
 }
 
-// showAgent opens the Agents page on one agent's transcript.
+// showAgent opens the Agents page on one agent's transcript: it unfolds the agent's machine and group if
+// they are folded, brings its row into view, and flashes the row once so the eye finds it.
 function showAgent(id) {
   const agent = state.agents.find((a) => a.id === id);
   if (!agent) return;
   if (!agentMatches()(agent)) clearAgentFilters();
+  const name = agentMachine(agent);
+  const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));
+  if (shut.length) layout.folded = layout.folded.filter((k) => !shut.includes(k));
   if (!open.has(id)) toggleAgent(id);
+  if (shut.length) saveLayout();
   else renderAgents();
   location.hash = "#agents";
-  requestAnimationFrame(() => agentToggle(id)?.closest("tr").scrollIntoView({ block: "center" }));
+  requestAnimationFrame(() => {
+    const toggle = agentToggle(id);
+    const line = toggle?.closest("tr");
+    if (!line) return;
+    line.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
+    line.classList.remove("flash");
+    void line.offsetWidth; // so the flash runs again on a second click
+    line.classList.add("flash");
+    toggle.focus({ preventScroll: true });
+  });
 }
 
+// toggleAgent opens an agent's latest messages under its row, or closes them; they slide open and shut.
 function toggleAgent(id) {
-  if (open.has(id)) open.delete(id);
-  else open.set(id, el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "5" }, el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
+  const row = open.get(id);
+  if (row) {
+    if (row.closing) return;
+    const box = row.querySelector(".agent-details");
+    const done = () => {
+      if (open.get(id) !== row) return;
+      open.delete(id);
+      renderAgents();
+    };
+    if (!row.isConnected || calm.matches) return done();
+    row.closing = true;
+    const line = agentToggle(id)?.closest("tr");
+    if (line) line.classList.remove("open"); // the chevron turns back as it starts to close
+    entriesGlide(box, box.offsetHeight, 0).finished.catch(() => {}).then(done);
+    return;
+  }
+  const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "agent-details" },
+    el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
+  open.set(id, fresh);
   renderAgents();
+  if (fresh.isConnected && !calm.matches) {
+    const box = fresh.querySelector(".agent-details");
+    entriesGlide(box, 0, box.offsetHeight);
+  }
+}
+
+// entriesGlide slides an agent's details from one height to another. A table row can't be animated
+// itself; the box in it can. Lower than its padding, the padding shrinks with it, so at 0 nothing shows.
+function entriesGlide(box, from, to) {
+  for (const a of box.getAnimations()) a.cancel();
+  const style = getComputedStyle(box);
+  const top = parseFloat(style.paddingTop), bottom = parseFloat(style.paddingBottom);
+  const frame = (h) => {
+    const k = top + bottom ? Math.min(1, h / (top + bottom)) : 1;
+    return { height: h + "px", paddingTop: top * k + "px", paddingBottom: bottom * k + "px", overflow: "hidden" };
+  };
+  return box.animate([frame(from), frame(to)], { duration: 180, easing: "ease-out" });
 }
 
 async function loadMessages(id) {
@@ -466,11 +1343,18 @@ async function loadMessages(id) {
   }
   const seen = JSON.stringify([entries, note]);
   if (open.get(id) !== row || row.seen === seen) return;
-  const box = row.firstChild.firstChild;
+  const details = row.querySelector(".agent-details");
+  const box = row.querySelector(".entries");
   // Stay on the newest message unless the reader scrolled up.
   const follow = row.seen === undefined || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
   row.seen = seen;
+  const was = details.getBoundingClientRect().height; // where it is now, opening or not
   box.replaceChildren(...(note ? [el("p", { class: "muted" }, note)] : transcript(entries)));
+  // From "Loading…" to the messages, the details grow to them from wherever they are rather than jumping.
+  if (!row.closing && !calm.matches && row.isConnected) {
+    for (const a of details.getAnimations()) a.cancel();
+    if (Math.abs(details.offsetHeight - was) > 1) entriesGlide(details, was, details.offsetHeight);
+  }
   if (follow) box.scrollTop = box.scrollHeight;
 }
 
@@ -519,6 +1403,115 @@ function stamp(time) {
   return time ? new Date(time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 }
 
+// ———— Trend graphs ————
+// Each count on the Agents page has a small graph of its last day beside it: a point every half hour,
+// the last sample in it from those the server keeps every five minutes, ending at the count now. A half
+// hour with no sample leaves a gap.
+
+const TREND_STEP = 30 * 60e3;
+const TREND_POINTS = 48; // a day
+const SPARK = { w: 120, h: 36, pad: 3 };
+
+function trendHours(key, current, now) {
+  const samples = state.trend || [];
+  const out = [];
+  let i = 0;
+  // Points fall on the clock's half hours (6:00, 6:30), the last of them just before now.
+  const last = Math.floor(now / TREND_STEP) * TREND_STEP;
+  for (let k = TREND_POINTS - 2; k >= 0; k--) {
+    const end = last - k * TREND_STEP;
+    let v = null;
+    while (i < samples.length && samples[i].at <= end) {
+      if (samples[i].at > end - TREND_STEP) v = samples[i][key];
+      i++;
+    }
+    out.push({ at: end, v });
+  }
+  out.push({ at: now, v: current, now: true });
+  return out;
+}
+
+const svgEl = (tag, attrs) => {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  return node;
+};
+
+function drawTrend(id, points, noun) {
+  const tile = $(id).closest(".tile");
+  let box = tile.querySelector(".spark");
+  if (!box) {
+    box = el("div", { class: "spark" });
+    box.append(svgEl("svg", { width: SPARK.w, height: SPARK.h, viewBox: `0 0 ${SPARK.w} ${SPARK.h}`, role: "img" }), el("div", { class: "spark-tip", hidden: "" }));
+    box.addEventListener("pointermove", (e) => sparkHover(box, e));
+    box.addEventListener("pointerleave", () => sparkHover(box, null));
+    tile.append(box);
+  }
+  box.points = points;
+  box.noun = noun;
+  const known = points.filter((p) => p.v !== null);
+  box.hidden = known.length < 3; // the count now and at least two half hours before it
+  if (box.hidden) return;
+  const { w, h, pad } = SPARK;
+  const values = known.map((p) => p.v);
+  const top = Math.max(1, ...values);
+  const x = (i) => pad + (i * (w - 2 * pad)) / (points.length - 1);
+  const y = (v) => h - pad - (v / top) * (h - 2 * pad);
+  box.place = (i) => [x(i), y(points[i].v)];
+  let d = "", pen = false;
+  points.forEach((p, i) => {
+    if (p.v === null) { pen = false; return; }
+    d += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(p.v).toFixed(1);
+    pen = true;
+  });
+  const svg = box.querySelector("svg");
+  const [nx, ny] = box.place(points.length - 1);
+  svg.replaceChildren(
+    svgEl("line", { class: "spark-base", x1: pad, x2: w - pad, y1: h - pad, y2: h - pad }),
+    svgEl("line", { class: "spark-hair", x1: 0, x2: 0, y1: 0, y2: h, visibility: "hidden" }),
+    svgEl("path", { class: "spark-gap", d }),
+    svgEl("path", { class: "spark-line", d }),
+    svgEl("circle", { class: "spark-now", cx: nx, cy: ny, r: 2.5 }),
+    svgEl("circle", { class: "spark-at", r: 2.5, visibility: "hidden" }));
+  svg.setAttribute("aria-label", `${noun[0].toUpperCase() + noun.slice(1)} over the last day: from ${Math.min(...values)} to ${Math.max(...values)}, ${points.at(-1).v} now`);
+  if (box.at !== undefined) sparkShow(box, box.at);
+}
+
+function sparkHover(box, e) {
+  if (!e) {
+    box.at = undefined;
+    box.querySelector(".spark-tip").hidden = true;
+    for (const n of box.querySelectorAll(".spark-hair, .spark-at")) n.setAttribute("visibility", "hidden");
+    return;
+  }
+  const { w, pad } = SPARK;
+  const n = box.points.length;
+  const px = e.clientX - box.getBoundingClientRect().left;
+  // The nearest hour with a sample, so the pointer never lands on a gap.
+  let best = -1;
+  box.points.forEach((p, i) => {
+    if (p.v === null) return;
+    const dx = Math.abs(pad + (i * (w - 2 * pad)) / (n - 1) - px);
+    if (best < 0 || dx < Math.abs(pad + (best * (w - 2 * pad)) / (n - 1) - px)) best = i;
+  });
+  if (best >= 0) sparkShow(box, best);
+}
+
+function sparkShow(box, i) {
+  const p = box.points[i];
+  if (!p || p.v === null) return sparkHover(box, null);
+  box.at = i;
+  const [x, y] = box.place(i);
+  const hair = box.querySelector(".spark-hair"), dot = box.querySelector(".spark-at");
+  hair.setAttribute("x1", x); hair.setAttribute("x2", x); hair.setAttribute("visibility", "visible");
+  dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("visibility", p.now ? "hidden" : "visible");
+  const tip = box.querySelector(".spark-tip");
+  const when = p.now ? "Now" : new Date(p.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  tip.textContent = when + " · " + p.v + " " + box.noun;
+  tip.style.left = x + "px";
+  tip.hidden = false;
+}
+
 function renderTiles() {
   const mains = state.agents.filter((a) => a.role === "main");
   const count = (s) => mains.filter((a) => a.status === s).length;
@@ -528,9 +1521,14 @@ function renderTiles() {
     $(id + "-d").textContent = detail;
     $(id + "-d").classList.toggle("warn", !!warn);
   };
+  const online = state.machines.filter((m) => m.online).length;
   tile("t-agents", mains.length, count("idle") + " idle");
   tile("t-working", count("working"), blocked + " blocked", blocked > 0);
-  tile("t-machines", state.machines.filter((m) => m.online).length, "of " + state.machines.length);
+  tile("t-machines", online, "of " + state.machines.length);
+  const now = Date.now();
+  drawTrend("t-agents", trendHours("agents", mains.length, now), "agents");
+  drawTrend("t-working", trendHours("working", count("working"), now), "working");
+  drawTrend("t-machines", trendHours("online", online, now), "online");
   $("n-agents").textContent = mains.length || "";
   $("n-machines").textContent = state.machines.length || "";
   $("n-people").textContent = me.user ? state.people.length : "";

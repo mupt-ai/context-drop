@@ -26,13 +26,13 @@ cdrop list
 ```
 
 ```text
-ID             AGENT     STATUS   ACTIVE  CWD          NAME           WHERE
-cc-6a79295a    claude    working  now     ~/code/app   app-ee         rex calm-prairie/app
-cx-739b53b2    codex     idle     5m      ~/code/api                  tmux work:2 %5
-pi-0b9d88cf    pi        idle     now     ~/code/site  fix the nav    herdr w1:p2
+ID             AGENT     STATUS   ACTIVE  CWD          NAME               WHERE
+cx-739b53b2    codex     blocked  5m      ~/code/api   billing migration  tmux work:2 %5
+cc-6a79295a    claude    working  now     ~/code/app   app-ee             rex calm-prairie/app
+pi-0b9d88cf    pi        working  now     ~/code/site  fix the nav        herdr w1:p2
 ```
 
-Agents other machines share show up as `machine/id`, such as `devbox/cx-739b53b2`.
+It shows the busy agents, blocked ones first, and the idle ones active in the last hour; `cdrop list --all` adds the rest, and `cdrop list WORDS` searches them. Agents other machines share show up as `machine/id`, such as `devbox/cx-739b53b2`.
 
 ## 3. Read and message them
 

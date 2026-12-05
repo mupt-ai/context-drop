@@ -381,22 +381,27 @@ func readCommand(env extensions.CLI) *cobra.Command {
 }
 
 func uninstallCommand(env extensions.CLI) *cobra.Command {
-	return &cobra.Command{
+	var app bool
+	cmd := &cobra.Command{
 		Use:   "uninstall",
 		Short: "Disconnect the org from Slack and forget its linked people",
-		Args:  cobra.NoArgs,
+		Long: "Disconnects the org from Slack. The org keeps its own app, so `slack install` can put it back; --app forgets\n" +
+			"the app too, and the org goes back to the server's shared app, if it has one. Delete the app in Slack yourself.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
-			if err := c.Post(cmd.Context(), "slack/uninstall", struct{}{}, nil); err != nil {
+			if err := c.Post(cmd.Context(), "slack/uninstall", map[string]bool{"app": app}, nil); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Org %s is disconnected from Slack. Remove the app in Slack too to revoke its token.\n", m.Org)
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&app, "app", false, "also forget the org's own app, so it uses the server's shared app")
+	return cmd
 }
 
 func manifestCommand(env extensions.CLI) *cobra.Command {
