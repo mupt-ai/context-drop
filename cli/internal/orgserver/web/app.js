@@ -331,10 +331,10 @@ const agentToggle = (id) => [...$("agents-panel").querySelectorAll("[data-agent]
 
 // copyCell is a piece of a row's text that a press copies; a border on hover says so. Dragging to
 // select part of it is not a press.
-// copied is the cell copied last, by its key (which agent, which column), so the row being drawn again
-// keeps its mark. Clicks are numbered: a copy that succeeds takes the mark unless a later click's copy
-// already has, and one timer takes it off two seconds after the latest; a failed copy changes nothing.
-const copied = { key: "", clicks: 0, owner: 0, timer: 0 };
+// copied is the cell whose text is on the clipboard, by its key (which agent, which column), so the row
+// being drawn again keeps its mark. Each copy that succeeds takes the mark, as its text is the clipboard's
+// now, and one timer takes it off two seconds after the last; a failed copy changes nothing.
+const copied = { key: "", timer: 0 };
 const paintCopied = () => {
   for (const c of document.querySelectorAll(".copy-cell")) c.classList.toggle("copied", !!copied.key && c.dataset.copy === copied.key);
 };
@@ -342,10 +342,8 @@ function copyCell(key, text, shown, cls) {
   const cell = el("span", { class: "copy-cell" + (cls ? " " + cls : "") + (copied.key === key ? " copied" : ""), "data-copy": key, title: "Copy", onclick: (e) => {
     e.stopPropagation();
     if (!getSelection().isCollapsed) return;
-    const click = ++copied.clicks;
     copyText(text, cell, (on) => {
-      if (!on || click < copied.owner) return;
-      copied.owner = click;
+      if (!on) return; // the timer below takes the mark off, not copyText's own
       copied.key = key;
       paintCopied();
       clearTimeout(copied.timer);
