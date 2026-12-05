@@ -1127,7 +1127,6 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 			said, asked := text, ask
 			if e.host.AsApp(org, id) {
 				said, asked = frontText(member, opened, ev), false
-				e.host.Reached(org, id, ev.Channel)
 			}
 			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, asked, question, said, who, watch, handOff)
 			results[i] = reached{queued, perr}
@@ -1143,6 +1142,10 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		perr := results[i].err
 		if perr == nil && results[i].queued {
 			queued++
+		}
+		if perr == nil {
+			// It may answer where it was asked, once the message is its own.
+			e.host.Reached(org, id, ev.Channel)
 		}
 		switch {
 		case perr == nil:
