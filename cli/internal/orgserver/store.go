@@ -649,10 +649,15 @@ func (s *Store) Leave(org, machine string) error {
 		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ? AND machine = ?`, org, machine); err != nil {
 			return err
 		}
-		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals", "machine_photos", "personal_agents", "oauth_codes"} {
+		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals", "machine_photos", "oauth_codes"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
 				return err
 			}
+		}
+		// An assistant that speaks for a person stays while they are in the org, whichever machine they
+		// approved it from; one that speaks for the machine goes with it.
+		if _, err := tx.Exec(`DELETE FROM personal_agents WHERE org = ? AND machine = ? AND user_id = ''`, org, machine); err != nil {
+			return err
 		}
 		return revokeInvitesBy(tx, org, machine)
 	})

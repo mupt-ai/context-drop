@@ -315,6 +315,8 @@ func (e *Ext) sync(ctx context.Context) {
 	e.mu.Unlock()
 	for _, r := range stopped {
 		r.stop()
+		// A server that tried to host the chief while it was being removed may have listed it again.
+		e.host.Unhost(r.org, Machine(r.name))
 	}
 }
 

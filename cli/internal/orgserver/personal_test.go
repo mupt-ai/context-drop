@@ -486,3 +486,38 @@ func TestOnATailnetALinkWorksOnlyFromItsPersonsDevices(t *testing.T) {
 		}
 	}
 }
+
+func TestAMachineLeavingTakesItsOwnAssistantsAndLeavesTheirPersons(t *testing.T) {
+	st, err := OpenStore(testDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	token, err := st.CreateOrg("lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := st.Join(token, "box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddPerson("lab", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	_, forMachine, err := st.addPersonal("lab", "", "box", "Muse", "", AccessRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, forPerson, err := st.addPersonal("lab", "u1", "box", "Claude", "", AccessRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Leave("lab", "box"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.personalFor(forMachine.Token); ok {
+		t.Fatal("an assistant for a machine outlived it")
+	}
+	if _, ok := st.personalFor(forPerson.Token); !ok {
+		t.Fatal("an assistant for a person who is still in the org went with the machine they approved it from")
+	}
+}

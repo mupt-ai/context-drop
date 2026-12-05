@@ -66,6 +66,9 @@ func (r *runner) state() (up bool, failed string) {
 func (r *runner) run(ctx context.Context) {
 	defer close(r.done)
 	for ctx.Err() == nil {
+		if _, err := r.e.get(r.org, r.name); errors.Is(err, errNoChief) {
+			return // removed: hosting it again would list it
+		}
 		hctx, stop := context.WithCancel(ctx)
 		h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
 		if err == nil {
