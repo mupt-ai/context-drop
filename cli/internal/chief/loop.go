@@ -20,6 +20,9 @@ import (
 // maxSteps bounds the model's answers to one message.
 const maxSteps = 40
 
+// maxResult is the most of one tool result that goes in the conversation.
+const maxResult = 64 << 10
+
 // windowBytes is how much of the conversation the model is shown. Older turns are left out of what it
 // sees, and cut from the log once it holds twice as much.
 const windowBytes = 400 << 10
@@ -210,6 +213,10 @@ func (r *runner) runTool(ctx context.Context, c *convo, resumed bool, st chief, 
 			res.Text, res.Failed = "refused: "+err.Error(), true
 		} else {
 			res.Text = out
+		}
+		// What a tool returns goes in the conversation, which the model reads whole each time.
+		if len(res.Text) > maxResult {
+			res.Text = res.Text[:maxResult] + "\n… (cut: more than the conversation keeps of one result)"
 		}
 	}
 	return res
