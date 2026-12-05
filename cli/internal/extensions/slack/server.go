@@ -291,7 +291,7 @@ func (e *Ext) canInstall(org string) bool {
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) || !e.host.Approved(w, r, c, Name+".disconnect", "") {
+	if !extensions.MachinesOnly(w, c) {
 		return
 	}
 	var in struct {
@@ -299,6 +299,15 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	// Forgetting the org's own app is a different change from disconnecting: an approval for one is not
+	// one for the other.
+	binding := ""
+	if in.App {
+		binding = "app"
+	}
+	if !e.host.Approved(w, r, c, Name+".disconnect", binding) {
 		return
 	}
 	if err := e.uninstall(c.Org, in.App); err != nil {
