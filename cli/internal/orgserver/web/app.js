@@ -420,15 +420,16 @@ function lineage(a) {
   return el("div", { class: "agent-lineage" }, ...lines.map((parts) => el("div", { class: "lineage-line" }, icon("to"), el("span", {}, ...parts))));
 }
 
-// withLineage keeps an open agent's lineage up to date as it is drawn: what it has started since, and
-// which of those agents still run, change while it stays open.
+// withLineage keeps an open agent's lineage up to date as it is drawn: what it started, which of those
+// agents still run, and who started it can all change while it stays open. It is replaced only when what
+// it shows differs, so a link being focused or hovered is not swapped out on every refresh.
 function withLineage(row, a) {
-  const key = JSON.stringify([startedFrom(a), agentPerson(a), startedHere(a).map((id) => [id, state.agents.some((x) => x.id === id)])]);
-  if (row.lineage === key) return row;
-  row.lineage = key;
+  const now = lineage(a);
+  const html = now ? now.outerHTML : "";
+  if (row.lineage === html) return row;
+  row.lineage = html;
   const details = row.querySelector(".agent-details");
   details.querySelector(".agent-lineage")?.remove();
-  const now = lineage(a);
   if (now) details.prepend(now);
   return row;
 }
