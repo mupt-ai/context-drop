@@ -221,6 +221,7 @@ func (r *runner) finish(ctx context.Context, j job, failed string) {
 	for try := 1; ; try++ {
 		err = r.e.update(r.org, r.name, func(c *chief) error {
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
+			c.Failed = failed
 			return nil
 		})
 		if err == nil || errors.Is(err, errNoChief) || try == 3 || !pause(ctx, time.Duration(try)*time.Second) {

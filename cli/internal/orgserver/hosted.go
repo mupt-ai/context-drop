@@ -183,4 +183,8 @@ func (h host) HasMachine(org, machine string) bool {
 	member, err := h.s.store.Member(org, machine)
 	return err == nil && member
 }
+func (h host) Hosted(org, machine string) bool {
+	_, found, err := h.s.store.Where(org, machine)
+	return err == nil && found
+}
 func (h host) Loopback() string { return h.s.Loopback }

@@ -284,6 +284,8 @@ type Host interface {
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
 	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
+	// Hosted reports whether some server runs a hosted machine of the org's now.
+	Hosted(org, machine string) bool
 	// HasMachine reports whether a machine someone joined has this name.
 	HasMachine(org, machine string) bool
 	// Loopback is the address this server answers itself at, for the processes it runs.

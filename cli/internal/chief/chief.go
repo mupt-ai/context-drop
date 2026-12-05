@@ -425,6 +425,9 @@ func (e *Ext) status(org string, c chief) Status {
 	if !out.OwnKey && e.Key != "" {
 		out.Model = e.Default
 	}
+	out.Failed = c.Failed
+	// It may be run by another server, such as the one set aside for chiefs.
+	out.Running = e.host.Hosted(org, Machine(c.Name))
 	if r := e.runner(org, c.Name); r != nil {
 		out.Running, out.Failed = r.state()
 	}

@@ -17,7 +17,7 @@ terraform init -backend-config="bucket=NAME-tfstate"
 terraform plan -var image=IMAGE -out plan
 ```
 
-`imports.tf` takes over what already exists. Read the first plan: it shows where Terraform's settings differ from the real ones, notably the Postgres version, the bucket's location, and the database connections each server holds. Set `database_version` and `bucket_location` to what is there, and apply only a plan with nothing unexpected in it.
+`imports.tf` takes over what already exists. Read the first plan: it shows where Terraform's settings differ from the real ones, notably the Postgres version and the bucket's location. The database and the bucket cannot be destroyed by Terraform (`prevent_destroy`), and a release applies only a plan that changes the two servers, so a plan that wants more is applied by hand. Set `database_version` and `bucket_location` to what is there, and apply only a plan with nothing unexpected in it.
 
 ## Secrets
 

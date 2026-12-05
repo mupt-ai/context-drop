@@ -69,6 +69,8 @@ type chief struct {
 	// Convos are the Slack conversations people it takes messages from reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`
+	// Failed is why its model could not answer the last message it had, if it could not.
+	Failed string `json:"failed,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
 	// middle of one leaves it for the next to pick up.
 	Pending []job `json:"pending,omitempty"`

@@ -7,32 +7,46 @@
 # Google, and the chiefs' model and E2B keys are on only when their secrets exist.
 
 locals {
-  # The environment variable each secret fills. The first two are required.
-  secret_env = {
-    CONTEXT_DROP_DATABASE_URL          = "context-drop-database-url"
-    CONTEXT_DROP_ADMIN_TOKEN           = "context-drop-admin-token"
-    CONTEXT_DROP_TOKEN_KEY             = "context-drop-slack-key"
-    OPENAI_API_KEY                     = "context-drop-openai-key"
-    CONTEXT_DROP_SLACK_CLIENT_ID       = "context-drop-slack-client-id"
-    CONTEXT_DROP_SLACK_CLIENT_SECRET   = "context-drop-slack-client-secret"
-    CONTEXT_DROP_SLACK_SIGNING_SECRET  = "context-drop-slack-signing-secret"
-    CONTEXT_DROP_LINEAR_CLIENT_ID      = "context-drop-linear-client-id"
-    CONTEXT_DROP_LINEAR_CLIENT_SECRET  = "context-drop-linear-client-secret"
-    CONTEXT_DROP_LINEAR_WEBHOOK_SECRET = "context-drop-linear-webhook-secret"
-    CONTEXT_DROP_CHIEF_KEY             = "context-drop-chief-key"
-    CONTEXT_DROP_E2B_KEY               = "context-drop-e2b-key"
-    CONTEXT_DROP_GITHUB_CLIENT_ID      = "context-drop-github-client-id"
-    CONTEXT_DROP_GITHUB_CLIENT_SECRET  = "context-drop-github-client-secret"
-    CONTEXT_DROP_GOOGLE_CLIENT_ID      = "context-drop-google-client-id"
-    CONTEXT_DROP_GOOGLE_CLIENT_SECRET  = "context-drop-google-client-secret"
+  # The secrets that are always given: the database and the admin token. Each is a variable's name to a
+  # secret's ID.
+  required_secrets = {
+    CONTEXT_DROP_DATABASE_URL = "context-drop-database-url"
+    CONTEXT_DROP_ADMIN_TOKEN  = "context-drop-admin-token"
   }
-  required_secrets = ["CONTEXT_DROP_DATABASE_URL", "CONTEXT_DROP_ADMIN_TOKEN"]
+
+  # Optional secrets, in groups: a group is given when every secret in it exists, since the server
+  # refuses to start with half of an integration's settings. A secret that does not exist leaves its
+  # feature off.
+  secret_groups = {
+    token_key = { CONTEXT_DROP_TOKEN_KEY = "context-drop-slack-key" }
+    openai    = { OPENAI_API_KEY = "context-drop-openai-key" }
+    chiefs    = { CONTEXT_DROP_CHIEF_KEY = "context-drop-chief-key" }
+    e2b       = { CONTEXT_DROP_E2B_KEY = "context-drop-e2b-key" }
+    slack = {
+      CONTEXT_DROP_SLACK_CLIENT_ID      = "context-drop-slack-client-id"
+      CONTEXT_DROP_SLACK_CLIENT_SECRET  = "context-drop-slack-client-secret"
+      CONTEXT_DROP_SLACK_SIGNING_SECRET = "context-drop-slack-signing-secret"
+    }
+    linear = {
+      CONTEXT_DROP_LINEAR_CLIENT_ID      = "context-drop-linear-client-id"
+      CONTEXT_DROP_LINEAR_CLIENT_SECRET  = "context-drop-linear-client-secret"
+      CONTEXT_DROP_LINEAR_WEBHOOK_SECRET = "context-drop-linear-webhook-secret"
+    }
+    github = {
+      CONTEXT_DROP_GITHUB_CLIENT_ID     = "context-drop-github-client-id"
+      CONTEXT_DROP_GITHUB_CLIENT_SECRET = "context-drop-github-client-secret"
+    }
+    google = {
+      CONTEXT_DROP_GOOGLE_CLIENT_ID     = "context-drop-google-client-id"
+      CONTEXT_DROP_GOOGLE_CLIENT_SECRET = "context-drop-google-client-secret"
+    }
+  }
 
   existing_secrets = toset([for s in data.google_secret_manager_secrets.all.secrets : s.secret_id])
-  secrets = {
-    for env, id in local.secret_env : env => id
-    if contains(local.required_secrets, env) || contains(local.existing_secrets, id)
-  }
+  secrets = merge(
+    local.required_secrets,
+    [for group in values(local.secret_groups) : group if alltrue([for id in values(group) : contains(local.existing_secrets, id)])]...
+  )
 
   env = {
     CONTEXT_DROP_ADDR        = ":8080"
@@ -101,6 +115,10 @@ resource "google_sql_database_instance" "main" {
     }
   }
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   depends_on = [google_project_service.apis]
 }
 
@@ -109,6 +127,10 @@ resource "google_storage_bucket" "drops" {
   location                    = var.bucket_location
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 
   depends_on = [google_project_service.apis]
 }
@@ -124,9 +146,9 @@ resource "google_artifact_registry_repository" "images" {
 # ── the servers ────────────────────────────────────────────────────────────
 
 # Each server holds up to DATABASE_CONNS connections plus one listening for relayed calls, and a deploy runs
-# old and new servers at once. The public service at 2 servers × (4 + 1) and the chiefs' at 1 × (3 + 1),
-# each doubled while a deploy runs, is at most 28 connections, over db-f1-micro's 25 only if both
-# services are at their ceilings through a deploy. A larger database_tier lifts it.
+# old and new servers at once. The public service at 2 servers × (3 + 1) and the chiefs' at 1 × (2 + 1),
+# each doubled while a deploy runs, is at most 22 connections, under db-f1-micro's 25. More servers or
+# connections need a larger database_tier.
 
 module "public" {
   source = "./modules/server"
@@ -140,7 +162,7 @@ module "public" {
   max_instances     = var.max_instances
   secrets           = local.secrets
   env = merge(local.env, {
-    CONTEXT_DROP_DATABASE_CONNS = "4"
+    CONTEXT_DROP_DATABASE_CONNS = "3"
     # With a server of their own, chiefs of staff are not run here.
     CONTEXT_DROP_CHIEFS = var.chiefs_service ? "off" : "on"
   })
@@ -163,7 +185,7 @@ module "chiefs" {
   max_instances     = 1
   secrets           = local.secrets
   env = merge(local.env, {
-    CONTEXT_DROP_DATABASE_CONNS = "3"
+    CONTEXT_DROP_DATABASE_CONNS = "2"
     CONTEXT_DROP_CHIEFS         = "on"
   })
 
