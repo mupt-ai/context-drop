@@ -171,23 +171,28 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 	deadline := time.Now().Add(o.timeout)
 	for len(waiting) > 0 {
 		_, _, idx, err := discover(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for i := range waiting {
-			if _, err := idx.Resolve(targets[i].local.ID); errors.Is(err, agents.ErrNotFound) {
-				results[i].Stopped = true
-				delete(waiting, i)
+		if err == nil {
+			for i := range waiting {
+				if _, err := idx.Resolve(targets[i].local.ID); errors.Is(err, agents.ErrNotFound) {
+					results[i].Stopped = true
+					delete(waiting, i)
+				}
+			}
+			if len(waiting) == 0 || time.Now().After(deadline) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+				continue
 			}
 		}
-		if len(waiting) == 0 || time.Now().After(deadline) {
-			break
+		// The wait is cut short: what was done to each session is still told.
+		for i := range waiting {
+			results[i].Error = pool.Errorf("failed", "%s, but could not see whether it ended: %v", results[i].How, err)
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
+		break
 	}
 	remote.Wait()
 	return results, nil
