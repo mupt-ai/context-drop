@@ -35,8 +35,10 @@ async function find(who) {
 }
 
 // open returns a chief's computer, running: resumed when E2B paused it, and made when it has none. alive
-// is how long it must stay up for what is about to run on it. Every instance takes the oldest E2B lists,
-// so all of them use the same one; the one this instance made is only for while E2B does not list it yet.
+// is how long it must stay up for what is about to run on it. Every instance takes the oldest E2B lists
+// that is still there, so all of them use the same one; the one this instance made comes after those, for
+// while E2B does not list it yet. E2B goes on listing a killed sandbox for a few seconds, which connecting
+// finds gone.
 // The server gives a chief one message at a time, and an instance opens a chief's computer for one call
 // at a time, so two are not made at once.
 function open(who, alive) {
@@ -55,16 +57,17 @@ function exclusive(key, work) {
 async function opening(who, alive) {
 	const opts = { apiKey: who.key, timeoutMs: IDLE + alive };
 	const key = keyOf(who);
-	const listed = await find(who);
-	for (const id of listed.length ? listed : [known.get(key)]) {
-		if (!id) continue;
+	const ids = await find(who);
+	const mine = known.get(key);
+	if (mine && !ids.includes(mine)) ids.push(mine);
+	for (const id of ids) {
 		try {
 			const box = await Sandbox.connect(id, opts);
 			known.set(key, id);
 			return box;
 		} catch (error) {
 			if (!(error instanceof NotFoundError)) throw new Error(`your computer did not start: ${error.message}`);
-			known.delete(key);
+			if (id === known.get(key)) known.delete(key);
 		}
 	}
 	try {
@@ -79,11 +82,19 @@ async function opening(who, alive) {
 
 // kill throws a chief's computer away, files and all: every sandbox made for it in this account, and the
 // one this instance made, which E2B may not list yet.
-export async function kill(who) {
+// It waits for a call opening the computer to finish, so one made meanwhile is killed too.
+export function kill(who) {
 	const key = keyOf(who);
-	const ids = new Set([known.get(key), ...(await find(who))].filter(Boolean));
-	for (const id of ids) await Sandbox.kill(id, { apiKey: who.key });
-	known.delete(key);
+	return exclusive(key, async () => {
+		const ids = new Set([known.get(key), ...(await find(who))].filter(Boolean));
+		const failed = [];
+		for (const id of ids) {
+			// Killing one that is already gone is not an error.
+			await Sandbox.kill(id, { apiKey: who.key }).catch((error) => failed.push(`${id}: ${error.message}`));
+		}
+		known.delete(key);
+		if (failed.length) throw new Error(`not thrown away: ${failed.join("; ")}`);
+	});
 }
 
 // tail keeps the end of a stream, which is where a command says what went wrong.
