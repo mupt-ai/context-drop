@@ -47,6 +47,12 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 	if err != nil || strings.TrimSpace(out) != pool.DefaultStyle || !strings.Contains(said, "hasn't said") {
 		t.Fatalf("style in an org that hasn't said: %q, %q, %v", out, said, err)
 	}
+	var builtin any
+	for _, tool := range builtinTools {
+		if tool["name"] == "send" {
+			builtin = tool["description"]
+		}
+	}
 	plain := sendAbout(t)
 	if !strings.HasSuffix(plain, pool.DefaultStyle) {
 		t.Fatalf("send, in an org that hasn't said, ends: %q", plain[max(0, len(plain)-120):])
@@ -66,7 +72,7 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 	}
 	// The list every harness's rules are written from is as it was.
 	for _, tool := range builtinTools {
-		if tool["name"] == "send" && tool["description"] != plain {
+		if tool["name"] == "send" && tool["description"] != builtin {
 			t.Fatalf("listing the tools changed the built-in send: %q", tool["description"])
 		}
 	}
