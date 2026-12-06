@@ -118,6 +118,54 @@ func (s *Service) Deploy(org, author, source string, meta Meta) (Summary, error)
 	return summaryOf(&m), nil
 }
 
+// Get returns a deployed mod, or an error that says there is none.
+func (s *Service) Get(org, name string) (*Mod, string, error) {
+	m, src, err := s.store.Get(org, name)
+	if errors.Is(err, ErrNotFound) {
+		return nil, "", errf("not_found", "there is no mod %s", name)
+	}
+	return m, src, err
+}
+
+// History is one mod with every source it has run: what a page shows to say what changed.
+type History struct {
+	Detail
+	Versions []Version `json:"versions"`
+}
+
+// History returns a mod with its past sources, newest first. A mod deployed before sources were kept
+// has only its current one.
+func (s *Service) History(org, name string) (History, error) {
+	m, src, err := s.Get(org, name)
+	if err != nil {
+		return History{}, err
+	}
+	usage, err := s.store.Usage(org)
+	if err != nil {
+		return History{}, err
+	}
+	versions, err := s.store.Versions(org, name, 50)
+	if err != nil {
+		return History{}, err
+	}
+	if len(versions) == 0 {
+		versions = []Version{{Author: m.Author, Deployed: m.Deployed, Source: src}}
+	}
+	return History{Detail: Detail{Summary: summaryOf(m), Source: src, Usage: usage[name]}, Versions: versions}, nil
+}
+
+// Remove deletes the org's mod of that name and its key-value data.
+func (s *Service) Remove(org, name string) error {
+	if err := s.store.Delete(org, name); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return errf("not_found", "there is no mod %s", name)
+		}
+		return err
+	}
+	s.log.Info("mod removed", "org", org, "mod", name)
+	return nil
+}
+
 // Summary is one row of `cdrop mods`.
 type Summary struct {
 	Name        string          `json:"name"`
@@ -126,6 +174,34 @@ type Summary struct {
 	Input       json.RawMessage `json:"input"`
 	Author      string          `json:"author"`
 	Deployed    time.Time       `json:"deployed"`
+}
+
+// Detail is a mod with its source, for the owners who approve what runs.
+type Detail struct {
+	Summary
+	Source string `json:"source"`
+	Usage
+}
+
+// Details returns the org's mods with their source.
+func (s *Service) Details(org string) ([]Detail, error) {
+	mods, err := s.store.List(org)
+	if err != nil {
+		return nil, err
+	}
+	usage, err := s.store.Usage(org)
+	if err != nil {
+		return nil, err
+	}
+	out := []Detail{}
+	for _, m := range mods {
+		_, src, err := s.store.Get(org, m.Name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Detail{Summary: summaryOf(m), Source: src, Usage: usage[m.Name]})
+	}
+	return out, nil
 }
 
 func summaryOf(m *Mod) Summary {
@@ -197,6 +273,10 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 	api, _ := url.Parse(s.APIBase)
 	out, err := s.rt.exec(ctx, src, invocation{Mode: "run", Input: input, Caller: caller,
 		API: &API{Base: s.APIBase, Org: org, Token: tok}}, api.Host, s.Timeout)
+	// Every run counts, however it ends; a count that cannot be kept never fails the call.
+	if cerr := s.store.Count(org, name, err != nil); cerr != nil {
+		s.log.Warn("counting a mod call", "org", org, "mod", name, "err", cerr)
+	}
 	var modErr *ErrMod
 	if errors.As(err, &modErr) {
 		return nil, errf("mod_failed", "%s: %s", name, modErr.Message)

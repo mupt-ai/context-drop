@@ -54,6 +54,22 @@ CREATE TABLE IF NOT EXISTS mod_kv (
 	key TEXT NOT NULL,
 	value TEXT NOT NULL,
 	PRIMARY KEY (org, mod, key)
+);
+CREATE TABLE IF NOT EXISTS mod_versions (
+	org TEXT NOT NULL,
+	mod TEXT NOT NULL,
+	deployed TEXT NOT NULL,
+	author TEXT NOT NULL,
+	source TEXT NOT NULL,
+	PRIMARY KEY (org, mod, deployed)
+);
+CREATE TABLE IF NOT EXISTS mod_calls (
+	org TEXT NOT NULL,
+	mod TEXT NOT NULL,
+	calls BIGINT NOT NULL,
+	failed BIGINT NOT NULL,
+	last TEXT NOT NULL,
+	PRIMARY KEY (org, mod)
 )`
 
 // OpenStore keeps mods in d.
@@ -116,10 +132,103 @@ func (s *Store) Put(org string, meta Meta, source, author string) (Mod, error) {
 		return Mod{}, err
 	}
 	m := Mod{Meta: meta, Author: author, Deployed: time.Now().UTC()}
+	// Every source the org has run stays, so what changed can be shown. A mod from before that was
+	// kept joins the history as it is replaced.
+	if _, err := s.db.Exec(`INSERT INTO mod_versions SELECT org, name, deployed, author, source FROM mods WHERE org = ? AND name = ?
+		ON CONFLICT (org, mod, deployed) DO NOTHING`, org, meta.Name); err != nil {
+		return Mod{}, err
+	}
+	if _, err := s.db.Exec(`INSERT INTO mod_versions VALUES (?, ?, ?, ?, ?) ON CONFLICT (org, mod, deployed) DO NOTHING`,
+		org, meta.Name, m.Deployed.Format(time.RFC3339Nano), author, source); err != nil {
+		return Mod{}, err
+	}
 	_, err = s.db.Exec(`INSERT INTO mods VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (org, name) DO UPDATE
 		SET meta = excluded.meta, source = excluded.source, author = excluded.author, deployed = excluded.deployed`,
 		org, meta.Name, string(raw), source, author, m.Deployed.Format(time.RFC3339Nano))
 	return m, err
+}
+
+// Delete removes a mod and what it stored.
+func (s *Store) Delete(org, name string) error {
+	res, err := s.db.Exec(`DELETE FROM mods WHERE org = ? AND name = ?`, org, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	for _, table := range []string{"mod_kv", "mod_calls", "mod_versions"} {
+		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE org = ? AND mod = ?`, org, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Version is one source a mod has run, and who deployed it when.
+type Version struct {
+	Author   string    `json:"author"`
+	Deployed time.Time `json:"deployed"`
+	Source   string    `json:"source"`
+}
+
+// Versions returns a mod's earlier and current sources, newest first.
+func (s *Store) Versions(org, name string, limit int) ([]Version, error) {
+	rows, err := s.db.Query(`SELECT deployed, author, source FROM mod_versions WHERE org = ? AND mod = ? ORDER BY deployed DESC LIMIT ?`, org, name, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Version{}
+	for rows.Next() {
+		var v Version
+		var at string
+		if err := rows.Scan(&at, &v.Author, &v.Source); err != nil {
+			return nil, err
+		}
+		v.Deployed, _ = time.Parse(time.RFC3339Nano, at)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// Usage is how often a mod has been called: every run counts, and Failed the ones that errored.
+type Usage struct {
+	Calls      int64     `json:"calls"`
+	Failed     int64     `json:"failed"`
+	LastCalled time.Time `json:"last_called"`
+}
+
+// Count records one call of a mod.
+func (s *Store) Count(org, name string, failed bool) error {
+	f := 0
+	if failed {
+		f = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO mod_calls VALUES (?, ?, 1, ?, ?) ON CONFLICT (org, mod) DO UPDATE
+		SET calls = mod_calls.calls + 1, failed = mod_calls.failed + excluded.failed, last = excluded.last`,
+		org, name, f, time.Now().UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+// Usage returns how often each of the org's mods has been called, by name.
+func (s *Store) Usage(org string) (map[string]Usage, error) {
+	rows, err := s.db.Query(`SELECT mod, calls, failed, last FROM mod_calls WHERE org = ?`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Usage{}
+	for rows.Next() {
+		var name, last string
+		var u Usage
+		if err := rows.Scan(&name, &u.Calls, &u.Failed, &last); err != nil {
+			return nil, err
+		}
+		u.LastCalled, _ = time.Parse(time.RFC3339Nano, last)
+		out[name] = u
+	}
+	return out, rows.Err()
 }
 
 // kvLimit bounds one mod's key-value data.
@@ -127,7 +236,7 @@ const kvLimit = 10 << 20
 
 // DeleteOrg removes every mod an org has, and their key-value data, as part of deleting the org.
 func (s *Store) DeleteOrg(tx *db.Tx, org string) error {
-	for _, table := range []string{"mods", "mod_kv"} {
+	for _, table := range []string{"mods", "mod_kv", "mod_calls", "mod_versions"} {
 		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
 			return err
 		}
