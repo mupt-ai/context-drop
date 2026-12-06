@@ -1,4 +1,5 @@
-// Package linear lets an org's agents comment on Linear issues and get people's replies back.
+// Package linear lets an org's agents comment on Linear issues and get people's replies back, and
+// use the rest of the org's Linear workspace through its GraphQL API.
 package linear
 
 import (

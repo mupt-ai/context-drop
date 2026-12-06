@@ -3,7 +3,9 @@ package linear
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -19,11 +21,52 @@ import (
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "linear",
-		Short: "Connect the org to Linear so agents can comment on issues",
+		Short: "Connect the org to Linear so agents can work with issues",
 		Long: "Once the org is connected, `send linear:ENG-123 \"...\"` comments on an issue. A later comment on that\n" +
-			"issue comes back to the agent as its next prompt. Read an issue's comments with `linear read`.",
+			"issue comes back to the agent as its next prompt. Read an issue's comments with `linear read`, and do\n" +
+			"anything else in the workspace (search, create and change issues, projects, cycles) with `linear api`.",
 	}
-	cmd.AddCommand(installCommand(env), statusCommand(env), readCommand(env), uninstallCommand(env))
+	cmd.AddCommand(installCommand(env), statusCommand(env), readCommand(env), apiCommand(env), uninstallCommand(env))
+	return cmd
+}
+
+func apiCommand(env extensions.CLI) *cobra.Command {
+	var vars string
+	cmd := &cobra.Command{
+		Use:   "api QUERY",
+		Short: "Run a GraphQL query or mutation on the org's Linear workspace",
+		Long: "QUERY is any query or mutation for Linear's GraphQL API (https://api.linear.app/graphql), or - to read\n" +
+			"it from stdin. It runs as the org's Linear connection, and prints the data it returns as JSON.\n\n" +
+			"  cdrop linear api 'query { teams { nodes { id key name } } }'\n" +
+			"  cdrop linear api 'mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { identifier url } } }' \\\n" +
+			"    --vars '{\"i\": {\"teamId\": \"...\", \"title\": \"Flaky deploy\"}}'",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, _, err := env.Client(cmd)
+			if err != nil {
+				return err
+			}
+			req := APIRequest{Query: args[0]}
+			if req.Query == "-" {
+				b, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				req.Query = string(b)
+			}
+			if vars != "" {
+				if err := json.Unmarshal([]byte(vars), &req.Variables); err != nil {
+					return fmt.Errorf("--vars is not a JSON object: %w", err)
+				}
+			}
+			var data json.RawMessage
+			if err := c.Post(cmd.Context(), "linear/api", req, &data); err != nil {
+				return err
+			}
+			return env.JSON(cmd.OutOrStdout(), data)
+		},
+	}
+	cmd.Flags().StringVar(&vars, "vars", "", "the query's variables, as a JSON object")
 	return cmd
 }
 

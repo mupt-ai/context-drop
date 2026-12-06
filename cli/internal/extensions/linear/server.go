@@ -119,6 +119,12 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/linear/uninstall", h.Authed(e.handleUninstall))
 	mux.HandleFunc("POST /v1/{org}/linear/status", h.Authed(e.handleStatus))
 	mux.HandleFunc("POST /v1/{org}/linear/read", h.Authed(e.handleRead))
+	mux.HandleFunc("POST /v1/{org}/linear/api", h.Authed(e.handleAPI))
+	mux.HandleFunc("POST /v1/{org}/linear/issues", h.Authed(tool(e, func(ctx context.Context, cl Client, f IssueFilter) (any, error) { return cl.ListIssues(ctx, f) })))
+	mux.HandleFunc("POST /v1/{org}/linear/issue", h.Authed(tool(e, func(ctx context.Context, cl Client, in IDRequest) (any, error) { return cl.Details(ctx, in.ID) })))
+	mux.HandleFunc("POST /v1/{org}/linear/issues/create", h.Authed(tool(e, func(ctx context.Context, cl Client, in IssueInput) (any, error) { return cl.CreateIssue(ctx, in) })))
+	mux.HandleFunc("POST /v1/{org}/linear/issues/update", h.Authed(tool(e, func(ctx context.Context, cl Client, in UpdateRequest) (any, error) { return cl.UpdateIssue(ctx, in) })))
+	mux.HandleFunc("POST /v1/{org}/linear/teams", h.Authed(tool(e, func(ctx context.Context, cl Client, _ struct{}) (any, error) { return cl.Teams(ctx) })))
 	return nil
 }
 
@@ -484,6 +490,71 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		return
 	}
 	extensions.WriteJSON(w, http.StatusOK, ReadResult{Issue: issue, Comments: list})
+}
+
+// tool is a handler that reads a request, runs fn with the org's Linear client, and returns its result.
+func tool[T any](e *Ext, fn func(context.Context, Client, T) (any, error)) func(http.ResponseWriter, *http.Request, extensions.Caller) {
+	return func(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+		if !extensions.Allowed(w, c, Name) {
+			return
+		}
+		var in T
+		if !extensions.Decode(w, r, &in) {
+			return
+		}
+		cl, perr := e.client(r.Context(), c.Org)
+		if perr != nil {
+			extensions.Fail(w, perr)
+			return
+		}
+		out, err := fn(r.Context(), cl, in)
+		if err != nil {
+			extensions.Fail(w, asPoolError(err))
+			return
+		}
+		extensions.WriteJSON(w, http.StatusOK, out)
+	}
+}
+
+// APIRequest is one GraphQL query or mutation for Linear's API.
+type APIRequest struct {
+	Query     string         `json:"query"`
+	Variables map[string]any `json:"variables,omitempty"`
+}
+
+// handleAPI runs any GraphQL query or mutation on the org's Linear workspace, with the org's
+// credential, and returns its data: searching, creating and changing issues, projects, cycles and the
+// rest, for agents and mods.
+func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+	if !extensions.Allowed(w, c, Name) {
+		return
+	}
+	var in APIRequest
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Query) == "" {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "give a GraphQL query or mutation")
+		return
+	}
+	// A comment made here would miss the footer and the record send keeps, so the webhook would hand it
+	// to the agents as a person's reply. Comments go through send.
+	if strings.Contains(in.Query, "commentCreate") {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "comment with send linear:ENG-123, so the replies come back to you")
+		return
+	}
+	cl, perr := e.client(r.Context(), c.Org)
+	if perr != nil {
+		extensions.Fail(w, perr)
+		return
+	}
+	var data json.RawMessage
+	if err := cl.Do(r.Context(), in.Query, in.Variables, &data); err != nil {
+		extensions.Fail(w, asPoolError(err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(data)
 }
 
 // ── webhooks: people answering agents ───────────────────────────────────────
