@@ -130,8 +130,9 @@ func TestAToolResultSaysWhichModsCameAndWentOnce(t *testing.T) {
 	if strings.Contains(note, "shadowed") {
 		t.Fatalf("note names a mod no agent can call:\n%s", note)
 	}
-	// The harness lists the tools again when told they changed; that takes nothing from the news.
-	srv.listedMods([]mods.Summary{louder, standup}, nil)
+	// The harness lists the tools again when told they changed; that takes nothing from the news, and an
+	// answer older than the watcher's last look does not pass for what the mods are now.
+	srv.listedMods([]mods.Summary{greet, lock}, nil)
 	if again := srv.modsNote(); again != "" {
 		t.Fatalf("told twice: %q", again)
 	}

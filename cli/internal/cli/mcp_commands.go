@@ -144,15 +144,17 @@ func (s *mcpServer) sawMods(list []mods.Summary) {
 
 // listedMods records the mods a tools/list answer gave the harness (none, when they could not be
 // read). The first answer is what the agent has without being told; a later one, which the harness
-// asks for when told the list changed, is news its model has yet to hear.
+// asks for when told the list changed, is news its model has yet to hear. After the first, what the
+// mods are now is the watcher's to say, one look after another: a listing runs beside it and may be the
+// older answer.
 func (s *mcpServer) listedMods(list []mods.Summary, err error) {
 	s.modsMu.Lock()
 	defer s.modsMu.Unlock()
-	if err == nil {
-		s.modsNow = callable(list)
-	}
 	if s.modsTold == nil {
 		s.modsTold = modsByName(callable(list))
+		if err == nil {
+			s.modsNow = callable(list)
+		}
 	}
 }
 
