@@ -116,7 +116,7 @@ const CONNECTIONS = {
   Linear: {
     about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
     does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
-    runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"]],
+    runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"], ["Query or change anything", "cdrop linear api 'query { teams { nodes { key name } } }'"]],
   },
 };
 

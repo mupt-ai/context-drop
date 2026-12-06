@@ -45,6 +45,7 @@ function client(inv: Invocation): ContextDrop {
     },
     linear: {
       read: (target, options = {}) => post("linear/read", { target, ...options }),
+      api: (query, variables = {}) => post("linear/api", { query, variables }),
     },
     call: async (name, input = {}) => (await post(`mods/${name}/call`, { input })).output,
     kv: {

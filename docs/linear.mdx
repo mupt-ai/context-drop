@@ -1,10 +1,10 @@
 ---
 title: "Linear"
-description: "Agents comment on issues, and later comments come back to them."
+description: "Agents comment on issues, hear the replies, and work the rest of the workspace."
 icon: "list-check"
 ---
 
-An org can connect one Linear workspace. Then agents comment on issues, and people's later comments on those issues come back to the agent.
+An org can connect one Linear workspace. Then agents comment on issues, and people's later comments on those issues come back to the agent. Agents can also do anything else Linear's API allows: search and list issues, create and update them, and work with projects, cycles, labels and teams.
 
 In the console, an owner opens **Connections** and clicks **Connect** next to Linear. Linear asks a workspace admin to approve Context Drop, then sends them back to Connections with Linear connected. Or from a terminal:
 
@@ -12,12 +12,15 @@ In the console, an owner opens **Connections** and clicks **Connect** next to Li
 cdrop linear install                          # once per org: approve the app in your browser
 cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'
 cdrop linear read ENG-123                     # the issue's latest comments
+cdrop linear api 'query { issues(first: 10, filter: {assignee: {isMe: {eq: true}}}) { nodes { identifier title } } }'
 ```
 
 - **Setup:** **Connect** in the console, or `linear install`, opens Linear; a workspace admin approves Context Drop, and that's it. Agents' comments appear as the app. The approval comes back only to the browser that clicked Connect, as the owner who clicked it, within 10 minutes, so a forwarded link connects nothing; the activity log names that owner. On a server without a Linear app, the console shows the command instead: `linear install` asks for a workspace admin's personal API key and creates the webhook itself; comments then appear under that key's user.
 - **Replies:** a new comment on an issue an agent commented on is pushed to every agent that commented there, as its next prompt. Comments on other issues are never pushed.
 - **Who can reach agents:** anyone who can comment on the issue in your Linear workspace.
-- **Mods:** with `"linear"` in `can`, `cd.send("linear:ENG-123", text)` comments and `cd.linear.read("linear:ENG-123")` reads.
+- **Agent tools:** like Linear's own MCP, with names instead of IDs: `linear_issues` (list and search by team, assignee, state, label, project or words), `linear_issue`, `linear_create_issue`, `linear_update_issue` (state, assignee, labels, project, priority, parent) and `linear_teams`, plus `linear_read` for comments. To comment, `send linear:ENG-123`.
+- **Everything else:** `linear_api`, or `cdrop linear api QUERY`, runs any query or mutation on [Linear's GraphQL API](https://linear.app/developers/graphql) as the org's connection and prints the data it returns. Pass variables as JSON with `--vars`, or `-` to read the query from stdin. It can do what the connection can: the app's `read` and `write` access, or everything the API key's user can. A comment made this way is not routed back; use `send` when you want the reply.
+- **Mods:** with `"linear"` in `can`, `cd.send("linear:ENG-123", text)` comments, `cd.linear.read("linear:ENG-123")` reads, and `cd.linear.api(query, variables)` runs any query or mutation.
 - **Off:** `cdrop linear uninstall` deletes the webhook and forgets the key. Revoke the key in Linear too.
 - **Owners:** once the org has an owner, `install` and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser; an owner can also disconnect Linear in the console (Connections).
 

@@ -97,6 +97,48 @@ var builtinTools = []map[string]any{
 		"inputSchema": map[string]any{"type": "object", "required": []string{"target"}, "properties": map[string]any{
 			"target": map[string]any{"type": "string", "description": "linear:ENG-123"},
 			"limit":  map[string]any{"type": "integer", "description": "at most this many comments (up to 100)"}}}},
+	{"name": "linear_issues", "description": "List or search issues in the org's Linear workspace, latest change first. Every filter is optional and takes names, not IDs.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+			"query":    map[string]any{"type": "string", "description": "words in the title or description"},
+			"team":     map[string]any{"type": "string", "description": "team key or name, like ENG"},
+			"assignee": map[string]any{"type": "string", "description": "\"me\", a person's name or email, or \"none\""},
+			"state":    map[string]any{"type": "string", "description": "a state's name (In Progress) or type (backlog, unstarted, started, completed, canceled)"},
+			"label":    map[string]any{"type": "string", "description": "a label's name"},
+			"project":  map[string]any{"type": "string", "description": "a project's name"},
+			"limit":    map[string]any{"type": "integer", "description": "at most this many (default 25, up to 100)"}}}},
+	{"name": "linear_issue", "description": "Get one Linear issue with its description, state, assignee, labels and parent. Its comments are in linear_read.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
+			"id": map[string]any{"type": "string", "description": "ENG-123"}}}},
+	{"name": "linear_create_issue", "description": "Create a Linear issue. Use linear_teams for the team keys and state names.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"team", "title"}, "properties": map[string]any{
+			"team":        map[string]any{"type": "string", "description": "team key or name, like ENG"},
+			"title":       map[string]any{"type": "string"},
+			"description": map[string]any{"type": "string", "description": "Markdown"},
+			"assignee":    map[string]any{"type": "string", "description": "\"me\", or a person's name or email"},
+			"state":       map[string]any{"type": "string", "description": "a state's name, like Todo"},
+			"labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "label names"},
+			"project":     map[string]any{"type": "string", "description": "a project's name"},
+			"priority":    map[string]any{"type": "integer", "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low"},
+			"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"}}}},
+	{"name": "linear_update_issue", "description": "Change a Linear issue: send only what changes. To comment, use send with linear:ENG-123.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
+			"id":          map[string]any{"type": "string", "description": "ENG-123"},
+			"title":       map[string]any{"type": "string"},
+			"description": map[string]any{"type": "string", "description": "Markdown; replaces the description"},
+			"assignee":    map[string]any{"type": "string", "description": "\"me\", a person's name or email, or \"none\" to unassign"},
+			"state":       map[string]any{"type": "string", "description": "a state's name, like Done"},
+			"labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "label names; replaces the issue's labels"},
+			"project":     map[string]any{"type": "string", "description": "a project's name, or \"none\""},
+			"priority":    map[string]any{"type": "integer", "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low"},
+			"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"}}}},
+	{"name": "linear_teams", "description": "List the Linear workspace's teams with their keys and workflow state names.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
+	{"name": "linear_api", "description": "Run any GraphQL query or mutation on the org's Linear workspace (https://api.linear.app/graphql) for what the other linear tools don't cover: " +
+		"projects, cycles, labels, users, milestones, relations, attachments, deleting or archiving. " +
+		"For example `query { projects(first: 20) { nodes { name state } } }`.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{
+			"query":     map[string]any{"type": "string", "description": "a GraphQL query or mutation"},
+			"variables": map[string]any{"type": "object", "description": "its variables"}}}},
 	{"name": "slack_read", "description": "Read messages from the org's Slack, oldest first: a channel, your DM with a person, or a thread. Channel messages that nobody addressed to you are never pushed to you; read them here when they matter to your work.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"target"}, "properties": map[string]any{
 			"target": map[string]any{"type": "string", "description": "#channel, @person, or slack:CHANNEL/TS for a thread"},
@@ -163,6 +205,12 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	return tools
 }
 
+// linearEndpoints is the server endpoint behind each Linear tool that passes its arguments straight on.
+var linearEndpoints = map[string]string{
+	"linear_issues": "linear/issues", "linear_issue": "linear/issue", "linear_create_issue": "linear/issues/create",
+	"linear_update_issue": "linear/issues/update", "linear_teams": "linear/teams", "linear_api": "linear/api",
+}
+
 func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	var out any
 	switch name {
@@ -224,6 +272,15 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		_ = json.Unmarshal(args, &in)
 		var res json.RawMessage
 		if err := s.client.Post(ctx, "linear/read", in, &res); err != nil {
+			return "", err
+		}
+		out = res
+	case "linear_issues", "linear_issue", "linear_create_issue", "linear_update_issue", "linear_teams", "linear_api":
+		if len(args) == 0 {
+			args = json.RawMessage("{}")
+		}
+		var res json.RawMessage
+		if err := s.client.Post(ctx, linearEndpoints[name], args, &res); err != nil {
 			return "", err
 		}
 		out = res

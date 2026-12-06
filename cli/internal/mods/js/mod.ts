@@ -40,6 +40,8 @@ export type ContextDrop = {
   linear: {
     // An issue ("linear:ENG-123") and its latest comments, oldest first.
     read(target: string, options?: { limit?: number }): Promise<{ issue: Record<string, unknown>; comments: Record<string, unknown>[] }>
+    // Any GraphQL query or mutation on Linear's API (https://api.linear.app/graphql); returns its data.
+    api(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
   }
   call(name: string, input?: Record<string, unknown>): Promise<unknown>
   kv: {
