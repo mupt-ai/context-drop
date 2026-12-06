@@ -1437,3 +1437,64 @@ func TestAHarnessStartedHereLooksAgainWhenTheDaemonStops(t *testing.T) {
 		t.Fatalf("added %v, want %s", pool.AddedIDs(home)(), second)
 	}
 }
+
+// The daemon records the session a quiet command's agent moved on to on the agent's own process, or,
+// when it cannot tie that process to one session (an app's, or one running two), on the command's own
+// launcher entry. A quiet look reads either, and never goes back to a session it already named.
+func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name            string
+		agent, launcher string // the session recorded on each entry; "" for no entry
+		want            string
+	}{
+		{name: "on the agent's process", agent: "cc-second", launcher: "cc-first", want: "cc-second"},
+		{name: "on the launcher only", launcher: "cc-second", want: "cc-second"},
+		{name: "on the launcher, agent entry not moved on", agent: "cc-first", launcher: "cc-second", want: "cc-second"},
+		{name: "nothing new", agent: "cc-first", launcher: "cc-first", want: ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			file := map[string]any{"agents": []map[string]any{{"id": "cc-first"}, {"id": "cc-second"}}}
+			var procs []pool.SharedProcess
+			if c.agent != "" {
+				procs = append(procs, pool.SharedProcess{PID: 51, Started: started, Session: c.agent})
+			}
+			if c.launcher != "" {
+				procs = append(procs, pool.SharedProcess{PID: 900, Started: started, Session: c.launcher, Launcher: true})
+			}
+			file["processes"] = procs
+			data, err := json.Marshal(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(pool.AddedPath(home), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l := &launch{kind: agents.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
+				self: pool.SharedProcess{PID: 900, Started: started}}
+			l.saw("cc-first")
+			if got := l.quietLook(); got != c.want {
+				t.Fatalf("quietLook = %q, want %q", got, c.want)
+			}
+		})
+	}
+	t.Run("never back to an earlier session", func(t *testing.T) {
+		home := t.TempDir()
+		data, _ := json.Marshal(map[string]any{
+			"agents":    []map[string]any{{"id": "cc-first"}, {"id": "cc-second"}},
+			"processes": []pool.SharedProcess{{PID: 51, Started: started, Session: "cc-second"}, {PID: 900, Started: started, Session: "cc-first", Launcher: true}},
+		})
+		if err := os.WriteFile(pool.AddedPath(home), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l := &launch{kind: agents.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
+			self: pool.SharedProcess{PID: 900, Started: started}}
+		l.saw("cc-first")
+		l.saw("cc-second")
+		if got := l.quietLook(); got != "" {
+			t.Fatalf("quietLook = %q, want nothing new", got)
+		}
+	})
+}

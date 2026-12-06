@@ -480,8 +480,12 @@ func (l *launch) canQuiet() bool {
 }
 
 // quietLook is a look that leaves the scanning to the daemon: it reads the session the daemon
-// recorded for the agent's process, and returns it once it is a new one that is added and settled; ""
-// otherwise. A session taken off the network is noticed as a full look notices it.
+// recorded for this agent, and returns it once it is a new one that is added and settled; ""
+// otherwise. The daemon records it on the agent's own process, or, when that process cannot be said
+// to hold one session (an app's, or one running two), on this command's entry, as the launcher it ran
+// under. A session this command already named is never gone back to, so an entry the daemon has not
+// moved on yet cannot undo a newer one. A session taken off the network is noticed as a full look
+// notices it.
 func (l *launch) quietLook() string {
 	if l.takenOff() {
 		return ""
@@ -491,17 +495,26 @@ func (l *launch) quietLook() string {
 		return ""
 	}
 	l.mu.Lock()
-	pid, cur := l.agentPID, l.cur
+	pid, self, seen := l.agentPID, l.self, slices.Clone(l.seen)
 	l.mu.Unlock()
+	var agent, launcher string
 	for _, p := range procs {
-		if p.Launcher || p.PID != pid || p.Session == "" || p.Session == cur {
+		switch {
+		case !p.Launcher && p.PID == pid:
+			agent = p.Session
+		case p.Launcher && p.PID == self.PID && (p.Started.IsZero() || self.Started.IsZero() || p.Started.Equal(self.Started)):
+			launcher = p.Session
+		}
+	}
+	for _, id := range []string{agent, launcher} {
+		if id == "" || slices.Contains(seen, id) {
 			continue
 		}
-		if !slices.Contains(pool.AddedIDs(l.home)(), p.Session) || l.takenOff(p.Session) {
+		if !slices.Contains(pool.AddedIDs(l.home)(), id) || l.takenOff(id) {
 			return ""
 		}
-		l.saw(p.Session)
-		return p.Session
+		l.saw(id)
+		return id
 	}
 	return ""
 }
