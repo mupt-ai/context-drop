@@ -261,14 +261,32 @@ var (
 	hereFollowSoon  = 100 * time.Millisecond
 	hereFollowLater = 2 * time.Second
 	hereFollowQuick = 30 // looks at the quick pace before slowing down
+	// hereQuietEvery is how often a command that left the following to the daemon reads what the
+	// daemon recorded; hereDaemonEvery, how often it checks that the daemon is still running.
+	hereQuietEvery  = 2 * time.Second
+	hereDaemonEvery = 30 * time.Second
 )
+
+// hereDaemonFollows reports whether this machine's daemon is running, and so scans its agents and
+// follows their sessions (pool.Follow) without this command. A seam for tests.
+var hereDaemonFollows = func() bool {
+	st, ok, err := readService()
+	return err == nil && ok && st.Running
+}
 
 // followHere adds the session of the agent this command started to the added ones, itself, as soon
 // as there is one. The daemon would on its next scan, but a short run (`cdrop claude -p ...`)
 // can be over before that, or the daemon may not be running: then nothing would have recorded the
-// session, and resuming it later would not be shared. It goes on looking, at the daemon's pace, for
-// as long as the agent runs, and tells found the session under this command each time, so the one
-// the agent ends on is known after a /clear. The returned function ends it.
+// session, and resuming it later would not be shared. It tells found the session under this command
+// each time it is seen, so the one the agent ends on is known after a /clear. The returned function
+// ends it.
+//
+// Once the session is added and the daemon is running, it stops looking for itself: a look scans every
+// agent on the machine, and the daemon already does that every couple of seconds, following the agent's
+// process to its next conversation. From then on it only reads what the daemon recorded, which costs
+// next to nothing, and checks now and then that the daemon is still there; if it is not, it looks for
+// itself again. A harness that keeps its sessions in a server (Codex, OpenCode) is always looked for
+// here, since only this command can claim the sessions its agent starts there.
 //
 // A session can only be found while its agent runs, so it looks at once and then again a moment after
 // each look ends, and a look that has begun is finished even when the agent has just exited. What
@@ -280,21 +298,38 @@ func followHere(ctx context.Context, l *launch, found func(id string)) (stop fun
 	go func() {
 		defer close(done)
 		wait := time.Duration(0)
+		quiet := false
+		var checked time.Time // when the daemon was last seen running, while quiet
 		for look := 1; ; look++ {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(wait):
 			}
+			if quiet && time.Since(checked) >= hereDaemonEvery {
+				if quiet = hereDaemonFollows(); quiet {
+					checked = time.Now()
+				}
+			}
+			if quiet {
+				if id := l.quietLook(); id != "" {
+					found(id)
+				}
+				wait = hereQuietEvery
+				continue
+			}
 			id := followHereOnce(context.WithoutCancel(ctx), l)
 			if id != "" {
 				found(id)
 			}
 			// Quickly until the session is known, then at the daemon's pace for as long as the agent
-			// runs, to see the session it holds after a /clear.
+			// runs and the daemon does not follow it, to see the session it holds after a /clear.
 			wait = hereFollowSoon
 			if look >= hereFollowQuick || id != "" {
 				wait = hereFollowLater
+			}
+			if id != "" && l.canQuiet() && hereDaemonFollows() {
+				quiet, checked, wait = true, time.Now(), hereQuietEvery
 			}
 		}
 	}()
@@ -378,6 +413,9 @@ func followHereOnce(ctx context.Context, l *launch) string {
 			continue
 		}
 		l.saw(s.ID)
+		l.mu.Lock()
+		l.agentPID = s.PID
+		l.mu.Unlock()
 		return s.ID
 	}
 	if !agents.ServerHeld(l.kind) {
@@ -428,6 +466,44 @@ type launch struct {
 	// unsettled is set when the agent's session was found but its ID was not yet the one it keeps
 	// (agents.Unsettled): the agent had not saved its session.
 	unsettled bool
+	// agentPID is the process of the agent's session, once one was found under this command: the
+	// process the daemon follows, and records the session of, after a /clear.
+	agentPID int
+}
+
+// canQuiet reports whether the daemon can follow this agent from here on (see followHere): its session
+// was found under this command, and nobody took it off the network.
+func (l *launch) canQuiet() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !agents.ServerHeld(l.kind) && l.agentPID > 0 && !l.off
+}
+
+// quietLook is a look that leaves the scanning to the daemon: it reads the session the daemon
+// recorded for the agent's process, and returns it once it is a new one that is added and settled; ""
+// otherwise. A session taken off the network is noticed as a full look notices it.
+func (l *launch) quietLook() string {
+	if l.takenOff() {
+		return ""
+	}
+	procs, err := pool.LoadProcesses(l.home)
+	if err != nil {
+		return ""
+	}
+	l.mu.Lock()
+	pid, cur := l.agentPID, l.cur
+	l.mu.Unlock()
+	for _, p := range procs {
+		if p.Launcher || p.PID != pid || p.Session == "" || p.Session == cur {
+			continue
+		}
+		if !slices.Contains(pool.AddedIDs(l.home)(), p.Session) || l.takenOff(p.Session) {
+			return ""
+		}
+		l.saw(p.Session)
+		return p.Session
+	}
+	return ""
 }
 
 // exit records that the agent has exited, and says whether a look may still claim a session for it:

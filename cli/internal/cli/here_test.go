@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1336,5 +1337,103 @@ func TestALauncherIsKnownByItsCommand(t *testing.T) {
 		if got := isLauncher(command); got != want {
 			t.Errorf("isLauncher(%q) = %v, want %v", command, got, want)
 		}
+	}
+}
+
+// quietHere sets up a joined machine where this command is process 900, looks quickly, and takes the
+// daemon to be running while follows says so. It returns the machine, the Context Drop home, a function
+// that runs Claude Code session native as the command's child, and one that scans as the daemon does.
+func quietHere(t *testing.T, follows func() bool) (home string, run func(native string) string, daemonScan func()) {
+	t.Helper()
+	f, home, run := launchedClaude(t, 5*time.Millisecond)
+	oldQuiet, oldEvery, oldFollows, oldTerminal := hereQuietEvery, hereDaemonEvery, hereDaemonFollows, errIsTerminal
+	hereQuietEvery, hereDaemonEvery, hereDaemonFollows = 5*time.Millisecond, 20*time.Millisecond, follows
+	errIsTerminal = func(*cobra.Command) bool { return false }
+	t.Cleanup(func() {
+		hereQuietEvery, hereDaemonEvery, hereDaemonFollows, errIsTerminal = oldQuiet, oldEvery, oldFollows, oldTerminal
+	})
+	_ = f
+	daemonScan = func() {
+		ctx := context.Background()
+		env, err := newEnv()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		providers := allProviders()
+		if err := pool.Follow(ctx, env, providers, agents.Discover(ctx, env, providers), home, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	return home, run, daemonScan
+}
+
+func waitAddedIn(home, id string, within time.Duration) bool {
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if slices.Contains(pool.AddedIDs(home)(), id) {
+			return true
+		}
+	}
+	return false
+}
+
+// With the daemon running, the command stops scanning once its agent's session is added: the daemon
+// follows the agent to its next conversation, and the command names the one it ended on from what the
+// daemon recorded.
+func TestAHarnessStartedHereLeavesFollowingToARunningDaemon(t *testing.T) {
+	home, run, daemonScan := quietHere(t, func() bool { return true })
+	var first, second string
+	agentRuns(t, 0, func() {
+		first = run("11111111-aaaa")
+		if !waitAddedIn(home, first, 5*time.Second) {
+			t.Errorf("%s was not added: %v", first, pool.AddedIDs(home)())
+			return
+		}
+		daemonScan()                  // the daemon notes the agent's own process
+		second = run("22222222-bbbb") // /clear
+		if waitAddedIn(home, second, 300*time.Millisecond) {
+			t.Errorf("the command added %s itself while the daemon was running", second)
+		}
+		daemonScan()
+		if !waitAddedIn(home, second, time.Second) {
+			t.Errorf("the daemon did not add %s: %v", second, pool.AddedIDs(home)())
+		}
+		time.Sleep(50 * time.Millisecond) // a quiet look reads what the daemon recorded
+	})
+	_, stderr, err := executeRoot(t, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, j := strings.Index(stderr, "Shared as laptop/"+first+"\n"), strings.Index(stderr, "Shared as laptop/"+second+"\n")
+	if i < 0 || j < i {
+		t.Fatalf("stderr = %q, want %s, then %s", stderr, first, second)
+	}
+}
+
+// When the daemon stops while the agent runs, the command looks for itself again, so a /clear after
+// that is still shared.
+func TestAHarnessStartedHereLooksAgainWhenTheDaemonStops(t *testing.T) {
+	var running atomic.Bool
+	running.Store(true)
+	home, run, daemonScan := quietHere(t, running.Load)
+	var second string
+	agentRuns(t, 0, func() {
+		first := run("11111111-aaaa")
+		if !waitAddedIn(home, first, 5*time.Second) {
+			t.Errorf("%s was not added: %v", first, pool.AddedIDs(home)())
+			return
+		}
+		daemonScan()
+		running.Store(false)
+		second = run("22222222-bbbb") // /clear
+		if !waitAddedIn(home, second, 5*time.Second) {
+			t.Errorf("%s was not added after the daemon stopped: %v", second, pool.AddedIDs(home)())
+		}
+	})
+	if _, _, err := executeRoot(t, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(pool.AddedIDs(home)(), second) {
+		t.Fatalf("added %v, want %s", pool.AddedIDs(home)(), second)
 	}
 }
