@@ -17,7 +17,7 @@ import (
 //go:embed pi_extension.ts
 var PiExtension []byte
 
-// PiBriefing is the extension that tells a starting Pi session who else is running.
+// PiBriefing is the extension that tells a starting Pi session what Context Drop is for.
 //
 //go:embed pi_briefing.ts
 var PiBriefing []byte
