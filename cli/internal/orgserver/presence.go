@@ -172,6 +172,9 @@ func (s *Store) Sweep() error {
 	if _, err := s.db.Exec(`DELETE FROM agent_starters WHERE at < ?`, now.Add(-starterKept).UnixMilli()); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM pending_starts WHERE at < ?`, now.Add(-pendingKept).UnixMilli()); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`DELETE FROM extension_once WHERE at < ?`, now.Add(-onceTTL).UnixMilli())
 	return err
 }

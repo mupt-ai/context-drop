@@ -281,14 +281,19 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	})
 	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
 	if err != nil {
-		return out, Errorf("start_failed", "%v", err)
+		// The pane may be open all the same; say where, as below.
+		e := Errorf("start_failed", "%v", err)
+		e.Mux, e.Pane = res.Mux, res.Pane
+		return out, e
 	}
 	// Some agents get the prompt on their command line, so it is sent once they launch.
 	atLaunch := agents.PromptAtLaunch(kind, in.Args)
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
-			return out, Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
+			e := Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
+			e.Mux, e.Pane = res.Mux, res.Pane
+			return out, e
 		}
 		return out, nil
 	}

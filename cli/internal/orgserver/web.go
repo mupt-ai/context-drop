@@ -770,6 +770,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		storeError(w, err)
 		return
 	}
+	s.claimStarts(org, agents)
 	if out.StartedBy, err = s.store.Starters(org); err != nil {
 		storeError(w, err)
 		return

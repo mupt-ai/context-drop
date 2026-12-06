@@ -220,6 +220,10 @@ type Error struct {
 	Message string `json:"message"`
 	// Approval comes with approval_required, when the caller asked for one (ApprovalAsk).
 	Approval *Approval `json:"approval,omitempty"`
+	// Mux and Pane come with a start_failed whose agent was opened but did not appear in time: where
+	// it was opened, so the server can tell who asked for it if it shows up later.
+	Mux  string `json:"mux,omitempty"`
+	Pane string `json:"pane,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }

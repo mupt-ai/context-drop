@@ -1,7 +1,10 @@
 package orgserver
 
 import (
+	"context"
 	"time"
+
+	"contextdrop.dev/context-drop/internal/db"
 
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -11,6 +14,11 @@ import (
 // whoever owns the machine it runs on. The console shows it as the agent's owner, and the agent that
 // asked, so a chain of them can be followed back; an agent started on its own machine, of which the
 // server hears nothing, is its machine's owner's. Rows go after starterKept.
+//
+// A start can come back without the new agent's ID: it was asked not to wait (--timeout 0), the agent
+// is held at a startup screen, or it does not show up until someone gives it a first message. Then the
+// pane it was opened in is kept as a pending start, and the first agent to show up in that pane after
+// the start is taken as the one it made. One not claimed within pendingKept is forgotten.
 
 const starterSchema = `
 CREATE TABLE IF NOT EXISTS agent_starters (
@@ -22,7 +30,25 @@ CREATE TABLE IF NOT EXISTS agent_starters (
 	PRIMARY KEY (org, agent)
 )`
 
-const starterKept = 30 * 24 * time.Hour
+const pendingStartSchema = `
+CREATE TABLE IF NOT EXISTS pending_starts (
+	org TEXT NOT NULL,
+	machine TEXT NOT NULL,
+	mux TEXT NOT NULL,
+	pane TEXT NOT NULL,
+	user_id TEXT NOT NULL,
+	from_id TEXT NOT NULL,
+	at BIGINT NOT NULL,
+	PRIMARY KEY (org, machine, mux, pane)
+)`
+
+const (
+	starterKept = 30 * 24 * time.Hour
+	pendingKept = 24 * time.Hour
+	// clockSlack allows for the target machine's clock being behind the server's when an agent's start
+	// time is compared with when it was asked for.
+	clockSlack = 2 * time.Minute
+)
 
 // Started is who started an agent from another machine: the person, and where from. From is the org ID
 // of the agent that asked (like laptop/cc-1234abcd), or the machine's name when a person ran
@@ -74,7 +100,14 @@ func (s *Server) starterOf(org, machine, agent string) string {
 		if id := s.store.Starter(org, agent); id != "" {
 			return id
 		}
-		for _, a := range s.agents(org) {
+		list := s.agents(org)
+		// The asking agent may be one a start left pending.
+		if s.claimStarts(org, list) {
+			if id := s.store.Starter(org, agent); id != "" {
+				return id
+			}
+		}
+		for _, a := range list {
 			if a.ID == agent && a.Root != "" {
 				if id := s.store.Starter(org, a.Root); id != "" {
 					return id
@@ -85,20 +118,118 @@ func (s *Server) starterOf(org, machine, agent string) string {
 	return s.store.Owner(org, machine)
 }
 
-// noteStarter records who started the agent a start call made, from the target machine's answer.
-func (s *Server) noteStarter(org, machine, agent string, res pool.StartResult) {
-	if res.ID == "" {
+// noteStarter records who started the agent a start call made, from the target machine's answer. asker
+// is the machine that asked, and agent the session on it, if any; target is where the agent started.
+func (s *Server) noteStarter(org, asker, agent, target string, began time.Time, res pool.StartResult) {
+	if res.ID == "" && (res.Mux == "" || res.Pane == "") {
 		return
 	}
-	who := s.starterOf(org, machine, agent)
+	who := s.starterOf(org, asker, agent)
 	if who == "" {
 		return
 	}
 	from := agent
 	if from == "" {
-		from = machine
+		from = asker
 	}
-	if err := s.store.RecordStarter(org, res.ID, Started{Person: who, From: from}); err != nil {
+	by := Started{Person: who, From: from}
+	var err error
+	if res.ID != "" {
+		err = s.store.RecordStarter(org, res.ID, by)
+	} else {
+		err = s.store.recordPending(org, target, res.Mux, res.Pane, by, began)
+	}
+	if err != nil {
 		s.log.Warn("starter", "err", err)
 	}
+}
+
+// pendingStart is a start whose agent had not shown up when the call returned.
+type pendingStart struct {
+	machine, mux, pane string
+	by                 Started
+	at                 time.Time
+}
+
+func (s *Store) recordPending(org, machine, mux, pane string, by Started, at time.Time) error {
+	_, err := s.db.Exec(`INSERT INTO pending_starts (org, machine, mux, pane, user_id, from_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (org, machine, mux, pane) DO UPDATE SET user_id = excluded.user_id, from_id = excluded.from_id, at = excluded.at`,
+		org, machine, mux, pane, by.Person, by.From, at.UnixMilli())
+	return err
+}
+
+func (s *Store) pendingStarts(org string) ([]pendingStart, error) {
+	rows, err := s.db.Query(`SELECT machine, mux, pane, user_id, from_id, at FROM pending_starts WHERE org = ? AND at >= ?`,
+		org, time.Now().Add(-pendingKept).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []pendingStart
+	for rows.Next() {
+		var p pendingStart
+		var at int64
+		if err := rows.Scan(&p.machine, &p.mux, &p.pane, &p.by.Person, &p.by.From, &at); err != nil {
+			return nil, err
+		}
+		p.at = time.UnixMilli(at)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// claimPending records the agent as the one a pending start made, and drops the pending start. Another
+// server may have claimed it first, or a newer start in the same pane replaced it; then nothing changes.
+func (s *Store) claimPending(org string, p pendingStart, agent string) error {
+	return s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		res, err := tx.Exec(`DELETE FROM pending_starts WHERE org = ? AND machine = ? AND mux = ? AND pane = ? AND at = ?`,
+			org, p.machine, p.mux, p.pane, p.at.UnixMilli())
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO agent_starters (org, agent, user_id, from_id, at) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (org, agent) DO UPDATE SET user_id = excluded.user_id, from_id = excluded.from_id, at = excluded.at`,
+			org, agent, p.by.Person, p.by.From, time.Now().UnixMilli())
+		return err
+	})
+}
+
+// claimStarts matches the org's pending starts with the agents now running: the earliest main agent in
+// a start's pane that began after it was asked for. It says whether any was claimed.
+func (s *Server) claimStarts(org string, list []pool.Agent) bool {
+	pending, err := s.store.pendingStarts(org)
+	if err != nil {
+		s.log.Warn("starter", "err", err)
+		return false
+	}
+	claimed := false
+	for _, p := range pending {
+		var pick string
+		var first time.Time
+		for _, a := range list {
+			l := a.Location
+			if a.Machine != p.machine || a.Role != pool.RoleMain || l == nil || l.Mux != p.mux || l.Pane == nil || l.Pane.ID != p.pane {
+				continue
+			}
+			began, err := time.Parse(time.RFC3339, a.StartedAt)
+			if err != nil || began.Before(p.at.Add(-clockSlack)) {
+				continue
+			}
+			if pick == "" || began.Before(first) {
+				pick, first = a.ID, began
+			}
+		}
+		if pick == "" {
+			continue
+		}
+		if err := s.store.claimPending(org, p, pick); err != nil {
+			s.log.Warn("starter", "err", err)
+			continue
+		}
+		claimed = true
+	}
+	return claimed
 }
