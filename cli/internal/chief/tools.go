@@ -12,12 +12,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/sandbox"
 )
 
 // A chief's tools run here, and the server checks every call against what the chief was given before it
@@ -143,12 +140,9 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch chief, in tool) (st
 			return "", err
 		}
 		return pretty(res), nil
-	case "bash":
-		return e.bash(ctx, org, ch, a.Command, a.Cwd, a.Timeout)
-	case "read_file":
-		return e.readFile(ctx, org, ch, a.Path)
-	case "write_file":
-		return e.writeFile(ctx, org, ch, a.Path, a.Content)
+	case "bash", "read_file", "write_file":
+		// These run on the chief's computer, which the worker reaches itself (worker.go).
+		return "", errors.New("your computer is not reached through the server")
 	}
 	return "", fmt.Errorf("no tool named %s", in.Tool)
 }
@@ -295,154 +289,4 @@ func pretty(raw json.RawMessage) string {
 		return clip(string(raw))
 	}
 	return clip(b.String())
-}
-
-// ── its computer ────────────────────────────────────────────────────────────
-
-const (
-	// boxIdle is how long a chief's computer runs with nothing to do before E2B pauses it; its files are
-	// kept, and the next call resumes it.
-	boxIdle = 10 * time.Minute
-	// bashDefault and bashMax bound one command; boxOut is how much of each of its outputs is kept, and
-	// fileMax how much of a file read_file returns.
-	bashDefault = 2 * time.Minute
-	bashMax     = 10 * time.Minute
-	boxOut      = 30_000
-	fileMax     = 100_000
-)
-
-var boxLocks sync.Map // one lock per chief, so two calls do not both make it a computer
-
-// computer returns a chief's computer, running: resumed when E2B paused it, and made when it has none
-// or E2B lost it. note says so when its files from before are gone.
-func (e *Ext) computer(ctx context.Context, org string, ch chief) (*sandbox.E2B, sandbox.Box, string, error) {
-	mu, _ := boxLocks.LoadOrStore(runnerKey(org, ch.Name), &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
-	acct, err := e.e2b(ch)
-	if err != nil {
-		return nil, sandbox.Box{}, "", err
-	}
-	cur, err := e.get(org, ch.Name)
-	if err != nil {
-		return nil, sandbox.Box{}, "", err
-	}
-	note := ""
-	if cur.Box != "" {
-		b, err := acct.Connect(ctx, cur.Box, boxIdle)
-		if err == nil {
-			return acct, b, "", nil
-		}
-		if !errors.Is(err, sandbox.ErrGone) {
-			return nil, sandbox.Box{}, "", fmt.Errorf("your computer did not start: %v", err)
-		}
-		note = "(Your computer was gone, so this is a new one: files from before are lost.)\n"
-	}
-	b, err := acct.Create(ctx, boxIdle, map[string]string{"context-drop-org": org, "context-drop-chief": ch.Name})
-	if err != nil {
-		return nil, sandbox.Box{}, "", fmt.Errorf("you have no computer: %v", err)
-	}
-	if err := e.update(org, ch.Name, func(c *chief) error { c.Box = b.ID; return nil }); err != nil {
-		_ = acct.Kill(context.Background(), b.ID)
-		return nil, sandbox.Box{}, "", err
-	}
-	e.forget(org)
-	e.host.Log().Info("chief: made its computer", "org", org, "chief", ch.Name, "box", b.ID)
-	return acct, b, note, nil
-}
-
-// onComputer runs fn on a chief's computer, once more after resuming it when E2B paused it in between.
-func (e *Ext) onComputer(ctx context.Context, org string, ch chief, fn func(*sandbox.E2B, sandbox.Box) error) (string, error) {
-	acct, b, note, err := e.computer(ctx, org, ch)
-	if err != nil {
-		return "", err
-	}
-	err = fn(acct, b)
-	if errors.Is(err, sandbox.ErrNotRunning) {
-		if acct, b, note, err = e.computer(ctx, org, ch); err == nil {
-			err = fn(acct, b)
-		}
-	}
-	return note, err
-}
-
-func (e *Ext) bash(ctx context.Context, org string, ch chief, command, cwd string, seconds int) (string, error) {
-	if strings.TrimSpace(command) == "" {
-		return "", errors.New("the command is empty")
-	}
-	limit := bashDefault
-	if seconds > 0 {
-		limit = min(time.Duration(seconds)*time.Second, bashMax)
-	}
-	var res sandbox.Result
-	var runErr error
-	note, err := e.onComputer(ctx, org, ch, func(acct *sandbox.E2B, b sandbox.Box) error {
-		rctx, cancel := context.WithTimeout(ctx, limit)
-		defer cancel()
-		res, runErr = acct.Run(rctx, b, command, cwd, nil, boxOut)
-		if errors.Is(runErr, sandbox.ErrNotRunning) {
-			return runErr
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	var out strings.Builder
-	out.WriteString(note)
-	if res.Stdout != "" {
-		out.WriteString(res.Stdout)
-		if !strings.HasSuffix(res.Stdout, "\n") {
-			out.WriteString("\n")
-		}
-	}
-	if res.Stderr != "" {
-		out.WriteString("stderr:\n" + res.Stderr)
-		if !strings.HasSuffix(res.Stderr, "\n") {
-			out.WriteString("\n")
-		}
-	}
-	if res.Truncated {
-		fmt.Fprintf(&out, "(only the last %d bytes of each output are kept)\n", boxOut)
-	}
-	if runErr != nil {
-		fmt.Fprintf(&out, "(stopped: %v)\n", runErr)
-	} else {
-		fmt.Fprintf(&out, "exit code %d\n", res.ExitCode)
-	}
-	return out.String(), nil
-}
-
-func (e *Ext) readFile(ctx context.Context, org string, ch chief, path string) (string, error) {
-	var data []byte
-	var readErr error
-	note, err := e.onComputer(ctx, org, ch, func(acct *sandbox.E2B, b sandbox.Box) error {
-		data, readErr = acct.ReadFile(ctx, b, path, fileMax)
-		if errors.Is(readErr, sandbox.ErrNotRunning) {
-			return readErr
-		}
-		return nil
-	})
-	switch {
-	case err != nil:
-		return "", err
-	case errors.Is(readErr, sandbox.ErrTooLarge):
-		return fmt.Sprintf("%s%s\n(the file goes on past %d bytes; read the rest with bash)", note, data, fileMax), nil
-	case readErr != nil:
-		return "", readErr
-	}
-	return note + string(data), nil
-}
-
-func (e *Ext) writeFile(ctx context.Context, org string, ch chief, path, content string) (string, error) {
-	if strings.TrimSpace(path) == "" {
-		return "", errors.New("the path is empty")
-	}
-	note, err := e.onComputer(ctx, org, ch, func(acct *sandbox.E2B, b sandbox.Box) error {
-		return acct.WriteFile(ctx, b, path, []byte(content))
-	})
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%swrote %d bytes to %s", note, len(content), path), nil
 }

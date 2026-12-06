@@ -58,8 +58,8 @@ A chief has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Li
 
 - **It is the chief's alone.** No person's machine, and none of the org's agents run on it.
 - **It is made when the chief first needs it,** pauses after 10 idle minutes, and resumes with its files on the next call.
-- **It holds none of the server's keys,** and not the model's: the chief's agent runs on the server, and only its commands run in the sandbox. Put what it needs there yourself, or have it ask.
-- **Removing the chief throws it away.** If E2B lost it, the chief gets a new one and is told its files are gone.
+- **It holds none of the server's keys,** and not the model's: the chief's agent runs in the worker, and only its commands run in the sandbox. Put what it needs there yourself, or have it ask.
+- **Removing the chief throws it away,** as does taking its computer away or moving it to another E2B account. If E2B lost it, the chief gets a new one, without its old files.
 
 The server's E2B account is used unless the chief has its own (`--e2b-key`). With neither, a chief has no computer.
 
@@ -101,7 +101,7 @@ A chief runs on pi-durable, Pi's durable agent harness, which commits every step
 
 ## The worker
 
-The server does not run pi-durable itself. The chiefs' worker, in `chief-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the chief's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the chief, for everything else: its log, and every tool, which the server checks against what the chief was given and then runs. The worker holds the model key only for the message it is running, and never a key of the chief's computer.
+The server does not run pi-durable itself. The chiefs' worker, in `chief-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the chief's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the chief, for its log and for every tool but those on its computer, which the server checks against what the chief was given and then runs. The chief's computer the worker reaches itself, with the E2B key the server sends for a chief that has one; it finds the chief's sandbox by its name, so it records nothing about it. The worker holds the model and E2B keys only for the message it is running.
 
 Any number of workers can run; the more chiefs and messages, the more it scales. Only the server may call it.
 

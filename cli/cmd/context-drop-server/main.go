@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"contextdrop.dev/context-drop/internal/llm"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -16,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/llm"
+
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/config"
@@ -23,7 +24,6 @@ import (
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
-	"contextdrop.dev/context-drop/internal/sandbox"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
 )
@@ -307,11 +307,8 @@ func newChief(cfg config.ServerConfig) *chief.Ext {
 	if chiefAPI == "" {
 		chiefAPI = cfg.BaseURL
 	}
-	ext := &chief.Ext{Worker: cfg.ChiefWorker, WorkerToken: cfg.ChiefWorkerToken, API: chiefAPI, Key: cfg.ChiefKey, Default: chief.Model{Provider: cfg.ChiefProvider, Model: cfg.ChiefModel, BaseURL: cfg.ChiefBaseURL}}
-	if cfg.E2BKey != "" {
-		ext.Sandbox = &sandbox.E2B{Key: cfg.E2BKey, Template: cfg.E2BTemplate}
-	}
-	return ext
+	return &chief.Ext{Worker: cfg.ChiefWorker, WorkerToken: cfg.ChiefWorkerToken, API: chiefAPI, Key: cfg.ChiefKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
+		Default: chief.Model{Provider: cfg.ChiefProvider, Model: cfg.ChiefModel, BaseURL: cfg.ChiefBaseURL}}
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

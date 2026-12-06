@@ -30,7 +30,6 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/sandbox"
 )
 
 // Name is the extension's name and the start of its routes.
@@ -52,9 +51,9 @@ type Ext struct {
 	// key, every org brings its own.
 	Default Model
 	Key     string
-	// Sandbox is the E2B account chiefs' computers are made in, for orgs that bring no E2B key; nil
-	// when the server has none.
-	Sandbox *sandbox.E2B
+	// E2BKey is the E2B account chiefs' computers are made in, for orgs that bring no E2B key; empty
+	// when the server has none. E2BTemplate is the template they are made from; empty is E2B's base image.
+	E2BKey, E2BTemplate string
 	// Worker is the address of the chiefs' worker, which runs their conversations on pi-durable (see
 	// worker.go), and WorkerToken the secret it takes calls with. Without one, this server runs no chiefs.
 	Worker, WorkerToken string
@@ -359,24 +358,15 @@ func (e *Ext) config(c chief) (Model, string, error) {
 	return e.Default, e.Key, nil
 }
 
-// e2b is the E2B account a chief's computer is in: the org's own, or else the server's.
-func (e *Ext) e2b(c chief) (*sandbox.E2B, error) {
+// e2bKey is the key of the E2B account a chief's computer is in: the org's own, or else the server's.
+func (e *Ext) e2bKey(c chief) (string, error) {
 	if c.E2BSealed != "" {
-		key, err := e.host.Unseal(c.E2BSealed)
-		if err != nil {
-			return nil, err
-		}
-		own := sandbox.E2B{}
-		if e.Sandbox != nil {
-			own = *e.Sandbox
-		}
-		own.Key = key
-		return &own, nil
+		return e.host.Unseal(c.E2BSealed)
 	}
-	if e.Sandbox == nil || e.Sandbox.Key == "" {
-		return nil, errors.New("this server has no E2B account for chiefs' computers; give a key with `context-drop chief edit NAME --e2b-key`")
+	if e.E2BKey == "" {
+		return "", errors.New("this server has no E2B account for chiefs' computers; give a key with `context-drop chief edit NAME --e2b-key`")
 	}
-	return e.Sandbox, nil
+	return e.E2BKey, nil
 }
 
 // Status is a chief of staff as `chief list` shows it.
@@ -400,10 +390,9 @@ type Status struct {
 	Tools    []string `json:"tools"`
 	Denied   []string `json:"denied"`
 	Front    bool     `json:"front"`
-	// Sandbox is set when it has a computer of its own; Box is the E2B sandbox once made.
-	Sandbox bool   `json:"sandbox"`
-	Box     string `json:"box,omitempty"`
-	OwnE2B  bool   `json:"own_e2b"`
+	// Sandbox is set when it has a computer of its own.
+	Sandbox bool `json:"sandbox"`
+	OwnE2B  bool `json:"own_e2b"`
 	// Waiting counts the messages it has not finished with, and Failed is why its model could not answer
 	// the last one, if it could not.
 	Waiting int       `json:"waiting"`
@@ -424,7 +413,7 @@ type List struct {
 func (e *Ext) status(org string, c chief) Status {
 	out := Status{Name: c.Name, Agent: AgentID(org, c.Name), Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Tools: c.tools(),
-		Denied: c.Denied, Front: c.Front, Sandbox: c.Sandbox, Box: c.Box, OwnE2B: c.E2BSealed != "",
+		Denied: c.Denied, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {
 		out.Machines = []string{All}
@@ -452,7 +441,7 @@ func (e *Ext) list(org string) (List, error) {
 	if err != nil {
 		return List{}, err
 	}
-	out := List{ServerModel: e.Key != "", ServerSandbox: e.Sandbox != nil && e.Sandbox.Key != "", Chiefs: []Status{}}
+	out := List{ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Chiefs: []Status{}}
 	for _, c := range st.Chiefs {
 		out.Chiefs = append(out.Chiefs, e.status(org, *c))
 	}
@@ -512,8 +501,8 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 	}
 	e.unhost(org, name)
 	e.forgetWorker(org, name)
-	if gone.Box != "" {
-		e.throwAway(org, *gone, gone.Box)
+	if gone.Sandbox {
+		e.throwAway(org, *gone)
 	}
 	if forget {
 		if err := e.forgetSession(org, name); err != nil {
@@ -541,16 +530,17 @@ func (e *Ext) unhost(org, name string) {
 	}
 }
 
-// throwAway kills a chief's computer, in the E2B account c had it in.
-func (e *Ext) throwAway(org string, c chief, box string) {
-	acct, err := e.e2b(c)
+// throwAway kills a chief's computer, if it has made one, in the E2B account c had it in. The worker
+// does it: it is the one that reaches E2B.
+func (e *Ext) throwAway(org string, c chief) {
+	key, err := e.e2bKey(c)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err = acct.Kill(ctx, box)
+		err = e.worker(ctx, "computer/kill", map[string]string{"org": org, "chief": c.Name, "key": key}, nil)
 		cancel()
 	}
 	if err != nil {
-		e.host.Log().Warn("chief: its computer was not thrown away", "org", org, "chief", c.Name, "box", box, "err", err)
+		e.host.Log().Warn("chief: its computer was not thrown away", "org", org, "chief", c.Name, "err", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
+import * as computer from "./computer.mjs";
 import { openModels } from "./models.mjs";
 import { toSchema } from "./schema.mjs";
 import { logClient, logged, openStore, removeFiles } from "./store.mjs";
@@ -44,9 +45,15 @@ async function failure(harness, root, settled) {
 	return why ? `${settled.reason}: ${why}` : settled.reason;
 }
 
-// callTool is one call of a tool, made to the org server as this chief. The server checks it against what
-// the chief was given and runs it; the worker holds no key of the chief's but the model's.
-async function callTool({ api, org, token }, tool, args, signal) {
+// callTool is one call of a tool. Those on the chief's own computer run from here, with the E2B key the
+// server sent for this message. Every other is made to the org server as this chief, which checks it
+// against what the chief was given and runs it.
+async function callTool(req, tool, args, signal) {
+	if (req.computer && computer.TOOLS.includes(tool)) {
+		const who = { org: req.org, chief: req.chief, key: req.computer.key, template: req.computer.template };
+		return { output: [{ type: "text", text: await computer.run(who, tool, args, signal) }] };
+	}
+	const { api, org, token } = req;
 	const res = await fetch(`${api.replace(/\/+$/, "")}/v1/${encodeURIComponent(org)}/chief/tool`, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -213,4 +220,9 @@ export async function check(req) {
 // forget deletes what this instance holds of a chief, once it is removed.
 export function forget(org, chief) {
 	rmSync(dirOf(org, chief), { recursive: true, force: true });
+}
+
+// discard throws a chief's computer away, when the chief is removed or loses it.
+export function discard(req) {
+	return computer.kill({ org: req.org, chief: req.chief, key: req.key });
 }

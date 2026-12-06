@@ -145,7 +145,7 @@ func (e *Ext) apply(org string, c *chief, in Settings, fresh bool) error {
 			c.Sandbox = true
 		}
 	}
-	serverBox := e.Sandbox != nil && e.Sandbox.Key != ""
+	serverBox := e.E2BKey != ""
 	switch {
 	case in.Sandbox != nil:
 		c.Sandbox = *in.Sandbox
@@ -326,14 +326,12 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		}
 	}
 	// A computer taken away, or moved to another E2B account, is thrown away.
-	drop := ""
+	drop := false
 	err = e.update(c.Org, in.Name, func(ch *chief) error {
-		pending, convos, box, failed := ch.Pending, ch.Convos, ch.Box, ch.Failed
-		if box != "" && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed) {
-			drop, box = box, ""
-		}
+		pending, convos, failed := ch.Pending, ch.Convos, ch.Failed
+		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		*ch = draft
-		ch.Pending, ch.Convos, ch.Box, ch.Failed = pending, convos, box, failed
+		ch.Pending, ch.Convos, ch.Failed = pending, convos, failed
 		ch.KeySealed = sealed
 		ch.Model = Model{}
 		if sealed != "" {
@@ -341,8 +339,8 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		}
 		return nil
 	})
-	if err == nil && drop != "" {
-		e.throwAway(c.Org, cur, drop)
+	if err == nil && drop {
+		e.throwAway(c.Org, cur)
 	}
 	if err == nil && draft.Front {
 		err = e.change(c.Org, func(st *orgState) error {

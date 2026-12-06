@@ -3,13 +3,11 @@ package orgserver
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -22,7 +20,6 @@ import (
 	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/pool"
-	"contextdrop.dev/context-drop/internal/sandbox"
 )
 
 // A chief of staff's tests run it against a stand-in for the chiefs' worker (chief-worker), which runs
@@ -44,7 +41,13 @@ type fakeWorker struct {
 	once    sync.Once
 	// down makes the worker refuse that many turns, as a worker that is starting or being replaced does.
 	down atomic.Int32
+	// killed are the computers it was told to throw away, as "chief in key".
+	mu     sync.Mutex
+	killed []string
 }
+
+// computer is a chief's computer as the server names it to the worker: the E2B account it is in.
+type computer struct{ Key, Template string }
 
 var (
 	channelRE = regexp.MustCompile(`(?m)^channel: (\S+)$`)
@@ -144,6 +147,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		Org, Chief, ID, Text, API, Token, Key, System string
 		Model                                         struct{ Provider, Model string }
 		Tools                                         []struct{ Name string }
+		Computer                                      *computer
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -158,6 +162,11 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		send(http.StatusOK, map[string]string{"failed": ""})
 	case "/v1/forget":
+		send(http.StatusOK, struct{}{})
+	case "/v1/computer/kill":
+		f.mu.Lock()
+		f.killed = append(f.killed, in.Chief+" in "+in.Key)
+		f.mu.Unlock()
 		send(http.StatusOK, struct{}{})
 	case "/v1/read":
 		if err := log.load(); err != nil {
@@ -176,7 +185,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			send(http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"})
 			return
 		}
-		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools)
+		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer)
 		switch {
 		case code == http.StatusConflict:
 			send(http.StatusConflict, map[string]any{"error": "another server is writing this chief's conversation", "written": true})
@@ -190,7 +199,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tools []struct{ Name string }) (failed string, code int, err error) {
+func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tools []struct{ Name string }, box *computer) (failed string, code int, err error) {
 	if err := log.load(); err != nil {
 		return "", 0, err
 	}
@@ -251,6 +260,15 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	var result entry
 	if i := slices.IndexFunc(log.entries[at+1:], func(e entry) bool { return e.Role == "tool" }); i >= 0 {
 		result = log.entries[at+1+i]
+	} else if name == "bash" {
+		// The worker runs its computer's tools itself, in the E2B account the server named.
+		result = entry{Role: "tool", Name: name, Result: "no computer"}
+		if box != nil {
+			result.Result = "ran " + args["command"].(string) + " in " + box.Key
+		}
+		if code, err := log.add(result); err != nil {
+			return "", code, err
+		}
 	} else {
 		raw, _ := json.Marshal(args)
 		result = entry{Role: "tool", Name: name, Input: string(raw)}
@@ -293,7 +311,20 @@ type staffed struct {
 
 // newChief is a chief extension whose worker is the stand-in.
 func newChief(t *testing.T, _ string) *chief.Ext {
-	return &chief.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: newFakeWorker(t).URL, WorkerToken: workerSecret}
+	w := newFakeWorker(t)
+	fakeWorkers.Store(w.URL, w)
+	return &chief.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: w.URL, WorkerToken: workerSecret}
+}
+
+// fakeWorkers are the stand-ins newChief made, by address.
+var fakeWorkers sync.Map
+
+func fakeWorkerOf(t *testing.T, ext *chief.Ext) *fakeWorker {
+	w, ok := fakeWorkers.Load(ext.Worker)
+	if !ok {
+		t.Fatalf("no stand-in worker at %s", ext.Worker)
+	}
+	return w.(*fakeWorker)
 }
 
 func staffedOrg(t *testing.T, exts ...*chief.Ext) *staffed {
@@ -609,124 +640,57 @@ func TestAPersonalChiefIsItsPersonsToChange(t *testing.T) {
 	}
 }
 
-// fakeE2B serves E2B's control plane and every sandbox's envd: each command it runs says what it ran
-// and on which sandbox.
-type fakeE2B struct {
-	mu      sync.Mutex
-	made    int
-	killed  []string
-	connect int
-}
-
-func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	switch {
-	case r.Method == "POST" && r.URL.Path == "/v2/sandboxes":
-		f.made++
-		fmt.Fprintf(w, `{"sandboxID":"sbx%d","envdAccessToken":"tok"}`, f.made)
-	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/connect"):
-		id := strings.Split(r.URL.Path, "/")[3]
-		if slices.Contains(f.killed, id) {
-			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
-			return
-		}
-		f.connect++
-		fmt.Fprintf(w, `{"sandboxID":%q,"envdAccessToken":"tok"}`, id)
-	case r.Method == "DELETE":
-		f.killed = append(f.killed, strings.Split(r.URL.Path, "/")[2])
-		w.WriteHeader(http.StatusNoContent)
-	case r.URL.Path == "/process.Process/Start":
-		body, _ := io.ReadAll(r.Body)
-		var start struct {
-			Process struct{ Args []string } `json:"process"`
-		}
-		_ = json.Unmarshal(body[5:], &start)
-		ran := start.Process.Args[len(start.Process.Args)-1]
-		w.Header().Set("Content-Type", "application/connect+json")
-		frame := func(flags byte, v any) {
-			b, _ := json.Marshal(v)
-			head := []byte{flags, 0, 0, 0, 0}
-			binary.BigEndian.PutUint32(head[1:], uint32(len(b)))
-			_, _ = w.Write(append(head, b...))
-		}
-		frame(0, map[string]any{"event": map[string]any{"start": map[string]any{"pid": 7}}})
-		frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stdout": []byte("ran " + ran + " on " + r.Header.Get("E2b-Sandbox-Id") + "\n")}}})
-		frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exited": true}}})
-		frame(2, map[string]any{})
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-func TestAChiefsComputerIsItsOwnSandboxKeptBetweenMessagesAndThrownAwayWithIt(t *testing.T) {
-	e2b := &fakeE2B{}
-	srv := httptest.NewServer(e2b)
-	t.Cleanup(srv.Close)
-	to, _ := url.Parse(srv.URL)
+func TestAChiefsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T) {
 	ext := newChief(t, t.TempDir())
-	ext.Sandbox = &sandbox.E2B{Key: "e2b-server-key", API: srv.URL, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		// Every sandbox's envd is the fake too.
-		r.URL.Scheme, r.URL.Host = to.Scheme, to.Host
-		return http.DefaultTransport.RoundTrip(r)
-	})}}
+	ext.E2BKey = "e2b-server-key"
+	worker := fakeWorkerOf(t, ext)
 	o := staffedOrg(t, ext)
 	front := o.ops(t)
 	ctx := context.Background()
-	for _, text := range []string{"run: echo one", "run: echo two"} {
+	ran := func(text, want string) {
+		t.Helper()
 		if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: front}, Text: text}); err != nil {
 			t.Fatal(err)
 		}
+		waitFor(t, want, func() bool {
+			res, err := o.c.Read(ctx, front, pool.ReadOptions{})
+			return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return e.Text == want })
+		})
 	}
-	waitFor(t, "both commands to run", func() bool {
-		res, err := o.c.Read(ctx, front, pool.ReadOptions{})
-		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "ran echo two on sbx1") })
-	})
-	if got := said(t, o.c, front, "tool bash:"); !strings.Contains(got, "exit code 0") {
-		t.Fatalf("the command said %q, want its output and exit code", got)
+	killed := func() []string {
+		worker.mu.Lock()
+		defer worker.mu.Unlock()
+		return slices.Clone(worker.killed)
 	}
-	e2b.mu.Lock()
-	made := e2b.made
-	e2b.mu.Unlock()
-	if made != 1 {
-		t.Fatalf("made %d sandboxes for two commands, want one kept between them", made)
+	// Made with none of the org's own, it is in the server's account.
+	ran("run: echo one", "tool bash: ran echo one in e2b-server-key")
+	// Moved to the org's own account, the one in the server's is thrown away.
+	if err := o.c.Post(ctx, "chief/edit", chief.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
+		t.Fatal(err)
 	}
+	if got := killed(); !slices.Equal(got, []string{"ops in e2b-server-key"}) {
+		t.Fatalf("moving its computer threw away %v, want the one in the server's account", got)
+	}
+	ran("run: echo two", "tool bash: ran echo two in e2b-org-key")
 	// Without a computer, it has no shell, and the one it had is thrown away.
 	if err := o.c.Post(ctx, "chief/edit", chief.Settings{Name: "ops", Sandbox: new(bool)}, nil); err != nil {
 		t.Fatal(err)
 	}
-	e2b.mu.Lock()
-	killed := slices.Clone(e2b.killed)
-	e2b.mu.Unlock()
-	if !slices.Contains(killed, "sbx1") {
-		t.Fatalf("taking its computer away left the sandbox; killed %v", killed)
+	if got := killed(); len(got) != 2 || got[1] != "ops in e2b-org-key" {
+		t.Fatalf("taking its computer away threw away %v, want the one in the org's account", got)
 	}
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: front}, Text: "run: echo three"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the command without a computer", func() bool {
-		res, err := o.c.Read(ctx, front, pool.ReadOptions{})
-		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return e.Text == "tool bash: no such tool" })
-	})
-	// Given one again, it gets a new one, which goes with it when it is removed.
+	ran("run: echo three", "tool bash: no such tool")
+	// Given one again, it goes with the chief when it is removed.
 	on := true
 	if err := o.c.Post(ctx, "chief/edit", chief.Settings{Name: "ops", Sandbox: &on}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: front}, Text: "run: echo four"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the command on a new computer", func() bool {
-		res, err := o.c.Read(ctx, front, pool.ReadOptions{})
-		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "ran echo four on sbx2") })
-	})
+	ran("run: echo four", "tool bash: ran echo four in e2b-org-key")
 	if err := o.c.Post(ctx, "chief/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	e2b.mu.Lock()
-	defer e2b.mu.Unlock()
-	if !slices.Contains(e2b.killed, "sbx2") {
-		t.Fatalf("removing the chief left its sandbox; killed %v", e2b.killed)
+	if got := killed(); len(got) != 3 || got[2] != "ops in e2b-org-key" {
+		t.Fatalf("removing the chief threw away %v, want its computer too", got)
 	}
 	// It is not listed afterwards, not even as an offline agent.
 	waitFor(t, "the removed chief to leave the org's agent list", func() bool {

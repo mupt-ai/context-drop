@@ -61,11 +61,10 @@ type chief struct {
 	Denied []string `json:"denied,omitempty"`
 	// Front is set for the org's chief that takes what people say to the org's app.
 	Front bool `json:"front,omitempty"`
-	// Sandbox gives it a computer of its own, an E2B sandbox, made when it first needs one. E2BSealed is
-	// the org's own E2B key, and Box the sandbox's ID once made.
+	// Sandbox gives it a computer of its own, an E2B sandbox, which the worker makes when it first needs
+	// one and finds again by the chief's name. E2BSealed is the org's own E2B key.
 	Sandbox   bool   `json:"sandbox,omitempty"`
 	E2BSealed string `json:"e2b_sealed,omitempty"`
-	Box       string `json:"box,omitempty"`
 	// Convos are the Slack conversations people it takes messages from reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`
@@ -187,30 +186,18 @@ func (c chief) tools() []string {
 
 func (c chief) has(tool string) bool { return slices.Contains(c.tools(), tool) }
 
-// providers are the model providers an org can bring a key for, with the model used when it names
-// none, the environment variable the host reads the key from, and the address its API is at, which is
-// the one address outside the server a host may reach.
-var providers = map[string]struct{ model, env, api string }{
-	"anthropic":  {"claude-sonnet-5-5", "ANTHROPIC_API_KEY", "https://api.anthropic.com"},
-	"openai":     {"gpt-5.5", "OPENAI_API_KEY", "https://api.openai.com"},
-	"google":     {"gemini-flash-latest", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com"},
-	"openrouter": {"", "OPENROUTER_API_KEY", "https://openrouter.ai"},
-	custom:       {"", customKeyEnv, ""},
+// defaultModels are the model providers an org can bring a key for, with the model used when it names
+// none.
+var defaultModels = map[string]string{
+	"anthropic":  "claude-sonnet-5-5",
+	"openai":     "gpt-5.5",
+	"google":     "gemini-flash-latest",
+	"openrouter": "",
+	custom:       "",
 }
 
-// endpoint is the address the model is served at.
-func (m Model) endpoint() string {
-	if m.BaseURL != "" {
-		return m.BaseURL
-	}
-	return providers[m.Provider].api
-}
-
-const (
-	// custom is the provider of an OpenAI-compatible endpoint the org or the server names by URL.
-	custom       = "custom"
-	customKeyEnv = "CONTEXT_DROP_MODEL_KEY"
-)
+// custom is the provider of an OpenAI-compatible endpoint the org or the server names by URL.
+const custom = "custom"
 
 // providerOf guesses a key's provider from how it starts.
 func providerOf(key string) string {
@@ -237,7 +224,7 @@ func (m Model) complete(key string) (Model, error) {
 	if m.Provider == "" {
 		m.Provider = providerOf(key)
 	}
-	p, ok := providers[m.Provider]
+	def, ok := defaultModels[m.Provider]
 	switch {
 	case m.Provider == "":
 		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
@@ -249,7 +236,7 @@ func (m Model) complete(key string) (Model, error) {
 		return m, errors.New("--base-url is for an endpoint of your own; leave out --provider with it")
 	}
 	if m.Model == "" {
-		m.Model = p.model
+		m.Model = def
 	}
 	if m.Model == "" {
 		return m, errors.New("name the model with --model")

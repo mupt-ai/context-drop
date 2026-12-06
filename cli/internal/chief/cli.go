@@ -277,9 +277,6 @@ func describe(w io.Writer, st Status) {
 	computer := "none"
 	if st.Sandbox {
 		computer = "an E2B sandbox, made when it first needs one"
-		if st.Box != "" {
-			computer = "E2B sandbox " + st.Box
-		}
 	}
 	fmt.Fprintf(w, "  agents on: %s\n  people:    %s\n  channels:  %s\n  computer:  %s\n  tools:     %s\n", machines, people, channels, computer, strings.Join(st.Tools, ", "))
 	if len(st.Denied) > 0 {

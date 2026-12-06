@@ -23,6 +23,8 @@ import (
 // chiefs. The server asks it to run one message to its end, or to read a chief's transcript, and the
 // worker reaches back to the server for everything else, as the chief: its conversation, which the server
 // keeps as a log in its database (log.go), and every tool, which the server checks and runs (tools.go).
+// The one thing it reaches by itself is the chief's own computer, an E2B sandbox: the server sends the
+// E2B key with each message of a chief that has one, as it sends the model's.
 // The worker keeps nothing a chief needs, so any instance of it can take any chief's next message.
 
 // workerTimeout bounds the calls that are not a message, which can take a while to start a worker.
@@ -61,6 +63,15 @@ type turnRequest struct {
 	Key    string     `json:"key"`
 	System string     `json:"system"`
 	Tools  []toolSpec `json:"tools"`
+	// Computer is set for a chief that has a computer of its own, whose tools the worker runs.
+	Computer *computerSpec `json:"computer,omitempty"`
+}
+
+// computerSpec is the E2B account a chief's computer is in, and the template it is made from (empty for
+// E2B's base image).
+type computerSpec struct {
+	Key      string `json:"key"`
+	Template string `json:"template,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -218,6 +229,12 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	}
 	req := turnRequest{Org: r.org, Chief: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: specOf(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
+	if st.Sandbox {
+		// Without the key its computer's tools fail, and say so to the model.
+		if e2b, err := r.e.e2bKey(st); err == nil {
+			req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
+		}
+	}
 	var res struct {
 		Failed string `json:"failed"`
 	}

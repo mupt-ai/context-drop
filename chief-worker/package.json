@@ -2,12 +2,18 @@
   "name": "context-drop-chief-worker",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
-  "scripts": { "start": "node src/server.mjs", "test": "node --test \"test/*.test.mjs\"" },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  },
   "dependencies": {
     "@earendil-works/chord": "1.7.0",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-durable": "1.7.0",
-    "@earendil-works/pi-schema": "1.7.0"
+    "@earendil-works/pi-schema": "1.7.0",
+    "e2b": "2.63.0"
   }
 }

@@ -2,17 +2,19 @@
 // org's chiefs and keeps nothing they need (see session.mjs), so any number of instances can run, and it
 // can stop at any time.
 //
-//   POST /v1/turn   {org, chief, id, text, api, token, model, key, system, tools}   → {failed?}
+//   POST /v1/turn   {org, chief, id, text, api, token, model, key, system, tools, computer?} → {failed?}
 //   POST /v1/read   {org, chief, api, token, model, limit}                          → {entries}
 //   POST /v1/check  {model, key}                                                   → {failed?}
 //   POST /v1/forget {org, chief}
+//   POST /v1/computer/kill {org, chief, key}
 //   GET  /health
 //
 // Every call but /health carries the shared secret, as X-Chief-Token. api and token are how the worker
-// reaches the org server for the chief: its log, and every tool.
+// reaches the org server for the chief: its log, and its tools. computer is {key, template?}: the E2B
+// account the chief's own computer is in, for a chief that has one (computer.mjs).
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { check, forget, read, turn } from "./session.mjs";
+import { check, discard, forget, read, turn } from "./session.mjs";
 
 const secret = process.env.CHIEF_WORKER_TOKEN ?? "";
 if (!secret) {
@@ -67,6 +69,11 @@ const routes = {
 	"/v1/forget": async (req) => {
 		if (!needs(req, ["org", "chief"])) throw Object.assign(new Error("missing fields"), { status: 400 });
 		forget(req.org, req.chief);
+		return {};
+	},
+	"/v1/computer/kill": async (req) => {
+		if (!needs(req, ["org", "chief", "key"])) throw Object.assign(new Error("missing fields"), { status: 400 });
+		await discard(req);
 		return {};
 	},
 };
