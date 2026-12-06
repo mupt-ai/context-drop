@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -27,10 +28,14 @@ type scanFile struct {
 	Failed   []string         `json:"failed,omitempty"`
 }
 
-// publishScan writes what the daemon found on a scan to scan.json while a command that started a
+// scanMu orders the daemon's writes of scan.json: its own scans and those for reads and sends from
+// other machines can overlap.
+var scanMu sync.Mutex
+
+// publishScan writes what the daemon found on a scan that began at began to scan.json while a command that started a
 // server-held agent is followed (FollowProcess with that Agent): only such a command reads it. With
 // none, it removes the file, so the daemon does not write it on every scan for nobody.
-func publishScan(home string, idx agents.Index, now time.Time) error {
+func publishScan(home string, idx agents.Index, began time.Time) error {
 	procs, err := LoadProcesses(home)
 	if err != nil {
 		return err
@@ -47,12 +52,22 @@ func publishScan(home string, idx agents.Index, now time.Time) error {
 			failed = append(failed, kind)
 		}
 	}
-	return saveScan(home, idx, failed, now)
+	return saveScan(home, idx, failed, began)
 }
 
-// saveScan writes what the daemon found on a scan, for the commands that claim from it (LoadScan).
-func saveScan(home string, idx agents.Index, failed []string, now time.Time) error {
-	f := scanFile{At: now.UTC(), Sessions: []agents.Session{}, Failed: failed}
+// saveScan writes what the daemon found on a scan that began at began, for the commands that claim
+// from it (LoadScan). A scan that began before the one already written is dropped: overlapping scans
+// can finish out of order, and the older list must not pass for the newer.
+func saveScan(home string, idx agents.Index, failed []string, began time.Time) error {
+	scanMu.Lock()
+	defer scanMu.Unlock()
+	if data, err := os.ReadFile(ScanPath(home)); err == nil {
+		var prev scanFile
+		if json.Unmarshal(data, &prev) == nil && prev.At.After(began) {
+			return nil
+		}
+	}
+	f := scanFile{At: began.UTC(), Sessions: []agents.Session{}, Failed: failed}
 	for _, s := range idx.Sessions {
 		if agents.ServerHeld(s.Agent) {
 			f.Sessions = append(f.Sessions, s)

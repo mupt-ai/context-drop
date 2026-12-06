@@ -37,6 +37,13 @@ func TestAScanIsReadWhileRecent(t *testing.T) {
 	if _, ok := LoadScan(home, agents.Codex, 6*time.Second, now.Add(7*time.Second)); ok {
 		t.Fatal("read a scan older than maxAge")
 	}
+	// A scan that began earlier and finished later does not replace the newer one.
+	if err := saveScan(home, agents.Index{}, nil, now.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := LoadScan(home, agents.Codex, 6*time.Second, now); !ok || len(got.Sessions) != 1 {
+		t.Fatalf("an older scan replaced the newer: %+v, %v", got, ok)
+	}
 }
 
 // The daemon writes its scan only while a command that started a server-held agent is followed, and

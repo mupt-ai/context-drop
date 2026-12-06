@@ -56,6 +56,8 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 
 // Agents lists this machine's live sessions as org agents.
 func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
+	// When this scan began: what it found is as old as that, however long it took.
+	began := time.Now()
 	env, providers, idx, err := m.discover(ctx)
 	if err != nil {
 		return nil, err
@@ -65,7 +67,7 @@ func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
 		_ = Follow(ctx, env, providers, idx, m.Home, time.Now())
 		// For a command that started a server-held agent here (`cdrop codex`), so it claims that
 		// agent's sessions from this scan instead of scanning the machine again itself.
-		_ = publishScan(m.Home, idx, time.Now())
+		_ = publishScan(m.Home, idx, began)
 	}
 	agents.Locate(ctx, env, idx.Sessions)
 	out := make([]Agent, 0, len(idx.Sessions))
