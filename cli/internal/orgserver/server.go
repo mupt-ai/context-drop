@@ -864,6 +864,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	})
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
 	if perr != nil {
+		// The agent may have been opened all the same, to show up later.
+		if perr.Pane != "" {
+			s.noteStarter(c.org, c.machine, replyTo, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
+		}
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
 	}

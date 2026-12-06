@@ -288,7 +288,9 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
-			return out, Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
+			e := Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
+			e.Mux, e.Pane = res.Mux, res.Pane
+			return out, e
 		}
 		return out, nil
 	}

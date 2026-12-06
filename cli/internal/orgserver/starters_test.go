@@ -70,11 +70,18 @@ func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
 	}
 }
 
-// launchingMachine opens agents that have not shown up by the time it answers.
+// launchingMachine opens agents that have not shown up by the time it answers; with a prompt to send,
+// that is a failed start, as on a real machine.
 type launchingMachine struct{ *fakeMachine }
 
-func (f *launchingMachine) Start(context.Context, pool.LocalStart) (pool.StartResult, error) {
-	return pool.StartResult{Status: "launched", Mux: "tmux", Pane: "%3"}, nil
+func (f *launchingMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+	out := pool.StartResult{Status: "launched", Mux: "tmux", Pane: "%3"}
+	if in.Prompt != "" {
+		e := pool.Errorf("start_failed", "it did not appear; the prompt was not sent")
+		e.Mux, e.Pane = out.Mux, out.Pane
+		return out, e
+	}
+	return out, nil
 }
 
 func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) {
@@ -127,5 +134,23 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 	// A pending start is claimed once.
 	if o.server.claimStarts(org, o.server.agents(org)) {
 		t.Fatal("a pending start was claimed twice")
+	}
+
+	// A start that failed after opening its pane is remembered the same way.
+	if _, err := dc.Start(context.Background(), pool.StartRequest{Machine: "laptop", Kind: "claude", Prompt: "hi"}); code(err) != "start_failed" {
+		t.Fatalf("start with a prompt: %v", err)
+	}
+	if p, _ := store.pendingStarts(org); len(p) != 1 || p[0].pane != "%3" || p[0].by != (Started{Person: "u_avyay", From: "devbox"}) {
+		t.Fatalf("pending after a failed start: %+v", p)
+	}
+	// Deleting the org forgets it, and who started its agents.
+	if _, err := store.DeleteOrg(org); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := store.pendingStarts(org); len(p) != 0 {
+		t.Fatalf("pending after deleting the org: %+v", p)
+	}
+	if all, _ := store.Starters(org); len(all) != 0 {
+		t.Fatalf("starters after deleting the org: %v", all)
 	}
 }
