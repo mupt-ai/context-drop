@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1489,5 +1490,64 @@ func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
 				t.Fatalf("a second look = %q, want nothing new", got)
 			}
 		})
+	}
+}
+
+// countingProvider is a Codex whose sessions are list, and which counts the scans that read them.
+type countingProvider struct {
+	mu    sync.Mutex
+	list  []agents.Session
+	scans int
+}
+
+func (p *countingProvider) Kind() string { return agents.Codex }
+func (p *countingProvider) Discover(context.Context, *agents.Env) ([]agents.Session, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scans++
+	return slices.Clone(p.list), nil
+}
+func (p *countingProvider) Transcript(context.Context, *agents.Env, agents.Session) ([]agents.Message, error) {
+	return nil, nil
+}
+func (p *countingProvider) Send(context.Context, *agents.Env, agents.Session, string, agents.SendOptions) error {
+	return nil
+}
+
+// A command that started a server-held agent looks for its sessions for as long as the agent runs.
+// When the daemon has just scanned, it claims from that scan instead of scanning the machine again;
+// with no recent scan, or one that could not read this harness, it scans for itself.
+func TestAServerHeldAgentClaimsFromTheDaemonsScan(t *testing.T) {
+	ctx := context.Background()
+	l, env := serverHeld(t, "/work/app")
+	codex := &countingProvider{}
+	oldEnv, oldProviders := newEnv, allProviders
+	newEnv = func() (*agents.Env, error) { return env, nil }
+	allProviders = func() []agents.Provider { return []agents.Provider{codex} }
+	t.Cleanup(func() { newEnv, allProviders = oldEnv, oldProviders })
+	writeScan := func(at time.Time, failed []string, idx agents.Index) {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"at": at, "sessions": idx.Sessions, "failed": failed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pool.ScanPath(l.home), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeScan(time.Now(), nil, threads("/work/app", "cx-old", "cx-first"))
+	if id := followHereOnce(ctx, l); id != "cx-first" || codex.scans != 0 {
+		t.Fatalf("from a recent scan: claimed %q with %d scans of its own, want cx-first and none", id, codex.scans)
+	}
+	codex.list = threads("/work/app", "cx-old", "cx-first", "cx-second").Sessions
+	writeScan(time.Now().Add(-time.Minute), nil, threads("/work/app", "cx-old", "cx-first"))
+	if id := followHereOnce(ctx, l); id != "cx-second" || codex.scans != 1 {
+		t.Fatalf("from an old scan: claimed %q with %d scans of its own, want cx-second and one", id, codex.scans)
+	}
+	codex.list = threads("/work/app", "cx-old", "cx-first", "cx-second", "cx-third").Sessions
+	writeScan(time.Now(), []string{agents.Codex}, threads("/work/app", "cx-old", "cx-first", "cx-second"))
+	if id := followHereOnce(ctx, l); id != "cx-third" || codex.scans != 2 {
+		t.Fatalf("from a scan that could not read Codex: claimed %q with %d scans of its own, want cx-third and two", id, codex.scans)
 	}
 }

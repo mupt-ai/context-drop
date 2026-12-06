@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -63,6 +64,15 @@ func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
 	if m.Home != "" {
 		// Before the caller reads what is shared: a session a shared agent just took up is in it.
 		_ = Follow(ctx, env, providers, idx, m.Home, time.Now())
+		// For a command that started a server-held agent here (`cdrop codex`), so it claims that
+		// agent's sessions from this scan instead of scanning the machine again itself.
+		var failed []string
+		for _, w := range idx.Warnings {
+			if kind, _, ok := strings.Cut(w, ":"); ok {
+				failed = append(failed, kind)
+			}
+		}
+		_ = saveScan(m.Home, idx, failed, time.Now())
 	}
 	agents.Locate(ctx, env, idx.Sessions)
 	out := make([]Agent, 0, len(idx.Sessions))

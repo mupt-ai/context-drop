@@ -1,0 +1,76 @@
+package pool
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/agents"
+)
+
+// ScanPath is where the daemon leaves the server-held sessions it found on its last scan, under the
+// Context Drop home.
+func ScanPath(home string) string { return filepath.Join(home, "scan.json") }
+
+// scanFile is scan.json: when the daemon last scanned, and the sessions of server-held harnesses
+// (agents.ServerHeld) it found then. Only those: a command that started such an agent claims its
+// sessions from this list instead of scanning the machine itself (`cdrop codex`), and nothing else
+// reads it. Failed lists the server-held harnesses whose sessions could not be read on that scan.
+type scanFile struct {
+	At       time.Time        `json:"at"`
+	Sessions []agents.Session `json:"sessions"`
+	Failed   []string         `json:"failed,omitempty"`
+}
+
+// saveScan writes what the daemon found on a scan, for the commands that claim from it (LoadScan).
+func saveScan(home string, idx agents.Index, failed []string, now time.Time) error {
+	f := scanFile{At: now.UTC(), Sessions: []agents.Session{}, Failed: failed}
+	for _, s := range idx.Sessions {
+		if agents.ServerHeld(s.Agent) {
+			f.Sessions = append(f.Sessions, s)
+		}
+	}
+	data, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	path := ScanPath(home)
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// LoadScan returns the sessions of kind the daemon found on its last scan, when that scan is no older
+// than maxAge and read that kind's sessions. ok is false otherwise (no daemon, one that is not
+// scanning, or one from before it wrote the file): then the caller scans for itself.
+func LoadScan(home, kind string, maxAge time.Duration, now time.Time) (idx agents.Index, ok bool) {
+	data, err := os.ReadFile(ScanPath(home))
+	if err != nil {
+		return idx, false
+	}
+	var f scanFile
+	if json.Unmarshal(data, &f) != nil || f.At.IsZero() || now.Sub(f.At) > maxAge || f.At.After(now.Add(maxAge)) {
+		return idx, false
+	}
+	if slices.Contains(f.Failed, kind) {
+		return idx, false
+	}
+	for _, s := range f.Sessions {
+		if s.Agent == kind {
+			idx.Sessions = append(idx.Sessions, s)
+		}
+	}
+	return idx, true
+}

@@ -195,7 +195,8 @@ func runHere(cmd *cobra.Command, kind, through string, args []string) error {
 			// A server-held agent's last session may appear as its interface exits. One more look, now
 			// that the interface is known to be gone, can claim it (see claim).
 			if agents.ServerHeld(kind) && l.exit() {
-				if id := followHereOnce(context.WithoutCancel(cmd.Context()), l); id != "" {
+				// It scans for itself: the daemon's last scan may be from before the session appeared.
+				if id := followHereLook(context.WithoutCancel(cmd.Context()), l, false); id != "" {
 					said.found(id)
 				}
 			}
@@ -344,15 +345,42 @@ func followHere(ctx context.Context, l *launch, found func(id string)) (stop fun
 // session of the agent this command started, once it is added; "" until then. That is the session running under this command,
 // or, for a harness that keeps its sessions in a server, the one this launch claims.
 func followHereOnce(ctx context.Context, l *launch) string {
+	return followHereLook(ctx, l, true)
+}
+
+// hereScanMaxAge is how old the daemon's last scan may be for a look to use it instead of scanning:
+// a little over two of its scans. A seam for tests.
+var hereScanMaxAge = 6 * time.Second
+
+// followHereLook is followHereOnce. With fromScan, a server-held agent's look takes its sessions from
+// the daemon's last scan (pool.LoadScan), when that is recent, instead of scanning the machine: the
+// command makes such a look for as long as its agent runs, and the daemon has just scanned the same
+// sessions. The daemon has then also followed the added ones (pool.Follow), so the look leaves that to
+// it. Without a recent scan, or without fromScan, it scans for itself as before.
+func followHereLook(ctx context.Context, l *launch, fromScan bool) string {
 	env, err := newEnv()
 	if err != nil {
 		return ""
 	}
 	providers := allProviders()
-	if _, err := agents.ProviderFor(providers, l.kind); err != nil {
+	provider, err := agents.ProviderFor(providers, l.kind)
+	if err != nil {
 		return ""
 	}
-	idx := agents.Discover(ctx, env, providers)
+	if agents.ServerHeld(l.kind) {
+		// A server-held agent's sessions do not run under this command, so no other harness's sessions
+		// stand between them and it: its own kind is all a look needs. That keeps a look, which such a
+		// command makes for as long as its agent runs, from scanning every other harness each time.
+		providers = []agents.Provider{provider}
+	}
+	var idx agents.Index
+	scanned := false
+	if fromScan && agents.ServerHeld(l.kind) {
+		idx, scanned = pool.LoadScan(l.home, l.kind, hereScanMaxAge, time.Now())
+	}
+	if !scanned {
+		idx = agents.Discover(ctx, env, providers)
+	}
 	// own is this kind's sessions: the only ones this command names, claims, or answers for.
 	own := agents.Index{}
 	for _, s := range idx.Sessions {
@@ -396,7 +424,7 @@ func followHereOnce(ctx context.Context, l *launch) string {
 			return ""
 		}
 	}
-	if pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
+	if !scanned && pool.Follow(ctx, env, providers, idx, l.home, time.Now()) != nil {
 		return ""
 	}
 	added := pool.AddedIDs(l.home)()
