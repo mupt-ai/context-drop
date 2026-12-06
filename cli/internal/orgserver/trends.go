@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS trends (
 
 const (
 	trendStep = 5 * time.Minute
+	// trendSettle is how long after starting a server takes its first sample: long enough for machines
+	// that were connected to a server that stopped to reconnect, so the sample is not a dip.
+	trendSettle = 30 * time.Second
 	// trendShown is how far back the console's graphs go, and trendKept how long samples stay.
 	trendShown = 24 * time.Hour
 	trendKept  = 7 * 24 * time.Hour
@@ -93,7 +96,9 @@ func (s *Server) sampleTrends() {
 		if len(machines) == 0 {
 			continue
 		}
-		if err := s.store.RecordTrend(org, now, countTrend(s.agents(org), machines)); err != nil {
+		list := s.agents(org)
+		s.claimStarts(org, list)
+		if err := s.store.RecordTrend(org, now, countTrend(list, machines)); err != nil {
 			s.log.Warn("trend", "err", err)
 		}
 	}

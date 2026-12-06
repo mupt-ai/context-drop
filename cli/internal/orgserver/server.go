@@ -116,6 +116,9 @@ func (s *Server) Run(ctx context.Context) {
 	defer sweep.Stop()
 	trend := time.NewTicker(trendStep)
 	defer trend.Stop()
+	// The first sample comes soon after starting, once machines have had time to reconnect, so a
+	// restart leaves a short gap in the graphs rather than a whole step.
+	first := time.After(trendSettle)
 	for {
 		select {
 		case <-ctx.Done():
@@ -130,6 +133,8 @@ func (s *Server) Run(ctx context.Context) {
 			if s.relay.dsn != "" {
 				s.dropStale()
 			}
+		case <-first:
+			s.sampleTrends()
 		case <-trend.C:
 			s.sampleTrends()
 		case <-sweep.C:
@@ -852,6 +857,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	if len(in.StartOptions.Names()) > 0 {
 		method = pool.CallStartWith
 	}
+	began := time.Now()
 	out, perr := s.callFor(r.Context(), wait, c.org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
 		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin, StartOptions: in.StartOptions,
@@ -863,7 +869,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	var res pool.StartResult
 	if json.Unmarshal(out, &res) == nil {
-		s.noteStarter(c.org, c.machine, replyTo, res)
+		s.noteStarter(c.org, c.machine, replyTo, in.Machine, began, res)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)

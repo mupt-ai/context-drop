@@ -356,8 +356,9 @@ td .btn.sm { height: 28px; margin: -4px 0; }
 .agents thead th:nth-child(3) { width: 64px; }
 .agents thead th:nth-child(4) { width: 64px; }
 .agents thead th:nth-child(5) { width: 20%; }
-/* Whose machine the agent runs on; and what it is called, at the size of the ID and folder beside it,
-   ending short of the machine's ••• above it. */
+/* Who the agent is for, a picture of one width, centred under its heading; and what it is called, at
+   the size of the ID and folder beside it, ending short of the machine's ••• above it. */
+.agents thead th:nth-child(4), .agent-owner { text-align: center; }
 .agent-owner .avatar { vertical-align: middle; }
 tr.agent td:last-child { padding-right: 36px; }
 .agent-name { font-size: 13px; }
