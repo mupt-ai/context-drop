@@ -63,6 +63,9 @@ type SharedProcess struct {
 	// Launcher marks a command that started an agent itself (FollowProcess), not an agent: what is
 	// shared is the agent it started, the nearest session running under it.
 	Launcher bool `json:"launcher,omitempty"`
+	// Agent is the harness a launcher started (agents.Codex, ...). The daemon publishes its scan for
+	// a launcher of a server-held harness (publishScan).
+	Agent string `json:"agent,omitempty"`
 }
 
 // RemovedAgent is a session a person took off the network. It is kept so that nothing puts the session

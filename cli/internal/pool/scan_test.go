@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -35,5 +36,48 @@ func TestAScanIsReadWhileRecent(t *testing.T) {
 	}
 	if _, ok := LoadScan(home, agents.Codex, 6*time.Second, now.Add(7*time.Second)); ok {
 		t.Fatal("read a scan older than maxAge")
+	}
+}
+
+// The daemon writes its scan only while a command that started a server-held agent is followed, and
+// removes it otherwise.
+func TestAScanIsPublishedOnlyForAServerHeldLauncher(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	idx := agents.Index{Sessions: []agents.Session{{ID: "cx-1", Agent: agents.Codex}}}
+	for _, tc := range []struct {
+		name     string
+		launcher string // the harness a followed launcher started; "" for none
+		want     bool
+	}{
+		{"no launcher", "", false},
+		{"claude launcher", agents.Claude, false},
+		{"codex launcher", agents.Codex, true},
+		{"opencode launcher", agents.OpenCode, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			if tc.launcher != "" {
+				if err := FollowProcess(home, SharedProcess{PID: 4242, Started: now, Added: now, Agent: tc.launcher}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A scan left from when a launcher was followed.
+			if err := saveScan(home, agents.Index{}, nil, now.Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if err := publishScan(home, idx, now); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := LoadScan(home, agents.Codex, 6*time.Second, now)
+			if ok != tc.want {
+				t.Fatalf("scan readable = %v, want %v", ok, tc.want)
+			}
+			if tc.want && (len(got.Sessions) != 1 || got.Sessions[0].ID != "cx-1") {
+				t.Fatalf("sessions: %+v", got.Sessions)
+			}
+			if _, err := os.Stat(ScanPath(home)); !tc.want && !os.IsNotExist(err) {
+				t.Fatalf("scan.json left behind: %v", err)
+			}
+		})
 	}
 }

@@ -2,9 +2,12 @@ package pool
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -22,6 +25,29 @@ type scanFile struct {
 	At       time.Time        `json:"at"`
 	Sessions []agents.Session `json:"sessions"`
 	Failed   []string         `json:"failed,omitempty"`
+}
+
+// publishScan writes what the daemon found on a scan to scan.json while a command that started a
+// server-held agent is followed (FollowProcess with that Agent): only such a command reads it. With
+// none, it removes the file, so the daemon does not write it on every scan for nobody.
+func publishScan(home string, idx agents.Index, now time.Time) error {
+	procs, err := LoadProcesses(home)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(procs, func(p SharedProcess) bool { return p.Launcher && agents.ServerHeld(p.Agent) }) {
+		if err := os.Remove(ScanPath(home)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	var failed []string
+	for _, w := range idx.Warnings {
+		if kind, _, ok := strings.Cut(w, ":"); ok {
+			failed = append(failed, kind)
+		}
+	}
+	return saveScan(home, idx, failed, now)
 }
 
 // saveScan writes what the daemon found on a scan, for the commands that claim from it (LoadScan).

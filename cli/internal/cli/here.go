@@ -241,7 +241,7 @@ func shareHere(cmd *cobra.Command, env *agents.Env, kind string) (home, machine 
 		if !ok || proc.Start.IsZero() {
 			err = errors.New("could not read when this command started, so its agent cannot be told from a later process")
 		} else {
-			self = pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC()}
+			self = pool.SharedProcess{PID: proc.PID, Started: proc.Start, Added: time.Now().UTC(), Agent: kind}
 			err = pool.FollowProcess(home, self)
 		}
 	}
