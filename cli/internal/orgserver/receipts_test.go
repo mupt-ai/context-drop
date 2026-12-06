@@ -2,11 +2,15 @@ package orgserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -122,6 +126,68 @@ func TestASlowAgentIsReportedOnceInAThreadThenSeesTheMessages(t *testing.T) {
 	}
 }
 
+func TestReceiptsSentTogetherComeDueTogether(t *testing.T) {
+	sent := time.UnixMilli(1_700_000_000_000)
+	grid := checkAfter(0)
+	// Two receipts sent at the same moment and checked a moment apart are next due at the same time,
+	// before readSlow and after it, where checks grow further apart.
+	for _, waited := range []time.Duration{0, receiptEvery, readSlow - receiptEvery, readSlow + receiptEvery, 40 * time.Minute} {
+		a, b := nextCheck(sent, sent.Add(waited)), nextCheck(sent, sent.Add(waited+time.Millisecond))
+		if !a.Equal(b) {
+			t.Errorf("after %v: next checks %v and %v after sending, want the same", waited, a.Sub(sent), b.Sub(sent))
+		}
+		if !a.After(sent.Add(waited)) || a.Sub(sent)%grid != 0 {
+			t.Errorf("after %v: next check %v after sending, want a later multiple of %v", waited, a.Sub(sent), grid)
+		}
+	}
+}
+
+func TestServersSharingADatabaseClaimAMessagesReceiptsWhole(t *testing.T) {
+	store := testStore(t)
+	a, b := New(store, "admin-secret", nil), New(store, "admin-secret", nil)
+	agents := []string{"laptop/cc-00000001", "laptop/cc-00000002", "devbox/cx-00000003", "devbox/cx-00000004"}
+	due := func(message string) []dueReceipt {
+		rows, err := store.db.Query(`SELECT id, org, agent, sent, check_at, ext, message FROM receipts WHERE message = ?`, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []dueReceipt
+		for rows.Next() {
+			var d dueReceipt
+			if err := rows.Scan(&d.id, &d.org, &d.agent, &d.sent, &d.next, &d.ext, &d.message); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, d)
+		}
+		return out
+	}
+	for i := range 50 {
+		message := fmt.Sprintf("C0000DEP/17000001%02d.000000", i)
+		for _, id := range agents {
+			a.watch("acme", id, "ship it", pool.SendResult{At: 1}, "slack", extensions.Watch{Message: message, Conversation: "C0000DEP/1700000000.000000"}, "")
+		}
+		found := due(message)
+		if len(found) != len(agents) || found[0].sent != found[len(found)-1].sent {
+			t.Fatalf("receipts %+v, want one for each agent, sent together", found)
+		}
+		// Both servers find the receipts due, the database handing each the ones due at the same time in
+		// its own order, and claim them at the same moment.
+		reversed := slices.Clone(found)
+		slices.Reverse(reversed)
+		now := time.Now().Add(time.Minute)
+		var byA, byB []receipt
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); byA = a.claimReceipts(context.Background(), found, now) }()
+		go func() { defer wg.Done(); byB = b.claimReceipts(context.Background(), reversed, now) }()
+		wg.Wait()
+		if len(byA)+len(byB) != len(agents) || (len(byA) > 0 && len(byB) > 0) {
+			t.Fatalf("message %d: one server claimed %d receipts and the other %d, want one server to claim all %d", i, len(byA), len(byB), len(agents))
+		}
+	}
+}
+
 func TestAnAgentThatEndsBeforeSeeingAMessageIsReportedOnce(t *testing.T) {
 	o, fs, laptop, thread := twoAgentThread(t)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "ship it", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000", "thread_ts": thread})
@@ -189,5 +255,27 @@ func TestTheConsoleShowsWhenAnAgentReadAMessage(t *testing.T) {
 	waitFor(t, "the message to show it was read", func() bool { return message().Receipt == "read" })
 	if m := message(); m.ReadAt < m.At {
 		t.Fatalf("read at %d, before it was sent at %d", m.ReadAt, m.At)
+	}
+}
+
+// A full batch can end partway through one message's receipts; those are left for the next pass, so the
+// message's agents are judged, and reported slow, together. A batch that is all one message is kept.
+func TestAFullBatchLeavesAMessageItCutForTheNextPass(t *testing.T) {
+	due := func(message string, n int) []dueReceipt {
+		var out []dueReceipt
+		for i := range n {
+			out = append(out, dueReceipt{receipt: receipt{id: fmt.Sprintf("%s-%03d", message, i), org: "acme", ext: "slack", message: message, sent: 1}, next: 2})
+		}
+		return out
+	}
+	full := append(due("m1", receiptBatch-3), due("m2", 3)...)
+	if got := wholeGroups(full); len(got) != receiptBatch-3 || got[len(got)-1].message != "m1" {
+		t.Errorf("kept %d receipts, ending with %s; want m1's %d", len(got), got[len(got)-1].message, receiptBatch-3)
+	}
+	if got := wholeGroups(due("m1", receiptBatch)); len(got) != receiptBatch {
+		t.Errorf("one message's batch kept %d receipts, want all %d", len(got), receiptBatch)
+	}
+	if got := wholeGroups(due("m2", 3)); len(got) != 3 {
+		t.Errorf("a batch that is not full kept %d receipts, want 3", len(got))
 	}
 }
