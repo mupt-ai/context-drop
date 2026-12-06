@@ -35,11 +35,28 @@ async function find(who) {
 }
 
 // open returns a chief's computer, running: resumed when E2B paused it, and made when it has none. alive
-// is how long it must stay up for what is about to run on it.
-async function open(who, alive) {
+// is how long it must stay up for what is about to run on it. Every instance takes the oldest E2B lists,
+// so all of them use the same one; the one this instance made is only for while E2B does not list it yet.
+// The server gives a chief one message at a time, and an instance opens a chief's computer for one call
+// at a time, so two are not made at once.
+function open(who, alive) {
+	return exclusive(keyOf(who), () => opening(who, alive));
+}
+
+const chains = new Map();
+function exclusive(key, work) {
+	const run = (chains.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+	const tail = run.catch(() => {});
+	chains.set(key, tail);
+	tail.then(() => chains.get(key) === tail && chains.delete(key));
+	return run;
+}
+
+async function opening(who, alive) {
 	const opts = { apiKey: who.key, timeoutMs: IDLE + alive };
 	const key = keyOf(who);
-	for (const id of [known.get(key), ...(await find(who))]) {
+	const listed = await find(who);
+	for (const id of listed.length ? listed : [known.get(key)]) {
 		if (!id) continue;
 		try {
 			const box = await Sandbox.connect(id, opts);
@@ -60,10 +77,13 @@ async function open(who, alive) {
 	}
 }
 
-// kill throws a chief's computer away, files and all: every sandbox made for it in this account.
+// kill throws a chief's computer away, files and all: every sandbox made for it in this account, and the
+// one this instance made, which E2B may not list yet.
 export async function kill(who) {
-	known.delete(keyOf(who));
-	for (const id of await find(who)) await Sandbox.kill(id, { apiKey: who.key });
+	const key = keyOf(who);
+	const ids = new Set([known.get(key), ...(await find(who))].filter(Boolean));
+	for (const id of ids) await Sandbox.kill(id, { apiKey: who.key });
+	known.delete(key);
 }
 
 // tail keeps the end of a stream, which is where a command says what went wrong.
@@ -118,12 +138,26 @@ async function bash(box, { command, cwd, timeout_seconds }, limit, signal) {
 }
 
 async function readFile(box, { path }, signal) {
-	// One byte more than is returned says whether the file goes on.
-	const data = await box.files.read(path, { format: "bytes", signal }).catch(async (error) => {
+	const stream = await box.files.read(path, { format: "stream", signal }).catch(async (error) => {
 		if (error instanceof NotFoundError) throw new Error(`there is no file at ${path}`);
 		throw error;
 	});
-	if (data.length <= FILE_MAX) return Buffer.from(data).toString("utf8");
+	// One byte more than is returned says whether the file goes on; the rest is not downloaded.
+	const parts = [];
+	let size = 0;
+	const reader = stream.getReader();
+	try {
+		while (size <= FILE_MAX) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			parts.push(value);
+			size += value.length;
+		}
+	} finally {
+		await reader.cancel().catch(() => {});
+	}
+	const data = Buffer.concat(parts);
+	if (data.length <= FILE_MAX) return data.toString("utf8");
 	return `${Buffer.from(data.subarray(0, FILE_MAX)).toString("utf8")}\n(the file goes on past ${FILE_MAX} bytes; read the rest with bash)`;
 }
 
@@ -134,8 +168,10 @@ async function writeFile(box, { path, content }, signal) {
 	return `wrote ${Buffer.byteLength(content)} bytes to ${path}`;
 }
 
-// run is one call of a tool on a chief's computer. who is {org, chief, key, template}.
+// run is one call of a tool on a chief's computer. who is {org, chief, key, template}, or {error} when the
+// server could not give the computer's key.
 export async function run(who, tool, args, signal) {
+	if (who.error) throw new Error(`your computer is not available: ${who.error}`);
 	const a = args ?? {};
 	if (tool === "bash" && !String(a.command ?? "").trim()) throw new Error("the command is empty");
 	if (tool !== "bash" && !String(a.path ?? "").trim()) throw new Error("the path is empty");

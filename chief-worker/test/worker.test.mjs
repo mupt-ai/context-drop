@@ -172,7 +172,12 @@ test("a chief's computer runs its tools in its own sandbox, keeps its files betw
 	assert.match(last, /exit code 3/);
 	assert.deepEqual(org.calls, [], "the computer's tools went to the org server");
 	assert.equal((await kill()).status, 200);
-	const left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-chief": chief } } }).nextItems();
+	// E2B lists a killed sandbox for a few seconds more.
+	let left;
+	for (let i = 0; i < 40 && left?.length !== 0; i++) {
+		if (left) await new Promise((r) => setTimeout(r, 250));
+		left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-chief": chief } } }).nextItems();
+	}
 	assert.deepEqual(left, [], "its sandbox outlived it");
 	forget("acme-live", chief);
 });

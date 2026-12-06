@@ -50,7 +50,7 @@ async function failure(harness, root, settled) {
 // against what the chief was given and runs it.
 async function callTool(req, tool, args, signal) {
 	if (req.computer && computer.TOOLS.includes(tool)) {
-		const who = { org: req.org, chief: req.chief, key: req.computer.key, template: req.computer.template };
+		const who = { org: req.org, chief: req.chief, key: req.computer.key, template: req.computer.template, error: req.computer.error };
 		return { output: [{ type: "text", text: await computer.run(who, tool, args, signal) }] };
 	}
 	const { api, org, token } = req;

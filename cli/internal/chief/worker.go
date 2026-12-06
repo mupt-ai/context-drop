@@ -68,10 +68,11 @@ type turnRequest struct {
 }
 
 // computerSpec is the E2B account a chief's computer is in, and the template it is made from (empty for
-// E2B's base image).
+// E2B's base image), or why the server has no key for it.
 type computerSpec struct {
-	Key      string `json:"key"`
+	Key      string `json:"key,omitempty"`
 	Template string `json:"template,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -230,9 +231,11 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	req := turnRequest{Org: r.org, Chief: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: specOf(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
 	if st.Sandbox {
-		// Without the key its computer's tools fail, and say so to the model.
-		if e2b, err := r.e.e2bKey(st); err == nil {
-			req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
+		// Without the key its computer's tools fail, and tell the model why.
+		e2b, err := r.e.e2bKey(st)
+		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
+		if err != nil {
+			req.Computer = &computerSpec{Error: err.Error()}
 		}
 	}
 	var res struct {
