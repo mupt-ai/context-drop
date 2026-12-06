@@ -102,8 +102,12 @@ func TestAToolResultSaysWhichModsCameAndWentOnce(t *testing.T) {
 	}
 	greet := mods.Summary{Name: "greet", Description: "Greets", Author: "laptop"}
 	lock := mods.Summary{Name: "lock", Description: "Locks a path", Author: "devbox", Can: []string{"kv"}}
-	// What the org had when the session started is what its harness listed: no news.
-	srv.sawMods([]mods.Summary{greet, lock})
+	// A look before the harness has listed any tools is no baseline: what it lists is.
+	srv.sawMods([]mods.Summary{greet})
+	if note := srv.modsNote(); note != "" {
+		t.Fatalf("before the harness listed its tools: %q", note)
+	}
+	srv.listedMods([]mods.Summary{greet, lock}, nil)
 	if note := srv.modsNote(); note != "" {
 		t.Fatalf("with nothing changed: %q", note)
 	}
@@ -126,8 +130,17 @@ func TestAToolResultSaysWhichModsCameAndWentOnce(t *testing.T) {
 	if strings.Contains(note, "shadowed") {
 		t.Fatalf("note names a mod no agent can call:\n%s", note)
 	}
+	// The harness lists the tools again when told they changed; that takes nothing from the news.
+	srv.listedMods([]mods.Summary{louder, standup}, nil)
 	if again := srv.modsNote(); again != "" {
 		t.Fatalf("told twice: %q", again)
+	}
+	// A session whose first listing could not read the mods has none, so the first it sees are news.
+	late := &mcpServer{}
+	late.listedMods(nil, fmt.Errorf("offline"))
+	late.sawMods([]mods.Summary{greet})
+	if note := late.modsNote(); !strings.Contains(note, "Added, and now tools here: `greet`") {
+		t.Fatalf("after a first listing that failed: %q", note)
 	}
 	// A mod that came and went between two tool calls is no news either.
 	srv.sawMods([]mods.Summary{louder, standup, lock})

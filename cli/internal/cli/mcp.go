@@ -301,7 +301,8 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	slack, _ := s.connected(ctx, "slack")
 	linear, _ := s.connected(ctx, "linear")
 	tools := withStyle(withIntegrations(append([]map[string]any{}, builtinTools...), slack, linear), style)
-	list, _ := listMods(ctx, s.client)
+	list, err := listMods(ctx, s.client)
+	s.listedMods(list, err)
 	// Every built-in is named to Muse Code, those of Slack and Linear too when they are not listed: they
 	// are allowed before the org connects either.
 	names := builtinNames()

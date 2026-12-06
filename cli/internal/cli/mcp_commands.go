@@ -135,14 +135,24 @@ func modFacts(m mods.Summary) string {
 	return "by " + m.Author + "; " + can
 }
 
-// sawMods records the org's mods as they are now. The first look is what the agent already has: its
-// harness listed the tools when the session started.
+// sawMods records the org's mods as they are now.
 func (s *mcpServer) sawMods(list []mods.Summary) {
 	s.modsMu.Lock()
 	defer s.modsMu.Unlock()
 	s.modsNow = callable(list)
+}
+
+// listedMods records the mods a tools/list answer gave the harness (none, when they could not be
+// read). The first answer is what the agent has without being told; a later one, which the harness
+// asks for when told the list changed, is news its model has yet to hear.
+func (s *mcpServer) listedMods(list []mods.Summary, err error) {
+	s.modsMu.Lock()
+	defer s.modsMu.Unlock()
+	if err == nil {
+		s.modsNow = callable(list)
+	}
 	if s.modsTold == nil {
-		s.modsTold = modsByName(s.modsNow)
+		s.modsTold = modsByName(callable(list))
 	}
 }
 
@@ -162,7 +172,7 @@ func (s *mcpServer) modsNote() string {
 	s.modsMu.Lock()
 	defer s.modsMu.Unlock()
 	if s.modsTold == nil {
-		return ""
+		return "" // its harness has listed no tools yet
 	}
 	now := modsByName(s.modsNow)
 	var added, changed, removed []string
@@ -171,7 +181,7 @@ func (s *mcpServer) modsNote() string {
 		switch {
 		case !had:
 			added = append(added, fmt.Sprintf("`%s` (%s): %s", name, modFacts(m), m.Description))
-		case was.Description != m.Description || !slices.Equal(was.Can, m.Can) || !bytes.Equal(was.Input, m.Input):
+		case was.Author != m.Author || was.Description != m.Description || !slices.Equal(was.Can, m.Can) || !bytes.Equal(was.Input, m.Input):
 			changed = append(changed, fmt.Sprintf("`%s` (%s): %s", name, modFacts(m), m.Description))
 		}
 	}
