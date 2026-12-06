@@ -58,6 +58,13 @@ func (s *Store) Disconnected(org, machine, conn string) error {
 	return err
 }
 
+// Forget drops a machine's presence, with the agents it last reported. A server still holding the
+// machine finds its reports and its disconnection matching no row.
+func (s *Store) Forget(org, machine string) error {
+	_, err := s.db.Exec(`DELETE FROM presence WHERE org = ? AND machine = ?`, org, machine)
+	return err
+}
+
 // Report replaces a machine's agents, for connection conn.
 func (s *Store) Report(org, machine, conn string, agents []pool.Agent) error {
 	raw, err := json.Marshal(agents)

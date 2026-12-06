@@ -13,8 +13,8 @@ const (
 	// AcceptOrg accepts messages from anyone in the org: every machine, mods, and people replying on
 	// Slack or Linear.
 	AcceptOrg = "org"
-	// AcceptMine accepts messages only from this machine and the machines added by the person who
-	// added it. A machine nobody added accepts only its own.
+	// AcceptMine accepts messages only from this machine, the machines added by the person who added
+	// it, and that person's own personal agents. A machine nobody added accepts only its own.
 	AcceptMine = "mine"
 	// AcceptNone accepts no messages or questions; the org can still list and read the machine's
 	// shared agents.
@@ -32,7 +32,10 @@ const AcceptHeader = "X-Context-Drop-Accept"
 type Origin struct {
 	// Machine is the machine that sent it; empty when a person on Slack or Linear, or a mod, did.
 	Machine string `json:"machine,omitempty"`
-	// SameOwner is set when the person who added the sending machine also added the receiving one.
+	// Person names the person whose personal agent sent it, signed in to the org as them.
+	Person string `json:"person,omitempty"`
+	// SameOwner is set when the person who added the sending machine, or the person sending, also
+	// added the receiving one.
 	SameOwner bool `json:"same_owner,omitempty"`
 	// Owner is the ID of the person who added the sending machine, if one did; set on a start.
 	Owner string `json:"owner,omitempty"`
@@ -46,6 +49,12 @@ func admits(accept, machine string, o *Origin) error {
 	case AcceptMine:
 		if o != nil && o.Machine != "" && (o.Machine == machine || o.SameOwner) {
 			return nil
+		}
+		if o != nil && o.Person != "" {
+			if o.SameOwner {
+				return nil
+			}
+			return Errorf("forbidden", "%s only accepts messages from the person who added it", machine)
 		}
 		return Errorf("forbidden", "%s only accepts messages from its owner's machines", machine)
 	}

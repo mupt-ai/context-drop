@@ -1,0 +1,412 @@
+package chief
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// runner is one chief of staff on this server. It hosts the chief's machine while no other server
+// does, takes the messages sent to its agent, and gives them to the chief one at a time. It is the
+// pool.Local of that machine: the org lists, reads, and messages the chief through it.
+type runner struct {
+	e      *Ext
+	org    string
+	name   string
+	cancel context.CancelFunc
+	done   chan struct{}
+	wake   chan struct{}
+
+	mu      sync.Mutex
+	hosting bool
+	queue   []job
+	busy    bool
+	token   string
+	since   time.Time // when this server took the chief
+	active  time.Time // when it last started or finished a message, or was read
+	failed  string
+}
+
+func (e *Ext) newRunner(ctx context.Context, org, name string) *runner {
+	ctx, cancel := context.WithCancel(ctx)
+	r := &runner{e: e, org: org, name: name, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	go r.run(ctx)
+	return r
+}
+
+func (r *runner) stop() {
+	r.cancel()
+	<-r.done
+}
+
+func (r *runner) poke() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// state reports whether this server has the chief up, and why its model last failed.
+func (r *runner) state() (up bool, failed string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hosting, r.failed
+}
+
+// run hosts the chief whenever no other server does, until ctx ends.
+func (r *runner) run(ctx context.Context) {
+	defer close(r.done)
+	for ctx.Err() == nil {
+		hctx, stop := context.WithCancel(ctx)
+		// A chief that is gone is not hosted again, which would list it; sync stops this runner soon.
+		if _, err := r.e.get(r.org, r.name); !errors.Is(err, errNoChief) {
+			h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
+			if err == nil {
+				r.serve(hctx, h)
+			} else if !errors.Is(err, extensions.ErrHeld) {
+				r.e.host.Log().Warn("chief", "org", r.org, "chief", r.name, "err", err)
+			}
+		}
+		stop()
+		select {
+		case <-ctx.Done():
+		case <-time.After(r.e.every()):
+		}
+	}
+}
+
+// serve works through the chief's messages while this server hosts it.
+func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
+	log := r.log()
+	st, err := r.e.get(r.org, r.name)
+	if err != nil {
+		log.Warn("chief", "err", err)
+		return
+	}
+	r.mu.Lock()
+	r.hosting, r.token, r.since, r.active = true, h.Credential, time.Now(), time.Now()
+	r.queue = slices.Clone(st.Pending)
+	r.mu.Unlock()
+	log.Info("chief up", "agent", AgentID(r.org, r.name), "waiting", len(st.Pending))
+	defer func() {
+		r.mu.Lock()
+		r.hosting, r.queue, r.busy = false, nil, false
+		r.mu.Unlock()
+		log.Info("chief down")
+	}()
+	for {
+		r.mu.Lock()
+		var next job
+		waiting := len(r.queue) > 0
+		if waiting {
+			next, r.busy = r.queue[0], true
+		}
+		r.mu.Unlock()
+		if !waiting {
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.Lost:
+				log.Info("another server took the chief")
+				return
+			case <-r.wake:
+			}
+			continue
+		}
+		r.work(ctx, next)
+		r.mu.Lock()
+		r.busy, r.active = false, time.Now()
+		r.mu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// work gives the chief one message and finishes it. When it returns with ctx live, the message is off
+// the queue, answered or given up on, unless the chief's storage could not be written: then it stays
+// queued, and serve gives it to work again after a pause.
+func (r *runner) work(ctx context.Context, j job) {
+	log := r.log()
+	// Each start is counted before it is made, so a message that stops the server every time is given up
+	// on rather than started forever.
+	tries, err := r.started(j)
+	switch {
+	case err != nil:
+		// The message stays queued, and serve gives it to work again after a pause.
+		log.Warn("chief", "err", err)
+		pause(ctx, 5*time.Second)
+		return
+	case tries == 0: // the chief was removed meanwhile
+		r.unqueue(j)
+		return
+	case tries > maxTries:
+		log.Warn("chief: gave up on a message", "tries", maxTries)
+		why := fmt.Sprintf("gave up on a message after starting it %d times", maxTries)
+		r.finish(ctx, j, why)
+		return
+	}
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	tctx, cancel := context.WithTimeout(ctx, r.e.turnTimeout())
+	failed, err := r.turn(tctx, j, token)
+	cancel()
+	switch {
+	case ctx.Err() != nil:
+		// The server is stopping, or lost the chief. The turn is left as it is: the log holds how far it
+		// got, and the next server carries on from there.
+		return
+	case errors.Is(err, context.DeadlineExceeded):
+		log.Warn("chief: a message ran too long and was stopped", "after", r.e.turnTimeout())
+		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
+	case errors.Is(err, extensions.ErrWritten):
+		// Another server wrote the conversation's next place: it has the chief now.
+		log.Warn("chief: another server is writing its conversation")
+		pause(ctx, r.e.every())
+	case err != nil:
+		// The worker was not there, or failed; it picks the message up from the log. Each try is counted, so
+		// the wait grows with them: a worker that is starting or being replaced gets some time.
+		log.Warn("chief: a message was not finished", "err", err, "try", tries)
+		pause(ctx, time.Duration(tries)*r.e.retry())
+	default:
+		if failed != "" {
+			log.Warn("chief: a message got no answer", "why", oneLine(failed, 300))
+		}
+		r.finish(ctx, j, failed)
+	}
+}
+
+// started counts one more start of a message, and returns how many it has had: none when the message
+// is no longer the chief's to answer.
+func (r *runner) started(j job) (int, error) {
+	tries := 0
+	err := r.e.update(r.org, r.name, func(c *chief) error {
+		for i := range c.Pending {
+			if c.Pending[i].ID == j.ID {
+				c.Pending[i].Tries++
+				tries = c.Pending[i].Tries
+				return nil
+			}
+		}
+		return errNoChange
+	})
+	if errors.Is(err, errNoChief) {
+		return 0, nil
+	}
+	return tries, err
+}
+
+func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "chief", r.name) }
+
+func (r *runner) unqueue(j job) {
+	r.mu.Lock()
+	r.queue = slices.DeleteFunc(r.queue, func(p job) bool { return p.ID == j.ID })
+	r.mu.Unlock()
+}
+
+// finish takes a message off the queue and notes how its model fared. A message that cannot be taken
+// off the chief's stored queue stays on this one too, so it is given to the session again, which finds
+// the same submission answered, and finish is tried again.
+func (r *runner) finish(ctx context.Context, j job, failed string) {
+	var err error
+	for try := 1; ; try++ {
+		err = r.e.update(r.org, r.name, func(c *chief) error {
+			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
+			c.Failed = failed
+			return nil
+		})
+		if err == nil || errors.Is(err, errNoChief) || try == 3 || !pause(ctx, time.Duration(try)*time.Second) {
+			break
+		}
+	}
+	r.mu.Lock()
+	r.failed = failed
+	r.mu.Unlock()
+	if err != nil && !errors.Is(err, errNoChief) {
+		r.log().Warn("chief: a finished message is still on its queue", "err", err)
+		pause(ctx, 5*time.Second)
+		return
+	}
+	r.unqueue(j)
+}
+
+// pause waits for d, and reports whether ctx is still live after it.
+func pause(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (r *runner) agent() pool.Agent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	status := agents.StatusIdle
+	if r.busy || len(r.queue) > 0 {
+		status = agents.StatusWorking
+	}
+	return pool.Agent{ID: AgentID(r.org, r.name), Machine: Machine(r.name), Kind: agents.Pi, Role: pool.RoleMain, Status: status,
+		Name: "Chief of staff " + r.name, LocationLabel: "server", StartedAt: stamp(r.since), LastActive: stamp(r.active)}
+}
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// Agents implements pool.Local: the chief is its machine's one agent.
+func (r *runner) Agents(context.Context) ([]pool.Agent, error) {
+	return []pool.Agent{r.agent()}, nil
+}
+
+func (r *runner) mine(id string) error {
+	if id != Session(r.org, r.name) {
+		return pool.Errorf("not_found", "no agent %s on %s; the chief of staff is %s", id, Machine(r.name), AgentID(r.org, r.name))
+	}
+	return nil
+}
+
+// Read implements pool.Local: the chief's conversation, read from the log, also in the middle of a message.
+func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+	if err := r.mine(in.ID); err != nil {
+		return pool.ReadResult{}, err
+	}
+	r.mu.Lock()
+	hosting := r.hosting
+	r.active = time.Now()
+	r.mu.Unlock()
+	if !hosting {
+		return pool.ReadResult{}, pool.Errorf("offline", "the chief of staff is starting; try again in a moment")
+	}
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	msgs, err := r.transcript(ctx, token)
+	if err != nil {
+		return pool.ReadResult{}, err
+	}
+	return pool.Narrow(r.agent(), pool.FromMessages(msgs), in.ReadOptions), nil
+}
+
+// Send implements pool.Local: a message for the chief joins its queue, and is kept until the chief has
+// finished with it.
+func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
+	if err := r.mine(in.ID); err != nil {
+		return pool.SendResult{}, err
+	}
+	if err := r.admits(in.Origin); err != nil {
+		return pool.SendResult{}, err
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
+	}
+	j := job{ID: newID(), Text: heading(in, time.Now()) + "\n\n" + in.Text, At: time.Now().UTC()}
+	r.mu.Lock()
+	if !r.hosting {
+		r.mu.Unlock()
+		return pool.SendResult{}, pool.Errorf("offline", "the chief of staff is starting; try again in a moment")
+	}
+	r.mu.Unlock()
+	full := false
+	err := r.e.update(r.org, r.name, func(c *chief) error {
+		if full = len(c.Pending) >= maxPending; full {
+			return errNoChange
+		}
+		c.Pending = append(c.Pending, j)
+		return nil
+	})
+	if errors.Is(err, errNoChief) {
+		return pool.SendResult{}, pool.Errorf("offline", "the chief of staff was removed")
+	}
+	if err != nil {
+		return pool.SendResult{}, err
+	}
+	if full {
+		return pool.SendResult{}, pool.Errorf("busy", "the chief of staff has %d messages waiting; try again later", maxPending)
+	}
+	r.mu.Lock()
+	r.queue = append(r.queue, j)
+	r.mu.Unlock()
+	r.poke()
+	return pool.SendResult{ID: AgentID(r.org, r.name), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
+}
+
+// Seen implements pool.Local: a chief has taken a message in once it has started on it, or is done with
+// it and it is off the queue.
+func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+	if err := r.mine(in.ID); err != nil {
+		return pool.SeenResult{}, err
+	}
+	c, err := r.e.get(r.org, r.name)
+	if errors.Is(err, errNoChief) {
+		return pool.SeenResult{}, pool.Errorf("not_found", "the chief of staff was removed")
+	}
+	if err != nil {
+		return pool.SeenResult{}, err
+	}
+	out := pool.SeenResult{At: make([]int64, len(in.Messages))}
+	now := time.Now().UnixMilli()
+	for i, m := range in.Messages {
+		k := slices.IndexFunc(c.Pending, func(j job) bool {
+			return strings.HasSuffix(j.Text, "\n\n"+m.Text) && j.At.UnixMilli() >= m.At-1000
+		})
+		if k < 0 || c.Pending[k].Tries > 0 {
+			out.At[i] = now
+		}
+	}
+	return out, nil
+}
+
+// admits refuses a message from someone a chief that hears only from its person does not hear from: an
+// agent on a machine they did not add, or another person's agent. A person on Slack has been told
+// apart already, by whom the app hands their message to.
+func (r *runner) admits(o *pool.Origin) error {
+	c, err := r.e.get(r.org, r.name)
+	if err != nil || c.People != PeopleOwner || o == nil {
+		return nil
+	}
+	switch {
+	case o.Machine != "" && c.Owner != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
+		return nil
+	case o.Person != "" && o.Person == c.OwnerName:
+		return nil
+	case o.Machine == "" && o.Person == "":
+		return nil
+	}
+	return pool.Errorf("forbidden", "chief of staff %s takes messages only from %s and their machines", r.name, firstOf(c.OwnerName, "the person it works for"))
+}
+
+// Ask implements pool.Local. An ask is answered by a copy of the agent with its own tools, which a chief
+// on the server does not have to spare.
+func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
+	return pool.AskResult{}, pool.Errorf("unsupported", "a chief of staff answers messages, not asks: send it the question")
+}
+
+// heading is the line a message to a chief opens with: when it came, who from, and, for an
+// agent, where an answer goes.
+func heading(in pool.LocalSend, now time.Time) string {
+	at := now.UTC().Format("2006-01-02 15:04 MST")
+	switch from := strings.TrimSpace(in.From); {
+	case strings.TrimSpace(in.ReplyTo) != "":
+		return fmt.Sprintf("[%s] From agent %s. To answer it, call message_agent with id %s.", at, in.ReplyTo, in.ReplyTo)
+	case from != "":
+		return fmt.Sprintf("[%s] From %s.", at, from)
+	}
+	return fmt.Sprintf("[%s] From someone in the org.", at)
+}

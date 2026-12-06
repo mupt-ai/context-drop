@@ -37,3 +37,21 @@ jobs:
         working-directory: cli
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
+
+  chief-worker:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: chief-worker/package-lock.json
+
+      - run: npm ci --ignore-scripts
+        working-directory: chief-worker
+
+      - run: npm test
+        working-directory: chief-worker
