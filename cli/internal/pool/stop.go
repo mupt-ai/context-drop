@@ -19,11 +19,16 @@ const (
 )
 
 // StopWaitFor is how long the server waits for a machine to stop an agent that gets timeout to end.
-func StopWaitFor(timeout time.Duration) time.Duration {
-	if timeout <= 0 {
-		timeout = StopWait
+func StopWaitFor(timeout *time.Duration) time.Duration {
+	return stopTimeout(timeout) + 30*time.Second
+}
+
+// stopTimeout is how long an agent gets to end: the time named, within MaxStopTimeout, or StopWait.
+func stopTimeout(timeout *time.Duration) time.Duration {
+	if timeout == nil {
+		return StopWait
 	}
-	return min(timeout, MaxStopTimeout) + 30*time.Second
+	return min(max(*timeout, 0), MaxStopTimeout)
 }
 
 // StopRequest is the input of `stop`: agents to stop on other machines.
@@ -33,8 +38,9 @@ type StopRequest struct {
 	Target Selector `json:"target"`
 	// Force also stops an agent that is working or blocked.
 	Force bool `json:"force,omitempty"`
-	// Timeout is how long each machine waits for its agent to end, up to MaxStopTimeout; zero is StopWait.
-	Timeout time.Duration `json:"timeout,omitempty"`
+	// Timeout is how long each machine waits for its agent to end, up to MaxStopTimeout; nil is StopWait.
+	// Zero, as a local `stop --timeout 0`, looks once and does not wait.
+	Timeout *time.Duration `json:"timeout,omitempty"`
 	// Agent is the stopping agent's session on the calling machine, if an agent stops them. It is never
 	// one of a group it stops.
 	Agent string `json:"agent,omitempty"`
@@ -60,7 +66,7 @@ type StopResponse struct {
 type LocalStop struct {
 	ID      string        `json:"id"`
 	Force   bool          `json:"force,omitempty"`
-	Timeout time.Duration `json:"timeout,omitempty"`
+	Timeout *time.Duration `json:"timeout,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a start.
 	Origin *Origin `json:"origin,omitempty"`
 }
@@ -107,11 +113,7 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	if out.How, err = agents.Stop(ctx, env, s); err != nil {
 		return out, Errorf("stop_failed", "%v", err)
 	}
-	timeout := in.Timeout
-	if timeout <= 0 {
-		timeout = StopWait
-	}
-	deadline := time.Now().Add(min(timeout, MaxStopTimeout))
+	deadline := time.Now().Add(stopTimeout(in.Timeout))
 	for {
 		_, _, idx, err := m.discover(ctx)
 		if err != nil {

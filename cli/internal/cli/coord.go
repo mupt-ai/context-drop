@@ -105,7 +105,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 				return nil, fmt.Errorf("--in, --session, --window, and --pane pick sessions on this machine; on %s, narrow --all with --agent", o.machine)
 			}
 			sel := pool.Selector{Machine: o.machine, Kind: strings.ToLower(o.filter.agent)}
-			return stopRemote(ctx, m, pool.StopRequest{Target: sel, Force: o.force, Timeout: o.timeout, Agent: selfID(ctx, env, idx)})
+			return stopRemote(ctx, m, pool.StopRequest{Target: sel, Force: o.force, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
 		}
 		fallthrough
 	case o.all:
@@ -146,7 +146,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			remote.Add(1)
 			go func() {
 				defer remote.Done()
-				got, err := stopRemote(ctx, m, pool.StopRequest{Target: pool.Selector{ID: t.remote}, Force: o.force, Timeout: o.timeout, Agent: selfID(ctx, env, idx)})
+				got, err := stopRemote(ctx, m, pool.StopRequest{Target: pool.Selector{ID: t.remote}, Force: o.force, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
 				switch {
 				case err != nil:
 					results[i] = pool.StopResult{ID: t.remote, Error: pool.AsError(err)}
@@ -220,7 +220,7 @@ func selfID(ctx context.Context, env *agents.Env, idx agents.Index) string {
 // Force, a subagent is refused) and takes the stop only from whoever it lets start agents on it. A server
 // or machine whose cdrop is from before this says so, in the error or in that agent's result.
 func stopRemote(ctx context.Context, m pool.Membership, req pool.StopRequest) ([]pool.StopResult, error) {
-	if req.Timeout < 0 || req.Timeout > pool.MaxStopTimeout {
+	if req.Timeout != nil && (*req.Timeout < 0 || *req.Timeout > pool.MaxStopTimeout) {
 		return nil, fmt.Errorf("--timeout for an agent on another machine is from 0 to at most %s", pool.MaxStopTimeout)
 	}
 	out, err := (pool.Client{Membership: m}).Stop(ctx, req)

@@ -894,7 +894,7 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Timeout < 0 || in.Timeout > pool.MaxStopTimeout {
+	if in.Timeout != nil && (*in.Timeout < 0 || *in.Timeout > pool.MaxStopTimeout) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to end must be between 0 and %s", pool.MaxStopTimeout))
 		return
 	}
