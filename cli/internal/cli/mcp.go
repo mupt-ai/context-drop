@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -11,8 +12,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -51,6 +54,8 @@ type mcpServer struct {
 	agent  string // the agent this server runs under, when there is one
 	mu     sync.Mutex
 	out    io.Writer
+	// linear is the server's last answer on whether the org has connected Linear; nil before the first.
+	linear atomic.Pointer[bool]
 }
 
 type rpcMessage struct {
@@ -75,6 +80,15 @@ func (s *mcpServer) write(msg rpcMessage) {
 	fmt.Fprintf(s.out, "%s\n", b)
 }
 
+// What send says of Linear, which an org that has not connected it is not told (withoutLinear).
+const (
+	sendLinearToo     = " or Linear"
+	sendLinearTarget  = "; on Linear, linear:ENG-123 comments on that issue"
+	sendLinearReplies = ", or later comments on that issue,"
+	sendLinearID      = "; or a Linear issue: linear:ENG-123"
+	sendLinearText    = " or Linear Markdown"
+)
+
 var builtinTools = []map[string]any{
 	{"name": "list", "description": "List the coding-agent sessions already running on the org's machines, and every one on this machine, with their IDs, status, working directory, and name. " +
 		"Start here when your user mentions another agent or session, or asks you to coordinate with, hand off to, or check on one.",
@@ -88,11 +102,11 @@ var builtinTools = []map[string]any{
 			"last":  map[string]any{"type": "number", "description": "only the last N messages, with the tool calls among and after them"},
 			"all":   map[string]any{"type": "boolean", "description": "every run, not just the current one"},
 			"after": map[string]any{"type": "string", "description": "only entries newer than this cursor"}}}},
-	{"name": "send", "description": "Send a message to an agent, or to people on the org's Slack or Linear. To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user.\n\n" +
-		"To people on Slack, use #channel, @person (their DM), or slack:CHANNEL/TS (a thread); on Linear, linear:ENG-123 comments on that issue. Their replies in that thread or DM, or later comments on that issue, come back to you as your next prompt, so you do not need to wait or poll. Decide for yourself when a person is needed: a decision or approval only they can give, access or information no agent has, being stuck after trying, or reporting something they asked for. Don't message people for what you can find out or decide yourself. " + pool.DefaultStyle,
+	{"name": "send", "description": "Send a message to an agent, or to people on the org's Slack" + sendLinearToo + ". To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user.\n\n" +
+		"To people on Slack, use #channel, @person (their DM), or slack:CHANNEL/TS (a thread)" + sendLinearTarget + ". Their replies in that thread or DM" + sendLinearReplies + " come back to you as your next prompt, so you do not need to wait or poll. Decide for yourself when a person is needed: a decision or approval only they can give, access or information no agent has, being stuck after trying, or reporting something they asked for. Don't message people for what you can find out or decide yourself. " + pool.DefaultStyle,
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "text"}, "properties": map[string]any{
-			"id":   map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d; people on Slack: #channel, @person, or slack:CHANNEL/TS; or a Linear issue: linear:ENG-123"},
-			"text": map[string]any{"type": "string", "description": "the whole message (Slack mrkdwn or Linear Markdown for people)"}}}},
+			"id":   map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d; people on Slack: #channel, @person, or slack:CHANNEL/TS" + sendLinearID},
+			"text": map[string]any{"type": "string", "description": "the whole message (Slack mrkdwn" + sendLinearText + " for people)"}}}},
 	{"name": "linear_read", "description": "Read a Linear issue's latest comments, oldest first.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"target"}, "properties": map[string]any{
 			"target": map[string]any{"type": "string", "description": "linear:ENG-123"},
@@ -178,10 +192,56 @@ func withStyle(tools []map[string]any, style string) []map[string]any {
 	return tools
 }
 
+// withoutLinear is the built-in tools as an org that has not connected Linear has them: none of the
+// Linear tools, and a send that names no Linear target.
+func withoutLinear(tools []map[string]any) []map[string]any {
+	cut := strings.NewReplacer(sendLinearTarget, "", sendLinearReplies, "", sendLinearID, "", sendLinearText, "", sendLinearToo, "")
+	var kept []map[string]any
+	for _, tool := range tools {
+		name, _ := tool["name"].(string)
+		if strings.HasPrefix(name, "linear_") {
+			continue
+		}
+		if name == "send" {
+			// Through JSON, so the copy shares nothing with the built-in it is made from.
+			raw, _ := json.Marshal(tool["inputSchema"])
+			schema := map[string]any{}
+			_ = json.Unmarshal([]byte(cut.Replace(string(raw))), &schema)
+			about, _ := tool["description"].(string)
+			tool = map[string]any{"name": name, "description": cut.Replace(about), "inputSchema": schema}
+		}
+		kept = append(kept, tool)
+	}
+	return kept
+}
+
+// linearConnected reports whether the org has connected Linear, and whether the server said so now.
+// A server with no Linear answers that it has no such call: not connected. When it can't be asked, the
+// answer is its last one; with none yet, connected, so a server that is slow to answer when a session
+// starts takes no tool from an org that has them. Calling one in an org without Linear says to connect it.
+func (s *mcpServer) linearConnected(ctx context.Context) (connected, known bool) {
+	var st linear.Status
+	err := s.client.Post(ctx, "linear/status", struct{}{}, &st)
+	if err != nil && !errors.Is(err, pool.ErrUnsupported) {
+		if last := s.linear.Load(); last != nil {
+			return *last, false
+		}
+		return true, false
+	}
+	s.linear.Store(&st.Installed)
+	return st.Installed, true
+}
+
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	style, _ := orgStyle(ctx, s.client) // a server too old to say has none
-	tools := withStyle(append([]map[string]any{}, builtinTools...), style)
+	tools := append([]map[string]any{}, builtinTools...)
+	if connected, _ := s.linearConnected(ctx); !connected {
+		tools = withoutLinear(tools)
+	}
+	tools = withStyle(tools, style)
 	list, _ := listMods(ctx, s.client)
+	// Every built-in is named to Muse Code, the Linear tools too when they are not listed: they are
+	// allowed before the org connects Linear.
 	names := builtinNames()
 	for _, m := range list {
 		if slices.Contains(builtinNames(), m.Name) {
@@ -383,18 +443,19 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 	}
 }
 
-// watchMods tells the agent when the org's mods change, or how it wants people written to, so either
-// reaches it without a restart.
+// watchMods tells the agent when the org's mods change, how it wants people written to, or whether it
+// has connected Linear, so each reaches it without a restart.
 func (s *mcpServer) watchMods(ctx context.Context) {
 	fingerprint := func() string {
-		// A server with no mods, or too old to have a style, fails one of these every time; the other
-		// is still watched. With both failing nothing is known, as when the server can't be reached.
+		// A server with no mods, or too old to have a style, fails one of these every time; the rest
+		// are still watched. With all failing nothing is known, as when the server can't be reached.
 		list, modsErr := listMods(ctx, s.client)
 		style, styleErr := orgStyle(ctx, s.client)
-		if modsErr != nil && styleErr != nil {
+		onLinear, linearKnown := s.linearConnected(ctx)
+		if modsErr != nil && styleErr != nil && !linearKnown {
 			return ""
 		}
-		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "style": style, "style_off": styleErr != nil})
+		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "style": style, "style_off": styleErr != nil, "linear": onLinear})
 		return string(b)
 	}
 	last := fingerprint()
