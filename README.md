@@ -47,7 +47,7 @@ pi-0b9d88cf    pi        working  now     ~/code/site  fix the nav              
 ```sh
 cdrop read cc-6a79295a                           # recent transcript (--screen for its terminal pane)
 cdrop send cc-6a79295a 'Also update the docs' --wait
-cdrop send --ask cc-6a79295a 'Where is the retry logic?'   # a copy of the agent answers; it isn't interrupted
+cdrop ask cc-6a79295a 'Where is the retry logic?'   # a copy of the agent answers; it isn't interrupted
 cdrop send devbox/cx-739b53b2 'Your migration broke the API tests'   # across machines
 cdrop send --all --in rex --session calm-prairie 'Rebase on main'
 

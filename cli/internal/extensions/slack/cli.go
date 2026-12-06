@@ -307,7 +307,7 @@ func modeCommand(env extensions.CLI) *cobra.Command {
 		Long: "Choose what a person's Slack message to an agent (a DM or a thread reply) becomes:\n\n" +
 			"  send  queued as the agent's next prompt (the default)\n" +
 			"  auto  a small model decides per message: a question is answered right away by a copy of the\n" +
-			"        agent, as `send --ask` does, and the agent itself never sees it; anything else is sent.\n" +
+			"        agent, as `cdrop ask` does, and the agent itself never sees it; anything else is sent.\n" +
 			"        Needs OPENAI_API_KEY on the server; without it every message is sent.",
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: []string{ModeSend, ModeAuto},

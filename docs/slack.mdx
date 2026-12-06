@@ -39,7 +39,7 @@ Often a person on Slack is only asking an agent something: how far along it is, 
 | Mode | A person's message |
 | --- | --- |
 | `send` (default) | Queued as the agent's next prompt; the agent replies when it gets to it |
-| `auto` | OpenAI's Decisions API (GPT 6 Luna) says how likely each message is to be only a question. A likely question is answered right away by a copy of the agent, as `send --ask` does, and posted under the agent's name; the agent itself never sees it. Anything else (a task, an instruction, an approval), or a message it is less than 70% sure about, is sent |
+| `auto` | OpenAI's Decisions API (GPT 6 Luna) says how likely each message is to be only a question. A likely question is answered right away by a copy of the agent, as `cdrop ask` does, and posted under the agent's name; the agent itself never sees it. Anything else (a task, an instruction, an approval), or a message it is less than 70% sure about, is sent |
 
 Auto mode needs `OPENAI_API_KEY` on the server; without it, or when the model can't be reached, every message is sent. If a copy can't answer, the message is sent to the agent instead.
 

@@ -2463,7 +2463,7 @@ $("delete-org-btn").addEventListener("click", () => {
 // one that needs the server to run mods.
 const CAPABILITIES = [
   { icon: "message", title: "Message Any Agent", command: "cdrop send TARGET \"…\"" },
-  { icon: "help", title: "Ask a Question", command: "cdrop send --ask TARGET \"…\"" },
+  { icon: "help", title: "Ask a Question", command: "cdrop ask TARGET \"…\"" },
   { icon: "eye", title: "Read Any Agent", command: "cdrop read TARGET" },
   { icon: "file", title: "Send Files", command: "cdrop send TARGET \"…\" --file PATH" },
   { icon: "play", title: "Start Agents", command: "cdrop start claude --in tmux" },
