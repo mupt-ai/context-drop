@@ -115,8 +115,13 @@ jobs:
               -trimpath \
               -ldflags "-s -w -X main.version=${TAG} -X main.commit=${GITHUB_SHA::7} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
               -o "$PWD/dist/cdrop" ./cmd/cdrop
-            tar -C dist -czf "$out" cdrop
-            rm dist/cdrop
+            # A binary from before cdrop (v0.23.0 and older) updates by taking the regular file named
+            # context-drop out of this archive, so the archive carries a copy by that name too: without
+            # it those installs cannot update at all. The daemon then gives the new binary its cdrop
+            # name (migrateOnStart). cdrop comes first, the one install.sh and update read now.
+            cp dist/cdrop dist/context-drop
+            tar -C dist -czf "$out" cdrop context-drop
+            rm dist/cdrop dist/context-drop
           }
 
           build darwin amd64 macOS x86_64
