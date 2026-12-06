@@ -1440,23 +1440,28 @@ func TestAHarnessStartedHereLooksAgainWhenTheDaemonStops(t *testing.T) {
 
 // The daemon records the session a quiet command's agent moved on to on the agent's own process, or,
 // when it cannot tie that process to one session (an app's, or one running two), on the command's own
-// launcher entry. A quiet look reads either, and never goes back to a session it already named.
+// launcher entry, and either may lag behind the other. A quiet look takes the one added last, and never
+// goes back to a session added before the one the agent is on.
 func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	at := func(minute int) time.Time { return time.Date(2026, 12, 1, 10, minute, 0, 0, time.UTC) }
 	cases := []struct {
 		name            string
 		agent, launcher string // the session recorded on each entry; "" for no entry
+		cur             string // the session the command last named
 		want            string
 	}{
-		{name: "on the agent's process", agent: "cc-second", launcher: "cc-first", want: "cc-second"},
-		{name: "on the launcher only", launcher: "cc-second", want: "cc-second"},
-		{name: "on the launcher, agent entry not moved on", agent: "cc-first", launcher: "cc-second", want: "cc-second"},
-		{name: "nothing new", agent: "cc-first", launcher: "cc-first", want: ""},
+		{name: "on the agent's process", agent: "cc-2", launcher: "cc-1", cur: "cc-1", want: "cc-2"},
+		{name: "on the launcher only", launcher: "cc-2", cur: "cc-1", want: "cc-2"},
+		{name: "on the launcher, agent entry behind", agent: "cc-1", launcher: "cc-2", cur: "cc-1", want: "cc-2"},
+		{name: "two moves between looks, agent entry behind", agent: "cc-2", launcher: "cc-3", cur: "cc-1", want: "cc-3"},
+		{name: "two moves between looks, launcher behind", agent: "cc-3", launcher: "cc-2", cur: "cc-1", want: "cc-3"},
+		{name: "never back to an earlier session", agent: "cc-3", launcher: "cc-2", cur: "cc-3", want: ""},
+		{name: "nothing new", agent: "cc-1", launcher: "cc-1", cur: "cc-1", want: ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()
-			file := map[string]any{"agents": []map[string]any{{"id": "cc-first"}, {"id": "cc-second"}}}
 			var procs []pool.SharedProcess
 			if c.agent != "" {
 				procs = append(procs, pool.SharedProcess{PID: 51, Started: started, Session: c.agent})
@@ -1464,8 +1469,10 @@ func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
 			if c.launcher != "" {
 				procs = append(procs, pool.SharedProcess{PID: 900, Started: started, Session: c.launcher, Launcher: true})
 			}
-			file["processes"] = procs
-			data, err := json.Marshal(file)
+			data, err := json.Marshal(map[string]any{
+				"agents":    []pool.AddedAgent{{ID: "cc-1", Added: at(1)}, {ID: "cc-2", Added: at(2)}, {ID: "cc-3", Added: at(3)}},
+				"processes": procs,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1474,27 +1481,13 @@ func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
 			}
 			l := &launch{kind: agents.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
 				self: pool.SharedProcess{PID: 900, Started: started}}
-			l.saw("cc-first")
+			l.saw(c.cur)
 			if got := l.quietLook(); got != c.want {
 				t.Fatalf("quietLook = %q, want %q", got, c.want)
 			}
+			if got := l.quietLook(); got != "" {
+				t.Fatalf("a second look = %q, want nothing new", got)
+			}
 		})
 	}
-	t.Run("never back to an earlier session", func(t *testing.T) {
-		home := t.TempDir()
-		data, _ := json.Marshal(map[string]any{
-			"agents":    []map[string]any{{"id": "cc-first"}, {"id": "cc-second"}},
-			"processes": []pool.SharedProcess{{PID: 51, Started: started, Session: "cc-second"}, {PID: 900, Started: started, Session: "cc-first", Launcher: true}},
-		})
-		if err := os.WriteFile(pool.AddedPath(home), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		l := &launch{kind: agents.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
-			self: pool.SharedProcess{PID: 900, Started: started}}
-		l.saw("cc-first")
-		l.saw("cc-second")
-		if got := l.quietLook(); got != "" {
-			t.Fatalf("quietLook = %q, want nothing new", got)
-		}
-	})
 }

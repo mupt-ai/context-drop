@@ -480,12 +480,12 @@ func (l *launch) canQuiet() bool {
 }
 
 // quietLook is a look that leaves the scanning to the daemon: it reads the session the daemon
-// recorded for this agent, and returns it once it is a new one that is added and settled; ""
-// otherwise. The daemon records it on the agent's own process, or, when that process cannot be said
-// to hold one session (an app's, or one running two), on this command's entry, as the launcher it ran
-// under. A session this command already named is never gone back to, so an entry the daemon has not
-// moved on yet cannot undo a newer one. A session taken off the network is noticed as a full look
-// notices it.
+// recorded for this agent, and returns it once it is a newer one than the agent was on, added and not
+// taken off; "" otherwise. The daemon records it on the agent's own process, or, when that process
+// cannot be said to hold one session (an app's, or one running two), on this command's entry, as the
+// launcher it ran under; either may lag behind the other. Of the two, the one added last is the
+// agent's, and nothing added before the session it was on is gone back to. A session taken off the
+// network is noticed as a full look notices it.
 func (l *launch) quietLook() string {
 	if l.takenOff() {
 		return ""
@@ -494,29 +494,39 @@ func (l *launch) quietLook() string {
 	if err != nil {
 		return ""
 	}
-	l.mu.Lock()
-	pid, self, seen := l.agentPID, l.self, slices.Clone(l.seen)
-	l.mu.Unlock()
-	var agent, launcher string
-	for _, p := range procs {
-		switch {
-		case !p.Launcher && p.PID == pid:
-			agent = p.Session
-		case p.Launcher && p.PID == self.PID && (p.Started.IsZero() || self.Started.IsZero() || p.Started.Equal(self.Started)):
-			launcher = p.Session
-		}
+	added, err := pool.LoadAdded(l.home)
+	if err != nil {
+		return ""
 	}
-	for _, id := range []string{agent, launcher} {
-		if id == "" || slices.Contains(seen, id) {
+	when := map[string]time.Time{}
+	for _, a := range added {
+		when[a.ID] = a.Added
+	}
+	l.mu.Lock()
+	pid, self, cur := l.agentPID, l.self, l.cur
+	l.mu.Unlock()
+	newest := ""
+	for _, p := range procs {
+		own := !p.Launcher && p.PID == pid
+		launcher := p.Launcher && p.PID == self.PID && (p.Started.IsZero() || self.Started.IsZero() || p.Started.Equal(self.Started))
+		if !own && !launcher {
 			continue
 		}
-		if !slices.Contains(pool.AddedIDs(l.home)(), id) || l.takenOff(id) {
-			return ""
+		if at, ok := when[p.Session]; ok && (newest == "" || at.After(when[newest])) {
+			newest = p.Session
 		}
-		l.saw(id)
-		return id
 	}
-	return ""
+	if newest == "" || newest == cur {
+		return ""
+	}
+	if at, ok := when[cur]; ok && !at.Before(when[newest]) {
+		return ""
+	}
+	if l.takenOff(newest) {
+		return ""
+	}
+	l.saw(newest)
+	return newest
 }
 
 // exit records that the agent has exited, and says whether a look may still claim a session for it:
