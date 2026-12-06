@@ -197,6 +197,16 @@ func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot start agents")
 		}
 		return starter.Start(ctx, in)
+	case CallStop:
+		var in LocalStop
+		if err := json.Unmarshal(call.Input, &in); err != nil {
+			return nil, err
+		}
+		stopper, ok := d.Local.(Stopper)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine's Context Drop cannot stop agents")
+		}
+		return stopper.Stop(ctx, in)
 	}
 	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", call.Name)
 }

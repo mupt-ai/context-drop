@@ -1,18 +1,20 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
 
 func newStopCommand() *cobra.Command {
-	var filter sessionFilter
-	var all, force bool
-	var timeout time.Duration
+	var o stopOptions
 	cmd := &cobra.Command{
 		Use:   "stop [TARGET...]",
 		Short: "Stop agents",
@@ -21,94 +23,178 @@ func newStopCommand() *cobra.Command {
 			"A session in a pane that `cdrop start` opened for it has that pane closed. Any other session gets\n" +
 			"SIGTERM, so a pane you opened yourself keeps its shell. A process that serves several sessions (a Codex\n" +
 			"app-server, `opencode serve`) is never signalled. Sessions that are working or blocked, and your own\n" +
-			"session, are refused unless --force is given. Subagents cannot be stopped on their own.",
+			"session, are refused unless --force is given. Subagents cannot be stopped on their own.\n\n" +
+			"An org ID such as laptop/cc-1a2b3c4d stops an agent on another machine, and --all --machine NAME that\n" +
+			"machine's shared top-level agents (--agent narrows them). That machine stops them the same way, if it\n" +
+			"lets this one start agents on it (setup --allow-start): whoever may start an agent there may stop one.",
+		Example: "  cdrop stop cc-1a2b3c4d\n" +
+			"  cdrop stop laptop/cc-1a2b3c4d\n" +
+			"  cdrop stop --all --machine laptop --agent codex",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if all == (len(args) > 0) {
-				return fmt.Errorf("name sessions to stop, or pass --all (with filters to narrow it)")
-			}
-			if filter.set() && !all {
-				return fmt.Errorf("--agent, --in, --session, --window, and --pane need --all")
-			}
-			env, _, idx, err := discover(cmd.Context())
+			o.targets = args
+			results, err := stopAgents(cmd.Context(), o)
 			if err != nil {
 				return err
 			}
-			me := selves(cmd.Context(), env, idx)
-			var targets []agents.Session
-			if all {
-				targets = withoutSelf(cmd.Context(), env, idx, topLevel(filter.apply(cmd.Context(), env, idx.Sessions)))
-				if len(targets) == 0 {
-					return errNoGroup
-				}
-			} else {
-				for _, arg := range args {
-					s, err := idx.Resolve(arg)
-					if err != nil {
-						return err
-					}
-					targets = append(targets, s)
-				}
-			}
-			// Stop every target first, then wait for all of them together.
-			how := map[string]string{}
 			failed := 0
-			for _, s := range targets {
-				did, err := stopOne(cmd, env, s, me[s.ID], force)
-				if err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", s.ID, err)
+			for _, r := range results {
+				switch {
+				case r.Error != nil:
+					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", r.ID, r.Error.Message)
 					failed++
-					continue
-				}
-				how[s.ID] = did
-			}
-			deadline := time.Now().Add(timeout)
-			for len(how) > 0 {
-				_, _, idx, err := discover(cmd.Context())
-				if err != nil {
-					return err
-				}
-				for _, s := range targets {
-					if _, waiting := how[s.ID]; !waiting {
-						continue
-					}
-					if _, err := idx.Resolve(s.ID); errors.Is(err, agents.ErrNotFound) {
-						fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (%s)\n", s.ID, how[s.ID])
-						delete(how, s.ID)
-					}
-				}
-				if len(how) == 0 {
-					break
-				}
-				if time.Now().After(deadline) {
-					for _, s := range targets {
-						if did, waiting := how[s.ID]; waiting {
-							fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s, but it is still running after %s\n", s.ID, did, timeout)
-							failed++
-						}
-					}
-					break
-				}
-				select {
-				case <-cmd.Context().Done():
-					return cmd.Context().Err()
-				case <-time.After(250 * time.Millisecond):
+				case !r.Stopped:
+					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s, but it is still running after %s\n", r.ID, r.How, o.timeout)
+					failed++
+				default:
+					fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (%s)\n", r.ID, r.How)
 				}
 			}
 			if failed > 0 {
-				return fmt.Errorf("%d of %d sessions were not stopped", failed, len(targets))
+				return fmt.Errorf("%d of %d sessions were not stopped", failed, len(results))
 			}
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "stop every live top-level session that matches the filters")
-	cmd.Flags().BoolVar(&force, "force", false, "also stop sessions that are working or blocked, or your own")
-	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Second, "how long to wait for each session to end")
-	filter.register(cmd, "with --all, only stop")
+	cmd.Flags().BoolVar(&o.all, "all", false, "stop every live top-level session that matches the filters")
+	cmd.Flags().StringVar(&o.machine, "machine", "", "with --all, stop the agents this machine in the org shares, if it lets this one start agents (setup --allow-start)")
+	cmd.Flags().BoolVar(&o.force, "force", false, "also stop sessions that are working or blocked, or your own")
+	cmd.Flags().DurationVar(&o.timeout, "timeout", pool.StopWait, "how long to wait for each session to end")
+	o.filter.register(cmd, "with --all, only stop")
 	return cmd
 }
 
-// stopOne applies the guards and stops one session, returning what it did.
-func stopOne(cmd *cobra.Command, env *agents.Env, s agents.Session, isSelf, force bool) (string, error) {
+// stopOptions are what `cdrop stop` takes.
+type stopOptions struct {
+	// targets are sessions on this machine, or org IDs such as laptop/cc-1a2b3c4d for agents on others.
+	targets []string
+	// all stops every top-level session that matches filter instead, here or on machine.
+	all     bool
+	machine string
+	filter  sessionFilter
+	force   bool
+	timeout time.Duration
+}
+
+// stopAgents stops sessions on this machine and agents on the org's other machines, waits for them to
+// end, and returns each one's outcome in the order asked. The error is for a request that stopped nothing.
+func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
+	if o.all == (len(o.targets) > 0) {
+		return nil, fmt.Errorf("name sessions to stop, or pass --all (with filters to narrow it)")
+	}
+	if (o.filter.set() || o.machine != "") && !o.all {
+		return nil, fmt.Errorf("--machine, --agent, --in, --session, --window, and --pane need --all")
+	}
+	env, _, idx, err := discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Each target is a session here (local) or an agent the org reaches (remote); results keep their order.
+	type target struct {
+		local  agents.Session
+		remote string
+	}
+	var targets []target
+	var m pool.Membership
+	switch {
+	case o.machine != "":
+		if m, err = orgMembership(); err != nil {
+			return nil, err
+		}
+		if o.machine != m.Machine {
+			if o.filter.byPlace() {
+				return nil, fmt.Errorf("--in, --session, --window, and --pane pick sessions on this machine; on %s, narrow --all with --agent", o.machine)
+			}
+			sel := pool.Selector{Machine: o.machine, Kind: strings.ToLower(o.filter.agent)}
+			return stopRemote(ctx, m, pool.StopRequest{Target: sel, Force: o.force, Timeout: o.timeout, Agent: selfID(ctx, env, idx)})
+		}
+		fallthrough
+	case o.all:
+		for _, s := range withoutSelf(ctx, env, idx, topLevel(o.filter.apply(ctx, env, idx.Sessions))) {
+			targets = append(targets, target{local: s})
+		}
+		if len(targets) == 0 {
+			return nil, errNoGroup
+		}
+	default:
+		for _, arg := range o.targets {
+			joinedAs, machine, session, isOrg, err := orgID(arg)
+			if err != nil {
+				return nil, err
+			}
+			if isOrg && machine != joinedAs.Machine {
+				m = joinedAs
+				targets = append(targets, target{remote: arg})
+				continue
+			}
+			if isOrg {
+				arg = session
+			}
+			s, err := idx.Resolve(arg)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, target{local: s})
+		}
+	}
+	results := make([]pool.StopResult, len(targets))
+	// The other machines stop theirs, and wait for them, while this one does.
+	var remote sync.WaitGroup
+	me := selves(ctx, env, idx)
+	waiting := map[int]bool{}
+	for i, t := range targets {
+		if t.remote != "" {
+			remote.Add(1)
+			go func() {
+				defer remote.Done()
+				got, err := stopRemote(ctx, m, pool.StopRequest{Target: pool.Selector{ID: t.remote}, Force: o.force, Timeout: o.timeout, Agent: selfID(ctx, env, idx)})
+				switch {
+				case err != nil:
+					results[i] = pool.StopResult{ID: t.remote, Error: pool.AsError(err)}
+				case len(got) != 1:
+					results[i] = pool.StopResult{ID: t.remote, Error: pool.Errorf("failed", "the org's server did not say what became of it")}
+				default:
+					results[i] = got[0]
+				}
+			}()
+			continue
+		}
+		results[i].ID = t.local.ID
+		how, err := stopOne(ctx, env, t.local, me[t.local.ID], o.force)
+		if err != nil {
+			results[i].Error = pool.AsError(err)
+			continue
+		}
+		results[i].How = how
+		waiting[i] = true
+	}
+	// Every local target is stopped first, then they are waited for together.
+	deadline := time.Now().Add(o.timeout)
+	for len(waiting) > 0 {
+		_, _, idx, err := discover(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range waiting {
+			if _, err := idx.Resolve(targets[i].local.ID); errors.Is(err, agents.ErrNotFound) {
+				results[i].Stopped = true
+				delete(waiting, i)
+			}
+		}
+		if len(waiting) == 0 || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	remote.Wait()
+	return results, nil
+}
+
+// stopOne applies the guards and stops one session on this machine, returning what it did.
+func stopOne(ctx context.Context, env *agents.Env, s agents.Session, isSelf, force bool) (string, error) {
 	if !force {
 		switch {
 		case isSelf:
@@ -117,5 +203,38 @@ func stopOne(cmd *cobra.Command, env *agents.Env, s agents.Session, isSelf, forc
 			return "", fmt.Errorf("is %s; pass --force to stop it anyway", s.Status)
 		}
 	}
-	return agents.Stop(cmd.Context(), env, s)
+	return agents.Stop(ctx, env, s)
+}
+
+// selfID is the session running this command, or "" when a person runs it.
+func selfID(ctx context.Context, env *agents.Env, idx agents.Index) string {
+	me, err := agents.Self(ctx, env, idx, selfPID())
+	if err != nil {
+		return ""
+	}
+	return me.ID
+}
+
+// stopRemote stops agents on other machines through the org: one by its org ID, or the top-level agents
+// of one machine. Each machine applies the guards of a stop there (a working or blocked agent needs
+// Force, a subagent is refused) and takes the stop only from whoever it lets start agents on it. A server
+// or machine whose cdrop is from before this says so, in the error or in that agent's result.
+func stopRemote(ctx context.Context, m pool.Membership, req pool.StopRequest) ([]pool.StopResult, error) {
+	if req.Timeout < 0 || req.Timeout > pool.MaxStopTimeout {
+		return nil, fmt.Errorf("--timeout for an agent on another machine is from 0 to at most %s", pool.MaxStopTimeout)
+	}
+	out, err := (pool.Client{Membership: m}).Stop(ctx, req)
+	if errors.Is(err, pool.ErrUnsupported) {
+		return nil, fmt.Errorf("the org's server runs a cdrop that cannot stop agents on other machines: update the server")
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range out.Results {
+		if r.Error != nil && r.Error.Code == "unsupported" {
+			machine, _, _ := pool.SplitID(r.ID)
+			out.Results[i].Error = pool.Errorf("unsupported", "%s runs a cdrop that cannot stop agents for another machine: update cdrop on %s", machine, machine)
+		}
+	}
+	return out.Results, nil
 }

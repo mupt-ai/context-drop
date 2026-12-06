@@ -220,17 +220,26 @@ func MayStart(allow []string, machine string, o *Origin) bool {
 	return false
 }
 
+// starts refuses whoever this machine does not let start agents on it. verb is what they asked to do,
+// start or stop: the one list decides both.
+func (s Shared) starts(o *Origin, verb string) error {
+	if len(s.AllowStart) == 0 {
+		return Errorf("forbidden", "%s does not let anyone %s agents on it (its owner can choose who may with `cdrop setup`)", s.Machine, verb)
+	}
+	if o == nil || o.Machine == "" {
+		return Errorf("forbidden", "only a machine in the org can %s agents on %s", verb, s.Machine)
+	}
+	if !MayStart(s.AllowStart, s.Machine, o) {
+		return Errorf("forbidden", "%s does not let %s %s agents on it", s.Machine, o.Machine, verb)
+	}
+	return nil
+}
+
 // Start starts an agent here, if the machine that asks is one this machine lets start agents: a started
 // agent runs a prompt with its permissions, so nobody may unless the machine's owner said so.
 func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
-	if len(s.AllowStart) == 0 {
-		return StartResult{}, Errorf("forbidden", "%s does not let anyone start agents on it (its owner can choose who may with `cdrop setup`)", s.Machine)
-	}
-	if in.Origin == nil || in.Origin.Machine == "" {
-		return StartResult{}, Errorf("forbidden", "only a machine in the org can start agents on %s", s.Machine)
-	}
-	if !MayStart(s.AllowStart, s.Machine, in.Origin) {
-		return StartResult{}, Errorf("forbidden", "%s does not let %s start agents on it", s.Machine, in.Origin.Machine)
+	if err := s.starts(in.Origin, "start"); err != nil {
+		return StartResult{}, err
 	}
 	starter, ok := s.Local.(Starter)
 	if !ok {
