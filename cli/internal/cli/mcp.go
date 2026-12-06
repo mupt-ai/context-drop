@@ -176,7 +176,7 @@ var builtinTools = []map[string]any{
 			"force": map[string]any{"type": "boolean", "description": "stop it even while it is working or blocked"}}}},
 	{"name": "machines", "description": "List the org's machines: whether each is online, how many agents it shares, whose messages it accepts, and whether it accepts starts from here (start with machine=).",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
-	{"name": "mods", "description": "List the org's mods: commands people in the org wrote and deployed, each a tool here. Says each one's name, author, description, and what it can use of the org (list, read, send: find, read, and message agents; slack, linear: the org's Slack and Linear; kv: its own stored data; call: other mods).",
+	{"name": "mods", "description": "List the org's mods: commands people in the org wrote and deployed, each a tool here. Says each one's name, author, description, and what it can use of the org (list, read, send: find, read, and message agents; kv: its own stored data; call: other mods).",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 	{"name": "upload", "description": "Upload a file from this machine and get a link to it that expires. Anyone who has the link can download the file until then, so do not upload credentials or private data without asking your user. " +
 		"To hand a file to an agent on this machine, name its path in a message instead.",
