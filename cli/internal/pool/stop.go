@@ -64,8 +64,8 @@ type StopResponse struct {
 
 // LocalStop is the input of a "stop" call to a daemon.
 type LocalStop struct {
-	ID      string        `json:"id"`
-	Force   bool          `json:"force,omitempty"`
+	ID      string         `json:"id"`
+	Force   bool           `json:"force,omitempty"`
 	Timeout *time.Duration `json:"timeout,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a start.
 	Origin *Origin `json:"origin,omitempty"`
