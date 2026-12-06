@@ -236,3 +236,39 @@ func TestADaemonHearsWhoRemovedItHoweverLongTheirName(t *testing.T) {
 		t.Fatalf("the daemon was told %q", reason)
 	}
 }
+
+func TestAMachineIsToldWhereItMayStartAgents(t *testing.T) {
+	machines := []pool.MachineInfo{
+		{Name: "laptop", AddedByID: "u_ada"},
+		{Name: "desk", AddedByID: "u_ada", AllowStart: []string{pool.StartMine}},
+		{Name: "bob", AddedByID: "u_bob", AllowStart: []string{pool.StartMine, "u_ada"}},
+		{Name: "ci", AllowStart: []string{"desk"}},
+		{Name: "open", AllowStart: []string{pool.StartOrg}},
+		{Name: "closed", AddedByID: "u_ada"}, // nobody may, or its daemon never said
+	}
+	by := map[string]pool.MachineInfo{}
+	for _, m := range machines {
+		by[m.Name] = m
+	}
+	for _, c := range []struct {
+		from, on string
+		want     bool
+	}{
+		{"laptop", "laptop", true}, // a machine starts its own agents
+		{"laptop", "desk", true},   // the same person added both
+		{"laptop", "bob", true},    // bob names ada
+		{"desk", "ci", true}, {"laptop", "ci", false},
+		{"ci", "open", true}, {"ci", "desk", false}, {"ci", "bob", false},
+		{"laptop", "closed", false},
+		{"", "open", false}, // a person in the console is no machine
+	} {
+		if got := startable(c.from, machines, by[c.on]); got != c.want {
+			t.Errorf("startable(%q on %q) = %v, want %v", c.from, c.on, got, c.want)
+		}
+	}
+	for header, want := range map[string]string{"org": "org", "mine,desk,u_ada": "mine,desk,u_ada", "nobody": "nobody", "": "", "mine,,x y": "", "nobody,org": ""} {
+		if got := allowStartSaid(header); got != want {
+			t.Errorf("allowStartSaid(%q) = %q, want %q", header, got, want)
+		}
+	}
+}

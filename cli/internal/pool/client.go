@@ -337,6 +337,12 @@ type MachineInfo struct {
 	Accept string `json:"accept,omitempty"`
 	// Node is the tailnet device the machine is bound to, on a server inside a tailnet.
 	Node string `json:"node,omitempty"`
+	// Startable is set when the machine that asked for the list may start agents on this one: it is this
+	// one, or this one's daemon said so when it connected (AllowStartHeader). A daemon from before it
+	// said leaves it unset.
+	Startable bool `json:"startable,omitempty"`
+	// AllowStart is the list that daemon gave, which the server reads Startable from.
+	AllowStart []string `json:"-"`
 	// Removable is set when whoever asked for the list may remove the machine.
 	Removable bool `json:"removable,omitempty"`
 	// The console's list says what picture a machine shows: Photo is where the page finds it, empty

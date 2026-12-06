@@ -114,6 +114,7 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"greet","arguments":{"who":["ada"]}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"mods"}}`,
 	}, "\n") + "\n"
 	var out bytes.Buffer
 	srv := &mcpServer{client: c, out: &out}
@@ -121,7 +122,7 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for strings.Count(out.String(), "\n") < 3 && time.Now().Before(deadline) {
+	for strings.Count(out.String(), "\n") < 4 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	byID := map[string]json.RawMessage{}
@@ -136,13 +137,17 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 	if !strings.Contains(string(byID["1"]), `"listChanged":true`) {
 		t.Fatalf("initialize = %s", byID["1"])
 	}
-	for _, tool := range []string{`"name":"list"`, `"name":"read"`, `"name":"send"`, `"name":"greet"`} {
+	for _, tool := range []string{`"name":"list"`, `"name":"read"`, `"name":"send"`, `"name":"start"`, `"name":"stop"`, `"name":"machines"`,
+		`"name":"mods"`, `"name":"upload"`, `"name":"greet"`, `"description":"Org mod (by laptop; can use nothing of the org's): Greets people, as a table"`} {
 		if !strings.Contains(string(byID["2"]), tool) {
 			t.Fatalf("tools/list lacks %s: %s", tool, byID["2"])
 		}
 	}
 	if !strings.Contains(string(byID["3"]), `hi ada`) {
 		t.Fatalf("tools/call = %s", byID["3"])
+	}
+	if mods := string(byID["4"]); !strings.Contains(mods, `greet`) || !strings.Contains(mods, `Greets people`) || !strings.Contains(mods, `author`) {
+		t.Fatalf("mods = %s", mods)
 	}
 }
 

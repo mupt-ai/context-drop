@@ -391,7 +391,7 @@ func TestSetupApprovesContextDropsToolsInCodex(t *testing.T) {
 	}
 }
 
-func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) {
+func TestBriefingNamesTheToolsForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
 	f.agent(12, "/work/other")
 	os.MkdirAll(f.path(".gemini/config"), 0o755)
@@ -405,16 +405,16 @@ func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) 
 		return out
 	}
 	// The server only runs on a machine in an org; until then the session has no tools to be pointed at.
-	if out := run(); !strings.Contains(out, "`cdrop list` finds them") {
+	if out := run(); !strings.Contains(out, "`cdrop list`") || !strings.Contains(out, "`cdrop upload`") {
 		t.Errorf("the briefing on a machine in no org:\n%s", out)
 	}
 	server, token := orgToJoin(t)
 	if out, stderr, err := executeRoot(t, "join", "--server", server, "--name", "laptop", "--no-daemon", "--no-agents", "--yes", token); err != nil {
 		t.Fatalf("join: %v\n%s%s", err, out, stderr)
 	}
-	// The server's instructions say when its tools are the ones to use, so the briefing does not again.
+	// The server's instructions say how its tools are used, so the briefing only names them.
 	out := run()
-	if !strings.Contains(out, "Context Drop's tools (`list`, `read`, `ask`, `send`)") || strings.Contains(out, "a subagent you start") {
+	if !strings.Contains(out, "(`list`, `read`, `ask`, `send`)") || !strings.Contains(out, "`start`") || strings.Contains(out, "cdrop") {
 		t.Errorf("the briefing where the MCP server runs:\n%s", out)
 	}
 }

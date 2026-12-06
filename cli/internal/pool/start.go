@@ -189,8 +189,16 @@ func ValidStarter(who string) bool {
 // IsPersonID reports whether id is a person's ID in an org; machine names have no underscore.
 func IsPersonID(id string) bool { return strings.HasPrefix(id, "u_") && len(id) > 2 }
 
-// mayStart reports whether the machine's list of who may start agents on it has the caller in it.
-func mayStart(allow []string, machine string, o *Origin) bool {
+// AllowStartHeader carries who may start agents on the daemon's machine when it connects (its
+// AllowStart joined with commas, or StartNobody), so the server can tell a machine whether it is one of them.
+const AllowStartHeader = "X-Context-Drop-Allow-Start"
+
+// MayStart reports whether the machine's list of who may start agents on it has the caller in it. The
+// machine's daemon decides a start with it; the server only uses it to say what that decision would be.
+func MayStart(allow []string, machine string, o *Origin) bool {
+	if o == nil {
+		return false
+	}
 	for _, who := range allow {
 		switch {
 		case who == StartOrg:
@@ -221,7 +229,7 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 	if in.Origin == nil || in.Origin.Machine == "" {
 		return StartResult{}, Errorf("forbidden", "only a machine in the org can start agents on %s", s.Machine)
 	}
-	if !mayStart(s.AllowStart, s.Machine, in.Origin) {
+	if !MayStart(s.AllowStart, s.Machine, in.Origin) {
 		return StartResult{}, Errorf("forbidden", "%s does not let %s start agents on it", s.Machine, in.Origin.Machine)
 	}
 	starter, ok := s.Local.(Starter)
