@@ -67,10 +67,16 @@ func (f *fakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data = map[string]any{"commentCreate": map[string]any{"success": true, "comment": map[string]any{"id": "c-" + string(rune('0'+n)), "url": "https://linear.app/x"}}}
 	case strings.Contains(q, "issueCreate"), strings.Contains(q, "issueUpdate"):
 		data = map[string]any{"issueCreate": map[string]any{"issue": linearIssue("ENG-2")}, "issueUpdate": map[string]any{"issue": linearIssue("ENG-1")}}
+	case strings.Contains(q, "users("):
+		data = map[string]any{"users": map[string]any{"nodes": []any{map[string]any{"id": "u-1", "name": "Sam"}, map[string]any{"id": "u-2", "name": "Sam"}}}}
 	case strings.Contains(q, "issueLabels"):
 		data = map[string]any{"issueLabels": map[string]any{"nodes": []any{map[string]any{"id": "label-1", "name": "Bug"}}}}
 	case strings.Contains(q, "workflowStates"):
-		data = map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": "st-1", "name": "In Progress"}}}}
+		nodes := []any{map[string]any{"id": "st-1", "name": "In Progress"}}
+		if f, _ := in.Variables["f"].(map[string]any); f["name"] != nil && f["name"].(map[string]any)["eqIgnoreCase"] != "in progress" {
+			nodes = []any{} // asked for a name Linear has no state by
+		}
+		data = map[string]any{"workflowStates": map[string]any{"nodes": nodes}}
 	case strings.Contains(q, "issues("):
 		data = map[string]any{"issues": map[string]any{"nodes": []any{linearIssue("ENG-1")}}}
 	case strings.Contains(q, "nope"):
@@ -208,6 +214,16 @@ func TestLinearToolsTakeNamesAndSendIDs(t *testing.T) {
 	err := c.Post(ctx, "linear/issues/update", linear.UpdateRequest{ID: "ENG-1", IssueInput: linear.IssueInput{State: &nope}}, nil)
 	if err == nil || !strings.Contains(err.Error(), "In Progress") {
 		t.Fatalf("err %v, want the states to choose from", err)
+	}
+	sam := "sam"
+	err = c.Post(ctx, "linear/issues/update", linear.UpdateRequest{ID: "ENG-1", IssueInput: linear.IssueInput{Assignee: &sam}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "more than one") {
+		t.Fatalf("err %v, want two people called Sam refused, not one picked", err)
+	}
+	// A comment made through the passthrough would come back to the agent as a person's reply.
+	err = c.Post(ctx, "linear/api", linear.APIRequest{Query: `mutation { commentCreate(input: {issueId: "x", body: "hi"}) { success } }`}, nil)
+	if err == nil || !strings.Contains(err.Error(), "send linear:") {
+		t.Fatalf("err %v, want a comment through linear/api sent to send", err)
 	}
 	if err := c.Post(ctx, "linear/issues/create", linear.IssueInput{Team: "ENG"}, nil); err == nil {
 		t.Fatal("an issue with no title was created")

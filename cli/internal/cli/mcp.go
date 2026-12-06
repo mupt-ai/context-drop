@@ -134,7 +134,7 @@ var builtinTools = []map[string]any{
 	{"name": "linear_teams", "description": "List the Linear workspace's teams with their keys and workflow state names.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 	{"name": "linear_api", "description": "Run any GraphQL query or mutation on the org's Linear workspace (https://api.linear.app/graphql) for what the other linear tools don't cover: " +
-		"projects, cycles, labels, users, milestones, relations, attachments, deleting or archiving. " +
+		"projects, cycles, labels, users, milestones, relations, attachments, deleting or archiving. Comments go through send. " +
 		"For example `query { projects(first: 20) { nodes { name state } } }`.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{
 			"query":     map[string]any{"type": "string", "description": "a GraphQL query or mutation"},

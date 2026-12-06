@@ -537,6 +537,12 @@ func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extensions.Cal
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "give a GraphQL query or mutation")
 		return
 	}
+	// A comment made here would miss the footer and the record send keeps, so the webhook would hand it
+	// to the agents as a person's reply. Comments go through send.
+	if strings.Contains(in.Query, "commentCreate") {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "comment with send linear:ENG-123, so the replies come back to you")
+		return
+	}
 	cl, perr := e.client(r.Context(), c.Org)
 	if perr != nil {
 		extensions.Fail(w, perr)

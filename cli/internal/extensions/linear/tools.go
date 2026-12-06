@@ -210,7 +210,7 @@ func (c Client) CreateIssue(ctx context.Context, in IssueInput) (IssueInfo, erro
 	if in.Team == "" || in.Title == nil || strings.TrimSpace(*in.Title) == "" {
 		return IssueInfo{}, &Error{Message: "give a team and a title"}
 	}
-	teamID, err := c.lookup(ctx, "team", in.Team, `query { teams(first: 100) { nodes { id key name } } }`, "teams", nil)
+	teamID, err := c.lookup(ctx, "team", in.Team, "teams", "TeamFilter", "key name", anyOf("key", "name", in.Team), nil)
 	if err != nil {
 		return IssueInfo{}, err
 	}
@@ -280,7 +280,7 @@ func (c Client) issueInput(ctx context.Context, teamID string, in IssueInput) (m
 			}
 			m["assigneeId"] = out.Viewer.ID
 		} else {
-			id, err := c.lookup(ctx, "person", *in.Assignee, `query { users(first: 250) { nodes { id name displayName email } } }`, "users", nil)
+			id, err := c.lookup(ctx, "person", *in.Assignee, "users", "UserFilter", "name displayName email", anyOf("name", "displayName", "email", *in.Assignee), nil)
 			if err != nil {
 				return nil, err
 			}
@@ -288,7 +288,7 @@ func (c Client) issueInput(ctx context.Context, teamID string, in IssueInput) (m
 		}
 	}
 	if in.State != nil {
-		id, err := c.lookup(ctx, "state", *in.State, `query($t: ID!) { workflowStates(first: 100, filter: {team: {id: {eq: $t}}}) { nodes { id name } } }`, "workflowStates", map[string]any{"t": teamID})
+		id, err := c.lookup(ctx, "state", *in.State, "workflowStates", "WorkflowStateFilter", "name", map[string]any{"name": eqi(*in.State)}, map[string]any{"team": idIs(teamID)})
 		if err != nil {
 			return nil, err
 		}
@@ -297,7 +297,8 @@ func (c Client) issueInput(ctx context.Context, teamID string, in IssueInput) (m
 	if in.Labels != nil {
 		ids := []string{}
 		for _, l := range *in.Labels {
-			id, err := c.lookup(ctx, "label", l, `query($t: ID!) { issueLabels(first: 250, filter: {or: [{team: {id: {eq: $t}}}, {team: {null: true}}]}) { nodes { id name } } }`, "issueLabels", map[string]any{"t": teamID})
+			id, err := c.lookup(ctx, "label", l, "issueLabels", "IssueLabelFilter", "name", map[string]any{"name": eqi(l)},
+				map[string]any{"or": []any{map[string]any{"team": idIs(teamID)}, map[string]any{"team": map[string]any{"null": true}}}})
 			if err != nil {
 				return nil, err
 			}
@@ -309,7 +310,7 @@ func (c Client) issueInput(ctx context.Context, teamID string, in IssueInput) (m
 		if strings.EqualFold(*in.Project, "none") {
 			m["projectId"] = nil
 		} else {
-			id, err := c.lookup(ctx, "project", *in.Project, `query { projects(first: 250) { nodes { id name } } }`, "projects", nil)
+			id, err := c.lookup(ctx, "project", *in.Project, "projects", "ProjectFilter", "name", map[string]any{"name": eqi(*in.Project)}, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -326,26 +327,51 @@ func (c Client) issueInput(ctx context.Context, teamID string, in IssueInput) (m
 	return m, nil
 }
 
-// lookup runs a query whose list (under root) has IDs and names, and returns the ID of the one that
-// goes by want: its name, display name, email or key, in any case.
-func (c Client) lookup(ctx context.Context, kind, want, query, root string, vars map[string]any) (string, error) {
-	var out map[string]struct {
-		Nodes []struct{ ID, Name, DisplayName, Email, Key string }
+func idIs(id string) map[string]any { return map[string]any{"id": map[string]any{"eq": id}} }
+
+// anyOf matches records where any of the fields equals want, in any case.
+func anyOf(fields ...string) map[string]any {
+	want := fields[len(fields)-1]
+	var or []any
+	for _, f := range fields[:len(fields)-1] {
+		or = append(or, map[string]any{f: eqi(want)})
 	}
-	if err := c.Do(ctx, query, vars, &out); err != nil {
+	return map[string]any{"or": or}
+}
+
+// lookup finds the ID of the one record of a kind (root, like "users", whose filter type is ftype and
+// which has these fields) that match names, within scope. Linear does the matching, so a big
+// workspace is no different from a small one. More than one match is an error, not a guess; none
+// lists some of what there is.
+func (c Client) lookup(ctx context.Context, kind, want, root, ftype, fields string, match, scope map[string]any) (string, error) {
+	filter := map[string]any{}
+	for k, v := range scope {
+		filter[k] = v
+	}
+	for k, v := range match {
+		filter[k] = v
+	}
+	type node struct{ ID, Name, Key string }
+	query := fmt.Sprintf(`query($f: %s) { %s(first: 10, filter: $f) { nodes { id %s } } }`, ftype, root, fields)
+	var out map[string]struct{ Nodes []node }
+	if err := c.Do(ctx, query, map[string]any{"f": filter}, &out); err != nil {
 		return "", err
 	}
-	var have []string
-	for _, n := range out[root].Nodes {
-		for _, s := range []string{n.Name, n.DisplayName, n.Email, n.Key} {
-			if s != "" && strings.EqualFold(s, want) {
-				return n.ID, nil
-			}
-		}
-		have = append(have, cmpName(n.Key, n.Name))
+	nodes := out[root].Nodes
+	if len(nodes) == 1 {
+		return nodes[0].ID, nil
 	}
-	if len(have) > 25 {
-		have = have[:25]
+	if len(nodes) > 1 {
+		return "", &Error{Message: fmt.Sprintf("more than one %s is called %q; use linear_api with the ID", kind, want)}
+	}
+	var some struct{ Nodes []node }
+	var sample map[string]struct{ Nodes []node }
+	var have []string
+	if err := c.Do(ctx, fmt.Sprintf(`query($f: %s) { %s(first: 25, filter: $f) { nodes { id %s } } }`, ftype, root, fields), map[string]any{"f": scope}, &sample); err == nil {
+		some = sample[root]
+		for _, n := range some.Nodes {
+			have = append(have, cmpName(n.Key, n.Name))
+		}
 	}
 	return "", &Error{Message: fmt.Sprintf("no %s %q (have: %s)", kind, want, strings.Join(have, ", "))}
 }
