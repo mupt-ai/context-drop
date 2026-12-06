@@ -125,6 +125,9 @@ func (s *Store) List(org string) ([]*Mod, error) {
 	return out, rows.Err()
 }
 
+// stamp writes a time so that text order is time order: RFC 3339 with all nine digits of the second.
+const stamp = "2006-01-02T15:04:05.000000000Z07:00"
+
 // Put stores a mod, replacing any earlier one of the same name. Its key-value data is kept.
 func (s *Store) Put(org string, meta Meta, source, author string) (Mod, error) {
 	raw, err := json.Marshal(meta)
@@ -132,19 +135,24 @@ func (s *Store) Put(org string, meta Meta, source, author string) (Mod, error) {
 		return Mod{}, err
 	}
 	m := Mod{Meta: meta, Author: author, Deployed: time.Now().UTC()}
+	at := m.Deployed.Format(stamp)
 	// Every source the org has run stays, so what changed can be shown. A mod from before that was
-	// kept joins the history as it is replaced.
-	if _, err := s.db.Exec(`INSERT INTO mod_versions SELECT org, name, deployed, author, source FROM mods WHERE org = ? AND name = ?
-		ON CONFLICT (org, mod, deployed) DO NOTHING`, org, meta.Name); err != nil {
-		return Mod{}, err
-	}
-	if _, err := s.db.Exec(`INSERT INTO mod_versions VALUES (?, ?, ?, ?, ?) ON CONFLICT (org, mod, deployed) DO NOTHING`,
-		org, meta.Name, m.Deployed.Format(time.RFC3339Nano), author, source); err != nil {
-		return Mod{}, err
-	}
-	_, err = s.db.Exec(`INSERT INTO mods VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (org, name) DO UPDATE
-		SET meta = excluded.meta, source = excluded.source, author = excluded.author, deployed = excluded.deployed`,
-		org, meta.Name, string(raw), source, author, m.Deployed.Format(time.RFC3339Nano))
+	// kept joins the history as it is replaced. History and the live mod change together, and of two
+	// deploys at once the later one is live, so the newest source in the history is the one running.
+	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO mod_versions SELECT org, name, deployed, author, source FROM mods WHERE org = ? AND name = ?
+			ON CONFLICT (org, mod, deployed) DO NOTHING`, org, meta.Name); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO mod_versions VALUES (?, ?, ?, ?, ?) ON CONFLICT (org, mod, deployed) DO UPDATE
+			SET author = excluded.author, source = excluded.source`, org, meta.Name, at, author, source); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO mods VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (org, name) DO UPDATE
+			SET meta = excluded.meta, source = excluded.source, author = excluded.author, deployed = excluded.deployed
+			WHERE excluded.deployed >= mods.deployed`, org, meta.Name, string(raw), source, author, at)
+		return err
+	})
 	return m, err
 }
 

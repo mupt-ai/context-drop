@@ -1690,13 +1690,19 @@ let modPage = null; // the mod on screen, with every source it has run
 
 const openMod = () => decodeURIComponent(location.hash.slice(1).split("/")[1] || "");
 
+let modLoads = 0; // only the latest load is drawn: an older answer must not put an old source back
+let modEditing = ""; // the mod whose editor is open; a refresh leaves its page alone
+
 async function loadMods() {
-  const name = openMod();
+  const name = openMod(), load = ++modLoads;
   renderMods();
   try {
-    if (name) modPage = await api("GET", inOrg("mods/" + encodeURIComponent(name)));
-    else modList = await api("GET", inOrg("mods"));
+    const res = await api("GET", inOrg(name ? "mods/" + encodeURIComponent(name) : "mods"));
+    if (load !== modLoads) return;
+    if (name) modPage = res;
+    else modList = res;
   } catch (e) {
+    if (load !== modLoads) return;
     if (name && e.status === 404) return void (location.hash = "#mods");
     return fail("Couldn't load the mods: " + e.message);
   }
@@ -1823,6 +1829,8 @@ for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
 
 // renderMod draws one mod's page: what it takes, then each deploy as the lines it changed.
 function renderMod() {
+  if (modEditing !== openMod()) modEditing = "";
+  if (modEditing) return;
   if (!modPage || modPage.mod.name !== openMod()) return $("mod-detail").replaceChildren();
   const m = modPage.mod, canEdit = modPage.can_edit;
   const key = JSON.stringify(modPage);
@@ -1880,6 +1888,7 @@ function editMod(m) {
       err.hidden = false;
       return;
     }
+    modEditing = "";
     await loadMods();
   }) }, "Save and Deploy");
   const editor = $("mod-editor");
@@ -1887,7 +1896,8 @@ function editMod(m) {
   editor.replaceChildren(el("div", { class: "heading" }, el("h2", {}, "Edit")),
     el("p", { class: "muted" }, "Saving replaces " + m.name + " for the whole org at once. The name has to stay " + m.name + "."),
     box, el("h3", { class: "diff-title" }, "Your changes"), review, err,
-    el("div", { class: "actions" }, save, el("button", { type: "button", class: "btn ghost sm", onclick: () => { editor.hidden = true; editor.replaceChildren(); } }, "Cancel")));
+    el("div", { class: "actions" }, save, el("button", { type: "button", class: "btn ghost sm", onclick: () => { modEditing = ""; editor.hidden = true; editor.replaceChildren(); loadMods(); } }, "Cancel")));
+  modEditing = m.name;
   box.focus();
   editor.scrollIntoView({ block: "start" });
 }
