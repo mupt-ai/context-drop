@@ -792,12 +792,12 @@ func newSetupAgentsCommand() *cobra.Command {
 			"OpenCode and Pi run commands without asking by default.\n\n" +
 			"A briefing at session start: Claude Code gets a SessionStart hook in its settings, Codex one in\n" +
 			"~/.codex/hooks.json, and Pi a second extension. Each runs `cdrop briefing`, which tells the starting\n" +
-			"session in a few lines when Context Drop is the tool to use and which agent sessions are working in its\n" +
-			"directory, so nobody has to tell it. Codex runs a hook only once you trust it: run /hooks in Codex after\n" +
-			"setup. Muse Code and Antigravity run hooks only from plugins, so each gets a small one, installed with its\n" +
-			"own `plugin install`; Muse Code runs it once you approve it (`muse plugins approve context-drop`). OpenCode\n" +
-			"has no such hook, so it gets the first half as a note in ~/.config/opencode/AGENTS.md, between two marker\n" +
-			"lines and without the list.\n\n" +
+			"session when Context Drop is the tool to use, so nobody has to tell it. It names no other session: there\n" +
+			"may be thousands, and a session finds the ones it needs with `list`. Codex runs a hook only once you\n" +
+			"trust it: run /hooks in Codex after setup. Muse Code and Antigravity run hooks only from plugins, so each gets a small one, installed with its\n" +
+			"own `plugin install`; Muse Code runs it once you approve it (`muse plugins approve context-drop`).\n" +
+			"OpenCode has no such hook, so it gets the briefing as a note in ~/.config/opencode/AGENTS.md, between two marker\n" +
+			"lines.\n\n" +
 			"Messages without asking: Claude Code gets `\"" + inboundKey + "\": \"" + inboundAccept + "\"` in its settings, in place of\n" +
 			"hold or refuse if it says one of those. Without it, a session that runs commands without asking\n" +
 			"(bypassPermissions) holds every message Context Drop sends it behind a dialog, and drops the message if\n" +

@@ -2,16 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"path/filepath"
-	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -31,25 +28,22 @@ const briefingAbout = "Context Drop is set up on this machine. Its `cdrop` CLI r
 const briefingTools = "When your user mentions another agent or session, Context Drop's tools (`list`, `read`, `ask`, `send`) " +
 	"are how to reach it: they find and message coding-agent sessions that are already running, here and on the org's other machines."
 
-// briefingMax is how many sessions the briefing names; `list` has the rest.
-const briefingMax = 8
-
 func newBriefingCommand() *cobra.Command {
-	var cwd, as string
+	var as string
 	var hook bool
 	cmd := &cobra.Command{
 		Use: "briefing",
 		// Harnesses run this when a session starts; `setup agents` adds the hook that does.
 		Hidden: true,
-		Short:  "Print what a starting agent session is told: what Context Drop is for, and who else is running here",
-		Long: "Print a few lines for an agent session that is starting: when to use Context Drop, and the agent sessions\n" +
-			"working in its directory now, with a count of the rest on this machine. A session whose harness runs\n" +
-			"Context Drop's MCP server gets one line in place of the first part, which the server already says. It\n" +
+		Short:  "Print what a starting agent session is told: what Context Drop is for",
+		Long: "Print what an agent session that is starting is told: when to use Context Drop. It names no other\n" +
+			"session: a machine or an org can run thousands, and a session finds the ones it needs with `list`. A\n" +
+			"session whose harness runs Context Drop's MCP server gets one line, since the server says the rest. It\n" +
 			"reads only this machine, so it is quick and needs no org.\n\n" +
 			"Agent harnesses run it from a session-start hook, which `cdrop setup agents` adds. With --hook it\n" +
-			"reads the JSON a harness gives its hooks on standard input (for the session's directory and ID) and never\n" +
-			"fails, so a session always starts. Claude Code, Codex, and Muse Code take the lines as they are; --as\n" +
-			"antigravity prints them the way Antigravity's hooks hand a session text.",
+			"reads the JSON a harness gives its hooks on standard input (for the session's ID) and never fails, so a\n" +
+			"session always starts. Claude Code, Codex, and Muse Code take the text as it is; --as antigravity\n" +
+			"prints it the way Antigravity's hooks hand a session text.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			if as != "" && as != "antigravity" {
@@ -69,118 +63,60 @@ func newBriefingCommand() *cobra.Command {
 					}})
 				}()
 			}
-			// Harnesses name these their own ways: session_id in Claude Code, Codex, and Muse Code,
-			// conversationId in Antigravity.
-			var in struct {
-				Cwd          string `json:"cwd"`
-				SessionID    string `json:"session_id"`
-				Conversation string `json:"conversationId"`
-			}
-			if hook {
-				data, _ := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 1<<20))
-				_ = json.Unmarshal(data, &in)
-				in.SessionID = firstNonEmptyString(in.SessionID, in.Conversation)
-			}
-			dir, err := filepath.Abs(firstNonEmptyString(cwd, in.Cwd, "."))
-			if err != nil {
-				fmt.Fprintln(out, briefingAbout)
-				return briefingErr(hook, err)
-			}
-			env, _, idx, err := discover(cmd.Context())
-			if err != nil {
-				fmt.Fprintln(out, briefingAbout)
-				return briefingErr(hook, err)
-			}
-			me, _ := agents.SelfCandidates(cmd.Context(), env, idx, selfPID())
-			// The harness being briefed: the one named, or the one whose session this is.
-			kind := ""
-			if as == "antigravity" {
-				kind = agents.Antigravity
-			} else if len(me) > 0 {
-				kind = me[0].Agent
-			}
-			var others []agents.Session
-			for _, s := range topLevel(idx.Sessions) {
-				// The session being briefed is not one of the others: it is the one this runs under, or
-				// the one the harness named.
-				mine := in.SessionID != "" && s.NativeID == in.SessionID
-				if len(me) == 1 && me[0].ID == s.ID {
-					mine = true
-				}
-				if mine {
-					kind = s.Agent
-				} else {
-					others = append(others, s)
-				}
-			}
-			about, lister := briefingAbout, "`cdrop list --all`"
-			if briefingHasTools(kind) {
-				about, lister = briefingTools, "`list`"
-			}
-			fmt.Fprintln(out, about)
-			fmt.Fprintln(out)
-
-			// Only the sessions working in this directory are named: the rest are a `list` away, and
-			// which of them matters is not known as a session starts.
-			var here []agents.Session
-			for _, s := range others {
-				if (pool.Selector{Cwd: dir}).Matches(pool.Agent{Cwd: s.Cwd}) {
-					here = append(here, s)
-				}
-			}
-			sort.SliceStable(here, func(i, j int) bool { return here[i].UpdatedAt.After(here[j].UpdatedAt) })
-			elsewhere := len(others) - len(here)
-			rest := ""
-			if elsewhere > 0 {
-				rest = fmt.Sprintf("%s running elsewhere on this machine; %s shows them all.", briefingWere(elsewhere, len(here) > 0), lister)
-			}
-			switch {
-			case len(others) == 0:
-				fmt.Fprintln(out, "No other agent session was running on this machine when this one started.")
-				return nil
-			case len(here) == 0:
-				fmt.Fprintln(out, "No other agent session was running in this directory when this one started. "+rest)
-				return nil
-			}
-			shown := here[:min(len(here), briefingMax)]
-			count := fmt.Sprintf("%d", len(here))
-			if len(shown) < len(here) {
-				count = fmt.Sprintf("%d of %d", len(shown), len(here))
-				if rest == "" {
-					rest = lister + " shows them all."
-				}
-			}
-			fmt.Fprintf(out, "Agent sessions running in this directory when this one started (%s):\n", count)
-			w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			for _, s := range shown {
-				fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", s.ID, s.Agent, s.Status, shortPath(s.Cwd), label(s))
-			}
-			if err := w.Flush(); err != nil {
-				return briefingErr(hook, err)
-			}
-			if rest != "" {
-				fmt.Fprintln(out, rest)
-			}
+			fmt.Fprintln(out, briefingFor(cmd.Context(), as, hook, cmd.InOrStdin()))
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&cwd, "cwd", "", "the session's directory (default: the hook's, else this one)")
+	// --cwd is what Pi's briefing extension from an earlier version passes; the briefing no longer
+	// depends on the directory.
+	cmd.Flags().String("cwd", "", "")
+	_ = cmd.Flags().MarkHidden("cwd")
 	cmd.Flags().StringVar(&as, "as", "", "print it in a harness's own form: antigravity")
 	cmd.Flags().BoolVar(&hook, "hook", false, "run as a harness's session-start hook: read its JSON from standard input, and never fail")
 	return cmd
 }
 
-// briefingWere counts the sessions running in other directories: "3 more were" after a list of the
-// ones in this directory, "3 were" when there is none.
-func briefingWere(n int, more bool) string {
-	s := fmt.Sprintf("%d", n)
-	if more {
-		s += " more"
+// briefingFor is the text for the session being briefed: one line where its harness runs the MCP
+// server, which says the rest, and briefingAbout everywhere else, including when the harness cannot
+// be told.
+func briefingFor(ctx context.Context, as string, hook bool, stdin io.Reader) string {
+	if as == "antigravity" {
+		return briefingText(agents.Antigravity)
 	}
-	if n == 1 {
-		return s + " was"
+	// Harnesses name the session their own ways: session_id in Claude Code, Codex, and Muse Code,
+	// conversationId in Antigravity.
+	var in struct {
+		SessionID    string `json:"session_id"`
+		Conversation string `json:"conversationId"`
 	}
-	return s + " were"
+	if hook {
+		data, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
+		_ = json.Unmarshal(data, &in)
+		in.SessionID = firstNonEmptyString(in.SessionID, in.Conversation)
+	}
+	env, _, idx, err := discover(ctx)
+	if err != nil {
+		return briefingAbout
+	}
+	// The harness being briefed: the one whose session the hook names, or the one this runs under.
+	if in.SessionID != "" {
+		for _, s := range idx.Sessions {
+			if s.NativeID == in.SessionID {
+				return briefingText(s.Agent)
+			}
+		}
+	}
+	if me, _ := agents.SelfCandidates(ctx, env, idx, selfPID()); len(me) > 0 {
+		return briefingText(me[0].Agent)
+	}
+	return briefingAbout
+}
+
+func briefingText(kind string) string {
+	if briefingHasTools(kind) {
+		return briefingTools
+	}
+	return briefingAbout
 }
 
 // briefingHasTools reports whether the harness gives its sessions Context Drop's MCP server and the

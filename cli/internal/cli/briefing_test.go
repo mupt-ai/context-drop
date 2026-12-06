@@ -11,67 +11,39 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
-func TestBriefingNamesTheOtherSessionsInThisDirectoryAndCountsTheRest(t *testing.T) {
+// A machine or an org can run thousands of sessions, so the briefing names none of them, not even
+// the ones in the session's own directory: a session finds the ones it needs with `list`.
+func TestBriefingSaysWhatContextDropIsForAndNamesNoSession(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
-	me, elsewhere, here := f.agent(11, "/work/app"), f.agent(12, "/work/other"), f.agent(13, "/work/app/api")
+	f.agent(11, "/work/app")
+	others := []string{f.agent(12, "/work/other"), f.agent(13, "/work/app")}
 	f.inside(11)
 
 	out, _, err := executeRoot(t, "briefing", "--cwd", "/work/app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out, briefingAbout+"\n") {
-		t.Errorf("the briefing does not open by saying what Context Drop is for:\n%s", out)
+	if out != briefingAbout+"\n" {
+		t.Errorf("briefing:\n%s\nwant only:\n%s", out, briefingAbout)
 	}
-	if strings.Contains(out, me) {
-		t.Errorf("the briefing lists the session it briefs:\n%s", out)
-	}
-	if !strings.Contains(out, here) || strings.Contains(out, elsewhere) {
-		t.Errorf("want %s (in this directory) listed and %s (elsewhere) not:\n%s", here, elsewhere, out)
-	}
-	if !strings.Contains(out, "in this directory when this one started (1):") ||
-		!strings.HasSuffix(out, "\n1 more was running elsewhere on this machine; `cdrop list --all` shows them all.\n") {
-		t.Errorf("the briefing does not say how many sessions there are, here and elsewhere:\n%s", out)
+	for _, id := range others {
+		if strings.Contains(out, id) {
+			t.Errorf("the briefing names %s:\n%s", id, out)
+		}
 	}
 }
 
-func TestBriefingAsAHookTakesTheSessionsDirectoryFromTheHarness(t *testing.T) {
-	f := newFakeMachine(t, "darwin")
-	elsewhere, here := f.agent(12, "/work/other"), f.agent(13, "/work/app")
-
-	run := func(stdin string) string {
-		t.Helper()
+func TestBriefingAsAHookNeverFails(t *testing.T) {
+	newFakeMachine(t, "darwin")
+	for _, stdin := range []string{`{"session_id":"abc","cwd":"/work/app","hook_event_name":"SessionStart","source":"startup"}`, "not json"} {
 		var out bytes.Buffer
 		cmd := NewRootCommand(BuildInfo{Version: "test"})
 		cmd.SetOut(&out)
 		cmd.SetIn(strings.NewReader(stdin))
 		cmd.SetArgs([]string{"briefing", "--hook"})
-		if err := cmd.Execute(); err != nil {
-			t.Fatal(err)
+		if err := cmd.Execute(); err != nil || out.String() != briefingAbout+"\n" {
+			t.Errorf("briefing --hook with %q: %v\n%s", stdin, err, out.String())
 		}
-		return out.String()
-	}
-	out := run(`{"session_id":"abc","cwd":"/work/app","hook_event_name":"SessionStart","source":"startup"}`)
-	if !strings.Contains(out, here) || strings.Contains(out, elsewhere) {
-		t.Errorf("want %s (in the hook's directory) listed and %s (elsewhere) not:\n%s", here, elsewhere, out)
-	}
-	// A harness that gives the hook nothing it understands still gets a briefing, for the directory
-	// the hook runs in.
-	if out := run("not json"); !strings.HasPrefix(out, briefingAbout) || !strings.Contains(out, "2 were running elsewhere on this machine") {
-		t.Errorf("the briefing without the harness's JSON:\n%s", out)
-	}
-}
-
-func TestBriefingOnAMachineWithNoOtherSessionSaysSo(t *testing.T) {
-	f := newFakeMachine(t, "darwin")
-	f.agent(11, "/work/app")
-	f.inside(11)
-	out, _, err := executeRoot(t, "briefing")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, briefingAbout) || !strings.Contains(out, "No other agent session was running on this machine") {
-		t.Errorf("briefing:\n%s", out)
 	}
 }
 
@@ -301,7 +273,7 @@ func TestBriefingForAntigravityIsTheJSONItsHooksHandASession(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got.InjectSteps) != 1 {
 		t.Fatalf("%v:\n%s", err, out.String())
 	}
-	if text := got.InjectSteps[0].SystemMessage.SystemMessage; !strings.HasPrefix(text, briefingAbout) || !strings.Contains(text, other) || !strings.Contains(text, "in this directory when this one started (1):") {
+	if text := got.InjectSteps[0].SystemMessage.SystemMessage; text != briefingAbout || strings.Contains(text, other) {
 		t.Errorf("the text Antigravity gives the session:\n%s", text)
 	}
 }
@@ -444,9 +416,6 @@ func TestBriefingIsOneLineForASessionWhoseHarnessRunsTheMCPServer(t *testing.T) 
 	out := run()
 	if !strings.Contains(out, "Context Drop's tools (`list`, `read`, `ask`, `send`)") || strings.Contains(out, "a subagent you start") {
 		t.Errorf("the briefing where the MCP server runs:\n%s", out)
-	}
-	if !strings.Contains(out, "1 was running elsewhere on this machine; `list` shows them all.") {
-		t.Errorf("the briefing does not point at the list tool for the session elsewhere:\n%s", out)
 	}
 }
 
