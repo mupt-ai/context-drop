@@ -55,7 +55,7 @@ func newListCommand() *cobra.Command {
 			"Once this machine is in an org (`cdrop setup`), list shows every agent the org's machines share,\n" +
 			"with IDs like <machine>/<session>, and every session on this machine, shared or not; --machine and --cwd\n" +
 			"narrow it. A session here that the org cannot reach (the machine does not share it, or its daemon is not\n" +
-			"connected) says `here only` under NETWORK: read, send, and --ask reach it from this machine, and\n" +
+			"connected) says `here only` under NETWORK: read, send, and ask reach it from this machine, and\n" +
 			"`cdrop share` puts it on the network. --local shows only this machine's sessions, with their local\n" +
 			"IDs and why each is on the network: `added` for the ones you put there with `cdrop share`, `folder`\n" +
 			"or `all` where the machine shares them anyway, and `-` for the rest.\n\n" +
@@ -305,7 +305,7 @@ func newSendCommand() *cobra.Command {
 	var filter sessionFilter
 	var org orgFlags
 	cmd := &cobra.Command{
-		Use:   "send TARGET MESSAGE... | send --all [filters] MESSAGE... | send --ask TARGET QUESTION...",
+		Use:   "send TARGET MESSAGE... | send --all [filters] MESSAGE...",
 		Short: "Send a message to an agent or a group of agents",
 		Long: "Deliver MESSAGE into a live session as if it were the next prompt. Use - as MESSAGE to read it from stdin.\n\n" +
 			"--all sends it to every live top-level session that matches --agent, --in, --session, --window, and --pane,\n" +
@@ -315,10 +315,7 @@ func newSendCommand() *cobra.Command {
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
 			"agent reads it in place and nothing is uploaded. Use `cdrop upload` for a link to share elsewhere.\n\n" +
-			"--ask answers QUESTION for the agent instead: a copy of its session answers, made by the agent's own program\n" +
-			"(or, for a session that cannot be copied, its transcript is read). The copy may read files in the agent's\n" +
-			"directory, never change them, and the agent never sees the question and keeps working. Use it for what the\n" +
-			"agent knows or has done; anything it must agree to or act on is a message.",
+			"For what the agent knows or has done, `cdrop ask` gets the answer from a copy of it, without interrupting it.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if filter.set() && !all {
@@ -350,7 +347,7 @@ func newSendCommand() *cobra.Command {
 				if all || wait || len(files) > 0 || filter.set() || org.set() {
 					return fmt.Errorf("--ask takes one TARGET and a question, without --all, --wait, --file, or filters")
 				}
-				return sendAsk(cmd, args[0], text, from)
+				return runAsk(cmd, args[0], text, from, false)
 			}
 			if !all || !org.local {
 				// An org target, or --all across a joined org, goes through the server.
@@ -506,7 +503,9 @@ func newSendCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the reply and print it")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long --wait waits")
 	cmd.Flags().BoolVar(&all, "all", false, "send to every live top-level session that matches the filters, except your own")
+	// `cdrop ask` is the name for this. The flag stays, out of the help, for the scripts that use it.
 	cmd.Flags().BoolVar(&ask, "ask", false, "have a copy of the agent answer the question, without interrupting it")
+	_ = cmd.Flags().MarkHidden("ask")
 	filter.register(cmd, "with --all, only send to")
 	org.register(cmd, "with --all, only send to")
 	return cmd
@@ -614,29 +613,62 @@ func withFiles(text string, files []string) (string, error) {
 	return b.String(), nil
 }
 
-// sendAsk prints the answer to a question about the target session, from a copy of it. An agent on
+func newAskCommand() *cobra.Command {
+	var from string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "ask TARGET QUESTION...",
+		Short: "Ask an agent a question without interrupting it",
+		Long: "Answer QUESTION for the agent: a copy of its session answers, made by the agent's own program (or, for a\n" +
+			"session that cannot be copied, its transcript is read). The copy may read files in the agent's directory,\n" +
+			"never change them, and the agent never sees the question and keeps working. Use - as QUESTION to read it\n" +
+			"from stdin.\n\n" +
+			"Use it for what the agent knows or has done; anything it must agree to or act on is a message (`cdrop send`).\n" +
+			"An agent on another machine in the org is answered for on that machine.",
+		Args: cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if pool.IsPeopleTarget(args[0]) {
+				return fmt.Errorf("ask is for agents; use `cdrop send --wait` to ask %s", args[0])
+			}
+			text := strings.Join(args[1:], " ")
+			if text == "-" {
+				data, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				text = string(data)
+			}
+			return runAsk(cmd, args[0], strings.TrimSpace(text), from, asJSON)
+		},
+	}
+	cmd.Flags().StringVar(&from, "from", "", "name the asker when it is not an agent (an agent asking is named by its ID)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return cmd
+}
+
+// runAsk prints the answer to a question about the target session, from a copy of it. An agent on
 // another machine in the org is asked about on that machine.
-func sendAsk(cmd *cobra.Command, target, question, from string) error {
+func runAsk(cmd *cobra.Command, target, question, from string, asJSON bool) error {
 	m, machine, session, isOrg, err := orgID(target)
 	if err != nil {
 		return err
 	}
+	res := pool.AskResult{ID: target}
 	if isOrg && machine != m.Machine {
-		res, err := (pool.Client{Membership: m}).Ask(cmd.Context(), pool.AskRequest{ID: target, Question: question, From: from, Agent: callerAgent(cmd.Context())})
-		if err != nil {
-			return err
+		res, err = (pool.Client{Membership: m}).Ask(cmd.Context(), pool.AskRequest{ID: target, Question: question, From: from, Agent: callerAgent(cmd.Context())})
+	} else {
+		if !isOrg {
+			session = target // an org ID for this machine's own agent is asked here too
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), res.Answer)
-		return nil
+		res.Answer, err = localAsk(cmd.Context(), session, question, from)
 	}
-	if isOrg {
-		target = session
-	}
-	answer, err := localAsk(cmd.Context(), target, question, from)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), answer)
+	if asJSON {
+		return writeJSON(cmd.OutOrStdout(), res)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), res.Answer)
 	return nil
 }
 

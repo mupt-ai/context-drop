@@ -39,11 +39,11 @@ It shows the busy agents, blocked ones first, and the idle ones active in the la
 ```bash
 cdrop read cc-6a79295a                                   # recent transcript
 cdrop send cc-6a79295a 'Also update the docs' --wait     # its next prompt; prints the reply
-cdrop send --ask cc-6a79295a 'Which file has the retry logic?'
+cdrop ask cc-6a79295a 'Which file has the retry logic?'
 cdrop start claude --in tmux --prompt 'Fix the failing tests'
 ```
 
-`send` arrives as the agent's next prompt. `--ask` has a copy of the agent answer, without interrupting it.
+`send` arrives as the agent's next prompt. `ask` has a copy of the agent answer, without interrupting it.
 
 ## Next
 

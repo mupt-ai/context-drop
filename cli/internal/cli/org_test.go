@@ -149,10 +149,26 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 		t.Fatalf("send --wait: %q, %v", out, err)
 	}
 
-	// --ask is answered by a copy on the machine that runs the agent.
+	// ask is answered by a copy on the machine that runs the agent.
+	out, _, err = executeRoot(t, "ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")
+	if err != nil || strings.TrimSpace(out) != "yes, from a copy of cx-00000003" {
+		t.Fatalf("ask: %q, %v", out, err)
+	}
+	out, _, err = executeRoot(t, "ask", "--json", "devbox/cx-00000003", "ready?")
+	var asked pool.AskResult
+	if err != nil || json.Unmarshal([]byte(out), &asked) != nil || asked.Answer != "yes, from a copy of cx-00000003" {
+		t.Fatalf("ask --json: %q, %v", out, err)
+	}
+	if _, _, err := executeRoot(t, "ask", "#eng", "ready?"); err == nil {
+		t.Fatal("ask took a person's target")
+	}
+	// send --ask is its older spelling: it still works, and help no longer shows it.
 	out, _, err = executeRoot(t, "send", "--ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")
 	if err != nil || strings.TrimSpace(out) != "yes, from a copy of cx-00000003" {
 		t.Fatalf("send --ask: %q, %v", out, err)
+	}
+	if out, _, _ := executeRoot(t, "send", "--help"); strings.Contains(out, "--ask") {
+		t.Fatalf("send --help still shows --ask:\n%s", out)
 	}
 	if _, _, err := executeRoot(t, "send", "--ask", "--wait", "devbox/cx-00000003", "q"); err == nil {
 		t.Fatal("--ask with --wait was accepted")

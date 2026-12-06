@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,13 @@ func TestDeployThenCallAModLikeACommand(t *testing.T) {
 	root := NewRootCommand(BuildInfo{})
 	if got := ModCallArgs(root, []string{"greet", "--who", "ada"}); strings.Join(got, " ") != "call greet --who ada" {
 		t.Fatalf("rewrite = %v", got)
+	}
+	// `ask` is a command, as it is a built-in tool of the MCP server: no mod takes the name.
+	if got := ModCallArgs(root, []string{"ask", "devbox/cc-1", "ready?"}); got[0] != "ask" {
+		t.Fatalf("ask was rewritten: %v", got)
+	}
+	if !slices.Contains(builtinNames(), "ask") {
+		t.Fatal("the MCP server has no built-in ask")
 	}
 	if got := ModCallArgs(root, []string{"list", "--json"}); got[0] != "list" {
 		t.Fatalf("a built-in was rewritten: %v", got)
