@@ -479,7 +479,14 @@ func (t *tui) draw() {
 	if progress == 0 {
 		body = append(t.checklistFor(width, room-len(page)), page...)
 	}
-	body = scrollToFocus(body, room)
+	// A page too tall scrolls with its keys back under it, where scrollToFocus expects them, so it
+	// holds no line of the page in place but one the page pins.
+	if len(keys) > 0 && len(body) > room {
+		body = scrollToFocus(append(slices.Clone(body), "", keys[0]), room+1)
+		body = body[:len(body)-1]
+	} else {
+		body = scrollToFocus(body, room)
+	}
 	body = append(body, make([]string, max(room-len(body), 0))...)[:room]
 
 	gray := func(s string) string { return ansiGray + s + ansiReset }

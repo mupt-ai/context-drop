@@ -471,6 +471,27 @@ func TestACheckPageRunsAnActionLineOnEnter(t *testing.T) {
 	}
 }
 
+// A page of options taller than the terminal scrolls to the option under the cursor: with its keys at
+// the foot of the frame, none of its own lines is held in place over them.
+func TestATallChoicePageScrollsToTheOptionUnderTheCursor(t *testing.T) {
+	p := &choicePage{title: "Which Org?", cursor: 30}
+	for i := 0; i < 40; i++ {
+		p.options = append(p.options, option{label: fmt.Sprintf("org-%02d", i)})
+	}
+	var screen bytes.Buffer
+	ui := &tui{out: &screen, cols: 80, rows: 20, show: p.lines}
+	ui.draw()
+	drawn := stripANSI(screen.String())
+	for _, want := range []string{"❯ [31] org-30", "↑ more", "↓ more", "enter confirm"} {
+		if !strings.Contains(drawn, want) {
+			t.Errorf("the screen lacks %q:\n%s", want, drawn)
+		}
+	}
+	if strings.Contains(drawn, "org-39") {
+		t.Errorf("the page's last option is held over the keys:\n%s", drawn)
+	}
+}
+
 // What stays at the bottom of a page that scrolls is one blank line under the list: under "↓ more" while
 // more is below, and under the last line once the list has reached its end.
 func TestATallPageKeepsOneBlankLineAboveWhatEnterSubmits(t *testing.T) {
