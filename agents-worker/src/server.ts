@@ -10,10 +10,10 @@
 //
 // Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
 // org server for the agent: its log, and its tools. computer is {key, template?}: the E2B account the agent's own
-// computer is in, for an agent that has one (computer.ts).
+// computer is in, for an agent that has one (sandbox/).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { kill } from "./computer.ts";
+import { kill } from "./sandbox/index.ts";
 import { check, forget, read, turn } from "./session.ts";
 import { Written } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";

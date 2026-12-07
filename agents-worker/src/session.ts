@@ -10,8 +10,8 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
-import * as computer from "./computer.ts";
 import { openModels, selection } from "./models.ts";
+import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
 import { logClient, logged, openStore, removeFiles, serverUrl } from "./store.ts";
@@ -102,7 +102,7 @@ function registryFor(req: TurnRequest, signal?: AbortSignal) {
 }
 
 // computerOf is the agent's computer as pi-durable's tools reach it, for an agent that has one.
-const computerOf = ({ computer: c, org, agent }: TurnRequest) => (c ? computer.env({ org, agent, ...c }) : undefined);
+const computerOf = ({ computer: c, org, agent }: TurnRequest) => (c ? sandbox.env({ org, agent, ...c }) : undefined);
 
 // turn gives an agent one message and waits for the end of it. It returns why the model could not answer, when it
 // could not.
