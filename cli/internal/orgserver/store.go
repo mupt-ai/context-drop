@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS relay (
 	created BIGINT NOT NULL
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + personalSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -650,10 +650,15 @@ func (s *Store) Leave(org, machine string) error {
 		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ? AND machine = ?`, org, machine); err != nil {
 			return err
 		}
-		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals", "machine_photos"} {
+		for _, table := range []string{"web_tokens", "machine_owners", "presence", "approvals", "machine_photos", "oauth_codes"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND machine = ?`, org, machine); err != nil {
 				return err
 			}
+		}
+		// An assistant that speaks for a person stays while they are in the org, whichever machine they
+		// approved it from; one that speaks for the machine goes with it.
+		if _, err := tx.Exec(`DELETE FROM personal_agents WHERE org = ? AND machine = ? AND user_id = ''`, org, machine); err != nil {
+			return err
 		}
 		return revokeInvitesBy(tx, org, machine)
 	})
@@ -728,10 +733,3 @@ func (s *Store) Snapshot(path string, force bool) (bool, error) {
 // Unsnapshotted marks the database as changed again, so the next Snapshot writes a copy; for when
 // the last copy never reached its backup.
 func (s *Store) Unsnapshotted() { s.changed.Store(true) }
-
-// Owns reports whether a person added a machine.
-func (s *Store) Owns(org, userID, machine string) bool {
-	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners WHERE org = ? AND machine = ? AND user_id = ?`, org, machine, userID).Scan(&n)
-	return err == nil && n > 0
-}

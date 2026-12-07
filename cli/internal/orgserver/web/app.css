@@ -237,6 +237,26 @@ a { color: inherit; }
 .who-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; padding-top: 16px; font-size: 13px; color: hsl(var(--faint)); text-align: center; }
 .who-line strong { font-weight: 450; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 
+/* ———— The page a personal agent's link opens: one plain column an assistant reads top to bottom. ———— */
+.plain { display: grid; gap: 24px; width: min(100%, 880px); margin: 0 auto; padding: 32px 16px 64px; }
+.plain-head { display: grid; gap: 6px; }
+.plain-brand { font: 12px/18px var(--mono); color: hsl(var(--faint)); }
+.plain section { display: grid; gap: 16px; }
+.plain .back, .plain-form .btn { justify-self: start; }
+.plain-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.plain-bar nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.plain-agents { border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.plain-agents li { display: grid; gap: 2px; padding: 12px 14px; border-bottom: 1px solid hsl(var(--border)); }
+.plain-agents li:last-child { border-bottom: 0; }
+.plain-agents li.sub { padding-left: 34px; }
+.plain-agents a { justify-self: start; border-radius: 4px; font: 13px/20px var(--mono); text-decoration: underline; text-decoration-color: hsl(var(--foreground) / 0.35); text-underline-offset: 4px; }
+.plain-agents a:hover { text-decoration-color: hsl(var(--foreground)); }
+.plain-agents a:focus-visible { box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.plain-agents span { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.plain-form { display: grid; gap: 8px; }
+.plain textarea.input { height: auto; padding: 8px 12px; line-height: 20px; resize: vertical; }
+.plain #agent-id { font-family: var(--mono); font-size: 15px; overflow-wrap: anywhere; }
+
 /* ———— The signed-in app: a sidebar beside the page. ———— */
 .shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
@@ -553,6 +573,20 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 /* The way out, apart from everything else. */
 .conn-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
 .conn-off p { flex: 1 1 240px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+/* Personal agents, above the connections. */
+#personal { margin-bottom: 16px; }
+.conn .personal { margin-top: 12px; border-top: 1px solid hsl(var(--border)); }
+.conn .personal td:first-child { padding-left: 0; }
+.conn .personal td:last-child { padding-right: 0; }
+.conn .personal .select.sm select { width: 172px; }
+.choices { display: grid; margin: 0; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; text-align: left; }
+.choice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-bottom: 1px solid hsl(var(--border)); cursor: pointer; }
+.choice:last-child { border-bottom: 0; }
+.choice:hover, .choice:has(input:checked) { background: hsl(var(--foreground) / 0.04); }
+.choice input { flex-shrink: 0; width: 16px; height: 16px; margin: 2px 0 0; accent-color: hsl(var(--brand)); cursor: pointer; }
+.choice > span { display: grid; gap: 2px; min-width: 0; }
+.choice strong { font-size: 14px; line-height: 20px; font-weight: 550; }
+.choice strong + span { font-size: 12px; line-height: 18px; color: hsl(var(--muted-foreground)); }
 #dialog-body .form > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* Dialog */
@@ -623,6 +657,7 @@ dialog.intro-dialog { max-width: 680px; }
   /* Under 16px, phones zoom the page when a field takes focus. */
   .input, .select select, .select .select-button { font-size: 16px; }
   .select.sm select, .select.sm .select-button { width: 112px; font-size: 16px; }
+  .conn .personal .select.sm select { width: 188px; }
   .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(6), .agents td:nth-child(6), .agent-id .chip { display: none; }
   .agents thead th:nth-child(1) { width: 52%; }
   .agents thead th:nth-child(5) { width: auto; }

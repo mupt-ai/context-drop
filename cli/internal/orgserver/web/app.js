@@ -156,7 +156,7 @@ const dashboard = (id) => "/?org=" + encodeURIComponent(id);
 function solo(id) {
   show("app", false);
   show("solo", true);
-  for (const v of ["signin", "create", "join", "device", "approve", "message"]) show(v, v === id);
+  for (const v of ["signin", "create", "join", "device", "approve", "authorize", "message"]) show(v, v === id);
   show("solo-error", false);
   show("solo-who", !!(me && me.user) && id !== "signin");
   if (me && me.user) $("solo-name").textContent = me.user.email + (onTailnet() ? " through Tailscale" : "");
@@ -1965,6 +1965,9 @@ function describe(e) {
     case "mod.removed": return [a, " removed the mod ", t];
     case "connection.added": return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
     case "connection.removed": return [a, " disconnected ", t];
+    case "personal.added": return [a, " connected ", t, el("span", { class: "chip" }, accessName(e.detail))];
+    case "personal.changed": return [a, " changed ", t, " to ", el("span", { class: "chip" }, accessName(e.detail))];
+    case "personal.removed": return [a, " disconnected ", t];
     case "message": {
       const [how, failed] = e.detail.split(": ");
       const label = { send: "Message", ask: "Question", reply: "Reply" }[how] || sentence(how);
@@ -2088,6 +2091,110 @@ function connectReturned() {
   };
 }
 
+// How much a personal agent may do in the org, least to most: what the server calls each level, its
+// name, and what it lets the agent do.
+const ACCESS = [
+  ["read:mine", "Read My Agents", "Reads only the agents on machines you added."],
+  ["read", "Read Everything", "Reads every agent in the org."],
+  ["send:mine", "Message My Agents", "Reads every agent. Messages only the ones on machines you added."],
+  ["send", "YOLO", "Reads every agent and messages any of them."],
+];
+const accessRank = (level) => ACCESS.findIndex((a) => a[0] === level);
+const accessName = (level) => (ACCESS[accessRank(level)] || [0, level])[1];
+
+// accessChoices is the four levels to choose from, with chosen picked; value() is the one picked.
+function accessChoices(group, chosen) {
+  const node = el("fieldset", { class: "choices" }, el("legend", { class: "sr-only" }, "What It May Do"),
+    ACCESS.map(([level, name, about]) => {
+      const radio = el("input", { type: "radio", name: group, value: level });
+      radio.checked = level === chosen;
+      return el("label", { class: "choice" }, radio, el("span", {}, el("strong", {}, name), el("span", {}, about)));
+    }));
+  return { node, value: () => node.querySelector("input:checked").value };
+}
+
+// renderPersonal draws the personal agents: the address an assistant connects to, a way to make a
+// link for one that browses instead, and the ones connected. A person sees their own; an owner
+// sees everyone's.
+function renderPersonal() {
+  const list = state.personal_agents || [];
+  const box = $("personal");
+  // Redrawn only when something changed, so a copy in progress and an open select keep their state.
+  const key = JSON.stringify([state.org, state.mcp_url, list.map((p) => [p.id, p.name, p.access, p.by, Math.floor((p.used || 0) / 60e3)])]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const rows = list.map((p) => {
+    // Someone else's assistant can be given less by an owner; only its person gives it more.
+    const levels = ACCESS.filter(([level]) => p.mine || accessRank(level) <= accessRank(p.access));
+    const pick = el("select", { "aria-label": "What " + p.name + " May Do", onchange: () => setAccess(p, pick) },
+      levels.map(([level, name]) => el("option", { value: level }, name)));
+    pick.value = p.access;
+    return el("tr", {},
+      el("td", { class: "name-cell" }, p.name, p.link ? el("span", { class: "chip" }, "Link") : null),
+      levels.length > 1 ? el("td", {}, el("label", { class: "select sm" }, pick, icon("down"))) : el("td", { class: "muted" }, accessName(p.access)),
+      el("td", { class: "muted wide" }, p.mine ? "You" : p.by),
+      el("td", { class: "muted wide" }, p.used ? "Used " + since(p.used) : "Never Used"),
+      el("td", { class: "num" }, el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnectPersonal(p) }, "Remove")));
+  });
+  box.replaceChildren(el("div", { class: "conn" },
+    el("div", { class: "conn-head" },
+      icon("bot", "icon conn-logo"),
+      el("h2", {}, "Personal Agents"),
+      el("div", { class: "conn-links" },
+        el("a", { class: "docs", href: DOCS + "personal-agents", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out")),
+        el("button", { type: "button", class: "btn ghost sm", onclick: newPersonalLink }, "New Link"))),
+    el("p", { class: "conn-about" }, "Muse, Claude, and other assistants, connected as you. You choose what each one reads and whether it messages agents."),
+    copyRow(state.mcp_url, "Add this as a connector in your assistant, then approve it here"),
+    rows.length ? el("table", { class: "personal" }, el("tbody", {}, rows)) : null));
+}
+
+function setAccess(p, pick) {
+  const access = pick.value;
+  pick.value = p.access; // it shows the change once it is made
+  const change = () => api("POST", inOrg("personal/" + encodeURIComponent(p.id)), { access });
+  // Letting it message agents, or more agents, takes a yes.
+  if (access.startsWith("send") && accessRank(access) > accessRank(p.access)) {
+    return confirmDo("Let " + p.name + " " + (access === "send" ? "Message Any Agent?" : "Message Your Agents?"),
+      "A message becomes an agent's next prompt, and agents act on it. " + p.name + " sends them as you.", "Let It Message", "primary", change);
+  }
+  change().catch((e) => fail("Couldn't change " + p.name + ": " + e.message)).then(refresh);
+}
+
+function confirmDisconnectPersonal(p) {
+  confirmDo("Remove " + p.name + "?", p.name + " stops seeing " + state.org + (p.link ? ". Its link stops working." : ". Connect it again from the app."),
+    "Remove", "destructive", () => api("DELETE", inOrg("personal/" + encodeURIComponent(p.id))));
+}
+
+// newPersonalLink makes a link for an assistant that works a browser instead of taking connectors.
+// The link is shown once.
+function newPersonalLink() {
+  const name = el("input", { class: "input", id: "link-name", placeholder: "Instinct", maxlength: "40", autocomplete: "off" });
+  const access = accessChoices("link-access", "read");
+  const make = el("button", { type: "submit", class: "btn primary" }, "Make Link");
+  const form = el("form", { class: "form", onsubmit: (e) => {
+    e.preventDefault();
+    working(make, async () => {
+      let link;
+      try {
+        link = await api("POST", inOrg("personal"), { name: name.value, access: access.value() });
+      } catch (err) {
+        $("dialog").close();
+        return fail("Couldn't make a link: " + err.message);
+      }
+      openDialog("Link for " + (name.value.trim() || "Your Assistant"), "",
+        copyRow(link.url),
+        note("Send it to your assistant and say it shows your coding agents. It is shown once, and anyone with it can do what you chose."),
+        el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "Done")));
+      refresh();
+    });
+  } },
+    el("label", { class: "field" }, el("span", {}, "Name"), name),
+    access.node,
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), make));
+  openDialog("New Link", "For an assistant that browses instead of taking connectors, such as Instinct. It opens a page that shows your agents.", form);
+  name.focus();
+}
+
 function render() {
   show("solo", false);
   show("app", true);
@@ -2099,6 +2206,7 @@ function render() {
   renderAgents();
   renderMachines();
   renderPeople();
+  renderPersonal();
   renderIntegrations();
   myPhoto();
   showWho();
@@ -2418,6 +2526,55 @@ async function approveView(code) {
   solo("approve");
 }
 
+// authorizeView asks the person to connect the app that sent them here (an assistant adding
+// context-drop as a connector) to one of their orgs, then sends them back to it.
+async function authorizeView() {
+  let req;
+  try {
+    req = await api("GET", "oauth" + location.search);
+  } catch (e) {
+    return message("Can't Connect This App", sentence(e.message) + ".", "Open the Console", "/");
+  }
+  const orgs = me.orgs.map((o) => o.id);
+  if (!orgs.length && grantsOnly()) return message("You're in No Org Yet", "Your tailnet's policy says who is in each org. Ask whoever runs it to add you.");
+  if (!orgs.length) return message("No Org Yet", "Create an org, then connect " + req.app + " again.", "Create an Org", "/new");
+  const pick = $("authorize-org");
+  let last = "";
+  try { last = localStorage.getItem("cd-org"); } catch {}
+  pick.replaceChildren(...orgs.map((id) => el("option", { value: id }, id)));
+  pick.value = orgs.includes(last) ? last : orgs[0];
+  show("authorize-pick", orgs.length > 1);
+  show("authorize-one", orgs.length === 1);
+  $("authorize-one").textContent = orgs[0];
+  $("authorize-title").textContent = "Connect " + req.app;
+  $("authorize-text").textContent = "Choose what " + req.app + " may do in your org.";
+  $("authorize-app").textContent = req.app;
+  $("authorize-back").textContent = req.returns_to;
+  // It starts on what the app asked for; what the person picks is what the app gets.
+  const access = accessChoices("authorize-access", req.access);
+  $("authorize-access").replaceChildren(access.node);
+  document.title = "Connect " + req.app + " · context-drop";
+
+  const decide = (button, approve) => working(button, async () => {
+    try {
+      const params = Object.fromEntries(new URLSearchParams(location.search));
+      const res = await api("POST", "oauth", { ...params, org: pick.value, access: access.value(), approve });
+      // An app on this computer takes it from here without the page going anywhere.
+      message(approve ? req.app + " Is Connected" : "Not Connected", "Go back to " + req.app + ".");
+      location.assign(res.redirect);
+    } catch (e) {
+      $("authorize-error").textContent = sentence(e.message) + ".";
+      show("authorize-error", true);
+    }
+  });
+  $("authorize-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    decide($("authorize-yes"), true);
+  });
+  $("authorize-no").addEventListener("click", () => decide($("authorize-no"), false));
+  solo("authorize");
+}
+
 // list joins names as prose: "a", "a or b", "a, b, or c".
 function list(names, conj) {
   if (names.length < 3) return names.join(" " + conj + " ");
@@ -2471,6 +2628,7 @@ async function start() {
   if (me.user && invite) return joinView(invite[1]);
   if (me.user && path === "/device") return deviceView(new URLSearchParams(location.search).get("code") || "");
   if (me.user && path === "/approve") return approveView(new URLSearchParams(location.search).get("code") || "");
+  if (path === "/oauth/authorize") return authorizeView();
   if (me.user && !me.orgs.length && grantsOnly()) return message("You're in No Org Yet", policy);
   if (me.user && (path === "/new" || !me.orgs.length) && !grantsOnly()) return createView();
   const refused = connectReturned();

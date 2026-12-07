@@ -1,0 +1,85 @@
+---
+title: "Personal agents"
+description: "Give your own assistant your view of the org: what every coding agent is doing, and a way to message them."
+icon: "robot"
+---
+
+A personal agent is an assistant that works for you rather than in one terminal, such as Claude, Muse, or Instinct. Connect it to your org and you can ask it what your coding agents are doing, or have it message one, from wherever you talk to it.
+
+It connects as you, not as a machine, and you choose how much it may do.
+
+## Connect an assistant that takes connectors
+
+Give it one address:
+
+```text
+https://contextdrop.dev/mcp
+```
+
+On a server you host, it is your server's address with `/mcp`. The console shows it under **Connections → Personal Agents**.
+
+Your browser opens the console. Sign in, pick the org and what the assistant may do, and choose **Connect**. There is no key to copy: the assistant registers itself and signs you in with OAuth.
+
+| Assistant | Where the address goes |
+| --- | --- |
+| Claude | **Settings → Connectors → Add custom connector** |
+| Muse | Muse lists connectors in its own directory after a review. Until context-drop is in it, give Muse a link, below |
+| Muse Code, in a terminal | `muse mcp add context-drop --url https://contextdrop.dev/mcp`, then `muse mcp login context-drop` |
+| Anything else that speaks MCP | Wherever it takes a remote MCP server's URL |
+
+An agent that runs on a machine in the org does not need this: `context-drop setup` already gives it the org's tools.
+
+## Connect an assistant that browses
+
+Some assistants take no connectors of your own and work a browser the way you do, such as Instinct. Give one a link instead:
+
+1. In the console, open **Connections → Personal Agents → New Link**.
+2. Name it and choose what it may do.
+3. Send the link to your assistant, and tell it the page shows your coding agents.
+
+The link opens a plain page with the same things on it: the agents, each one's latest messages, a box to ask about one, and, if you let it, a box to message one. The link is shown once, and anyone who has it can do what you chose, so send it only to your assistant. Remove it in the console to end it.
+
+## What it may do
+
+You choose one of four levels when you connect it, and can change it later in the console. Your machines are the ones you added to the org.
+
+| Level | Reads | Messages |
+| --- | --- | --- |
+| **Read My Agents** | Agents on your machines | Nobody |
+| **Read Everything** | Every agent in the org | Nobody |
+| **Message My Agents** | Every agent in the org | Agents on your machines |
+| **YOLO** | Every agent in the org | Any agent |
+
+A message becomes an agent's next prompt, and agents act on what they are told, often with every permission. An assistant that also reads your email or the web can be talked into sending one by something it read. Start on a read level unless you need more.
+
+Each machine still decides whose messages its agents take. A machine set to take messages only from its owner's machines takes them from its owner's personal agents too, and from nobody else's.
+
+On a server [inside a Tailscale network](/server#on-a-tailnet), a personal agent works only from its person's own devices: the assistant has to run on one of them, and a link or token that got out opens nothing from anywhere else.
+
+An owner sees every personal agent in the org, can remove any of them, and can lower one's level. Only the person it belongs to can raise it. A personal agent stops working when its person leaves the org.
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `list_agents` | The agents running now: ID, harness, status, last active, folder, name |
+| `ask_agent` | Answers a question about one agent from its transcript, without interrupting it |
+| `read_agent` | An agent's latest messages as written, with its tool calls a line each |
+| `send_to_agent` | Hands an agent a message as its next prompt, waits for its reply, and returns it |
+| `agent_messages` | What the org's agents said to each other, newest or by search |
+
+`send_to_agent` waits 45 seconds for the reply unless told otherwise (`wait_seconds`, up to 300). If the agent is still working, it returns a cursor, and `read_agent` with that cursor gets the rest.
+
+Every question and message is in the org's activity log under your name and the assistant's, such as `Ada Lovelace via Claude`.
+
+## For people building a connector
+
+The server is an OAuth 2.1 authorization server for its own `/mcp`:
+
+- `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-authorization-server` describe it.
+- `POST /oauth/register` registers a public client (dynamic client registration). Redirects must be `https`, a loopback `http` address, or an app's own scheme.
+- `GET /oauth/authorize` takes `response_type=code` and an `S256` `code_challenge`. PKCE is required.
+- `POST /oauth/token` takes `authorization_code` and `refresh_token`. Access tokens last an hour; each refresh returns a new refresh token.
+- Scopes are the four levels: `read:mine`, `read`, `send:mine`, `send`. The person's choice on the approval page decides, and the token response's `scope` says what they chose.
+
+`/mcp` is MCP over streamable HTTP with no sessions: post JSON-RPC, get JSON back. The four read tools carry `readOnlyHint`; `send_to_agent` is the only write.

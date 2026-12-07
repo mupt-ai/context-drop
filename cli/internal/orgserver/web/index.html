@@ -186,6 +186,31 @@
       <div class="after"><button id="approve-no" type="button" class="text-btn">Turn It Down</button></div>
     </section>
 
+    <section id="authorize" class="screen" hidden>
+      <div class="screen-head">
+        <h1 id="authorize-title"></h1>
+        <p id="authorize-text"></p>
+      </div>
+      <form id="authorize-form" class="form">
+        <div class="rows">
+          <div class="row"><span class="faint">App</span><strong id="authorize-app"></strong></div>
+          <div class="row"><span class="faint">Sends You Back To</span><strong id="authorize-back"></strong></div>
+          <div class="row"><span class="faint" id="authorize-org-label">Org</span>
+            <label class="select" id="authorize-pick">
+              <span class="sr-only">Org</span>
+              <select id="authorize-org" aria-labelledby="authorize-org-label"></select>
+              <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+            </label>
+            <strong id="authorize-one" hidden></strong>
+          </div>
+        </div>
+        <div id="authorize-access"></div>
+        <div id="authorize-error" class="notice error" role="alert" hidden></div>
+        <button id="authorize-yes" type="submit" class="btn primary lg block">Connect</button>
+      </form>
+      <div class="after"><button id="authorize-no" type="button" class="text-btn">Cancel</button></div>
+    </section>
+
     <section id="message" class="screen" hidden>
       <div class="screen-head">
         <h1 id="message-title"></h1>
@@ -446,10 +471,11 @@
           <h1>Connections</h1>
           <span class="help">
             <button type="button" aria-label="About Connections" aria-describedby="tip-conn"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-            <span class="tip" role="tooltip" id="tip-conn">Where agents reach people. Connect once for the whole org.</span>
+            <span class="tip" role="tooltip" id="tip-conn">Your own assistants, connected as you, and where agents reach people: Slack and Linear, connected once for the whole org.</span>
           </span>
         </div>
       </div>
+      <div class="panel" id="personal"></div>
       <div class="panel conns" id="integrations"></div>
       <div id="conn-empty" class="empty" hidden>
         <h3>Slack and Linear Are Off</h3>
