@@ -60,6 +60,10 @@ var (
 	receiptKept    = 48 * time.Hour
 )
 
+// slowGrace is how far behind readSlow an agent may be and still be named slow with the others in its
+// conversation: their messages arrive moments apart, so their checks can fall in different passes.
+func slowGrace() time.Duration { return 10 * receiptEvery }
+
 // checkAfter is how long to wait before checking a receipt again, by how long it has waited.
 func checkAfter(waited time.Duration) time.Duration {
 	switch {
@@ -96,6 +100,15 @@ type receipt struct {
 	slow                 bool
 	ext, message, conv   string
 	chat                 string
+	// nearlySlow is set for a receipt brought into a pass because another agent in its conversation
+	// is slow: it is named slow too.
+	nearlySlow bool
+}
+
+// due is a receipt due a check, and when it was due.
+type due struct {
+	receipt
+	next int64
 }
 
 // watchReceipts checks receipts as they come due, until ctx ends.
@@ -124,10 +137,6 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		}
 		return
 	}
-	type due struct {
-		receipt
-		next int64
-	}
 	var found []due
 	for rows.Next() {
 		var d due
@@ -138,6 +147,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		}
 	}
 	rows.Close()
+	found = append(found, s.nearlySlow(ctx, now, found)...)
 	// Claim each before checking it, so servers sharing the database don't check one twice.
 	byAgent := map[[2]string][]receipt{}
 	var order [][2]string
@@ -185,6 +195,43 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	}
 }
 
+// nearlySlow finds receipts not yet due to check with the ones found: where an agent is slow in a
+// conversation, the others there that have waited nearly as long, so the conversation hears about
+// them in one notice rather than in two a pass apart.
+func (s *Server) nearlySlow(ctx context.Context, now time.Time, found []due) []due {
+	type conv struct{ org, ext, conv string }
+	have := map[string]bool{}
+	seen := map[conv]bool{}
+	var convs []conv
+	for _, d := range found {
+		have[d.id] = true
+		k := conv{d.org, d.ext, d.conv}
+		if !d.slow && d.ext != "" && d.conv != "" && now.Sub(time.UnixMilli(d.sent)) > readSlow && !seen[k] {
+			seen[k] = true
+			convs = append(convs, k)
+		}
+	}
+	var out []due
+	for _, k := range convs {
+		rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, ext, message, conv, chat
+			FROM receipts WHERE org = ? AND ext = ? AND conv = ? AND state = '' AND slow = 0 AND sent <= ?`,
+			k.org, k.ext, k.conv, now.Add(slowGrace()-readSlow).UnixMilli())
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var d due
+			if rows.Scan(&d.id, &d.org, &d.agent, &d.body, &d.delivered, &d.sent, &d.next, &d.ext, &d.message, &d.conv, &d.chat) == nil && !have[d.id] {
+				have[d.id] = true
+				d.nearlySlow = true
+				out = append(out, d)
+			}
+		}
+		rows.Close()
+	}
+	return out
+}
+
 // told is a receipt an extension hears about.
 type told struct {
 	ext string
@@ -222,7 +269,7 @@ func (s *Server) checkAgent(ctx context.Context, org, agent string, rs []receipt
 			out = append(out, s.settle(r, receiptEnded, 0)...)
 		case perr != nil && perr.Code == "unsupported", waited > receiptWatched:
 			s.settle(r, receiptUnknown, 0)
-		case !r.slow && r.ext != "" && waited > readSlow:
+		case !r.slow && r.ext != "" && (waited > readSlow || r.nearlySlow):
 			if status == "" {
 				status = s.agentStatus(org, agent)
 			}
