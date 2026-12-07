@@ -682,3 +682,64 @@ dialog.intro-dialog { max-width: 680px; }
   .solo { padding-top: 32px; }
   .empty { padding: 16px; }
 }
+
+/* The mods page: a row per mod; each mod's own page shows what every deploy changed. */
+.mods td { padding-top: 12px; padding-bottom: 12px; vertical-align: top; font-size: 13px; }
+.mods .mod-main { width: 100%; }
+.mods .mod-main p { margin-top: 4px; line-height: 20px; }
+.mod-row { cursor: pointer; }
+.mod-row:hover { background: hsl(var(--accent)); }
+.mod-title { font: 600 13px var(--mono); color: hsl(var(--foreground)); text-decoration: none; }
+.mod-title:hover { text-decoration: underline; }
+.mod-can { display: flex; gap: 4px; }
+.mods .mod-used, .mods .mod-when, .mods .mod-author { white-space: nowrap; }
+.mod-used { font-variant-numeric: tabular-nums; }
+.mods .num { text-align: right; }
+.mod-can .chip, .mod-facts .chip { margin-left: 0; }
+.mod-facts .chip.refused { margin-left: 8px; }
+.th-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.th-sort:hover, th[aria-sort] .th-sort { color: hsl(var(--foreground)); }
+.th-sort::after { content: ""; width: 8px; font-size: 9px; line-height: 1; }
+th[aria-sort="ascending"] .th-sort::after { content: "▲"; }
+th[aria-sort="descending"] .th-sort::after { content: "▼"; }
+.mods .mod-author { max-width: 190px; overflow: hidden; text-overflow: ellipsis; color: hsl(var(--muted-foreground)); font-size: 12px; }
+.mods .mod-when { color: hsl(var(--muted-foreground)); }
+#mod-detail .page-head .heading { display: flex; align-items: center; gap: 8px; }
+#mod-detail .page-head h1 { font-family: var(--mono); }
+.back { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: hsl(var(--muted-foreground)); }
+.back:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.mod-lead { margin: -12px 0 14px; font-size: 14px; line-height: 22px; color: hsl(var(--muted-foreground)); }
+.mod-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.mod-params td { height: 40px; font-size: 13px; }
+.mod-params td:first-child { white-space: nowrap; }
+.mod-params tr:last-child td, .versions .version:last-child { border-bottom: 0; }
+.code { max-height: 480px; overflow: auto; padding: 10px 0; font: 12px/19px var(--mono); }
+.code-line { display: flex; min-width: max-content; padding-right: 14px; }
+.code-no { flex: 0 0 44px; padding-right: 14px; text-align: right; color: hsl(var(--faint)); user-select: none; }
+.version { border-bottom: 1px solid hsl(var(--border)); }
+.version summary, .version-row { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; font-size: 13px; list-style: none; }
+.version summary { cursor: pointer; }
+.version summary::-webkit-details-marker { display: none; }
+.version summary:hover { background: hsl(var(--accent)); }
+.version-caret { flex: 0 0 16px; width: 16px; height: 16px; color: hsl(var(--faint)); transition: transform 0.12s; }
+.version[open] .version-caret { transform: rotate(90deg); }
+.version-when { flex: 0 0 130px; font-variant-numeric: tabular-nums; }
+.version-by { color: hsl(var(--muted-foreground)); }
+.version-stat { display: flex; gap: 8px; margin-left: auto; font: 12px var(--mono); }
+.version-stat .muted { font-family: var(--sans, inherit); }
+.version .diff { border-top: 1px solid hsl(var(--border)); max-height: 520px; overflow: auto; }
+.version-stat .add, .diff-line.add .diff-mark { color: hsl(142 60% 55%); }
+.version-stat .del, .diff-line.del .diff-mark { color: hsl(var(--destructive)); }
+.diff { overflow-x: auto; padding: 6px 0; font: 12px/19px var(--mono); }
+.diff-line { display: flex; min-width: max-content; padding: 0 14px 0 0; }
+.diff-line.add { background: hsl(142 60% 45% / 0.12); }
+.diff-line.del { background: hsl(var(--destructive) / 0.14); }
+.diff-mark { flex: 0 0 28px; text-align: center; color: hsl(var(--faint)); user-select: none; }
+.diff-text { white-space: pre; }
+.diff-gap { padding: 2px 14px; color: hsl(var(--faint)); font-size: 12px; }
+.diff-title { margin: 16px 0 8px; font-size: 13px; font-weight: 550; }
+#mod-editor .diff { border: 1px solid hsl(var(--border)); }
+.mod-edit { display: block; width: 100%; min-height: 320px; margin-top: 12px; padding: 12px; border: 1px solid hsl(var(--border)); background: hsl(var(--background)); color: inherit; font: 12px/18px var(--mono); resize: vertical; }
+#mod-detail .actions { display: flex; gap: 8px; margin-top: 12px; }
+#mod-detail .page-head .actions { margin-top: 0; }
+.form-error { margin-top: 8px; font-size: 13px; color: hsl(var(--destructive)); }

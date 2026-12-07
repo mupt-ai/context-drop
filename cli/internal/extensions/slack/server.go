@@ -26,8 +26,9 @@ import (
 // Name is the extension's name and the capability a mod needs to use it.
 const Name = "slack"
 
-// Ext is the server's Slack extension. Each org makes its own Slack app with `slack setup`; a server may
-// also offer a shared app (ClientID, ClientSecret, SigningSecret) that orgs without one install.
+// Ext is the server's Slack extension. Each org makes its own Slack app with `slack setup`. A server may
+// still have a shared app (ClientID, ClientSecret, SigningSecret), which orgs that installed it before
+// keep using until they run `slack setup`; no org installs it new.
 type Ext struct {
 	ClientID      string
 	ClientSecret  string
@@ -170,6 +171,9 @@ func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
 // installURL is where a person approves installing the org's app into its workspace.
 func (e *Ext) installURL(org, machine string) (string, *pool.Error) {
 	app, err := e.appFor(org)
+	if err == nil && !app.Own && !e.onShared(org) {
+		err = ErrNoApp
+	}
 	if errors.Is(err, ErrNoApp) {
 		return "", pool.Errorf("not_found", "%v", err)
 	}
@@ -267,8 +271,8 @@ func (e *Ext) installFrom(r *http.Request, org, by, code string) (team, linked s
 	return got.TeamName, linked, nil
 }
 
-// ConnectURL implements extensions.Connecter. An owner installs the org's app from the dashboard when
-// the workspace doesn't have it yet: its own (`slack setup` makes it), or else the server's shared app.
+// ConnectURL implements extensions.Connecter. An owner installs the org's own app (`slack setup` makes
+// it) from the dashboard when the workspace doesn't have it yet.
 func (e *Ext) ConnectURL(org, state string) (string, bool) {
 	if !e.canInstall(org) {
 		return "", false
@@ -286,17 +290,20 @@ func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	return err
 }
 
-// canInstall reports whether the org has an app its workspace has not installed: its own, or else the
-// server's shared app when the org has no workspace yet.
+// canInstall reports whether the org has its own app that its workspace has not installed.
 func (e *Ext) canInstall(org string) bool {
 	st, err := e.get(org)
-	if err != nil {
+	if err != nil || st.App == nil {
 		return false
 	}
-	if st.App == nil {
-		return e.ClientID != "" && len(st.Installs) == 0
-	}
 	return len(st.Installs) == 0 || st.Installs[0].AppID != st.App.AppID
+}
+
+// onShared reports whether the org's workspace has the server's shared app, from before orgs made
+// their own: it may install that again, until it runs `slack setup`.
+func (e *Ext) onShared(org string) bool {
+	st, err := e.get(org)
+	return err == nil && e.ClientID != "" && st.App == nil && len(st.Installs) > 0 && st.Installs[0].AppID == ""
 }
 
 func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -353,8 +360,10 @@ type Status struct {
 	Restricted     bool      `json:"restricted"`
 	Mode           string    `json:"mode"`
 	// Classifier says whether the server can tell questions from tasks, which auto mode needs.
-	Classifier bool     `json:"classifier"`
-	Members    []Member `json:"members"`
+	Classifier bool `json:"classifier"`
+	// BotsReady says the server has the org's configuration token, so it can make agents' bots.
+	BotsReady bool     `json:"bots_ready"`
+	Members   []Member `json:"members"`
 }
 
 func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -366,7 +375,7 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	out := Status{Configured: st.App != nil || e.ClientID != "", Members: e.members(c.Org)}
+	out := Status{Configured: st.App != nil || e.onShared(c.Org), BotsReady: st.BotConfig != nil, Members: e.members(c.Org)}
 	if st.App != nil {
 		out.AppID, out.AppName = st.App.AppID, st.App.Name
 	}
@@ -1418,7 +1427,7 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.Detail = in.TeamName + " · shared app"
 		app = "Shared App"
 		out.Setup = "cdrop slack setup --name 'Your Agents'"
-		out.SetupNote = "Optional: make the org its own Slack app, with a name and picture you choose."
+		out.SetupNote = "The shared app is going away: give the org its own app, which also lets agents have their own bots."
 		if st.App != nil {
 			out.Setup = "cdrop slack install"
 			out.SetupNote = notInstalled(st.App.Name, in.TeamName)

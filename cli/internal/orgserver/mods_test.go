@@ -3,6 +3,7 @@ package orgserver
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,5 +182,106 @@ func TestReferenceModsDeployAndLockAcrossMachines(t *testing.T) {
 	}
 	if out, _ := call(laptop, "lock", nil); !strings.Contains(string(out), `"by":"devbox"`) {
 		t.Fatalf("held locks = %s", out)
+	}
+}
+
+func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
+	l := newLab(t)
+	type page struct {
+		Enabled bool `json:"enabled"`
+		CanEdit bool `json:"can_edit"`
+		Mods    []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Author      string `json:"author"`
+			Source      string `json:"source"`
+			Calls       int64  `json:"calls"`
+			Failed      int64  `json:"failed"`
+		} `json:"mods"`
+	}
+	var off page
+	if code := l.bob.call("GET", "mods?org=lab", true, nil, &off); code != http.StatusOK || off.Enabled || len(off.Mods) != 0 {
+		t.Fatalf("a member on a server without mods: %d %+v", code, off)
+	}
+
+	if _, err := exec.LookPath("deno"); err != nil {
+		t.Skip("deno is not installed")
+	}
+	l.runMods()
+	meta, err := l.server.Mods.Describe(context.Background(), stuckMod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.server.Mods.Deploy("lab", "laptop", stuckMod, meta); err != nil {
+		t.Fatal(err)
+	}
+	var member, owner page
+	if code := l.bob.call("GET", "mods?org=lab", true, nil, &member); code != http.StatusOK || !member.Enabled || member.CanEdit ||
+		len(member.Mods) != 1 || member.Mods[0].Name != "stuck" || member.Mods[0].Source != stuckMod {
+		t.Fatalf("a member's list: %d %+v", code, member)
+	}
+	if code := l.ada.call("GET", "mods?org=lab", true, nil, &owner); code != http.StatusOK || !owner.CanEdit {
+		t.Fatalf("an owner's list: %d %+v", code, owner)
+	}
+
+	// Every run is counted, and the ones that failed.
+	ctx := context.Background()
+	who := mods.Caller{Kind: "machine", Machine: "laptop"}
+	if _, err := l.server.Mods.Call(ctx, "lab", "stuck", json.RawMessage(`{}`), who, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.server.Mods.Call(ctx, "lab", "stuck", json.RawMessage(`{"status": 7}`), who, 0); err == nil {
+		t.Fatal("a call with the wrong input worked")
+	}
+	l.bob.call("GET", "mods?org=lab", true, nil, &member)
+	if member.Mods[0].Calls != 2 || member.Mods[0].Failed != 1 {
+		t.Fatalf("usage after two calls, one failed: %+v", member.Mods[0])
+	}
+
+	edited := strings.Replace(stuckMod, `"Agents not working"`, `"Agents that are not working"`, 1)
+	if code := l.bob.call("PUT", "mods/stuck?org=lab", true, map[string]string{"source": edited}, nil); code != http.StatusForbidden {
+		t.Fatalf("a member editing: %d", code)
+	}
+	if code := l.bob.call("DELETE", "mods/stuck?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("a member removing: %d", code)
+	}
+	if code := l.ada.call("PUT", "mods/stuck?org=lab", true, map[string]string{"source": strings.Replace(edited, `name: "stuck"`, `name: "other"`, 1)}, nil); code != http.StatusBadRequest {
+		t.Fatalf("an edit that renames the mod: %d", code)
+	}
+	if code := l.ada.call("PUT", "mods/stuck?org=lab", true, map[string]string{"source": "not a mod"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("an edit that is not a mod: %d", code)
+	}
+	if code := l.ada.call("PUT", "mods/stuck?org=lab", true, map[string]string{"source": edited}, nil); code != http.StatusOK {
+		t.Fatalf("an owner editing: %d", code)
+	}
+	l.ada.call("GET", "mods?org=lab", true, nil, &owner)
+	if len(owner.Mods) != 1 || owner.Mods[0].Description != "Agents that are not working" || owner.Mods[0].Source != edited {
+		t.Fatalf("after the edit: %+v", owner)
+	}
+	// The page for one mod keeps every source it has run, newest first, for the diff.
+	var one struct {
+		CanEdit bool `json:"can_edit"`
+		Mod     struct {
+			Versions []struct {
+				Author string `json:"author"`
+				Source string `json:"source"`
+			} `json:"versions"`
+		} `json:"mod"`
+	}
+	if code := l.bob.call("GET", "mods/stuck?org=lab", true, nil, &one); code != http.StatusOK || one.CanEdit || len(one.Mod.Versions) != 2 ||
+		one.Mod.Versions[0].Source != edited || one.Mod.Versions[0].Author != "Ada Lovelace" || one.Mod.Versions[1].Source != stuckMod || one.Mod.Versions[1].Author != "laptop" {
+		t.Fatalf("a mod's history: %d %+v", code, one)
+	}
+	if code := l.bob.call("GET", "mods/nope?org=lab", true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("a mod that is not there: %d", code)
+	}
+	if code := l.ada.call("DELETE", "mods/stuck?org=lab", true, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("an owner removing: %d", code)
+	}
+	if code := l.ada.call("DELETE", "mods/stuck?org=lab", true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("removing a mod that is gone: %d", code)
+	}
+	if got := logged(t, l.ada, "lab", evModDeployed, evModRemoved); strings.Join(got, "\n") != "mod.deployed | Ada Lovelace | stuck | \nmod.removed | Ada Lovelace | stuck | " {
+		t.Fatalf("log: %q", got)
 	}
 }

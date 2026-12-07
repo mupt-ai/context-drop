@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -16,9 +17,9 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "bots",
 		Short: "Give agents their own Slack apps, which people can @mention, DM, and invite",
-		Long: "Each bot is a Slack app of its own, bound to one agent. `enable` hands the server a configuration\n" +
-			"token pair once; it makes, renames, and deletes bots' apps with it, renewing it before it expires.\n" +
-			"Each new bot is installed with one click in Slack (Slack lets only its partners skip that).",
+		Long: "Each bot is a Slack app of its own, bound to one agent. The server makes, renames, and deletes bots'\n" +
+			"apps with the configuration token `cdrop slack setup` gave it. Each new bot is installed with one\n" +
+			"click in Slack (Slack lets only its partners skip that). `create --app` uses an app you already have.",
 	}
 	do := func(cmd *cobra.Command, req BotsRequest) (BotsResult, error) {
 		c, _, err := env.Client(cmd)
@@ -35,49 +36,20 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 		}
 		return agent
 	}
-	var noOpen bool
-	var agent, chiefName, token, refresh string
-
-	enable := &cobra.Command{
-		Use:   "enable",
-		Short: "Let the server make bots, from a configuration token pair",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			in := bufio.NewReader(cmd.InOrStdin())
-			var err error
-			if token == "" || refresh == "" {
-				if !extensions.StdinIsTerminal(cmd) {
-					return errors.New("pass --token and --refresh, or run this in a terminal")
-				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "At %s, under \"Your App Configuration Tokens\", choose Generate Token for the org's workspace.\n", configTokensPage)
-				if !noOpen {
-					_ = extensions.OpenBrowser(configTokensPage)
-				}
-				if token, err = extensions.ReadSecret(cmd, in, "Access token (xoxe.xoxp-…): "); err != nil {
-					return err
-				}
-				if refresh, err = extensions.ReadSecret(cmd, in, "Refresh token (xoxe-…): "); err != nil {
-					return err
-				}
-			}
-			out, err := do(cmd, BotsRequest{Op: "enable", Token: token, Refresh: refresh})
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Bots are enabled for workspace %s. `cdrop slack bots create NAME` makes one.\n", out.Team)
-			return nil
-		},
-	}
-	enable.Flags().StringVar(&token, "token", "", "the configuration access token (default: asks)")
-	enable.Flags().StringVar(&refresh, "refresh", "", "its refresh token (default: asks)")
-	enable.Flags().BoolVar(&noOpen, "no-open", false, "don't open a browser")
+	var noOpen, deleteApp bool
+	var agent, chiefName string
+	var brought broughtApp
 
 	create := &cobra.Command{
 		Use:   "create NAME",
 		Short: "Make a bot for an agent (default: the agent running this) and install it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := do(cmd, BotsRequest{Op: "create", Name: args[0], Agent: caller(cmd, agent), Chief: chiefName})
+			req := BotsRequest{Op: "create", Name: args[0], Agent: caller(cmd, agent), Chief: chiefName}
+			if err := brought.fill(cmd, &req.App, &req.ClientID, &req.ClientSecret, &req.SigningSecret); err != nil {
+				return err
+			}
+			out, err := do(cmd, req)
 			if err != nil {
 				return err
 			}
@@ -97,6 +69,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 	create.Flags().StringVar(&agent, "agent", "", "the agent it speaks for: machine/session, or a session here")
 	create.Flags().StringVar(&chiefName, "chief", "", "a chief of staff it speaks for, instead of an agent session")
 	create.Flags().BoolVar(&noOpen, "no-open", false, "print the install link without opening it")
+	brought.flags(create)
 
 	install := &cobra.Command{
 		Use:   "install NAME",
@@ -149,7 +122,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			if !out.Enabled {
-				fmt.Fprintln(cmd.OutOrStdout(), "Bots are not enabled; run `cdrop slack bots enable`.")
+				fmt.Fprintln(cmd.OutOrStdout(), "The server has no Slack configuration token for this org; run `cdrop slack setup`.")
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "NAME\tAPP\tAGENT\tSTATE")
@@ -167,10 +140,23 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(enable, create, list, install, restart,
+	del := &cobra.Command{
+		Use:   "delete NAME",
+		Short: "Delete a bot and its Slack app (an app you brought is only disconnected, unless --delete-app)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if _, err := do(cmd, BotsRequest{Op: "delete", Name: args[0], DeleteApp: deleteApp}); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s.\n", args[0])
+			return nil
+		},
+	}
+	del.Flags().BoolVar(&deleteApp, "delete-app", false, "also delete an app you brought from Slack")
+
+	cmd.AddCommand(create, list, install, restart, del,
 		simple("rename NAME NEW", "Rename a bot in Slack", "rename", 2, "Renamed %s."),
-		simple("archive NAME", "Stop a bot delivering, keeping its app", "archive", 1, "Archived %s."),
-		simple("delete NAME", "Delete a bot and its Slack app", "delete", 1, "Deleted %s and its Slack app."))
+		simple("archive NAME", "Stop a bot delivering, keeping its app", "archive", 1, "Archived %s."))
 	return cmd
 }
 
@@ -179,4 +165,50 @@ func orNone(s string) string {
 		return "(no agent)"
 	}
 	return s
+}
+
+// broughtApp is an app someone already has, given with --app, and its credentials, which are asked
+// for when not given.
+type broughtApp struct{ app, clientID, clientSecret, signingSecret string }
+
+func (b *broughtApp) flags(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&b.app, "app", "", "use a Slack app you already have (its app ID, A…) instead of making one")
+	cmd.Flags().StringVar(&b.clientID, "client-id", "", "with --app: its client ID (default: asks)")
+	cmd.Flags().StringVar(&b.clientSecret, "client-secret", "", "with --app: its client secret (default: asks)")
+	cmd.Flags().StringVar(&b.signingSecret, "signing-secret", "", "with --app: its signing secret (default: asks)")
+}
+
+// fill sets the request's app fields, asking for what is missing. Slack has no API that returns an
+// existing app's secrets, so they come from the app's Basic Information page.
+func (b *broughtApp) fill(cmd *cobra.Command, app, clientID, clientSecret, signingSecret *string) error {
+	if b.app == "" {
+		return nil
+	}
+	*app = strings.TrimSpace(b.app)
+	*clientID, *clientSecret, *signingSecret = b.clientID, b.clientSecret, b.signingSecret
+	if *clientID != "" && *clientSecret != "" && *signingSecret != "" {
+		return nil
+	}
+	if !extensions.StdinIsTerminal(cmd) {
+		return errors.New("with --app, pass --client-id, --client-secret, and --signing-secret, or run this in a terminal")
+	}
+	in := bufio.NewReader(cmd.InOrStdin())
+	fmt.Fprintf(cmd.ErrOrStderr(), "From https://api.slack.com/apps/%s/general (App Credentials):\n", *app)
+	var err error
+	if *clientID == "" {
+		fmt.Fprint(cmd.ErrOrStderr(), "Client ID: ")
+		line, _ := in.ReadString('\n')
+		*clientID = strings.TrimSpace(line)
+	}
+	if *clientSecret == "" {
+		if *clientSecret, err = extensions.ReadSecret(cmd, in, "Client secret: "); err != nil {
+			return err
+		}
+	}
+	if *signingSecret == "" {
+		if *signingSecret, err = extensions.ReadSecret(cmd, in, "Signing secret: "); err != nil {
+			return err
+		}
+	}
+	return nil
 }

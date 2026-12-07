@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // coordHost stages two Pi sessions without the extension, both in one git
@@ -174,5 +178,126 @@ func TestGroupsSkipEverySessionTheCallerMayBe(t *testing.T) {
 	got := withoutSelf(context.Background(), env, idx, idx.Sessions)
 	if len(got) != 1 || got[0].ID != "cc-3" {
 		t.Fatalf("group = %+v", got)
+	}
+}
+
+// An agent on another machine is stopped by that machine, which takes it only from whoever it lets start
+// agents on it. devbox lets the org; vault lets nobody; mini runs a daemon from before the call.
+func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
+	h := newCoordHost(t)
+	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := store.CreateOrg("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	orgserver.New(store, "", nil).Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The staged sessions run on devbox and vault; this command's machine, laptop, only asks.
+	shares := func(name string, allow ...string) pool.Local {
+		return pool.Shared{Local: pool.Machine{Name: name, NewEnv: newEnv, Providers: allProviders}, All: true, Machine: name, AllowStart: allow}
+	}
+	for name, local := range map[string]pool.Local{"devbox": shares("devbox", pool.StartOrg), "vault": shares("vault"), "mini": &remoteMachine{}} {
+		m, err := pool.Join(ctx, nil, srv.URL, token, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go pool.Daemon{Membership: m, Local: local, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	}
+	if _, _, err := executeRoot(t, "join", "--server", srv.URL, "--name", "laptop", "--no-daemon", "--no-agents", token); err != nil {
+		t.Fatal(err)
+	}
+	// stop runs the command once its machine is connected.
+	stop := func(args ...string) (stdout, stderr string, err error) {
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			stdout, stderr, err = executeRoot(t, append([]string{"stop"}, args...)...)
+			if err == nil || !strings.Contains(stderr+err.Error(), "not connected") || time.Now().After(deadline) {
+				return stdout, stderr, err
+			}
+		}
+	}
+
+	if _, stderr, err := stop("vault/" + h.b); err == nil || !strings.Contains(stderr, "vault does not let anyone stop agents on it") {
+		t.Fatalf("stop on a machine that lets nobody start agents: %q, %v", stderr, err)
+	}
+	if _, stderr, err := stop("mini/cx-00000003"); err == nil || !strings.Contains(stderr, "update cdrop on mini") {
+		t.Fatalf("stop on a daemon from before the call: %q, %v", stderr, err)
+	}
+	if _, _, err := stop("--all", "--machine", "devbox", "--in", "tmux"); err == nil || !strings.Contains(err.Error(), "narrow --all with --agent") {
+		t.Fatalf("a place on another machine: %v", err)
+	}
+	if _, _, err := stop("--machine", "devbox", h.b); err == nil || !strings.Contains(err.Error(), "need --all") {
+		t.Fatalf("--machine without --all: %v", err)
+	}
+	if len(h.signals) != 0 {
+		t.Fatalf("signals = %q", h.signals)
+	}
+
+	stdout, stderr, err := stop("devbox/"+h.b, "--timeout", "2s")
+	if err != nil || !strings.Contains(stdout, "stopped devbox/"+h.b+" (sent SIGTERM to pi (pid 43))") {
+		t.Fatalf("stop = %q, %q, %v", stdout, stderr, err)
+	}
+	// The caller's session is laptop's; devbox's agent of the same ID is another, and --all takes it.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		stdout, stderr, err = stop("--all", "--machine", "devbox", "--agent", "pi", "--timeout", "2s")
+		if err == nil || !strings.Contains(err.Error(), "no connected agent") || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil || strings.TrimSpace(stdout) != "stopped devbox/"+h.a+" (sent SIGTERM to pi (pid 42))" {
+		t.Fatalf("stop --all --machine = %q, %q, %v", stdout, stderr, err)
+	}
+	if strings.Join(h.signals, ",") != "terminated 43,terminated 42" {
+		t.Fatalf("signals = %q", h.signals)
+	}
+
+	// A server from before the call has no such endpoint.
+	old := httptest.NewServer(http.NotFoundHandler())
+	defer old.Close()
+	_, err = stopRemote(ctx, pool.Membership{Server: old.URL, Org: "acme", Machine: "laptop"}, pool.StopRequest{Target: pool.Selector{ID: "devbox/" + h.b}})
+	if err == nil || !strings.Contains(err.Error(), "update the server") {
+		t.Fatalf("stop through an old server: %v", err)
+	}
+}
+
+// The machine that stops an agent for another keeps the guards of a stop there.
+func TestStopForAnotherMachineKeepsTheGuards(t *testing.T) {
+	working := agents.Session{ID: "pi-0000000a", Agent: agents.Pi, NativeID: "a", Status: agents.StatusWorking}
+	blocked := agents.Session{ID: "pi-0000000b", Agent: agents.Pi, NativeID: "b", Status: agents.StatusBlocked}
+	sub := agents.Session{ID: "pi-0000000c", Agent: agents.Pi, NativeID: "c", Status: agents.StatusIdle, ParentID: working.ID, ParentNativeID: "a", Subagent: true}
+	withSessions(t, working, blocked, sub)
+	devbox := pool.Shared{Local: here(pool.Membership{Machine: "devbox"}), All: true, Machine: "devbox", AllowStart: []string{pool.StartMine}}
+	ctx := context.Background()
+	mine := &pool.Origin{Machine: "laptop", SameOwner: true}
+	code := func(in pool.LocalStop) string {
+		_, err := devbox.Stop(ctx, in)
+		if err == nil {
+			return ""
+		}
+		return pool.AsError(err).Code + ": " + err.Error()
+	}
+	for _, id := range []string{working.ID, blocked.ID} {
+		if got := code(pool.LocalStop{ID: id, Origin: mine}); !strings.HasPrefix(got, "busy: ") || !strings.Contains(got, "--force") {
+			t.Fatalf("stop %s without force: %q", id, got)
+		}
+		// Forced, it gets as far as the session's process, which this machine does not have.
+		if got := code(pool.LocalStop{ID: id, Force: true, Origin: mine}); !strings.Contains(got, "no running process") {
+			t.Fatalf("stop %s with force: %q", id, got)
+		}
+	}
+	if got := code(pool.LocalStop{ID: sub.ID, Force: true, Origin: mine}); !strings.Contains(got, "is a subagent") {
+		t.Fatalf("stop a subagent: %q", got)
+	}
+	if got := code(pool.LocalStop{ID: working.ID, Force: true, Origin: &pool.Origin{Machine: "bob-mbp"}}); !strings.HasPrefix(got, "forbidden: ") {
+		t.Fatalf("stop from a machine that may not start agents: %q", got)
+	}
+	if got := code(pool.LocalStop{ID: "pi-0000000d", Origin: mine}); !strings.HasPrefix(got, "not_found: ") {
+		t.Fatalf("stop a session that is not there: %q", got)
 	}
 }

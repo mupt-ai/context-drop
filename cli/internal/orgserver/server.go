@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -239,6 +240,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
 	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
 	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.handleStart))
+	mux.HandleFunc("POST /v1/{org}/stop", s.authed(s.handleStop))
 	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
@@ -512,6 +514,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	if err := s.store.SetAccept(c.org, c.machine, accept); err != nil {
 		s.log.Warn("accept", "err", err)
+	}
+	if err := s.store.SetAllowStart(c.org, c.machine, allowStartSaid(r.Header.Get(pool.AllowStartHeader))); err != nil {
+		s.log.Warn("allow start", "err", err)
 	}
 	if err := s.store.Connected(c.org, c.machine, s.ID, connID); err != nil {
 		s.log.Warn("presence", "err", err)
@@ -914,6 +919,82 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
+}
+
+// handleStop stops agents on another machine: one by its ID, or the top-level agents of one machine. Only
+// machines may, and each target machine takes it from whoever it lets start agents there.
+func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
+	if !machinesOnly(w, c) {
+		return
+	}
+	var in pool.StopRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Timeout != nil && (*in.Timeout < 0 || *in.Timeout > pool.MaxStopTimeout) {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to end must be between 0 and %s", pool.MaxStopTimeout))
+		return
+	}
+	replyTo := ""
+	if in.Agent != "" {
+		if _, _, ok := pool.SplitID(c.machine + "/" + in.Agent); ok {
+			replyTo = c.machine + "/" + in.Agent
+		}
+	}
+	var targets []string
+	switch {
+	case in.Target.ID != "":
+		if _, _, ok := pool.SplitID(in.Target.ID); !ok {
+			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.Target.ID))
+			return
+		}
+		targets = []string{in.Target.ID}
+	case !pool.ValidMachineName(in.Target.Machine):
+		writeError(w, http.StatusBadRequest, "bad_request", "name an agent ID, or the machine whose agents to stop")
+		return
+	default:
+		// Main agents only: a subagent ends with the session it runs in. Never the agent that asks.
+		for _, a := range s.agents(c.org) {
+			if a.Role == pool.RoleMain && a.Status != pool.StatusOffline && a.ID != replyTo && in.Target.Matches(a) {
+				targets = append(targets, a.ID)
+			}
+		}
+		if len(targets) == 0 {
+			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no connected agent on %s matches", in.Target.Machine))
+			return
+		}
+	}
+	wait := pool.StopWaitFor(in.Timeout)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
+	results := make([]pool.StopResult, len(targets))
+	var wg sync.WaitGroup
+	for i, id := range targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			machine, session, _ := pool.SplitID(id)
+			// The machine decides, by the list of who may start agents on it.
+			origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
+			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.CallStop, pool.LocalStop{ID: session, Force: in.Force, Timeout: in.Timeout, Origin: origin})
+			s.recordMessage(r, c.org, c.actor(replyTo), id, "stop", perr)
+			var res pool.StopResult
+			if perr == nil {
+				_ = json.Unmarshal(raw, &res)
+			}
+			res.ID, res.Error = id, perr
+			results[i] = res
+		}()
+	}
+	wg.Wait()
+	if in.Target.ID == "" {
+		// The list of a machine's agents is as old as its last report: one that ended since was not asked for.
+		results = slices.DeleteFunc(results, func(r pool.StopResult) bool { return r.Error != nil && r.Error.Code == "not_found" })
+		if len(results) == 0 {
+			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no connected agent on %s matches", in.Target.Machine))
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, pool.StopResponse{Results: results})
 }
 
 // agentName is what people see an agent called: its session's name, or else its harness and session ID.

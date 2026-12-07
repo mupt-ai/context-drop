@@ -14,6 +14,7 @@ import (
 	contextdrop "contextdrop.dev/context-drop"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -137,6 +138,10 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
 	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(signedIn, s.handleWebRemoveMachine))
 	mux.HandleFunc("GET /api/activity", s.webAPI(signedIn, s.handleWebActivity))
+	mux.HandleFunc("GET /api/mods", s.webAPI(person, s.handleWebMods))
+	mux.HandleFunc("GET /api/mods/{name}", s.webAPI(person, s.handleWebMod))
+	mux.HandleFunc("PUT /api/mods/{name}", s.webAPI(person, s.handleWebEditMod))
+	mux.HandleFunc("DELETE /api/mods/{name}", s.webAPI(person, s.handleWebRemoveMod))
 	mux.HandleFunc("GET /api/chat", s.webAPI(signedIn, s.handleWebChat))
 	mux.HandleFunc("GET /api/chat/messages", s.webAPI(signedIn, s.handleWebChatMessages))
 	mux.HandleFunc("GET /api/chat/message", s.webAPI(signedIn, s.handleWebChatMessage))
@@ -568,6 +573,91 @@ func (s *Server) owner(w http.ResponseWriter, r *http.Request, c webCaller, does
 		return "", false
 	}
 	return org, ok
+}
+
+// handleWebMods lists the org's mods with their source, for anyone in the org. Only an owner can change them.
+func (s *Server) handleWebMods(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, role, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	if s.Mods == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "can_edit": false, "mods": []mods.Detail{}})
+		return
+	}
+	list, err := s.Mods.Details(org)
+	if err != nil {
+		modError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "can_edit": role == roleOwner, "mods": list})
+}
+
+// handleWebMod shows one mod with every source it has run, for anyone in the org.
+func (s *Server) handleWebMod(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, role, ok := s.webOrg(w, r, c)
+	if !ok || !s.modsOn(w) {
+		return
+	}
+	h, err := s.Mods.History(org, r.PathValue("name"))
+	if err != nil {
+		modError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"can_edit": role == roleOwner, "mod": h})
+}
+
+// handleWebEditMod replaces a mod's source with what an owner wrote: the owner's say is the approval.
+func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "changes its mods")
+	if !ok {
+		return
+	}
+	if !s.modsOn(w) {
+		return
+	}
+	var in struct {
+		Source string `json:"source"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	name := r.PathValue("name")
+	meta, err := s.Mods.Describe(r.Context(), in.Source)
+	if err != nil {
+		modError(w, err)
+		return
+	}
+	if meta.Name != name {
+		writeError(w, http.StatusBadRequest, "bad_request", "this is the mod "+name+": its source names the mod "+meta.Name+". Deploy it from the CLI to add a mod")
+		return
+	}
+	if _, _, err := s.Mods.Get(org, name); err != nil {
+		modError(w, err)
+		return
+	}
+	res, err := s.Mods.Deploy(org, c.user.Name, in.Source, meta)
+	if err != nil {
+		modError(w, err)
+		return
+	}
+	s.record(r, org, Event{Event: evModDeployed, Actor: c.user.Name, Target: name})
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handleWebRemoveMod deletes a mod and what it stored; only an owner may.
+func (s *Server) handleWebRemoveMod(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "removes its mods")
+	if !ok || !s.modsOn(w) {
+		return
+	}
+	name := r.PathValue("name")
+	if err := s.Mods.Remove(org, name); err != nil {
+		modError(w, err)
+		return
+	}
+	s.record(r, org, Event{Event: evModRemoved, Actor: c.user.Name, Target: name})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleWebSetRole makes someone in the org an owner or a member; only an owner may. Owners hand an

@@ -143,6 +143,7 @@ var addedColumns = []struct{ table, column, def string }{
 	{"device_codes", "created", "BIGINT NOT NULL DEFAULT 0"},
 	{"machines", "node", "TEXT NOT NULL DEFAULT ''"},
 	{"machines", "node_name", "TEXT NOT NULL DEFAULT ''"},
+	{"machines", "allow_start", "TEXT NOT NULL DEFAULT ''"},
 	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
@@ -672,6 +673,13 @@ func (s *Store) Leave(org, machine string) error {
 // unknown, from a daemon that predates the choice.
 func (s *Store) SetAccept(org, machine, accept string) error {
 	_, err := s.db.Exec(`UPDATE machines SET accept = ? WHERE org = ? AND name = ? AND accept <> ?`, accept, org, machine, accept)
+	return err
+}
+
+// SetAllowStart records who a machine's daemon says may start agents on it, joined with commas
+// (pool.StartNobody for nobody); empty is unknown, from a daemon that does not say.
+func (s *Store) SetAllowStart(org, machine, allow string) error {
+	_, err := s.db.Exec(`UPDATE machines SET allow_start = ? WHERE org = ? AND name = ? AND allow_start <> ?`, allow, org, machine, allow)
 	return err
 }
 

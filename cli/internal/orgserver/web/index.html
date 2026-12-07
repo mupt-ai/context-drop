@@ -24,6 +24,7 @@
   <symbol id="i-mark" viewBox="162 147 690 690"><path d="M227.174 643.267C309.13 501.04 353.3 382.247 461.711 379.747c100.278 6.927 172.975 162.686 217.376 263.52h110.942c-81.304-117.797-196.325-301.555-326.906-303.36-166.044-4.954-236.495 312.426-235.949 303.36"/><path d="M657.933 552.765h177.78V487.33l-224.079 18.712 44.162 15.727zM327.444 446.849h14.02v89.346h-14.02z"/><path d="M368.884 403.285h13.92v129.377h-13.92z"/><path d="M413.178 382.234h13.886v144.712h-13.886zm48.935-4.033h13.886v144.712h-13.886z"/><path d="M512.336 410.531v118.442h13.887V423.498a300 300 0 0 0-13.887-12.967"/><path d="m593.563 507.768-329.946 33.841-85.683 11.157h444.87c-9.563-15.205-19.29-30.327-29.241-44.998"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
@@ -45,6 +46,7 @@
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
   <symbol id="i-hash" viewBox="0 0 24 24"><path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="M16 3l-2 18"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
   <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>
@@ -257,6 +259,7 @@
           <li><a class="nav-item" href="#machines" data-view="machines"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Machines</span><span class="count" id="n-machines"></span></a></li>
           <li id="nav-people"><a class="nav-item" href="#people" data-view="people"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>People</span><span class="count" id="n-people"></span></a></li>
           <li><a class="nav-item" href="#connections" data-view="connections"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connections</span><span class="count" id="n-conn"></span></a></li>
+          <li id="nav-mods" hidden><a class="nav-item" href="#mods" data-view="mods"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Mods</span><span class="count" id="n-mods"></span></a></li>
           <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
           <li id="nav-org-settings" hidden><a class="nav-item" href="#org-settings" data-view="org-settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a></li>
         </ul>
@@ -501,6 +504,40 @@
         <p>Machines joining, people signing in, and messages between agents show here.</p>
       </div>
       <div class="more" id="activity-more-wrap" hidden><button type="button" class="btn outline sm" id="activity-more">Show Older</button></div>
+    </section>
+    <section id="v-mods" class="page" hidden>
+      <div id="mods-list">
+      <div class="page-head">
+        <div class="heading">
+          <h1>Mods</h1>
+          <span class="help">
+            <button type="button" aria-label="About Mods" aria-describedby="tip-mods"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+            <span class="tip" role="tooltip" id="tip-mods">The commands this org added: each is one TypeScript file that runs on the server, and can do only what its capabilities allow. Anyone in the org can see them; owners change and remove them.</span>
+          </span>
+        </div>
+      </div>
+      <div class="panel" id="mods-panel" hidden>
+        <table class="mods">
+          <thead><tr>
+            <th><button type="button" class="th-sort" data-sort="name">Mod</button></th>
+            <th>Can</th>
+            <th class="num"><button type="button" class="th-sort" data-sort="calls">Used</button></th>
+            <th><button type="button" class="th-sort" data-sort="author">Author</button></th>
+            <th><button type="button" class="th-sort" data-sort="deployed">Deployed</button></th>
+          </tr></thead>
+          <tbody id="mods-rows"></tbody>
+        </table>
+      </div>
+      <div id="mods-empty" class="empty" hidden>
+        <h3>No Mods Yet</h3>
+        <p>Write one as a TypeScript file and run <code>cdrop deploy FILE</code>. An owner approves each deploy.</p>
+      </div>
+      <div id="mods-off" class="empty" hidden>
+        <h3>Mods Are Off</h3>
+        <p>This server runs mods only with Deno installed.</p>
+      </div>
+      </div>
+      <div id="mod-detail" hidden></div>
     </section>
     <section id="v-org-settings" class="page" hidden>
       <div class="page-head"><div class="heading"><h1>Settings</h1></div></div>

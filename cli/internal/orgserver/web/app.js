@@ -126,7 +126,7 @@ const CONNECTIONS = {
   },
 };
 
-const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", "org-settings": "Settings", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
@@ -170,6 +170,7 @@ function page() {
   if ((p === "people" || p === "settings") && !me.user) return "agents";
   // Org settings change what only owners may; everyone else has no such page.
   if (p === "org-settings" && (!state || state.role !== "owner")) return "agents";
+  if (p === "mods" && !me.user) return "agents";
   return PAGES[p] ? p : "agents";
 }
 
@@ -182,6 +183,7 @@ function showPage() {
   }
   if (state) document.title = PAGES[p] + " · " + state.org + " · context-drop";
   if (p === "activity" && state) loadActivity();
+  if (p === "mods" && state) loadMods();
   // Messages fills the window and scrolls inside itself.
   $("content").classList.toggle("fill", p === "messages");
   if (state) chatHooks.page(p === "messages");
@@ -1594,6 +1596,7 @@ async function revokeInvite(invite, button) {
 let peopleDrawn = ""; // the people rows on screen, as the state they were drawn from
 function renderPeople() {
   show("nav-people", !!me.user);
+  show("nav-mods", !!me.user);
   if (!me.user) return;
   show("invite-people", !grantsOnly());
   // The rows are rebuilt only when they change, so a refresh doesn't take a button out from under a
@@ -1685,6 +1688,231 @@ function renderActivity() {
 
 $("activity-more").addEventListener("click", (e) => working(e.currentTarget, () => loadActivity(activity.next)));
 
+// ———— Mods ————
+
+// The org's mods, for anyone in it; #mods/NAME is one mod's page, with what changed in each deploy.
+let modList = null;
+let modPage = null; // the mod on screen, with every source it has run
+
+const openMod = () => decodeURIComponent(location.hash.slice(1).split("/")[1] || "");
+
+let modLoads = 0; // only the latest load is drawn: an older answer must not put an old source back
+let modEditing = ""; // the mod whose editor is open; a refresh leaves its page alone
+
+async function loadMods() {
+  const name = openMod(), load = ++modLoads;
+  renderMods();
+  try {
+    const res = await api("GET", inOrg(name ? "mods/" + encodeURIComponent(name) : "mods"));
+    if (load !== modLoads) return;
+    if (name) modPage = res;
+    else modList = res;
+  } catch (e) {
+    if (load !== modLoads) return;
+    if (name && e.status === 404) return void (location.hash = "#mods");
+    return fail("Couldn't load the mods: " + e.message);
+  }
+  renderMods();
+}
+
+// diffLines compares two sources line by line: each line is kept, added, or removed.
+function diffLines(before, after) {
+  const a = before === "" ? [] : before.split("\n"), b = after === "" ? [] : after.split("\n");
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length, endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  const out = a.slice(0, start).map((t) => ({ k: " ", t }));
+  const x = a.slice(start, endA), y = b.slice(start, endB);
+  if (x.length * y.length > 4e6) {
+    out.push(...x.map((t) => ({ k: "-", t })), ...y.map((t) => ({ k: "+", t })));
+  } else {
+    // The longest run of lines both have, found from the end so the walk forward is simple.
+    const lcs = Array.from({ length: x.length + 1 }, () => new Uint32Array(y.length + 1));
+    for (let i = x.length - 1; i >= 0; i--) for (let k = y.length - 1; k >= 0; k--) {
+      lcs[i][k] = x[i] === y[k] ? lcs[i + 1][k + 1] + 1 : Math.max(lcs[i + 1][k], lcs[i][k + 1]);
+    }
+    let i = 0, k = 0;
+    while (i < x.length || k < y.length) {
+      if (i < x.length && k < y.length && x[i] === y[k]) { out.push({ k: " ", t: x[i] }); i++; k++; }
+      else if (i < x.length && (k === y.length || lcs[i + 1][k] >= lcs[i][k + 1])) out.push({ k: "-", t: x[i++] });
+      else out.push({ k: "+", t: y[k++] });
+    }
+  }
+  out.push(...a.slice(endA).map((t) => ({ k: " ", t })));
+  return out;
+}
+
+// diffView draws a diff with three lines around each change, and says how many it left out.
+function diffView(before, after) {
+  const lines = diffLines(before, after);
+  const near = lines.map((l, i) => l.k !== " " || lines.slice(Math.max(0, i - 3), i + 4).some((n) => n.k !== " "));
+  const added = lines.filter((l) => l.k === "+").length, removed = lines.filter((l) => l.k === "-").length;
+  const rows = [];
+  let hidden = 0;
+  const flush = () => { if (hidden) rows.push(el("div", { class: "diff-gap" }, "… " + hidden + " unchanged line" + (hidden === 1 ? "" : "s"))); hidden = 0; };
+  lines.forEach((l, i) => {
+    if (!near[i]) return void hidden++;
+    flush();
+    rows.push(el("div", { class: "diff-line " + (l.k === "+" ? "add" : l.k === "-" ? "del" : "") }, el("span", { class: "diff-mark" }, l.k), el("span", { class: "diff-text" }, l.t || " ")));
+  });
+  flush();
+  return { added, removed, node: el("div", { class: "diff" }, rows.length ? rows : el("div", { class: "diff-gap" }, "No changes")) };
+}
+
+// params lists a mod's input as the CLI takes it: the flag, its type, its default, and what it is for.
+function params(schema) {
+  const props = Object.entries((schema && schema.properties) || {});
+  if (!props.length) return el("div", { class: "empty" }, el("p", {}, "Takes no input."));
+  const required = new Set((schema && schema.required) || []);
+  return el("div", { class: "panel" }, el("table", { class: "mod-params" },
+    el("thead", {}, el("tr", {}, el("th", {}, "Flag"), el("th", {}, "Type"), el("th", {}, "Default"), el("th", {}, "What It Does"))),
+    el("tbody", {}, props.map(([k, v]) =>
+      el("tr", {},
+        el("td", {}, el("code", {}, "--" + k), required.has(k) ? el("span", { class: "chip" }, "Required") : null),
+        el("td", { class: "muted" }, v.enum ? v.enum.join(" | ") : v.type || "any"),
+        el("td", {}, v.default !== undefined ? el("code", {}, JSON.stringify(v.default)) : el("span", { class: "muted" }, "–")),
+        el("td", {}, v.description || ""))))));
+}
+
+// sourceView shows code with its line numbers.
+function sourceView(src) {
+  const lines = src.replace(/\n$/, "").split("\n");
+  return el("div", { class: "panel code" }, lines.map((t, n) =>
+    el("div", { class: "code-line" }, el("span", { class: "code-no" }, n + 1), el("span", { class: "diff-text" }, t || " "))));
+}
+
+const usedCell = (m) => m.calls
+  ? [m.calls.toLocaleString() + (m.calls === 1 ? " call" : " calls"), m.failed ? el("span", { class: "chip refused" }, m.failed.toLocaleString() + " failed") : null]
+  : el("span", { class: "muted" }, "Never");
+const canChips = (m) => m.can.length ? el("div", { class: "mod-can" }, m.can.map((c) => el("span", { class: "chip" }, c))) : el("span", { class: "muted" }, "None");
+
+function modRow(m) {
+  const href = "#mods/" + encodeURIComponent(m.name);
+  const go = () => { location.hash = href; };
+  return el("tr", { class: "mod-row", onclick: go },
+    el("td", { class: "mod-main" }, el("a", { class: "mod-title", href, onclick: (e) => e.stopPropagation() }, m.name), el("p", { class: "muted" }, m.description)),
+    el("td", {}, canChips(m)),
+    el("td", { class: "mod-used num", title: m.calls ? (m.failed ? m.failed.toLocaleString() + " failed. " : "") + "Last used " + new Date(m.last_called).toLocaleString() : "Never used" }, m.calls.toLocaleString()),
+    el("td", { class: "mod-author", title: m.author }, who(m.author)),
+    el("td", { class: "mod-when", title: new Date(m.deployed).toLocaleString() }, dayTime(m.deployed)));
+}
+
+function renderMods() {
+  const name = openMod();
+  show("mods-list", !name);
+  show("mod-detail", !!name);
+  if (name) return renderMod();
+  const list = modList ? modList.mods : [];
+  const off = !!modList && !modList.enabled;
+  show("mods-off", off);
+  show("mods-empty", !!modList && !off && list.length === 0);
+  show("mods-panel", list.length > 0);
+  $("n-mods").textContent = list.length || "";
+  for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
+    const on = b.dataset.sort === modSort.by;
+    if (on) b.parentNode.setAttribute("aria-sort", modSort.down ? "descending" : "ascending");
+    else b.parentNode.removeAttribute("aria-sort");
+  }
+  const key = JSON.stringify([list, modSort]);
+  if ($("mods-rows").dataset.key === key) return;
+  $("mods-rows").dataset.key = key;
+  const by = modSort.by, dir = modSort.down ? -1 : 1;
+  const sorted = [...list].sort((a, b) =>
+    dir * (by === "calls" ? a.calls - b.calls : String(a[by]).localeCompare(String(b[by]))) || a.name.localeCompare(b.name));
+  $("mods-rows").replaceChildren(...sorted.map(modRow));
+}
+
+// A column's heading sorts by it; again turns the order around. Counts and dates start with the most.
+let modSort = { by: "name", down: false };
+for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
+  b.addEventListener("click", () => {
+    const by = b.dataset.sort;
+    modSort = modSort.by === by ? { by, down: !modSort.down } : { by, down: by === "calls" || by === "deployed" };
+    renderMods();
+  });
+}
+
+// renderMod draws one mod's page: what it takes, then each deploy as the lines it changed.
+function renderMod() {
+  if (modEditing !== openMod()) modEditing = "";
+  if (modEditing) return;
+  if (!modPage || modPage.mod.name !== openMod()) return $("mod-detail").replaceChildren();
+  const m = modPage.mod, canEdit = modPage.can_edit;
+  const key = JSON.stringify(modPage);
+  if ($("mod-detail").dataset.key === key) return;
+  $("mod-detail").dataset.key = key;
+  const versions = m.versions;
+  // Each deploy is a row that opens to the lines it changed; the first one has nothing to compare with.
+  const history = versions.map((v, i) => {
+    const older = versions[i + 1];
+    const d = older ? diffView(older.source, v.source) : null;
+    const head = [
+      el("span", { class: "version-when" }, dayTime(v.deployed)),
+      el("span", { class: "version-by" }, who(v.author)),
+      i === 0 ? el("span", { class: "chip" }, "Current") : null,
+      el("span", { class: "version-stat" }, d ? [el("span", { class: "add" }, "+" + d.added), el("span", { class: "del" }, "−" + d.removed)] : el("span", { class: "muted" }, "First deploy")),
+    ];
+    return d
+      ? el("details", { class: "version" }, el("summary", {}, icon("chevron", "icon version-caret"), ...head), d.node)
+      : el("div", { class: "version" }, el("div", { class: "version-row" }, el("span", { class: "version-caret" }), ...head));
+  });
+  const facts = [
+    canChips(m),
+    el("span", {}, m.calls ? m.calls.toLocaleString() + (m.calls === 1 ? " call" : " calls") : "Never used", m.failed ? ", " + m.failed.toLocaleString() + " failed" : ""),
+    el("span", {}, "Deployed " + dayTime(m.deployed) + " by ", who(m.author)),
+  ];
+  $("mod-detail").replaceChildren(
+    el("div", { class: "page-head" },
+      el("div", { class: "heading" }, el("a", { class: "back", href: "#mods", "aria-label": "Back to Mods" }, icon("chevron-left")), el("h1", {}, m.name)),
+      canEdit ? el("div", { class: "actions" },
+        el("button", { type: "button", class: "btn outline sm", onclick: () => editMod(m) }, "Edit"),
+        el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMod(m) }, "Remove")) : null),
+    el("p", { class: "mod-lead" }, m.description),
+    el("div", { class: "mod-facts" }, facts),
+    el("div", { class: "section", id: "mod-editor", hidden: "" }),
+    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Input")), params(m.input)),
+    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Source")), sourceView(m.source)),
+    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "History")), el("div", { class: "panel versions" }, history)));
+}
+
+// editMod opens a box with the source and the diff of what the owner changed, live. Saving redeploys
+// it at once: the owner's say is the approval a deploy from a machine waits for.
+function editMod(m) {
+  const box = el("textarea", { class: "mod-edit", spellcheck: "false", "aria-label": "Source of " + m.name }, m.source);
+  const review = el("div", {});
+  const err = el("p", { class: "form-error", role: "alert", hidden: "" });
+  const draw = () => review.replaceChildren(box.value === m.source ? el("p", { class: "muted" }, "No changes yet.") : diffView(m.source, box.value).node);
+  box.addEventListener("input", draw);
+  draw();
+  const save = el("button", { type: "button", class: "btn primary sm", onclick: (e) => working(e.currentTarget, async () => {
+    if (box.value === m.source) return;
+    try {
+      await api("PUT", inOrg("mods/" + encodeURIComponent(m.name)), { source: box.value });
+    } catch (e2) {
+      err.textContent = sentence(e2.message) + ".";
+      err.hidden = false;
+      return;
+    }
+    modEditing = "";
+    await loadMods();
+  }) }, "Save and Deploy");
+  const editor = $("mod-editor");
+  editor.hidden = false;
+  editor.replaceChildren(el("div", { class: "heading" }, el("h2", {}, "Edit")),
+    el("p", { class: "muted" }, "Saving replaces " + m.name + " for the whole org at once. The name has to stay " + m.name + "."),
+    box, el("h3", { class: "diff-title" }, "Your changes"), review, err,
+    el("div", { class: "actions" }, save, el("button", { type: "button", class: "btn ghost sm", onclick: () => { modEditing = ""; editor.hidden = true; editor.replaceChildren(); loadMods(); } }, "Cancel")));
+  modEditing = m.name;
+  box.focus();
+  editor.scrollIntoView({ block: "start" });
+}
+
+function confirmRemoveMod(m) {
+  confirmDo("Remove " + m.name + "?", "Agents lose the command, and what the mod stored is deleted. This can't be undone.", "Remove", "destructive",
+    async () => { await api("DELETE", inOrg("mods/" + encodeURIComponent(m.name))); location.hash = "#mods"; }, () => {});
+}
+
 // who shows an agent's ID in mono, and anyone else's name as written.
 const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : name);
 
@@ -1733,6 +1961,8 @@ function describe(e) {
     case "console.signin": return [a, " signed in to the console"];
     case "org.renamed": return e.detail ? [a, " renamed the org to ", e.detail] : [a, " reset the org's name"];
     case "org.style": return e.detail === "reset" ? [a, " reset how agents write to people"] : [a, " changed how agents write to people"];
+    case "mod.deployed": return [a, " changed the mod ", t];
+    case "mod.removed": return [a, " removed the mod ", t];
     case "connection.added": return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
     case "connection.removed": return [a, " disconnected ", t];
     case "personal.added": return [a, " connected ", t, el("span", { class: "chip" }, accessName(e.detail))];
