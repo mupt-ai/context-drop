@@ -151,3 +151,36 @@ func TestAScanOutlivesTheRequestThatStartedIt(t *testing.T) {
 		t.Fatalf("the waiting request got %v", list)
 	}
 }
+
+// A scan that hangs ends at its timeout, so the requests waiting on it, and the next scan, go on.
+func TestAHungScanEndsAtItsTimeout(t *testing.T) {
+	p := &hangingProvider{}
+	m := scanMachine(&scanProvider{})
+	m.Providers = func() []agents.Provider { return []agents.Provider{p} }
+	m.Scans.Timeout = 50 * time.Millisecond
+	done := make(chan struct{})
+	go func() {
+		m.Agents(context.Background())
+		m.Agents(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("requests still waiting on a hung scan")
+	}
+	if n := p.scans.Load(); n < 2 {
+		t.Fatalf("%d scans: the one after the hung scan never ran", n)
+	}
+}
+
+// hangingProvider's first scan waits until its context ends, as a command that hangs does.
+type hangingProvider struct{ scanProvider }
+
+func (p *hangingProvider) Discover(ctx context.Context, env *agents.Env) ([]agents.Session, error) {
+	if p.scans.Add(1) == 1 {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return nil, nil
+}

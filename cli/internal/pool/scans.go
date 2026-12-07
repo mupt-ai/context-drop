@@ -2,6 +2,7 @@ package pool
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -15,6 +16,10 @@ import (
 type Scans struct {
 	// Reuse is how long after a scan began its result still answers a request; zero is a second.
 	Reuse time.Duration
+	// Timeout bounds a scan; zero is 30 seconds. Every request waits on the one running, so a command
+	// that hangs (ps, lsof, a multiplexer) must not hold it for good: what discovery runs stops when
+	// the scan's context ends.
+	Timeout time.Duration
 
 	mu      sync.Mutex
 	running *scan
@@ -76,8 +81,18 @@ func (c *Scans) get(ctx context.Context, run func(context.Context) *scan) (*scan
 		c.running = s
 		c.mu.Unlock()
 		// The scan is shared, so one caller giving up does not end it for the others.
-		got := run(context.WithoutCancel(ctx))
+		timeout := c.Timeout
+		if timeout <= 0 {
+			timeout = 30 * time.Second
+		}
+		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		got := run(scanCtx)
 		s.env, s.providers, s.idx, s.list, s.err = got.env, got.providers, got.idx, got.list, got.err
+		if s.err == nil && scanCtx.Err() != nil {
+			// Cut short, it may be missing sessions: an error, not a list to report or reuse.
+			s.err = fmt.Errorf("scanning this machine took over %v: %w", timeout, scanCtx.Err())
+		}
+		cancel()
 		c.mu.Lock()
 		c.running = nil
 		if s.err == nil {
