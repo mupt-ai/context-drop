@@ -105,6 +105,9 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "apps.manifest.create":
 		out = map[string]any{"app_id": appID, "credentials": map[string]any{
 			"client_id": "own-cid", "client_secret": "own-csecret", "signing_secret": "own-signing", "verification_token": "v"}}
+	case "tooling.tokens.rotate":
+		out = map[string]any{"token": "xoxe.xoxp-rotated", "refresh_token": "xoxe-refresh-2", "team_id": "T1", "user_id": "U0000AVY",
+			"exp": time.Now().Add(12 * time.Hour).Unix()}
 	case "apps.manifest.update":
 		if stuck {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_manifest"})

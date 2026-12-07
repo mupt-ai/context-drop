@@ -131,7 +131,7 @@ func Command(env extensions.CLI) *cobra.Command {
 	}
 	cmd.AddCommand(setupCommand(env), installCommand(env), connectCommand(env), statusCommand(env), allowCommand(env), disallowCommand(env),
 		restrictCommand(env, true), restrictCommand(env, false), modeCommand(env),
-		readCommand(env), uninstallCommand(env), manifestCommand(env))
+		readCommand(env), uninstallCommand(env), manifestCommand(env), botsCommand(env))
 	return cmd
 }
 

@@ -37,6 +37,9 @@ type Ext struct {
 	// Classify reports whether a person's message is only a question, for orgs in auto mode. Nil
 	// means auto mode queues every message.
 	Classify func(ctx context.Context, text string) (bool, error)
+	// ManagedInstall has new bots tried with apps.managedInstall (no OAuth click) before the install
+	// link. Only apps Slack's partner program enrolled may; see bots.go.
+	ManagedInstall bool
 
 	host extensions.Host
 	// ready is set once Register has loaded the extension's state.
@@ -82,6 +85,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/slack/mode", h.Authed(e.handleMode))
 	mux.HandleFunc("POST /v1/{org}/slack/read", h.Authed(e.handleRead))
 	mux.HandleFunc("POST /v1/{org}/slack/api", h.Authed(e.handleAPI))
+	mux.HandleFunc("POST /v1/{org}/slack/bots", h.Authed(e.handleBots))
 	return nil
 }
 
@@ -93,6 +97,7 @@ func (e *Ext) Public(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /v1/slack/events", e.handleEvents)
 	mux.HandleFunc("POST /v1/slack/events/{org}", e.handleOrgEvents)
+	mux.HandleFunc("POST /v1/slack/bots/events/{app}", e.handleBotEvents)
 	mux.HandleFunc("GET /v1/slack/icons/{name}", handleIcon)
 }
 
@@ -212,6 +217,10 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	if kind == "connect" {
 		e.finishConnect(w, r, org, machine)
+		return
+	}
+	if kind == "bot" {
+		e.finishBotInstall(w, r, org, machine) // a bot's state carries its app ID where the machine goes
 		return
 	}
 	team, linked, err := e.installFrom(r, org, machine, r.URL.Query().Get("code"))
@@ -718,6 +727,9 @@ func ref(channel, ts string) string {
 // Send posts a message for people. When an agent sends, replies in the thread it starts (or
 // continues), and in a DM it opens, are routed back to that agent.
 func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
+	if b, tok, ok := e.botFor(c.Org, replyTo); ok {
+		return e.sendAsBot(ctx, c.Org, b, tok, target, text, replyTo)
+	}
 	cl, _, perr := e.client(c.Org)
 	if perr != nil {
 		return pool.SendResult{}, perr
@@ -957,13 +969,25 @@ func (e *Ext) handleOrgEvents(w http.ResponseWriter, r *http.Request) {
 	e.events(w, r, org, secrets...)
 }
 
-// events handles a request from Slack's Events API signed with one of an app's signing secrets. org is
-// the org whose own app sent it, or empty for the shared app; an org's app speaks only for that org.
-func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets ...string) {
+// envelope is a request from Slack's Events API.
+type envelope struct {
+	Type      string `json:"type"`
+	Challenge string `json:"challenge"`
+	TeamID    string `json:"team_id"`
+	APIAppID  string `json:"api_app_id"`
+	EventID   string `json:"event_id"`
+	Event     event  `json:"event"`
+}
+
+// verified checks a request from Slack's Events API against an app's signing secrets and answers it.
+// It returns the event when there is one to deliver, the first time any server sees it; Slack wants an
+// answer within three seconds, so the caller delivers in the background.
+func (e *Ext) verified(w http.ResponseWriter, r *http.Request, secrets ...string) (envelope, bool) {
+	var env envelope
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
+		return env, false
 	}
 	err = errors.New("no signing secret is configured")
 	for _, secret := range secrets {
@@ -973,27 +997,26 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 	}
 	if err != nil {
 		extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", err.Error())
-		return
-	}
-	var env struct {
-		Type      string `json:"type"`
-		Challenge string `json:"challenge"`
-		TeamID    string `json:"team_id"`
-		EventID   string `json:"event_id"`
-		Event     event  `json:"event"`
+		return env, false
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
+		return env, false
 	}
 	if env.Type == "url_verification" {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = io.WriteString(w, env.Challenge)
-		return
+		return env, false
 	}
-	// Slack wants an answer within three seconds, and retries otherwise; deliver in the background.
 	w.WriteHeader(http.StatusOK)
-	if env.Type != "event_callback" || e.seenEvent(env.EventID) {
+	return env, env.Type == "event_callback" && !e.seenEvent(env.EventID)
+}
+
+// events handles a request from Slack's Events API signed with one of an app's signing secrets. org is
+// the org whose own app sent it, or empty for the shared app; an org's app speaks only for that org.
+func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets ...string) {
+	env, ok := e.verified(w, r, secrets...)
+	if !ok {
 		return
 	}
 	go func() {
