@@ -189,8 +189,16 @@ func ValidStarter(who string) bool {
 // IsPersonID reports whether id is a person's ID in an org; machine names have no underscore.
 func IsPersonID(id string) bool { return strings.HasPrefix(id, "u_") && len(id) > 2 }
 
-// mayStart reports whether the machine's list of who may start agents on it has the caller in it.
-func mayStart(allow []string, machine string, o *Origin) bool {
+// AllowStartHeader carries who may start agents on the daemon's machine when it connects (its
+// AllowStart joined with commas, or StartNobody), so the server can tell a machine whether it is one of them.
+const AllowStartHeader = "X-Context-Drop-Allow-Start"
+
+// MayStart reports whether the machine's list of who may start agents on it has the caller in it. The
+// machine's daemon decides a start with it; the server only uses it to say what that decision would be.
+func MayStart(allow []string, machine string, o *Origin) bool {
+	if o == nil {
+		return false
+	}
 	for _, who := range allow {
 		switch {
 		case who == StartOrg:
@@ -212,17 +220,26 @@ func mayStart(allow []string, machine string, o *Origin) bool {
 	return false
 }
 
+// starts refuses whoever this machine does not let start agents on it. verb is what they asked to do,
+// start or stop: the one list decides both.
+func (s Shared) starts(o *Origin, verb string) error {
+	if len(s.AllowStart) == 0 {
+		return Errorf("forbidden", "%s does not let anyone %s agents on it (its owner can choose who may with `cdrop setup`)", s.Machine, verb)
+	}
+	if o == nil || o.Machine == "" {
+		return Errorf("forbidden", "only a machine in the org can %s agents on %s", verb, s.Machine)
+	}
+	if !MayStart(s.AllowStart, s.Machine, o) {
+		return Errorf("forbidden", "%s does not let %s %s agents on it", s.Machine, o.Machine, verb)
+	}
+	return nil
+}
+
 // Start starts an agent here, if the machine that asks is one this machine lets start agents: a started
 // agent runs a prompt with its permissions, so nobody may unless the machine's owner said so.
 func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
-	if len(s.AllowStart) == 0 {
-		return StartResult{}, Errorf("forbidden", "%s does not let anyone start agents on it (its owner can choose who may with `cdrop setup`)", s.Machine)
-	}
-	if in.Origin == nil || in.Origin.Machine == "" {
-		return StartResult{}, Errorf("forbidden", "only a machine in the org can start agents on %s", s.Machine)
-	}
-	if !mayStart(s.AllowStart, s.Machine, in.Origin) {
-		return StartResult{}, Errorf("forbidden", "%s does not let %s start agents on it", s.Machine, in.Origin.Machine)
+	if err := s.starts(in.Origin, "start"); err != nil {
+		return StartResult{}, err
 	}
 	starter, ok := s.Local.(Starter)
 	if !ok {

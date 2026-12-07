@@ -54,7 +54,7 @@ cdrop send --all --in rex --session calm-prairie 'Rebase on main'
 cdrop claude                                     # run Claude Code here, already on the org's network
 cdrop start codex --cwd ~/code/app --prompt 'Fix the failing tests' --wait
 cdrop start claude --machine devbox --cwd /home/me/app --prompt 'Fix the failing tests'
-cdrop stop cc-6a79295a
+cdrop stop cc-6a79295a                           # devbox/cc-6a79295a for one on another machine
 
 cdrop share                                      # pick which agents the org can reach
 cdrop upload ./report.txt --ttl 1h               # an expiring link, for a person

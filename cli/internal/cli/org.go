@@ -124,7 +124,7 @@ func (f *shareFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.accept, "accept", pool.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
 	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "the same as --accept none")
 	_ = cmd.Flags().MarkHidden("read-only")
-	cmd.Flags().StringSliceVar(&f.allowStart, "allow-start", nil, "who may start new agents here: org, mine (your machines), machine names, or people's IDs (u_…, from `machines --json`); nobody by default")
+	cmd.Flags().StringSliceVar(&f.allowStart, "allow-start", nil, "who may start new agents here, and stop the shared ones: org, mine (your machines), machine names, or people's IDs (u_…, from `machines --json`); nobody by default")
 }
 
 // set reports whether the flags say what to share.
@@ -334,7 +334,8 @@ func newDaemonCommand() *cobra.Command {
 			default:
 				log.Info("sharing added agents and agents in shared folders (cdrop share)", "accept", accept)
 			}
-			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}
+			// One scan at a time, shared by the daemon's reports and the requests it answers.
+			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root, Scans: &pool.Scans{}}
 			if who := share.starters(); len(who) > 0 {
 				log.Info("letting others start agents here", "who", strings.Join(who, ","))
 				// The daemon keeps the machine connected whatever the config says: one it cannot read leaves
@@ -354,7 +355,7 @@ func newDaemonCommand() *cobra.Command {
 			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
 			naming, stopNaming := context.WithCancel(ctx)
 			go nameAgents(naming, log, m)
-			err = pool.Daemon{Membership: m, Local: local, Accept: accept, Log: log}.Run(ctx)
+			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log}.Run(ctx)
 			stopNaming()
 			if !errors.Is(err, pool.ErrRevoked) {
 				return err

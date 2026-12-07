@@ -101,16 +101,31 @@ func (s Shared) admit(ctx context.Context, session string) error {
 	if s.All {
 		return nil
 	}
-	list, err := s.Agents(ctx)
+	shares := func(ctx context.Context) (bool, error) {
+		list, err := s.Agents(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, a := range list {
+			if _, id, ok := SplitID(a.ID); ok && id == session {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	ok, err := shares(ctx)
+	if err == nil && !ok {
+		// The scan may be a shared one that began before the session started: look once more in one
+		// that began after this call.
+		ok, err = shares(fresh(ctx))
+	}
 	if err != nil {
 		return err
 	}
-	for _, a := range list {
-		if _, id, ok := SplitID(a.ID); ok && id == session {
-			return nil
-		}
+	if !ok {
+		return Errorf("not_found", "no live agent %s on this machine", session)
 	}
-	return Errorf("not_found", "no live agent %s on this machine", session)
+	return nil
 }
 
 // Read reads a shared agent.

@@ -18,8 +18,9 @@ func newMachinesCommand() *cobra.Command {
 		Use:   "machines",
 		Short: "List the org's machines, or remove one",
 		Long: "List the machines in this machine's org: whether each is connected, how many agents it shares, whose\n" +
-			"messages it accepts (its daemon's --accept; - when it has not said), who added it, when it joined, and\n" +
-			"when it last reported. `machines rm NAME` takes one out of the org.",
+			"messages it accepts (its daemon's --accept; - when it has not said), whether `cdrop start --machine` from\n" +
+			"this machine would start an agent on it (its daemon's --allow-start; no when it has not said), who added\n" +
+			"it, when it joined, and when it last reported. `machines rm NAME` takes one out of the org.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := orgMembership()
@@ -37,7 +38,7 @@ func newMachinesCommand() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "MACHINE\tSTATUS\tAGENTS\tACCEPTS\tADDED BY\tJOINED\tLAST SEEN")
+			fmt.Fprintln(w, "MACHINE\tSTATUS\tAGENTS\tACCEPTS\tSTARTS\tADDED BY\tJOINED\tLAST SEEN")
 			for _, mc := range list {
 				name, status, seen := mc.Name, "offline", "-"
 				if mc.Name == m.Machine {
@@ -49,7 +50,11 @@ func newMachinesCommand() *cobra.Command {
 				if mc.Online {
 					status, seen = "online", "now"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", name, status, mc.Agents, firstNonEmptyString(mc.Accept, "-"),
+				starts := "no"
+				if mc.Startable {
+					starts = "yes"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", name, status, mc.Agents, firstNonEmptyString(mc.Accept, "-"), starts,
 					firstNonEmptyString(mc.AddedBy, mc.AddedByMachine, "-"), joinedOn(mc.JoinedAt), seen)
 			}
 			return w.Flush()

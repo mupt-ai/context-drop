@@ -258,7 +258,7 @@ func TestMachinesListTheOrgAndRemoveOtherMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name == "devbox" {
-			go pool.Daemon{Membership: m, Local: &remoteMachine{}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+			go pool.Daemon{Membership: m, Local: &remoteMachine{}, Accept: pool.AcceptOrg, AllowStart: []string{"laptop"}, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 		}
 	}
 	var list []pool.MachineInfo
@@ -294,10 +294,11 @@ func TestMachinesListTheOrgAndRemoveOtherMachines(t *testing.T) {
 	}
 	today := time.Now().Format("Jan 2")
 	want := []string{
-		"MACHINE STATUS AGENTS ACCEPTS ADDED BY JOINED LAST SEEN",
-		"devbox online 1 org laptop " + today + " now",
-		"laptop (this machine) offline 0 - - " + today + " -",
-		"mini offline 0 - laptop " + today + " -",
+		"MACHINE STATUS AGENTS ACCEPTS STARTS ADDED BY JOINED LAST SEEN",
+		// devbox's daemon lets laptop start agents on it; mini's has never said, and this machine is its own.
+		"devbox online 1 org yes laptop " + today + " now",
+		"laptop (this machine) offline 0 - yes - " + today + " -",
+		"mini offline 0 - no laptop " + today + " -",
 	}
 	if strings.Join(rows, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("machines:\n%s\nwant:\n%s", out, strings.Join(want, "\n"))

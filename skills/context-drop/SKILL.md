@@ -62,15 +62,17 @@ cdrop slack read '#deploys' -n 20                           # read a channel
 cdrop start claude --cwd /abs/path --prompt "the task and relevant context" --wait
 ```
 
-Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
+Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. When an agent you started has finished its work, stop it with `cdrop stop ID`; one that is still working is refused without `--force`. If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
 
 To start one on another machine in the org, add `--machine NAME` (`--cwd` is then an absolute path there). It works only if that machine's owner picked this machine, its owner, or the whole org in setup (`--allow-start`); otherwise it fails with `forbidden`. The other options, `--command`, `--wait`, and agent arguments included, work as they do here. The new agent is shared, so `start` prints an org ID you can read and message.
+
+`cdrop stop` takes that org ID (`devbox/cc-6a79295a`) to stop it there when its work is done, which the same `--allow-start` choice permits. Stop only agents you started or your user asked you to stop.
 
 It opens in a terminal multiplexer, or wherever your user set with `cdrop setup launcher`. To put a `claude` or `codex` agent in an app they watch, name it: `--in t3` (a T3 Code thread) and `codex --in desktop` (the Codex desktop app) run the prompt at once, and `--wait` works; `claude --in desktop` and `--in conductor` only fill the prompt in and wait for your user to send it there.
 
 ## Set up a machine
 
-One command sets a machine up: it joins the org, runs the daemon in the background, gives the agent harnesses here Context Drop's tools, and has each session told, as it starts, what Context Drop is for and which agents are running.
+One command sets a machine up: it joins the org, runs the daemon in the background, gives the agent harnesses here Context Drop's tools, and has each session told, as it starts, what Context Drop is for.
 
 ```bash
 cdrop setup --join --yes    # --json for one JSON object a line
@@ -95,8 +97,8 @@ For another agent on this machine, `send --file` is enough. Anyone with the link
 
 ## More
 
-- Org commands (mods): `cdrop mods`, and `cdrop <name> --help`. Deploying a mod goes live for the whole org, so ask your user first.
-- The org's machines: `cdrop machines`. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
+- Mods are commands someone in the org wrote and deployed with `cdrop deploy FILE`, live for every agent in the org: `cdrop mods` lists them with their author and what each can use, and `cdrop <name> --help` shows one. If a mod would make communicating or coordinating easier, suggest it to your user and write it with them ([how](https://docs.contextdrop.dev/mods)). A deploy reaches the whole org, so ask your user before you run it.
+- The org's machines: `cdrop machines`. Its STARTS column says whether `cdrop start --machine` works there from here. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.contextdrop.dev/cli).
 - Slack setup and routing: [Slack guide](https://docs.contextdrop.dev/slack).
