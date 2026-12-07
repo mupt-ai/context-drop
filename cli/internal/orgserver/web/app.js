@@ -2750,9 +2750,16 @@ const CAPABILITIES = [
   { icon: "eye", title: "Read Any Agent", command: "cdrop read TARGET" },
   { icon: "file", title: "Send Files", command: "cdrop send TARGET \"…\" --file PATH" },
   { icon: "play", title: "Start Agents", command: "cdrop start claude --in tmux" },
-  { icon: "hash", title: "Reach Your Team", command: "cdrop slack setup" },
+  { icon: "hash", title: "Reach Your Team", command: () => slackCommand() },
   { icon: "terminal", title: "Add Commands", command: "cdrop deploy FILE", mods: true },
 ];
+
+// slackCommand is how the org reaches its team on Slack: the command that connects it, as the server
+// says it (one click's worth where it has a shared app), and once connected the one that posts.
+function slackCommand() {
+  const slack = (state.integrations || []).find((i) => i.name === "slack") || {};
+  return slack.connected ? "cdrop reply '#channel' \"…\"" : slack.setup || "cdrop slack install";
+}
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.
 function startedOrg() {
@@ -2770,7 +2777,7 @@ function intro() {
   const caps = CAPABILITIES.filter((c) => !c.mods || state.mods_on).map((c) =>
     el("li", { class: "cap" },
       el("span", { class: "cap-icon" }, icon(c.icon)),
-      el("div", { class: "cap-text" }, el("strong", {}, c.title), el("code", {}, c.command))));
+      el("div", { class: "cap-text" }, el("strong", {}, c.title), el("code", {}, typeof c.command === "function" ? c.command() : c.command))));
   const go = (hash) => () => {
     $("dialog").close();
     location.hash = hash;

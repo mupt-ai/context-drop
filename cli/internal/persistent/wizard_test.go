@@ -28,6 +28,8 @@ type script struct {
 	said    []string
 	forgot  []string
 	closed  bool
+	// leaves is the work, by title, the person leaves while it runs: it finishes, and they are gone.
+	leaves string
 }
 
 func (s *script) next(title string) any {
@@ -85,8 +87,12 @@ func (s *script) Pick(title, _ string, items []string, _ []bool) ([]bool, error)
 	return on, nil
 }
 
-func (s *script) Work(_ string, work func(context.Context, func(...string)) error) error {
-	return work(context.Background(), func(lines ...string) { s.said = append(s.said, lines...) })
+func (s *script) Work(title string, work func(context.Context, func(...string)) error) error {
+	err := work(context.Background(), func(lines ...string) { s.said = append(s.said, lines...) })
+	if title == s.leaves {
+		return extensions.ErrAborted
+	}
+	return err
 }
 
 func (s *script) Forget(titles ...string) { s.forgot = append(s.forgot, titles...) }
@@ -127,7 +133,11 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			if m.Model == "" {
 				m.Model = "server-model"
 			}
-			_ = json.NewEncoder(w).Encode(Status{Name: in.Name, Agent: AgentID("acme", in.Name), Personal: in.Personal, Model: m, Machines: in.Machines})
+			st := Status{Name: in.Name, Agent: AgentID("acme", in.Name), Personal: in.Personal, Model: m, Machines: in.Machines}
+			if strings.HasSuffix(r.URL.Path, "/create") {
+				a.list.Agents = append(a.list.Agents, st)
+			}
+			_ = json.NewEncoder(w).Encode(st)
 		default:
 			http.NotFound(w, r)
 		}
@@ -189,6 +199,10 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	if !strings.Contains(out, "Made the org's persistent agent ops") || !s.closed {
 		t.Fatalf("closed %v, said:\n%s", s.closed, out)
 	}
+	// Only a personal agent has machines of its own, so the org's is not offered them.
+	if o := s.options["Which Agents Can It Reach?"]; !reflect.DeepEqual(o, []string{"Every machine in the org", "Let me choose"}) {
+		t.Fatalf("offered %v for the org's agent", o)
+	}
 	// A server with no model of its own offers none, and every provider's models are there to pick.
 	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+1 || strings.Contains(o[0], "server") {
 		t.Fatalf("offered %v", o)
@@ -227,6 +241,35 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	// The server's own model: no key and no model named. What was answered before is kept.
 	if second.Key != "" || second.Model != (Model{}) || !second.Personal || second.Sandbox == nil || !*second.Sandbox {
 		t.Fatalf("second %+v", second)
+	}
+}
+
+// onServerModel answers the pages for the org's agent on the server's own model.
+func onServerModel() map[string][]any {
+	return map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"The org"},
+		"Which Model?":               {"This server's model"},
+		"Which Agents Can It Reach?": {"Every machine"},
+		"Give It a Computer?":        {"Yes"},
+	}
+}
+
+// Someone who leaves while the server makes the agent is told of the agent it made, not that nothing
+// changed.
+func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	s := &script{leaves: "Making ops", answers: onServerModel()}
+	out, err := srv.run(t, s, "create")
+	if err != nil || !strings.Contains(out, "Made the org's persistent agent ops") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// Where it was not made, they are told to look, not that nothing happened.
+	srv.list.Agents = nil
+	srv.refuse = []*pool.Error{{Code: "failed", Message: "the database is down"}}
+	s = &script{leaves: "Making ops", answers: onServerModel()}
+	if _, err := srv.run(t, s, "create"); err == nil || !strings.Contains(err.Error(), "cdrop agent list") {
+		t.Fatalf("left with nothing made: %v, want a pointer to `cdrop agent list`", err)
 	}
 }
 

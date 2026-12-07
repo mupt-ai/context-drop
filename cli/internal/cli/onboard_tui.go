@@ -952,7 +952,9 @@ func (s *setupPages) next(bool) (nav, error) {
 	c := pool.Client{Membership: m}
 	ctx, cancel := context.WithTimeout(s.cmd.Context(), 5*time.Second)
 	var slack struct {
-		Installed bool `json:"installed"`
+		// Configured says there is an app to install with one command: the org's own, or the server's shared one.
+		Configured bool `json:"configured"`
+		Installed  bool `json:"installed"`
 	}
 	noSlack := c.Post(ctx, "slack/status", struct{}{}, &slack) == nil && !slack.Installed
 	cancel()
@@ -985,8 +987,12 @@ func (s *setupPages) next(bool) (nav, error) {
 	}
 	if noSlack {
 		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
-			return "Run `cdrop slack setup` after this.",
-				"Connect Slack:\n    cdrop slack setup"
+			connect := "cdrop slack setup"
+			if slack.Configured {
+				connect = "cdrop slack install"
+			}
+			return "Run `" + connect + "` after this.",
+				"Connect Slack:\n    " + connect
 		}})
 	}
 	page := &choicePage{title: "This Machine Is Set Up", esc: "finish", cursor: len(actions) - 1}

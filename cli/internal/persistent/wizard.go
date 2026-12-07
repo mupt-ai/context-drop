@@ -133,19 +133,17 @@ func askModel(w extensions.Wizard, serverModel bool, was *Status) (Model, string
 
 // askMachines asks which machines' agents it reads and messages.
 func askMachines(ctx context.Context, w extensions.Wizard, c pool.Client, personal bool) ([]string, error) {
-	def := 0
+	// Only a personal agent has machines of its own; the org's is given every machine, or named ones.
+	options, answers, def := []string{"Every machine in the org"}, [][]string{{All}}, 0
 	if personal {
-		def = 1
+		options, answers, def = append(options, "Only my machines"), append(answers, []string{"mine"}), 1
 	}
-	i, err := w.Choose("Which Agents Can It Reach?", "It reads and messages the coding agents on these machines.",
-		[]string{"Every machine in the org", "Only my machines", "Let me choose"}, def)
+	i, err := w.Choose("Which Agents Can It Reach?", "It reads and messages the coding agents on these machines.", append(options, "Let me choose"), def)
 	switch {
 	case err != nil:
 		return nil, err
-	case i == 0:
-		return []string{All}, nil
-	case i == 1:
-		return []string{"mine"}, nil
+	case i < len(answers):
+		return answers[i], nil
 	}
 	machines, err := c.Machines(ctx)
 	if err != nil {
@@ -203,8 +201,14 @@ func send(w extensions.Wizard, c pool.Client, title, path string, in Settings) (
 		}
 		return c.Post(ctx, path, in, &st)
 	})
+	if errors.Is(err, extensions.ErrAborted) {
+		err = errLeft
+	}
 	return st, err
 }
+
+// errLeft is a person leaving while the server worked. What they asked for may have been done.
+var errLeft = errors.New("you left before the server answered; `cdrop agent list` shows what it did")
 
 // modelPages asks for a model, and asks again over the answers it left the first time: a second model's
 // pages take the first one's out of the checklist, which would otherwise name a provider and a key that
@@ -347,7 +351,19 @@ func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Set
 			return Status{}, err
 		}
 	}
-	return sendWithModel(w, c, "Making "+in.Name, "agents/create", in, model)
+	st, err := sendWithModel(w, c, "Making "+in.Name, "agents/create", in, model)
+	if errors.Is(err, errLeft) {
+		// The server saves the agent before it answers: one that is there now was made.
+		var now List
+		if c.Post(ctx, "agents/list", struct{}{}, &now) == nil {
+			for _, a := range now.Agents {
+				if a.Name == in.Name {
+					return a, nil
+				}
+			}
+		}
+	}
+	return st, err
 }
 
 // editWizard asks what to change about a persistent agent, and changes it.

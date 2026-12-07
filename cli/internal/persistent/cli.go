@@ -211,14 +211,19 @@ func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	errOut := cmd.ErrOrStderr()
 	later := fmt.Sprintf("For a bot of its own that people @mention, run `cdrop slack setup` once, then `cdrop slack bots create %s --persistent %s`.", name, name)
 	var slack struct {
-		Installed bool `json:"installed"`
-		BotsReady bool `json:"bots_ready"`
+		// Configured says there is an app to install: the org's own, or the server's shared one.
+		Configured bool `json:"configured"`
+		Installed  bool `json:"installed"`
+		BotsReady  bool `json:"bots_ready"`
 	}
 	if err := c.Post(cmd.Context(), "slack/status", struct{}{}, &slack); err == nil && !slack.BotsReady {
-		if slack.Installed {
+		switch {
+		case slack.Installed:
 			fmt.Fprintf(errOut, "On Slack it answers as the org's app: people DM the app or @mention it. %s\n", later)
-		} else {
+		case slack.Configured:
 			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack install` connects it, and then people DM the org's app or @mention it. %s\n", later)
+		default:
+			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack setup` connects it with an app of its own. Then give this agent its bot with `cdrop slack bots create %s --persistent %s`.\n", name, name)
 		}
 		return
 	}
