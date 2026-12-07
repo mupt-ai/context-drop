@@ -1946,6 +1946,7 @@ function describe(e) {
       if (e.detail === "init") return [t, " joined as the org's first machine"];
       return [t, " joined with the org's join token"];
     case "machine.left": return [a, " left the org"];
+    case "machine.claimed": return [a, " said ", t, " is theirs"];
     case "machine.removed": return e.detail ? [a, " (", e.detail, "'s machine) removed ", t] : [a, " removed ", t];
     case "invite.created": return [a, " made an invite for " + kind];
     case "invite.revoked": return [a, " revoked an invite for " + kind + " from ", t];
@@ -2264,7 +2265,8 @@ $("create-form").addEventListener("submit", (e) => {
   });
 });
 
-// joinView answers an invite link: someone already in the org goes straight to it.
+// joinView answers an invite link: someone already in the org goes straight to it, unless the link
+// came from a machine nobody has added (claim), which they say is theirs or not first.
 async function joinView(code) {
   const path = "join/" + encodeURIComponent(code);
   let invite;
@@ -2279,6 +2281,7 @@ async function joinView(code) {
     const title = { used: "Invite Already Used", expired: "Invite Expired", revoked: "Invite Revoked" }[e.code] || "Invite Not Found";
     return message(title, "Each link adds one person. Ask someone in the org for a new one.", "Open the Console", me.orgs.length ? "/" : "");
   }
+  if (invite.member && invite.claim) return claimView(path, invite);
   if (invite.member) return location.replace(dashboard(invite.org));
   $("join-title").textContent = "Join " + invite.org;
   $("join-text").textContent = "You'll see every agent in " + invite.org + ", and can add machines to it.";
@@ -2293,6 +2296,29 @@ async function joinView(code) {
       show("join-error", true);
     }
   }));
+  solo("join");
+}
+
+// claimView asks a member who opened `cdrop web` on a machine nobody has added whether it is theirs.
+// A machine that is nobody's lets none of its owner's machines start agents on it or reach it as theirs.
+function claimView(path, invite) {
+  const answer = (button, claim) => working(button, async () => {
+    try {
+      await api("POST", path, { claim });
+      location.replace(dashboard(invite.org));
+    } catch (e) {
+      $("join-error").textContent = sentence(e.message) + ".";
+      show("join-error", true);
+    }
+  });
+  $("join-title").textContent = "Is " + invite.claim + " Yours?";
+  $("join-text").textContent = "Nobody has added " + invite.claim + " to " + invite.org + " as theirs. Make it yours, and your other machines can start agents on it and reach it as one of yours.";
+  $("join-yes").textContent = "It's Mine";
+  $("join-no").textContent = "Not Mine";
+  document.title = "Is " + invite.claim + " yours? · context-drop";
+  $("join-yes").addEventListener("click", () => answer($("join-yes"), true));
+  $("join-no").addEventListener("click", () => answer($("join-no"), false));
+  show("join-no", true);
   solo("join");
 }
 

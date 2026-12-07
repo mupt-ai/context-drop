@@ -901,6 +901,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin, StartOptions: in.StartOptions,
 	})
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
+	s.explainUnowned(c.org, in.Machine, perr)
 	if perr != nil {
 		// The agent may have been opened all the same, to show up later.
 		if perr.Pane != "" {
@@ -915,6 +916,25 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
+}
+
+// explainUnowned adds to a refused start or stop how to fix the usual reason for it on a server where
+// people sign in: the machine lets its owner's machines in (--allow-start mine), but nobody has added it,
+// so no machine counts as its owner's. Signing in from `cdrop web` on it makes it the person's.
+func (s *Server) explainUnowned(org, machine string, perr *pool.Error) {
+	if perr == nil || perr.Code != "forbidden" || len(s.Logins) == 0 || s.Tailnet || s.store.Owner(org, machine) != "" {
+		return
+	}
+	list, err := s.store.Machines(org)
+	if err != nil {
+		return
+	}
+	for _, m := range list {
+		if m.Name == machine && slices.Contains(m.AllowStart, pool.StartMine) {
+			perr.Message += fmt.Sprintf("; it lets its owner's machines in, but nobody has added %s as theirs: run `cdrop web` on it and sign in to make it yours", machine)
+			return
+		}
+	}
 }
 
 // handleStop stops agents on another machine: one by its ID, or the top-level agents of one machine. Only
@@ -973,6 +993,7 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 			origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
 			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.CallStop, pool.LocalStop{ID: session, Force: in.Force, Timeout: in.Timeout, Origin: origin})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "stop", perr)
+			s.explainUnowned(c.org, machine, perr)
 			var res pool.StopResult
 			if perr == nil {
 				_ = json.Unmarshal(raw, &res)
