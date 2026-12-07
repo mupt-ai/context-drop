@@ -126,6 +126,14 @@ export function env(who: Who): ExecutionEnv {
 			const kind = i.symlinkTarget ? "symlink" : i.type === "dir" ? "directory" : "file";
 			return { name: i.name, path: i.path, kind, size: i.size, mtimeMs: i.modifiedTime?.getTime() ?? 0 };
 		});
+	// readable is a file small enough to read whole into the worker.
+	const readable = async (path: string, context: Context): Promise<Result<FileInfo, FileError>> => {
+		const found = await info(path, context);
+		if (!found.ok) return found;
+		if (found.value.kind === "directory") return err(new FileError("is_directory", `${path} is a directory`, path));
+		if (found.value.size > READ_MAX) return err(new FileError("invalid", `${path} is ${found.value.size} bytes; read or change part of it with bash (head, tail, sed)`, path));
+		return found;
+	};
 	const used: Pick<ExecutionEnv, Used> = {
 		// One agent's computer has the same files whichever instance reaches it.
 		id: `e2b:${keyOf(who)}`,
@@ -136,7 +144,10 @@ export function env(who: Who): ExecutionEnv {
 		canonicalPath: async (path) => err(new FileError("not_supported", "not supported", path)),
 		exists: (path, context) => file(path, context, (box, signal) => box.files.exists(path, { signal })),
 		fileInfo: info,
-		readTextFile: (path, context) => file(path, context, (box, signal) => box.files.read(path, { signal })),
+		readTextFile: async (path, context) => {
+			const found = await readable(path, context);
+			return found.ok ? file(path, context, (box, signal) => box.files.read(path, { signal })) : found;
+		},
 		// E2B makes the folders a new file is in.
 		writeFile: (path, content, context) =>
 			file(path, context, async (box, signal) => {
@@ -144,10 +155,8 @@ export function env(who: Who): ExecutionEnv {
 			}),
 		// The file is read whole, once: the read tool then takes the lines and bytes it wants from memory.
 		openBinaryReader: async (path, _options, context) => {
-			const found = await info(path, context);
+			const found = await readable(path, context);
 			if (!found.ok) return found;
-			if (found.value.kind === "directory") return err(new FileError("is_directory", `${path} is a directory`, path));
-			if (found.value.size > READ_MAX) return err(new FileError("invalid", `${path} is ${found.value.size} bytes; read part of it with bash (head, tail, sed)`, path));
 			const read = await file(path, context, (box, signal) => box.files.read(path, { format: "bytes", signal }));
 			if (!read.ok) return read;
 			const bytes = read.value;
@@ -185,7 +194,8 @@ export function env(who: Who): ExecutionEnv {
 				// A sandbox that is gone is also a timeout to E2B; only a command that ran out of time is one here.
 				if (error instanceof TimeoutError && !(error instanceof NotFoundError)) {
 					if (options?.timeout === limit) return err(new ExecutionError("timeout", "timeout"));
-					return err(new ExecutionError("unknown", `Command stopped: it ran longer than ${limit} seconds, the most a command may`));
+					const why = options?.timeout === undefined ? `the limit when no timeout is given; give one of up to ${BASH_MAX}` : "the most a command may";
+					return err(new ExecutionError("unknown", `Command stopped: it ran longer than ${limit} seconds, ${why}`));
 				}
 				return err(new ExecutionError("unknown", messageOf(error)));
 			}
