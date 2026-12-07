@@ -215,12 +215,12 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 // A model the server could not reach is said on the page, and another is picked without starting over.
 func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.refuse = []*pool.Error{{Code: "model", Message: `openai did not answer as gpt-5.5: model_error: 401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`}}
+	srv.refuse = []*pool.Error{{Code: "model", Message: `openai did not answer as gpt-6.2-sol: model_error: 401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`}}
 	s := &script{answers: map[string][]any{
 		"Name It":                    {"ops"},
 		"Who Is It For?":             {"Just me"},
 		"Which Model?":               {"OpenAI", "This server's model"},
-		"Which OpenAI Model?":        {"GPT-5.5"},
+		"Which OpenAI Model?":        {"GPT-6.2 Sol"},
 		"OpenAI API Key":             {"sk-wrong"},
 		"Which Agents Can It Reach?": {"Only my machines"},
 		"Give It a Computer?":        {"Yes"},
@@ -234,7 +234,7 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 		t.Fatalf("sent %d creates, want the refused one and another", len(srv.sent))
 	}
 	first, second := srv.sent[0], srv.sent[1]
-	if first.Model.Model != "gpt-5.5" || first.Key != "sk-wrong" || !first.Personal || !reflect.DeepEqual(first.Machines, []string{"mine"}) {
+	if first.Model.Model != "gpt-6.2-sol" || first.Key != "sk-wrong" || !first.Personal || !reflect.DeepEqual(first.Machines, []string{"mine"}) {
 		t.Fatalf("first %+v", first)
 	}
 	// The first model's answers are taken out of the checklist, which would name a key that was not used.
@@ -317,14 +317,14 @@ func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 	srv.refuse = []*pool.Error{{Code: "key_required", Message: "this server has no model of its own"}}
 	s := &script{answers: map[string][]any{
 		"Which Model?":        {"Google"},
-		"Which Google Model?": {"Gemini Flash"},
+		"Which Google Model?": {"Gemini 4 Neon"},
 		"Google API Key":      {"AIza-key"},
 	}}
 	out, err := srv.run(t, s, "create", "ops")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if len(srv.sent) != 2 || srv.sent[1].Model != (Model{Provider: "google", Model: "gemini-flash-latest"}) || srv.sent[1].Key != "AIza-key" {
+	if len(srv.sent) != 2 || srv.sent[1].Model != (Model{Provider: "google", Model: "gemini-4-neon"}) || srv.sent[1].Key != "AIza-key" {
 		t.Fatalf("sent %+v", srv.sent)
 	}
 }
@@ -335,14 +335,33 @@ func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
 	if want := "anthropic did not answer as claude-opus-5-5: model_error: 401: invalid x-api-key"; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
-	if got := why(&pool.Error{Code: "model", Message: "openai did not answer as gpt-5.5: the model did not answer within 90 seconds"}); !strings.HasSuffix(got, "within 90 seconds") {
+	if got := why(&pool.Error{Code: "model", Message: "openai did not answer as gpt-6.2-sol: the model did not answer within 90 seconds"}); !strings.HasSuffix(got, "within 90 seconds") {
 		t.Fatalf("a plain error was changed: %q", got)
 	}
 }
 
-// The first model offered for a provider is the one the server uses when none is named.
-func TestTheFirstModelOfferedIsTheProvidersUsualOne(t *testing.T) {
+// The models offered are Dari's catalog (models.json): each provider the worker runs is there with its
+// current models, and the first offered is the one the server uses when none is named.
+func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
+	want := map[string][]string{
+		"anthropic":  {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"},
+		"openai":     {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"},
+		"google":     {"gemini-flash-latest", "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"},
+		"xai":        {"grok-4.7"},
+		"meta":       {"muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.0"},
+		"openrouter": nil,
+	}
+	if len(providerChoices) != len(want) {
+		t.Fatalf("%d providers offered, want %d", len(providerChoices), len(want))
+	}
 	for _, p := range providerChoices {
+		var ids []string
+		for _, m := range p.models {
+			ids = append(ids, m.id)
+		}
+		if !reflect.DeepEqual(ids, want[p.id]) {
+			t.Errorf("%s offers %v, want %v", p.id, ids, want[p.id])
+		}
 		def, ok := defaultModels[p.id]
 		if !ok {
 			t.Errorf("%s is offered, and the server knows no such provider", p.id)
@@ -350,5 +369,9 @@ func TestTheFirstModelOfferedIsTheProvidersUsualOne(t *testing.T) {
 		if len(p.models) > 0 && p.models[0].id != def {
 			t.Errorf("%s offers %s first, and the server's usual one is %s", p.id, p.models[0].id, def)
 		}
+	}
+	// A model reads with its price.
+	if got := providerChoices[1].models[0].name; got != "GPT-6.2 Sol  ($2 in, $10 out per million tokens)" {
+		t.Errorf("OpenAI's first reads %q", got)
 	}
 }

@@ -12,7 +12,7 @@ cdrop agent create ops              # the org's, with the usual settings
 cdrop agent create sam --personal   # yours
 ```
 
-With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, and whether it has a computer. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
+With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, and whether it has a computer. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
 On a server with a model of its own for persistent agents, a name is all it needs. Otherwise it asks which model and for its API key. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
 

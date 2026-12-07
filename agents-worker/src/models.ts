@@ -4,8 +4,10 @@ import { createModels, createProvider, type Models } from "@earendil-works/pi-ai
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { metaProvider } from "@earendil-works/pi-ai/providers/meta";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import type { Model } from "./types.ts";
 
 // pi-ai's own providers, each with the environment variable it reads its key from.
@@ -13,6 +15,8 @@ const PROVIDERS = {
 	anthropic: [anthropicProvider, "ANTHROPIC_API_KEY"],
 	openai: [openaiProvider, "OPENAI_API_KEY"],
 	google: [googleProvider, "GEMINI_API_KEY"],
+	xai: [xaiProvider, "XAI_API_KEY"],
+	meta: [metaProvider, "META_API_KEY"],
 	openrouter: [openrouterProvider, "OPENROUTER_API_KEY"],
 } as const;
 

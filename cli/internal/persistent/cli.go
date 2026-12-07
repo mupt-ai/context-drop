@@ -40,7 +40,7 @@ type flags struct {
 func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs := cmd.Flags()
 	fs.StringVar(&f.key, "key", "", "an API key for the model (default: the server's model, or asks)")
-	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, or openrouter (default: told from the key)")
+	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, or openrouter (default: told from the key)")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider; needs --model and --key")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
@@ -115,7 +115,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 		return sendWithModel(w, c, "Setting Up "+in.Name, path, in, model)
 	}
 	if extensions.StdinIsTerminal(cmd) {
-		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, or OpenRouter.")
+		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter.")
 		if in.Key, err = extensions.ReadSecret(cmd, bufio.NewReader(cmd.InOrStdin()), "API key: "); err != nil {
 			return st, err
 		}
@@ -140,7 +140,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
 			"On a server with a model of its own for persistent agents, that is all. Otherwise you bring the model: an API key from\n" +
-			"Anthropic, OpenAI, Google, or OpenRouter (--key, or paste it when asked), or any OpenAI-compatible endpoint\n" +
+			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), or any OpenAI-compatible endpoint\n" +
 			"(--base-url, --model, --key). The server tries the model first, and keeps the key sealed.\n\n" +
 			"On Slack it answers as the org's app: people DM the app or @mention it. Where the org has its own Slack app\n" +
 			"(`cdrop slack setup`), it also gets a bot of its own named NAME, which people @mention, DM, and invite to\n" +

@@ -20,23 +20,6 @@ import (
 // Each is a list to choose from, so nobody needs to know a flag or a model's ID. Flags still say all of it
 // for a script, and a command given flags asks nothing.
 
-// modelChoice is a model as the wizard offers it: a name people know it by, and the ID its provider takes.
-type modelChoice struct{ name, id string }
-
-// providerChoice is a provider a person can bring a key from, with the models offered for it. The first is
-// the one used when none is named (defaultModels). A provider with none is asked for a model's ID.
-type providerChoice struct {
-	name, id string
-	models   []modelChoice
-}
-
-var providerChoices = []providerChoice{
-	{"Anthropic", "anthropic", []modelChoice{{"Claude Sonnet 5.5", "claude-sonnet-5-5"}, {"Claude Opus 5.5", "claude-opus-5-5"}, {"Claude Fable 5.2", "claude-fable-5-2"}, {"Claude Haiku 5.5", "claude-haiku-5-5"}}},
-	{"OpenAI", "openai", []modelChoice{{"GPT-5.5", "gpt-5.5"}}},
-	{"Google", "google", []modelChoice{{"Gemini Flash", "gemini-flash-latest"}, {"Gemini Pro", "gemini-pro-latest"}}},
-	{"OpenRouter", "openrouter", nil},
-}
-
 func given(what string) func(string) error {
 	return func(v string) error {
 		if strings.TrimSpace(v) == "" {
