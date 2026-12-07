@@ -66,7 +66,7 @@ Brief it fully in `--prompt`. Ask your user before starting agents they didn't r
 
 To start one on another machine in the org, add `--machine NAME` (`--cwd` is then an absolute path there). It works only if that machine's owner picked this machine, its owner, or the whole org in setup (`--allow-start`); otherwise it fails with `forbidden`. The other options, `--command`, `--wait`, and agent arguments included, work as they do here. The new agent is shared, so `start` prints an org ID you can read and message.
 
-When an agent you started is done, stop it: `cdrop stop ID`, with the org ID (`devbox/cc-6a79295a`) for one on another machine, which the same `--allow-start` choice permits. An agent that is working or blocked is refused unless you pass `--force`. Stop only agents you started or your user asked you to stop.
+`cdrop stop` takes that org ID (`devbox/cc-6a79295a`) to stop it there when its work is done, which the same `--allow-start` choice permits. Stop only agents you started or your user asked you to stop.
 
 It opens in a terminal multiplexer, or wherever your user set with `cdrop setup launcher`. To put a `claude` or `codex` agent in an app they watch, name it: `--in t3` (a T3 Code thread) and `codex --in desktop` (the Codex desktop app) run the prompt at once, and `--wait` works; `claude --in desktop` and `--in conductor` only fill the prompt in and wait for your user to send it there.
 
