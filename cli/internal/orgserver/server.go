@@ -163,9 +163,6 @@ func (s *Server) Run(ctx context.Context) {
 			if err := s.store.sweepReceipts(); err != nil {
 				s.log.Warn("sweep", "err", err)
 			}
-			if err := s.store.sweepPersonal(); err != nil {
-				s.log.Warn("sweep", "err", err)
-			}
 		}
 	}
 }
@@ -251,7 +248,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerConnect(mux)
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
-	s.registerPersonal(mux)
 	if s == nil {
 		return
 	}

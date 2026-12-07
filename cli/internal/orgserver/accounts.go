@@ -280,11 +280,8 @@ func (s *Store) RemovePerson(org, userID string) error {
 
 // disown ends what a person who is no longer in an org vouched for there.
 func disown(tx *db.Tx, org, userID string) error {
-	// Their personal agents saw the org as they did, so those go with them.
-	for _, table := range []string{"machine_owners", "personal_agents", "oauth_codes"} {
-		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ? AND user_id = ?`, org, userID); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
+		return err
 	}
 	if err := forgetPhotoOf(tx, org, userID); err != nil {
 		return err
@@ -412,7 +409,7 @@ func (s *Store) Owners(org string) ([]string, error) {
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
 	"presence", "relay", "extension_state", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "org_names", "org_styles",
-	"personal_agents", "oauth_codes", "trends", "agent_starters", "pending_starts"}
+	"trends", "agent_starters", "pending_starts"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what

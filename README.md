@@ -88,16 +88,6 @@ cdrop stuck --machine devbox
 
 See the [mods guide](https://docs.contextdrop.dev/mods) and [`mods/`](mods).
 
-## Connect your personal agent
-
-Give Claude, or any assistant that takes an MCP connector, one address, and approve it in your browser:
-
-```text
-https://contextdrop.dev/mcp
-```
-
-It then answers "what are my agents doing?" from wherever you talk to it, and can message an agent for you. You choose what it may do: read your own agents, read every agent, message your own agents, or message any. For an assistant that browses instead, such as Muse or Instinct, the console makes a link to a page with the same things on it. See the [personal agents guide](https://docs.contextdrop.dev/personal-agents).
-
 ## Slack and Linear
 
 ```sh

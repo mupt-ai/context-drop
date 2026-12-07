@@ -253,7 +253,7 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 	}
 	page, html := get("/")
 	// Every screen is the same page.
-	for _, screen := range []string{"/new", "/device?code=ABCD-EFGH", "/approve?code=ABCD-EFGH", "/join/cdv_x", "/oauth/authorize?client_id=cdk_x"} {
+	for _, screen := range []string{"/new", "/device?code=ABCD-EFGH", "/approve?code=ABCD-EFGH", "/join/cdv_x"} {
 		if _, same := get(screen); same != html {
 			t.Errorf("%s is not the dashboard's page", screen)
 		}
