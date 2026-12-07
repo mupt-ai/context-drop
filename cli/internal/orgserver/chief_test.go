@@ -426,7 +426,13 @@ func TestAMentionIsAnsweredInAThreadThatStaysTheChiefs(t *testing.T) {
 	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000031.000000" {
 		t.Fatalf("it posted %v, want a reply in a thread under the mention", got)
 	}
-	// A reply in that thread needs no second mention.
+	// A reply in that thread needs no second mention. (The thread is the chief's once its answer is
+	// routed, a moment after Slack has it.)
+	waitFor(t, "the thread to be routed to the chief", func() bool {
+		var st struct{ Routes []struct{ TS string } }
+		ok, _ := o.server.store.GetExtension("slack", "acme", &st)
+		return ok && slices.ContainsFunc(st.Routes, func(r struct{ TS string }) bool { return r.TS == "1700000031.000000" })
+	})
 	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000AVY", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
 	waitFor(t, "the answer in the thread", func() bool { return len(o.posts()) == 2 })
 	if got := o.posts()[1]; got["text"] != "you said: and the signup one?" || got["thread_ts"] != "1700000031.000000" {
