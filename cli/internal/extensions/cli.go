@@ -29,7 +29,36 @@ type CLI struct {
 	JSON func(io.Writer, any) error
 	// AskOwner tells whoever runs cmd that an owner has to approve a change, and where.
 	AskOwner func(cmd *cobra.Command) func(why string, a pool.Approval)
+	// Wizard opens the pages a command asks a person several things with, under subtitle. It is nil, or
+	// returns nil, where there is no terminal to draw them on: the command then takes flags.
+	Wizard func(cmd *cobra.Command, subtitle string) Wizard
 }
+
+// Wizard is the full-screen pages `cdrop setup` asks its questions with, for a command of an extension:
+// one question a page, each answer left in a checklist when it closes. A question the person leaves
+// (esc, or ctrl+c) returns ErrAborted, and the command changes nothing.
+type Wizard interface {
+	// Choose asks for one of options, starting on def, and returns its index.
+	Choose(title, desc string, options []string, def int) (int, error)
+	// Ask asks for a line of text, starting from def; validate, if given, says why a line will not do.
+	Ask(title, desc, def string, validate func(string) error) (string, error)
+	// Secret is Ask for something not to show, like a key.
+	Secret(title, desc string, validate func(string) error) (string, error)
+	// Pick asks which of items, starting with the ones on, and returns the same list as it was left.
+	Pick(title, desc string, items []string, on []bool) ([]bool, error)
+	// Work runs work under a spinner. say puts lines under it, for work that waits on something the
+	// person should see, like a link; ctx ends when the person leaves.
+	Work(title string, work func(ctx context.Context, say func(lines ...string)) error) error
+	// Forget takes answers back out of the checklist, by their titles, for questions asked over.
+	Forget(titles ...string)
+	// Note leaves a line under the checklist once the wizard closes.
+	Note(text string)
+	// Close gives the terminal back, leaving the checklist and the notes.
+	Close()
+}
+
+// ErrAborted is a wizard its person left.
+var ErrAborted = errors.New("cancelled; nothing was changed")
 
 // Client is the org client for this machine, for a command.
 func (c CLI) Client(cmd *cobra.Command) (pool.Client, pool.Membership, error) {

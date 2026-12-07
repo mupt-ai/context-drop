@@ -178,7 +178,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		bad(w, "choosing a model takes a key of your own for it: add --key")
 		return Model{}, "", false
 	case key == "":
-		extensions.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, or OpenRouter with --key")
+		extensions.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter with --key")
 		return Model{}, "", false
 	}
 	if !named {

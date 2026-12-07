@@ -7,13 +7,16 @@ icon: "tower-broadcast"
 A persistent agent is an agent that lives on the org's server, not on anyone's computer. Its conversation is one persistent session kept in the server's database, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
 
 ```sh
-cdrop agent create ops              # the org's
+cdrop agent create                  # asks for everything
+cdrop agent create ops              # the org's, with the usual settings
 cdrop agent create sam --personal   # yours
 ```
 
-On a server with a model of its own for persistent agents, that is all. Otherwise it asks for an API key from Anthropic, OpenAI, Google, or OpenRouter. The server tries the model first, so a wrong key fails here, and keeps the key sealed.
+With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, and whether it has a computer. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
-Each one gets a Slack bot of its own, named for it: `create` makes it with the token [`slack setup`](/slack) gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too.
+On a server with a model of its own for persistent agents, a name is all it needs. Otherwise it asks which model and for its API key. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
+
+On Slack a persistent agent answers as the org's app: people DM the app or mention it. Where the org has [its own Slack app](/slack), each one also gets a bot of its own, named for it: `create` makes it with the token `slack setup` gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too.
 
 ```text
 you    @ops who is on the login bug?
@@ -84,7 +87,7 @@ A machine set to `--accept mine` or `none` takes messages only as it would from 
 ## Commands
 
 ```sh
-cdrop agent create NAME [--personal] [flags]
+cdrop agent create [NAME] [--personal] [flags]
 cdrop agent edit NAME [flags]
 cdrop agent list
 cdrop agent remove NAME            # keeps its conversation for a persistent agent made again under the name

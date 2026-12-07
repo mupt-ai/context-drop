@@ -122,7 +122,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			if !out.Enabled {
-				fmt.Fprintln(cmd.OutOrStdout(), "The server has no Slack configuration token for this org; run `cdrop slack setup`.")
+				fmt.Fprintln(cmd.OutOrStdout(), "Agents get their own Slack bots only with the org's own Slack app: run `cdrop slack setup`, which makes it and shows where to get the token Slack asks for.")
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "NAME\tAPP\tAGENT\tSTATE")

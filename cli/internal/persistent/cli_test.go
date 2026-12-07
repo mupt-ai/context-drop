@@ -13,10 +13,12 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A persistent agent comes with its own Slack bot, and goes with it.
+// A persistent agent comes with its own Slack bot where the org has its own Slack app, and goes with it.
+// On the shared app it has none, and is told how people reach it and how to get one.
 func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 	var mu sync.Mutex
 	var bots []map[string]string
+	ownApp := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -25,6 +27,8 @@ func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(Status{Name: "ops", Agent: AgentID("acme", "ops")})
 		case "/v1/acme/agents/remove":
 			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+		case "/v1/acme/slack/status":
+			_ = json.NewEncoder(w).Encode(map[string]bool{"installed": true, "bots_ready": ownApp})
 		case "/v1/acme/slack/bots":
 			var in map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -71,5 +75,14 @@ func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 	run("create", "ops", "--no-bot")
 	if len(bots) != 0 {
 		t.Fatalf("--no-bot made a bot: %v", bots)
+	}
+
+	ownApp = false
+	out := run("create", "ops", "--no-open")
+	if len(bots) != 0 {
+		t.Fatalf("asked for a bot the shared app cannot have: %v", bots)
+	}
+	if !strings.Contains(out, "answers as the org's app") || !strings.Contains(out, "cdrop slack setup") {
+		t.Fatalf("on the shared app, create did not say how people reach it or how to give it a bot:\n%s", out)
 	}
 }

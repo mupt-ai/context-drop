@@ -11,7 +11,7 @@ import (
 
 // Model is the model a persistent agent thinks with, and where it is served.
 type Model struct {
-	// Provider is anthropic, openai, google, openrouter, or custom for an OpenAI-compatible endpoint
+	// Provider is anthropic, openai, google, xai, meta, openrouter, or custom for an OpenAI-compatible endpoint
 	// at BaseURL.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
@@ -191,8 +191,10 @@ func (c persistent) has(tool string) bool { return slices.Contains(c.tools(), to
 // none.
 var defaultModels = map[string]string{
 	"anthropic":  "claude-sonnet-5-5",
-	"openai":     "gpt-5.5",
+	"openai":     "gpt-6.2-sol",
 	"google":     "gemini-flash-latest",
+	"xai":        "grok-4.7",
+	"meta":       "muse-spark-1.3",
 	"openrouter": "",
 	custom:       "",
 }
@@ -209,6 +211,8 @@ func providerOf(key string) string {
 		return "openrouter"
 	case strings.HasPrefix(key, "AIza"):
 		return "google"
+	case strings.HasPrefix(key, "xai-"):
+		return "xai"
 	case strings.HasPrefix(key, "sk-"):
 		return "openai"
 	}
@@ -228,9 +232,9 @@ func (m Model) complete(key string) (Model, error) {
 	def, ok := defaultModels[m.Provider]
 	switch {
 	case m.Provider == "":
-		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
 	case !ok:
-		return m, errors.New("provider is anthropic, openai, google, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("provider is anthropic, openai, google, xai, meta, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
 	case m.Provider == custom && m.BaseURL == "":
 		return m, errors.New("a custom provider needs --base-url")
 	case m.Provider != custom && m.BaseURL != "":

@@ -40,7 +40,7 @@ type flags struct {
 func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs := cmd.Flags()
 	fs.StringVar(&f.key, "key", "", "an API key for the model (default: the server's model, or asks)")
-	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, or openrouter (default: told from the key)")
+	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, or openrouter (default: told from the key)")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider; needs --model and --key")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
@@ -97,13 +97,25 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	return in, nil
 }
 
-// post sends a create or edit, asking for a model key when the server has none and a person is there.
-func post(cmd *cobra.Command, c pool.Client, path string, in Settings) (Status, error) {
+// post sends a create or edit. When the server has no model of its own and a person is there, it asks
+// which model, on the wizard's pages where there is a terminal for them.
+func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in Settings) (Status, error) {
 	var st Status
 	err := c.Post(cmd.Context(), path, in, &st)
 	var perr *pool.Error
-	if errors.As(err, &perr) && perr.Code == "key_required" && extensions.StdinIsTerminal(cmd) {
-		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, or OpenRouter.")
+	if !errors.As(err, &perr) || perr.Code != "key_required" {
+		return st, err
+	}
+	if w := wizardFor(env, cmd); w != nil {
+		defer w.Close()
+		model := &modelPages{w: w}
+		if in.Model, in.Key, err = model.ask(); err != nil {
+			return st, err
+		}
+		return sendWithModel(w, c, "Setting Up "+in.Name, path, in, model)
+	}
+	if extensions.StdinIsTerminal(cmd) {
+		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter.")
 		if in.Key, err = extensions.ReadSecret(cmd, bufio.NewReader(cmd.InOrStdin()), "API key: "); err != nil {
 			return st, err
 		}
@@ -119,31 +131,47 @@ func createCommand(env extensions.CLI) *cobra.Command {
 	var f flags
 	var personal, noBot, noOpen bool
 	cmd := &cobra.Command{
-		Use:   "create NAME",
+		Use:   "create [NAME]",
 		Short: "Make a persistent agent for the org, or for yourself",
-		Long: "Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
+		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, and\n" +
+			"whether it has a computer. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
+			"server has none, and takes the rest from flags.\n\n" +
+			"Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
 			"On a server with a model of its own for persistent agents, that is all. Otherwise you bring the model: an API key from\n" +
-			"Anthropic, OpenAI, Google, or OpenRouter (--key, or paste it when asked), or any OpenAI-compatible endpoint\n" +
+			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), or any OpenAI-compatible endpoint\n" +
 			"(--base-url, --model, --key). The server tries the model first, and keeps the key sealed.\n\n" +
-			"It gets a Slack bot of its own named NAME, which people @mention, DM, and invite to channels: approve its\n" +
-			"install in Slack with one click (--no-bot for none). That needs the org's Slack set up (`cdrop slack setup`).",
+			"On Slack it answers as the org's app: people DM the app or @mention it. Where the org has its own Slack app\n" +
+			"(`cdrop slack setup`), it also gets a bot of its own named NAME, which people @mention, DM, and invite to\n" +
+			"channels: approve its install in Slack with one click (--no-bot for none).",
 		Example: "  cdrop agent create ops\n" +
 			"  cdrop agent create sam --personal\n" +
 			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent",
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
-			in, err := f.settings(cmd, c, args[0])
+			name := ""
+			if len(args) == 1 {
+				name = args[0]
+			}
+			in, err := f.settings(cmd, c, name)
 			if err != nil {
 				return err
 			}
 			in.Personal = personal
-			st, err := post(cmd, c, "agents/create", in)
+			var st Status
+			if name != "" {
+				st, err = post(cmd, env, c, "agents/create", in)
+			} else if w := wizardFor(env, cmd); w != nil {
+				st, err = createWizard(cmd, w, c, in, !cmd.Flags().Changed("personal"))
+				w.Close()
+			} else {
+				err = errors.New("name it: `cdrop agent create NAME`. Run it with no name at a terminal to be asked for everything")
+			}
 			if err != nil {
 				return err
 			}
@@ -176,14 +204,33 @@ type bot struct {
 	InstallURL string `json:"install_url"`
 }
 
-// makeBot gives a persistent agent its own Slack bot, named for it, and opens its install link. A bot
-// that can't be made doesn't undo the agent: it says how to make it later.
+// makeBot gives a persistent agent its own Slack bot, named for it, and opens its install link, where the
+// org has its own Slack app to make bots with. Where it does not, it says how people reach the agent as
+// things are, and how to give it a bot later; a bot that can't be made doesn't undo the agent.
 func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	errOut := cmd.ErrOrStderr()
+	later := fmt.Sprintf("For a bot of its own that people @mention, run `cdrop slack setup` once, then `cdrop slack bots create %s --persistent %s`.", name, name)
+	var slack struct {
+		// Configured says there is an app to install: the org's own, or the server's shared one.
+		Configured bool `json:"configured"`
+		Installed  bool `json:"installed"`
+		BotsReady  bool `json:"bots_ready"`
+	}
+	if err := c.Post(cmd.Context(), "slack/status", struct{}{}, &slack); err == nil && !slack.BotsReady {
+		switch {
+		case slack.Installed:
+			fmt.Fprintf(errOut, "On Slack it answers as the org's app: people DM the app or @mention it. %s\n", later)
+		case slack.Configured:
+			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack install` connects it, and then people DM the org's app or @mention it. %s\n", later)
+		default:
+			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack setup` connects it with an app of its own. Then give this agent its bot with `cdrop slack bots create %s --persistent %s`.\n", name, name)
+		}
+		return
+	}
 	var out struct{ Bots []bot }
 	err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "create", "name": name, "persistent": name}, &out)
 	if err != nil || len(out.Bots) == 0 {
-		fmt.Fprintf(errOut, "It has no Slack bot yet (%v). Once Slack is set up (`cdrop slack setup`), make it one with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
+		fmt.Fprintf(errOut, "Its Slack bot could not be made (%v). Make it later with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
 		return
 	}
 	b := out.Bots[0]
@@ -218,7 +265,8 @@ func editCommand(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "edit NAME",
 		Short: "Change what a persistent agent is given",
-		Long:  "Changes a persistent agent. Only the flags given change; it starts again with them before its next message.",
+		Long: "Changes a persistent agent. Only the flags given change; it starts again with them before its next message.\n" +
+			"With no flags, at a terminal, it asks what to change: its model, the machines it reaches, or its computer.",
 		Example: "  cdrop agent edit ops --channels all\n" +
 			"  cdrop agent edit ops --deny bash --allow message_agent\n" +
 			"  cdrop agent edit sam --people org --machines all",
@@ -232,7 +280,13 @@ func editCommand(env extensions.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := post(cmd, c, "agents/edit", in)
+			var st Status
+			if w := wizardFor(env, cmd); w != nil && cmd.Flags().NFlag() == 0 {
+				st, err = editWizard(cmd, w, c, args[0])
+				w.Close()
+			} else {
+				st, err = post(cmd, env, c, "agents/edit", in)
+			}
 			if err != nil {
 				return err
 			}
