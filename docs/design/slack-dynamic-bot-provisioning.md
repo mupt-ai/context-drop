@@ -166,3 +166,17 @@ cdrop agent edit | list | stop | remove NAME
    and `agent remove` deletes it.
 3. Local runtimes and `--from`, with cleanup when the process exits, and the cloud agent's tool for it.
 4. Hold-and-deliver while offline, then stalled-prompt notices.
+
+### Decided: bots replace the shared app (2026-12-06)
+
+Slack has one setup, the configuration token, and every Slack app an org has is a bot made from it. The
+org's front door is the bot of its `--front` agent; there is no separate org app, no `cdrop slack bots`
+command, and no one-click install of a hosted shared app.
+
+- `cdrop slack setup` stores the config token (what `slack bots enable` does now) and makes the front-door
+  bot. `cdrop slack disconnect` deletes every bot.
+- Unaddressed messages, `slack_read`, channel reads and notices move to the front-door bot.
+- Migration: an org whose own app was made by `slack setup` keeps it; the app becomes the front-door bot
+  record (same app ID, so nobody reinstalls). An org on the hosted shared app keeps working until an owner
+  runs `cdrop slack setup`; the console then says Slack needs setting up again, and the hosted app is
+  retired once no org uses it.
