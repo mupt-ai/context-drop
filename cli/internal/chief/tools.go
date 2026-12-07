@@ -29,7 +29,7 @@ type tool struct {
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
 	if !pool.IsChiefMachine(c.Machine) {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a chief of staff calls its tools")
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
 		return
 	}
 	name := strings.TrimPrefix(c.Machine, pool.ChiefPrefix)

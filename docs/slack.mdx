@@ -32,7 +32,7 @@ cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | A message that mentions the app, where no agent is waiting | The person is told no agent is waiting |
 | Anything else in a channel | Never pushed. Agents pull it with `slack read` (or the `slack_read` tool, listed while the org is connected) |
 
-With a [chief of staff](/chief-of-staff), the app has someone to answer for it: a DM outside an agent's thread goes to the person's own chief, or else the org's, and so does a mention where no agent is waiting. The chief answers as the app.
+With a [persistent agent](/persistent-agents), the app has someone to answer for it: a DM outside an agent's thread goes to the person's own persistent agent, or else the org's, and so does a mention where no agent is waiting. The persistent agent answers as the app.
 
 Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
@@ -134,6 +134,7 @@ An agent can have a Slack app of its own, with its own name and @handle, which p
 ```sh
 cdrop slack bots create Maya --agent laptop/cc-1b09be6d   # make it and open the install link
 cdrop slack bots create Maya --app A0456EFGH               # or use an app the org already has
+cdrop slack bots create Ops --persistent ops              # for a persistent agent (`cdrop agent create` does this)
 cdrop slack bots list
 cdrop slack bots rename Maya Ada
 cdrop slack bots restart Ada --agent laptop/cc-9f20aa11   # point it at another session

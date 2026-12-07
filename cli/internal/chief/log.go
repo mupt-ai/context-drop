@@ -24,7 +24,7 @@ type logEntry struct {
 // chiefOf names the chief a call is made as, or answers the call with why it is not one.
 func (e *Ext) chiefOf(w http.ResponseWriter, c extensions.Caller) (string, bool) {
 	if !pool.IsChiefMachine(c.Machine) {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a chief of staff reads its own log")
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent reads its own log")
 		return "", false
 	}
 	name := strings.TrimPrefix(c.Machine, pool.ChiefPrefix)

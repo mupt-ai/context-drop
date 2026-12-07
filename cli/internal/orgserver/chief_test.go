@@ -826,7 +826,7 @@ func TestAHostedMachinesCredentialEndsWithItsHosting(t *testing.T) {
 func TestNoComputerJoinsUnderAChiefsName(t *testing.T) {
 	o := newOrg(t)
 	_, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, chief.Machine("ops"))
-	if err == nil || !strings.Contains(err.Error(), "kept for the org's chiefs of staff") {
+	if err == nil || !strings.Contains(err.Error(), "kept for the org's persistent agents") {
 		t.Fatalf("joining as %s: %v, want it refused as a chief's name", chief.Machine("ops"), err)
 	}
 }

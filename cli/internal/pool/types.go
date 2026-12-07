@@ -314,7 +314,7 @@ var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // ChiefPrefix starts the name of the machine each chief of staff runs on: one the server hosts itself,
 // so no computer can join under such a name.
-const ChiefPrefix = "chief-"
+const ChiefPrefix = "agent-"
 
 // IsChiefMachine reports whether a machine name is one the server keeps for a chief of staff.
 func IsChiefMachine(name string) bool { return strings.HasPrefix(name, ChiefPrefix) }

@@ -95,7 +95,7 @@ func (e *Ext) Owns(string) bool { return false }
 
 // Send implements extensions.Extension.
 func (e *Ext) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{}, pool.Errorf("unsupported", "message a chief of staff by its agent ID")
+	return pool.SendResult{}, pool.Errorf("unsupported", "message a persistent agent by its agent ID")
 }
 
 // Register implements extensions.Extension.
@@ -107,7 +107,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	if e.Key != "" {
 		var err error
 		if e.Default, err = e.Default.complete(e.Key); err != nil {
-			return fmt.Errorf("the server's model for chiefs of staff: %w", err)
+			return fmt.Errorf("the server's model for persistent agents: %w", err)
 		}
 	}
 	mux.HandleFunc("POST /v1/{org}/chief/create", h.Authed(e.handleCreate))
@@ -249,7 +249,7 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 	name := strings.TrimPrefix(machine, pool.ChiefPrefix)
 	c, err := e.get(org, name)
 	if err != nil {
-		return fmt.Errorf("%s is not a chief of staff here", name)
+		return fmt.Errorf("%s is not a persistent agent here", name)
 	}
 	tool := "message_slack"
 	if r.Read {
@@ -353,7 +353,7 @@ func (e *Ext) config(c chief) (Model, string, error) {
 		return c.Model, key, err
 	}
 	if e.Key == "" {
-		return Model{}, "", errors.New("this server has no model of its own for chiefs of staff; give a key with `context-drop chief edit NAME --key`")
+		return Model{}, "", errors.New("this server has no model of its own for persistent agents; give a key with `cdrop agent edit NAME --key`")
 	}
 	return e.Default, e.Key, nil
 }
@@ -364,7 +364,7 @@ func (e *Ext) e2bKey(c chief) (string, error) {
 		return e.host.Unseal(c.E2BSealed)
 	}
 	if e.E2BKey == "" {
-		return "", errors.New("this server has no E2B account for chiefs' computers; give a key with `context-drop chief edit NAME --e2b-key`")
+		return "", errors.New("this server has no E2B account for persistent agents' computers; give a key with `cdrop agent edit NAME --e2b-key`")
 	}
 	return e.E2BKey, nil
 }
@@ -526,7 +526,7 @@ func (e *Ext) unhost(org, name string) {
 	case errors.Is(err, errNoChief):
 		e.host.Unhost(org, Machine(name))
 	case err != nil:
-		e.host.Log().Warn("chief: a removed chief may still be listed", "org", org, "chief", name, "err", err)
+		e.host.Log().Warn("persistent agent: a removed persistent agent may still be listed", "org", org, "chief", name, "err", err)
 	}
 }
 
@@ -540,7 +540,7 @@ func (e *Ext) throwAway(org string, c chief) {
 		cancel()
 	}
 	if err != nil {
-		e.host.Log().Warn("chief: its computer was not thrown away", "org", org, "chief", c.Name, "err", err)
+		e.host.Log().Warn("persistent agent: its computer was not thrown away", "org", org, "chief", c.Name, "err", err)
 	}
 }
 
@@ -567,14 +567,14 @@ func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
 
 // Summary implements extensions.Summarizer, for the console.
 func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
-	out := extensions.Summary{Title: "Chiefs of Staff"}
+	out := extensions.Summary{Title: "Persistent Agents"}
 	l, err := e.list(org)
 	if err != nil {
-		out.Detail = "Could not read the org's chiefs of staff."
+		out.Detail = "Could not read the org's persistent agents."
 		return out
 	}
 	if len(l.Chiefs) == 0 {
-		out.Setup = "context-drop chief create ops"
+		out.Setup = "cdrop agent create ops"
 		return out
 	}
 	out.Connected = true

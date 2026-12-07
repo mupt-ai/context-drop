@@ -1,0 +1,75 @@
+package chief
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// A persistent agent comes with its own Slack bot, and goes with it.
+func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
+	var mu sync.Mutex
+	var bots []map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/acme/chief/create":
+			_ = json.NewEncoder(w).Encode(Status{Name: "ops", Agent: AgentID("acme", "ops")})
+		case "/v1/acme/chief/remove":
+			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+		case "/v1/acme/slack/bots":
+			var in map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			bots = append(bots, in)
+			out := map[string]any{}
+			switch in["op"] {
+			case "create":
+				out["bots"] = []bot{{AppID: "A1", Name: "ops", Agent: AgentID("acme", "ops"), InstallURL: "https://slack.com/oauth/v2/authorize?x"}}
+			case "list":
+				out["bots"] = []bot{{AppID: "A1", Name: "ops", Agent: AgentID("acme", "ops")}, {AppID: "A2", Name: "maya", Agent: "laptop/cc-1"}}
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	env := extensions.CLI{Org: func() (pool.Membership, error) {
+		return pool.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "c"}, nil
+	}}
+	run := func(args ...string) string {
+		cmd := Command(env)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out.String())
+		}
+		return out.String()
+	}
+	if out := run("create", "ops", "--no-open"); !strings.Contains(out, "https://slack.com/oauth/v2/authorize?x") {
+		t.Fatalf("create printed no install link:\n%s", out)
+	}
+	if len(bots) != 1 || bots[0]["op"] != "create" || bots[0]["name"] != "ops" || bots[0]["chief"] != "ops" {
+		t.Fatalf("bot requests %v, want one bot named for the agent and bound to it", bots)
+	}
+	run("remove", "ops")
+	if last := bots[len(bots)-1]; last["op"] != "delete" || last["name"] != "ops" || len(bots) != 3 {
+		t.Fatalf("bot requests %v, want only its own bot deleted", bots)
+	}
+
+	bots = nil
+	run("create", "ops", "--no-bot")
+	if len(bots) != 0 {
+		t.Fatalf("--no-bot made a bot: %v", bots)
+	}
+}

@@ -67,7 +67,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 		},
 	}
 	create.Flags().StringVar(&agent, "agent", "", "the agent it speaks for: machine/session, or a session here")
-	create.Flags().StringVar(&chiefName, "chief", "", "a chief of staff it speaks for, instead of an agent session")
+	create.Flags().StringVar(&chiefName, "persistent", "", "a persistent agent it speaks for (`cdrop agent`), instead of an agent session")
 	create.Flags().BoolVar(&noOpen, "no-open", false, "print the install link without opening it")
 	brought.flags(create)
 
@@ -110,7 +110,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 	}
 	restart := simple("restart NAME", "Bring a bot back, bound to an agent (default: the agent running this)", "restart", 1, "Restarted %s.")
 	restart.Flags().StringVar(&agent, "agent", "", "the agent it speaks for: machine/session, or a session here")
-	restart.Flags().StringVar(&chiefName, "chief", "", "a chief of staff it speaks for")
+	restart.Flags().StringVar(&chiefName, "persistent", "", "a persistent agent it speaks for")
 
 	list := &cobra.Command{
 		Use:   "list",

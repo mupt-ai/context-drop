@@ -161,32 +161,14 @@ cdrop agent edit | list | stop | remove NAME
 
 ### Order
 
-1. Merge #184 (bot plumbing) as it is.
-2. After #147: rename `chief` to `agent` and add `--runs` (cloud first). `agent create` provisions the bot,
-   and `agent remove` deletes it.
-3. Local runtimes and `--from`, with cleanup when the process exits, and the cloud agent's tool for it.
-4. Hold-and-deliver while offline, then stalled-prompt notices.
+Done in one change (PR #147 folded in, not merged separately): `cdrop chief` is `cdrop agent`, persistent
+agents' machines are `agent-NAME`, `agent create` makes the agent's bot and `agent remove` deletes it, and
+Slack has one setup (`slack setup`, which also takes `--app`). Internal names (the `chief` Go package, its
+`/v1/{org}/chief/…` routes, `CONTEXT_DROP_CHIEF_*`, `chief-worker`, Terraform) keep the old word, so
+deploys don't change.
 
-### Decided: bots replace the shared app (2026-12-06)
-
-Slack has one setup, the configuration token, and every Slack app an org has is a bot made from it. The
-org's front door is the bot of its `--front` agent; there is no separate org app, no `cdrop slack bots`
-command, and no one-click install of a hosted shared app.
-
-- `cdrop slack setup` stores the config token (what `slack bots enable` does now) and makes the front-door
-  bot. `cdrop slack disconnect` deletes every bot.
-- Unaddressed messages, `slack_read`, channel reads and notices move to the front-door bot.
-- Migration: an org whose own app was made by `slack setup` keeps it; the app becomes the front-door bot
-  record (same app ID, so nobody reinstalls). An org on the hosted shared app keeps working until an owner
-  runs `cdrop slack setup`; the console then says Slack needs setting up again, and the hosted app is
-  retired once no org uses it.
-
-### Bringing your own app
-
-Same setup, one more flag. `cdrop slack setup --app A0123` (front door) or `cdrop agent create maya --app
-A0123` uses an app the org already has instead of making one. The config token belongs to a person and works
-for every app that person can manage, so the server points the app at us with `apps.manifest.update`
-(events URL, scopes) after `apps.manifest.export` has read it. Slack has no API that returns an existing
-app's signing and client secrets, so the CLI asks for those two at a hidden prompt and the server seals
-them. From then on it is a bot like any other: rename, remove and routing work the same. `remove` only
-disconnects an app that was brought (it never deletes it), unless `--delete-app` is given.
+Next:
+1. Local runtimes (`--runs tmux|herdr|rex`) and `--from SESSION`, with cleanup when the process exits, and
+   the cloud agent's tool for it.
+2. Hold-and-deliver while offline, then stalled-prompt notices.
+3. The front door as the `--front` agent's bot, replacing the org app record.

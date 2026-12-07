@@ -72,11 +72,11 @@ func (c change) phrase() string {
 	case actMachineRemove:
 		return "removing " + c.subject + ", which chose whose messages it takes,"
 	case actChiefCreate:
-		return "making a chief of staff"
+		return "making a persistent agent"
 	case actChiefEdit:
-		return "changing a chief of staff"
+		return "changing a persistent agent"
 	case actChiefRemove:
-		return "removing a chief of staff"
+		return "removing a persistent agent"
 	}
 	return "this change"
 }

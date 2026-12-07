@@ -93,17 +93,17 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
-  CONTEXT_DROP_CHIEF_WORKER          the address of the chiefs' worker (chief-worker), which runs chiefs of staff
-                                     on pi-durable; unset, this server runs no chiefs
+  CONTEXT_DROP_CHIEF_WORKER          the address of the persistent agents' worker (chief-worker), which runs them
+                                     on pi-durable; unset, this server runs no persistent agents
   CONTEXT_DROP_CHIEF_WORKER_TOKEN    the secret the worker takes calls with (its CHIEF_WORKER_TOKEN)
   CONTEXT_DROP_CHIEF_API             the address the worker reaches this server at (default: the base URL)
-  CONTEXT_DROP_CHIEF_KEY             a model API key for the chiefs of orgs that bring none (unset: every
+  CONTEXT_DROP_CHIEF_KEY             a model API key for persistent agents of orgs that bring none (unset: every
                                      org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
   CONTEXT_DROP_CHIEF_PROVIDER        whose key that is, when the key does not show it
   CONTEXT_DROP_CHIEF_MODEL           the model for it (default: the provider's usual one)
   CONTEXT_DROP_CHIEF_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
-  CONTEXT_DROP_E2B_KEY               an E2B API key for chiefs' computers, for orgs that bring none
-                                     (unset: a chief has a computer only with its org's own key)
+  CONTEXT_DROP_E2B_KEY               an E2B API key for persistent agents' computers, for orgs that bring none
+                                     (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
 `
 

@@ -98,7 +98,7 @@ const maxPending = 200
 var errNoChange = errors.New("no change")
 
 // errNoChief is a chief that is not there, or no longer.
-var errNoChief = errors.New("no such chief of staff")
+var errNoChief = errors.New("no such persistent agent")
 
 func (e *Ext) all(org string) (orgState, error) {
 	var st orgState

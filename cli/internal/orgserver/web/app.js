@@ -118,11 +118,11 @@ const CONNECTIONS = {
     does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
     runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"], ["Query or change anything", "cdrop linear api 'query { teams { nodes { key name } } }'"]],
   },
-  "Chiefs of Staff": {
-    about: "Agents on the server that are always on, for the org or for one person. People message them on Slack, and they answer with their own tools.", logo: "pi", docs: DOCS + "chief-of-staff",
-    does: ["A DM to the app, or a mention, goes to a chief of staff when no agent is waiting on that person.", "Each one reads and messages only the machines, people, and channels it was given."],
-    runs: [["Make one for the org", "context-drop chief create ops"], ["Make your own", "context-drop chief create mine --personal"]],
-    stop: "Remove", off: "Every chief of staff in the org is removed, with its conversation and its computer.",
+  "Persistent Agents": {
+    about: "Agents on the server that are always on, for the org or for one person. People message them on Slack, and they answer with their own tools.", logo: "pi", docs: DOCS + "persistent-agents",
+    does: ["A DM to the app, or a mention, goes to a persistent agent when no agent is waiting on that person.", "Each one reads and messages only the machines, people, and channels it was given."],
+    runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
+    stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
   },
 };
 
@@ -1921,8 +1921,8 @@ const CHANGES = {
   "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
   "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
-  "chief.create": ["make a chief of staff", " for "], "chief.edit": ["change a chief of staff", " for "],
-  "chief.remove": ["remove a chief of staff", " from "],
+  "chief.create": ["make a persistent agent", " for "], "chief.edit": ["change a persistent agent", " for "],
+  "chief.remove": ["remove a persistent agent", " from "],
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.

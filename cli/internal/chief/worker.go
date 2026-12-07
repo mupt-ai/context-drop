@@ -84,7 +84,7 @@ type workerError struct {
 }
 
 func (e *workerError) Error() string {
-	return fmt.Sprintf("the chiefs' worker answered %d: %s", e.Status, e.Message)
+	return fmt.Sprintf("the persistent agents' worker answered %d: %s", e.Status, e.Message)
 }
 
 func (e *workerError) Is(target error) bool { return e.Written && target == extensions.ErrWritten }
@@ -118,18 +118,18 @@ func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 	if u, err := url.Parse(e.Worker); err == nil && strings.HasSuffix(u.Hostname(), ".run.app") {
 		tok, err := e.identity(ctx, u.Scheme+"://"+u.Host)
 		if err != nil {
-			return fmt.Errorf("signing in to the chiefs' worker: %w", err)
+			return fmt.Errorf("signing in to the persistent agents' worker: %w", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	res, err := e.httpClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("the chiefs' worker did not answer: %w", err)
+		return fmt.Errorf("the persistent agents' worker did not answer: %w", err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 	if err != nil {
-		return fmt.Errorf("the chiefs' worker did not finish answering: %w", err)
+		return fmt.Errorf("the persistent agents' worker did not finish answering: %w", err)
 	}
 	if res.StatusCode != http.StatusOK {
 		var fail struct {

@@ -102,4 +102,4 @@ For another agent on this machine, `send --file` is enough. Anyone with the link
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.contextdrop.dev/cli).
 - Slack setup and routing: [Slack guide](https://docs.contextdrop.dev/slack).
-- An agent on a machine named `chief-…` in `list` is a chief of staff: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Chief of staff guide](https://docs.contextdrop.dev/chief-of-staff).
+- An agent on a machine named `agent-…` in `list` is a persistent agent: an agent on the server that answers for the org's Slack app, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Persistent agent guide](https://docs.contextdrop.dev/persistent-agents).

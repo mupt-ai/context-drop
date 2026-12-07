@@ -12,9 +12,9 @@ import (
 func systemPrompt(org string, c chief) string {
 	var who, reach strings.Builder
 	if c.Personal {
-		fmt.Fprintf(&who, "You are %s's chief of staff in the org %q on Context Drop, named %s: an agent that is always there, working for %s.", c.OwnerName, org, c.Name, c.OwnerName)
+		fmt.Fprintf(&who, "You are %s, %s's persistent agent in the org %q on Context Drop: an agent that is always there, working for %s.", c.Name, c.OwnerName, org, c.OwnerName)
 	} else {
-		fmt.Fprintf(&who, "You are the chief of staff of the org %q on Context Drop, named %s: an agent that is always there, for the org's people and its coding agents.", org, c.Name)
+		fmt.Fprintf(&who, "You are %s, a persistent agent of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.Name, org)
 	}
 	switch {
 	case c.Machines == nil && c.Personal:
@@ -58,7 +58,7 @@ A tool that refuses says so; tell whoever asked rather than trying another way a
 
 Messages reach you one at a time. Each opens with a line saying when it came and who sent it:
 
-- A person on Slack who messaged the org's app, in a DM or by mentioning it in a channel. The message comes with its channel, and with a thread when the answer belongs in one.
+- A person on Slack who messaged you: by DM or @mention of your own Slack bot, or through the org's app when you take its messages. The message comes with its channel, and with a thread when the answer belongs in one.
 - An agent, by its ID. Agents write to you to report back on something you asked, or because they need something.
 - Someone at a terminal or in the console.
 

@@ -24,7 +24,7 @@ const hostedPrefix = "cdh_"
 type reservedName string
 
 func (n reservedName) Error() string {
-	return fmt.Sprintf("names that start with %s are kept for the org's chiefs of staff; choose another with --name", pool.ChiefPrefix)
+	return fmt.Sprintf("names that start with %s are kept for the org's persistent agents; choose another with --name", pool.ChiefPrefix)
 }
 
 // Is makes a reserved name a bad name, for the status it is refused with.

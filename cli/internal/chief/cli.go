@@ -16,14 +16,14 @@ import (
 // Command is `context-drop chief`.
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "chief",
-		Short: "Give the org, or yourself, a chief of staff: an agent that is always on, on the server",
-		Long: "A chief of staff is an agent the org's server keeps running: it remembers its\n" +
+		Use:   "agent",
+		Short: "Give the org, or yourself, a persistent agent: always on, with its own Slack bot",
+		Long: "A persistent agent is an agent the org's server keeps running, with a Slack bot of its own: it remembers its\n" +
 			"conversation. It reads and messages the org's agents, answers people on Slack, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
 			"what it is given: its machines, who it messages, its Slack channels, and its tools.\n\n" +
 			"Once made it is an agent like any other: `context-drop list` shows it, `read` shows what it did, and\n" +
-			"`context-drop send chief-NAME/pi-… \"…\"` messages it. People reach it by messaging the org's Slack app.",
+			"`cdrop send agent-NAME/pi-… \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
 	}
 	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), removeCommand(env))
 	return cmd
@@ -50,7 +50,7 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	if edit {
 		fs.StringSliceVar(&f.allow, "allow", nil, "tools to give back")
 	}
-	fs.BoolVar(&f.front, "front", false, "take what people say to the org's Slack app (default: the org's first chief does)")
+	fs.BoolVar(&f.front, "front", false, "take what people say to the org's Slack app (default: the org's first persistent agent does)")
 	fs.BoolVar(&f.sandbox, "sandbox", true, "give it a computer of its own, an E2B sandbox (--sandbox=false for none)")
 	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key for its computer (default: the server's)")
 }
@@ -103,7 +103,7 @@ func post(cmd *cobra.Command, c pool.Client, path string, in Settings) (Status, 
 	err := c.Post(cmd.Context(), path, in, &st)
 	var perr *pool.Error
 	if errors.As(err, &perr) && perr.Code == "key_required" && extensions.StdinIsTerminal(cmd) {
-		fmt.Fprintln(cmd.ErrOrStderr(), "A chief of staff needs a model. Paste an API key from Anthropic, OpenAI, Google, or OpenRouter.")
+		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, or OpenRouter.")
 		if in.Key, err = extensions.ReadSecret(cmd, bufio.NewReader(cmd.InOrStdin()), "API key: "); err != nil {
 			return st, err
 		}
@@ -117,19 +117,21 @@ func post(cmd *cobra.Command, c pool.Client, path string, in Settings) (Status, 
 
 func createCommand(env extensions.CLI) *cobra.Command {
 	var f flags
-	var personal bool
+	var personal, noBot, noOpen bool
 	cmd := &cobra.Command{
 		Use:   "create NAME",
-		Short: "Make a chief of staff for the org, or for yourself",
-		Long: "Makes a chief of staff named NAME. With --personal it works for you: it hears from you, messages only you\n" +
+		Short: "Make a persistent agent for the org, or for yourself",
+		Long: "Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
-			"On a server with a model of its own for chiefs, that is all. Otherwise you bring the model: an API key from\n" +
+			"On a server with a model of its own for persistent agents, that is all. Otherwise you bring the model: an API key from\n" +
 			"Anthropic, OpenAI, Google, or OpenRouter (--key, or paste it when asked), or any OpenAI-compatible endpoint\n" +
-			"(--base-url, --model, --key). The server tries the model first, and keeps the key sealed.",
-		Example: "  context-drop chief create ops\n" +
-			"  context-drop chief create sam --personal\n" +
-			"  context-drop chief create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent",
+			"(--base-url, --model, --key). The server tries the model first, and keeps the key sealed.\n\n" +
+			"It gets a Slack bot of its own named NAME, which people @mention, DM, and invite to channels: approve its\n" +
+			"install in Slack with one click (--no-bot for none). That needs the org's Slack set up (`cdrop slack setup`).",
+		Example: "  cdrop agent create ops\n" +
+			"  cdrop agent create sam --personal\n" +
+			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)
@@ -149,25 +151,77 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			if st.Personal {
 				whose = st.Owner + "'s"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Made %s chief of staff %s in org %s: %s, on %s.\n", whose, st.Name, m.Org, st.Agent, st.Model.Model)
+			fmt.Fprintf(cmd.OutOrStdout(), "Made %s persistent agent %s in org %s: %s, on %s.\n", whose, st.Name, m.Org, st.Agent, st.Model.Model)
 			describe(cmd.ErrOrStderr(), st)
+			if !noBot {
+				makeBot(cmd, c, st.Name, !noOpen)
+			}
 			return nil
 		},
 	}
 	f.add(cmd, false)
 	cmd.Flags().BoolVar(&personal, "personal", false, "make it yours: it works for you, not the org")
+	cmd.Flags().BoolVar(&noBot, "no-bot", false, "make it without a Slack bot of its own")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the bot's install link without opening it")
 	return cmd
+}
+
+// bot is a Slack bot as `slack/bots` returns it. The slack extension speaks for persistent agents, so this
+// package names its fields rather than importing it.
+type bot struct {
+	AppID      string `json:"app_id"`
+	Name       string `json:"name"`
+	Agent      string `json:"agent"`
+	Installed  bool   `json:"installed"`
+	InstallURL string `json:"install_url"`
+}
+
+// makeBot gives a persistent agent its own Slack bot, named for it, and opens its install link. A bot
+// that can't be made doesn't undo the agent: it says how to make it later.
+func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
+	errOut := cmd.ErrOrStderr()
+	var out struct{ Bots []bot }
+	err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "create", "name": name, "chief": name}, &out)
+	if err != nil || len(out.Bots) == 0 {
+		fmt.Fprintf(errOut, "It has no Slack bot yet (%v). Once Slack is set up (`cdrop slack setup`), make it one with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
+		return
+	}
+	b := out.Bots[0]
+	if b.Installed {
+		fmt.Fprintf(errOut, "Its Slack bot %q is installed: people @mention or DM it.\n", b.Name)
+		return
+	}
+	fmt.Fprintf(errOut, "Approve its Slack bot %q in Slack (the link expires in 30 minutes):\n", b.Name)
+	extensions.ShowLink(cmd, b.InstallURL, open)
+}
+
+// removeBots deletes the Slack bots that speak for a persistent agent.
+func removeBots(cmd *cobra.Command, c pool.Client, agent string) {
+	var out struct{ Bots []bot }
+	if err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "list"}, &out); err != nil {
+		return // no Slack, so no bots
+	}
+	for _, b := range out.Bots {
+		if b.Agent != agent {
+			continue
+		}
+		if err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "delete", "name": b.Name}, nil); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Its Slack bot %q is still there (%v); `cdrop slack bots delete %s` removes it.\n", b.Name, err, b.Name)
+			continue
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "Deleted its Slack bot %q.\n", b.Name)
+	}
 }
 
 func editCommand(env extensions.CLI) *cobra.Command {
 	var f flags
 	cmd := &cobra.Command{
 		Use:   "edit NAME",
-		Short: "Change what a chief of staff is given",
-		Long:  "Changes a chief of staff. Only the flags given change; it starts again with them before its next message.",
-		Example: "  context-drop chief edit ops --channels all\n" +
-			"  context-drop chief edit ops --deny bash --allow message_agent\n" +
-			"  context-drop chief edit sam --people org --machines all",
+		Short: "Change what a persistent agent is given",
+		Long:  "Changes a persistent agent. Only the flags given change; it starts again with them before its next message.",
+		Example: "  cdrop agent edit ops --channels all\n" +
+			"  cdrop agent edit ops --deny bash --allow message_agent\n" +
+			"  cdrop agent edit sam --people org --machines all",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, _, err := env.Client(cmd)
@@ -182,7 +236,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Changed chief of staff %s.\n", st.Name)
+			fmt.Fprintf(cmd.OutOrStdout(), "Changed persistent agent %s.\n", st.Name)
 			describe(cmd.ErrOrStderr(), st)
 			return nil
 		},
@@ -195,7 +249,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "Show the org's chiefs of staff and what each was given",
+		Short: "Show the org's persistent agents and what each was given",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
@@ -212,7 +266,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 			out := cmd.OutOrStdout()
 			switch {
 			case len(l.Chiefs) == 0:
-				fmt.Fprintf(out, "Org %s has no chief of staff. Make one with `context-drop chief create NAME`.\n", m.Org)
+				fmt.Fprintf(out, "Org %s has no persistent agent. Make one with `cdrop agent create NAME`.\n", m.Org)
 				return nil
 			}
 			for i, st := range l.Chiefs {
@@ -238,18 +292,19 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "remove NAME",
 		Aliases: []string{"rm"},
-		Short:   "Remove a chief of staff, and throw its computer away",
-		Long:    "Removes a chief of staff and throws its computer away. Its conversation is kept, for a chief made again under the same name, unless --forget.",
+		Short:   "Remove a persistent agent, and throw its computer away",
+		Long:    "Removes a persistent agent, deletes its Slack bot, and throws its computer away. Its conversation is kept, for a persistent agent made again under the same name, unless --forget.",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
 			if err := c.Post(cmd.Context(), "chief/remove", map[string]any{"name": args[0], "forget": forget}, nil); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Removed chief of staff %s.\n", args[0])
+			fmt.Fprintf(cmd.ErrOrStderr(), "Removed persistent agent %s.\n", args[0])
+			removeBots(cmd, c, AgentID(m.Org, args[0]))
 			return nil
 		},
 	}
