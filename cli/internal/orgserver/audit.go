@@ -49,7 +49,9 @@ const (
 	evSignIn          = "console.signin"   // actor opened the console
 	evConnected       = "connection.added" // target is Slack or Linear; detail its workspace
 	evDisconnected    = "connection.removed"
-	evMessage         = "message" // actor sent target a message; detail is its kind, and whether it was refused
+	evModDeployed     = "mod.deployed" // actor replaced the mod target in the console
+	evModRemoved      = "mod.removed"  // actor removed the mod target in the console
+	evMessage         = "message"      // actor sent target a message; detail is its kind, and whether it was refused
 	joinedByInvite    = "invite"
 	joinedByApproval  = "approval"
 	joinedByInit      = "init"
