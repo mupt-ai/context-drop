@@ -2136,13 +2136,13 @@ function renderPersonal() {
       el("td", { class: "muted wide" }, p.used ? "Used " + since(p.used) : "Never Used"),
       el("td", { class: "num" }, el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDisconnectPersonal(p) }, "Remove")));
   });
-  box.replaceChildren(el("div", { class: "conn" },
-    el("div", { class: "conn-head" },
-      icon("bot", "icon conn-logo"),
-      el("h2", {}, "Personal Agents"),
-      el("div", { class: "conn-links" },
-        el("a", { class: "docs", href: DOCS + "personal-agents", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out")),
-        el("button", { type: "button", class: "btn ghost sm", onclick: newPersonalLink }, "New Link"))),
+  box.replaceChildren(el("div", { class: "conn-open" },
+    el("div", { class: "conn-top" },
+      el("span", { class: "conn-mark" }, icon("bot", "icon conn-logo")),
+      el("div", { class: "conn-name" }, el("h2", {}, "Personal Agents")),
+      el("div", { class: "conn-acts" },
+        el("a", { class: "btn outline sm", href: DOCS + "personal-agents", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out")),
+        el("button", { type: "button", class: "btn outline sm", onclick: newPersonalLink }, "New Link"))),
     el("p", { class: "conn-about" }, "Muse, Claude, and other assistants, connected as you. You choose what each one reads and whether it messages agents."),
     copyRow(state.mcp_url, "Add this as a connector in your assistant, then approve it here"),
     rows.length ? el("table", { class: "personal" }, el("tbody", {}, rows)) : null));

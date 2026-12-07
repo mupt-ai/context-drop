@@ -575,10 +575,10 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-off p { flex: 1 1 240px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
 /* Personal agents, above the connections. */
 #personal { margin-bottom: 16px; }
-.conn .personal { margin-top: 12px; border-top: 1px solid hsl(var(--border)); }
-.conn .personal td:first-child { padding-left: 0; }
-.conn .personal td:last-child { padding-right: 0; }
-.conn .personal .select.sm select { width: 172px; }
+.conn-open .personal { margin-top: 12px; border-top: 1px solid hsl(var(--border)); }
+.conn-open .personal td:first-child { padding-left: 0; }
+.conn-open .personal td:last-child { padding-right: 0; }
+.conn-open .personal .select.sm select { width: 172px; }
 .choices { display: grid; margin: 0; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; text-align: left; }
 .choice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-bottom: 1px solid hsl(var(--border)); cursor: pointer; }
 .choice:last-child { border-bottom: 0; }
@@ -657,7 +657,7 @@ dialog.intro-dialog { max-width: 680px; }
   /* Under 16px, phones zoom the page when a field takes focus. */
   .input, .select select, .select .select-button { font-size: 16px; }
   .select.sm select, .select.sm .select-button { width: 112px; font-size: 16px; }
-  .conn .personal .select.sm select { width: 188px; }
+  .conn-open .personal .select.sm select { width: 188px; }
   .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(6), .agents td:nth-child(6), .agent-id .chip { display: none; }
   .agents thead th:nth-child(1) { width: 52%; }
   .agents thead th:nth-child(5) { width: auto; }
