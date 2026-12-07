@@ -154,6 +154,7 @@ In the console, an owner removes any machine and a member the ones they added.
 An org started with `init` has no people in it, and its machines change it freely. Once the org has an owner (the first person to open its console with `cdrop web`, or whoever created it there), these changes from a machine need an owner's approval:
 
 - connecting or disconnecting Slack or Linear (`slack setup`, `slack install`, `slack uninstall`, `linear install`, `linear uninstall`);
+- making, changing, or removing the org's persistent agents (`agent create`, `edit`, `remove`); a personal one is its person's to change, with no approval;
 - deploying a mod (`deploy`);
 - removing a machine that chose whose messages it takes (`machines rm` of an `--accept mine` or `none` machine that is not its owner's).
 
@@ -195,6 +196,10 @@ The tools come from `cdrop mcp`, an MCP server on standard input and output that
 ### Linear
 
 `cdrop linear install | status | read ISSUE | api QUERY | uninstall`. See the [Linear guide](/linear).
+
+### Persistent agents
+
+`cdrop agent create NAME | edit NAME | list | remove NAME` makes agents the org's server keeps running: one for the org, or one for you (`--personal`), each given its machines (`--machines`), who it messages (`--people`), its Slack channels (`--channels`), its tools (`--deny`, `--allow`), and a computer of its own (`--sandbox`). Each gets its own Slack bot, which people @mention and DM (`--no-bot` for none), and `remove` deletes it. See the [persistent agent guide](/persistent-agents).
 
 ### Slack
 

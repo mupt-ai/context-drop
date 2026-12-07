@@ -96,6 +96,15 @@ type receipt struct {
 	slow                 bool
 	ext, message, conv   string
 	chat                 string
+	// withSlow is set for a receipt named slow because another agent is slow to take in the same
+	// message.
+	withSlow bool
+}
+
+// due is a receipt due a check, and when it was due.
+type due struct {
+	receipt
+	next int64
 }
 
 // watchReceipts checks receipts as they come due, until ctx ends.
@@ -124,10 +133,6 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		}
 		return
 	}
-	type due struct {
-		receipt
-		next int64
-	}
 	var found []due
 	for rows.Next() {
 		var d due
@@ -138,6 +143,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		}
 	}
 	rows.Close()
+	found = s.withSlow(ctx, now, found)
 	// Claim each before checking it, so servers sharing the database don't check one twice.
 	byAgent := map[[2]string][]receipt{}
 	var order [][2]string
@@ -168,7 +174,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 		limit <- struct{}{}
 		go func() {
 			defer func() { <-limit; wg.Done() }()
-			for _, r := range s.checkAgent(ctx, k[0], k[1], byAgent[k]) {
+			for _, r := range s.checkAgent(ctx, now, k[0], k[1], byAgent[k]) {
 				mu.Lock()
 				heard[[2]string{r.ext, k[0]}] = append(heard[[2]string{r.ext, k[0]}], r.Receipt)
 				mu.Unlock()
@@ -185,6 +191,61 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	}
 }
 
+// sameDelivery is how soon after one agent got a message another may have got it and still have got
+// it with the first: the agents in a thread are reached at once, moments apart.
+func sameDelivery() time.Duration { return 10 * receiptEvery }
+
+// withSlow adds to the receipts found the ones to name slow with them: where an agent is slow to take
+// in a message, the other agents that got it with that one and have yet to take it in, whether due a
+// check now or not. Their checks can fall in different passes; this way the conversation hears about
+// them all in one notice. An agent handed the message later is judged on its own wait.
+func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due {
+	type msg struct{ org, ext, message string }
+	by := map[msg]int64{} // the latest an agent may have got the message and be named with the slow one
+	var msgs []msg
+	for _, d := range found {
+		k := msg{d.org, d.ext, d.message}
+		if d.slow || d.ext == "" || d.message == "" || now.Sub(time.UnixMilli(d.sent)) <= readSlow {
+			continue
+		}
+		until := d.sent + sameDelivery().Milliseconds()
+		if cur, ok := by[k]; !ok {
+			msgs = append(msgs, k)
+			by[k] = until
+		} else if until > cur {
+			by[k] = until
+		}
+	}
+	if len(msgs) == 0 {
+		return found
+	}
+	have := map[string]bool{}
+	for i := range found {
+		d := &found[i]
+		have[d.id] = true
+		if until, ok := by[msg{d.org, d.ext, d.message}]; ok && !d.slow && d.sent <= until {
+			d.withSlow = true
+		}
+	}
+	for _, k := range msgs {
+		rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, ext, message, conv, chat
+			FROM receipts WHERE org = ? AND ext = ? AND message = ? AND state = '' AND slow = 0 AND sent <= ?`, k.org, k.ext, k.message, by[k])
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var d due
+			if rows.Scan(&d.id, &d.org, &d.agent, &d.body, &d.delivered, &d.sent, &d.next, &d.ext, &d.message, &d.conv, &d.chat) == nil && !have[d.id] {
+				have[d.id] = true
+				d.withSlow = true
+				found = append(found, d)
+			}
+		}
+		rows.Close()
+	}
+	return found
+}
+
 // told is a receipt an extension hears about.
 type told struct {
 	ext string
@@ -193,7 +254,7 @@ type told struct {
 
 // checkAgent asks an agent's machine whether the agent has taken in its receipts' messages, records
 // what it says, and returns what the extensions that delivered them should hear.
-func (s *Server) checkAgent(ctx context.Context, org, agent string, rs []receipt) []told {
+func (s *Server) checkAgent(ctx context.Context, now time.Time, org, agent string, rs []receipt) []told {
 	machine, session, ok := pool.SplitID(agent)
 	if !ok {
 		return nil
@@ -213,7 +274,8 @@ func (s *Server) checkAgent(ctx context.Context, org, agent string, rs []receipt
 	var out []told
 	status := ""
 	for i, r := range rs {
-		waited := time.Since(time.UnixMilli(r.sent))
+		// Waited as of the pass, as withSlow judged it: a receipt is slow, or not, the same way in both.
+		waited := now.Sub(time.UnixMilli(r.sent))
 		switch {
 		case perr == nil && i < len(seen.At) && seen.At[i] > 0:
 			out = append(out, s.settle(r, receiptRead, seen.At[i])...)
@@ -222,7 +284,7 @@ func (s *Server) checkAgent(ctx context.Context, org, agent string, rs []receipt
 			out = append(out, s.settle(r, receiptEnded, 0)...)
 		case perr != nil && perr.Code == "unsupported", waited > receiptWatched:
 			s.settle(r, receiptUnknown, 0)
-		case !r.slow && r.ext != "" && waited > readSlow:
+		case !r.slow && r.ext != "" && (waited > readSlow || r.withSlow):
 			if status == "" {
 				status = s.agentStatus(org, agent)
 			}

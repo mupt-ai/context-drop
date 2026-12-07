@@ -552,6 +552,7 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 /* The way out, apart from everything else. */
 .conn-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
 .conn-off p { flex: 1 1 240px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+#dialog-body .form > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* Dialog */
 dialog { width: calc(100% - 32px); max-width: 520px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); color: inherit; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }

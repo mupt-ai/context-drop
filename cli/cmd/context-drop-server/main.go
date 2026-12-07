@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"contextdrop.dev/context-drop/internal/llm"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -16,12 +15,15 @@ import (
 	"syscall"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/llm"
+
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
 )
@@ -91,6 +93,18 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
+  CONTEXT_DROP_AGENTS_WORKER          the address of the persistent agents' worker (agents-worker), which runs them
+                                     on pi-durable; unset, this server runs no persistent agents
+  CONTEXT_DROP_AGENTS_WORKER_TOKEN    the secret the worker takes calls with (its AGENTS_WORKER_TOKEN)
+  CONTEXT_DROP_AGENTS_API             the address the worker reaches this server at (default: the base URL)
+  CONTEXT_DROP_AGENTS_KEY             a model API key for persistent agents of orgs that bring none (unset: every
+                                     org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
+  CONTEXT_DROP_AGENTS_PROVIDER        whose key that is, when the key does not show it
+  CONTEXT_DROP_AGENTS_MODEL           the model for it (default: the provider's usual one)
+  CONTEXT_DROP_AGENTS_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
+  CONTEXT_DROP_E2B_KEY               an E2B API key for persistent agents' computers, for orgs that bring none
+                                     (unset: an agent has a computer only with its org's own key)
+  CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
 `
 
 func wantsHelp(args []string) bool {
@@ -140,9 +154,22 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startCleanup(ctx, store, cfg)
-	go orgs.Run(ctx)
+	ran := make(chan struct{})
+	go func() {
+		orgs.Run(ctx)
+		close(ran)
+	}()
 
-	return serve(ctx, httpServer, cfg, onTailnet...)
+	err = serve(ctx, httpServer, cfg, onTailnet...)
+	// The org server puts away what it was in the middle of, such as a persistent agent's conversation,
+	// before the process goes; a server told to stop is given seconds, so it is not waited on for long.
+	stop()
+	select {
+	case <-ran:
+	case <-time.After(8 * time.Second):
+		slog.Warn("stopped before the org server had put everything away")
+	}
+	return err
 }
 
 // listening is a listener the server serves beside its main one, and what it serves there.
@@ -268,8 +295,21 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		return nil, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
-	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model)})
+	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model),
+		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1"})
+	s.Loopback = loopback(cfg.Addr)
+	s.Extensions = append(s.Extensions, newAgents(cfg))
 	return s, nil
+}
+
+// newAgents is the extension that runs orgs' persistent agents, which an org has none of until it makes one.
+func newAgents(cfg config.ServerConfig) *persistent.Ext {
+	agentsAPI := cfg.AgentsAPI
+	if agentsAPI == "" {
+		agentsAPI = cfg.BaseURL
+	}
+	return &persistent.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
+		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

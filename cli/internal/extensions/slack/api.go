@@ -344,3 +344,107 @@ func UpdateApp(ctx context.Context, base, configToken, appID string, manifest ma
 	_, err = Client{Token: configToken, Base: base}.Call(ctx, "apps.manifest.update", map[string]any{"app_id": appID, "manifest": string(raw)})
 	return err
 }
+
+// ExportApp reads an app's manifest, for an app the configuration token's owner can manage.
+func ExportApp(ctx context.Context, base, configToken, appID string) (map[string]any, error) {
+	resp, err := Client{Token: configToken, Base: base}.Call(ctx, "apps.manifest.export", map[string]any{"app_id": appID})
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Manifest map[string]any `json:"manifest"`
+	}
+	if err := json.Unmarshal(resp, &out); err != nil {
+		return nil, err
+	}
+	if out.Manifest == nil {
+		return nil, errors.New("slack apps.manifest.export returned no manifest")
+	}
+	return out.Manifest, nil
+}
+
+// Adopt points an app someone brought at the server, keeping the rest of its manifest: ours fills in
+// where events go, the OAuth redirect, the events it subscribes to, the scopes it asks for (added to
+// its own), and a bot user if it has none. ours is the manifest the server would have made, events
+// included.
+func Adopt(theirs, ours map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range theirs {
+		out[k] = v
+	}
+	sub := func(m map[string]any, k string) map[string]any {
+		if v, ok := m[k].(map[string]any); ok {
+			c := map[string]any{}
+			for k2, v2 := range v {
+				c[k2] = v2
+			}
+			m[k] = c
+			return c
+		}
+		c := map[string]any{}
+		m[k] = c
+		return c
+	}
+	union := func(a, b any) []string {
+		var out []string
+		seen := map[string]bool{}
+		for _, l := range []any{a, b} {
+			switch l := l.(type) {
+			case []any:
+				for _, s := range l {
+					if s, ok := s.(string); ok && !seen[s] {
+						seen[s] = true
+						out = append(out, s)
+					}
+				}
+			case []string:
+				for _, s := range l {
+					if !seen[s] {
+						seen[s] = true
+						out = append(out, s)
+					}
+				}
+			}
+		}
+		return out
+	}
+	oursOAuth, _ := ours["oauth_config"].(map[string]any)
+	oursScopes, _ := oursOAuth["scopes"].(map[string]any)
+	oauth := sub(out, "oauth_config")
+	oauth["redirect_urls"] = union(oauth["redirect_urls"], oursOAuth["redirect_urls"])
+	scopes := sub(oauth, "scopes")
+	for _, kind := range []string{"bot", "user"} {
+		if s := union(scopes[kind], oursScopes[kind]); len(s) > 0 {
+			scopes[kind] = s
+		}
+	}
+	features := sub(out, "features")
+	if _, ok := features["bot_user"]; !ok {
+		oursFeatures, _ := ours["features"].(map[string]any)
+		features["bot_user"] = oursFeatures["bot_user"]
+	}
+	settings := sub(out, "settings")
+	settings["socket_mode_enabled"] = false
+	oursSettings, _ := ours["settings"].(map[string]any)
+	oursSub, _ := oursSettings["event_subscriptions"].(map[string]any)
+	es := sub(settings, "event_subscriptions")
+	es["request_url"] = oursSub["request_url"]
+	es["bot_events"] = union(es["bot_events"], oursSub["bot_events"])
+	return out
+}
+
+// Rename sets the name an app has in Slack, and its bot user's, in a manifest.
+func Rename(m map[string]any, name string) map[string]any {
+	d, _ := m["display_information"].(map[string]any)
+	if d == nil {
+		d = map[string]any{}
+	}
+	d["name"] = name
+	m["display_information"] = d
+	if f, ok := m["features"].(map[string]any); ok {
+		if bu, ok := f["bot_user"].(map[string]any); ok {
+			bu["display_name"] = name
+		}
+	}
+	return m
+}

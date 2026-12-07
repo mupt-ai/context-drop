@@ -1,0 +1,68 @@
+// What the org server sends the worker (internal/persistent/worker.go has the other side).
+import type { Schema } from "@earendil-works/pi-schema";
+
+/** The model an agent thinks with. */
+export interface Model {
+	provider: string;
+	model: string;
+	base_url?: string;
+}
+
+/** A tool as the server describes it: JSON Schema parameters, and whether a cut-off call may run again. */
+export interface ToolSpec {
+	name: string;
+	description: string;
+	schema?: Schema;
+	safe?: boolean;
+}
+
+/** The E2B account an agent's own computer is in, or why the server has no key for it. */
+export interface Computer {
+	key?: string;
+	template?: string;
+	error?: string;
+}
+
+/** Which agent a call is about. */
+export interface Agent {
+	org: string;
+	agent: string;
+}
+
+/** How the worker reaches the org server as an agent. */
+export interface Server {
+	api: string;
+	org: string;
+	token: string;
+}
+
+export interface TurnRequest extends Agent, Server {
+	id: string;
+	text: string;
+	model: Model;
+	key: string;
+	system?: string;
+	tools?: ToolSpec[];
+	computer?: Computer;
+}
+
+export interface ReadRequest extends Agent, Server {
+	model: Model;
+	limit?: number;
+}
+
+export interface CheckRequest {
+	model: Model;
+	key: string;
+}
+
+/** A line of a transcript, as `context-drop read` shows it. */
+export interface Line {
+	role: "user" | "assistant" | "tool" | "error" | "compacted";
+	text?: string;
+	time?: string;
+	name?: string;
+	input?: string;
+	result?: string;
+	failed?: boolean;
+}

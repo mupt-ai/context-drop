@@ -38,6 +38,8 @@ type fakeMachine struct {
 	// without predates seen calls. taken is what each agent has taken in, by a part of each message.
 	confirms bool
 	taken    map[string][]string
+	// answers is what its agents say back to a message, a moment after getting it.
+	answers string
 }
 
 // takeIn has an agent take in the messages holding text.
@@ -111,6 +113,11 @@ func (f *fakeMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResul
 		return pool.SendResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
 	f.sent = append(f.sent, in)
+	if f.answers != "" {
+		now := time.Now().UTC()
+		f.entries = append(f.entries, pool.Entry{Type: "user", Text: in.Text, From: in.From, Time: now.Format(time.RFC3339Nano)},
+			pool.Entry{Type: "assistant", Text: f.answers, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+	}
 	res := pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}
 	if f.confirms {
 		res.At = time.Now().UnixMilli()
@@ -128,6 +135,8 @@ type org struct {
 	srv    *httptest.Server
 	token  string
 	cancel []context.CancelFunc
+	// stop shuts the server down, as the test's end does.
+	stop func()
 }
 
 // testStore opens a store for a test: SQLite, or a fresh Postgres database on the server
@@ -186,16 +195,22 @@ func newOrgOn(t *testing.T, store *Store, exts ...extensions.Extension) *org {
 	mux := http.NewServeMux()
 	s.Register(mux)
 	o := &org{t: t, server: s, srv: httptest.NewServer(mux)}
-	s.PublicURL = o.srv.URL
+	s.PublicURL, s.Loopback, s.HostedScan = o.srv.URL, o.srv.URL, 20*time.Millisecond
 	ctx, stop := context.WithCancel(context.Background())
-	go s.Run(ctx)
-	t.Cleanup(func() {
+	stopped := make(chan struct{})
+	go func() {
+		s.Run(ctx)
+		close(stopped)
+	}()
+	o.stop = sync.OnceFunc(func() {
 		for _, c := range o.cancel {
 			c()
 		}
-		o.srv.Close()
 		stop()
+		<-stopped
+		o.srv.Close()
 	})
+	t.Cleanup(o.stop)
 	if len(store.Orgs()) > 0 { // a second server on a shared store: the org exists
 		return o
 	}

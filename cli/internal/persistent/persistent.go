@@ -1,0 +1,603 @@
+// Package persistent gives an org persistent agents: agents that are always there, on the server rather than
+// on anyone's computer. An org has none until someone makes one.
+//
+// A persistent agent works for the org or for one person. Whoever makes it chooses what it is given: the
+// machines whose agents it reads and messages, whether it messages anyone in the org or only its person,
+// the Slack channels it posts in and reads, its tools, and whether it has a computer of its own (an E2B
+// sandbox). Each thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
+// org, `agent-<name>/pi-…`, listed, read, and messaged like any other. What people say to the org's
+// Slack app goes to one: a DM to the person's own persistent agent when they have one, and anything else to the
+// org's front persistent agent. It reaches the org only through its tools, each checked here against what it was
+// given, and people hear from it only when it calls one that messages them.
+//
+// Nothing else in the server knows about persistent agents. They are hosted through the Extension interface, take
+// what people say through extensions.Fronter, are limited through extensions.Limiter, and live in
+// presence as machines the server hosts.
+package persistent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// Name is the extension's name and the start of its routes.
+const Name = "agents"
+
+// Machine is the machine a persistent agent runs on, which the server hosts.
+func Machine(name string) string { return pool.AgentPrefix + name }
+
+// Session is the ID of a persistent agent on its machine. It stays the same for as long as the persistent agent exists,
+// whatever happens to the host underneath.
+func Session(org, name string) string { return agents.MakeID(agents.Pi, Name+"/"+org+"/"+name) }
+
+// AgentID is a persistent agent as the org's agents and people name it.
+func AgentID(org, name string) string { return Machine(name) + "/" + Session(org, name) }
+
+// Ext runs the persistent agents of every org.
+type Ext struct {
+	// Default is the model for persistent agents whose org brings no key of its own, and Key its key. Without a
+	// key, every org brings its own.
+	Default Model
+	Key     string
+	// E2BKey is the E2B account persistent agents' computers are made in, for orgs that bring no E2B key; empty
+	// when the server has none. E2BTemplate is the template they are made from; empty is E2B's base image.
+	E2BKey, E2BTemplate string
+	// Worker is the address of the persistent agents' worker, which runs their conversations on pi-durable (see
+	// worker.go), and WorkerToken the secret it takes calls with. Without one, this server runs no persistent agents.
+	Worker, WorkerToken string
+	// API is the address the worker reaches this server at (default: the server's own address).
+	API string
+	// HTTP is the client for calls to the worker (default http.DefaultClient).
+	HTTP *http.Client
+	// TurnTimeout bounds the work one message sets off (default 20 minutes).
+	TurnTimeout time.Duration
+	// Retry is how long a message waits to be tried again after the worker failed it, times the tries so
+	// far (default 10 seconds).
+	Retry time.Duration
+	// Every is how often the orgs' persistent agents are read again, to pick up what another server changed
+	// (default 10 seconds).
+	Every time.Duration
+
+	host  extensions.Host
+	ready bool
+	kick  chan struct{}
+
+	mu      sync.Mutex
+	runners map[string]*runner // by org and persistent agent, as runnerKey makes them
+	cache   map[string]cached  // the org's persistent agents, as last read, by org
+}
+
+type cached struct {
+	st orgState
+	at time.Time
+}
+
+func runnerKey(org, name string) string { return org + "/" + name }
+
+// Name implements extensions.Extension.
+func (e *Ext) Name() string { return Name }
+
+// Owns implements extensions.Extension. A persistent agent is an agent, messaged by its ID like any other, so it
+// owns no kind of send target.
+func (e *Ext) Owns(string) bool { return false }
+
+// Send implements extensions.Extension.
+func (e *Ext) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+	return pool.SendResult{}, pool.Errorf("unsupported", "message a persistent agent by its agent ID")
+}
+
+// Register implements extensions.Extension.
+func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
+	e.host = h
+	e.kick = make(chan struct{}, 1)
+	e.runners = map[string]*runner{}
+	e.cache = map[string]cached{}
+	if e.Key != "" {
+		var err error
+		if e.Default, err = e.Default.complete(e.Key); err != nil {
+			return fmt.Errorf("the server's model for persistent agents: %w", err)
+		}
+	}
+	mux.HandleFunc("POST /v1/{org}/agents/create", h.Authed(e.handleCreate))
+	mux.HandleFunc("POST /v1/{org}/agents/edit", h.Authed(e.handleEdit))
+	mux.HandleFunc("POST /v1/{org}/agents/remove", h.Authed(e.handleRemove))
+	mux.HandleFunc("POST /v1/{org}/agents/list", h.Authed(e.handleList))
+	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
+	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))
+	mux.HandleFunc("POST /v1/{org}/agents/log/commit", h.Authed(e.handleLogCommit))
+	e.ready = true
+	return nil
+}
+
+func (e *Ext) turnTimeout() time.Duration {
+	if e.TurnTimeout > 0 {
+		return e.TurnTimeout
+	}
+	return 20 * time.Minute
+}
+
+func (e *Ext) retry() time.Duration {
+	if e.Retry > 0 {
+		return e.Retry
+	}
+	return 10 * time.Second
+}
+
+func (e *Ext) every() time.Duration {
+	if e.Every > 0 {
+		return e.Every
+	}
+	return 10 * time.Second
+}
+
+// recent returns the org's persistent agents as read at most a few seconds ago: another server may have changed
+// them, and a few seconds of the old answer does no harm.
+func (e *Ext) recent(org string) orgState {
+	e.mu.Lock()
+	c, ok := e.cache[org]
+	e.mu.Unlock()
+	if ok && time.Since(c.at) < 5*time.Second {
+		return c.st
+	}
+	st, err := e.all(org)
+	if err != nil {
+		return c.st
+	}
+	e.mu.Lock()
+	e.cache[org] = cached{st: st, at: time.Now()}
+	e.mu.Unlock()
+	return st
+}
+
+// forget drops the org's persistent agents as last read, after a change.
+func (e *Ext) forget(org string) {
+	e.mu.Lock()
+	delete(e.cache, org)
+	e.mu.Unlock()
+}
+
+// Front implements extensions.Fronter. A DM from a person goes to their own persistent agent, when they have one;
+// anything else said to the app goes to the org's front persistent agent.
+func (e *Ext) Front(org string, from extensions.Sender) (string, bool) {
+	if !e.ready {
+		return "", false
+	}
+	st := e.recent(org)
+	names := make([]string, 0, len(st.Agents))
+	for n := range st.Agents {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	pick := ""
+	if from.Machine != "" && strings.HasPrefix(from.Channel, "D") {
+		for _, n := range names {
+			if c := st.Agents[n]; c.Personal && e.host.Owns(org, c.Owner, from.Machine) {
+				pick = n
+				break
+			}
+		}
+	}
+	if pick == "" {
+		for _, n := range names {
+			if c := st.Agents[n]; c.Front && !c.Personal {
+				pick = n
+				break
+			}
+		}
+	}
+	if pick == "" {
+		return "", false
+	}
+	return AgentID(org, pick), true
+}
+
+// Reached implements extensions.Fronter: a persistent agent may answer where it was asked, whatever channels it was
+// given. This is told only of messages that were delivered to it, never of ones the app turned away.
+func (e *Ext) Reached(org, agent, channel string) {
+	machine, _, ok := pool.SplitID(agent)
+	if !e.ready || channel == "" || !ok || !pool.IsAgentMachine(machine) {
+		return
+	}
+	name := strings.TrimPrefix(machine, pool.AgentPrefix)
+	if c := e.recent(org).Agents[name]; c == nil || slices.Contains(c.Convos, channel) {
+		return
+	}
+	err := e.update(org, name, func(c *persistent) error {
+		c.Convos = append(slices.DeleteFunc(c.Convos, func(ch string) bool { return ch == channel }), channel)
+		if len(c.Convos) > maxConvos {
+			c.Convos = c.Convos[len(c.Convos)-maxConvos:]
+		}
+		return nil
+	})
+	if err != nil {
+		e.host.Log().Warn("persistent agent", "org", org, "err", err)
+	}
+	e.forget(org)
+}
+
+// AsApp implements extensions.Fronter: persistent agents post as the org's app itself.
+func (e *Ext) AsApp(org, agent string) bool {
+	if !e.ready {
+		return false
+	}
+	machine, _, ok := pool.SplitID(agent)
+	if !ok || !pool.IsAgentMachine(machine) {
+		return false
+	}
+	name := strings.TrimPrefix(machine, pool.AgentPrefix)
+	return e.recent(org).Agents[name] != nil && agent == AgentID(org, name)
+}
+
+// MayReach implements extensions.Limiter: a persistent agent posts in and reads only the channels it was given,
+// the conversations people reached it in, and DMs with the people it may message.
+func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
+	if !e.ready || !pool.IsAgentMachine(machine) || r.Kind != "slack" {
+		return nil
+	}
+	name := strings.TrimPrefix(machine, pool.AgentPrefix)
+	c, err := e.get(org, name)
+	if err != nil {
+		return fmt.Errorf("%s is not a persistent agent here", name)
+	}
+	tool := "message_slack"
+	if r.Read {
+		tool = "read_slack"
+	}
+	switch {
+	case !c.has(tool):
+		return fmt.Errorf("%s was not given %s", name, tool)
+	case slices.Contains(c.Channels, All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
+		return nil
+	case r.User != "" && c.People == PeopleOrg:
+		return nil
+	case r.User != "" && r.UserMachine != "" && c.Owner != "" && e.host.Owns(org, c.Owner, r.UserMachine):
+		return nil
+	case r.User != "":
+		return fmt.Errorf("%s messages only %s directly, and Slack user %s is not them", name, firstOf(c.OwnerName, "the person it works for"), r.User)
+	}
+	return fmt.Errorf("%s was not given Slack channel %s: it posts and reads only in the channels it was given and where people messaged it", name, r.Channel)
+}
+
+// Run implements extensions.Background: it runs every persistent agent of every org, on whichever server gets to
+// each first, until ctx ends.
+func (e *Ext) Run(ctx context.Context) {
+	if !e.ready || e.off() {
+		return
+	}
+	t := time.NewTicker(e.every())
+	defer t.Stop()
+	for {
+		e.sync(ctx)
+		select {
+		case <-ctx.Done():
+			e.mu.Lock()
+			all := e.runners
+			e.runners = map[string]*runner{}
+			e.mu.Unlock()
+			for _, r := range all {
+				r.stop()
+			}
+			return
+		case <-t.C:
+		case <-e.kick:
+		}
+	}
+}
+
+// sync starts a runner for each persistent agent, and stops the runners of persistent agents that are gone.
+func (e *Ext) sync(ctx context.Context) {
+	live := map[string][2]string{}
+	err := e.host.Each(Name, func(org string, data json.RawMessage) error {
+		var st orgState
+		if json.Unmarshal(data, &st) == nil && e.host.HasOrg(org) {
+			for name := range st.Agents {
+				live[runnerKey(org, name)] = [2]string{org, name}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		e.host.Log().Warn("persistent agent", "err", err)
+		return
+	}
+	var stopped []*runner
+	e.mu.Lock()
+	for k, r := range e.runners {
+		if _, ok := live[k]; !ok {
+			stopped = append(stopped, r)
+			delete(e.runners, k)
+		}
+	}
+	for k, on := range live {
+		if e.runners[k] == nil && ctx.Err() == nil {
+			e.runners[k] = e.newRunner(ctx, on[0], on[1])
+		}
+	}
+	e.mu.Unlock()
+	for _, r := range stopped {
+		r.stop()
+		// A server that tried to host the persistent agent while it was being removed may have listed it again.
+		e.unhost(r.org, r.name)
+	}
+}
+
+func (e *Ext) wake() {
+	select {
+	case e.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Ext) runner(org, name string) *runner {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.runners[runnerKey(org, name)]
+}
+
+// config is the model and key a persistent agent runs with: the org's own, or else the server's.
+func (e *Ext) config(c persistent) (Model, string, error) {
+	if c.KeySealed != "" {
+		key, err := e.host.Unseal(c.KeySealed)
+		return c.Model, key, err
+	}
+	if e.Key == "" {
+		return Model{}, "", errors.New("this server has no model of its own for persistent agents; give a key with `cdrop agent edit NAME --key`")
+	}
+	return e.Default, e.Key, nil
+}
+
+// e2bKey is the key of the E2B account a persistent agent's computer is in: the org's own, or else the server's.
+func (e *Ext) e2bKey(c persistent) (string, error) {
+	if c.E2BSealed != "" {
+		return e.host.Unseal(c.E2BSealed)
+	}
+	if e.E2BKey == "" {
+		return "", errors.New("this server has no E2B account for persistent agents' computers; give a key with `cdrop agent edit NAME --e2b-key`")
+	}
+	return e.E2BKey, nil
+}
+
+// Status is a persistent agent as `persistent agent list` shows it.
+type Status struct {
+	Name string `json:"name"`
+	// Agent is its ID in the org, and Running whether a server has it up now.
+	Agent   string `json:"agent"`
+	Running bool   `json:"running"`
+	// Personal is set when it works for one person, Owner; Owner made it either way.
+	Personal bool   `json:"personal"`
+	Owner    string `json:"owner,omitempty"`
+	Model
+	// OwnKey is set when the org gave its own key for the model.
+	OwnKey bool `json:"own_key"`
+	// Machines are the machines it reads and messages agents on: "*" for every one, "mine" for its
+	// person's.
+	Machines []string `json:"machines"`
+	People   string   `json:"people"`
+	// Channels are the Slack channels it was given, as they were given.
+	Channels []string `json:"channels"`
+	Tools    []string `json:"tools"`
+	Denied   []string `json:"denied"`
+	Front    bool     `json:"front"`
+	// Sandbox is set when it has a computer of its own.
+	Sandbox bool `json:"sandbox"`
+	OwnE2B  bool `json:"own_e2b"`
+	// Waiting counts the messages it has not finished with, and Failed is why its model could not answer
+	// the last one, if it could not.
+	Waiting int       `json:"waiting"`
+	Failed  string    `json:"failed,omitempty"`
+	By      string    `json:"by,omitempty"`
+	At      time.Time `json:"at,omitzero"`
+}
+
+// List is what `persistent agent list` returns.
+type List struct {
+	// ServerModel is whether it has a model for
+	// orgs that bring no key, and ServerSandbox an E2B account for orgs that bring none.
+	ServerModel   bool     `json:"server_model"`
+	ServerSandbox bool     `json:"server_sandbox"`
+	Agents        []Status `json:"agents"`
+}
+
+func (e *Ext) status(org string, c persistent) Status {
+	out := Status{Name: c.Name, Agent: AgentID(org, c.Name), Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
+		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Tools: c.tools(),
+		Denied: c.Denied, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
+		Waiting: len(c.Pending), By: c.By, At: c.At}
+	if out.Machines == nil {
+		out.Machines = []string{All}
+		if c.Personal {
+			out.Machines = []string{"mine"}
+		}
+	}
+	if out.Channels == nil {
+		out.Channels = []string{}
+	}
+	if out.Denied == nil {
+		out.Denied = []string{}
+	}
+	if !out.OwnKey && e.Key != "" {
+		out.Model = e.Default
+	}
+	out.Failed = c.Failed
+	// Some server runs it, perhaps another one, such as the one set aside for persistent agents.
+	out.Running = e.host.Hosted(org, Machine(c.Name))
+	return out
+}
+
+func (e *Ext) list(org string) (List, error) {
+	st, err := e.all(org)
+	if err != nil {
+		return List{}, err
+	}
+	out := List{ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []Status{}}
+	for _, c := range st.Agents {
+		out.Agents = append(out.Agents, e.status(org, *c))
+	}
+	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].Name < out.Agents[j].Name })
+	return out, nil
+}
+
+func (e *Ext) handleList(w http.ResponseWriter, _ *http.Request, c extensions.Caller) {
+	if !extensions.MachinesOnly(w, c) {
+		return
+	}
+	out, err := e.list(c.Org)
+	if err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	extensions.WriteJSON(w, http.StatusOK, out)
+}
+
+// waitRunning waits a moment for this server to have a persistent agent up.
+func (e *Ext) waitRunning(ctx context.Context, org, name string, d time.Duration) {
+	if e.off() {
+		return
+	}
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if r := e.runner(org, name); r != nil {
+			if up, _ := r.state(); up {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// remove deletes a persistent agent: its runner stops, its computer is thrown away, and with forget its
+// conversation too. It reports whether there was one.
+func (e *Ext) remove(org, name string, forget bool) (bool, error) {
+	var gone *persistent
+	err := e.change(org, func(st *orgState) error {
+		if gone = st.Agents[name]; gone == nil {
+			return errNoChange
+		}
+		delete(st.Agents, name)
+		return nil
+	})
+	if err != nil || gone == nil {
+		return false, err
+	}
+	e.forget(org)
+	e.mu.Lock()
+	run := e.runners[runnerKey(org, name)]
+	delete(e.runners, runnerKey(org, name))
+	e.mu.Unlock()
+	if run != nil {
+		run.stop()
+	}
+	e.unhost(org, name)
+	e.forgetWorker(org, name)
+	if gone.Sandbox {
+		e.throwAway(org, *gone)
+	}
+	if forget {
+		if err := e.forgetSession(org, name); err != nil {
+			return true, err
+		}
+	}
+	e.wake()
+	return true, nil
+}
+
+// unhost takes a persistent agent that is gone off the org's agent list, unless it has been made again meanwhile.
+func (e *Ext) unhost(org, name string) {
+	var err error
+	for try := 0; try < 3; try++ {
+		if _, err = e.get(org, name); err == nil || errors.Is(err, errNoAgent) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	switch {
+	case errors.Is(err, errNoAgent):
+		e.host.Unhost(org, Machine(name))
+	case err != nil:
+		e.host.Log().Warn("persistent agent: a removed persistent agent may still be listed", "org", org, "agent", name, "err", err)
+	}
+}
+
+// throwAway kills a persistent agent's computer, if it has made one, in the E2B account c had it in. The worker
+// does it: it is the one that reaches E2B.
+func (e *Ext) throwAway(org string, c persistent) {
+	key, err := e.e2bKey(c)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = e.worker(ctx, "computer/kill", map[string]string{"org": org, "agent": c.Name, "key": key}, nil)
+		cancel()
+	}
+	if err != nil {
+		e.host.Log().Warn("persistent agent: its computer was not thrown away", "org", org, "agent", c.Name, "err", err)
+	}
+}
+
+// Disconnect implements extensions.Disconnecter: an owner removes the org's persistent agents in the console, and
+// an org that is deleted takes its persistent agents with it.
+func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
+	if !e.ready {
+		return false, nil
+	}
+	st, err := e.all(org)
+	if err != nil {
+		return false, err
+	}
+	removed := false
+	for name := range st.Agents {
+		was, err := e.remove(org, name, true)
+		if err != nil {
+			return removed, err
+		}
+		removed = removed || was
+	}
+	return removed, nil
+}
+
+// Summary implements extensions.Summarizer, for the console.
+func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
+	out := extensions.Summary{Title: "Persistent Agents"}
+	l, err := e.list(org)
+	if err != nil {
+		out.Detail = "Could not read the org's persistent agents."
+		return out
+	}
+	if len(l.Agents) == 0 {
+		out.Setup = "cdrop agent create ops"
+		return out
+	}
+	out.Connected = true
+	var parts []string
+	for _, c := range l.Agents {
+		part := c.Name
+		if c.Personal {
+			part += " (" + c.Owner + "'s)"
+		}
+		if c.Failed != "" {
+			part += ", whose model failed: " + oneLine(c.Failed, 80)
+		}
+		parts = append(parts, part)
+	}
+	out.Detail = strings.Join(parts, " · ")
+	return out
+}
+
+func firstOf(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

@@ -48,6 +48,8 @@ type Route struct {
 	TS      string    `json:"ts,omitempty"`
 	Agents  []string  `json:"agents"`
 	At      time.Time `json:"at"`
+	// App is set for a thread a bot is in: replies there reach the bot's agent through the bot.
+	App string `json:"app,omitempty"`
 }
 
 // OrgApp is a Slack app an org made for itself with `slack setup`, so it has its own name and picture.
@@ -68,6 +70,9 @@ type state struct {
 	Installs []Workspace `json:"installs,omitempty"`
 	Members  []Member    `json:"members,omitempty"`
 	Routes   []Route     `json:"routes,omitempty"`
+	// BotConfig and Bots are agents' own Slack apps (see bots.go).
+	BotConfig *BotConfig `json:"bot_config,omitempty"`
+	Bots      []Bot      `json:"bots,omitempty"`
 }
 
 // routeTTL is how long a route lives after its last use.
@@ -226,7 +231,7 @@ func (e *Ext) uninstall(org string, dropApp bool) error {
 		for _, i := range st.Installs {
 			teams = append(teams, i.TeamID)
 		}
-		*st = state{App: st.App}
+		*st = state{App: st.App, BotConfig: st.BotConfig, Bots: st.Bots}
 		if dropApp {
 			st.App = nil
 		}
@@ -326,7 +331,7 @@ func (e *Ext) route(org, channel, ts, agent string) error {
 		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return now.Sub(r.At) > routeTTL })
 		for i := range st.Routes {
 			r := &st.Routes[i]
-			if r.Channel != channel || r.TS != ts {
+			if r.App != "" || r.Channel != channel || r.TS != ts {
 				continue
 			}
 			r.At = now
@@ -350,7 +355,7 @@ func (e *Ext) unroute(org, channel, ts string, dm bool, gone []string) (bool, er
 		changed := false
 		for i := range st.Routes {
 			r := &st.Routes[i]
-			if r.Channel != channel || (!dm && r.TS != ts) {
+			if r.App != "" || r.Channel != channel || (!dm && r.TS != ts) {
 				continue
 			}
 			n := len(r.Agents)
@@ -373,7 +378,7 @@ func (e *Ext) unroute(org, channel, ts string, dm bool, gone []string) (bool, er
 func (e *Ext) routed(org, channel, ts string) []string {
 	st, _ := e.get(org)
 	for _, r := range st.Routes {
-		if r.Channel == channel && r.TS == ts && time.Since(r.At) <= routeTTL {
+		if r.App == "" && r.Channel == channel && r.TS == ts && time.Since(r.At) <= routeTTL {
 			return r.Agents
 		}
 	}

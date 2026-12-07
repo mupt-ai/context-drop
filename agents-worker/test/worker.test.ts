@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { Sandbox } from "e2b";
+import type { AddressInfo } from "node:net";
+import { listen, orgServer, scriptedModel } from "./fakes.ts";
+
+// A request or response body: whatever JSON the worker sent.
+// biome-ignore lint: untyped JSON
+type Body = Record<string, any>;
+type Url = { url: string };
+
+const dir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+process.env.AGENTS_WORKER_DIR = dir;
+process.env.AGENTS_WORKER_TOKEN = "shared";
+const { server: worker } = await import("../src/server.ts");
+const { forget } = await import("../src/session.ts");
+
+let url = "";
+before(async () => {
+	await new Promise((resolve) => worker.listen(0, "127.0.0.1", () => resolve(undefined)));
+	url = `http://127.0.0.1:${(worker.address() as AddressInfo).port}`;
+});
+after(() => {
+	worker.close();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+const post = async (path: string, body: Body, token = "shared") => {
+	const res = await fetch(url + path, { method: "POST", headers: { "X-Agents-Token": token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+	return { status: res.status, body: (await res.json()) as Body };
+};
+
+const tools = [
+	{
+		name: "list_agents",
+		description: "List the agents.",
+		schema: { type: "object", properties: { machine: { type: "string", description: "Only this machine" } } },
+		safe: true,
+	},
+	{ name: "message_agent", description: "Message an agent.", schema: { type: "object", required: ["id", "text"], properties: { id: { type: "string" }, text: { type: "string" } } } },
+];
+
+const request = (server: Url, model: Url, extra: Body = {}) => ({
+	org: "acme",
+	agent: "ops",
+	id: "job-1",
+	text: "who is working?",
+	api: server.url,
+	token: "cdh_test",
+	model: { provider: "custom", model: "fake", base_url: model.url },
+	key: "k",
+	system: "You are the ops agent.",
+	tools,
+	...extra,
+});
+
+test("a message runs the model, its tool calls reach the org server, and the conversation is in the log", async (t) => {
+	const org = await orgServer({ list_agents: () => "laptop/cc-1 working" });
+	const model = await scriptedModel([{ call: ["list_agents", { machine: "laptop" }] }, { say: "cc-1 is working" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const res = await post("/v1/turn", request(org, model));
+	assert.equal(res.status, 200, JSON.stringify(res.body));
+	assert.equal(res.body.failed, "");
+	assert.deepEqual(org.calls.map((c) => [c.tool, c.args]), [["list_agents", { machine: "laptop" }]]);
+	assert.ok(org.log.length > 0, "nothing was committed to the log");
+	const sent = JSON.stringify(model.seen[0]);
+	assert.match(sent, /You are the ops agent/);
+	assert.match(sent, /who is working\?/);
+	assert.match(sent, /list_agents/);
+	forget("acme", "ops");
+});
+
+test("a fresh instance carries on from the log alone, and read shows the conversation", async (t) => {
+	const org = await orgServer({ list_agents: () => "laptop/cc-1 working" });
+	const model = await scriptedModel([{ call: ["list_agents", {}] }, { say: "first answer" }, { say: "second answer" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const base = { org: "acme2" };
+	assert.equal((await post("/v1/turn", request(org, model, base))).body.failed, "");
+	// This instance's files are lost.
+	forget("acme2", "ops");
+	const second = await post("/v1/turn", request(org, model, { ...base, id: "job-2", text: "and now?" }));
+	assert.equal(second.body.failed, "", JSON.stringify(second.body));
+	const sentLast = JSON.stringify(model.seen.at(-1));
+	assert.match(sentLast, /who is working\?/, "the second message did not see the first");
+	assert.match(sentLast, /first answer/);
+	forget("acme2", "ops");
+	const read = await post("/v1/read", { org: "acme2", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } });
+	assert.equal(read.status, 200, JSON.stringify(read.body));
+	assert.ok(read.body.entries.some((e: Body) => e.role === "user" && e.text.includes("who is working?")), JSON.stringify(read.body.entries));
+	assert.ok(read.body.entries.some((e: Body) => e.role === "tool" && e.name === "list_agents" && e.result?.includes("laptop/cc-1")), JSON.stringify(read.body.entries));
+	assert.ok(read.body.entries.some((e: Body) => e.role === "assistant" && e.text === "second answer"));
+	forget("acme2", "ops");
+});
+
+test("reading an agent that was never messaged shows nothing", async (t) => {
+	const org = await orgServer({});
+	t.after(() => org.server.close());
+	const res = await post("/v1/read", { org: "acme-new", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: "http://127.0.0.1:1" } });
+	assert.deepEqual(res.body, { entries: [] }, JSON.stringify(res.body));
+	forget("acme-new", "ops");
+});
+
+test("an agent that keeps calling tools is stopped at its turn limit", async (t) => {
+	const org = await orgServer({ list_agents: () => "laptop/cc-1 working" });
+	const model = await scriptedModel([{ call: ["list_agents", {}] }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const res = await post("/v1/turn", request(org, model, { org: "acme-loop" }));
+	assert.equal(res.status, 200, JSON.stringify(res.body));
+	assert.match(res.body.failed, /turn_limit/);
+	assert.ok(org.calls.length < 60, `${org.calls.length} tool calls`);
+	forget("acme-loop", "ops");
+});
+
+test("sending the same message twice runs it once", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ say: "once" }, { say: "twice" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const req = request(org, model, { org: "acme3" });
+	await post("/v1/turn", req);
+	const again = await post("/v1/turn", req);
+	assert.equal(again.body.failed, "");
+	assert.equal(model.seen.length, 1, "the model was asked twice for one message");
+	forget("acme3", "ops");
+});
+
+test("a model that fails is reported as why the message got no answer", async (t) => {
+	const org = await orgServer({});
+	const { server, url: bad } = await listen((req, res) => {
+		res.writeHead(401, { "Content-Type": "application/json" });
+		res.end(JSON.stringify({ error: { message: "invalid x-api-key" } }));
+	});
+	t.after(() => (org.server.close(), server.close()));
+	const res = await post("/v1/turn", request(org, { url: bad }, { org: "acme4" }));
+	assert.equal(res.status, 200);
+	assert.match(res.body.failed, /invalid x-api-key|401/);
+	forget("acme4", "ops");
+});
+
+test("check tries a model with one prompt", async (t) => {
+	const model = await scriptedModel([{ say: "OK" }]);
+	t.after(() => model.server.close());
+	const ok = await post("/v1/check", { model: { provider: "custom", model: "fake", base_url: model.url }, key: "k" });
+	assert.deepEqual(ok.body, { failed: "" });
+});
+
+test("a call without the shared secret is refused, and a tool the server refuses is the model's to see", async (t) => {
+	assert.equal((await post("/v1/check", {}, "wrong")).status, 401);
+	const org = await orgServer({});
+	const model = await scriptedModel([{ call: ["message_agent", { id: "x/y", text: "hi" }] }, (body: Body) => ({ say: `told: ${JSON.stringify(body.messages.at(-1)).slice(0, 200)}` })]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const res = await post("/v1/turn", request(org, model, { org: "acme5" }));
+	assert.equal(res.body.failed, "");
+	assert.match(JSON.stringify(model.seen.at(-1)), /you were not given message_agent/);
+	forget("acme5", "ops");
+});
+
+test("a log another worker has written to stops the message, and the caller is told", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ say: "never" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	// Another instance has already written the log's first place.
+	org.log.push({ seq: 1, id: "other", data: "[]" });
+	org.hideFromOpen();
+	const res = await post("/v1/turn", request(org, model, { org: "acme6" }));
+	assert.equal(res.status, 409, JSON.stringify(res.body));
+	assert.equal(res.body.written, true);
+	forget("acme6", "ops");
+});
+
+test("an agent with a computer is given pi-durable's own tools, the ones the server lets, and is told when it has none", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const tools = [...request(org, model).tools, { name: "bash" }, { name: "read" }];
+	const res = await post("/v1/turn", request(org, model, { org: "acme-pc", tools, computer: { error: "the org has no E2B key" } }));
+	assert.equal(res.body.failed, "", JSON.stringify(res.body));
+	const offered = model.seen[0].tools.map((tool: Body) => tool.function.name).sort();
+	assert.deepEqual(offered, ["bash", "list_agents", "message_agent", "read"]);
+	assert.match(JSON.stringify(model.seen.at(-1)), /your computer is not available: the org has no E2B key/);
+	assert.deepEqual(org.calls, [], "a computer's tool went to the org server");
+	forget("acme-pc", "ops");
+});
+
+// With E2B_API_KEY set, an agent's computer is a real E2B sandbox. Run by hand: CI has no key.
+test("an agent's computer runs its tools in its own sandbox, keeps its files between messages, and is thrown away", { skip: !process.env.E2B_API_KEY && "E2B_API_KEY is not set" }, async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([
+		{ call: ["write", { path: "notes/plan.txt", content: "kept\n" }] },
+		{ say: "wrote it" },
+		{ call: ["bash", { command: "tr a-z A-Z < notes/plan.txt; exit 3" }] },
+		(body: Body) => ({ say: `saw: ${JSON.stringify(body.messages.at(-1))}` }),
+	]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const computer = { key: process.env.E2B_API_KEY };
+	const agent = `live-${process.pid}`;
+	const req = request(org, model, { org: "acme-live", agent, tools: [], computer });
+	const kill = () => post("/v1/computer/kill", { org: "acme-live", agent, key: computer.key });
+	t.after(kill);
+	// Its computer's tools are pi-durable's own: the server only names the ones it may use.
+	const sandboxTools = [{ name: "bash" }, { name: "write" }];
+	assert.equal((await post("/v1/turn", { ...req, tools: sandboxTools })).body.failed, "");
+	assert.equal((await post("/v1/turn", { ...req, tools: sandboxTools, id: "job-2", text: "read it back" })).body.failed, "");
+	const last = JSON.stringify(model.seen.at(-1));
+	assert.match(last, /KEPT/, "the file was not on the computer the next message used");
+	assert.match(last, /exited with code 3/);
+	assert.deepEqual(org.calls, [], "the computer's tools went to the org server");
+	assert.equal((await kill()).status, 200);
+	// E2B lists a killed sandbox for a few seconds more.
+	let left: unknown[] | undefined;
+	for (let i = 0; i < 40 && left?.length !== 0; i++) {
+		if (left) await new Promise((r) => setTimeout(r, 250));
+		left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-agent": agent } } }).nextItems();
+	}
+	assert.deepEqual(left, [], "its sandbox outlived it");
+	forget("acme-live", agent);
+});

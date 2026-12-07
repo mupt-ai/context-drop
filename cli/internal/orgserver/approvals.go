@@ -46,6 +46,10 @@ const (
 	actLinearDisconnect = "linear.disconnect"
 	actModDeploy        = "mod.deploy"     // subject is the mod's name, binding a hash of its source
 	actMachineRemove    = "machine.remove" // subject is the machine
+	// A persistent agent's, which its package names: persistent.Name and what is done to it.
+	actAgentCreate = "agents.create"
+	actAgentEdit   = "agents.edit"
+	actAgentRemove = "agents.remove"
 )
 
 // change is what a machine asks to do to its org. An approval is for one change: the same action on
@@ -67,6 +71,12 @@ func (c change) phrase() string {
 		return "deploying the mod " + c.subject
 	case actMachineRemove:
 		return "removing " + c.subject + ", which chose whose messages it takes,"
+	case actAgentCreate:
+		return "making a persistent agent"
+	case actAgentEdit:
+		return "changing a persistent agent"
+	case actAgentRemove:
+		return "removing a persistent agent"
 	}
 	return "this change"
 }

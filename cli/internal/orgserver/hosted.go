@@ -1,0 +1,211 @@
+package orgserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// A hosted machine is one the server runs itself, for an agent that lives on the server: an org's
+// persistent agent. It has no row among the org's machines, since nobody joined it and nobody removes it;
+// it is in presence like any other, so every server lists its agents and relays calls to the server
+// running it. Presence also decides which server that is: the last to take it, while it stays alive.
+
+// hostedPrefix starts the credential of a hosted machine's own calls.
+const hostedPrefix = "cdh_"
+
+// reservedName is the error for a machine name the server keeps for itself.
+type reservedName string
+
+func (n reservedName) Error() string {
+	return fmt.Sprintf("names that start with %s are kept for the org's persistent agents; choose another with --name", pool.AgentPrefix)
+}
+
+// Is makes a reserved name a bad name, for the status it is refused with.
+func (reservedName) Is(target error) bool { return target == ErrBadName }
+
+// joinName checks the name a machine asks to join under.
+func joinName(name string) error {
+	if !pool.ValidMachineName(name) {
+		return ErrBadName
+	}
+	if pool.IsAgentMachine(name) {
+		return reservedName(name)
+	}
+	return nil
+}
+
+// hostMachine makes this server the one running a hosted machine until ctx ends, and returns the
+// credential its own calls carry. It fails with extensions.ErrHeld while another live server runs it.
+func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.Local) (extensions.Hosting, error) {
+	if !s.store.HasOrg(org) {
+		return extensions.Hosting{}, ErrNotFound
+	}
+	if server, found, err := s.store.Where(org, name); err != nil {
+		return extensions.Hosting{}, err
+	} else if found && server != s.ID {
+		return extensions.Hosting{}, extensions.ErrHeld
+	}
+	k, conn := key{org, name}, newID()
+	// The credential says who it is for and which hosting it belongs to, sealed with the server's key: any
+	// server sharing the database knows it, and it stops working when another server takes the machine.
+	sealed, err := s.store.Seal(strings.Join([]string{org, name, conn}, "\n"))
+	if err != nil {
+		return extensions.Hosting{}, err
+	}
+	cred := hostedPrefix + sealed
+	if err := s.store.Connected(org, name, s.ID, conn); err != nil {
+		return extensions.Hosting{}, err
+	}
+	s.mu.Lock()
+	s.machines[k] = &machine{local: local, id: conn, since: time.Now()}
+	s.mu.Unlock()
+	lost := make(chan struct{})
+	go func() {
+		taken := s.reportHosted(ctx, k, conn, local)
+		s.mu.Lock()
+		if m := s.machines[k]; m != nil && m.id == conn {
+			delete(s.machines, k)
+		}
+		s.mu.Unlock()
+		if err := s.store.Disconnected(org, name, conn); err != nil {
+			s.log.Warn("presence", "err", err)
+		}
+		if taken {
+			close(lost)
+		}
+	}()
+	return extensions.Hosting{Credential: cred, Lost: lost}, nil
+}
+
+// reportHosted keeps a hosted machine's agents in presence, as a daemon does for a computer's, until
+// ctx ends. It reports true when it stopped because another server took the machine.
+func (s *Server) reportHosted(ctx context.Context, k key, conn string, local pool.Local) (taken bool) {
+	var last []byte
+	var sent time.Time
+	for {
+		if holder, found, err := s.store.Holder(k.org, k.name); err == nil && found && holder != conn {
+			return true
+		}
+		if list, err := local.Agents(ctx); err == nil {
+			cur, _ := json.Marshal(list)
+			if !bytes.Equal(cur, last) || time.Since(sent) >= 30*time.Second {
+				s.report(k, conn, list)
+				last, sent = cur, time.Now()
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(s.hostedScan()):
+		}
+	}
+}
+
+func (s *Server) hostedScan() time.Duration {
+	if s.HostedScan > 0 {
+		return s.HostedScan
+	}
+	return 2 * time.Second
+}
+
+// hostedCaller returns the hosted machine a credential belongs to, while some live server runs it under
+// the hosting the credential was made for.
+func (s *Server) hostedCaller(tok string) (key, bool) {
+	sealed, ok := strings.CutPrefix(tok, hostedPrefix)
+	if !ok {
+		return key{}, false
+	}
+	plain, err := s.store.Unseal(sealed)
+	if err != nil {
+		return key{}, false
+	}
+	parts := strings.Split(plain, "\n")
+	if len(parts) != 3 {
+		return key{}, false
+	}
+	k := key{parts[0], parts[1]}
+	if conn, found, err := s.store.Holder(k.org, k.name); err != nil || !found || conn != parts[2] {
+		return key{}, false
+	}
+	if _, live, err := s.store.Where(k.org, k.name); err != nil || !live {
+		return key{}, false
+	}
+	return k, true
+}
+
+// front returns the front agent for what a person said to the org's app, from the extension that
+// gives the org one.
+func (s *Server) front(org string, from extensions.Sender) (string, bool) {
+	for _, e := range s.Extensions {
+		if f, ok := e.(extensions.Fronter); ok {
+			if agent, ok := f.Front(org, from); ok {
+				return agent, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (h host) Front(org string, from extensions.Sender) (string, bool) { return h.s.front(org, from) }
+func (h host) AsApp(org, agent string) bool {
+	for _, e := range h.s.Extensions {
+		if f, ok := e.(extensions.Fronter); ok && f.AsApp(org, agent) {
+			return true
+		}
+	}
+	return false
+}
+func (h host) Reached(org, agent, channel string) {
+	for _, e := range h.s.Extensions {
+		if f, ok := e.(extensions.Fronter); ok {
+			f.Reached(org, agent, channel)
+		}
+	}
+}
+func (h host) MayReach(org, machine string, r extensions.Reach) error {
+	for _, e := range h.s.Extensions {
+		if l, ok := e.(extensions.Limiter); ok {
+			if err := l.MayReach(org, machine, r); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func (h host) Person(org, machine string) (userID, name string) {
+	_ = h.s.store.db.QueryRow(`SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?`, org, machine).Scan(&userID)
+	if userID != "" {
+		name = h.s.store.nameOf(userID)
+	}
+	return userID, name
+}
+func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
+func (h host) CallTool(ctx context.Context, org string, c extensions.ToolCaller, name string, args json.RawMessage) (string, error) {
+	text, _, err := h.s.CallTool(ctx, Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
+		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo}, name, args)
+	return text, err
+}
+func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (extensions.Hosting, error) {
+	return h.s.hostMachine(ctx, org, machine, local)
+}
+func (h host) HasMachine(org, machine string) bool {
+	member, err := h.s.store.Member(org, machine)
+	return err == nil && member
+}
+func (h host) Hosted(org, machine string) bool {
+	_, found, err := h.s.store.Where(org, machine)
+	return err == nil && found
+}
+func (h host) Unhost(org, machine string) {
+	if err := h.s.store.Forget(org, machine); err != nil {
+		h.s.log.Warn("presence", "err", err)
+	}
+}
+func (h host) Loopback() string { return h.s.Loopback }

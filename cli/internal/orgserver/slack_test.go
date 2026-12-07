@@ -105,6 +105,16 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "apps.manifest.create":
 		out = map[string]any{"app_id": appID, "credentials": map[string]any{
 			"client_id": "own-cid", "client_secret": "own-csecret", "signing_secret": "own-signing", "verification_token": "v"}}
+	case "apps.manifest.export":
+		// An app someone made by hand, with a scope and an event of its own.
+		out = map[string]any{"manifest": map[string]any{
+			"display_information": map[string]any{"name": "Their App"},
+			"oauth_config":        map[string]any{"scopes": map[string]any{"bot": []any{"files:read"}}},
+			"settings":            map[string]any{"event_subscriptions": map[string]any{"request_url": "https://old.example/events", "bot_events": []any{"reaction_added"}}},
+		}}
+	case "tooling.tokens.rotate":
+		out = map[string]any{"token": "xoxe.xoxp-rotated", "refresh_token": "xoxe-refresh-2", "team_id": "T1", "user_id": "U0000AVY",
+			"exp": time.Now().Add(12 * time.Hour).Unix()}
 	case "apps.manifest.update":
 		if stuck {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_manifest"})
@@ -652,12 +662,16 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 		t.Fatalf("install with no app: %v, want a pointer to slack setup", err)
 	}
 	var made slack.SetupResult
-	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config", "name": "Dari Agents"}, &made); err != nil {
+	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config", "name": "Dari Agents"}, nil); err == nil ||
+		!strings.Contains(err.Error(), "refresh token") {
+		t.Fatalf("setup from an older CLI: %v, want a pointer to the refresh token", err)
+	}
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Dari Agents"}, &made); err != nil {
 		t.Fatal(err)
 	}
 	// The app is made without events, then pointed at the org's events URL once its secret is saved.
 	created, updated := fs.called("apps.manifest.create"), fs.called("apps.manifest.update")
-	if len(created) != 1 || len(updated) != 1 || fs.auths("apps.manifest.create")[0] != "Bearer xoxe.xoxp-config" {
+	if len(created) != 1 || len(updated) != 1 || fs.auths("apps.manifest.create")[0] != "Bearer xoxe.xoxp-rotated" {
 		t.Fatalf("create %v, update %v", created, updated)
 	}
 	if m := created[0]["manifest"].(string); !strings.Contains(m, `"name":"Dari Agents"`) || strings.Contains(m, "event_subscriptions") {
@@ -719,7 +733,7 @@ func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	var made slack.SetupResult
-	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, &made); err != nil {
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &made); err != nil {
 		t.Fatal(err)
 	}
 	dm := func(id string) map[string]any {
@@ -750,7 +764,7 @@ func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
 
 func TestSetupRefusesWhatIsNotAConfigurationToken(t *testing.T) {
 	_, fs, _, c := slackOrg(t)
-	err := c.Post(context.Background(), "slack/setup", map[string]string{"config_token": "xoxb-bot-token"}, nil)
+	err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxb-bot-token"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "configuration token") || len(fs.called("apps.manifest.create")) != 0 {
 		t.Fatalf("setup with a bot token: %v", err)
 	}
@@ -759,13 +773,13 @@ func TestSetupRefusesWhatIsNotAConfigurationToken(t *testing.T) {
 func TestASetupSlackCannotFinishLeavesTheOrgOnItsApp(t *testing.T) {
 	_, fs, _, c := slackOrg(t)
 	ctx := context.Background()
-	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, nil); err != nil {
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	fs.mu.Lock()
 	fs.stuck = true
 	fs.mu.Unlock()
-	if err := c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config"}, nil); err == nil || !strings.Contains(err.Error(), "A0000002") {
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", New: true}, nil); err == nil || !strings.Contains(err.Error(), "A0000002") {
 		t.Fatalf("setup whose app could not be finished: %v", err)
 	}
 	var st slack.Status

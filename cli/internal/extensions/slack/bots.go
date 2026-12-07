@@ -1,0 +1,825 @@
+package slack
+
+// Bots give agents Slack identities of their own. Each bot is its own Slack app, made from a manifest
+// with the configuration token the org hands the server in `slack setup`, so people can
+// @mention it, DM it, and invite it to channels. Every bot's events come to one route, keyed by its
+// app ID. See docs/design/slack-dynamic-bot-provisioning.md.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/persistent"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// appKey is what each bot's app ID is claimed under, so its events find their org.
+const appKey = Name + "-app"
+
+// BotConfig is the configuration token the server makes and deletes bots' apps with, sealed. Slack
+// expires it after 12 hours; the server rotates it with its refresh token before then.
+type BotConfig struct {
+	TokenSealed   string    `json:"token_sealed"`
+	RefreshSealed string    `json:"refresh_sealed"`
+	Expires       time.Time `json:"expires"`
+	TeamID        string    `json:"team_id"`
+	UserID        string    `json:"user_id"`
+	By            string    `json:"by"`
+}
+
+// Bot is an agent's own Slack app. Secrets are sealed; TokenSealed is set once it is installed.
+type Bot struct {
+	AppID               string `json:"app_id"`
+	Name                string `json:"name"`
+	Agent               string `json:"agent,omitempty"` // machine/session it speaks for
+	ClientID            string `json:"client_id"`
+	ClientSecretSealed  string `json:"client_secret_sealed"`
+	SigningSecretSealed string `json:"signing_secret_sealed"`
+	TokenSealed         string `json:"token_sealed,omitempty"`
+	BotUserID           string `json:"bot_user_id,omitempty"`
+	TeamID              string `json:"team_id,omitempty"`
+	Archived            bool   `json:"archived,omitempty"`
+	// Brought is set for an app the org already had: deleting the bot disconnects it, and deletes the
+	// app only when asked to.
+	Brought   bool      `json:"brought,omitempty"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// BotView is a bot as `slack bots list` shows it.
+type BotView struct {
+	AppID      string `json:"app_id"`
+	Name       string `json:"name"`
+	Agent      string `json:"agent,omitempty"`
+	Installed  bool   `json:"installed"`
+	Archived   bool   `json:"archived,omitempty"`
+	BotUserID  string `json:"bot_user_id,omitempty"`
+	InstallURL string `json:"install_url,omitempty"`
+	// Managed is what came of a managed (zero-click) install, when the server tried one.
+	Managed     string `json:"managed,omitempty"`
+	SettingsURL string `json:"settings_url"`
+}
+
+// BotsRequest is one `slack bots` operation.
+type BotsRequest struct {
+	Op      string `json:"op"` // create, list, install, rename, restart, archive, delete
+	Name    string `json:"name,omitempty"`
+	NewName string `json:"new_name,omitempty"`
+	// Agent is machine/session, or a session on the calling machine.
+	Agent string `json:"agent,omitempty"`
+	// Persistent agent names a persistent agent instead: its ID never changes, so the bot never needs restarting.
+	Persistent string `json:"persistent,omitempty"`
+	// App, with its credentials, is an app the org already has, for create to use instead of making one.
+	App           string `json:"app_id,omitempty"`
+	ClientID      string `json:"client_id,omitempty"`
+	ClientSecret  string `json:"client_secret,omitempty"`
+	SigningSecret string `json:"signing_secret,omitempty"`
+	// DeleteApp has delete remove a brought app from Slack too.
+	DeleteApp bool `json:"delete_app,omitempty"`
+}
+
+// BotsResult is what an operation returns.
+type BotsResult struct {
+	Bots    []BotView `json:"bots,omitempty"`
+	Enabled bool      `json:"enabled"`
+	Team    string    `json:"team,omitempty"`
+}
+
+// botScopes are what a bot asks for: enough to be mentioned, DMed, read its threads, and post.
+var botScopes = []string{
+	"app_mentions:read",
+	"channels:history", "channels:read", "channels:join",
+	"groups:history", "groups:read",
+	"im:history", "im:read", "im:write",
+	"chat:write", "chat:write.public",
+	"users:read", "users:read.email",
+	"reactions:write",
+}
+
+// BotManifest is a bot's app manifest. Slack sends its events to events; with events empty it gets
+// none yet, so its signing secret can be saved before Slack checks the URL.
+func BotManifest(name, base, events string) map[string]any {
+	base = strings.TrimRight(base, "/")
+	settings := map[string]any{"org_deploy_enabled": false, "socket_mode_enabled": false, "token_rotation_enabled": false}
+	if events != "" {
+		settings["event_subscriptions"] = map[string]any{
+			"request_url": events,
+			"bot_events":  []string{"app_mention", "message.im", "message.channels", "message.groups", "app_uninstalled"},
+		}
+	}
+	return map[string]any{
+		"display_information": map[string]any{"name": name, "description": "A coding agent on Context Drop. Mention it or DM it."},
+		"features": map[string]any{
+			"app_home": map[string]any{"home_tab_enabled": false, "messages_tab_enabled": true, "messages_tab_read_only_enabled": false},
+			"bot_user": map[string]any{"display_name": name, "always_online": true},
+		},
+		"oauth_config": map[string]any{"redirect_urls": []string{base + "/v1/slack/oauth"}, "scopes": map[string]any{"bot": botScopes}},
+		"settings":     settings,
+	}
+}
+
+func botAuthorizeURL(clientID, redirect, state string) string {
+	q := url.Values{"client_id": {clientID}, "scope": {strings.Join(botScopes, ",")}, "redirect_uri": {redirect}, "state": {state}}
+	return "https://slack.com/oauth/v2/authorize?" + q.Encode()
+}
+
+// ── the configuration token ────────────────────────────────────────────────
+
+var rotateMu sync.Mutex
+
+// rotate trades a refresh token for a fresh configuration token pair.
+func (e *Ext) rotate(ctx context.Context, refresh string) (token, next string, cfg BotConfig, err error) {
+	raw, err := Client{Base: e.API}.Call(ctx, "tooling.tokens.rotate", map[string]any{"refresh_token": refresh})
+	if err != nil {
+		return "", "", cfg, err
+	}
+	var out struct {
+		Token        string `json:"token"`
+		RefreshToken string `json:"refresh_token"`
+		TeamID       string `json:"team_id"`
+		UserID       string `json:"user_id"`
+		Exp          int64  `json:"exp"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", "", cfg, err
+	}
+	if out.Token == "" || out.RefreshToken == "" {
+		return "", "", cfg, errors.New("slack tooling.tokens.rotate returned no token")
+	}
+	exp := time.Unix(out.Exp, 0).UTC()
+	if out.Exp == 0 {
+		exp = time.Now().Add(12 * time.Hour).UTC()
+	}
+	if cfg.TokenSealed, err = e.host.Seal(out.Token); err != nil {
+		return "", "", cfg, err
+	}
+	if cfg.RefreshSealed, err = e.host.Seal(out.RefreshToken); err != nil {
+		return "", "", cfg, err
+	}
+	cfg.Expires, cfg.TeamID, cfg.UserID = exp, out.TeamID, out.UserID
+	return out.Token, out.RefreshToken, cfg, nil
+}
+
+// configToken is the org's configuration token, rotated first when it has under an hour left.
+func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
+	rotateMu.Lock()
+	defer rotateMu.Unlock()
+	st, err := e.get(org)
+	if err != nil {
+		return "", err
+	}
+	c := st.BotConfig
+	if c == nil {
+		return "", errors.New("the server has no Slack configuration token for this org; run `cdrop slack setup`")
+	}
+	if time.Until(c.Expires) > time.Hour {
+		return e.host.Unseal(c.TokenSealed)
+	}
+	refresh, err := e.host.Unseal(c.RefreshSealed)
+	if err != nil {
+		return "", err
+	}
+	tok, _, fresh, err := e.rotate(ctx, refresh)
+	if err != nil {
+		return "", fmt.Errorf("could not renew the Slack configuration token (%v); run `cdrop slack setup` with a new one", err)
+	}
+	fresh.By = c.By
+	return tok, e.keep(org, fresh)
+}
+
+// keep saves the configuration token pair Slack just gave. Slack retired the pair before it as it answered, so a
+// save that fails is tried again for a few seconds: giving up leaves the org with a refresh token that no longer works.
+func (e *Ext) keep(org string, cfg BotConfig) error {
+	for wait := 100 * time.Millisecond; ; wait *= 3 {
+		err := e.update(org, func(st *state) error { st.BotConfig = &cfg; return nil })
+		if err == nil {
+			return nil
+		}
+		if wait > 3*time.Second {
+			return fmt.Errorf("the server could not save the new configuration token Slack gave it (%v); run `cdrop slack setup` with a new one", err)
+		}
+		time.Sleep(wait)
+	}
+}
+
+// ── the API ─────────────────────────────────────────────────────────────────
+
+func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+	if !extensions.MachinesOnly(w, c) {
+		return
+	}
+	var in BotsRequest
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	ctx := r.Context()
+	fail := func(err error) {
+		var pe *pool.Error
+		if errors.As(err, &pe) {
+			extensions.Fail(w, pe)
+			return
+		}
+		var se *Error
+		if errors.As(err, &se) {
+			extensions.WriteError(w, http.StatusBadGateway, "slack", err.Error())
+			return
+		}
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+	}
+	var err error
+	var views []BotView
+	switch in.Op {
+	case "create":
+		var v BotView
+		v, err = e.createBot(ctx, c, in)
+		views = []BotView{v}
+	case "install":
+		var v BotView
+		v, err = e.botView(c.Org, in.Name, true)
+		views = []BotView{v}
+	case "rename":
+		err = e.renameBot(ctx, c.Org, in.Name, in.NewName)
+	case "restart":
+		err = e.restartBot(c, in)
+	case "archive":
+		err = e.withBot(c.Org, in.Name, func(b *Bot) error { b.Archived = true; return nil })
+	case "delete":
+		err = e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp)
+	case "list":
+	default:
+		err = fmt.Errorf("unknown op %q", in.Op)
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	st, gerr := e.get(c.Org)
+	if gerr != nil {
+		fail(gerr)
+		return
+	}
+	out := BotsResult{Enabled: st.BotConfig != nil, Bots: views}
+	if st.BotConfig != nil {
+		out.Team = st.BotConfig.TeamID
+	}
+	if in.Op == "list" {
+		for _, b := range st.Bots {
+			out.Bots = append(out.Bots, e.view(c.Org, b, false))
+		}
+	}
+	extensions.WriteJSON(w, http.StatusOK, out)
+}
+
+// keepConfig trades a configuration token's refresh token for a fresh pair, which proves it works and
+// starts a new 12 hours, and keeps it for the org. It returns the fresh token.
+func (e *Ext) keepConfig(ctx context.Context, c extensions.Caller, refresh string) (string, error) {
+	rotateMu.Lock()
+	defer rotateMu.Unlock()
+	tok, _, cfg, err := e.rotate(ctx, refresh)
+	if err != nil {
+		return "", err
+	}
+	if inst, _, werr := e.workspace(c.Org); werr == nil && cfg.TeamID != "" && inst.TeamID != cfg.TeamID {
+		return "", fmt.Errorf("that token is for workspace %s, but the org is connected to %s (%s)", cfg.TeamID, inst.TeamName, inst.TeamID)
+	}
+	cfg.By = c.Machine
+	return tok, e.keep(c.Org, cfg)
+}
+
+// agentID turns a request's agent into an org agent ID: machine/session, or a session on the caller's machine.
+func agentID(c extensions.Caller, a, persistentName string) (string, error) {
+	if persistentName = strings.TrimSpace(persistentName); persistentName != "" {
+		return persistent.AgentID(c.Org, persistentName), nil
+	}
+	a = strings.TrimSpace(a)
+	if a == "" {
+		return "", nil
+	}
+	if !strings.Contains(a, "/") {
+		a = c.Machine + "/" + a
+	}
+	if _, _, ok := pool.SplitID(a); !ok {
+		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd", a)
+	}
+	return a, nil
+}
+
+func validBotName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("name the bot")
+	}
+	if n := len([]rune(name)); n > MaxAppName {
+		return "", fmt.Errorf("Slack app names are at most %d characters; %q has %d", MaxAppName, name, n)
+	}
+	return name, nil
+}
+
+func (e *Ext) createBot(ctx context.Context, c extensions.Caller, in BotsRequest) (BotView, error) {
+	name, err := validBotName(in.Name)
+	if err != nil {
+		return BotView{}, err
+	}
+	agent, err := agentID(c, in.Agent, in.Persistent)
+	if err != nil {
+		return BotView{}, err
+	}
+	if st, err := e.get(c.Org); err != nil {
+		return BotView{}, err
+	} else if slices.ContainsFunc(st.Bots, func(b Bot) bool { return strings.EqualFold(b.Name, name) }) {
+		return BotView{}, fmt.Errorf("the org already has a bot named %q", name)
+	}
+	tok, err := e.configToken(ctx, c.Org)
+	if err != nil {
+		return BotView{}, err
+	}
+	base := strings.TrimRight(e.host.PublicURL(), "/")
+	bring := strings.TrimSpace(in.App)
+	var app App
+	var theirs map[string]any
+	if bring != "" {
+		if in.ClientID == "" || in.ClientSecret == "" || in.SigningSecret == "" {
+			return BotView{}, errors.New("bringing an app needs its client ID, client secret, and signing secret (its Basic Information page)")
+		}
+		if theirs, err = ExportApp(ctx, e.API, tok, bring); err != nil {
+			return BotView{}, fmt.Errorf("could not read the app %s (%w); the configuration token must be from someone who can manage it", bring, err)
+		}
+		app = App{ID: bring, ClientID: strings.TrimSpace(in.ClientID), ClientSecret: strings.TrimSpace(in.ClientSecret), SigningSecret: strings.TrimSpace(in.SigningSecret)}
+	} else if app, err = CreateApp(ctx, e.API, tok, BotManifest(name, base, "")); err != nil {
+		return BotView{}, err
+	}
+	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring != "", CreatedBy: c.Machine, CreatedAt: time.Now().UTC()}
+	if b.ClientSecretSealed, err = e.host.Seal(app.ClientSecret); err == nil {
+		b.SigningSecretSealed, err = e.host.Seal(app.SigningSecret)
+	}
+	if err == nil {
+		err = e.host.Claim(appKey, app.ID, c.Org)
+	}
+	if err == nil {
+		err = e.update(c.Org, func(st *state) error { st.Bots = append(st.Bots, b); return nil })
+	}
+	if err == nil {
+		events := base + "/v1/slack/bots/events/" + url.PathEscape(app.ID)
+		manifest := BotManifest(name, base, events)
+		if theirs != nil {
+			manifest = Adopt(theirs, manifest)
+		}
+		err = UpdateApp(ctx, e.API, tok, app.ID, manifest)
+	}
+	if err != nil {
+		// A bot whose events never arrive is no use: take it back out of Slack (unless it was brought) and the org.
+		if bring == "" {
+			_, _ = Client{Token: tok, Base: e.API}.Call(context.WithoutCancel(ctx), "apps.manifest.delete", map[string]any{"app_id": app.ID})
+		}
+		_ = e.forgetBot(c.Org, app.ID)
+		return BotView{}, err
+	}
+	e.host.Log().Info("slack bot created", "org", c.Org, "app", app.ID, "agent", agent)
+	v := e.view(c.Org, b, true)
+	if e.ManagedInstall {
+		if merr := e.managedInstall(ctx, c.Org, tok, app.ID); merr != nil {
+			v.Managed = "not available: " + merr.Error()
+		} else {
+			v.Managed, v.Installed, v.InstallURL = "installed", true, ""
+		}
+	}
+	return v, nil
+}
+
+// managedInstall installs a bot with no OAuth click. Only manager apps that Slack's partner program
+// enrolled may (managed_apps:install); everyone else falls back to the install link.
+func (e *Ext) managedInstall(ctx context.Context, org, tok, appID string) error {
+	raw, err := Client{Token: tok, Base: e.API}.Call(ctx, "apps.managedInstall", map[string]any{"app_id": appID})
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Team struct {
+			ID string `json:"id"`
+		} `json:"team"`
+		BotUserID string `json:"bot_user_id"`
+		Tokens    struct {
+			Bot string `json:"bot_access_token"`
+		} `json:"api_access_tokens"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Tokens.Bot == "" {
+		return errors.New("apps.managedInstall returned no bot token")
+	}
+	return e.saveBotInstall(org, appID, Install{Token: out.Tokens.Bot, TeamID: out.Team.ID, BotUserID: out.BotUserID})
+}
+
+func (e *Ext) view(org string, b Bot, link bool) BotView {
+	v := BotView{AppID: b.AppID, Name: b.Name, Agent: b.Agent, Installed: b.TokenSealed != "", Archived: b.Archived, BotUserID: b.BotUserID,
+		SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(b.AppID) + "/general"}
+	if link || !v.Installed {
+		if state, err := extensions.SealState(e.host, time.Now().Add(30*time.Minute), "bot", org, b.AppID); err == nil {
+			v.InstallURL = botAuthorizeURL(b.ClientID, e.redirect(), state)
+		}
+	}
+	return v
+}
+
+func (e *Ext) botView(org, name string, link bool) (BotView, error) {
+	b, err := e.botNamed(org, name)
+	if err != nil {
+		return BotView{}, err
+	}
+	return e.view(org, b, link), nil
+}
+
+func (e *Ext) botNamed(org, name string) (Bot, error) {
+	st, err := e.get(org)
+	if err != nil {
+		return Bot{}, err
+	}
+	for _, b := range st.Bots {
+		if strings.EqualFold(b.Name, name) || b.AppID == name {
+			return b, nil
+		}
+	}
+	return Bot{}, pool.Errorf("not_found", "the org has no bot named %q; `cdrop slack bots list` shows them", name)
+}
+
+// withBot changes one bot, found by name or app ID.
+func (e *Ext) withBot(org, name string, fn func(*Bot) error) error {
+	found := false
+	err := e.update(org, func(st *state) error {
+		for i := range st.Bots {
+			if strings.EqualFold(st.Bots[i].Name, name) || st.Bots[i].AppID == name {
+				found = true
+				return fn(&st.Bots[i])
+			}
+		}
+		return nil
+	})
+	if err == nil && !found {
+		return pool.Errorf("not_found", "the org has no bot named %q", name)
+	}
+	return err
+}
+
+func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
+	to, err := validBotName(to)
+	if err != nil {
+		return err
+	}
+	b, err := e.botNamed(org, name)
+	if err != nil {
+		return err
+	}
+	tok, err := e.configToken(ctx, org)
+	if err != nil {
+		return err
+	}
+	base := strings.TrimRight(e.host.PublicURL(), "/")
+	manifest := BotManifest(to, base, base+"/v1/slack/bots/events/"+url.PathEscape(b.AppID))
+	if b.Brought {
+		// An app the org brought keeps its own manifest: only its names change.
+		theirs, err := ExportApp(ctx, e.API, tok, b.AppID)
+		if err != nil {
+			return err
+		}
+		manifest = Rename(Adopt(theirs, manifest), to)
+	}
+	if err := UpdateApp(ctx, e.API, tok, b.AppID, manifest); err != nil {
+		return err
+	}
+	return e.withBot(org, b.AppID, func(b *Bot) error { b.Name = to; return nil })
+}
+
+func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
+	agent, err := agentID(c, in.Agent, in.Persistent)
+	if err != nil {
+		return err
+	}
+	b, err := e.botNamed(c.Org, in.Name)
+	if err != nil {
+		return err
+	}
+	if agent == "" {
+		agent = b.Agent
+	}
+	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent = false, agent; return nil }); err != nil {
+		return err
+	}
+	// Conversations the old session had through this bot no longer reach it.
+	return e.update(c.Org, func(st *state) error {
+		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == b.AppID })
+		return nil
+	})
+}
+
+// deleteBot deletes the bot's app from Slack, which takes it out of every workspace, then forgets it.
+// An app the org brought is only forgotten, unless deleteApp is set.
+func (e *Ext) deleteBot(ctx context.Context, org, name string, deleteApp bool) error {
+	b, err := e.botNamed(org, name)
+	if err != nil {
+		return err
+	}
+	if b.Brought && !deleteApp {
+		return e.forgetBot(org, b.AppID)
+	}
+	tok, err := e.configToken(ctx, org)
+	if err != nil {
+		return err
+	}
+	_, err = Client{Token: tok, Base: e.API}.Call(ctx, "apps.manifest.delete", map[string]any{"app_id": b.AppID})
+	var se *Error
+	if err != nil && !(errors.As(err, &se) && (se.Code == "app_not_found" || se.Code == "invalid_app_id")) {
+		return err
+	}
+	e.host.Log().Info("slack bot deleted", "org", org, "app", b.AppID)
+	return e.forgetBot(org, b.AppID)
+}
+
+func (e *Ext) forgetBot(org, appID string) error {
+	err := e.update(org, func(st *state) error {
+		st.Bots = slices.DeleteFunc(st.Bots, func(b Bot) bool { return b.AppID == appID })
+		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == appID })
+		return nil
+	})
+	_ = e.host.Release(appKey, appID, org)
+	return err
+}
+
+// ── install ─────────────────────────────────────────────────────────────────
+
+func (e *Ext) saveBotInstall(org, appID string, got Install) error {
+	sealed, err := e.host.Seal(got.Token)
+	if err != nil {
+		return err
+	}
+	return e.withBot(org, appID, func(b *Bot) error {
+		b.TokenSealed, b.BotUserID, b.TeamID = sealed, got.BotUserID, got.TeamID
+		return nil
+	})
+}
+
+// finishBotInstall is the OAuth callback for a bot's install link.
+func (e *Ext) finishBotInstall(w http.ResponseWriter, r *http.Request, org, appID string) {
+	page := func(status int, title, body string) {
+		extensions.Page(w, status, title, "<p>"+html.EscapeString(body)+"</p>")
+	}
+	b, err := e.botNamed(org, appID)
+	if err != nil {
+		page(http.StatusNotFound, "Not installed", err.Error())
+		return
+	}
+	secret, err := e.host.Unseal(b.ClientSecretSealed)
+	if err != nil {
+		page(http.StatusInternalServerError, "Not installed", err.Error())
+		return
+	}
+	got, err := Exchange(r.Context(), e.API, b.ClientID, secret, r.URL.Query().Get("code"), e.redirect())
+	if err == nil {
+		if inst, _, werr := e.workspace(org); werr == nil && inst.TeamID != got.TeamID {
+			err = fmt.Errorf("the org is connected to Slack workspace %s, not %s", inst.TeamName, got.TeamName)
+		}
+	}
+	if err == nil {
+		err = e.saveBotInstall(org, appID, got)
+	}
+	if err != nil {
+		page(http.StatusConflict, "Not installed", err.Error())
+		return
+	}
+	e.host.Log().Info("slack bot installed", "org", org, "app", appID, "team", got.TeamID)
+	page(http.StatusOK, "Bot installed", fmt.Sprintf("%s is in %s. Mention it, DM it, or /invite it to a channel. You can close this tab.", b.Name, got.TeamName))
+}
+
+// ── sending as a bot ────────────────────────────────────────────────────────
+
+// botFor is the installed, active bot an agent speaks through, with its token.
+func (e *Ext) botFor(org, agent string) (Bot, string, bool) {
+	if agent == "" {
+		return Bot{}, "", false
+	}
+	st, err := e.get(org)
+	if err != nil {
+		return Bot{}, "", false
+	}
+	for _, b := range st.Bots {
+		if b.Agent == agent && !b.Archived && b.TokenSealed != "" {
+			tok, err := e.host.Unseal(b.TokenSealed)
+			return b, tok, err == nil
+		}
+	}
+	return Bot{}, "", false
+}
+
+// sendAsBot posts as the agent's own bot: its own name and picture, its own DMs and threads.
+func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, text, agent string) (pool.SendResult, *pool.Error) {
+	cl := Client{Token: tok, Base: e.API}
+	var conv conversation
+	var err error
+	if strings.HasPrefix(strings.TrimSpace(target), "@") {
+		// The bot's DM with a person is its own, not the org app's.
+		var id string
+		if id, _, err = e.findUser(ctx, cl, org, strings.TrimSpace(target)); err == nil {
+			var raw json.RawMessage
+			if raw, err = cl.Call(ctx, "conversations.open", map[string]any{"users": id}); err == nil {
+				var out struct {
+					Channel struct {
+						ID string `json:"id"`
+					} `json:"channel"`
+				}
+				err = json.Unmarshal(raw, &out)
+				conv = conversation{channel: out.Channel.ID, dm: true}
+			}
+		}
+	} else {
+		conv, err = e.resolve(ctx, cl, org, target)
+	}
+	if err != nil {
+		return pool.SendResult{}, asPoolError(err)
+	}
+	// A persistent agent posts only where it was given, through its bot as through the app.
+	if machine, _, ok := pool.SplitID(agent); ok {
+		if err := e.host.MayReach(org, machine, e.reachOf(org, conv, false)); err != nil {
+			return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
+		}
+	}
+	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
+	if conv.thread != "" {
+		args["thread_ts"] = conv.thread
+	}
+	raw, err := cl.Call(ctx, "chat.postMessage", args)
+	var se *Error
+	if errors.As(err, &se) && se.Code == "not_in_channel" && strings.HasPrefix(conv.channel, "C") {
+		if _, jerr := cl.Call(ctx, "conversations.join", map[string]any{"channel": conv.channel}); jerr == nil {
+			raw, err = cl.Call(ctx, "chat.postMessage", args)
+		}
+	}
+	if err != nil {
+		return pool.SendResult{}, asPoolError(err)
+	}
+	var posted struct {
+		Channel string `json:"channel"`
+		TS      string `json:"ts"`
+	}
+	if err := json.Unmarshal(raw, &posted); err != nil {
+		return pool.SendResult{}, pool.Errorf("internal", "%v", err)
+	}
+	root := conv.thread
+	if root == "" {
+		root = posted.TS
+	}
+	if err := e.botRoute(org, b.AppID, posted.Channel, root, agent); err != nil {
+		e.host.Log().Warn("slack bot route", "err", err)
+	}
+	return pool.SendResult{ID: ref(posted.Channel, root), Delivered: true, Via: Name, TS: posted.TS}, nil
+}
+
+// botRoute remembers a thread a bot is in, so replies there reach its agent.
+func (e *Ext) botRoute(org, app, channel, ts, agent string) error {
+	now := time.Now().UTC()
+	return e.update(org, func(st *state) error {
+		for i, r := range st.Routes {
+			if r.App == app && r.Channel == channel && r.TS == ts {
+				st.Routes[i].Agents, st.Routes[i].At = []string{agent}, now
+				return nil
+			}
+		}
+		st.Routes = append(st.Routes, Route{Org: org, App: app, Channel: channel, TS: ts, Agents: []string{agent}, At: now})
+		return nil
+	})
+}
+
+func (e *Ext) botRouted(org, app, channel, ts string) bool {
+	st, err := e.get(org)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(st.Routes, func(r Route) bool {
+		return r.App == app && r.Channel == channel && r.TS == ts && time.Since(r.At) < routeTTL
+	})
+}
+
+// ── events: one route for every bot, keyed by its app ID ───────────────────
+
+func (e *Ext) handleBotEvents(w http.ResponseWriter, r *http.Request) {
+	appID := r.PathValue("app")
+	org, ok, err := e.host.Owner(appKey, appID)
+	if err != nil || !ok {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
+		return
+	}
+	b, err := e.botNamed(org, appID)
+	if err != nil {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
+		return
+	}
+	secret, err := e.host.Unseal(b.SigningSecretSealed)
+	if err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	env, ok := e.verified(w, r, secret)
+	if !ok {
+		return
+	}
+	if env.APIAppID != "" && env.APIAppID != appID {
+		return // signed by this app, but about another: ignore
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		e.deliverToBot(ctx, org, appID, env)
+	}()
+}
+
+func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope) {
+	ev := env.Event
+	b, err := e.botNamed(org, appID)
+	if err != nil {
+		return
+	}
+	if ev.Type == "app_uninstalled" {
+		_ = e.withBot(org, appID, func(b *Bot) error { b.TokenSealed, b.BotUserID = "", ""; return nil })
+		return
+	}
+	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID || b.TokenSealed == "" {
+		return
+	}
+	if ev.Subtype != "" && ev.Subtype != "file_share" && ev.Subtype != "thread_broadcast" {
+		return
+	}
+	dm := ev.ChannelType == "im"
+	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
+	mention := "<@" + b.BotUserID + ">"
+	if ev.Type == "message" && !dm {
+		// A channel message reaches the bot only as a reply in a thread it is in; a mention comes as app_mention.
+		if !threaded || strings.Contains(ev.Text, mention) || !e.botRouted(org, appID, ev.Channel, ev.ThreadTS) {
+			return
+		}
+	}
+	tok, err := e.host.Unseal(b.TokenSealed)
+	if err != nil {
+		return
+	}
+	cl := Client{Token: tok, Base: e.API}
+	root := ev.TS
+	if threaded {
+		root = ev.ThreadTS
+	}
+	notice := func(text string) {
+		args := map[string]any{"channel": ev.Channel, "text": text}
+		if !dm {
+			args["thread_ts"] = root
+		}
+		_, _ = cl.Call(ctx, "chat.postMessage", args)
+	}
+	inst, _, werr := e.workspace(org)
+	member, linked := e.Member(org, ev.User)
+	if werr == nil && inst.Restricted && !linked {
+		notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack allow @you`.")
+		return
+	}
+	if !linked {
+		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
+	}
+	switch {
+	case b.Archived:
+		notice(b.Name + " is archived. `cdrop slack bots restart \"" + b.Name + "\"` brings it back.")
+		return
+	case b.Agent == "":
+		notice(b.Name + " has no agent yet. `cdrop slack bots restart \"" + b.Name + "\" --agent <id>` gives it one.")
+		return
+	}
+	replyRef := ref(ev.Channel, root)
+	where := "a DM with " + b.Name
+	if !dm {
+		where = "<#" + ev.Channel + ">, mentioning " + b.Name
+	}
+	text := strings.TrimSpace(strings.ReplaceAll(ev.Text, mention, "@"+b.Name))
+	msg := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
+		member.Name, where, text, replyRef)
+	msg = pool.WithStyle(msg, e.host.Style(org))
+	if !dm {
+		if err := e.botRoute(org, appID, ev.Channel, root, b.Agent); err != nil {
+			e.host.Log().Warn("slack bot route", "err", err)
+		}
+	}
+	_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+	if perr := e.host.Deliver(ctx, org, b.Agent, msg, member.Name+" on Slack"); perr != nil {
+		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+		if perr.Code == "not_found" {
+			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))
+			return
+		}
+		notice("Not delivered to `" + b.Agent + "` (" + perr.Message + ").")
+		return
+	}
+	// A persistent agent may answer where it was asked, once the message is its own.
+	e.host.Reached(org, b.Agent, ev.Channel)
+}

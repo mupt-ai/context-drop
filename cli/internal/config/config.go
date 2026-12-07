@@ -281,6 +281,24 @@ type ServerConfig struct {
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
+	// AgentsKey is a model key for the persistent agents of orgs that bring none; without it, every
+	// org brings its own. AgentsProvider, AgentsModel, and AgentsBaseURL say what it
+	// is a key for, when the key alone does not.
+	AgentsKey string
+	// AgentsWorker is the address of the persistent agents' worker, which runs their conversations on pi-durable, and
+	// AgentsWorkerToken the secret it takes calls with. Without a worker, this server runs no persistent agents.
+	// AgentsAPI is the address the worker reaches this server at (default: the base URL).
+	AgentsWorker      string
+	AgentsWorkerToken string
+	AgentsAPI         string
+	AgentsProvider    string
+	AgentsModel       string
+	AgentsBaseURL     string
+	// E2BKey is the E2B account persistent agents' computers are made in, for orgs that bring no E2B key of their
+	// own; without it, a persistent agent has a computer only when its org brings a key. E2BTemplate is the E2B
+	// template they are made from; empty is E2B's base image.
+	E2BKey      string
+	E2BTemplate string
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -315,7 +333,14 @@ func LoadServerConfig() (ServerConfig, error) {
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
 		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
-		MaxBytes:    envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
+
+		AgentsKey:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_KEY")),
+		AgentsProvider: strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_PROVIDER")),
+		AgentsModel:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_MODEL")),
+		AgentsBaseURL:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_BASE_URL")),
+		E2BKey:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_KEY")),
+		E2BTemplate:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_TEMPLATE")),
+		MaxBytes:       envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
 		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),
@@ -373,6 +398,12 @@ func LoadServerConfig() (ServerConfig, error) {
 		if cfg.MessageDays, err = strconv.Atoi(v); err != nil || cfg.MessageDays < 0 {
 			return cfg, fmt.Errorf("CONTEXT_DROP_MESSAGE_DAYS must be a whole number of days (0 keeps no messages), got %q", v)
 		}
+	}
+	cfg.AgentsWorker = strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_WORKER")), "/")
+	cfg.AgentsWorkerToken = strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_WORKER_TOKEN"))
+	cfg.AgentsAPI = strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_API")), "/")
+	if cfg.AgentsWorker != "" && cfg.AgentsWorkerToken == "" {
+		return cfg, fmt.Errorf("CONTEXT_DROP_AGENTS_WORKER needs CONTEXT_DROP_AGENTS_WORKER_TOKEN, the secret the worker takes calls with")
 	}
 	if v := strings.TrimSpace(os.Getenv("CONTEXT_DROP_PROXY_HOPS")); v != "" {
 		if cfg.ProxyHops, err = strconv.Atoi(v); err != nil || cfg.ProxyHops < 0 {

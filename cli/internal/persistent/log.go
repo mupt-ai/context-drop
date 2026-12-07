@@ -1,0 +1,103 @@
+package persistent
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// A persistent agent's conversation is the log pi-durable's storage writes: one entry for each transaction that
+// changes it, which the worker sends here before it is committed anywhere else (see agents-worker). It is
+// kept in the server's database, so a worker instance that dies loses nothing, and any instance can open
+// the log and carry on. The worker reaches it as the persistent agent, with the credential of its hosted machine.
+
+// logEntry is one entry as the worker sends and reads it.
+type logEntry struct {
+	Seq  int64  `json:"seq"`
+	ID   string `json:"id"`
+	Data string `json:"data"`
+}
+
+// agentOf names the persistent agent a call is made as, or answers the call with why it is not one.
+func (e *Ext) agentOf(w http.ResponseWriter, c extensions.Caller) (string, bool) {
+	if !pool.IsAgentMachine(c.Machine) {
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent reads its own log")
+		return "", false
+	}
+	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
+	if _, err := e.get(c.Org, name); err != nil {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		return "", false
+	}
+	return name, true
+}
+
+// handleLogOpen answers a worker that has a copy of the log up to the commit seq, named id (none when seq
+// is 0): with the commits after it, or, when its copy is not a beginning of this log, with the whole log
+// and reset, which tells it to start again from nothing.
+func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+	name, ok := e.agentOf(w, c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Seq int64  `json:"seq"`
+		ID  string `json:"id"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	es, err := e.host.Entries(logName(name), c.Org, max(in.Seq, 0))
+	if err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	reset := false
+	if in.Seq > 0 {
+		if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
+			es = es[1:]
+		} else if es, err = e.host.Entries(logName(name), c.Org, 0); err != nil {
+			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			return
+		} else {
+			reset = true
+		}
+	}
+	out := struct {
+		Reset   bool       `json:"reset,omitempty"`
+		Entries []logEntry `json:"entries"`
+	}{Reset: reset, Entries: make([]logEntry, len(es))}
+	for i, en := range es {
+		out.Entries[i] = logEntry{Seq: en.Seq, ID: en.ID, Data: en.Data}
+	}
+	extensions.WriteJSON(w, http.StatusOK, out)
+}
+
+// handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, which
+// means another server or worker is writing this persistent agent's conversation and has it now.
+func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+	name, ok := e.agentOf(w, c)
+	if !ok {
+		return
+	}
+	var in logEntry
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	if in.Seq < 1 || in.ID == "" {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "a commit has a place and an ID")
+		return
+	}
+	err := e.host.Append(logName(name), c.Org, extensions.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
+	switch {
+	case errors.Is(err, extensions.ErrWritten):
+		extensions.WriteError(w, http.StatusConflict, "written", "the log already has an entry there")
+	case err != nil:
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+	default:
+		extensions.WriteJSON(w, http.StatusOK, struct{}{})
+	}
+}

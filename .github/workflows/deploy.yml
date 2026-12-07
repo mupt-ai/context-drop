@@ -1,6 +1,6 @@
 name: Deploy
 
-# Deploys contextdrop.dev to Cloud Run. Only a release (release.yml) runs it, after publishing, so what is
+# Deploys contextdrop.dev to Cloud Run with Terraform (deploy/terraform). Only a release (release.yml) runs it, after publishing, so what is
 # deployed always carries a version tag.
 on:
   workflow_call:
@@ -37,16 +37,48 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: Build and push the image
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.14.2
+          terraform_wrapper: false
+
+      - name: Build and push the images
         run: |
-          image="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}/server:${GITHUB_SHA::7}"
+          repo="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}"
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
-          docker build -t "$image" cli
-          docker push "$image"
-          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          docker build -t "$repo/server:${GITHUB_SHA::7}" cli
+          docker build -t "$repo/agents-worker:${GITHUB_SHA::7}" agents-worker
+          docker push "$repo/server:${GITHUB_SHA::7}"
+          docker push "$repo/agents-worker:${GITHUB_SHA::7}"
+          echo "IMAGE=$repo/server:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "WORKER_IMAGE=$repo/agents-worker:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Plan
+        working-directory: deploy/terraform
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          terraform plan -input=false -no-color -var "project=${{ vars.GCP_PROJECT_ID }}" -var "region=${{ vars.GCP_REGION }}" -var "image=$IMAGE" -var "worker_image=$WORKER_IMAGE" -out plan
+
+      # A release changes the images and nothing else. Anything more in the plan (the database, the bucket,
+      # a new service) is applied by hand, after its plan is read.
+      - name: Check the plan only changes the services
+        working-directory: deploy/terraform
+        run: |
+          terraform show -json plan > plan.json
+          extra=$(jq -r '.resource_changes[]
+            | select(.change.actions != ["no-op"] and .change.actions != ["read"])
+            | select(.address | test("^module\\.(public|worker\\[0\\])\\.google_cloud_run_v2_service\\.this$") | not)
+            | .address' plan.json)
+          imports=$(jq -r '.resource_changes[] | select(.change.importing != null) | .address' plan.json)
+          if [ -n "$extra$imports" ]; then
+            echo "The plan changes more than the servers; apply it by hand:" >&2
+            echo "$extra$imports" >&2
+            exit 1
+          fi
 
       - name: Deploy to Cloud Run
-        run: deploy/cloudrun/deploy.sh
+        working-directory: deploy/terraform
+        run: terraform apply -input=false plan
 
       - name: Check it is up
         run: |

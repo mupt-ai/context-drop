@@ -8,9 +8,10 @@ An org can connect one Slack workspace. Then `send` reaches people as well as ag
 
 ```sh
 cdrop slack setup --name "Acme Agents"   # once per org: make the org's Slack app and install it
+cdrop slack setup --app A0123ABCD        # or use an app the org already has
 ```
 
-`setup` asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the access token (`xoxe.xoxp-…`). The server uses it once to create the app, keeps the app's secrets sealed, and never keeps the token. Setup then opens Slack to install the app and waits until you approve. The app is your workspace's own: it has the name you chose (`--name`, default "Drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
+`setup` is the org's one Slack setup, and asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the **refresh token** (`xoxe-…`). The server keeps it sealed and renews it before it expires (Slack's tokens last 12 hours), and makes every Slack app the org has with it: the org's own app now, and [each agent's bot](#agents-own-bots) later. Setup then opens Slack to install the app and waits until you approve. Running it again when the org has its app only hands the server a fresh token; do that if the server says it can no longer renew its token. The app is your workspace's own: it has the name you chose (`--name`, default "Drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
 
 Then:
 
@@ -28,7 +29,10 @@ cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | --- | --- |
 | A reply in a thread an agent started or posted in | Pushed to every agent in that thread, as its next prompt |
 | A DM to the app | Pushed to the agent that last messaged that person |
+| A message that mentions the app, where no agent is waiting | The person is told no agent is waiting |
 | Anything else in a channel | Never pushed. Agents pull it with `slack read` (or the `slack_read` tool, listed while the org is connected) |
+
+With a [persistent agent](/persistent-agents), the app has someone to answer for it: a DM outside an agent's thread goes to the person's own persistent agent, or else the org's, and so does a mention where no agent is waiting. The persistent agent answers as the app.
 
 Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
@@ -109,15 +113,36 @@ A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_D
 
 A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`, and machines' photos at `<base>/v1/photos/machines/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
 
-### A shared app
+### A shared app (going away)
 
-A server operator can instead offer one app to every org, which orgs without their own install with `slack install`. Slack limits such an app in workspaces other than the one it was made in, unless it is listed in Slack's Marketplace, so prefer `slack setup`. To make one:
+A server operator could instead offer one app to every org. No org installs it new any more: orgs that have it keep it (and may install it again) until they run `slack setup`, and the console asks them to. To keep one running:
 
 1. Print its manifest: `cdrop slack manifest --server https://ctx.example.com > manifest.json`.
 2. At https://api.slack.com/apps, choose **Create New App → From a manifest**, pick a workspace, and paste it. To let other workspaces install it, turn on **Manage Distribution**.
 3. From **Basic Information**, give the server the client ID, client secret, and signing secret as `CONTEXT_DROP_SLACK_CLIENT_ID`, `CONTEXT_DROP_SLACK_CLIENT_SECRET`, and `CONTEXT_DROP_SLACK_SIGNING_SECRET`, and restart it. Slack sends the shared app's events to `<base>/v1/slack/events`.
 
 An org that later runs `slack setup` moves to its own app; the shared app no longer delivers its messages, and its admin can remove the shared app from the workspace.
+
+### Bringing your own app
+
+`slack setup --app A0123ABCD` uses an app the org already has instead of making one. The configuration token must be from someone who can manage that app. The server reads its manifest and changes only what it needs: its events go to the server, it gets the redirect and the scopes and events the server uses, added to its own, and a bot user if it has none. Slack has no API that returns an existing app's secrets, so setup asks for its client ID, client secret, and signing secret (from the app's **Basic Information** page), at a prompt that doesn't echo them, or as `--client-id`, `--client-secret`, and `--signing-secret`.
+
+## Agents' own bots
+
+An agent can have a Slack app of its own, with its own name and @handle, which people @mention, DM, and invite to channels. The server makes it with the token `slack setup` gave it, so there is nothing else to set up; each new bot is installed with one click in Slack (Slack lets only its partners skip that).
+
+```sh
+cdrop slack bots create Maya --agent laptop/cc-1b09be6d   # make it and open the install link
+cdrop slack bots create Maya --app A0456EFGH               # or use an app the org already has
+cdrop slack bots create Ops --persistent ops              # for a persistent agent (`cdrop agent create` does this)
+cdrop slack bots list
+cdrop slack bots rename Maya Ada
+cdrop slack bots restart Ada --agent laptop/cc-9f20aa11   # point it at another session
+cdrop slack bots archive Ada                               # keep the app, stop delivering
+cdrop slack bots delete Ada                                # delete it and its app from Slack
+```
+
+A mention of the bot, a DM to it, or a reply in a thread it is in reaches its agent, and the agent's messages go out as the bot. Each bot's events come to `<base>/v1/slack/bots/events/<app>`, signed with that app's secret. Deleting a bot made from an app the org brought only disconnects the app, unless `--delete-app`.
 
 ## Linking yourself
 
@@ -130,4 +155,4 @@ Agents reach Slack through Context Drop's tools (`cdrop setup agents` adds them)
 - Routes from threads and DMs to agents last 30 days after their last use.
 - Bot tokens do not rotate (`token_rotation_enabled: false`).
 - `slack setup --new` makes another app and moves the org to it; delete the old one at https://api.slack.com/apps.
-- `slack uninstall --app` also forgets the org's own app, so the org goes back to the server's shared app, if it has one.
+- `slack uninstall --app` also forgets the org's own app, so `slack setup` makes or brings another. Agents' bots stay.

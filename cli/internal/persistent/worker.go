@@ -1,0 +1,294 @@
+package persistent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// A persistent agent thinks on pi-durable, Pi's durable agent harness, which runs in the persistent agents' worker (the
+// agents-worker directory): a small Node service that is deployed on its own and serves every org's
+// persistent agents. The server asks it to run one message to its end, or to read a persistent agent's transcript, and the
+// worker reaches back to the server for everything else, as the persistent agent: its conversation, which the server
+// keeps as a log in its database (log.go), and every tool, which the server checks and runs (tools.go).
+// The one thing it reaches by itself is the persistent agent's own computer, an E2B sandbox: the server sends the
+// E2B key with each message of a persistent agent that has one, as it sends the model's.
+// The worker keeps nothing a persistent agent needs, so any instance of it can take any persistent agent's next message.
+
+// workerTimeout bounds the calls that are not a message, which can take a while to start a worker.
+const workerTimeout = 2 * time.Minute
+
+// toolSpec is a tool as the worker is told of it.
+type toolSpec struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Schema      map[string]any `json:"schema,omitempty"`
+	// Safe says the tool only reads, so a call a restart cut off may be made again.
+	Safe bool `json:"safe,omitempty"`
+}
+
+// modelSpec is the model as the worker is told of it.
+type modelSpec struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	BaseURL  string `json:"base_url,omitempty"`
+}
+
+type turnRequest struct {
+	Org   string `json:"org"`
+	Agent string `json:"agent"`
+	// ID names the message: one sent twice runs once.
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	// API is where the worker reaches this server, and Token is the persistent agent's own credential there.
+	API    string     `json:"api"`
+	Token  string     `json:"token"`
+	Model  modelSpec  `json:"model"`
+	Key    string     `json:"key"`
+	System string     `json:"system"`
+	Tools  []toolSpec `json:"tools"`
+	// Computer is set for a persistent agent that has a computer of its own, whose tools the worker runs.
+	Computer *computerSpec `json:"computer,omitempty"`
+}
+
+// computerSpec is the E2B account a persistent agent's computer is in, and the template it is made from (empty for
+// E2B's base image), or why the server has no key for it.
+type computerSpec struct {
+	Key      string `json:"key,omitempty"`
+	Template string `json:"template,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// workerError is a refusal or failure the worker answered with.
+type workerError struct {
+	Status  int
+	Message string
+	// Written says another server writes the persistent agent's conversation.
+	Written bool
+}
+
+func (e *workerError) Error() string {
+	return fmt.Sprintf("the persistent agents' worker answered %d: %s", e.Status, e.Message)
+}
+
+func (e *workerError) Is(target error) bool { return e.Written && target == extensions.ErrWritten }
+
+// off reports whether this server has no worker, and so runs no persistent agents.
+func (e *Ext) off() bool { return e.Worker == "" }
+
+func (e *Ext) httpClient() *http.Client {
+	if e.HTTP != nil {
+		return e.HTTP
+	}
+	return http.DefaultClient
+}
+
+// worker calls one of the worker's endpoints.
+func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
+	if e.off() {
+		return errors.New("this server has no worker for persistent agents: set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.Worker, "/")+"/v1/"+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agents-Token", e.WorkerToken)
+	// A worker on Cloud Run takes only calls from a service account allowed to invoke it.
+	if u, err := url.Parse(e.Worker); err == nil && strings.HasSuffix(u.Hostname(), ".run.app") {
+		tok, err := e.identity(ctx, u.Scheme+"://"+u.Host)
+		if err != nil {
+			return fmt.Errorf("signing in to the persistent agents' worker: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	res, err := e.httpClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("the persistent agents' worker did not answer: %w", err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	if err != nil {
+		return fmt.Errorf("the persistent agents' worker did not finish answering: %w", err)
+	}
+	if res.StatusCode != http.StatusOK {
+		var fail struct {
+			Error   string `json:"error"`
+			Written bool   `json:"written"`
+		}
+		_ = json.Unmarshal(raw, &fail)
+		return &workerError{Status: res.StatusCode, Message: oneLine(firstOf(fail.Error, string(raw)), 300), Written: fail.Written}
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+var (
+	idMu    sync.Mutex
+	idCache = map[string]struct {
+		token string
+		until time.Time
+	}{}
+)
+
+// identity returns a Google identity token for this server's service account, for a call to a Cloud Run
+// service at audience.
+func (e *Ext) identity(ctx context.Context, audience string) (string, error) {
+	idMu.Lock()
+	defer idMu.Unlock()
+	if c, ok := idCache[audience]; ok && time.Now().Before(c.until) {
+		return c.token, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience="+url.QueryEscape(audience), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Metadata-Flavor", "Google")
+	res, err := e.httpClient().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("the metadata server answered %d: %s", res.StatusCode, oneLine(string(raw), 200))
+	}
+	tok := strings.TrimSpace(string(raw))
+	idCache[audience] = struct {
+		token string
+		until time.Time
+	}{tok, time.Now().Add(45 * time.Minute)}
+	return tok, nil
+}
+
+// check asks the model one short question, to find a wrong key, model, or endpoint when a persistent agent is made
+// rather than when someone first messages it.
+func (e *Ext) check(ctx context.Context, m Model, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	var res struct {
+		Failed string `json:"failed"`
+	}
+	err := e.worker(ctx, "check", map[string]any{"model": modelSpec(m), "key": key}, &res)
+	switch {
+	case ctx.Err() != nil:
+		return errors.New("the model did not answer within 90 seconds")
+	case err != nil:
+		return err
+	case res.Failed != "":
+		return errors.New(oneLine(res.Failed, 300))
+	}
+	return nil
+}
+
+// forgetWorker tells the worker to drop what it holds of a removed persistent agent. It is only tidiness: a persistent agent
+// made again under the name starts from the server's log.
+func (e *Ext) forgetWorker(org, name string) {
+	if e.off() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = e.worker(ctx, "forget", map[string]string{"org": org, "agent": name}, nil)
+}
+
+// turn gives the persistent agent one message and waits for the worker to finish it. It returns why the model could
+// not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
+// by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
+// any other is not, and the model is told.
+func (r *runner) turn(ctx context.Context, j job, token string) (failed string, err error) {
+	st, err := r.e.get(r.org, r.name)
+	if err != nil {
+		return "", err
+	}
+	model, key, err := r.e.config(st)
+	if err != nil {
+		return err.Error(), nil
+	}
+	req := turnRequest{Org: r.org, Agent: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
+		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
+	if st.Sandbox {
+		// Without the key its computer's tools fail, and tell the model why.
+		e2b, err := r.e.e2bKey(st)
+		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
+		if err != nil {
+			req.Computer = &computerSpec{Error: err.Error()}
+		}
+	}
+	var res struct {
+		Failed string `json:"failed"`
+	}
+	if err := r.e.worker(ctx, "turn", req, &res); err != nil {
+		return "", err
+	}
+	return res.Failed, nil
+}
+
+// transcript is what the worker reads of the persistent agent's conversation.
+func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
+	st, err := r.e.get(r.org, r.name)
+	if err != nil {
+		return nil, err
+	}
+	model, _, err := r.e.config(st)
+	if err != nil {
+		return nil, pool.Errorf("failed", "%v", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, workerTimeout)
+	defer cancel()
+	var res struct {
+		Entries []struct {
+			Role   string    `json:"role"`
+			Text   string    `json:"text"`
+			Time   time.Time `json:"time"`
+			Name   string    `json:"name"`
+			Input  string    `json:"input"`
+			Result string    `json:"result"`
+			Failed bool      `json:"failed"`
+		} `json:"entries"`
+	}
+	req := map[string]any{"org": r.org, "agent": r.name, "api": r.e.api(), "token": token, "model": modelSpec(model), "limit": 400}
+	if err := r.e.worker(ctx, "read", req, &res); err != nil {
+		return nil, err
+	}
+	out := make([]agents.Message, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		m := agents.Message{Role: e.Role, Text: e.Text, Time: e.Time}
+		if e.Role == "tool" {
+			m.Tool = &agents.Tool{Name: e.Name, Input: e.Input, Result: e.Result, Failed: e.Failed}
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// api is the address the worker reaches this server at.
+func (e *Ext) api() string { return strings.TrimRight(firstOf(e.API, e.host.Loopback()), "/") }
+
+// oneLine squeezes s onto one line of at most n characters.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}

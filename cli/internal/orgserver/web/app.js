@@ -118,6 +118,12 @@ const CONNECTIONS = {
     does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
     runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"], ["Query or change anything", "cdrop linear api 'query { teams { nodes { key name } } }'"]],
   },
+  "Persistent Agents": {
+    about: "Agents on the server that are always on, for the org or for one person. People message them on Slack, and they answer with their own tools.", logo: "pi", docs: DOCS + "persistent-agents",
+    does: ["A DM to the app, or a mention, goes to a persistent agent when no agent is waiting on that person.", "Each one reads and messages only the machines, people, and channels it was given."],
+    runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
+    stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
+  },
 };
 
 const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
@@ -1915,6 +1921,8 @@ const CHANGES = {
   "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
   "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
+  "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
+  "agents.remove": ["remove a persistent agent", " from "],
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.
@@ -2695,8 +2703,10 @@ function confirmLeave(owners) {
 }
 
 function confirmDisconnect(i) {
-  confirmDo("Disconnect " + i.title + "?", "Agents in " + state.org + " stop reaching " + i.title + ".",
-    "Disconnect", "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
+  const known = CONNECTIONS[i.title] || {};
+  const stop = known.stop || "Disconnect";
+  confirmDo((known.stop ? stop + " the " : stop + " ") + i.title + "?", known.off || "Agents in " + state.org + " stop reaching " + i.title + ".",
+    stop, "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
 }
 
 // Deleting an org takes typing its name: nothing brings it back.

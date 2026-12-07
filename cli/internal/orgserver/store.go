@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/storage"
 )
 
@@ -86,6 +86,14 @@ CREATE TABLE IF NOT EXISTS extension_once (
 	id TEXT NOT NULL,
 	at BIGINT NOT NULL,
 	PRIMARY KEY (name, id)
+);
+CREATE TABLE IF NOT EXISTS extension_log (
+	name TEXT NOT NULL,
+	org TEXT NOT NULL,
+	seq BIGINT NOT NULL,
+	id TEXT NOT NULL,
+	data TEXT NOT NULL,
+	PRIMARY KEY (name, org, seq)
 );
 CREATE TABLE IF NOT EXISTS servers (
 	id TEXT PRIMARY KEY,
@@ -424,6 +432,48 @@ func (s *Store) KeyOwner(name, key string) (string, bool, error) {
 	return org, err == nil, err
 }
 
+// ErrWritten means a log already has an entry at a place.
+var ErrWritten = errors.New("the log has an entry there")
+
+// AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
+// the log has one there, so of two servers writing one log, one finds out.
+func (s *Store) AppendLog(name, org string, e extensions.Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrWritten
+	}
+	s.changed.Store(true)
+	return nil
+}
+
+// LogEntries returns a log's entries at from and after, in order.
+func (s *Store) LogEntries(name, org string, from int64) ([]extensions.Entry, error) {
+	rows, err := s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []extensions.Entry
+	for rows.Next() {
+		var e extensions.Entry
+		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// TrimLog deletes a log's entries before a place.
+func (s *Store) TrimLog(name, org string, before int64) error {
+	return s.exec(`DELETE FROM extension_log WHERE name = ? AND org = ? AND seq < ?`, name, org, before)
+}
+
 // onceTTL is how long Once remembers an ID.
 const onceTTL = time.Hour
 
@@ -505,8 +555,8 @@ func (s *Store) RotateJoinToken(id string) (string, error) {
 // Join adds a machine to the org a join token or invite admits to, and returns the machine's credential
 // and, for an invite, who made it. An invite admits one machine: using it spends it.
 func (s *Store) Join(token, machine string) (org, credential, invitedBy string, err error) {
-	if !pool.ValidMachineName(machine) {
-		return "", "", "", ErrBadName
+	if err := joinName(machine); err != nil {
+		return "", "", "", err
 	}
 	credential = "cdm_" + secret()
 	s.mu.Lock()
@@ -678,3 +728,10 @@ func (s *Store) Snapshot(path string, force bool) (bool, error) {
 // Unsnapshotted marks the database as changed again, so the next Snapshot writes a copy; for when
 // the last copy never reached its backup.
 func (s *Store) Unsnapshotted() { s.changed.Store(true) }
+
+// Owns reports whether a person added a machine.
+func (s *Store) Owns(org, userID, machine string) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners WHERE org = ? AND machine = ? AND user_id = ?`, org, machine, userID).Scan(&n)
+	return err == nil && n > 0
+}

@@ -162,51 +162,56 @@ func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call Frame) {
 }
 
 func (d Daemon) dispatch(ctx context.Context, call Frame) (any, error) {
-	switch call.Name {
+	return Dispatch(ctx, d.Local, call.Name, call.Input)
+}
+
+// Dispatch answers one call the server relays to a machine: a read, a send, or an ask.
+func Dispatch(ctx context.Context, local Local, name string, input json.RawMessage) (any, error) {
+	switch name {
 	case "read":
 		var in LocalRead
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Read(ctx, in)
+		return local.Read(ctx, in)
 	case "send":
 		var in LocalSend
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Send(ctx, in)
+		return local.Send(ctx, in)
 	case "ask":
 		var in LocalAsk
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Ask(ctx, in)
+		return local.Ask(ctx, in)
 	case "seen":
 		var in LocalSeen
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return d.Local.Seen(ctx, in)
+		return local.Seen(ctx, in)
 	case CallStart, CallStartWith:
 		var in LocalStart
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		starter, ok := d.Local.(Starter)
+		starter, ok := local.(Starter)
 		if !ok {
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot start agents")
 		}
 		return starter.Start(ctx, in)
 	case CallStop:
 		var in LocalStop
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		stopper, ok := d.Local.(Stopper)
+		stopper, ok := local.(Stopper)
 		if !ok {
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot stop agents")
 		}
 		return stopper.Stop(ctx, in)
 	}
-	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", call.Name)
+	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", name)
 }

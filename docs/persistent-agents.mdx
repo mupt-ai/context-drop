@@ -1,0 +1,139 @@
+---
+title: "Persistent agents"
+description: "Agents on the server that are always on, for the org or for one person, with a computer of their own."
+icon: "tower-broadcast"
+---
+
+A persistent agent is an agent that lives on the org's server, not on anyone's computer. Its conversation is one persistent session kept in the server's database, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
+
+```sh
+cdrop agent create ops              # the org's
+cdrop agent create sam --personal   # yours
+```
+
+On a server with a model of its own for persistent agents, that is all. Otherwise it asks for an API key from Anthropic, OpenAI, Google, or OpenRouter. The server tries the model first, so a wrong key fails here, and keeps the key sealed.
+
+Each one gets a Slack bot of its own, named for it: `create` makes it with the token [`slack setup`](/slack) gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too.
+
+```text
+you    @ops who is on the login bug?
+ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test in auth_test.go and is fixing the token refresh.
+```
+
+The org's own app still reaches them too: a DM or mention there goes to the one that takes the app's messages (below).
+
+## The org's, or yours
+
+|  | The org's | Yours (`--personal`) |
+| --- | --- | --- |
+| Works for | the org | the person who added the machine that made it |
+| Hears from | anyone | you, and agents on your machines |
+| DMs | anyone in the org | only you |
+| Reads and messages agents on | every machine | your machines |
+| Slack messages it gets | mentions of the app, and DMs from people with no persistent agent of their own | your DMs to the app |
+| Who changes it | anyone, with an owner's [approval](/cli#changes-an-owner-approves) once the org has an owner | only you |
+
+Each of these is a default. Change any of them when you make it, or later with `edit`:
+
+```sh
+cdrop agent create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
+cdrop agent edit sam --people org          # anyone may message it, and it may DM anyone
+cdrop agent edit ops --channels all        # it posts in and reads every channel the app is in
+cdrop agent edit ops --sandbox=false       # no computer
+```
+
+| Flag | What it gives |
+| --- | --- |
+| `--machines` | The machines whose agents it reads and messages: names, `all`, or `mine` |
+| `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and hears from |
+| `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged |
+| `--deny`, `--allow` | Takes tools away, or gives them back |
+| `--front` | Makes it the org's persistent agent that takes mentions and DMs from people with no persistent agent of their own. The org's first persistent agent is |
+| `--sandbox`, `--e2b-key` | Its own computer, and an E2B key of your own for it |
+| `--key`, `--model`, `--provider`, `--base-url` | Its model |
+
+The server checks every tool call against these, not the model: a persistent agent told to post somewhere it was not given is refused.
+
+## Its computer
+
+A persistent agent has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads, writes, and edits files with `read`, `write`, and `edit`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
+
+- **It is the persistent agent's alone.** No person's machine, and none of the org's agents run on it.
+- **It is made when the persistent agent first needs it,** pauses after 10 idle minutes, and resumes with its files on the next call.
+- **It holds none of the server's keys,** and not the model's: the persistent agent's agent runs in the worker, and only its commands run in the sandbox. Put what it needs there yourself, or have it ask.
+- **Removing the persistent agent throws it away,** as does taking its computer away or moving it to another E2B account. If E2B lost it, the persistent agent gets a new one, without its old files.
+
+The server's E2B account is used unless the persistent agent has its own (`--e2b-key`). With neither, a persistent agent has no computer.
+
+## Its tools
+
+Nobody sees what a persistent agent writes outside a tool call. It speaks by calling a tool that messages someone:
+
+| Tool | What it does |
+| --- | --- |
+| `message_slack(to, text, thread)` | Posts as the org's Slack app: a channel ID, a user ID or `@person` for a DM, or `#channel` |
+| `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
+| `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
+| `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
+| `message_linear`, `read_linear` | Comments on and reads a Linear issue |
+| `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
+| `bash`, `read`, `write`, `edit` | Its computer |
+
+A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
+
+## Commands
+
+```sh
+cdrop agent create NAME [--personal] [flags]
+cdrop agent edit NAME [flags]
+cdrop agent list
+cdrop agent remove NAME            # keeps its conversation for a persistent agent made again under the name
+cdrop agent remove NAME --forget   # deletes it
+```
+
+Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `context-drop list`. `read` shows what it did, and `send` messages it.
+
+## What it keeps
+
+A persistent agent runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the persistent agent, each request to its model, and each tool call and result. Nothing a persistent agent needs lives anywhere else.
+
+- **Its conversation.** One log per persistent agent, for as long as the persistent agent is kept. `agent remove` keeps it for a persistent agent made again under the name; `--forget` deletes it.
+- **A message in progress.** If the worker or the server stops in the middle of one, the next one to take the persistent agent carries on from the last commit in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides. A message sent twice runs once.
+- **Any worker, any server.** The files pi-durable works from are only a copy of the log, rebuilt on whichever worker takes the persistent agent's next message. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a persistent agent to each other.
+
+## The worker
+
+The server does not run pi-durable itself. The persistent agents' worker, in `agents-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the persistent agent's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the persistent agent, for its log and for every tool but those on its computer, which the server checks against what the persistent agent was given and then runs. The persistent agent's computer the worker reaches itself, with the E2B key the server sends for a persistent agent that has one; it finds the persistent agent's sandbox by its name, so it records nothing about it. The worker holds the model and E2B keys only for the message it is running.
+
+Any number of workers can run; the more persistent agents and messages, the more it scales. Only the server may call it.
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `CONTEXT_DROP_AGENTS_WORKER` | server | The worker's address. Unset, this server runs no persistent agents. |
+| `CONTEXT_DROP_AGENTS_WORKER_TOKEN` | server | The secret it calls the worker with. Required with the address. |
+| `CONTEXT_DROP_AGENTS_API` | server | The address the worker reaches this server at (default: the base URL). |
+| `AGENTS_WORKER_TOKEN` | worker | The secret it takes calls with. Required. |
+| `PORT`, `AGENTS_WORKER_DIR` | worker | Where it listens (8080), and where it keeps its copy of logs (`/tmp/agents-worker`). |
+
+A worker whose address ends in `.run.app` is called with the server's Google identity, so on Cloud Run only its service account may call it.
+
+To try one on a machine: `cd agents-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. The worker's image is `agents-worker/Dockerfile`.
+
+## The server's side
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONTEXT_DROP_AGENTS_KEY` | unset | A model key for orgs that bring none. Unset, every persistent agent brings its own. |
+| `CONTEXT_DROP_AGENTS_PROVIDER`, `_MODEL` | from the key | Whose key that is, and the model. |
+| `CONTEXT_DROP_AGENTS_BASE_URL` | unset | An OpenAI-compatible endpoint the key is for, instead of a provider. |
+| `CONTEXT_DROP_E2B_KEY` | unset | An E2B key for persistent agents' computers, for persistent agents with no key of their own. |
+| `CONTEXT_DROP_E2B_TEMPLATE` | `base` | The E2B template their computers are made from. |
+
+A persistent agent is on the org's network while a server hosts it, so a server that has a worker set keeps its persistent agents up. On Cloud Run the server's CPU is always allocated for this. It works the same on a [tailnet](/server#on-a-tailnet): a persistent agent's machine is the server's own, so it needs no device and no invite. Slack reaches it only with Funnel on, like any agent. The repo's [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) deploys the worker as its own Cloud Run service next to the server.
+
+## Limits
+
+- A persistent agent cannot start or stop the org's agents, and does not answer `send --ask`.
+- A personal persistent agent knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal persistent agent posted in reaches it whoever they are.
+- With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
+- The log is kept whole, so a worker that starts cold replays all of it; a persistent agent with a very long history starts slower.

@@ -131,7 +131,7 @@ func Command(env extensions.CLI) *cobra.Command {
 	}
 	cmd.AddCommand(setupCommand(env), installCommand(env), connectCommand(env), statusCommand(env), allowCommand(env), disallowCommand(env),
 		restrictCommand(env, true), restrictCommand(env, false), modeCommand(env),
-		readCommand(env), uninstallCommand(env), manifestCommand(env))
+		readCommand(env), uninstallCommand(env), manifestCommand(env), botsCommand(env))
 	return cmd
 }
 
@@ -386,7 +386,7 @@ func uninstallCommand(env extensions.CLI) *cobra.Command {
 		Use:   "uninstall",
 		Short: "Disconnect the org from Slack and forget its linked people",
 		Long: "Disconnects the org from Slack. The org keeps its own app, so `slack install` can put it back; --app forgets\n" +
-			"the app too, and the org goes back to the server's shared app, if it has one. Delete the app in Slack yourself.",
+			"the app too, so `slack setup` makes or brings another. Delete the app in Slack yourself. Agents' bots stay.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
@@ -400,7 +400,7 @@ func uninstallCommand(env extensions.CLI) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&app, "app", false, "also forget the org's own app, so it uses the server's shared app")
+	cmd.Flags().BoolVar(&app, "app", false, "also forget the org's own app")
 	return cmd
 }
 
