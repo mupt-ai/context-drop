@@ -34,7 +34,7 @@ type flags struct {
 	key, provider, model, baseURL, e2bKey string
 	machines, channels, allow, deny       []string
 	people                                string
-	front, sandbox                        bool
+	front                                 bool
 }
 
 func (f *flags) add(cmd *cobra.Command, edit bool) {
@@ -51,8 +51,7 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 		fs.StringSliceVar(&f.allow, "allow", nil, "tools to give back")
 	}
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's Slack app (default: the org's first persistent agent does)")
-	fs.BoolVar(&f.sandbox, "sandbox", true, "give it a computer of its own, an E2B sandbox (--sandbox=false for none)")
-	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key for its computer (default: the server's)")
+	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key for its computer, an E2B sandbox (default: the server's account, where it has one)")
 }
 
 // settings turns the flags that were given into Settings, resolving Slack channel names to IDs.
@@ -68,9 +67,6 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	}
 	if fs.Changed("front") {
 		in.Front = &f.front
-	}
-	if fs.Changed("sandbox") {
-		in.Sandbox = &f.sandbox
 	}
 	if fs.Changed("channels") {
 		for _, ch := range f.channels {
@@ -97,32 +93,49 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	return in, nil
 }
 
-// post sends a create or edit. When the server has no model of its own and a person is there, it asks
-// which model, on the wizard's pages where there is a terminal for them.
+// post sends a create or edit. What the server lacks and only the org can give, a model's key and an E2B
+// key for its computer, a person at a terminal is asked for: on the wizard's pages where there is a
+// terminal to draw them on, and at a prompt otherwise.
 func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in Settings) (Status, error) {
 	var st Status
 	err := c.Post(cmd.Context(), path, in, &st)
-	var perr *pool.Error
-	if !errors.As(err, &perr) || perr.Code != "key_required" {
+	if !modelFailed(err) && !needsComputer(err) {
 		return st, err
 	}
 	if w := wizardFor(env, cmd); w != nil {
 		defer w.Close()
-		model := &modelPages{w: w}
-		if in.Model, in.Key, err = model.ask(); err != nil {
-			return st, err
-		}
-		return sendWithModel(w, c, "Setting Up "+in.Name, path, in, model)
+		return sendAsking(w, c, "Setting Up "+in.Name, path, in, &modelPages{w: w})
 	}
-	if extensions.StdinIsTerminal(cmd) {
-		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter.")
-		if in.Key, err = extensions.ReadSecret(cmd, bufio.NewReader(cmd.InOrStdin()), "API key: "); err != nil {
+	if !extensions.StdinIsTerminal(cmd) {
+		return st, err
+	}
+	stdin := bufio.NewReader(cmd.InOrStdin())
+	for range 3 { // a key of each kind, and one more for a slip
+		var perr *pool.Error
+		errors.As(err, &perr)
+		switch {
+		case needsComputer(err):
+			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev).")
+			if in.E2BKey, err = extensions.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
+				return st, err
+			}
+			if in.E2BKey == "" {
+				return st, errors.New("no key given")
+			}
+		case perr != nil && perr.Code == "key_required":
+			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter.")
+			if in.Key, err = extensions.ReadSecret(cmd, stdin, "API key: "); err != nil {
+				return st, err
+			}
+			if in.Key == "" {
+				return st, errors.New("no key given")
+			}
+		default:
 			return st, err
 		}
-		if in.Key == "" {
-			return st, errors.New("no key given")
+		if err = c.Post(cmd.Context(), path, in, &st); err == nil {
+			return st, nil
 		}
-		err = c.Post(cmd.Context(), path, in, &st)
 	}
 	return st, err
 }
@@ -133,8 +146,8 @@ func createCommand(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create [NAME]",
 		Short: "Make a persistent agent for the org, or for yourself",
-		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, and\n" +
-			"whether it has a computer. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
+		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, and how\n" +
+			"people reach it on Slack, which it then sets up. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
 			"server has none, and takes the rest from flags.\n\n" +
 			"Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
@@ -167,8 +180,10 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			if name != "" {
 				st, err = post(cmd, env, c, "agents/create", in)
 			} else if w := wizardFor(env, cmd); w != nil {
-				st, err = createWizard(cmd, w, c, in, !cmd.Flags().Changed("personal"))
+				// Its pages set Slack up too, so there is no bot left to make after them.
+				st, err = createWizard(cmd, w, c, in, !cmd.Flags().Changed("personal"), !noBot)
 				w.Close()
+				noBot = true
 			} else {
 				err = errors.New("name it: `cdrop agent create NAME`. Run it with no name at a terminal to be asked for everything")
 			}
@@ -383,7 +398,8 @@ func describe(w io.Writer, st Status) {
 	if channels == "" {
 		channels = "none of its own (it answers where it is messaged)"
 	}
-	computer := "none"
+	// One made before every agent had a computer may have none yet.
+	computer := fmt.Sprintf("none yet: give it one with `cdrop agent edit %s --e2b-key KEY`", st.Name)
 	if st.Sandbox {
 		computer = "an E2B sandbox, made when it first needs one"
 	}

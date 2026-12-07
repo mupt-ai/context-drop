@@ -3,8 +3,8 @@
 //
 // A persistent agent works for the org or for one person. Whoever makes it chooses what it is given: the
 // machines whose agents it reads and messages, whether it messages anyone in the org or only its person,
-// the Slack channels it posts in and reads, its tools, and whether it has a computer of its own (an E2B
-// sandbox). Each thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
+// the Slack channels it posts in and reads, and its tools. Each has a computer of its own (an E2B
+// sandbox), and thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
 // org, `agent-<name>/pi-…`, listed, read, and messaged like any other. What people say to the org's
 // Slack app goes to one: a DM to the person's own persistent agent when they have one, and anything else to the
 // org's front persistent agent. It reaches the org only through its tools, each checked here against what it was

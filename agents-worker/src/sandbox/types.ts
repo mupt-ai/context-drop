@@ -50,6 +50,8 @@ export interface Provider {
 	open(who: Who, aliveMs: number): Promise<Sandbox>;
 	/** Throws an agent's sandbox away, files and all. */
 	kill(who: Who): Promise<void>;
+	/** Tries a key with the account it is for; it throws when the provider will not take it. */
+	check(key: string): Promise<void>;
 }
 
 export class NotFound extends Error {

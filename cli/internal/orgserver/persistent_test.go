@@ -163,6 +163,13 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusOK, map[string]string{"failed": ""})
 	case "/v1/forget":
 		send(http.StatusOK, struct{}{})
+	case "/v1/computer/check":
+		// One key E2B will not take.
+		failed := ""
+		if in.Key == "e2b-wrong" {
+			failed = "401: Invalid API key"
+		}
+		send(http.StatusOK, map[string]string{"failed": failed})
 	case "/v1/computer/kill":
 		f.mu.Lock()
 		f.killed = append(f.killed, in.Agent+" in "+in.Key)
@@ -313,7 +320,8 @@ type staffed struct {
 func newAgents(t *testing.T, _ string) *persistent.Ext {
 	w := newFakeWorker(t)
 	fakeWorkers.Store(w.URL, w)
-	return &persistent.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: w.URL, WorkerToken: workerSecret}
+	// Every persistent agent has a computer, so the server here has an E2B account for them, as a hosted one does.
+	return &persistent.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: w.URL, WorkerToken: workerSecret, E2BKey: "e2b-server-key"}
 }
 
 // fakeWorkers are the stand-ins newAgents made, by address.
@@ -646,9 +654,30 @@ func TestAPersonalPersistentAgentIsItsPersonsToChange(t *testing.T) {
 	}
 }
 
+// On a server with no E2B account, a persistent agent is made only with a key for its computer, and the
+// refusal has a code of its own so the CLI asks for one.
+func TestAPersistentAgentIsNotMadeWithoutAComputer(t *testing.T) {
+	ext := newAgents(t, t.TempDir())
+	ext.E2BKey = ""
+	o := staffedOrg(t, ext)
+	ctx := context.Background()
+	err := o.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+	if code(err) != "e2b_required" {
+		t.Fatalf("made without a computer: %v, want e2b_required", err)
+	}
+	// A key E2B will not take is refused here, not when the agent first runs a command.
+	err = o.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-wrong"}, nil)
+	if code(err) != "e2b_required" || !strings.Contains(err.Error(), "Invalid API key") {
+		t.Fatalf("made with a key E2B refuses: %v, want it refused with E2B's reason", err)
+	}
+	var st persistent.Status
+	if err := o.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-org-key"}, &st); err != nil || !st.Sandbox || !st.OwnE2B {
+		t.Fatalf("with the org's own E2B key: %+v, %v", st, err)
+	}
+}
+
 func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T) {
 	ext := newAgents(t, t.TempDir())
-	ext.E2BKey = "e2b-server-key"
 	worker := fakeWorkerOf(t, ext)
 	o := staffedOrg(t, ext)
 	front := o.ops(t)
@@ -678,24 +707,16 @@ func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t 
 		t.Fatalf("moving its computer threw away %v, want the one in the server's account", got)
 	}
 	ran("run: echo two", "tool bash: ran echo two in e2b-org-key")
-	// Without a computer, it has no shell, and the one it had is thrown away.
-	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Sandbox: new(bool)}, nil); err != nil {
-		t.Fatal(err)
+	// It cannot be left without one: its computer is where it works.
+	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Sandbox: new(bool)}, nil); err == nil || !strings.Contains(err.Error(), "computer") {
+		t.Fatalf("taking its computer away: %v, want it refused", err)
 	}
-	if got := killed(); len(got) != 2 || got[1] != "ops in e2b-org-key" {
-		t.Fatalf("taking its computer away threw away %v, want the one in the org's account", got)
-	}
-	ran("run: echo three", "tool bash: no such tool")
-	// Given one again, it goes with the persistent agent when it is removed.
-	on := true
-	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Sandbox: &on}, nil); err != nil {
-		t.Fatal(err)
-	}
-	ran("run: echo four", "tool bash: ran echo four in e2b-org-key")
+	ran("run: echo three", "tool bash: ran echo three in e2b-org-key")
+	// It goes with the persistent agent when it is removed.
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := killed(); len(got) != 3 || got[2] != "ops in e2b-org-key" {
+	if got := killed(); len(got) != 2 || got[1] != "ops in e2b-org-key" {
 		t.Fatalf("removing the persistent agent threw away %v, want its computer too", got)
 	}
 	// It is not listed afterwards, not even as an offline agent.

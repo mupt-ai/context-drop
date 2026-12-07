@@ -24,6 +24,9 @@ function open(who: Who, aliveMs: number): Promise<Sandbox> {
 	return exclusive(keyOf(who), () => provider.open(who, aliveMs));
 }
 
+// check tries an E2B key before an agent is given a computer with it, and returns why it will not do.
+export const check = (key: string): Promise<string> => provider.check(key).then(() => "", messageOf);
+
 // kill throws an agent's computer away, when the agent is removed or loses it.
 export const kill = (who: Who): Promise<void> => exclusive(keyOf(who), () => provider.kill(who));
 

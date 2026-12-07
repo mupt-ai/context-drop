@@ -7,6 +7,7 @@ POST /v1/turn    run one message to its end
 POST /v1/read    a persistent agent's transcript
 POST /v1/check   try a model with one prompt
 POST /v1/forget  drop what this instance holds of a removed persistent agent
+POST /v1/computer/check try an E2B key before an agent gets a computer with it
 POST /v1/computer/kill  throw a persistent agent's computer away
 GET  /health
 ```

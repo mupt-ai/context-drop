@@ -16,7 +16,8 @@ import (
 )
 
 // The pages `cdrop agent create` and `cdrop agent edit` ask with when a person runs them at a terminal and
-// leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, and its computer.
+// leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, an E2B key for its
+// computer where the server has no account, and how people reach it on Slack.
 // Each is a list to choose from, so nobody needs to know a flag or a model's ID. Flags still say all of it
 // for a script, and a command given flags asks nothing.
 
@@ -154,24 +155,17 @@ func askMachines(ctx context.Context, w extensions.Wizard, c pool.Client, person
 	}
 }
 
-// askComputer asks whether it has a computer of its own, and for an E2B key where the server has none.
-func askComputer(w extensions.Wizard, serverSandbox bool, was *Status) (*bool, string, error) {
-	def := 1
-	if serverSandbox || (was != nil && was.Sandbox) {
-		def = 0
-	}
-	i, err := w.Choose("Give It a Computer?", "A Linux sandbox of its own, on E2B, where it runs commands and keeps files between messages.", []string{"Yes", "No"}, def)
-	if err != nil {
-		return nil, "", err
-	}
-	yes := i == 0
-	key := ""
-	if yes && !serverSandbox && (was == nil || !was.OwnE2B) {
-		if key, err = w.Secret("E2B API Key", "This server has no E2B account of its own, so its computer runs in yours. Keys are made at e2b.dev.", given("a key")); err != nil {
-			return nil, "", err
-		}
-	}
-	return &yes, strings.TrimSpace(key), nil
+// askE2B asks for the E2B key its computer runs with, where the server has no E2B account of its own. Every
+// persistent agent has a computer, so there is no asking whether.
+func askE2B(w extensions.Wizard) (string, error) {
+	key, err := w.Secret("E2B API Key", "Every persistent agent has a computer of its own: a Linux sandbox on E2B, where it runs commands and keeps files between messages. This server has no E2B account, so it runs in yours. Keys are made at e2b.dev.", given("a key"))
+	return strings.TrimSpace(key), err
+}
+
+// needsComputer reports whether making or changing the agent failed for want of an E2B key.
+func needsComputer(err error) bool {
+	var perr *pool.Error
+	return errors.As(err, &perr) && perr.Code == "e2b_required"
 }
 
 // send makes or changes the agent under a spinner. A change that waits for an owner says where they
@@ -179,10 +173,7 @@ func askComputer(w extensions.Wizard, serverSandbox bool, was *Status) (*bool, s
 func send(w extensions.Wizard, c pool.Client, title, path string, in Settings) (Status, error) {
 	var st Status
 	err := w.Work(title, func(ctx context.Context, say func(...string)) error {
-		c.AskOwner = func(_ string, a pool.Approval) {
-			say("An owner has to approve this. The page is open in your browser, or open it yourself:", "  "+a.URL, "It shows the code "+a.Code+".")
-			_ = extensions.OpenBrowser(a.URL)
-		}
+		c.AskOwner = approval(say)
 		return c.Post(ctx, path, in, &st)
 	})
 	if errors.Is(err, extensions.ErrAborted) {
@@ -261,27 +252,54 @@ func wizardFor(env extensions.CLI, cmd *cobra.Command) extensions.Wizard {
 	return env.Wizard(cmd, "A persistent agent")
 }
 
-// sendWithModel sends in, and where the model or its key was refused, asks for another and sends again.
-func sendWithModel(w extensions.Wizard, c pool.Client, title, path string, in Settings, model *modelPages) (Status, error) {
+// sendAsking sends in, and asks for what the server says is missing or wrong before sending again: an E2B
+// key for its computer, a model where the server has none, or another model where the one picked was
+// refused.
+func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Settings, model *modelPages) (Status, error) {
 	const failed = "That Model Did Not Work"
 	for {
 		st, err := send(w, c, title, path, in)
-		if err == nil || !modelFailed(err) {
+		var perr *pool.Error
+		errors.As(err, &perr)
+		switch {
+		case needsComputer(err):
+			// A key that was given and refused is said so, before another is asked for.
+			if in.E2BKey != "" {
+				const refused = "That E2B Key Did Not Work"
+				if i, cerr := w.Choose(refused, why(err), []string{"Try another", "Cancel"}, 0); cerr != nil || i == 1 {
+					return st, extensions.ErrAborted
+				}
+				w.Forget(refused, "E2B API Key")
+			}
+			if in.E2BKey, err = askE2B(w); err != nil {
+				return st, err
+			}
+			continue
+		case !modelFailed(err):
 			return st, err
+		case perr.Code != "key_required":
+			if i, cerr := w.Choose(failed, why(err), []string{"Choose another", "Cancel"}, 0); cerr != nil || i == 1 {
+				return st, extensions.ErrAborted
+			}
+			w.Forget(failed)
 		}
-		if i, cerr := w.Choose(failed, why(err), []string{"Choose another", "Cancel"}, 0); cerr != nil || i == 1 {
-			return st, extensions.ErrAborted
-		}
-		w.Forget(failed)
 		if in.Model, in.Key, err = model.ask(); err != nil {
 			return st, err
 		}
 	}
 }
 
-// createWizard asks for everything a new persistent agent needs that was not said, and makes it. name
-// and personal are what the command line gave; in holds the settings its flags gave.
-func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal bool) (Status, error) {
+// createWizard asks for everything a new persistent agent needs that was not said, makes it, and with
+// slack, sets up how people reach it there. in holds the settings the command's flags gave.
+func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal, slack bool) (Status, error) {
+	st, err := makeWithWizard(cmd, w, c, in, askPersonal)
+	if err == nil && slack {
+		slackPages(cmd.Context(), w, c, st.Name)
+	}
+	return st, err
+}
+
+func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal bool) (Status, error) {
 	ctx := cmd.Context()
 	var l List
 	if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {
@@ -330,13 +348,13 @@ func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Set
 			return Status{}, err
 		}
 	}
-	if in.Sandbox == nil {
-		if in.Sandbox, in.E2BKey, err = askComputer(w, l.ServerSandbox, nil); err != nil {
+	if in.E2BKey == "" && !l.ServerSandbox {
+		if in.E2BKey, err = askE2B(w); err != nil {
 			return Status{}, err
 		}
 	}
 	asked := time.Now()
-	st, err := sendWithModel(w, c, "Making "+in.Name, "agents/create", in, model)
+	st, err := sendAsking(w, c, "Making "+in.Name, "agents/create", in, model)
 	if errors.Is(err, errLeft) {
 		// The server saves the agent before it answers: one of the name that this machine made just now
 		// was made by this. Another machine's, made meanwhile under the name, is not.
@@ -371,7 +389,7 @@ func editWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, name str
 	in := Settings{Name: name}
 	model := &modelPages{w: w, serverModel: l.ServerModel, was: was}
 	i, err := w.Choose("Change What About "+name+"?", "It starts again with the change before its next message.",
-		[]string{"Its model  (now " + was.Model.Model + ")", "The machines it reaches", "Its computer"}, 0)
+		[]string{"Its model  (now " + was.Model.Model + ")", "The machines it reaches", "The E2B key its computer runs with"}, 0)
 	if err != nil {
 		return Status{}, err
 	}
@@ -388,9 +406,9 @@ func editWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, name str
 			return Status{}, err
 		}
 	case 2:
-		if in.Sandbox, in.E2BKey, err = askComputer(w, l.ServerSandbox, was); err != nil {
+		if in.E2BKey, err = askE2B(w); err != nil {
 			return Status{}, err
 		}
 	}
-	return sendWithModel(w, c, "Changing "+name, "agents/edit", in, model)
+	return sendAsking(w, c, "Changing "+name, "agents/edit", in, model)
 }
