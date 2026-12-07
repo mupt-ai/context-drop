@@ -26,6 +26,7 @@ func extensionCLI() extensions.CLI {
 		Agent:    callerAgent,
 		JSON:     writeJSON,
 		AskOwner: askOwner,
+		Wizard:   openWizard,
 	}
 }
 

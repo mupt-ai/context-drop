@@ -1,0 +1,285 @@
+package persistent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// script is a person at the wizard: for each page's title, what they answer, in the order the page comes
+// up. An int picks an option, a string is typed, and []string are the items checked.
+type script struct {
+	t       *testing.T
+	answers map[string][]any
+	asked   []string
+	// options are what each choice page offered, by title, the last time it came up.
+	options map[string][]string
+	said    []string
+	closed  bool
+}
+
+func (s *script) next(title string) any {
+	s.t.Helper()
+	s.asked = append(s.asked, title)
+	q := s.answers[title]
+	if len(q) == 0 {
+		s.t.Fatalf("the wizard asked %q, which the script has no answer for (asked so far: %v)", title, s.asked)
+	}
+	s.answers[title] = q[1:]
+	return q[0]
+}
+
+func (s *script) Choose(title, _ string, options []string, _ int) (int, error) {
+	if s.options == nil {
+		s.options = map[string][]string{}
+	}
+	s.options[title] = options
+	switch a := s.next(title).(type) {
+	case int:
+		return a, nil
+	case string: // the option that starts with it
+		for i, o := range options {
+			if strings.HasPrefix(o, a) {
+				return i, nil
+			}
+		}
+		s.t.Fatalf("%q offers %v, none starting with %q", title, options, a)
+	}
+	return 0, nil
+}
+
+func (s *script) Ask(title, _, _ string, validate func(string) error) (string, error) {
+	v := s.next(title).(string)
+	if validate != nil {
+		if err := validate(v); err != nil {
+			s.t.Fatalf("%q refused %q: %v", title, v, err)
+		}
+	}
+	return v, nil
+}
+
+func (s *script) Secret(title, desc string, validate func(string) error) (string, error) {
+	return s.Ask(title, desc, "", validate)
+}
+
+func (s *script) Pick(title, _ string, items []string, _ []bool) ([]bool, error) {
+	want := s.next(title).([]string)
+	on := make([]bool, len(items))
+	for i, it := range items {
+		for _, w := range want {
+			on[i] = on[i] || it == w
+		}
+	}
+	return on, nil
+}
+
+func (s *script) Work(_ string, work func(context.Context, func(...string)) error) error {
+	return work(context.Background(), func(lines ...string) { s.said = append(s.said, lines...) })
+}
+
+func (s *script) Note(string) {}
+func (s *script) Close()      { s.closed = true }
+
+// agentsServer is an org server as the agent commands see it: it lists what it was told to, and keeps what it
+// was sent. refuse answers the next creates and edits with errors, in order.
+type agentsServer struct {
+	mu     sync.Mutex
+	list   List
+	sent   []Settings
+	refuse []*pool.Error
+	url    string
+}
+
+func newAgentsServer(t *testing.T, list List) *agentsServer {
+	a := &agentsServer{list: list}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/acme/agents/list":
+			_ = json.NewEncoder(w).Encode(a.list)
+		case "/v1/acme/machines":
+			_ = json.NewEncoder(w).Encode([]pool.MachineInfo{{Name: "laptop"}, {Name: "ci-runner"}, {Name: "devbox"}})
+		case "/v1/acme/agents/create", "/v1/acme/agents/edit":
+			var in Settings
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			a.sent = append(a.sent, in)
+			if len(a.refuse) > 0 {
+				e := a.refuse[0]
+				a.refuse = a.refuse[1:]
+				extensions.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
+				return
+			}
+			m := in.Model
+			if m.Model == "" {
+				m.Model = "server-model"
+			}
+			_ = json.NewEncoder(w).Encode(Status{Name: in.Name, Agent: AgentID("acme", in.Name), Personal: in.Personal, Model: m, Machines: in.Machines})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	a.url = srv.URL
+	return a
+}
+
+// run runs `cdrop agent ARGS` for a person at a terminal who answers as the script says.
+func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, error) {
+	t.Helper()
+	s.t = t
+	env := extensions.CLI{
+		Org: func() (pool.Membership, error) {
+			return pool.Membership{Server: a.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
+		},
+		Wizard: func(*cobra.Command, string) extensions.Wizard { return s },
+	}
+	cmd := Command(env)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(append(args, "--no-bot"))
+	if args[0] != "create" {
+		cmd.SetArgs(args)
+	}
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+// With no name, `agent create` asks for everything, each a list to pick from, and makes what was picked.
+func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
+	srv := newAgentsServer(t, List{})
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"The org"},
+		"Which Model?":               {"Anthropic"},
+		"Which Anthropic Model?":     {"Claude Opus 5.5"},
+		"Anthropic API Key":          {"sk-ant-secret"},
+		"Which Agents Can It Reach?": {"Let me choose"},
+		"Which Machines?":            {[]string{}, []string{"laptop", "devbox"}}, // none at first: asked again
+		"Give It a Computer?":        {"No"},
+	}}
+	out, err := srv.run(t, s, "create")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(srv.sent) != 1 {
+		t.Fatalf("sent %d creates, want 1", len(srv.sent))
+	}
+	got := srv.sent[0]
+	no := false
+	want := Settings{Name: "ops", Key: "sk-ant-secret", Model: Model{Provider: "anthropic", Model: "claude-opus-5-5"},
+		Machines: []string{"laptop", "devbox"}, Sandbox: &no}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("made %+v (computer %v), want %+v", got, *got.Sandbox, want)
+	}
+	if !strings.Contains(out, "Made the org's persistent agent ops") || !s.closed {
+		t.Fatalf("closed %v, said:\n%s", s.closed, out)
+	}
+	// A server with no model of its own offers none, and every provider's models are there to pick.
+	if o := s.options["Which Model?"]; len(o) != len(providerChoices)+1 || strings.Contains(o[0], "server") {
+		t.Fatalf("offered %v", o)
+	}
+}
+
+// A model the server could not reach is said on the page, and another is picked without starting over.
+func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.refuse = []*pool.Error{{Code: "model", Message: "openai did not answer as gpt-5.5: 401 invalid key"}}
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {"Just me"},
+		"Which Model?":               {"OpenAI", "This server's model"},
+		"Which OpenAI Model?":        {"GPT-5.5"},
+		"OpenAI API Key":             {"sk-wrong"},
+		"Which Agents Can It Reach?": {"Only my machines"},
+		"Give It a Computer?":        {"Yes"},
+		"That Model Did Not Work":    {"Choose another"},
+	}}
+	out, err := srv.run(t, s, "create")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(srv.sent) != 2 {
+		t.Fatalf("sent %d creates, want the refused one and another", len(srv.sent))
+	}
+	first, second := srv.sent[0], srv.sent[1]
+	if first.Model.Model != "gpt-5.5" || first.Key != "sk-wrong" || !first.Personal || !reflect.DeepEqual(first.Machines, []string{"mine"}) {
+		t.Fatalf("first %+v", first)
+	}
+	// The server's own model: no key and no model named. What was answered before is kept.
+	if second.Key != "" || second.Model != (Model{}) || !second.Personal || second.Sandbox == nil || !*second.Sandbox {
+		t.Fatalf("second %+v", second)
+	}
+}
+
+// `agent edit NAME` with no flags asks what to change. Another model from the same provider runs on the
+// key the agent already has.
+func TestEditWithNoFlagsChangesTheModelAndKeepsTheKey(t *testing.T) {
+	srv := newAgentsServer(t, List{Agents: []Status{{Name: "ops", Model: Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}, OwnKey: true}}})
+	s := &script{answers: map[string][]any{
+		"Change What About ops?": {"Its model"},
+		"Which Model?":           {"Anthropic"},
+		"Which Anthropic Model?": {"Claude Haiku 5.5"},
+		"Which Key?":             {"The key it has"},
+	}}
+	out, err := srv.run(t, s, "edit", "ops")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := Settings{Name: "ops", Model: Model{Provider: "anthropic", Model: "claude-haiku-5-5"}}
+	if len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
+		t.Fatalf("sent %+v, want %+v", srv.sent, want)
+	}
+	if o := s.options["Which Model?"]; !strings.HasPrefix(o[0], "Keep claude-sonnet-5-5") {
+		t.Fatalf("offered %v, want keeping the model it has first", o)
+	}
+
+	// Flags say all of it: nothing is asked.
+	s = &script{answers: map[string][]any{}}
+	if out, err := srv.run(t, s, "edit", "ops", "--machines", "laptop"); err != nil || len(s.asked) != 0 {
+		t.Fatalf("with flags it asked %v: %v\n%s", s.asked, err, out)
+	}
+}
+
+// With a name, `agent create` asks only for a model, and only where the server has none.
+func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
+	srv := newAgentsServer(t, List{})
+	srv.refuse = []*pool.Error{{Code: "key_required", Message: "this server has no model of its own"}}
+	s := &script{answers: map[string][]any{
+		"Which Model?":        {"Google"},
+		"Which Google Model?": {"Gemini Flash"},
+		"Google API Key":      {"AIza-key"},
+	}}
+	out, err := srv.run(t, s, "create", "ops")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(srv.sent) != 2 || srv.sent[1].Model != (Model{Provider: "google", Model: "gemini-flash-latest"}) || srv.sent[1].Key != "AIza-key" {
+		t.Fatalf("sent %+v", srv.sent)
+	}
+}
+
+// The first model offered for a provider is the one the server uses when none is named.
+func TestTheFirstModelOfferedIsTheProvidersUsualOne(t *testing.T) {
+	for _, p := range providerChoices {
+		def, ok := defaultModels[p.id]
+		if !ok {
+			t.Errorf("%s is offered, and the server knows no such provider", p.id)
+		}
+		if len(p.models) > 0 && p.models[0].id != def {
+			t.Errorf("%s offers %s first, and the server's usual one is %s", p.id, p.models[0].id, def)
+		}
+	}
+}

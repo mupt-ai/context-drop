@@ -97,12 +97,23 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	return in, nil
 }
 
-// post sends a create or edit, asking for a model key when the server has none and a person is there.
-func post(cmd *cobra.Command, c pool.Client, path string, in Settings) (Status, error) {
+// post sends a create or edit. When the server has no model of its own and a person is there, it asks
+// which model, on the wizard's pages where there is a terminal for them.
+func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in Settings) (Status, error) {
 	var st Status
 	err := c.Post(cmd.Context(), path, in, &st)
 	var perr *pool.Error
-	if errors.As(err, &perr) && perr.Code == "key_required" && extensions.StdinIsTerminal(cmd) {
+	if !errors.As(err, &perr) || perr.Code != "key_required" {
+		return st, err
+	}
+	if w := wizardFor(env, cmd); w != nil {
+		defer w.Close()
+		if in.Model, in.Key, err = askModel(w, false, nil); err != nil {
+			return st, err
+		}
+		return sendWithModel(w, c, "Setting Up "+in.Name, path, in, false, nil)
+	}
+	if extensions.StdinIsTerminal(cmd) {
 		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, or OpenRouter.")
 		if in.Key, err = extensions.ReadSecret(cmd, bufio.NewReader(cmd.InOrStdin()), "API key: "); err != nil {
 			return st, err
@@ -119,9 +130,12 @@ func createCommand(env extensions.CLI) *cobra.Command {
 	var f flags
 	var personal, noBot, noOpen bool
 	cmd := &cobra.Command{
-		Use:   "create NAME",
+		Use:   "create [NAME]",
 		Short: "Make a persistent agent for the org, or for yourself",
-		Long: "Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
+		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, and\n" +
+			"whether it has a computer. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
+			"server has none, and takes the rest from flags.\n\n" +
+			"Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
 			"On a server with a model of its own for persistent agents, that is all. Otherwise you bring the model: an API key from\n" +
@@ -133,18 +147,30 @@ func createCommand(env extensions.CLI) *cobra.Command {
 		Example: "  cdrop agent create ops\n" +
 			"  cdrop agent create sam --personal\n" +
 			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent",
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
-			in, err := f.settings(cmd, c, args[0])
+			name := ""
+			if len(args) == 1 {
+				name = args[0]
+			}
+			in, err := f.settings(cmd, c, name)
 			if err != nil {
 				return err
 			}
 			in.Personal = personal
-			st, err := post(cmd, c, "agents/create", in)
+			var st Status
+			if name != "" {
+				st, err = post(cmd, env, c, "agents/create", in)
+			} else if w := wizardFor(env, cmd); w != nil {
+				st, err = createWizard(cmd, w, c, in, !cmd.Flags().Changed("personal"))
+				w.Close()
+			} else {
+				err = errors.New("name it: `cdrop agent create NAME`. Run it with no name at a terminal to be asked for everything")
+			}
 			if err != nil {
 				return err
 			}
@@ -233,7 +259,8 @@ func editCommand(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "edit NAME",
 		Short: "Change what a persistent agent is given",
-		Long:  "Changes a persistent agent. Only the flags given change; it starts again with them before its next message.",
+		Long: "Changes a persistent agent. Only the flags given change; it starts again with them before its next message.\n" +
+			"With no flags, at a terminal, it asks what to change: its model, the machines it reaches, or its computer.",
 		Example: "  cdrop agent edit ops --channels all\n" +
 			"  cdrop agent edit ops --deny bash --allow message_agent\n" +
 			"  cdrop agent edit sam --people org --machines all",
@@ -247,7 +274,13 @@ func editCommand(env extensions.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := post(cmd, c, "agents/edit", in)
+			var st Status
+			if w := wizardFor(env, cmd); w != nil && cmd.Flags().NFlag() == 0 {
+				st, err = editWizard(cmd, w, c, args[0])
+				w.Close()
+			} else {
+				st, err = post(cmd, env, c, "agents/edit", in)
+			}
 			if err != nil {
 				return err
 			}
