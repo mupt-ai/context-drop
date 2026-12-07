@@ -28,15 +28,15 @@ variable "max_instances" {
 }
 
 variable "worker_image" {
-  description = "The chiefs' worker image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/chief-worker:TAG. Empty leaves chiefs of staff off."
+  description = "The persistent agents' worker image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/agents-worker:TAG. Empty leaves persistent agents off."
   type        = string
   default     = ""
 }
 
 variable "worker_service_name" {
-  description = "The Cloud Run service that runs the chiefs' worker."
+  description = "The Cloud Run service that runs the persistent agents' worker."
   type        = string
-  default     = "context-drop-chief-worker"
+  default     = "context-drop-agents-worker"
 }
 
 variable "worker_min_instances" {

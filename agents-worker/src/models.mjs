@@ -1,4 +1,4 @@
-// The model a chief thinks with. The key comes with each request and is held for that request only: the
+// The model a persistent agent thinks with. The key comes with each request and is held for that request only: the
 // worker serves many orgs, so none can come from its environment.
 import * as ai from "@earendil-works/pi-ai";
 

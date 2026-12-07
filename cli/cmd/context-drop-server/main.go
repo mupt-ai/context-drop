@@ -18,12 +18,12 @@ import (
 	"contextdrop.dev/context-drop/internal/llm"
 
 	"contextdrop.dev/context-drop/internal/api"
-	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver"
+	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/storage"
 	"contextdrop.dev/context-drop/internal/tailnet/tsnode"
 )
@@ -93,15 +93,15 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
   CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
-  CONTEXT_DROP_CHIEF_WORKER          the address of the persistent agents' worker (chief-worker), which runs them
+  CONTEXT_DROP_AGENTS_WORKER          the address of the persistent agents' worker (agents-worker), which runs them
                                      on pi-durable; unset, this server runs no persistent agents
-  CONTEXT_DROP_CHIEF_WORKER_TOKEN    the secret the worker takes calls with (its CHIEF_WORKER_TOKEN)
-  CONTEXT_DROP_CHIEF_API             the address the worker reaches this server at (default: the base URL)
-  CONTEXT_DROP_CHIEF_KEY             a model API key for persistent agents of orgs that bring none (unset: every
+  CONTEXT_DROP_AGENTS_WORKER_TOKEN    the secret the worker takes calls with (its AGENTS_WORKER_TOKEN)
+  CONTEXT_DROP_AGENTS_API             the address the worker reaches this server at (default: the base URL)
+  CONTEXT_DROP_AGENTS_KEY             a model API key for persistent agents of orgs that bring none (unset: every
                                      org brings its own), from Anthropic, OpenAI, Google, or OpenRouter
-  CONTEXT_DROP_CHIEF_PROVIDER        whose key that is, when the key does not show it
-  CONTEXT_DROP_CHIEF_MODEL           the model for it (default: the provider's usual one)
-  CONTEXT_DROP_CHIEF_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
+  CONTEXT_DROP_AGENTS_PROVIDER        whose key that is, when the key does not show it
+  CONTEXT_DROP_AGENTS_MODEL           the model for it (default: the provider's usual one)
+  CONTEXT_DROP_AGENTS_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
   CONTEXT_DROP_E2B_KEY               an E2B API key for persistent agents' computers, for orgs that bring none
                                      (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
@@ -161,7 +161,7 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	}()
 
 	err = serve(ctx, httpServer, cfg, onTailnet...)
-	// The org server puts away what it was in the middle of, such as a chief of staff's conversation,
+	// The org server puts away what it was in the middle of, such as a persistent agent's conversation,
 	// before the process goes; a server told to stop is given seconds, so it is not waited on for long.
 	stop()
 	select {
@@ -298,18 +298,18 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model),
 		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1"})
 	s.Loopback = loopback(cfg.Addr)
-	s.Extensions = append(s.Extensions, newChief(cfg))
+	s.Extensions = append(s.Extensions, newAgents(cfg))
 	return s, nil
 }
 
-// newChief is the extension that runs orgs' chiefs of staff, which an org has none of until it makes one.
-func newChief(cfg config.ServerConfig) *chief.Ext {
-	chiefAPI := cfg.ChiefAPI
-	if chiefAPI == "" {
-		chiefAPI = cfg.BaseURL
+// newAgents is the extension that runs orgs' persistent agents, which an org has none of until it makes one.
+func newAgents(cfg config.ServerConfig) *persistent.Ext {
+	agentsAPI := cfg.AgentsAPI
+	if agentsAPI == "" {
+		agentsAPI = cfg.BaseURL
 	}
-	return &chief.Ext{Worker: cfg.ChiefWorker, WorkerToken: cfg.ChiefWorkerToken, API: chiefAPI, Key: cfg.ChiefKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
-		Default: chief.Model{Provider: cfg.ChiefProvider, Model: cfg.ChiefModel, BaseURL: cfg.ChiefBaseURL}}
+	return &persistent.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
+		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

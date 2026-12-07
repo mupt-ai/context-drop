@@ -1,10 +1,10 @@
-# The chiefs' worker on Cloud Run: pi-durable behind a small HTTP API (chief-worker). It keeps nothing a
-# chief needs, so it scales on its own and may stop at any time. Only the server calls it, as its service
+# The persistent agents' worker on Cloud Run: pi-durable behind a small HTTP API (agents-worker). It keeps nothing a
+# persistent agent needs, so it scales on its own and may stop at any time. Only the server calls it, as its service
 # account.
 
 resource "google_service_account" "worker" {
   account_id   = var.name
-  display_name = "Context Drop chiefs' worker"
+  display_name = "Context Drop persistent agents' worker"
 }
 
 resource "google_cloud_run_v2_service" "this" {
@@ -37,7 +37,7 @@ resource "google_cloud_run_v2_service" "this" {
       }
 
       env {
-        name = "CHIEF_WORKER_TOKEN"
+        name = "AGENTS_WORKER_TOKEN"
         value_source {
           secret_key_ref {
             secret  = var.token_secret

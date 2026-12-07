@@ -1,4 +1,4 @@
-// The org server's side of the worker's calls (the chief's log and tools), and an OpenAI-style model that
+// The org server's side of the worker's calls (the persistent agent's log and tools), and an OpenAI-style model that
 // follows a script, both in memory.
 import { createServer } from "node:http";
 
@@ -28,7 +28,7 @@ export async function orgServer(tools = {}) {
 		};
 		if (req.headers.authorization !== "Bearer cdh_test") return send(401, { error: { message: "no" } });
 		const body = await json(req);
-		if (req.url.endsWith("/chief/log/open")) {
+		if (req.url.endsWith("/agents/log/open")) {
 			// A log another instance wrote to after this one read it: it is shown as empty.
 			if (hidden) return send(200, { entries: [] });
 			if (body.seq === 0) return send(200, { entries: log });
@@ -36,7 +36,7 @@ export async function orgServer(tools = {}) {
 			if (at < 0 || log[at].id !== body.id) return send(200, { reset: true, entries: log });
 			return send(200, { entries: log.slice(at + 1) });
 		}
-		if (req.url.endsWith("/chief/log/commit")) {
+		if (req.url.endsWith("/agents/log/commit")) {
 			if (failCommits > 0) {
 				failCommits--;
 				return send(500, { error: { message: "database down" } });
@@ -45,7 +45,7 @@ export async function orgServer(tools = {}) {
 			log.push({ seq: body.seq, id: body.id, data: body.data });
 			return send(200, {});
 		}
-		if (req.url.endsWith("/chief/tool")) {
+		if (req.url.endsWith("/agents/tool")) {
 			calls.push(body);
 			const run = tools[body.tool];
 			if (!run) return send(403, { error: { message: `you were not given ${body.tool}` } });

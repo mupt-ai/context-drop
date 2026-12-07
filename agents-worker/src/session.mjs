@@ -1,8 +1,8 @@
-// One chief's conversation on pi-durable: a message is run to its end, and the transcript is read.
+// One persistent agent's conversation on pi-durable: a message is run to its end, and the transcript is read.
 //
-// The worker keeps nothing a chief needs. Its files are copies of the log the org server keeps (store.mjs),
+// The worker keeps nothing a persistent agent needs. Its files are copies of the log the org server keeps (store.mjs),
 // so a message may land on any instance, and an instance that dies in the middle of one leaves the log as
-// far as it got: whoever takes the chief next carries on from there.
+// far as it got: whoever takes the persistent agent next carries on from there.
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { backup, DatabaseSync } from "node:sqlite";
@@ -18,15 +18,15 @@ import { logClient, logged, openStore, removeFiles } from "./store.mjs";
 
 const message = (error) => String(error?.message ?? error);
 
-export const DATA_DIR = process.env.CHIEF_WORKER_DIR ?? "/tmp/chief-worker";
+export const DATA_DIR = process.env.AGENTS_WORKER_DIR ?? "/tmp/agents-worker";
 
-const dirOf = (org, chief) => {
-	const dir = join(DATA_DIR, createHash("sha256").update(`${org}\0${chief}`).digest("hex").slice(0, 32));
+const dirOf = (org, persistent) => {
+	const dir = join(DATA_DIR, createHash("sha256").update(`${org}\0${persistent}`).digest("hex").slice(0, 32));
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	return dir;
 };
 
-// Messages for one chief run one at a time on an instance; the server sends one at a time, and another
+// Messages for one persistent agent run one at a time on an instance; the server sends one at a time, and another
 // instance writing the log at once is caught by the log.
 const chains = new Map();
 function exclusive(key, work) {
@@ -45,16 +45,16 @@ async function failure(harness, root, settled) {
 	return why ? `${settled.reason}: ${why}` : settled.reason;
 }
 
-// callTool is one call of a tool. Those on the chief's own computer run from here, with the E2B key the
-// server sent for this message. Every other is made to the org server as this chief, which checks it
-// against what the chief was given and runs it.
+// callTool is one call of a tool. Those on the persistent agent's own computer run from here, with the E2B key the
+// server sent for this message. Every other is made to the org server as this persistent agent, which checks it
+// against what the persistent agent was given and runs it.
 async function callTool(req, tool, args, signal) {
 	if (req.computer && computer.TOOLS.includes(tool)) {
-		const who = { org: req.org, chief: req.chief, key: req.computer.key, template: req.computer.template, error: req.computer.error };
+		const who = { org: req.org, persistent: req.persistent, key: req.computer.key, template: req.computer.template, error: req.computer.error };
 		return { output: [{ type: "text", text: await computer.run(who, tool, args, signal) }] };
 	}
 	const { api, org, token } = req;
-	const res = await fetch(`${api.replace(/\/+$/, "")}/v1/${encodeURIComponent(org)}/chief/tool`, {
+	const res = await fetch(`${api.replace(/\/+$/, "")}/v1/${encodeURIComponent(org)}/agents/tool`, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
 		body: JSON.stringify({ tool, args: args ?? {} }),
@@ -73,7 +73,7 @@ function registryFor(req, signal) {
 	const registry = durable.createRegistry();
 	registry.install(
 		durable.defineExtension({
-			name: "chief",
+			name: "persistent",
 			// Its own text, not a coding agent's: it replaces any default preamble.
 			sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
 			tools: (req.tools ?? []).map((t) =>
@@ -92,11 +92,11 @@ function registryFor(req, signal) {
 	return registry;
 }
 
-// turn gives a chief one message and waits for the end of it. It returns why the model could not answer,
+// turn gives a persistent agent one message and waits for the end of it. It returns why the model could not answer,
 // when it could not.
 export function turn(req, signal) {
-	return exclusive(`${req.org}\0${req.chief}`, async () => {
-		const file = join(dirOf(req.org, req.chief), "turn.sqlite");
+	return exclusive(`${req.org}\0${req.persistent}`, async () => {
+		const file = join(dirOf(req.org, req.persistent), "turn.sqlite");
 		const log = logClient(req);
 		const store = await openStore(file, log);
 		const wrapped = logged(store.db, store.at, log);
@@ -123,7 +123,7 @@ export function turn(req, signal) {
 			return settled.status === "done" ? "" : await failure(harness, root, settled);
 		} finally {
 			// Closing commits what pi-durable had yet to. It is not a crash: what was running is carried on with
-			// by whoever takes the chief next.
+			// by whoever takes the persistent agent next.
 			if (harness) await harness.close(ctx).catch(() => {});
 			else await wrapped.storage.close().catch(() => {});
 			if (wrapped.state.broken) removeFiles(file);
@@ -169,12 +169,12 @@ async function transcript(root, limit) {
 	return out;
 }
 
-// read returns a chief's latest entries, in the middle of a message too. It reads a copy of the log kept
+// read returns a persistent agent's latest entries, in the middle of a message too. It reads a copy of the log kept
 // apart from the one messages run on, and opens each read on a copy of that, so reading writes nothing
 // anywhere.
 export function read(req) {
-	return exclusive(`read\0${req.org}\0${req.chief}`, async () => {
-		const dir = dirOf(req.org, req.chief);
+	return exclusive(`read\0${req.org}\0${req.persistent}`, async () => {
+		const dir = dirOf(req.org, req.persistent);
 		const base = join(dir, "read.sqlite");
 		const { db } = await openStore(base, logClient(req));
 		await db.close();
@@ -203,7 +203,7 @@ export function read(req) {
 	});
 }
 
-// check tries a model with one prompt, before a chief is made with it.
+// check tries a model with one prompt, before a persistent agent is made with it.
 export async function check(req) {
 	const models = await openModels(req.model, req.key);
 	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry: durable.createRegistry() }, ctx);
@@ -217,12 +217,12 @@ export async function check(req) {
 	}
 }
 
-// forget deletes what this instance holds of a chief, once it is removed.
-export function forget(org, chief) {
-	rmSync(dirOf(org, chief), { recursive: true, force: true });
+// forget deletes what this instance holds of a persistent agent, once it is removed.
+export function forget(org, persistent) {
+	rmSync(dirOf(org, persistent), { recursive: true, force: true });
 }
 
-// discard throws a chief's computer away, when the chief is removed or loses it.
+// discard throws a persistent agent's computer away, when the persistent agent is removed or loses it.
 export function discard(req) {
-	return computer.kill({ org: req.org, chief: req.chief, key: req.key });
+	return computer.kill({ org: req.org, persistent: req.persistent, key: req.key });
 }

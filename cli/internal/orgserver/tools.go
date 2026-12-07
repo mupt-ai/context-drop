@@ -54,7 +54,7 @@ type Caller struct {
 	// came from, for the activity log. Both may be empty.
 	Console, IP string
 	// Machines, when not nil, are the only machines whose agents it reads and messages, whatever its
-	// Access says: a chief of staff is given some of the org's machines.
+	// Access says: a persistent agent is given some of the org's machines.
 	Machines []string
 	// Mine keeps it to its own machines, whatever its Access says.
 	Mine bool

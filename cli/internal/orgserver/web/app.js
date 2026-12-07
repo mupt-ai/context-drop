@@ -1921,8 +1921,8 @@ const CHANGES = {
   "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
   "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
-  "chief.create": ["make a persistent agent", " for "], "chief.edit": ["change a persistent agent", " for "],
-  "chief.remove": ["remove a persistent agent", " from "],
+  "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
+  "agents.remove": ["remove a persistent agent", " from "],
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.

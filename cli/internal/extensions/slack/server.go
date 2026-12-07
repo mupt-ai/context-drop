@@ -1063,7 +1063,7 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 // in goes to every agent in that thread, and a DM goes to the agent that last opened the DM. Anything
 // else in a channel stays there, for agents to pull with a read.
 //
-// An org with a front agent (a chief of staff) has someone to take what people say to the app itself:
+// An org with a front agent (a persistent agent) has someone to take what people say to the app itself:
 // a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
 func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {

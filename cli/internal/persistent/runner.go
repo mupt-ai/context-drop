@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"context"
@@ -15,9 +15,9 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// runner is one chief of staff on this server. It hosts the chief's machine while no other server
-// does, takes the messages sent to its agent, and gives them to the chief one at a time. It is the
-// pool.Local of that machine: the org lists, reads, and messages the chief through it.
+// runner is one persistent agent on this server. It hosts the persistent agent's machine while no other server
+// does, takes the messages sent to its agent, and gives them to the persistent agent one at a time. It is the
+// pool.Local of that machine: the org lists, reads, and messages the persistent agent through it.
 type runner struct {
 	e      *Ext
 	org    string
@@ -31,7 +31,7 @@ type runner struct {
 	queue   []job
 	busy    bool
 	token   string
-	since   time.Time // when this server took the chief
+	since   time.Time // when this server took the persistent agent
 	active  time.Time // when it last started or finished a message, or was read
 	failed  string
 }
@@ -55,25 +55,25 @@ func (r *runner) poke() {
 	}
 }
 
-// state reports whether this server has the chief up, and why its model last failed.
+// state reports whether this server has the persistent agent up, and why its model last failed.
 func (r *runner) state() (up bool, failed string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.hosting, r.failed
 }
 
-// run hosts the chief whenever no other server does, until ctx ends.
+// run hosts the persistent agent whenever no other server does, until ctx ends.
 func (r *runner) run(ctx context.Context) {
 	defer close(r.done)
 	for ctx.Err() == nil {
 		hctx, stop := context.WithCancel(ctx)
-		// A chief that is gone is not hosted again, which would list it; sync stops this runner soon.
-		if _, err := r.e.get(r.org, r.name); !errors.Is(err, errNoChief) {
+		// A persistent agent that is gone is not hosted again, which would list it; sync stops this runner soon.
+		if _, err := r.e.get(r.org, r.name); !errors.Is(err, errNoAgent) {
 			h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
 			if err == nil {
 				r.serve(hctx, h)
 			} else if !errors.Is(err, extensions.ErrHeld) {
-				r.e.host.Log().Warn("chief", "org", r.org, "chief", r.name, "err", err)
+				r.e.host.Log().Warn("persistent agent", "org", r.org, "persistent", r.name, "err", err)
 			}
 		}
 		stop()
@@ -84,12 +84,12 @@ func (r *runner) run(ctx context.Context) {
 	}
 }
 
-// serve works through the chief's messages while this server hosts it.
+// serve works through the persistent agent's messages while this server hosts it.
 func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	log := r.log()
 	st, err := r.e.get(r.org, r.name)
 	if err != nil {
-		log.Warn("chief", "err", err)
+		log.Warn("persistent agent", "err", err)
 		return
 	}
 	r.mu.Lock()
@@ -132,8 +132,8 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	}
 }
 
-// work gives the chief one message and finishes it. When it returns with ctx live, the message is off
-// the queue, answered or given up on, unless the chief's storage could not be written: then it stays
+// work gives the persistent agent one message and finishes it. When it returns with ctx live, the message is off
+// the queue, answered or given up on, unless the persistent agent's storage could not be written: then it stays
 // queued, and serve gives it to work again after a pause.
 func (r *runner) work(ctx context.Context, j job) {
 	log := r.log()
@@ -143,10 +143,10 @@ func (r *runner) work(ctx context.Context, j job) {
 	switch {
 	case err != nil:
 		// The message stays queued, and serve gives it to work again after a pause.
-		log.Warn("chief", "err", err)
+		log.Warn("persistent agent", "err", err)
 		pause(ctx, 5*time.Second)
 		return
-	case tries == 0: // the chief was removed meanwhile
+	case tries == 0: // the persistent agent was removed meanwhile
 		r.unqueue(j)
 		return
 	case tries > maxTries:
@@ -163,14 +163,14 @@ func (r *runner) work(ctx context.Context, j job) {
 	cancel()
 	switch {
 	case ctx.Err() != nil:
-		// The server is stopping, or lost the chief. The turn is left as it is: the log holds how far it
+		// The server is stopping, or lost the persistent agent. The turn is left as it is: the log holds how far it
 		// got, and the next server carries on from there.
 		return
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("persistent agent: a message ran too long and was stopped", "after", r.e.turnTimeout())
 		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
 	case errors.Is(err, extensions.ErrWritten):
-		// Another server wrote the conversation's next place: it has the chief now.
+		// Another server wrote the conversation's next place: it has the persistent agent now.
 		log.Warn("persistent agent: another server is writing its conversation")
 		pause(ctx, r.e.every())
 	case err != nil:
@@ -187,10 +187,10 @@ func (r *runner) work(ctx context.Context, j job) {
 }
 
 // started counts one more start of a message, and returns how many it has had: none when the message
-// is no longer the chief's to answer.
+// is no longer the persistent agent's to answer.
 func (r *runner) started(j job) (int, error) {
 	tries := 0
-	err := r.e.update(r.org, r.name, func(c *chief) error {
+	err := r.e.update(r.org, r.name, func(c *persistent) error {
 		for i := range c.Pending {
 			if c.Pending[i].ID == j.ID {
 				c.Pending[i].Tries++
@@ -200,13 +200,13 @@ func (r *runner) started(j job) (int, error) {
 		}
 		return errNoChange
 	})
-	if errors.Is(err, errNoChief) {
+	if errors.Is(err, errNoAgent) {
 		return 0, nil
 	}
 	return tries, err
 }
 
-func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "chief", r.name) }
+func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "persistent", r.name) }
 
 func (r *runner) unqueue(j job) {
 	r.mu.Lock()
@@ -215,24 +215,24 @@ func (r *runner) unqueue(j job) {
 }
 
 // finish takes a message off the queue and notes how its model fared. A message that cannot be taken
-// off the chief's stored queue stays on this one too, so it is given to the session again, which finds
+// off the persistent agent's stored queue stays on this one too, so it is given to the session again, which finds
 // the same submission answered, and finish is tried again.
 func (r *runner) finish(ctx context.Context, j job, failed string) {
 	var err error
 	for try := 1; ; try++ {
-		err = r.e.update(r.org, r.name, func(c *chief) error {
+		err = r.e.update(r.org, r.name, func(c *persistent) error {
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
 			c.Failed = failed
 			return nil
 		})
-		if err == nil || errors.Is(err, errNoChief) || try == 3 || !pause(ctx, time.Duration(try)*time.Second) {
+		if err == nil || errors.Is(err, errNoAgent) || try == 3 || !pause(ctx, time.Duration(try)*time.Second) {
 			break
 		}
 	}
 	r.mu.Lock()
 	r.failed = failed
 	r.mu.Unlock()
-	if err != nil && !errors.Is(err, errNoChief) {
+	if err != nil && !errors.Is(err, errNoAgent) {
 		r.log().Warn("persistent agent: a finished message is still on its queue", "err", err)
 		pause(ctx, 5*time.Second)
 		return
@@ -270,7 +270,7 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// Agents implements pool.Local: the chief is its machine's one agent.
+// Agents implements pool.Local: the persistent agent is its machine's one agent.
 func (r *runner) Agents(context.Context) ([]pool.Agent, error) {
 	return []pool.Agent{r.agent()}, nil
 }
@@ -282,7 +282,7 @@ func (r *runner) mine(id string) error {
 	return nil
 }
 
-// Read implements pool.Local: the chief's conversation, read from the log, also in the middle of a message.
+// Read implements pool.Local: the persistent agent's conversation, read from the log, also in the middle of a message.
 func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
 	if err := r.mine(in.ID); err != nil {
 		return pool.ReadResult{}, err
@@ -304,7 +304,7 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 	return pool.Narrow(r.agent(), pool.FromMessages(msgs), in.ReadOptions), nil
 }
 
-// Send implements pool.Local: a message for the chief joins its queue, and is kept until the chief has
+// Send implements pool.Local: a message for the persistent agent joins its queue, and is kept until the persistent agent has
 // finished with it.
 func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
 	if err := r.mine(in.ID); err != nil {
@@ -324,14 +324,14 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	r.mu.Unlock()
 	full := false
-	err := r.e.update(r.org, r.name, func(c *chief) error {
+	err := r.e.update(r.org, r.name, func(c *persistent) error {
 		if full = len(c.Pending) >= maxPending; full {
 			return errNoChange
 		}
 		c.Pending = append(c.Pending, j)
 		return nil
 	})
-	if errors.Is(err, errNoChief) {
+	if errors.Is(err, errNoAgent) {
 		return pool.SendResult{}, pool.Errorf("offline", "the persistent agent was removed")
 	}
 	if err != nil {
@@ -347,14 +347,14 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	return pool.SendResult{ID: AgentID(r.org, r.name), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
 }
 
-// Seen implements pool.Local: a chief has taken a message in once it has started on it, or is done with
+// Seen implements pool.Local: a persistent agent has taken a message in once it has started on it, or is done with
 // it and it is off the queue.
 func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
 	if err := r.mine(in.ID); err != nil {
 		return pool.SeenResult{}, err
 	}
 	c, err := r.e.get(r.org, r.name)
-	if errors.Is(err, errNoChief) {
+	if errors.Is(err, errNoAgent) {
 		return pool.SeenResult{}, pool.Errorf("not_found", "the persistent agent was removed")
 	}
 	if err != nil {
@@ -373,7 +373,7 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 	return out, nil
 }
 
-// admits refuses a message from someone a chief that hears only from its person does not hear from: an
+// admits refuses a message from someone a persistent agent that hears only from its person does not hear from: an
 // agent on a machine they did not add, or another person's agent. A person on Slack has been told
 // apart already, by whom the app hands their message to.
 func (r *runner) admits(o *pool.Origin) error {
@@ -392,13 +392,13 @@ func (r *runner) admits(o *pool.Origin) error {
 	return pool.Errorf("forbidden", "persistent agent %s takes messages only from %s and their machines", r.name, firstOf(c.OwnerName, "the person it works for"))
 }
 
-// Ask implements pool.Local. An ask is answered by a copy of the agent with its own tools, which a chief
+// Ask implements pool.Local. An ask is answered by a copy of the agent with its own tools, which a persistent agent
 // on the server does not have to spare.
 func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
 	return pool.AskResult{}, pool.Errorf("unsupported", "a persistent agent answers messages, not asks: send it the question")
 }
 
-// heading is the line a message to a chief opens with: when it came, who from, and, for an
+// heading is the line a message to a persistent agent opens with: when it came, who from, and, for an
 // agent, where an answer goes.
 func heading(in pool.LocalSend, now time.Time) string {
 	at := now.UTC().Format("2006-01-02 15:04 MST")

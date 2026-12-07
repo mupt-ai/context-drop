@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/clipboard"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/drop"
+	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -87,7 +87,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),
 		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand())
 	section("Integrations", extensionCommands()...)
-	section("Persistent agents", chief.Command(extensionCLI()))
+	section("Persistent agents", persistent.Command(extensionCLI()))
 	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
 	section("More", newUpdateCommand(build), newUninstallCommand(), newVersionCommand(build))
 	cmd.SetHelpCommandGroupID("more")

@@ -38,7 +38,7 @@ jobs:
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
-  chief-worker:
+  agents-worker:
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
@@ -48,10 +48,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: chief-worker/package-lock.json
+          cache-dependency-path: agents-worker/package-lock.json
 
       - run: npm ci --ignore-scripts
-        working-directory: chief-worker
+        working-directory: agents-worker
 
       - run: npm test
-        working-directory: chief-worker
+        working-directory: agents-worker

@@ -4,10 +4,10 @@
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
-# Google, the chiefs' model and E2B keys, and the chiefs' worker are on only when their secrets exist.
+# Google, the persistent agents' model and E2B keys, and the persistent agents' worker are on only when their secrets exist.
 
 locals {
-  worker_token_secret = "context-drop-chief-worker-token"
+  worker_token_secret = "context-drop-agents-worker-token"
 
   # The secrets that are always given: the database and the admin token. Each is a variable's name to a
   # secret's ID.
@@ -22,10 +22,10 @@ locals {
   secret_groups = {
     token_key = { CONTEXT_DROP_TOKEN_KEY = "context-drop-slack-key" }
     openai    = { OPENAI_API_KEY = "context-drop-openai-key" }
-    chiefs    = { CONTEXT_DROP_CHIEF_KEY = "context-drop-chief-key" }
+    agents    = { CONTEXT_DROP_AGENTS_KEY = "context-drop-agents-key" }
     e2b       = { CONTEXT_DROP_E2B_KEY = "context-drop-e2b-key" }
-    # The secret the server calls the chiefs' worker with, and the worker takes calls with.
-    worker = { CONTEXT_DROP_CHIEF_WORKER_TOKEN = local.worker_token_secret }
+    # The secret the server calls the persistent agents' worker with, and the worker takes calls with.
+    worker = { CONTEXT_DROP_AGENTS_WORKER_TOKEN = local.worker_token_secret }
     slack = {
       CONTEXT_DROP_SLACK_CLIENT_ID      = "context-drop-slack-client-id"
       CONTEXT_DROP_SLACK_CLIENT_SECRET  = "context-drop-slack-client-secret"
@@ -154,7 +154,7 @@ resource "google_artifact_registry_repository" "images" {
 # under db-f1-micro's 25. More servers or connections need a larger database_tier.
 
 locals {
-  # The chiefs' worker is deployed once its image is given and the secret it takes calls with exists.
+  # The persistent agents' worker is deployed once its image is given and the secret it takes calls with exists.
   worker = var.worker_image != "" && contains(local.existing_secrets, local.worker_token_secret)
 }
 
@@ -171,13 +171,13 @@ module "public" {
   secrets           = local.secrets
   env = merge(local.env, {
     CONTEXT_DROP_DATABASE_CONNS = "5"
-  }, local.worker ? { CONTEXT_DROP_CHIEF_WORKER = module.worker[0].url } : {})
+  }, local.worker ? { CONTEXT_DROP_AGENTS_WORKER = module.worker[0].url } : {})
 
   depends_on = [google_project_iam_member.server, google_storage_bucket_iam_member.server]
 }
 
-# Chiefs of staff think here: pi-durable, which the server calls for each message and which calls the
-# server back for the chief's log and tools. Only the server may call it.
+# Persistent agents think here: pi-durable, which the server calls for each message and which calls the
+# server back for the persistent agent's log and tools. Only the server may call it.
 module "worker" {
   count  = local.worker ? 1 : 0
   source = "./modules/worker"

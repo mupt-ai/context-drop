@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"errors"
@@ -9,10 +9,10 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A chief's conversation is the log pi-durable's storage writes: one entry for each transaction that
-// changes it, which the worker sends here before it is committed anywhere else (see chief-worker). It is
+// A persistent agent's conversation is the log pi-durable's storage writes: one entry for each transaction that
+// changes it, which the worker sends here before it is committed anywhere else (see agents-worker). It is
 // kept in the server's database, so a worker instance that dies loses nothing, and any instance can open
-// the log and carry on. The worker reaches it as the chief, with the credential of its hosted machine.
+// the log and carry on. The worker reaches it as the persistent agent, with the credential of its hosted machine.
 
 // logEntry is one entry as the worker sends and reads it.
 type logEntry struct {
@@ -21,13 +21,13 @@ type logEntry struct {
 	Data string `json:"data"`
 }
 
-// chiefOf names the chief a call is made as, or answers the call with why it is not one.
-func (e *Ext) chiefOf(w http.ResponseWriter, c extensions.Caller) (string, bool) {
-	if !pool.IsChiefMachine(c.Machine) {
+// persistentOf names the persistent agent a call is made as, or answers the call with why it is not one.
+func (e *Ext) persistentOf(w http.ResponseWriter, c extensions.Caller) (string, bool) {
+	if !pool.IsAgentMachine(c.Machine) {
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent reads its own log")
 		return "", false
 	}
-	name := strings.TrimPrefix(c.Machine, pool.ChiefPrefix)
+	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
 	if _, err := e.get(c.Org, name); err != nil {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return "", false
@@ -39,7 +39,7 @@ func (e *Ext) chiefOf(w http.ResponseWriter, c extensions.Caller) (string, bool)
 // is 0): with the commits after it, or, when its copy is not a beginning of this log, with the whole log
 // and reset, which tells it to start again from nothing.
 func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	name, ok := e.chiefOf(w, c)
+	name, ok := e.persistentOf(w, c)
 	if !ok {
 		return
 	}
@@ -77,9 +77,9 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions
 }
 
 // handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, which
-// means another server or worker is writing this chief's conversation and has it now.
+// means another server or worker is writing this persistent agent's conversation and has it now.
 func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	name, ok := e.chiefOf(w, c)
+	name, ok := e.persistentOf(w, c)
 	if !ok {
 		return
 	}

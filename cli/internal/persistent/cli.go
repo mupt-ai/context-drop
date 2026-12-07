@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"bufio"
@@ -13,7 +13,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// Command is `context-drop chief`.
+// Command is `context-drop persistent agent`.
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
@@ -143,7 +143,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			in.Personal = personal
-			st, err := post(cmd, c, "chief/create", in)
+			st, err := post(cmd, c, "agents/create", in)
 			if err != nil {
 				return err
 			}
@@ -181,7 +181,7 @@ type bot struct {
 func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	errOut := cmd.ErrOrStderr()
 	var out struct{ Bots []bot }
-	err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "create", "name": name, "chief": name}, &out)
+	err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "create", "name": name, "persistent": name}, &out)
 	if err != nil || len(out.Bots) == 0 {
 		fmt.Fprintf(errOut, "It has no Slack bot yet (%v). Once Slack is set up (`cdrop slack setup`), make it one with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
 		return
@@ -232,7 +232,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := post(cmd, c, "chief/edit", in)
+			st, err := post(cmd, c, "agents/edit", in)
 			if err != nil {
 				return err
 			}
@@ -257,7 +257,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			var l List
-			if err := c.Post(cmd.Context(), "chief/list", struct{}{}, &l); err != nil {
+			if err := c.Post(cmd.Context(), "agents/list", struct{}{}, &l); err != nil {
 				return err
 			}
 			if asJSON {
@@ -265,11 +265,11 @@ func listCommand(env extensions.CLI) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			switch {
-			case len(l.Chiefs) == 0:
+			case len(l.Agents) == 0:
 				fmt.Fprintf(out, "Org %s has no persistent agent. Make one with `cdrop agent create NAME`.\n", m.Org)
 				return nil
 			}
-			for i, st := range l.Chiefs {
+			for i, st := range l.Agents {
 				if i > 0 {
 					fmt.Fprintln(out)
 				}
@@ -300,7 +300,7 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := c.Post(cmd.Context(), "chief/remove", map[string]any{"name": args[0], "forget": forget}, nil); err != nil {
+			if err := c.Post(cmd.Context(), "agents/remove", map[string]any{"name": args[0], "forget": forget}, nil); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Removed persistent agent %s.\n", args[0])
@@ -312,7 +312,7 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-// describe says what a chief was given, a line each.
+// describe says what a persistent agent was given, a line each.
 func describe(w io.Writer, st Status) {
 	machines := strings.Join(st.Machines, ", ")
 	switch machines {

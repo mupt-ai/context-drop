@@ -6,9 +6,9 @@ import { after, before, test } from "node:test";
 import { Sandbox } from "e2b";
 import { listen, orgServer, scriptedModel } from "./fakes.mjs";
 
-const dir = mkdtempSync(join(tmpdir(), "chief-worker-"));
-process.env.CHIEF_WORKER_DIR = dir;
-process.env.CHIEF_WORKER_TOKEN = "shared";
+const dir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+process.env.AGENTS_WORKER_DIR = dir;
+process.env.AGENTS_WORKER_TOKEN = "shared";
 const { server: worker } = await import("../src/server.mjs");
 const { forget } = await import("../src/session.mjs");
 
@@ -23,7 +23,7 @@ after(() => {
 });
 
 const post = async (path, body, token = "shared") => {
-	const res = await fetch(url + path, { method: "POST", headers: { "X-Chief-Token": token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+	const res = await fetch(url + path, { method: "POST", headers: { "X-Agents-Token": token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
 	return { status: res.status, body: await res.json() };
 };
 
@@ -39,14 +39,14 @@ const tools = [
 
 const request = (org, model, extra = {}) => ({
 	org,
-	chief: "ops",
+	persistent: "ops",
 	id: "job-1",
 	text: "who is working?",
 	api: org.url,
 	token: "cdh_test",
 	model: { provider: "custom", model: "fake", base_url: model.url },
 	key: "k",
-	system: "You are a chief of staff.",
+	system: "You are a persistent of staff.",
 	tools,
 	...extra,
 });
@@ -61,7 +61,7 @@ test("a message runs the model, its tool calls reach the org server, and the con
 	assert.deepEqual(org.calls.map((c) => [c.tool, c.args]), [["list_agents", { machine: "laptop" }]]);
 	assert.ok(org.log.length > 0, "nothing was committed to the log");
 	const sent = JSON.stringify(model.seen[0]);
-	assert.match(sent, /You are a chief of staff/);
+	assert.match(sent, /You are a persistent of staff/);
 	assert.match(sent, /who is working\?/);
 	assert.match(sent, /list_agents/);
 	forget("acme", "ops");
@@ -81,7 +81,7 @@ test("a fresh instance carries on from the log alone, and read shows the convers
 	assert.match(sentLast, /who is working\?/, "the second message did not see the first");
 	assert.match(sentLast, /first answer/);
 	forget("acme2", "ops");
-	const read = await post("/v1/read", { org: "acme2", chief: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } });
+	const read = await post("/v1/read", { org: "acme2", persistent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } });
 	assert.equal(read.status, 200, JSON.stringify(read.body));
 	assert.ok(read.body.entries.some((e) => e.role === "user" && e.text.includes("who is working?")), JSON.stringify(read.body.entries));
 	assert.ok(read.body.entries.some((e) => e.role === "tool" && e.name === "list_agents" && e.result?.includes("laptop/cc-1")), JSON.stringify(read.body.entries));
@@ -145,8 +145,8 @@ test("a log another worker has written to stops the message, and the caller is t
 	forget("acme6", "ops");
 });
 
-// With E2B_API_KEY set, a chief's computer is a real E2B sandbox. Run by hand: CI has no key.
-test("a chief's computer runs its tools in its own sandbox, keeps its files between messages, and is thrown away", { skip: !process.env.E2B_API_KEY && "E2B_API_KEY is not set" }, async (t) => {
+// With E2B_API_KEY set, a persistent agent's computer is a real E2B sandbox. Run by hand: CI has no key.
+test("a persistent's computer runs its tools in its own sandbox, keeps its files between messages, and is thrown away", { skip: !process.env.E2B_API_KEY && "E2B_API_KEY is not set" }, async (t) => {
 	const org = await orgServer({});
 	const model = await scriptedModel([
 		{ call: ["write_file", { path: "notes/plan.txt", content: "kept\n" }] },
@@ -156,9 +156,9 @@ test("a chief's computer runs its tools in its own sandbox, keeps its files betw
 	]);
 	t.after(() => (org.server.close(), model.server.close()));
 	const computer = { key: process.env.E2B_API_KEY };
-	const chief = `live-${process.pid}`;
-	const req = { ...request({ url: org.url }, model), org: "acme-live", chief, api: org.url, tools: [], computer };
-	const kill = () => post("/v1/computer/kill", { org: "acme-live", chief, key: computer.key });
+	const persistent = `live-${process.pid}`;
+	const req = { ...request({ url: org.url }, model), org: "acme-live", persistent, api: org.url, tools: [], computer };
+	const kill = () => post("/v1/computer/kill", { org: "acme-live", persistent, key: computer.key });
 	t.after(kill);
 	const str = { type: "string" };
 	const sandboxTools = [
@@ -176,8 +176,8 @@ test("a chief's computer runs its tools in its own sandbox, keeps its files betw
 	let left;
 	for (let i = 0; i < 40 && left?.length !== 0; i++) {
 		if (left) await new Promise((r) => setTimeout(r, 250));
-		left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-chief": chief } } }).nextItems();
+		left = await Sandbox.list({ apiKey: computer.key, query: { metadata: { "context-drop-org": "acme-live", "context-drop-agent": persistent } } }).nextItems();
 	}
 	assert.deepEqual(left, [], "its sandbox outlived it");
-	forget("acme-live", chief);
+	forget("acme-live", persistent);
 });

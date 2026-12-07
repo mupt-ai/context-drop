@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"bytes"
@@ -21,9 +21,9 @@ func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.URL.Path {
-		case "/v1/acme/chief/create":
+		case "/v1/acme/agents/create":
 			_ = json.NewEncoder(w).Encode(Status{Name: "ops", Agent: AgentID("acme", "ops")})
-		case "/v1/acme/chief/remove":
+		case "/v1/acme/agents/remove":
 			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 		case "/v1/acme/slack/bots":
 			var in map[string]string
@@ -59,7 +59,7 @@ func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 	if out := run("create", "ops", "--no-open"); !strings.Contains(out, "https://slack.com/oauth/v2/authorize?x") {
 		t.Fatalf("create printed no install link:\n%s", out)
 	}
-	if len(bots) != 1 || bots[0]["op"] != "create" || bots[0]["name"] != "ops" || bots[0]["chief"] != "ops" {
+	if len(bots) != 1 || bots[0]["op"] != "create" || bots[0]["name"] != "ops" || bots[0]["persistent"] != "ops" {
 		t.Fatalf("bot requests %v, want one bot named for the agent and bound to it", bots)
 	}
 	run("remove", "ops")

@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"crypto/sha256"
@@ -17,7 +17,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// Settings is what a chief of staff is made with, or changed by. On a change, a field left out keeps
+// Settings is what a persistent agent is made with, or changed by. On a change, a field left out keeps
 // what it was.
 type Settings struct {
 	Name string `json:"name"`
@@ -38,16 +38,16 @@ type Settings struct {
 	// Allow gives tools back, and Deny takes them away.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
-	// Front makes it the org's chief that takes what people say to the app, or stops it being that.
+	// Front makes it the org's persistent agent that takes what people say to the app, or stops it being that.
 	Front *bool `json:"front,omitempty"`
 	// Sandbox gives it a computer of its own, or takes it away; E2BKey is the org's own E2B key for it.
 	Sandbox *bool  `json:"sandbox,omitempty"`
 	E2BKey  string `json:"e2b_key,omitempty"`
 }
 
-var chiefName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
+var persistentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 
-// None, as the only channel, gives a chief no channels.
+// None, as the only channel, gives a persistent agent no channels.
 const None = "none"
 
 func bad(w http.ResponseWriter, format string, args ...any) {
@@ -69,9 +69,9 @@ func digest(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// apply makes the settings' changes to c, a chief being made when fresh. It returns the error for the
+// apply makes the settings' changes to c, a persistent agent being made when fresh. It returns the error for the
 // caller, if the settings ask for something that cannot be.
-func (e *Ext) apply(org string, c *chief, in Settings, fresh bool) error {
+func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 	if in.Machines != nil {
 		switch {
 		case len(in.Machines) == 1 && in.Machines[0] == "mine":
@@ -158,10 +158,10 @@ func (e *Ext) apply(org string, c *chief, in Settings, fresh bool) error {
 	return nil
 }
 
-// model works out the model a chief runs with from what it asks for: a key of its own, the key it was
+// model works out the model a persistent agent runs with from what it asks for: a key of its own, the key it was
 // given before, or the server's. It tries the model, so a wrong key fails here and not on the first
 // message. It returns the model and the sealed key, empty for the server's.
-func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in Settings, was chief) (Model, string, bool) {
+func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in Settings, was persistent) (Model, string, bool) {
 	key, model := strings.TrimSpace(in.Key), in.Model
 	named := model != Model{}
 	var err error
@@ -189,7 +189,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		return Model{}, "", false
 	}
 	if e.off() {
-		extensions.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run chiefs of staff; set CONTEXT_DROP_CHIEF_WORKER to the address of one (see chief-worker)")
+		extensions.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run persistent agents; set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
 		return Model{}, "", false
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
@@ -205,10 +205,10 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 	return model, sealed, true
 }
 
-// mayChange reports whether the caller may make a change to a chief, and when not, has answered: a
-// person's own chief is theirs to change, and the org's waits for an owner's approval once the org has
+// mayChange reports whether the caller may make a change to a persistent agent, and when not, has answered: a
+// person's own persistent agent is theirs to change, and the org's waits for an owner's approval once the org has
 // an owner.
-func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensions.Caller, ch chief, action string, in Settings) bool {
+func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensions.Caller, ch persistent, action string, in Settings) bool {
 	if ch.Personal {
 		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != ch.Owner {
 			extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's persistent agent; only they change it, from a machine they added", ch.Name, firstOf(ch.OwnerName, "someone else")))
@@ -228,14 +228,14 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if !chiefName.MatchString(in.Name) || !pool.ValidMachineName(Machine(in.Name)) {
+	if !persistentName.MatchString(in.Name) || !pool.ValidMachineName(Machine(in.Name)) {
 		bad(w, "a persistent agent's name is lowercase letters, digits, and dashes, like ops or sam")
 		return
 	}
 	if cur, err := e.get(c.Org, in.Name); err == nil {
 		extensions.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a persistent agent named %s already (%s); change it with `cdrop agent edit %s`", in.Name, AgentID(c.Org, cur.Name), in.Name))
 		return
-	} else if !errors.Is(err, errNoChief) {
+	} else if !errors.Is(err, errNoAgent) {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
@@ -244,7 +244,7 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `context-drop web`, or make the org's with no --personal")
 		return
 	}
-	draft := &chief{Name: in.Name, Personal: in.Personal, Owner: user, OwnerName: firstOf(person, c.Machine), By: c.Machine, At: time.Now().UTC()}
+	draft := &persistent{Name: in.Name, Personal: in.Personal, Owner: user, OwnerName: firstOf(person, c.Machine), By: c.Machine, At: time.Now().UTC()}
 	if err := e.apply(c.Org, draft, in, true); err != nil {
 		bad(w, "%v", err)
 		return
@@ -252,7 +252,7 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	if !e.mayChange(w, r, c, *draft, "create", in) {
 		return
 	}
-	model, sealed, ok := e.model(w, r, c.Org, in.Name, in, chief{})
+	model, sealed, ok := e.model(w, r, c.Org, in.Name, in, persistent{})
 	if !ok {
 		return
 	}
@@ -261,19 +261,19 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 		draft.Model = model
 	}
 	err := e.change(c.Org, func(st *orgState) error {
-		if st.Chiefs[in.Name] != nil {
+		if st.Agents[in.Name] != nil {
 			return fmt.Errorf("the org has a persistent agent named %s already", in.Name)
 		}
 		if !draft.Personal && in.Front == nil {
 			// The org's first is the one people reach when they message the app.
-			draft.Front = !slices.ContainsFunc(mapValues(st.Chiefs), func(o *chief) bool { return o.Front })
+			draft.Front = !slices.ContainsFunc(mapValues(st.Agents), func(o *persistent) bool { return o.Front })
 		}
 		if draft.Front {
-			for _, o := range st.Chiefs {
+			for _, o := range st.Agents {
 				o.Front = false
 			}
 		}
-		st.Chiefs[in.Name] = draft
+		st.Agents[in.Name] = draft
 		return nil
 	})
 	if err != nil {
@@ -282,7 +282,7 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	}
 	e.forget(c.Org)
 	e.host.Connection(r, c.Org, c.Machine, "Persistent agent "+in.Name, model.Provider+" "+model.Model, true)
-	e.host.Log().Info("persistent agent made", "org", c.Org, "chief", in.Name, "personal", in.Personal, "by", c.Machine)
+	e.host.Log().Info("persistent agent made", "org", c.Org, "persistent", in.Name, "personal", in.Personal, "by", c.Machine)
 	e.wake()
 	e.waitRunning(r.Context(), c.Org, in.Name, 5*time.Second)
 	e.answer(w, c.Org, in.Name)
@@ -297,7 +297,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		return
 	}
 	cur, err := e.get(c.Org, in.Name)
-	if errors.Is(err, errNoChief) {
+	if errors.Is(err, errNoAgent) {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no persistent agent named %s (`cdrop agent list`)", in.Name))
 		return
 	} else if err != nil {
@@ -327,7 +327,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	}
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
-	err = e.update(c.Org, in.Name, func(ch *chief) error {
+	err = e.update(c.Org, in.Name, func(ch *persistent) error {
 		pending, convos, failed := ch.Pending, ch.Convos, ch.Failed
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		*ch = draft
@@ -344,7 +344,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	}
 	if err == nil && draft.Front {
 		err = e.change(c.Org, func(st *orgState) error {
-			for n, o := range st.Chiefs {
+			for n, o := range st.Agents {
 				o.Front = n == in.Name
 			}
 			return nil
@@ -370,7 +370,7 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensions.
 		return
 	}
 	cur, err := e.get(c.Org, in.Name)
-	if errors.Is(err, errNoChief) {
+	if errors.Is(err, errNoAgent) {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no persistent agent named %s", in.Name))
 		return
 	} else if err != nil {
@@ -392,7 +392,7 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensions.
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"removed": in.Name})
 }
 
-// answer writes a chief's status.
+// answer writes a persistent agent's status.
 func (e *Ext) answer(w http.ResponseWriter, org, name string) {
 	cur, err := e.get(org, name)
 	if err != nil {

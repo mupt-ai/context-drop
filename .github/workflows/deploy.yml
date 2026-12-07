@@ -47,11 +47,11 @@ jobs:
           repo="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}"
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
           docker build -t "$repo/server:${GITHUB_SHA::7}" cli
-          docker build -t "$repo/chief-worker:${GITHUB_SHA::7}" chief-worker
+          docker build -t "$repo/agents-worker:${GITHUB_SHA::7}" agents-worker
           docker push "$repo/server:${GITHUB_SHA::7}"
-          docker push "$repo/chief-worker:${GITHUB_SHA::7}"
+          docker push "$repo/agents-worker:${GITHUB_SHA::7}"
           echo "IMAGE=$repo/server:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          echo "WORKER_IMAGE=$repo/chief-worker:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "WORKER_IMAGE=$repo/agents-worker:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Plan
         working-directory: deploy/terraform

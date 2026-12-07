@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"bytes"
@@ -17,8 +17,8 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A chief's tools run here, and the server checks every call against what the chief was given before it
-// does anything. Its computer is reached from here, with the server's or the org's E2B key; the chief
+// A persistent agent's tools run here, and the server checks every call against what the persistent agent was given before it
+// does anything. Its computer is reached from here, with the server's or the org's E2B key; the persistent agent
 // itself never holds a key.
 
 // tool is one call of a tool, as the host sends it.
@@ -28,11 +28,11 @@ type tool struct {
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !pool.IsChiefMachine(c.Machine) {
+	if !pool.IsAgentMachine(c.Machine) {
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
 		return
 	}
-	name := strings.TrimPrefix(c.Machine, pool.ChiefPrefix)
+	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
 	ch, err := e.get(c.Org, name)
 	if err != nil {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
@@ -57,9 +57,9 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"text": text})
 }
 
-// call runs one tool call for a chief. auth is the chief's own credential, for the calls it makes to the
-// server as the chief.
-func (e *Ext) call(ctx context.Context, auth, org string, ch chief, in tool) (string, error) {
+// call runs one tool call for a persistent agent. auth is the persistent agent's own credential, for the calls it makes to the
+// server as the persistent agent.
+func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool) (string, error) {
 	var a struct {
 		ID       string          `json:"id"`
 		Text     string          `json:"text"`
@@ -141,15 +141,15 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch chief, in tool) (st
 		}
 		return pretty(res), nil
 	case "bash", "read_file", "write_file":
-		// These run on the chief's computer, which the worker reaches itself (worker.go).
+		// These run on the persistent agent's computer, which the worker reaches itself (worker.go).
 		return "", errors.New("your computer is not reached through the server")
 	}
 	return "", fmt.Errorf("no tool named %s", in.Tool)
 }
 
-// toolCaller is a chief as the org's tools know it: the machines it was given, whom it speaks for, and
+// toolCaller is a persistent agent as the org's tools know it: the machines it was given, whom it speaks for, and
 // whether it messages agents.
-func (e *Ext) toolCaller(org string, ch chief) extensions.ToolCaller {
+func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
 	send := ch.has("message_agent")
 	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: AgentID(org, ch.Name), Access: "read"}
 	if send {
@@ -168,7 +168,7 @@ func (e *Ext) toolCaller(org string, ch chief) extensions.ToolCaller {
 	return tc
 }
 
-// server makes a call to the org server as the chief.
+// server makes a call to the org server as the persistent agent.
 func (e *Ext) server(ctx context.Context, auth, org, path string, body, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {

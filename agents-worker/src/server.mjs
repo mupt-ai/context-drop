@@ -1,24 +1,24 @@
-// The chiefs' worker: pi-durable behind a small HTTP API, for the org server to call. It serves every
-// org's chiefs and keeps nothing they need (see session.mjs), so any number of instances can run, and it
+// The persistent agents' worker: pi-durable behind a small HTTP API, for the org server to call. It serves every
+// org's persistent agents and keeps nothing they need (see session.mjs), so any number of instances can run, and it
 // can stop at any time.
 //
-//   POST /v1/turn   {org, chief, id, text, api, token, model, key, system, tools, computer?} → {failed?}
-//   POST /v1/read   {org, chief, api, token, model, limit}                          → {entries}
+//   POST /v1/turn   {org, persistent, id, text, api, token, model, key, system, tools, computer?} → {failed?}
+//   POST /v1/read   {org, persistent, api, token, model, limit}                          → {entries}
 //   POST /v1/check  {model, key}                                                   → {failed?}
-//   POST /v1/forget {org, chief}
-//   POST /v1/computer/kill {org, chief, key}
+//   POST /v1/forget {org, persistent}
+//   POST /v1/computer/kill {org, persistent, key}
 //   GET  /health
 //
-// Every call but /health carries the shared secret, as X-Chief-Token. api and token are how the worker
-// reaches the org server for the chief: its log, and its tools. computer is {key, template?}: the E2B
-// account the chief's own computer is in, for a chief that has one (computer.mjs).
+// Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker
+// reaches the org server for the persistent agent: its log, and its tools. computer is {key, template?}: the E2B
+// account the persistent agent's own computer is in, for a persistent agent that has one (computer.mjs).
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { check, discard, forget, read, turn } from "./session.mjs";
 
-const secret = process.env.CHIEF_WORKER_TOKEN ?? "";
+const secret = process.env.AGENTS_WORKER_TOKEN ?? "";
 if (!secret) {
-	process.stderr.write("CHIEF_WORKER_TOKEN is not set: the worker takes calls only from a server that has it.\n");
+	process.stderr.write("AGENTS_WORKER_TOKEN is not set: the worker takes calls only from a server that has it.\n");
 	process.exit(1);
 }
 
@@ -55,11 +55,11 @@ const needs = (req, fields) => fields.every((f) => typeof req[f] === "string" &&
 
 const routes = {
 	"/v1/turn": async (req, signal) => {
-		if (!needs(req, ["org", "chief", "id", "text", "api", "token", "key"]) || !req.model) throw Object.assign(new Error("missing fields"), { status: 400 });
+		if (!needs(req, ["org", "persistent", "id", "text", "api", "token", "key"]) || !req.model) throw Object.assign(new Error("missing fields"), { status: 400 });
 		return { failed: await turn(req, signal) };
 	},
 	"/v1/read": async (req) => {
-		if (!needs(req, ["org", "chief", "api", "token"]) || !req.model) throw Object.assign(new Error("missing fields"), { status: 400 });
+		if (!needs(req, ["org", "persistent", "api", "token"]) || !req.model) throw Object.assign(new Error("missing fields"), { status: 400 });
 		return { entries: await read(req) };
 	},
 	"/v1/check": async (req) => {
@@ -67,12 +67,12 @@ const routes = {
 		return { failed: await check(req) };
 	},
 	"/v1/forget": async (req) => {
-		if (!needs(req, ["org", "chief"])) throw Object.assign(new Error("missing fields"), { status: 400 });
-		forget(req.org, req.chief);
+		if (!needs(req, ["org", "persistent"])) throw Object.assign(new Error("missing fields"), { status: 400 });
+		forget(req.org, req.persistent);
 		return {};
 	},
 	"/v1/computer/kill": async (req) => {
-		if (!needs(req, ["org", "chief", "key"])) throw Object.assign(new Error("missing fields"), { status: 400 });
+		if (!needs(req, ["org", "persistent", "key"])) throw Object.assign(new Error("missing fields"), { status: 400 });
 		await discard(req);
 		return {};
 	},
@@ -80,7 +80,7 @@ const routes = {
 
 export const server = createServer(async (req, res) => {
 	if (req.method === "GET" && req.url === "/health") return reply(res, 200, { ok: true });
-	if (!allowed(req.headers["x-chief-token"])) return reply(res, 401, { error: "unauthorized" });
+	if (!allowed(req.headers["x-agents-token"])) return reply(res, 401, { error: "unauthorized" });
 	const route = req.method === "POST" ? routes[req.url] : undefined;
 	if (!route) return reply(res, 404, { error: "not found" });
 	// A caller that hangs up stops what it asked for; the log holds how far it got.
@@ -97,6 +97,6 @@ export const server = createServer(async (req, res) => {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const port = Number(process.env.PORT ?? 8080);
-	server.listen(port, () => process.stderr.write(`chief worker listening on :${port}\n`));
+	server.listen(port, () => process.stderr.write(`agents worker listening on :${port}\n`));
 	process.on("SIGTERM", () => server.close(() => process.exit(0)));
 }

@@ -97,36 +97,36 @@ keep posting through it.
 Console UI; per-bot "who can message" levels (the org's restrict setting applies); channel pickers; mods
 posting as a bot; migrating DM routes from the org app; durable agent identities beyond a session.
 
-## Chiefs of staff (PR #147)
+## Persistent agents
 
-A bot can speak for a chief instead of a session: `cdrop slack bots create Ops --chief ops`. A chief's agent
-ID (`chief.AgentID`) never changes, so its bot never needs `restart`, which is the durable identity sessions
-lack. Where the pieces meet:
+A bot can speak for a persistent agent instead of a session: `cdrop agent create ops` makes its bot, and
+`cdrop slack bots create Ops --persistent ops` makes one by hand. A persistent agent's ID (`persistent.AgentID`)
+never changes, so its bot never needs `restart`, which is the durable identity sessions lack. Where the
+pieces meet:
 
-- **Sending.** An agent with an installed bot posts through the bot before the chief code's "post as the
-  org app" path applies. The bot send still goes through `MayReach`, so a chief posts only in the channels
-  it was given.
-- **Receiving.** A DM, mention or thread reply to the bot goes straight to the chief, so it skips the
-  `Fronter` (which picks a chief for messages to the org's app). After delivery the bot calls `Reached`,
-  so the chief may answer in that conversation.
-- **Not done:** deleting a chief doesn't delete its bot yet (run `slack bots delete`); `chief create` has no
-  `--bot` flag.
+- **Sending.** An agent with an installed bot posts through the bot before the persistent agent's "post as
+  the org app" path applies. The bot send still goes through `MayReach`, so it posts only in the channels it
+  was given.
+- **Receiving.** A DM, mention or thread reply to the bot goes straight to the agent, so it skips the
+  `Fronter` (which picks one for messages to the org's app). After delivery the bot calls `Reached`, so the
+  agent may answer in that conversation.
+- **Lifetime.** `agent remove` deletes the agent's bot.
 
 ## Next: persistent agents (agreed with Avyay, 2026-12-06)
 
-Bots and chiefs merge into one noun. A **persistent agent** is an identity: a name, its own Slack bot,
+Bots and persistent agents (then called chiefs of staff) merge into one noun. A **persistent agent** is an identity: a name, its own Slack bot,
 memory, and permissions (machines, people, channels, tools). Where it runs is a setting. One-off sessions
 stay plain aliases, with no bot.
 
 ```
-cdrop agent create NAME --runs cloud|tmux|herdr|rex [--from SESSION] [chief flags…]
+cdrop agent create NAME --runs cloud|tmux|herdr|rex [--from SESSION] [model, machine, people, channel and tool flags…]
 cdrop agent edit | list | stop | remove NAME
 ```
 
 - **Runtimes.** `cloud` is #147's pi-durable worker (with an optional E2B sandbox). `tmux`, `herdr` and `rex`
   start a local harness through the multiplexers in `cli/internal/agents/mux.go`, on any machine running
   the daemon (a laptop, desktop, Mac mini or VM).
-- **Chief of staff** becomes a prompt and permissions preset, not a separate concept. Only the front-door
+- **The org's front door** (once "chief of staff") is a role, not a separate concept. Only the front-door
   role (`--front`, taking the org app's unaddressed messages) requires `--runs cloud`: it must be up when
   nobody's machine is, and its org-wide reach belongs on the server, not one person's laptop.
 - **The bot comes with the agent.** `agent create` provisions it and DMs or opens the install link (one
@@ -161,11 +161,10 @@ cdrop agent edit | list | stop | remove NAME
 
 ### Order
 
-Done in one change (PR #147 folded in, not merged separately): `cdrop chief` is `cdrop agent`, persistent
-agents' machines are `agent-NAME`, `agent create` makes the agent's bot and `agent remove` deletes it, and
-Slack has one setup (`slack setup`, which also takes `--app`). Internal names (the `chief` Go package, its
-`/v1/{org}/chief/…` routes, `CONTEXT_DROP_CHIEF_*`, `chief-worker`, Terraform) keep the old word, so
-deploys don't change.
+Done in one change (PR #147 folded in, not merged separately): `cdrop agent` (the `persistent` Go package,
+`/v1/{org}/agents/…` routes, `CONTEXT_DROP_AGENTS_*`, the `agents-worker` service), persistent agents'
+machines are `agent-NAME`, `agent create` makes the agent's bot and `agent remove` deletes it, and Slack has
+one setup (`slack setup`, which also takes `--app`).
 
 Next:
 1. Local runtimes (`--runs tmux|herdr|rex`) and `--from SESSION`, with cleanup when the process exits, and

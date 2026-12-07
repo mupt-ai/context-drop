@@ -103,29 +103,29 @@ A persistent agent runs on pi-durable, Pi's durable agent harness, which commits
 
 ## The worker
 
-The server does not run pi-durable itself. The persistent agents' worker, in `chief-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the persistent agent's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the persistent agent, for its log and for every tool but those on its computer, which the server checks against what the persistent agent was given and then runs. The persistent agent's computer the worker reaches itself, with the E2B key the server sends for a persistent agent that has one; it finds the persistent agent's sandbox by its name, so it records nothing about it. The worker holds the model and E2B keys only for the message it is running.
+The server does not run pi-durable itself. The persistent agents' worker, in `agents-worker` in the repo, is a small Node service deployed on its own: the server sends it one message at a time, with the persistent agent's model, key, instructions and tools, and the worker runs the message to its end and answers. It reaches back to the server, as the persistent agent, for its log and for every tool but those on its computer, which the server checks against what the persistent agent was given and then runs. The persistent agent's computer the worker reaches itself, with the E2B key the server sends for a persistent agent that has one; it finds the persistent agent's sandbox by its name, so it records nothing about it. The worker holds the model and E2B keys only for the message it is running.
 
 Any number of workers can run; the more persistent agents and messages, the more it scales. Only the server may call it.
 
 | Variable | Where | Purpose |
 | --- | --- | --- |
-| `CONTEXT_DROP_CHIEF_WORKER` | server | The worker's address. Unset, this server runs no persistent agents. |
-| `CONTEXT_DROP_CHIEF_WORKER_TOKEN` | server | The secret it calls the worker with. Required with the address. |
-| `CONTEXT_DROP_CHIEF_API` | server | The address the worker reaches this server at (default: the base URL). |
-| `CHIEF_WORKER_TOKEN` | worker | The secret it takes calls with. Required. |
-| `PORT`, `CHIEF_WORKER_DIR` | worker | Where it listens (8080), and where it keeps its copy of logs (`/tmp/chief-worker`). |
+| `CONTEXT_DROP_AGENTS_WORKER` | server | The worker's address. Unset, this server runs no persistent agents. |
+| `CONTEXT_DROP_AGENTS_WORKER_TOKEN` | server | The secret it calls the worker with. Required with the address. |
+| `CONTEXT_DROP_AGENTS_API` | server | The address the worker reaches this server at (default: the base URL). |
+| `AGENTS_WORKER_TOKEN` | worker | The secret it takes calls with. Required. |
+| `PORT`, `AGENTS_WORKER_DIR` | worker | Where it listens (8080), and where it keeps its copy of logs (`/tmp/agents-worker`). |
 
 A worker whose address ends in `.run.app` is called with the server's Google identity, so on Cloud Run only its service account may call it.
 
-To try one on a machine: `cd chief-worker && npm ci && CHIEF_WORKER_TOKEN=secret node src/server.mjs`, then start the server with `CONTEXT_DROP_CHIEF_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_CHIEF_WORKER_TOKEN=secret`. The worker's image is `chief-worker/Dockerfile`.
+To try one on a machine: `cd agents-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.mjs`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. The worker's image is `agents-worker/Dockerfile`.
 
 ## The server's side
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CONTEXT_DROP_CHIEF_KEY` | unset | A model key for orgs that bring none. Unset, every persistent agent brings its own. |
-| `CONTEXT_DROP_CHIEF_PROVIDER`, `_MODEL` | from the key | Whose key that is, and the model. |
-| `CONTEXT_DROP_CHIEF_BASE_URL` | unset | An OpenAI-compatible endpoint the key is for, instead of a provider. |
+| `CONTEXT_DROP_AGENTS_KEY` | unset | A model key for orgs that bring none. Unset, every persistent agent brings its own. |
+| `CONTEXT_DROP_AGENTS_PROVIDER`, `_MODEL` | from the key | Whose key that is, and the model. |
+| `CONTEXT_DROP_AGENTS_BASE_URL` | unset | An OpenAI-compatible endpoint the key is for, instead of a provider. |
 | `CONTEXT_DROP_E2B_KEY` | unset | An E2B key for persistent agents' computers, for persistent agents with no key of their own. |
 | `CONTEXT_DROP_E2B_TEMPLATE` | `base` | The E2B template their computers are made from. |
 
@@ -135,5 +135,5 @@ A persistent agent is on the org's network while a server hosts it, so a server 
 
 - A persistent agent cannot start or stop the org's agents, and does not answer `send --ask`.
 - A personal persistent agent knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal persistent agent posted in reaches it whoever they are.
-- With `CONTEXT_DROP_CHIEF_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
+- With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
 - The log is kept whole, so a worker that starts cold replays all of it; a persistent agent with a very long history starts slower.

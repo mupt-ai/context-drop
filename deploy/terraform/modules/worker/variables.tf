@@ -24,7 +24,7 @@ variable "caller" {
 }
 
 variable "min_instances" {
-  description = "How many workers stay up. A worker that has to start rebuilds a chief's files from its log."
+  description = "How many workers stay up. A worker that has to start rebuilds a persistent agent's files from its log."
   type        = number
 }
 
@@ -40,7 +40,7 @@ variable "concurrency" {
 }
 
 variable "memory" {
-  description = "The memory of each worker. A chief's files are kept in memory here, so it holds what its chiefs hold."
+  description = "The memory of each worker. A persistent agent's files are kept in memory here, so it holds what its persistent agents hold."
   type        = string
   default     = "1Gi"
 }

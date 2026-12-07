@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Model is the model a chief of staff thinks with, and where it is served.
+// Model is the model a persistent agent thinks with, and where it is served.
 type Model struct {
 	// Provider is anthropic, openai, google, openrouter, or custom for an OpenAI-compatible endpoint
 	// at BaseURL.
@@ -18,12 +18,12 @@ type Model struct {
 	BaseURL  string `json:"base_url,omitempty"`
 }
 
-// orgState is what the extension saves for an org: its chiefs of staff, by name.
+// orgState is what the extension saves for an org: its persistent agents, by name.
 type orgState struct {
-	Chiefs map[string]*chief `json:"chiefs,omitempty"`
+	Agents map[string]*persistent `json:"agents,omitempty"`
 }
 
-// Who a chief of staff may message among people, and who may message it.
+// Who a persistent agent may message among people, and who may message it.
 const (
 	// PeopleOwner is the person it works for, and nobody else.
 	PeopleOwner = "owner"
@@ -34,8 +34,8 @@ const (
 // All, in a list of machines or channels, is every one.
 const All = "*"
 
-// chief is one chief of staff and everything it was given.
-type chief struct {
+// persistent agent is one persistent agent and everything it was given.
+type persistent struct {
 	Name string `json:"name"`
 	// Personal is set for one that works for one person, Owner; one that is not works for the org.
 	// Owner is the person who made it either way, and OwnerName their name.
@@ -59,10 +59,10 @@ type chief struct {
 	ChannelNames []string `json:"channel_names,omitempty"`
 	// Denied are the tools taken away from it.
 	Denied []string `json:"denied,omitempty"`
-	// Front is set for the org's chief that takes what people say to the org's app.
+	// Front is set for the org's persistent agent that takes what people say to the org's app.
 	Front bool `json:"front,omitempty"`
 	// Sandbox gives it a computer of its own, an E2B sandbox, which the worker makes when it first needs
-	// one and finds again by the chief's name. E2BSealed is the org's own E2B key.
+	// one and finds again by the persistent agent's name. E2BSealed is the org's own E2B key.
 	Sandbox   bool   `json:"sandbox,omitempty"`
 	E2BSealed string `json:"e2b_sealed,omitempty"`
 	// Convos are the Slack conversations people it takes messages from reached it in, newest last: it
@@ -75,10 +75,10 @@ type chief struct {
 	Pending []job `json:"pending,omitempty"`
 }
 
-// maxConvos is how many conversations a chief remembers being reached in.
+// maxConvos is how many conversations a persistent agent remembers being reached in.
 const maxConvos = 200
 
-// job is one message for a chief.
+// job is one message for a persistent agent.
 type job struct {
 	ID   string    `json:"id"`
 	Text string    `json:"text"`
@@ -91,14 +91,14 @@ type job struct {
 // every time must not stop it forever.
 const maxTries = 5
 
-// maxPending is how many unfinished messages a chief holds; more are refused.
+// maxPending is how many unfinished messages a persistent agent holds; more are refused.
 const maxPending = 200
 
 // errNoChange makes an update write nothing.
 var errNoChange = errors.New("no change")
 
-// errNoChief is a chief that is not there, or no longer.
-var errNoChief = errors.New("no such persistent agent")
+// errNoAgent is a persistent agent that is not there, or no longer.
+var errNoAgent = errors.New("no such persistent agent")
 
 func (e *Ext) all(org string) (orgState, error) {
 	var st orgState
@@ -106,36 +106,36 @@ func (e *Ext) all(org string) (orgState, error) {
 	return st, err
 }
 
-// get returns one of the org's chiefs, or errNoChief.
-func (e *Ext) get(org, name string) (chief, error) {
+// get returns one of the org's persistent agents, or errNoAgent.
+func (e *Ext) get(org, name string) (persistent, error) {
 	st, err := e.all(org)
 	if err != nil {
-		return chief{}, err
+		return persistent{}, err
 	}
-	c := st.Chiefs[name]
+	c := st.Agents[name]
 	if c == nil {
-		return chief{}, errNoChief
+		return persistent{}, errNoAgent
 	}
 	return *c, nil
 }
 
-// update changes one chief; it fails with errNoChief when the chief is gone.
-func (e *Ext) update(org, name string, fn func(*chief) error) error {
+// update changes one persistent agent; it fails with errNoAgent when the persistent agent is gone.
+func (e *Ext) update(org, name string, fn func(*persistent) error) error {
 	return e.change(org, func(st *orgState) error {
-		c := st.Chiefs[name]
+		c := st.Agents[name]
 		if c == nil {
-			return errNoChief
+			return errNoAgent
 		}
 		return fn(c)
 	})
 }
 
-// change changes the org's chiefs.
+// change changes the org's persistent agents.
 func (e *Ext) change(org string, fn func(*orgState) error) error {
 	var st orgState
 	err := e.host.Update(context.Background(), Name, org, &st, func() error {
-		if st.Chiefs == nil {
-			st.Chiefs = map[string]*chief{}
+		if st.Agents == nil {
+			st.Agents = map[string]*persistent{}
 		}
 		return fn(&st)
 	})
@@ -145,21 +145,21 @@ func (e *Ext) change(org string, fn func(*orgState) error) error {
 	return err
 }
 
-// logName is the log a chief's conversation is kept in, apart from the org's state so that reading its
-// chiefs does not read their conversations.
-func logName(chief string) string { return Name + "-log/" + chief }
+// logName is the log a persistent agent's conversation is kept in, apart from the org's state so that reading its
+// persistent agents does not read their conversations.
+func logName(persistent string) string { return Name + "-log/" + persistent }
 
-// forgetSession deletes a chief's conversation.
+// forgetSession deletes a persistent agent's conversation.
 func (e *Ext) forgetSession(org, name string) error {
 	return e.host.Trim(logName(name), org, math.MaxInt64)
 }
 
-// Tools are what a chief of staff can do, by the names its model calls them. Each is one kind of reach,
+// Tools are what a persistent agent can do, by the names its model calls them. Each is one kind of reach,
 // so any of them can be taken away.
 var Tools = []string{"message_slack", "read_slack", "list_agents", "read_agent", "message_agent", "ask_agent",
 	"agent_messages", "message_linear", "read_linear", "list_mods", "call_mod", "bash", "read_file", "write_file"}
 
-// sandboxTools are the tools that run on its computer, which a chief without one does not have.
+// sandboxTools are the tools that run on its computer, which a persistent agent without one does not have.
 var sandboxTools = []string{"bash", "read_file", "write_file"}
 
 // checkTools returns the names that are not tools.
@@ -172,8 +172,8 @@ func checkTools(names []string) (unknown []string) {
 	return unknown
 }
 
-// tools are the tools a chief has: the ones not taken away, and those of a computer only with one.
-func (c chief) tools() []string {
+// tools are the tools a persistent agent has: the ones not taken away, and those of a computer only with one.
+func (c persistent) tools() []string {
 	out := []string{}
 	for _, t := range Tools {
 		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) {
@@ -184,7 +184,7 @@ func (c chief) tools() []string {
 	return out
 }
 
-func (c chief) has(tool string) bool { return slices.Contains(c.tools(), tool) }
+func (c persistent) has(tool string) bool { return slices.Contains(c.tools(), tool) }
 
 // defaultModels are the model providers an org can bring a key for, with the model used when it names
 // none.

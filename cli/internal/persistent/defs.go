@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import "slices"
 
@@ -25,7 +25,7 @@ var (
 	path    = text("An absolute path, like /home/user/notes.md")
 )
 
-// toolDefs are the tools a chief may have, by name.
+// toolDefs are the tools a persistent agent may have, by name.
 var toolDefs = map[string]toolSpec{
 	"message_slack": {Name: "message_slack", Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
 		"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
@@ -77,7 +77,7 @@ var safeToRepeat = []string{"read_slack", "list_agents", "read_agent", "ask_agen
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 
-// toolsFor are the tools the model is told of, for a chief with these.
+// toolsFor are the tools the model is told of, for a persistent agent with these.
 func toolsFor(names []string) []toolSpec {
 	out := make([]toolSpec, 0, len(names))
 	for _, n := range names {

@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"crypto/rand"
@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// systemPrompt is what a chief of staff is told it is: the whole of its system prompt.
-func systemPrompt(org string, c chief) string {
+// systemPrompt is what a persistent agent is told it is: the whole of its system prompt.
+func systemPrompt(org string, c persistent) string {
 	var who, reach strings.Builder
 	if c.Personal {
 		fmt.Fprintf(&who, "You are %s, %s's persistent agent in the org %q on Context Drop: an agent that is always there, working for %s.", c.Name, c.OwnerName, org, c.OwnerName)

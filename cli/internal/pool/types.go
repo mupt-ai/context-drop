@@ -312,12 +312,12 @@ type LocalAsk struct {
 
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// ChiefPrefix starts the name of the machine each chief of staff runs on: one the server hosts itself,
+// AgentPrefix starts the name of the machine each persistent agent runs on: one the server hosts itself,
 // so no computer can join under such a name.
-const ChiefPrefix = "agent-"
+const AgentPrefix = "agent-"
 
-// IsChiefMachine reports whether a machine name is one the server keeps for a chief of staff.
-func IsChiefMachine(name string) bool { return strings.HasPrefix(name, ChiefPrefix) }
+// IsAgentMachine reports whether a machine name is one the server keeps for a persistent agent.
+func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPrefix) }
 
 // ValidMachineName reports whether name can name a machine.
 func ValidMachineName(name string) bool { return machineName.MatchString(name) }

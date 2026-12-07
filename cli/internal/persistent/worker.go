@@ -1,4 +1,4 @@
-package chief
+package persistent
 
 import (
 	"bytes"
@@ -18,14 +18,14 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A chief thinks on pi-durable, Pi's durable agent harness, which runs in the chiefs' worker (the
-// chief-worker directory): a small Node service that is deployed on its own and serves every org's
-// chiefs. The server asks it to run one message to its end, or to read a chief's transcript, and the
-// worker reaches back to the server for everything else, as the chief: its conversation, which the server
+// A persistent agent thinks on pi-durable, Pi's durable agent harness, which runs in the persistent agents' worker (the
+// agents-worker directory): a small Node service that is deployed on its own and serves every org's
+// persistent agents. The server asks it to run one message to its end, or to read a persistent agent's transcript, and the
+// worker reaches back to the server for everything else, as the persistent agent: its conversation, which the server
 // keeps as a log in its database (log.go), and every tool, which the server checks and runs (tools.go).
-// The one thing it reaches by itself is the chief's own computer, an E2B sandbox: the server sends the
-// E2B key with each message of a chief that has one, as it sends the model's.
-// The worker keeps nothing a chief needs, so any instance of it can take any chief's next message.
+// The one thing it reaches by itself is the persistent agent's own computer, an E2B sandbox: the server sends the
+// E2B key with each message of a persistent agent that has one, as it sends the model's.
+// The worker keeps nothing a persistent agent needs, so any instance of it can take any persistent agent's next message.
 
 // workerTimeout bounds the calls that are not a message, which can take a while to start a worker.
 const workerTimeout = 2 * time.Minute
@@ -51,23 +51,23 @@ func specOf(m Model) modelSpec {
 }
 
 type turnRequest struct {
-	Org   string `json:"org"`
-	Chief string `json:"chief"`
+	Org        string `json:"org"`
+	Persistent string `json:"persistent"`
 	// ID names the message: one sent twice runs once.
 	ID   string `json:"id"`
 	Text string `json:"text"`
-	// API is where the worker reaches this server, and Token is the chief's own credential there.
+	// API is where the worker reaches this server, and Token is the persistent agent's own credential there.
 	API    string     `json:"api"`
 	Token  string     `json:"token"`
 	Model  modelSpec  `json:"model"`
 	Key    string     `json:"key"`
 	System string     `json:"system"`
 	Tools  []toolSpec `json:"tools"`
-	// Computer is set for a chief that has a computer of its own, whose tools the worker runs.
+	// Computer is set for a persistent agent that has a computer of its own, whose tools the worker runs.
 	Computer *computerSpec `json:"computer,omitempty"`
 }
 
-// computerSpec is the E2B account a chief's computer is in, and the template it is made from (empty for
+// computerSpec is the E2B account a persistent agent's computer is in, and the template it is made from (empty for
 // E2B's base image), or why the server has no key for it.
 type computerSpec struct {
 	Key      string `json:"key,omitempty"`
@@ -79,7 +79,7 @@ type computerSpec struct {
 type workerError struct {
 	Status  int
 	Message string
-	// Written says another server writes the chief's conversation.
+	// Written says another server writes the persistent agent's conversation.
 	Written bool
 }
 
@@ -89,7 +89,7 @@ func (e *workerError) Error() string {
 
 func (e *workerError) Is(target error) bool { return e.Written && target == extensions.ErrWritten }
 
-// off reports whether this server has no worker, and so runs no chiefs.
+// off reports whether this server has no worker, and so runs no persistent agents.
 func (e *Ext) off() bool { return e.Worker == "" }
 
 func (e *Ext) httpClient() *http.Client {
@@ -102,7 +102,7 @@ func (e *Ext) httpClient() *http.Client {
 // worker calls one of the worker's endpoints.
 func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 	if e.off() {
-		return errors.New("this server has no worker for chiefs of staff: set CONTEXT_DROP_CHIEF_WORKER to the address of one (see chief-worker)")
+		return errors.New("this server has no worker for persistent agents: set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -113,7 +113,7 @@ func (e *Ext) worker(ctx context.Context, path string, in, out any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Chief-Token", e.WorkerToken)
+	req.Header.Set("X-Agents-Token", e.WorkerToken)
 	// A worker on Cloud Run takes only calls from a service account allowed to invoke it.
 	if u, err := url.Parse(e.Worker); err == nil && strings.HasSuffix(u.Hostname(), ".run.app") {
 		tok, err := e.identity(ctx, u.Scheme+"://"+u.Host)
@@ -184,7 +184,7 @@ func (e *Ext) identity(ctx context.Context, audience string) (string, error) {
 	return tok, nil
 }
 
-// check asks the model one short question, to find a wrong key, model, or endpoint when a chief is made
+// check asks the model one short question, to find a wrong key, model, or endpoint when a persistent agent is made
 // rather than when someone first messages it.
 func (e *Ext) check(ctx context.Context, m Model, key string) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -204,7 +204,7 @@ func (e *Ext) check(ctx context.Context, m Model, key string) error {
 	return nil
 }
 
-// forgetWorker tells the worker to drop what it holds of a removed chief. It is only tidiness: a chief
+// forgetWorker tells the worker to drop what it holds of a removed persistent agent. It is only tidiness: a persistent agent
 // made again under the name starts from the server's log.
 func (e *Ext) forgetWorker(org, name string) {
 	if e.off() {
@@ -212,10 +212,10 @@ func (e *Ext) forgetWorker(org, name string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = e.worker(ctx, "forget", map[string]string{"org": org, "chief": name}, nil)
+	_ = e.worker(ctx, "forget", map[string]string{"org": org, "persistent": name}, nil)
 }
 
-// turn gives the chief one message and waits for the worker to finish it. It returns why the model could
+// turn gives the persistent agent one message and waits for the worker to finish it. It returns why the model could
 // not answer, when it could not. The worker carries on from the conversation's log, so a message cut off
 // by a restart of either side is picked up where it stopped: a tool call that only reads is made again,
 // any other is not, and the model is told.
@@ -228,7 +228,7 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return err.Error(), nil
 	}
-	req := turnRequest{Org: r.org, Chief: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
+	req := turnRequest{Org: r.org, Persistent: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: specOf(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
 	if st.Sandbox {
 		// Without the key its computer's tools fail, and tell the model why.
@@ -247,7 +247,7 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	return res.Failed, nil
 }
 
-// transcript is what the worker reads of the chief's conversation.
+// transcript is what the worker reads of the persistent agent's conversation.
 func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
 	st, err := r.e.get(r.org, r.name)
 	if err != nil {
@@ -270,7 +270,7 @@ func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message
 			Failed bool      `json:"failed"`
 		} `json:"entries"`
 	}
-	req := map[string]any{"org": r.org, "chief": r.name, "api": r.e.api(), "token": token, "model": specOf(model), "limit": 400}
+	req := map[string]any{"org": r.org, "persistent": r.name, "api": r.e.api(), "token": token, "model": specOf(model), "limit": 400}
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}

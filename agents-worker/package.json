@@ -1,5 +1,5 @@
 {
-  "name": "context-drop-chief-worker",
+  "name": "context-drop-agents-worker",
   "private": true,
   "type": "module",
   "engines": {

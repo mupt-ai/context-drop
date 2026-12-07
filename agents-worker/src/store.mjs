@@ -1,7 +1,7 @@
 // pi-durable's storage is a SQLite file. Here it is only this instance's copy: the conversation is kept
 // in the org server's database, as a log of the statements every writing transaction ran. A transaction
 // is sent to the log before it is committed to the file, and pi-durable shows nothing before its commit
-// is stored, so nothing is shown that the log does not have. Any instance can take a chief's next
+// is stored, so nothing is shown that the log does not have. Any instance can take a persistent agent's next
 // message: it opens its file (or none), is sent the commits it lacks, and runs them.
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
@@ -9,17 +9,17 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 
 const LOG = "context_drop_log";
 
-// Written means another server or instance wrote the log's next place first: it has the chief now.
+// Written means another server or instance wrote the log's next place first: it has the persistent agent now.
 export class Written extends Error {
 	constructor() {
-		super("another server is writing this chief's conversation");
+		super("another server is writing this persistent's conversation");
 		this.name = "Written";
 	}
 }
 
-// logClient reaches one chief's log on the org server, as the chief.
+// logClient reaches one persistent agent's log on the org server, as the persistent agent.
 export function logClient({ api, org, token }) {
-	const base = `${api.replace(/\/+$/, "")}/v1/${encodeURIComponent(org)}/chief/log`;
+	const base = `${api.replace(/\/+$/, "")}/v1/${encodeURIComponent(org)}/agents/log`;
 	async function call(path, body) {
 		const res = await fetch(`${base}/${path}`, {
 			method: "POST",

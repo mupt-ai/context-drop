@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -144,13 +144,13 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 }
 
-func TestABotCanSpeakForAChiefOfStaffByName(t *testing.T) {
+func TestABotCanSpeakForAPersistentAgentByName(t *testing.T) {
 	_, _, _, c := slackOrg(t)
 	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Ops", Chief: "ops"}).Bots[0]
-	if want := chief.AgentID("acme", "ops"); made.Agent != want {
-		t.Fatalf("bot speaks for %q, want the chief %q", made.Agent, want)
+	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	if want := persistent.AgentID("acme", "ops"); made.Agent != want {
+		t.Fatalf("bot speaks for %q, want the persistent agent %q", made.Agent, want)
 	}
 }

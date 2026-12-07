@@ -2,7 +2,7 @@
 
 Everything contextdrop.dev runs on in Google Cloud, except what holds secrets or points a domain:
 
-- the public Cloud Run service (web, Slack, daemons), and the chiefs' worker, a Cloud Run service of its own that runs chiefs of staff on pi-durable
+- the public Cloud Run service (web, Slack, daemons), and the persistent agents' worker, a Cloud Run service of its own that runs persistent agents on pi-durable
 - the Cloud SQL (Postgres) instance, the drops bucket, the image repository, and the servers' service account
 
 Not here: the secrets' values (`gcloud secrets versions add`), DNS and the domain mappings, and the GitHub deploy identity.
@@ -32,9 +32,9 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-linear-client-id`, `-client-secret`, `-webhook-secret` | Linear |
 | `context-drop-github-client-id`, `-client-secret` | sign-in with GitHub |
 | `context-drop-google-client-id`, `-client-secret` | sign-in with Google |
-| `context-drop-chief-worker-token` | chiefs of staff: the secret the server and the worker call each other with. Any long random string; with it, and the worker image, the worker is deployed |
-| `context-drop-chief-key` | a model for chiefs of staff of orgs that bring none |
-| `context-drop-e2b-key` | chiefs' computers, for orgs that bring no E2B key |
+| `context-drop-agents-worker-token` | persistent agents: the secret the server and the worker call each other with. Any long random string; with it, and the worker image, the worker is deployed |
+| `context-drop-agents-key` | a model for persistent agents of orgs that bring none |
+| `context-drop-e2b-key` | persistent agents' computers, for orgs that bring no E2B key |
 
 ```sh
 printf %s "$VALUE" | gcloud secrets create context-drop-e2b-key --project context-drop --data-file=-
@@ -46,13 +46,13 @@ A release does it (`.github/workflows/deploy.yml`): it builds both images, plans
 
 ```sh
 terraform plan -var image=REGION-docker.pkg.dev/context-drop/context-drop/server:TAG \
-  -var worker_image=REGION-docker.pkg.dev/context-drop/context-drop/chief-worker:TAG -out plan
+  -var worker_image=REGION-docker.pkg.dev/context-drop/context-drop/agents-worker:TAG -out plan
 terraform apply plan
 ```
 
-## Chiefs of staff
+## Persistent agents
 
-With `worker_image` given and the secret `context-drop-chief-worker-token` made, a second service, `context-drop-chief-worker`, runs pi-durable for the chiefs, and the public server is told its address. The worker has an identity of its own with no access to the database or the bucket; only the public server's service account may call it. It keeps nothing a chief needs, so `worker_min_instances` and `worker_max_instances` set only how fast it answers and how much it can take at once. Without the image or the secret, chiefs of staff are off.
+With `worker_image` given and the secret `context-drop-agents-worker-token` made, a second service, `context-drop-agents-worker`, runs pi-durable for the persistent agents, and the public server is told its address. The worker has an identity of its own with no access to the database or the bucket; only the public server's service account may call it. It keeps nothing a persistent agent needs, so `worker_min_instances` and `worker_max_instances` set only how fast it answers and how much it can take at once. Without the image or the secret, persistent agents are off.
 
 ## Rollback
 

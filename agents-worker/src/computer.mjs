@@ -1,6 +1,6 @@
-// A chief's computer: an E2B sandbox that is its alone, with bash and files, kept between messages.
+// A persistent agent's computer: an E2B sandbox that is its alone, with bash and files, kept between messages.
 //
-// The worker keeps no record of which sandbox is whose. Each is made with the org and the chief in its
+// The worker keeps no record of which sandbox is whose. Each is made with the org and the persistent agent in its
 // metadata and found by them again, so any instance reaches it, and E2B pauses it when it sits idle (its
 // files and memory kept) and resumes it when it is connected to.
 import { createHash } from "node:crypto";
@@ -19,12 +19,12 @@ const HOME = "/home/user";
 // The tools that run here, not on the org server.
 export const TOOLS = ["bash", "read_file", "write_file"];
 
-const tagsOf = ({ org, chief }) => ({ "context-drop-org": org, "context-drop-chief": chief });
+const tagsOf = ({ org, persistent }) => ({ "context-drop-org": org, "context-drop-agent": persistent });
 
-// known remembers the sandbox this instance last used for a chief, which a listing may not show yet just
+// known remembers the sandbox this instance last used for a persistent agent, which a listing may not show yet just
 // after it is made.
 const known = new Map();
-const keyOf = (who) => createHash("sha256").update(`${who.key}\0${who.org}\0${who.chief}`).digest("hex");
+const keyOf = (who) => createHash("sha256").update(`${who.key}\0${who.org}\0${who.persistent}`).digest("hex");
 
 async function find(who) {
 	const pages = Sandbox.list({ apiKey: who.key, query: { metadata: tagsOf(who), state: ["running", "paused"] } });
@@ -34,12 +34,12 @@ async function find(who) {
 	return found.sort((a, b) => a.startedAt - b.startedAt).map((s) => s.sandboxId);
 }
 
-// open returns a chief's computer, running: resumed when E2B paused it, and made when it has none. alive
+// open returns a persistent agent's computer, running: resumed when E2B paused it, and made when it has none. alive
 // is how long it must stay up for what is about to run on it. Every instance takes the oldest E2B lists
 // that is still there, so all of them use the same one; the one this instance made comes after those, for
 // while E2B does not list it yet. E2B goes on listing a killed sandbox for a few seconds, which connecting
 // finds gone.
-// The server gives a chief one message at a time, and an instance opens a chief's computer for one call
+// The server gives a persistent agent one message at a time, and an instance opens a persistent agent's computer for one call
 // at a time, so two are not made at once.
 function open(who, alive) {
 	return exclusive(keyOf(who), () => opening(who, alive));
@@ -80,7 +80,7 @@ async function opening(who, alive) {
 	}
 }
 
-// kill throws a chief's computer away, files and all: every sandbox made for it in this account, and the
+// kill throws a persistent agent's computer away, files and all: every sandbox made for it in this account, and the
 // one this instance made, which E2B may not list yet.
 // It waits for a call opening the computer to finish, so one made meanwhile is killed too.
 export function kill(who) {
@@ -179,7 +179,7 @@ async function writeFile(box, { path, content }, signal) {
 	return `wrote ${Buffer.byteLength(content)} bytes to ${path}`;
 }
 
-// run is one call of a tool on a chief's computer. who is {org, chief, key, template}, or {error} when the
+// run is one call of a tool on a persistent agent's computer. who is {org, persistent, key, template}, or {error} when the
 // server could not give the computer's key.
 export async function run(who, tool, args, signal) {
 	if (who.error) throw new Error(`your computer is not available: ${who.error}`);
