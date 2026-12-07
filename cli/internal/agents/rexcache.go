@@ -100,7 +100,7 @@ func (c *PaneCache) locate(ctx context.Context, env *Env, pid int) (Location, bo
 }
 
 // refresh replaces the panes with a read of every pane. It changes nothing when rex did not answer,
-// so a timeout leaves the panes already known.
+// and keeps the panes already known when only some answered, so a timeout forgets nothing.
 func (c *PaneCache) refresh(ctx context.Context, env *Env, procs map[int]Process) bool {
 	read := env.rexPanes(ctx)
 	if !env.rexRead {
@@ -111,6 +111,15 @@ func (c *PaneCache) refresh(ctx context.Context, env *Env, procs map[int]Process
 		// A process that is gone already cannot place anything.
 		if p, ok := procs[pid]; ok {
 			panes[pid] = paneProc{start: p.Start, loc: loc}
+		}
+	}
+	if !env.rexWhole {
+		// Some panes did not answer: keep what was known about them. An entry for a process that has
+		// since ended, or whose PID another process took, matches nothing (walk checks the start time).
+		for pid, pp := range c.panes {
+			if _, ok := panes[pid]; !ok {
+				panes[pid] = pp
+			}
 		}
 	}
 	if c.none == nil || c.read.IsZero() || c.clock().Sub(c.read) >= c.every() {

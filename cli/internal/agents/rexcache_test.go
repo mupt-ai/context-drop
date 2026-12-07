@@ -265,6 +265,20 @@ func TestPaneCacheKeepsWhatItKnowsWhenRexFailsMidway(t *testing.T) {
 	want(t, got, calls, fullRead, "", "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
 }
 
+func TestPaneCacheKeepsPanesThatDidNotAnswer(t *testing.T) {
+	h, rex, cache, now := paneCacheHost(t)
+	scan(h, cache, 31, 41)
+	// When every pane is read again, writer times out: its agent stays placed.
+	rex.broken = map[string]bool{"block:b2": true}
+	*now = now.Add(paneCacheEvery)
+	got, calls := scan(h, cache, 31, 41)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+	// But not once its process has ended and the PID went to another, outside rex.
+	h.procs[41] = Process{PID: 41, PPID: 1, Start: t0.Add(time.Minute), Command: "codex"}
+	got, _ = scan(h, cache, 31, 41)
+	want(t, got[1:], 0, 0, "")
+}
+
 func TestPaneCacheAsksAgainWhenAPaneDidNotAnswer(t *testing.T) {
 	h, rex, cache, _ := paneCacheHost(t)
 	rex.broken = map[string]bool{"block:b2": true}
@@ -296,12 +310,16 @@ func TestTypingIntoARexPaneChecksItFirst(t *testing.T) {
 		name      string
 		child, fg int
 		down      bool
+		ended     bool // since the scan that placed it
+		reused    bool
 		typed     bool
 	}{
 		{name: "the pane runs the agent's shell", child: 30, fg: 31, typed: true},
 		{name: "the pane runs the agent itself", child: 31, fg: 31, typed: true},
 		{name: "the pane runs something else", child: 70, fg: 71},
 		{name: "rex does not answer", child: 30, fg: 31, down: true},
+		{name: "the agent ended after the scan", child: 30, fg: 30, ended: true},
+		{name: "the agent's PID went to another process under the shell", child: 30, fg: 31, reused: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -319,7 +337,20 @@ func TestTypingIntoARexPaneChecksItFirst(t *testing.T) {
 				return respond(args)
 			}
 			at := Location{Mux: MuxRex, Session: "calm-prairie", Pane: "block:b1", Label: "reviewer", scope: "session:s1"}
-			err := typeMessage(context.Background(), h.env(), Session{ID: "a", PID: 31, Location: &at}, "hello")
+			env := h.env()
+			env.Procs(context.Background()) // the scan that placed it
+			now := map[int]Process{}
+			for pid, p := range h.procs {
+				now[pid] = p
+			}
+			if tc.ended {
+				delete(now, 31)
+			}
+			if tc.reused {
+				now[31] = Process{PID: 31, PPID: 30, Start: t0.Add(time.Hour), Command: "vim"}
+			}
+			h.procs = now
+			err := typeMessage(context.Background(), env, Session{ID: "a", PID: 31, Location: &at}, "hello")
 			var typed bool
 			for _, cmd := range h.commands {
 				typed = typed || (len(cmd) > 1 && cmd[1] == "send")
