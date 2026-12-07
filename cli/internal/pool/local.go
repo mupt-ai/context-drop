@@ -36,6 +36,9 @@ type Machine struct {
 	LaunchCommands map[string]string
 	// StartTimeout bounds how long Start waits for a new agent to appear; zero is a minute.
 	StartTimeout time.Duration
+	// Scans, when set, shares scans among everything that asks for one (the daemon's). Nil scans for
+	// each.
+	Scans *Scans
 }
 
 func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index, error) {
@@ -56,11 +59,31 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 
 // Agents lists this machine's live sessions as org agents.
 func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
+	s, err := m.scan(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	// A copy: the scan is shared, and callers filter what they get in place.
+	return append([]Agent(nil), s.list...), nil
+}
+
+// scan looks at the machine: through m.Scans when it is set, else by itself. full also does what
+// Agents does with what it found (Follow, Locate), which a shared scan always does.
+func (m Machine) scan(ctx context.Context, full bool) (*scan, error) {
+	if m.Scans != nil {
+		return m.Scans.get(ctx, func(ctx context.Context) *scan { return m.look(ctx, true) })
+	}
+	s := m.look(ctx, full)
+	return s, s.err
+}
+
+func (m Machine) look(ctx context.Context, full bool) *scan {
 	// When this scan began: what it found is as old as that, however long it took.
 	began := time.Now()
 	env, providers, idx, err := m.discover(ctx)
-	if err != nil {
-		return nil, err
+	s := &scan{began: began, env: env, providers: providers, idx: idx, err: err}
+	if err != nil || !full {
+		return s
 	}
 	if m.Home != "" {
 		// Before the caller reads what is shared: a session a shared agent just took up is in it.
@@ -70,23 +93,37 @@ func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
 		_ = publishScan(m.Home, idx, began)
 	}
 	agents.Locate(ctx, env, idx.Sessions)
-	out := make([]Agent, 0, len(idx.Sessions))
-	for _, s := range idx.Sessions {
-		out = append(out, FromSession(m.Name, s))
+	s.list = make([]Agent, 0, len(idx.Sessions))
+	for _, sess := range idx.Sessions {
+		s.list = append(s.list, FromSession(m.Name, sess))
 	}
-	return out, nil
+	return s
+}
+
+// find looks up a session by its local ID. Not found in a shared scan, which may have begun before the
+// session started, it looks again in a scan that began after the call.
+func (m Machine) find(ctx context.Context, id string) (*scan, agents.Session, error) {
+	s, err := m.scan(ctx, false)
+	if err != nil {
+		return nil, agents.Session{}, err
+	}
+	sess, err := resolve(s.idx, id)
+	if err != nil && m.Scans != nil {
+		if s, err = m.scan(fresh(ctx), false); err != nil {
+			return nil, agents.Session{}, err
+		}
+		sess, err = resolve(s.idx, id)
+	}
+	return s, sess, err
 }
 
 // Read returns a local session's transcript.
 func (m Machine) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	s, err := resolve(idx, in.ID)
-	if err != nil {
-		return ReadResult{}, err
-	}
+	env, providers := sc.env, sc.providers
 	located := []agents.Session{s}
 	agents.Locate(ctx, env, located)
 	p, err := agents.ProviderFor(providers, s.Agent)
@@ -102,14 +139,11 @@ func (m Machine) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
 
 // Send delivers a message to a local session.
 func (m Machine) Send(ctx context.Context, in LocalSend) (SendResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
 		return SendResult{}, err
 	}
-	s, err := resolve(idx, in.ID)
-	if err != nil {
-		return SendResult{}, err
-	}
+	env, providers, idx := sc.env, sc.providers, sc.idx
 	at := time.Now() // before it is sent: a harness may record it before Send returns
 	got, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 	if err != nil {
@@ -120,14 +154,11 @@ func (m Machine) Send(ctx context.Context, in LocalSend) (SendResult, error) {
 
 // Seen says when a local session took in messages delivered to it, by finding them in its transcript.
 func (m Machine) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
 		return SeenResult{}, err
 	}
-	s, err := resolve(idx, in.ID)
-	if err != nil {
-		return SeenResult{}, err
-	}
+	env, providers, idx := sc.env, sc.providers, sc.idx
 	s = agents.Receiver(idx, s)
 	p, err := agents.ProviderFor(providers, s.Agent)
 	if err != nil {
@@ -148,14 +179,11 @@ func (m Machine) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
 
 // Ask answers a question about a local session without interrupting it: a copy of it answers.
 func (m Machine) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
 		return AskResult{}, err
 	}
-	s, err := resolve(idx, in.ID)
-	if err != nil {
-		return AskResult{}, err
-	}
+	env, providers := sc.env, sc.providers
 	answer, err := agents.Ask(ctx, env, providers, s, in.Question, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 	if err != nil {
 		return AskResult{}, Errorf("ask_failed", "%v", err)
