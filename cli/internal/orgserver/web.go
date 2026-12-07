@@ -542,12 +542,11 @@ func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCall
 		if r.Method == http.MethodPost && !decode(w, r, &in) {
 			return
 		}
-		claimed, err := s.store.SpendPersonLink(code, c.user.ID, in.Claim && machine != "")
-		if err != nil && in.Claim {
+		// A claim for a machine that has found an owner since the GET is the store's to refuse.
+		if err := s.store.SpendPersonLink(code, c.user.ID, in.Claim); err != nil && in.Claim {
 			storeError(w, err)
 			return
-		}
-		if claimed {
+		} else if err == nil && in.Claim && machine != "" {
 			s.log.Info("machine claimed", "org", org, "machine", machine, "user", c.user.ID)
 			s.record(r, org, Event{Event: evMachineClaimed, Actor: c.user.Name, Target: machine})
 		}

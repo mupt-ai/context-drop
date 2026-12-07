@@ -505,15 +505,15 @@ func (s *Store) JoinWithLink(code, userID string) (org, by string, err error) {
 
 // SpendPersonLink uses up the link `cdrop web` opened, for a person already in its org. It claims
 // the machine only when claim is set, which the person says themselves (see UnownedLinkMachine):
-// someone already in the org who got hold of the link did not necessarily run it. It reports whether
-// the machine became theirs.
-func (s *Store) SpendPersonLink(code, userID string, claim bool) (claimed bool, err error) {
+// someone already in the org who got hold of the link did not necessarily run it. A claim that does
+// not make the machine theirs, as when someone else's came first, is refused and leaves the link.
+func (s *Store) SpendPersonLink(code, userID string, claim bool) error {
 	if !strings.HasPrefix(code, personLink) {
-		return false, nil
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		inv, err := takeInvite(tx, code, userID)
 		if err != nil || !claim {
 			return err
@@ -522,15 +522,18 @@ func (s *Store) SpendPersonLink(code, userID string, claim bool) (claimed bool, 
 			return err
 		}
 		var owner string
-		err = tx.QueryRow(`SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?`, inv.org, inv.createdBy).Scan(&owner)
-		claimed = err == nil && owner == userID
+		if err := tx.QueryRow(`SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?`, inv.org, inv.createdBy).Scan(&owner); err != nil && !db.NoRows(err) {
+			return err
+		}
+		if owner != userID {
+			return &refusedError{inv.createdBy + " is someone else's now, or no longer in the org"}
+		}
 		return nil
 	})
-	if err != nil {
-		return false, err
+	if err == nil {
+		s.changed.Store(true)
 	}
-	s.changed.Store(true)
-	return claimed, nil
+	return err
 }
 
 // UnownedLinkMachine is the machine that opened a `cdrop web` link when nobody has added it (an org's

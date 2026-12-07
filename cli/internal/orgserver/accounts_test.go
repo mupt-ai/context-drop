@@ -539,6 +539,28 @@ func TestAMemberMakesAMachineNobodyAddedTheirs(t *testing.T) {
 	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone {
 		t.Fatalf("the spare's link after Ada answered: %d", code)
 	}
+
+	// Someone else's claim may land between the question and the answer: hers is refused, and the
+	// link is left for her to open again.
+	if link, err = spareClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "spare" {
+		t.Fatalf("Ada opening the spare's link: %d %+v", code, seen)
+	}
+	if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', 'spare', 'u_someone')`); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("POST", "join/"+path.Base(link), true, map[string]bool{"claim": true}, nil); code != http.StatusConflict {
+		t.Fatalf("Ada claiming a spare someone else took: %d", code)
+	}
+	if owner := o.server.store.Owner("acme", "spare"); owner != "u_someone" {
+		t.Fatalf("the spare is %q's", owner)
+	}
+	seen.Claim = ""
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "" {
+		t.Fatalf("the spare's link after the refused claim: %d %+v", code, seen)
+	}
 }
 
 func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
