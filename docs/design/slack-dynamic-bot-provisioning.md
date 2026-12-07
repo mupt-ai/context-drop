@@ -111,3 +111,58 @@ lack. Where the pieces meet:
   so the chief may answer in that conversation.
 - **Not done:** deleting a chief doesn't delete its bot yet (run `slack bots delete`); `chief create` has no
   `--bot` flag.
+
+## Next: persistent agents (agreed with Avyay, 2026-12-06)
+
+Bots and chiefs merge into one noun. A **persistent agent** is an identity: a name, its own Slack bot,
+memory, and permissions (machines, people, channels, tools). Where it runs is a setting. One-off sessions
+stay plain aliases, with no bot.
+
+```
+cdrop agent create NAME --runs cloud|tmux|herdr|rex [--from SESSION] [chief flags…]
+cdrop agent edit | list | stop | remove NAME
+```
+
+- **Runtimes.** `cloud` is #147's pi-durable worker (with an optional E2B sandbox). `tmux`, `herdr` and `rex`
+  start a local harness through the multiplexers in `cli/internal/agents/mux.go`, on any machine running
+  the daemon (a laptop, desktop, Mac mini or VM).
+- **Chief of staff** becomes a prompt and permissions preset, not a separate concept. Only the front-door
+  role (`--front`, taking the org app's unaddressed messages) requires `--runs cloud`: it must be up when
+  nobody's machine is, and its org-wide reach belongs on the server, not one person's laptop.
+- **The bot comes with the agent.** `agent create` provisions it and DMs or opens the install link (one
+  "Allow" click while managed install is partner-gated). `cdrop slack bots` stays as the low-level plumbing.
+- **Making a running session a bot.** `cdrop agent create maya --from cc-6a79295a` adopts a running local
+  session without moving it. The cloud agent gets the same thing as a tool ("make the codex one on my laptop
+  its own bot, call it maya") and DMs the install link to the person who asked. Doing this to your own
+  sessions needs no approval. Someone else's session, or the cloud agent acting for someone, needs that
+  person's or an owner's approval.
+- **The org's shared app stays** as the default front door and the fallback for orgs without bots.
+
+### Local agents: lifetime
+
+- **A local agent lives as long as its session.** When the daemon sees the agent's process exit (tab
+  closed, crash, `/exit`), it tells the server, which removes the agent's bot and record. There's no
+  respawn. Open question: true delete (a new "Allow" click next time) vs. archive and reuse the app for the
+  same name (no click). Asked, not answered.
+- **Offline is not dead.** A sleeping laptop, a daemon restart or a dropped network marks the agent
+  offline only. A machine that never comes back (removed from the org, or gone past a timeout) has its
+  bots cleaned up by the server, and `cdrop machines remove` does it at once.
+
+### Away from the computer
+
+- **Hold and deliver.** While the agent's machine is offline, a message to its bot gets "Maya is offline,
+  I'll pass this on when it's back". The server holds it and delivers it when the daemon reconnects, and
+  the agent answers in the same thread. (Today the bot only says the agent isn't reachable.)
+- **Stalled prompts.** When the daemon sees a local agent stopped at a permission prompt or a question in
+  its pane, it posts that to the agent's Slack thread so the person can answer from their phone, and their
+  reply is typed into the pane.
+- **Needs to keep working while you're away:** run it on an always-on machine, let the cloud agent cover,
+  or make it `--runs cloud`.
+
+### Order
+
+1. Merge #184 (bot plumbing) as it is.
+2. After #147: rename `chief` to `agent` and add `--runs` (cloud first). `agent create` provisions the bot,
+   and `agent remove` deletes it.
+3. Local runtimes and `--from`, with cleanup when the process exits, and the cloud agent's tool for it.
+4. Hold-and-deliver while offline, then stalled-prompt notices.
