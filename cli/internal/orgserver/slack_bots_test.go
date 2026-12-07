@@ -43,22 +43,25 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	ctx := context.Background()
 
-	// Enabling rotates the pair at once, and keeps only sealed copies.
-	bots(t, c, slack.BotsRequest{Op: "enable", Token: "xoxe.xoxp-config", Refresh: "xoxe-refresh-1"})
+	// Setup is the one Slack setup: it rotates the pair at once, keeps only sealed copies, and gives the
+	// org (here on the old shared app) its own app, A0000002.
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if got := fs.called("tooling.tokens.rotate"); len(got) != 1 || got[0]["refresh_token"] != "xoxe-refresh-1" {
 		t.Fatalf("rotate %v", got)
 	}
 
 	// Create: an app from a manifest with no events, then pointed at its own events path.
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
-	if made.AppID != "A0000001" || made.Agent != "laptop/cc-00000001" || made.Installed || !strings.Contains(made.InstallURL, "client_id=own-cid") {
+	if made.AppID != "A0000002" || made.Agent != "laptop/cc-00000001" || made.Installed || !strings.Contains(made.InstallURL, "client_id=own-cid") {
 		t.Fatalf("made %+v", made)
 	}
-	if fs.auths("apps.manifest.create")[0] != "Bearer xoxe.xoxp-rotated" {
+	if a := fs.auths("apps.manifest.create"); len(a) != 2 || a[1] != "Bearer xoxe.xoxp-rotated" {
 		t.Fatal("not made with the rotated configuration token")
 	}
 	upd := fs.called("apps.manifest.update")
-	if len(upd) != 1 || !strings.Contains(upd[0]["manifest"].(string), o.srv.URL+"/v1/slack/bots/events/A0000001") {
+	if len(upd) != 2 || !strings.Contains(upd[1]["manifest"].(string), o.srv.URL+"/v1/slack/bots/events/A0000002") {
 		t.Fatalf("update %v", upd)
 	}
 
@@ -90,19 +93,19 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 
 	// A DM to the bot, and a mention of it, reach its agent; only its own secret is accepted.
 	dm := map[string]any{"type": "message", "user": "U0000AVY", "text": "yes", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"}
-	if code := o.botEvent(t, "A0000001", "signing", "E1", dm); code != http.StatusUnauthorized {
+	if code := o.botEvent(t, "A0000002", "signing", "E1", dm); code != http.StatusUnauthorized {
 		t.Fatalf("signed by another app: %d", code)
 	}
-	o.botEvent(t, "A0000001", "own-signing", "E2", dm)
+	o.botEvent(t, "A0000002", "own-signing", "E2", dm)
 	waitFor(t, "the DM", func() bool { return laptop.sentCount() == 1 })
 	mention := map[string]any{"type": "app_mention", "user": "U0000AVY", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"}
-	o.botEvent(t, "A0000001", "own-signing", "E3", mention)
+	o.botEvent(t, "A0000002", "own-signing", "E3", mention)
 	waitFor(t, "the mention", func() bool { return laptop.sentCount() == 2 })
 	// A reply in that thread, without a mention, reaches it too; channel chatter does not.
-	o.botEvent(t, "A0000001", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000AVY", "text": "and?", "channel": "C0000DEP",
+	o.botEvent(t, "A0000002", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000AVY", "text": "and?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000031.000000", "thread_ts": "1700000030.000000"})
 	waitFor(t, "the thread reply", func() bool { return laptop.sentCount() == 3 })
-	o.botEvent(t, "A0000001", "own-signing", "E5", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP",
+	o.botEvent(t, "A0000002", "own-signing", "E5", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000032.000000"})
 
 	// Rename, archive, restart.
@@ -111,21 +114,21 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 		t.Fatalf("rename manifest %v", upd[len(upd)-1])
 	}
 	bots(t, c, slack.BotsRequest{Op: "archive", Name: "Shipper"})
-	o.botEvent(t, "A0000001", "own-signing", "E6", dm)
+	o.botEvent(t, "A0000002", "own-signing", "E6", dm)
 	waitFor(t, "the archived notice", func() bool {
 		p := fs.called("chat.postMessage")
 		return strings.Contains(p[len(p)-1]["text"].(string), "archived")
 	})
 	bots(t, c, slack.BotsRequest{Op: "restart", Name: "Shipper"})
-	o.botEvent(t, "A0000001", "own-signing", "E7", dm)
+	o.botEvent(t, "A0000002", "own-signing", "E7", dm)
 	waitFor(t, "the DM after restart", func() bool { return laptop.sentCount() == 4 })
 
 	// Delete removes the app from Slack, and its events stop.
 	bots(t, c, slack.BotsRequest{Op: "delete", Name: "Shipper"})
-	if del := fs.called("apps.manifest.delete"); len(del) != 1 || del[0]["app_id"] != "A0000001" {
+	if del := fs.called("apps.manifest.delete"); len(del) != 1 || del[0]["app_id"] != "A0000002" {
 		t.Fatalf("delete %v", del)
 	}
-	if code := o.botEvent(t, "A0000001", "own-signing", "E8", dm); code != http.StatusNotFound {
+	if code := o.botEvent(t, "A0000002", "own-signing", "E8", dm); code != http.StatusNotFound {
 		t.Fatalf("event after delete: %d", code)
 	}
 	if laptop.sentCount() != 4 {

@@ -190,7 +190,7 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	ctx := context.Background()
 	laptop := o.join(&fakeMachine{name: "laptop"})
 	// With nobody in acme yet, its machine makes the org's app without asking anyone.
-	if err := laptop.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config", "name": "Lab Agents"}, nil); err != nil {
+	if err := laptop.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Lab Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	link, err := laptop.WebLogin(ctx)

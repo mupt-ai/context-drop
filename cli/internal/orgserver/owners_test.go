@@ -291,7 +291,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	// `slack setup` makes the org's Slack app only once an owner says so. A member can see the request,
 	// and who can approve it, but not approve it.
 	setup := func(c pool.Client) error {
-		return c.Post(ctx, "slack/setup", map[string]string{"config_token": "xoxe.xoxp-config", "name": "Lab Agents"}, nil)
+		return c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Lab Agents"}, nil)
 	}
 	ask, done := asking(t, laptop, setup)
 	if ask.why != "connecting Slack needs approval from an owner of lab" || ask.URL != l.srv.URL+"/approve?code="+ask.Code {
@@ -397,7 +397,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	if code := decide(l.bob, shown{Approval: *e.Approval}, true); code != http.StatusNoContent {
 		t.Fatalf("a new owner approving: %d", code)
 	}
-	if status, _ := post(t, laptop, "slack/setup", e.Approval.Poll, map[string]string{"config_token": "xoxe.xoxp-config", "name": "Another"}); status != http.StatusGone || len(fs.called("apps.manifest.create")) != 1 {
+	if status, _ := post(t, laptop, "slack/setup", e.Approval.Poll, slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Another", New: true}); status != http.StatusGone || len(fs.called("apps.manifest.create")) != 1 {
 		t.Fatalf("an approval to install, used to make another app: %d, %d apps made", status, len(fs.called("apps.manifest.create")))
 	}
 	l.ada.call("POST", "people/"+bobID+"/role?org=lab", true, map[string]string{"role": "member"}, nil)
