@@ -44,17 +44,17 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		if in.ID == "" {
 			return "", fmt.Errorf("stop needs the id of the agent to stop")
 		}
-		// An agent here is stopped by its own ID, whichever way it was named.
-		session, here := onThisMachine(s.client.Membership, in.ID)
-		if !here {
-			machine, _, _ := pool.SplitID(in.ID)
-			return "", fmt.Errorf("%s is on %s, and stop only reaches agents on this machine; run `cdrop stop` there, or send the agent a message to finish", in.ID, machine)
+		// An agent here is stopped by its own ID, whichever way it was named; one on another machine goes
+		// through the org, as `cdrop stop` sends it.
+		target := in.ID
+		if session, here := onThisMachine(s.client.Membership, in.ID); here {
+			target = session
 		}
 		argv := []string{}
 		if in.Force {
 			argv = append(argv, "--force")
 		}
-		return runCommand(ctx, newStopCommand(), append(argv, "--", session)...)
+		return runCommand(ctx, newStopCommand(), append(argv, "--", target)...)
 	case "upload":
 		var in struct{ Path, TTL string }
 		_ = json.Unmarshal(args, &in)

@@ -124,7 +124,7 @@ func (f *shareFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.accept, "accept", pool.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
 	cmd.Flags().BoolVar(&f.readOnly, "read-only", false, "the same as --accept none")
 	_ = cmd.Flags().MarkHidden("read-only")
-	cmd.Flags().StringSliceVar(&f.allowStart, "allow-start", nil, "who may start new agents here: org, mine (your machines), machine names, or people's IDs (u_…, from `machines --json`); nobody by default")
+	cmd.Flags().StringSliceVar(&f.allowStart, "allow-start", nil, "who may start new agents here, and stop the shared ones: org, mine (your machines), machine names, or people's IDs (u_…, from `machines --json`); nobody by default")
 }
 
 // set reports whether the flags say what to share.

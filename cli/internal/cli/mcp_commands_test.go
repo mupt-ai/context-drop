@@ -34,7 +34,7 @@ func TestStopToolStopsWhatCdropStopWould(t *testing.T) {
 	if out, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": h.a})); err == nil || !strings.Contains(err.Error(), "own session") {
 		t.Fatalf("stop of its own session = %q, %v", out, err)
 	}
-	// An agent on another machine is not this command's to stop, and nothing here is.
+	// An agent on another machine is the org's to reach, and this machine is in none: nothing here is stopped.
 	if _, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": "devbox/" + h.b})); err == nil || !strings.Contains(err.Error(), "devbox") || len(h.signals) != 0 {
 		t.Fatalf("stop of another machine's agent: %v, signals %q", err, h.signals)
 	}
