@@ -180,3 +180,13 @@ command, and no one-click install of a hosted shared app.
   record (same app ID, so nobody reinstalls). An org on the hosted shared app keeps working until an owner
   runs `cdrop slack setup`; the console then says Slack needs setting up again, and the hosted app is
   retired once no org uses it.
+
+### Bringing your own app
+
+Same setup, one more flag. `cdrop slack setup --app A0123` (front door) or `cdrop agent create maya --app
+A0123` uses an app the org already has instead of making one. The config token belongs to a person and works
+for every app that person can manage, so the server points the app at us with `apps.manifest.update`
+(events URL, scopes) after `apps.manifest.export` has read it. Slack has no API that returns an existing
+app's signing and client secrets, so the CLI asks for those two at a hidden prompt and the server seals
+them. From then on it is a bot like any other: rename, remove and routing work the same. `remove` only
+disconnects an app that was brought (it never deletes it), unless `--delete-app` is given.
