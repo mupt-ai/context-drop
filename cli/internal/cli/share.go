@@ -692,7 +692,7 @@ func runSharePicker(cmd *cobra.Command, n *network, env *agents.Env, idx agents.
 				folderItems[i].checked, p.cursor = true, i
 			} else {
 				dirs, folderItems = append(dirs, dir), append(folderItems, folderItem(dir, false))
-				p.cursor = len(folderItems) - 1 // on the folder just added, where enter saves
+				p.cursor = len(folderItems) - 1 // on the folder just added
 			}
 			layout()
 		}

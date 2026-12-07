@@ -20,7 +20,7 @@ import (
 )
 
 // Setup's screens follow dari's onboarding. Every question is a page on the terminal's alternate screen,
-// under Context Drop's mark, with what has been answered so far listed above it. When setup ends the
+// under Dari's mark, with what has been answered so far listed above it. When setup ends the
 // terminal returns to its normal screen and that list is left there as a checklist.
 
 const (
@@ -422,69 +422,138 @@ func (t *tui) wait(body func(frame string, width int) []string, work func(ctx co
 	}
 }
 
-// The layout: a page sits two cells in from the terminal's edge, under the mark and title, or beside
-// them in a panel when the terminal is wide enough for both.
+// The layout: a frame around the whole screen, in three parts. A header has the mark over what setup
+// is doing, and beside it, once there is any, what it has done so far; the page sits under that, two
+// cells in; and the page's keys have the frame's last row to themselves.
+const pageMargin = "  "
+
 const (
-	pageMargin = "  "
-	// pageColumn is the narrowest a page's column gets beside the panel.
-	pageColumn    = 80
-	panelGap      = 4
-	panelMinWidth = 36
-	panelMaxWidth = 64
+	// lockupRows is how tall a terminal has to be for the header to sit over a page; a shorter one
+	// gets the title in the frame's top edge alone, and the rows go to the page.
+	lockupRows = 30
+	// headerProgress is the narrowest the header's column of what is done gets beside the mark; a
+	// narrower terminal has the mark alone, and the checklist over the page.
+	headerProgress = 32
+	// footerRows is how tall a terminal has to be for a rule over the keys and a blank row over the page.
+	footerRows = 14
 )
 
-// panelWidth is the title panel's width beside a page in a terminal with this many cells inside the
-// margins, or 0 when it has no room there. It depends on the terminal alone, so every page looks alike.
-func panelWidth(cells int) int {
-	panel := min(cells-pageColumn-panelGap-1, panelMaxWidth)
-	if panel < panelMinWidth {
-		return 0
-	}
-	return panel
-}
-
-// lockupRows is how tall a terminal has to be for the mark to sit over a page; a shorter one gets the
-// title on one line, and the rows go to the page.
-const lockupRows = 30
-
 // draw lays the page out for the terminal's size and writes it from the top of the screen. Raw mode
-// turns off output processing, so lines end in \r\n. No line runs past the terminal's edge.
+// turns off output processing, so lines end in \r\n. Every row of the terminal is written, and no line
+// runs past its edge.
 func (t *tui) draw() {
 	if t.show == nil {
 		return
 	}
-	cells := t.cols - 2*len(pageMargin)
-	panel := panelWidth(cells)
-	width := cells // the width the page lays itself out in
-	if panel > 0 {
-		width = cells - panel - panelGap - 1
-	}
-	rows := t.rows - 2 // a blank line above the page, and the cursor's line below it
+	inner := max(t.cols-2, 1) // between the frame's sides
+	width := max(inner-2*len(pageMargin), 1)
 	page := t.show(width)
-	var head []string
-	switch lockup := titleLockup(t.subtitle); {
-	case panel > 0:
-	case t.rows >= lockupRows, t.hero && len(lockup)+len(page) <= rows:
-		head = lockup
+	// The keys go to the foot of the frame.
+	var keys []string
+	if n := len(page); n > 1 && strings.Contains(page[n-1], keysMark) {
+		keys, page = []string{page[n-1]}, page[:n-1]
+		for len(page) > 0 && strings.TrimSpace(stripANSI(page[len(page)-1])) == "" {
+			page = page[:len(page)-1]
+		}
+	}
+	roomy := t.rows >= footerRows
+	fixed := 2 + len(keys) // the frame's top and bottom, and the keys
+	if roomy {
+		fixed++ // a blank row over the page
+		if len(keys) > 0 {
+			fixed++ // a rule over the keys
+		}
+	}
+	left := markWidth(dariLogo) + 8 // the header's column with the mark
+	header := t.rows >= lockupRows || t.hero && fixed+headerRows+1+len(page) <= t.rows
+	progress := 0 // the width of the header's column of what is done
+	if header {
+		fixed += headerRows + 1
+		// Before anything is done the mark has the header to itself.
+		if len(t.done) > 0 && inner-left-1 >= headerProgress {
+			progress = inner - left - 1
+		}
+	}
+	room := max(t.rows-fixed, 0)
+	body := page
+	if progress == 0 {
+		body = append(t.checklistFor(width, room-len(page)), page...)
+	}
+	body = scrollToFocus(body, room)
+	body = append(body, make([]string, max(room-len(body), 0))...)[:room]
+
+	gray := func(s string) string { return ansiGray + s + ansiReset }
+	// rule is a run of the frame's edge with a label set into its start.
+	rule := func(cells int, label string) string {
+		if label = clipANSI(label, cells-4); cells < 8 || label == "" {
+			return strings.Repeat("─", max(cells, 0))
+		}
+		return "─ " + ansiReset + label + ansiReset + ansiGray + " " + strings.Repeat("─", cells-3-visibleWidth(label))
+	}
+	// row is a line between the frame's sides. Its right side is set at the terminal's last column
+	// whatever the line's width came to, so a character this terminal draws wider than was counted
+	// does not push the frame out of line.
+	row := func(line string) string {
+		return gray("│") + line + ansiReset + "\x1b[K" + fmt.Sprintf("\x1b[%dG", t.cols) + gray("│")
+	}
+	name := ansiBold + "Context Drop" + ansiReset
+	var lines []string
+	switch {
+	case progress > 0:
+		lines = append(lines, gray("╭"+rule(left, name)+ansiGray+"┬"+rule(progress, ansiBold+"Progress")+"╮"))
+		done := append([]string{""}, t.checklistFor(progress-2, headerRows-1)...)
+		for i, l := range t.headerMark(left) {
+			if i < len(done) {
+				l += gray("│") + clipANSI(done[i], progress)
+			} else {
+				l += gray("│")
+			}
+			lines = append(lines, row(l))
+		}
+		lines = append(lines, gray("├"+strings.Repeat("─", left)+"┴"+strings.Repeat("─", progress)+"┤"))
+	case header:
+		lines = append(lines, gray("╭"+rule(inner, name)+"╮"))
+		for _, l := range t.headerMark(inner) {
+			lines = append(lines, row(l))
+		}
+		lines = append(lines, gray("├"+strings.Repeat("─", inner)+"┤"))
 	default:
-		head = []string{ansiBold + "Context Drop" + ansiReset + ansiGray + " · " + t.subtitle + ansiReset, ""}
+		lines = append(lines, gray("╭"+rule(inner, name+ansiGray+" · "+t.subtitle)+"╮"))
 	}
-	body := append(t.checklistFor(width, rows-len(head)-len(page)), page...)
-	for i, line := range body {
-		body[i] = clipANSI(line, width)
+	if roomy {
+		lines = append(lines, row(""))
 	}
-	body = scrollToFocus(body, rows-len(head))
-	lines := append(head, body...)
-	if panel > 0 {
-		lines = besidePanel(body, width, titlePanel(panel, max(len(body), min(len(markLarge)+7, rows)), t.subtitle))
+	for _, l := range body {
+		lines = append(lines, row(pageMargin+clipANSI(l, width)))
 	}
-	var frame strings.Builder
-	frame.WriteString("\x1b[H\x1b[K\r\n")
-	for _, line := range lines {
-		frame.WriteString(pageMargin + clipANSI(line, cells) + ansiReset + "\x1b[K\r\n")
+	if len(keys) > 0 {
+		if roomy {
+			lines = append(lines, gray("├"+strings.Repeat("─", inner)+"┤"))
+		}
+		lines = append(lines, row(pageMargin+clipANSI(keys[0], width)))
 	}
-	frame.WriteString("\x1b[J")
-	_, _ = io.WriteString(t.out, frame.String())
+	lines = append(lines, gray("╰"+strings.Repeat("─", inner)+"╯"))
+	// Nothing is erased after a row's last cell: there the cursor still sits on that cell, and erasing
+	// from it would take the frame's side.
+	_, _ = io.WriteString(t.out, "\x1b[H"+strings.Join(lines, "\r\n"))
+}
+
+// headerRows is how many rows the header takes between the frame's top and the rule under it.
+var headerRows = len(dariLogo) + 4
+
+// headerMark is the header's column with the mark, cells wide: the mark at its middle, and under it
+// what setup is doing.
+func (t *tui) headerMark(cells int) []string {
+	center := func(s string) string {
+		s = clipANSI(s, cells)
+		pad := cells - visibleWidth(s)
+		return strings.Repeat(" ", pad/2) + s + ansiReset + strings.Repeat(" ", pad-pad/2)
+	}
+	lines := []string{center("")}
+	for _, l := range markRows(dariLogo) {
+		lines = append(lines, center(l))
+	}
+	return append(lines, center(""), center(ansiGray+t.subtitle), center(""))
 }
 
 // checklistFor is the checklist over a page with room rows to spare: all of it when it fits, else its
@@ -519,78 +588,16 @@ func (t *tui) checklistFor(width, room int) []string {
 	return append(lines, "")
 }
 
-// titleLockup is the mark with the title beside it, over a page in a terminal too narrow for the panel.
-func titleLockup(subtitle string) []string {
-	text := map[int]string{1: ansiBold + "Context Drop" + ansiReset, 2: ansiGray + subtitle + ansiReset}
-	if showingPictures() {
-		// The title starts two cells past the drop, about the height of the blank line under it, so the
-		// drop has as much room to its right as below.
-		lines := lockupDrop.placeholderRows()
-		for i, s := range text {
-			lines[i] += "  " + s
-		}
-		return append(lines, "")
-	}
-	var lines []string
-	for i, line := range markRows(markSmall) {
-		if s, ok := text[i]; ok {
-			line += "   " + s
-		}
-		lines = append(lines, line)
-	}
-	return append(lines, "")
-}
-
-// titlePanel is a rounded panel with the mark, the title, and the subtitle at its center.
-func titlePanel(width, height int, subtitle string) []string {
-	inner := width - 2
-	content := []string{ansiBold + "Context Drop" + ansiReset, ansiGray + subtitle + ansiReset}
-	for _, mark := range [][]string{markLarge, markMedium} {
-		if inner < markWidth(mark)+2 || height-2 < len(mark)+4 {
-			continue
-		}
-		content = append(append(markRows(mark), ""), content...)
-		break
-	}
-	center := func(text string) string {
-		pad := max(inner-visibleWidth(text), 0)
-		return ansiGray + "│" + ansiReset + strings.Repeat(" ", pad/2) + text + strings.Repeat(" ", pad-pad/2) + ansiGray + "│" + ansiReset
-	}
-	lines := []string{ansiGray + "╭" + strings.Repeat("─", inner) + "╮" + ansiReset}
-	top := (height - 2 - len(content)) / 2
-	for row := 0; row < height-2; row++ {
-		if i := row - top; i >= 0 && i < len(content) {
-			lines = append(lines, center(content[i]))
-		} else {
-			lines = append(lines, center(""))
-		}
-	}
-	return append(lines, ansiGray+"╰"+strings.Repeat("─", inner)+"╯"+ansiReset)
-}
-
-// besidePanel sets the page's lines in a column of width cells and the panel to their right.
-func besidePanel(lines []string, width int, panel []string) []string {
-	var out []string
-	for i := 0; i < max(len(lines), len(panel)); i++ {
-		left, right := "", ""
-		if i < len(lines) {
-			left = lines[i]
-		}
-		if i < len(panel) {
-			right = panel[i]
-		}
-		out = append(out, left+ansiReset+strings.Repeat(" ", max(width-visibleWidth(left), 0)+panelGap)+right)
-	}
-	return out
-}
-
 // focusMark marks the lines scrolling keeps in view: what is under the cursor. It is an escape sequence
 // that shows nothing.
 const focusMark = "\x1b[28m"
 
-// pinMark marks a line scrolling keeps at the bottom with the keys: what enter would submit. It too is
-// an escape sequence that shows nothing.
+// pinMark marks a line scrolling keeps at the bottom with the keys: what a checklist would submit.
+// It too is an escape sequence that shows nothing.
 const pinMark = "\x1b[29m"
+
+// keysMark marks a page's line of keys, which goes to the foot of the screen. It too shows nothing.
+const keysMark = "\x1b[27m"
 
 func focused(line string, on bool) string {
 	if on {
@@ -789,7 +796,7 @@ func hintLine(hints ...string) string {
 		key, what, _ := strings.Cut(hint, " ")
 		parts[i] = ansiReset + ansiBold + key + ansiReset + ansiGray + " " + what
 	}
-	return "  " + ansiGray + strings.Join(parts, " · ") + ansiReset
+	return "  " + ansiGray + strings.Join(parts, " · ") + ansiReset + keysMark
 }
 
 // withHint ends a page with one blank line and its key hints.
@@ -973,20 +980,20 @@ type checkItem struct {
 	// of being checked, like "Add a folder".
 	locked, action bool
 	// uncounted items are options beside the list, like what to give the harnesses: the page's count of
-	// what enter submits leaves them out.
+	// what tab submits leaves them out.
 	uncounted bool
 }
 
-// checkPage is a list to check off. tab checks or unchecks the item under the cursor (as do space and
-// x) and enter submits the page from any line; on an action item tab and enter run it, and picked says
-// which.
+// checkPage is a list to check off. enter acts on the line under the cursor and never leaves the page
+// for the next: it checks or unchecks an item (as do space and x), and runs an action item, which
+// picked then names. tab submits the page from any line.
 type checkPage struct {
 	title   string
 	details []string
 	items   []*checkItem
 	cursor  int
-	// noun names what the items are, like "Agent": the page then says above its keys what enter submits,
-	// like "Submit 3 Agents". Without it the page has no such line.
+	// noun names what the items are, like "Agent": the page then says above its keys what tab submits,
+	// like "Submit 3 Agents". Without it that line has the page's verb alone.
 	noun string
 	// changes makes that line count the items whose box is not as the page opened, in place of the
 	// ones checked: for a page of things that are on or off already, like "Save 2 Changes".
@@ -996,7 +1003,7 @@ type checkPage struct {
 	// below draws under the list: what the checked items add up to.
 	below   func(width int) []string
 	problem string
-	// confirm is what enter does and leaves what esc does, for the key hints.
+	// confirm is what tab does and leaves what esc does, for the key hints.
 	confirm, leaves string
 	picked          int
 }
@@ -1016,13 +1023,14 @@ func (p *checkPage) lines(width int) []string {
 			lines = append(lines, "")
 		}
 		label := padRight(it.label, labelWidth)
+		on := i == p.cursor
 		switch {
-		case i == p.cursor:
+		case on:
 			label = ansiBold + label + ansiReset
 		case !it.checked && !it.action:
 			label = ansiGray + label + ansiReset
 		}
-		line := cursorMark(i == p.cursor) + checkBox(it) + " "
+		line := cursorMark(on) + checkBox(it) + " "
 		if m := agentMark(it.agent); m != "" {
 			line += m
 		}
@@ -1031,34 +1039,39 @@ func (p *checkPage) lines(width int) []string {
 			// A note too long for the line ends in an ellipsis: what matters is at its start.
 			line += "  " + ansiGray + truncateRunes(it.note, room) + ansiReset
 		}
-		lines = append(lines, focused(strings.TrimRight(line, " "), i == p.cursor))
+		lines = append(lines, focused(strings.TrimRight(line, " "), on))
 	}
 	if p.below != nil {
 		if more := p.below(width); len(more) > 0 {
 			lines = append(append(lines, ""), more...)
 		}
 	}
-	if label := p.submitLabel(); label != "" {
-		lines = append(lines, "", "  "+ansiBold+ansiMint+label+" →"+ansiReset+pinMark)
+	// What tab would submit now, under the list.
+	lines = append(lines, "", "  "+ansiBold+ansiMint+p.submitLabel()+" →"+ansiReset+ansiGray+"  tab"+ansiReset+pinMark)
+	enter := "enter select"
+	if len(p.items) == 0 {
+		enter = ""
+	} else if it := p.items[p.cursor]; it.action {
+		enter = "enter " + strings.ToLower(strings.TrimSuffix(it.label, "…"))
+	} else if it.locked {
+		enter = ""
 	}
-	leaves := "esc " + firstNonEmptyString(p.leaves, "back")
-	if len(p.items) > 0 && p.items[p.cursor].action {
-		// On a line that does something, enter does that: say so in place of the page's own keys.
-		what := strings.ToLower(strings.TrimSuffix(p.items[p.cursor].label, "…"))
-		return withHint(lines, p.problem, "↑↓ move", "enter "+what, leaves)
-	}
-	return withHint(lines, p.problem, "↑↓ move", "tab toggle", "enter "+p.verb(), leaves)
+	hints := []string{"↑↓ move", enter, "tab " + p.verb(), "esc " + firstNonEmptyString(p.leaves, "back")}
+	return withHint(lines, p.problem, slices.DeleteFunc(hints, func(h string) bool { return h == "" })...)
 }
 
-// verb is what enter does on the page: "submit", or the page's own word for it.
+// verb is what tab does on the page: "submit", or the page's own word for it.
 func (p *checkPage) verb() string { return firstNonEmptyString(p.confirm, "submit") }
 
-// submitLabel says what enter would submit now, like "Submit 3 Agents": the page's verb and how many of
-// its items are checked, or on a page that counts changes how many are not as it opened. Uncounted
-// items, and items the page cannot change, are left out.
+// submitLabel says what tab would submit now, like "Submit 3 Agents": the
+// page's verb and how many of its items are checked, or on a page that counts changes how many are
+// not as it opened. Uncounted items, and items the page cannot change, are left out. A page with no
+// noun for its items has the verb alone.
 func (p *checkPage) submitLabel() string {
+	verb := p.verb()
+	verb = strings.ToUpper(verb[:1]) + verb[1:]
 	if p.noun == "" {
-		return ""
+		return verb
 	}
 	n := 0
 	for _, it := range p.items {
@@ -1072,57 +1085,48 @@ func (p *checkPage) submitLabel() string {
 	if n != 1 {
 		noun += "s"
 	}
-	verb := p.verb()
-	return strings.ToUpper(verb[:1]) + verb[1:] + fmt.Sprintf(" %d ", n) + noun
+	return verb + fmt.Sprintf(" %d ", n) + noun
 }
 
-// checkBox is an item's box, three cells wide: checked or empty. A line that cannot be checked or
-// unchecked has no box: a plain check for one that is on whatever the page says, a plus for one that
-// does something.
+// checkBox is an item's box, one cell: filled or empty. A line that cannot be checked or unchecked
+// has no box: a plain check for one that is on whatever the page says, a plus for one that does
+// something.
 func checkBox(it *checkItem) string {
 	switch {
 	case it.action:
-		return ansiMint + " + " + ansiReset
+		return ansiMint + "+" + ansiReset
 	case it.checked && it.locked:
-		return ansiGreen + " ✓ " + ansiReset
+		return ansiGreen + "✓" + ansiReset
 	case it.checked:
-		return ansiGray + "[" + ansiMint + "✓" + ansiGray + "]" + ansiReset
+		return ansiMint + "■" + ansiReset
 	}
-	return ansiGray + "[ ]" + ansiReset
+	return ansiGray + "□" + ansiReset
 }
 
 func (p *checkPage) key(k keyPress) nav {
+	if k.name == "tab" || len(p.items) == 0 && k.name == "enter" {
+		// With nothing to select, enter has only this to do.
+		p.picked = -1
+		return navNext
+	}
 	if len(p.items) == 0 {
-		if k.name == "enter" {
-			p.picked = -1
-			return navNext
-		}
 		return navStay
 	}
-	it := p.items[p.cursor]
-	switch {
+	switch it := p.items[p.cursor]; {
 	case k.name == "up" || k.text == "k":
 		p.cursor = (p.cursor + len(p.items) - 1) % len(p.items)
 	case k.name == "down" || k.text == "j":
 		p.cursor = (p.cursor + 1) % len(p.items)
-	case k.name == "tab" || k.text == " " || k.text == "x":
-		if it.action {
-			p.picked = p.cursor
-			return navNext
-		}
-		if !it.locked {
-			it.checked = !it.checked
-			p.problem = ""
-			if p.changed != nil {
-				p.changed()
-			}
-		}
-	case k.name == "enter":
-		p.picked = -1
-		if it.action {
-			p.picked = p.cursor
-		}
+	case k.name != "enter" && k.text != " " && k.text != "x":
+	case it.action:
+		p.picked = p.cursor
 		return navNext
+	case !it.locked:
+		it.checked = !it.checked
+		p.problem = ""
+		if p.changed != nil {
+			p.changed()
+		}
 	}
 	return navStay
 }

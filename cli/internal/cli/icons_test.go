@@ -3,7 +3,6 @@ package cli
 import (
 	"strings"
 	"testing"
-	"unicode"
 
 	"contextdrop.dev/context-drop/internal/agents"
 )
@@ -47,14 +46,14 @@ func TestTerminalAnswersKeepsKeys(t *testing.T) {
 }
 
 func TestPlaceholdersTakeTheirBoxInCells(t *testing.T) {
-	p := dropPictures[len(markLarge)]
+	p := picture{"claude", 0x434401, 12, 6}
 	rows := p.placeholderRows()
-	if len(rows) != len(markLarge) {
-		t.Fatalf("%d rows, want %d", len(rows), len(markLarge))
+	if len(rows) != p.rows {
+		t.Fatalf("%d rows, want %d", len(rows), p.rows)
 	}
 	for _, row := range rows {
-		if w := visibleWidth(row); w != markWidth(markLarge) {
-			t.Fatalf("row is %d cells, want %d", w, markWidth(markLarge))
+		if w := visibleWidth(row); w != p.cols {
+			t.Fatalf("row is %d cells, want %d", w, p.cols)
 		}
 	}
 	clipped := clipANSI(rows[3]+" tail", 5)
@@ -95,29 +94,6 @@ func TestEveryPictureIsEmbedded(t *testing.T) {
 	for kind := range harnessMarks {
 		if _, ok := agentPictures[kind]; !ok {
 			t.Errorf("%s has no picture", kind)
-		}
-	}
-	if len(dropPictures) != 2 {
-		t.Fatal("two Braille marks are the same height")
-	}
-}
-
-func TestLockupCentersTheTitleOnTheDrop(t *testing.T) {
-	picturesOn = true
-	defer func() { picturesOn = false }()
-	lines := titleLockup("Agents on the network")
-	if len(lines) != lockupDrop.rows+1 || lines[len(lines)-1] != "" {
-		t.Fatalf("lockup is %q", lines)
-	}
-	for i, want := range []string{"", "Context Drop", "Agents on the network", ""} {
-		text := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if r == 0x10EEEE || unicode.Is(unicode.Mn, r) {
-				return -1
-			}
-			return r
-		}, stripANSI(lines[i])))
-		if text != want {
-			t.Errorf("row %d says %q, want %q", i, text, want)
 		}
 	}
 }

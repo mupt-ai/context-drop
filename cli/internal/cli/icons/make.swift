@@ -4,8 +4,7 @@
 //	swift internal/cli/icons/make.swift
 //
 // Each agent's mark is its glyph (glyphs/, black shapes on clear) in that agent's color from
-// harnessMarks. The drop is drop.svg, a disk with a drop cut out of it, in the silver the Braille mark is
-// drawn in.
+// harnessMarks.
 import AppKit
 
 let dir = "internal/cli/icons"
@@ -36,19 +35,15 @@ func fill(_ ctx: CGContext, _ px: Int, _ mask: CGImage, _ fill: UInt32) {
     ctx.fill(all)
 }
 
-// grayMask makes a grayscale mask from an image: its alpha, or with lightness, how light it is.
-func grayMask(_ image: CGImage, lightness: Bool = false) -> CGImage {
+// grayMask makes a grayscale mask from an image's alpha.
+func grayMask(_ image: CGImage) -> CGImage {
     let w = image.width, h = image.height, all = CGRect(x: 0, y: 0, width: w, height: h)
     let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
     ctx.setFillColor(gray: 0, alpha: 1)
     ctx.fill(all)
-    if lightness {
-        ctx.draw(image, in: all)
-    } else {
-        ctx.clip(to: all, mask: image)
-        ctx.setFillColor(gray: 1, alpha: 1)
-        ctx.fill(all)
-    }
+    ctx.clip(to: all, mask: image)
+    ctx.setFillColor(gray: 1, alpha: 1)
+    ctx.fill(all)
     return ctx.makeImage()!
 }
 
@@ -69,12 +64,3 @@ mark("pi", 0xaf87ff)
 mark("opencode", 0xffaf5f)
 mark("muse", 0x5fafff)
 mark("agy", 0x87afff)
-
-// The drop: drop.svg with its color fixed (its own follows the browser's scheme), a white disk with the
-// drop cut out, then silver where it was white.
-var svg = try! String(contentsOfFile: "\(dir)/drop.svg", encoding: .utf8)
-svg = svg.replacingOccurrences(of: #"<style>.*</style>"#, with: "<style>path{fill:#fff}</style>", options: .regularExpression)
-let drop = NSImage(data: svg.data(using: .utf8)!)!
-let px = 384
-let white = canvas(px) { _ in drop.draw(in: NSRect(x: 0, y: 0, width: px, height: px)) }
-save(canvas(px) { fill($0, px, grayMask(white.cgImage!, lightness: true), 0xbcbcbc) }, "drop") // 256-color 250, ansiSilver
