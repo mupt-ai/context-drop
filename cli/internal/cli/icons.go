@@ -6,20 +6,18 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"maps"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 )
 
-// Setup's pages draw real pictures where the terminal can: each agent's logo beside it, and the drop
-// (icons/drop.svg) in place of the Braille one. They go by kitty's graphics protocol, in its Unicode placeholder
+// Setup's pages draw real pictures where the terminal can: each agent's logo beside it. They go by
+// kitty's graphics protocol, in its Unicode placeholder
 // form: the picture is sent once, and the cells it covers are characters (U+10EEEE, with marks under them
 // saying which row and column of the picture each one is, colored with the picture's ID). So a page
 // drawing them is still lines of text that clip, pad, and scroll as before. kitty and Ghostty can;
-// a terminal that does not answer the question asked when setup opens gets the Braille mark and the
-// symbols in harnessMarks, as before. CONTEXT_DROP_ICONS=0 asks for those anyway.
+// a terminal that does not answer the question asked when setup opens gets the symbols in
+// harnessMarks, as before. CONTEXT_DROP_ICONS=0 asks for those anyway.
 
 //go:embed icons/*.png
 var iconFiles embed.FS
@@ -41,16 +39,6 @@ var (
 		"muse":     {"muse", 0x434405, 2, 1},
 		"agy":      {"agy", 0x434406, 2, 1},
 	}
-	// The drop is sent once for each Braille mark it stands in for in the title panel, at that mark's
-	// size.
-	dropPictures = map[int]picture{
-		len(markLarge):  {"drop", 0x434411, markWidth(markLarge), len(markLarge)},
-		len(markMedium): {"drop", 0x434412, markWidth(markMedium), len(markMedium)},
-	}
-	// lockupDrop is the drop beside the title over a page (titleLockup), in place of markSmall: 8 by 4
-	// cells, about square in a cell twice as tall as it is wide, with an even number of rows so the
-	// title's two lines sit at its middle.
-	lockupDrop = picture{"drop", 0x434413, 8, 4}
 )
 
 // pictures is whether the terminal setup draws on has been sent the pictures and shows them.
@@ -89,10 +77,6 @@ func sendPictures(out io.Writer) error {
 	for _, p := range agentPictures {
 		all = append(all, p)
 	}
-	for _, p := range dropPictures {
-		all = append(all, p)
-	}
-	all = append(all, lockupDrop)
 	var b bytes.Buffer
 	for _, p := range all {
 		data, err := iconFiles.ReadFile("icons/" + p.file + ".png")
@@ -122,9 +106,6 @@ func sendPictures(out io.Writer) error {
 func forgetPictures(out io.Writer) {
 	var b strings.Builder
 	for _, p := range agentPictures {
-		fmt.Fprintf(&b, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", p.id)
-	}
-	for _, p := range append(slices.Collect(maps.Values(dropPictures)), lockupDrop) {
 		fmt.Fprintf(&b, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", p.id)
 	}
 	_, _ = io.WriteString(out, b.String())
@@ -168,12 +149,8 @@ func agentMark(kind string) string {
 	return ""
 }
 
-// markRows are Context Drop's mark as lines, each padded to the mark's width: the drop where the
-// terminal shows pictures, else the Braille rows in silver.
+// markRows are Dari's mark as lines in silver, each padded to the mark's width.
 func markRows(mark []string) []string {
-	if p, ok := dropPictures[len(mark)]; ok && showingPictures() {
-		return p.placeholderRows()
-	}
 	rows := make([]string, len(mark))
 	for i, row := range mark {
 		rows[i] = ansiSilver + padRight(row, markWidth(mark)) + ansiReset

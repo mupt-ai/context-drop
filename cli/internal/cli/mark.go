@@ -1,38 +1,16 @@
 package cli
 
-// Context Drop's mark, a disk with a drop cut out of it, in Braille dots: for the panel beside a page,
-// for a shorter panel, and for the title over a page.
-var (
-	markLarge = []string{
-		"     ⣀⣤⣶⣾⣿⣿⣿⣿⣷⣶⣤⣀",
-		"  ⢀⣴⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣦⡀",
-		" ⢠⣾⣿⣿⣿⣿⣿⣿⣿⡿⢿⣿⣿⣿⣿⣿⣿⣿⣷⡄",
-		"⢠⣿⣿⣿⣿⣿⣿⣿⣿⡿⠁⠈⢿⣿⣿⣿⣿⣿⣿⣿⣿⡄",
-		"⣾⣿⣿⣿⣿⣿⣿⣿⠟⠁  ⠈⠻⣿⣿⣿⣿⣿⣿⣿⣷",
-		"⣿⣿⣿⣿⣿⣿⣿⠃      ⠘⣿⣿⣿⣿⣿⣿⣿",
-		"⢿⣿⣿⣿⣿⣿⣿        ⣿⣿⣿⣿⣿⣿⡿",
-		"⠘⣿⣿⣿⣿⣿⣿⣄      ⣠⣿⣿⣿⣿⣿⣿⠃",
-		" ⠘⢿⣿⣿⣿⣿⣿⣷⣦⣤⣤⣴⣾⣿⣿⣿⣿⣿⡿⠃",
-		"  ⠈⠻⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠟⠁",
-		"     ⠉⠛⠿⢿⣿⣿⣿⣿⡿⠿⠛⠉",
-	}
-	markMedium = []string{
-		"  ⢀⣴⣶⣿⣿⣿⣿⣶⣦⡀",
-		"⢀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⡀",
-		"⣼⣿⣿⣿⣿⡿⠃⠘⢿⣿⣿⣿⣿⣧",
-		"⣿⣿⣿⣿⡏    ⢹⣿⣿⣿⣿",
-		"⢻⣿⣿⣿⣇    ⣸⣿⣿⣿⡟",
-		"⠈⠻⣿⣿⣿⣷⣶⣶⣾⣿⣿⣿⠟⠁",
-		"  ⠈⠻⠿⣿⣿⣿⣿⠿⠟⠁",
-	}
-	markSmall = []string{
-		" ⣠⣴⣿⣿⣿⣿⣦⣄",
-		"⣴⣿⣿⣿⡟⢻⣿⣿⣿⣦",
-		"⣿⣿⣿⠋  ⠙⣿⣿⣿",
-		"⠻⣿⣿⣆⣀⣀⣰⣿⣿⠟",
-		" ⠙⠻⣿⣿⣿⣿⠟⠋",
-	}
-)
+// dariLogo is Dari's bridge mark, the bridge alone without its circle, in Braille dots, as in the
+// dari CLI (its dariLogoSmall), less the blank cells at its left.
+var dariLogo = []string{
+	"       ⢀⣤⣶⣿⣿⣿⣿⣷⣦⣄⡀",
+	"      ⣴⣿⣿⠉⣿ ⣿ ⣭⠻⣿⣿⣦⡀",
+	"    ⢀⣾⣿⠁⣿ ⣿ ⣿ ⣿ ⠈⠻⣿⣿⣦⡀",
+	"   ⢠⣿⠋⣿ ⣿ ⣿ ⣿ ⣿   ⠙⣿⣿⣿⣦⣀⣀⣀⣤⣤⣤⣤",
+	"⢀⣀⣀⣿⣁⣤⣿⣤⣿⣤⣿⣶⣿⣶⣿⣿⣿⣿⣿⡌⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿",
+	"  ⡾⠁                ⠈⢿⣿⣿⣿⣆",
+	" ⠘⠁                  ⠈⢿⣿⣿⣿⣷⡀",
+}
 
 func markWidth(mark []string) int {
 	w := 0
