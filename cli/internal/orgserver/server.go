@@ -489,6 +489,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	if err := s.store.SetAccept(c.org, c.machine, accept); err != nil {
 		s.log.Warn("accept", "err", err)
 	}
+	if err := s.store.SetAllowStart(c.org, c.machine, allowStartSaid(r.Header.Get(pool.AllowStartHeader))); err != nil {
+		s.log.Warn("allow start", "err", err)
+	}
 	if err := s.store.Connected(c.org, c.machine, s.ID, connID); err != nil {
 		s.log.Warn("presence", "err", err)
 	}

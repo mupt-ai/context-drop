@@ -22,7 +22,10 @@ type Daemon struct {
 	Local Local
 	// Accept is whose messages Local accepts (see AcceptOrg), told to the server for the console.
 	Accept string
-	Log    *slog.Logger
+	// AllowStart is who may start agents on this machine (Shared.AllowStart), told to the server so it
+	// can tell each machine whether a start from it would be let through.
+	AllowStart []string
+	Log        *slog.Logger
 	// ScanEvery is how often agents are rediscovered (default 2s); a changed
 	// list is sent at once, an unchanged one every Heartbeat (default 30s).
 	ScanEvery time.Duration
@@ -72,6 +75,7 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	if d.Accept != "" {
 		header.Set(AcceptHeader, d.Accept)
 	}
+	header.Set(AllowStartHeader, firstNonEmpty(strings.Join(d.AllowStart, ","), StartNobody))
 	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {

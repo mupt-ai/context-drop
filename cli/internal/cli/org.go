@@ -354,7 +354,7 @@ func newDaemonCommand() *cobra.Command {
 			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
 			naming, stopNaming := context.WithCancel(ctx)
 			go nameAgents(naming, log, m)
-			err = pool.Daemon{Membership: m, Local: local, Accept: accept, Log: log}.Run(ctx)
+			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log}.Run(ctx)
 			stopNaming()
 			if !errors.Is(err, pool.ErrRevoked) {
 				return err
