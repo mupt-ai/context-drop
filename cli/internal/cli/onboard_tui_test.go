@@ -471,6 +471,27 @@ func TestACheckPageRunsAnActionLineOnEnter(t *testing.T) {
 	}
 }
 
+// A page of options taller than the terminal scrolls to the option under the cursor: with its keys at
+// the foot of the frame, none of its own lines is held in place over them.
+func TestATallChoicePageScrollsToTheOptionUnderTheCursor(t *testing.T) {
+	p := &choicePage{title: "Which Org?", cursor: 30}
+	for i := 0; i < 40; i++ {
+		p.options = append(p.options, option{label: fmt.Sprintf("org-%02d", i)})
+	}
+	var screen bytes.Buffer
+	ui := &tui{out: &screen, cols: 80, rows: 20, show: p.lines}
+	ui.draw()
+	drawn := stripANSI(screen.String())
+	for _, want := range []string{"❯ [31] org-30", "↑ more", "↓ more", "enter confirm"} {
+		if !strings.Contains(drawn, want) {
+			t.Errorf("the screen lacks %q:\n%s", want, drawn)
+		}
+	}
+	if strings.Contains(drawn, "org-39") {
+		t.Errorf("the page's last option is held over the keys:\n%s", drawn)
+	}
+}
+
 // What stays at the bottom of a page that scrolls is one blank line under the list: under "↓ more" while
 // more is below, and under the last line once the list has reached its end.
 func TestATallPageKeepsOneBlankLineAboveWhatEnterSubmits(t *testing.T) {
@@ -495,6 +516,10 @@ func TestATallPageKeepsOneBlankLineAboveWhatEnterSubmits(t *testing.T) {
 	}{{0, "↓ more"}, {15, "↓ more"}, {29, "□ agent-29"}} {
 		lines := draw(c.cursor)
 		at := slices.Index(lines, "Submit 0 Agents →  tab")
+		// What tab submits sits right over the rule above the keys, with no row lost between them.
+		if at >= 0 && !strings.HasPrefix(lines[at+1], "├") {
+			t.Errorf("with the cursor on line %d, under what tab submits is %q, want the frame's rule", c.cursor, lines[at+1])
+		}
 		if at < 2 || lines[at-1] != "" || !strings.HasSuffix(lines[at-2], c.above) {
 			t.Errorf("with the cursor on line %d, above what enter submits is %q, then %q; want %q, then a blank line:\n%s",
 				c.cursor, lines[max(at-2, 0)], lines[max(at-1, 0)], c.above, strings.Join(lines, "\n"))
