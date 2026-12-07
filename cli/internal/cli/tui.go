@@ -480,10 +480,11 @@ func (t *tui) draw() {
 		body = append(t.checklistFor(width, room-len(page)), page...)
 	}
 	// A page too tall scrolls with its keys back under it, where scrollToFocus expects them, so it
-	// holds no line of the page in place but one the page pins.
+	// holds no line of the page in place but one the page pins. The keys and the blank over them
+	// come off again: the frame has its own rule there.
 	if len(keys) > 0 && len(body) > room {
-		body = scrollToFocus(append(slices.Clone(body), "", keys[0]), room+1)
-		body = body[:len(body)-1]
+		body = scrollToFocus(append(slices.Clone(body), "", keys[0]), room+2)
+		body = body[:len(body)-2]
 	} else {
 		body = scrollToFocus(body, room)
 	}

@@ -516,6 +516,10 @@ func TestATallPageKeepsOneBlankLineAboveWhatEnterSubmits(t *testing.T) {
 	}{{0, "↓ more"}, {15, "↓ more"}, {29, "□ agent-29"}} {
 		lines := draw(c.cursor)
 		at := slices.Index(lines, "Submit 0 Agents →  tab")
+		// What tab submits sits right over the rule above the keys, with no row lost between them.
+		if at >= 0 && !strings.HasPrefix(lines[at+1], "├") {
+			t.Errorf("with the cursor on line %d, under what tab submits is %q, want the frame's rule", c.cursor, lines[at+1])
+		}
 		if at < 2 || lines[at-1] != "" || !strings.HasSuffix(lines[at-2], c.above) {
 			t.Errorf("with the cursor on line %d, above what enter submits is %q, then %q; want %q, then a blank line:\n%s",
 				c.cursor, lines[max(at-2, 0)], lines[max(at-1, 0)], c.above, strings.Join(lines, "\n"))
