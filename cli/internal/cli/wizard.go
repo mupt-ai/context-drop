@@ -97,6 +97,12 @@ func (w wizard) Work(title string, work func(ctx context.Context, say func(lines
 	return err
 }
 
+func (w wizard) Forget(titles ...string) {
+	for _, title := range titles {
+		w.t.unstep(title)
+	}
+}
+
 func (w wizard) Note(text string) { w.t.note(text) }
 
 func (w wizard) Close() { w.t.close() }

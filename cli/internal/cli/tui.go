@@ -928,6 +928,8 @@ type inputPage struct {
 	// validate says what is wrong with what was typed, for the page to show; "" when nothing is.
 	validate func(string) string
 	problem  string
+	// esc is what esc does, for the key hints: "back" unless the page says otherwise.
+	esc string
 }
 
 func (p *inputPage) text() string { return strings.TrimSpace(string(p.value)) }
@@ -948,7 +950,7 @@ func (p *inputPage) lines(width int) []string {
 		field = ansiMint + "▏" + ansiReset + ansiDim + p.placeholder + ansiReset
 	}
 	lines = append(lines, focused(cursorMark(true)+field, true))
-	return withHint(lines, p.problem, "enter confirm", "esc back")
+	return withHint(lines, p.problem, "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
 }
 
 func (p *inputPage) key(k keyPress) nav {
@@ -1166,7 +1168,7 @@ func (t *tui) secret(title, desc string, validate func(string) error) (string, e
 }
 
 func (t *tui) askFor(title, desc, def string, validate func(string) error, masked bool) (string, error) {
-	p := &inputPage{title: title, value: []rune(def), masked: masked}
+	p := &inputPage{title: title, value: []rune(def), masked: masked, esc: "cancel"}
 	if validate != nil {
 		p.validate = func(v string) string {
 			if err := validate(v); err != nil {

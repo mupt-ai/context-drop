@@ -49,6 +49,8 @@ type Wizard interface {
 	// Work runs work under a spinner. say puts lines under it, for work that waits on something the
 	// person should see, like a link; ctx ends when the person leaves.
 	Work(title string, work func(ctx context.Context, say func(lines ...string)) error) error
+	// Forget takes answers back out of the checklist, by their titles, for questions asked over.
+	Forget(titles ...string)
 	// Note leaves a line under the checklist once the wizard closes.
 	Note(text string)
 	// Close gives the terminal back, leaving the checklist and the notes.

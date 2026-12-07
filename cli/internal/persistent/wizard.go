@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -205,6 +206,59 @@ func send(w extensions.Wizard, c pool.Client, title, path string, in Settings) (
 	return st, err
 }
 
+// modelPages asks for a model, and asks again over the answers it left the first time: a second model's
+// pages take the first one's out of the checklist, which would otherwise name a provider and a key that
+// were not used.
+type modelPages struct {
+	w           extensions.Wizard
+	serverModel bool
+	was         *Status
+	titles      []string
+}
+
+func (m *modelPages) ask() (Model, string, error) {
+	m.w.Forget(m.titles...)
+	rec := &recorder{Wizard: m.w}
+	model, key, err := askModel(rec, m.serverModel, m.was)
+	m.titles = rec.titles
+	return model, key, err
+}
+
+// recorder is a wizard that remembers the titles of what it asked.
+type recorder struct {
+	extensions.Wizard
+	titles []string
+}
+
+func (r *recorder) Choose(title, desc string, options []string, def int) (int, error) {
+	r.titles = append(r.titles, title)
+	return r.Wizard.Choose(title, desc, options, def)
+}
+
+func (r *recorder) Ask(title, desc, def string, validate func(string) error) (string, error) {
+	r.titles = append(r.titles, title)
+	return r.Wizard.Ask(title, desc, def, validate)
+}
+
+func (r *recorder) Secret(title, desc string, validate func(string) error) (string, error) {
+	r.titles = append(r.titles, title)
+	return r.Wizard.Secret(title, desc, validate)
+}
+
+// why is an error as a person reads it. A provider's refusal comes wrapped in the JSON it was sent as;
+// the sentence inside is what went wrong.
+func why(err error) string {
+	msg := err.Error()
+	if m := providerMessage.FindStringSubmatch(msg); m != nil {
+		if at := strings.Index(msg, "{"); at > 0 {
+			return strings.TrimRight(strings.TrimSpace(msg[:at]), ":") + ": " + m[1]
+		}
+	}
+	return msg
+}
+
+var providerMessage = regexp.MustCompile(`"message"\s*:\s*"((?:[^"\\]|\\.)*)"`)
+
 // modelFailed reports whether making or changing the agent failed on its model or key: another may do.
 func modelFailed(err error) bool {
 	var perr *pool.Error
@@ -220,16 +274,18 @@ func wizardFor(env extensions.CLI, cmd *cobra.Command) extensions.Wizard {
 }
 
 // sendWithModel sends in, and where the model or its key was refused, asks for another and sends again.
-func sendWithModel(w extensions.Wizard, c pool.Client, title, path string, in Settings, serverModel bool, was *Status) (Status, error) {
+func sendWithModel(w extensions.Wizard, c pool.Client, title, path string, in Settings, model *modelPages) (Status, error) {
+	const failed = "That Model Did Not Work"
 	for {
 		st, err := send(w, c, title, path, in)
 		if err == nil || !modelFailed(err) {
 			return st, err
 		}
-		if i, cerr := w.Choose("That Model Did Not Work", err.Error(), []string{"Choose another", "Cancel"}, 0); cerr != nil || i == 1 {
+		if i, cerr := w.Choose(failed, why(err), []string{"Choose another", "Cancel"}, 0); cerr != nil || i == 1 {
 			return st, extensions.ErrAborted
 		}
-		if in.Model, in.Key, err = askModel(w, serverModel, was); err != nil {
+		w.Forget(failed)
+		if in.Model, in.Key, err = model.ask(); err != nil {
 			return st, err
 		}
 	}
@@ -275,8 +331,9 @@ func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Set
 		}
 		in.Personal = i == 1
 	}
+	model := &modelPages{w: w, serverModel: l.ServerModel}
 	if in.Key == "" && in.Model == (Model{}) {
-		if in.Model, in.Key, err = askModel(w, l.ServerModel, nil); err != nil {
+		if in.Model, in.Key, err = model.ask(); err != nil {
 			return Status{}, err
 		}
 	}
@@ -290,7 +347,7 @@ func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Set
 			return Status{}, err
 		}
 	}
-	return sendWithModel(w, c, "Making "+in.Name, "agents/create", in, l.ServerModel, nil)
+	return sendWithModel(w, c, "Making "+in.Name, "agents/create", in, model)
 }
 
 // editWizard asks what to change about a persistent agent, and changes it.
@@ -310,6 +367,7 @@ func editWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, name str
 		return Status{}, fmt.Errorf("the org has no persistent agent named %s; `cdrop agent list` shows the ones it has", name)
 	}
 	in := Settings{Name: name}
+	model := &modelPages{w: w, serverModel: l.ServerModel, was: was}
 	i, err := w.Choose("Change What About "+name+"?", "It starts again with the change before its next message.",
 		[]string{"Its model  (now " + was.Model.Model + ")", "The machines it reaches", "Its computer"}, 0)
 	if err != nil {
@@ -317,7 +375,7 @@ func editWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, name str
 	}
 	switch i {
 	case 0:
-		if in.Model, in.Key, err = askModel(w, l.ServerModel, was); err != nil {
+		if in.Model, in.Key, err = model.ask(); err != nil {
 			return Status{}, err
 		}
 		if in.Key == "" && in.Model == (Model{}) {
@@ -332,5 +390,5 @@ func editWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, name str
 			return Status{}, err
 		}
 	}
-	return sendWithModel(w, c, "Changing "+name, "agents/edit", in, l.ServerModel, was)
+	return sendWithModel(w, c, "Changing "+name, "agents/edit", in, model)
 }

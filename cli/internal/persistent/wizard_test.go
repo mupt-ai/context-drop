@@ -26,6 +26,7 @@ type script struct {
 	// options are what each choice page offered, by title, the last time it came up.
 	options map[string][]string
 	said    []string
+	forgot  []string
 	closed  bool
 }
 
@@ -88,8 +89,9 @@ func (s *script) Work(_ string, work func(context.Context, func(...string)) erro
 	return work(context.Background(), func(lines ...string) { s.said = append(s.said, lines...) })
 }
 
-func (s *script) Note(string) {}
-func (s *script) Close()      { s.closed = true }
+func (s *script) Forget(titles ...string) { s.forgot = append(s.forgot, titles...) }
+func (s *script) Note(string)             {}
+func (s *script) Close()                  { s.closed = true }
 
 // agentsServer is an org server as the agent commands see it: it lists what it was told to, and keeps what it
 // was sent. refuse answers the next creates and edits with errors, in order.
@@ -196,7 +198,7 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 // A model the server could not reach is said on the page, and another is picked without starting over.
 func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.refuse = []*pool.Error{{Code: "model", Message: "openai did not answer as gpt-5.5: 401 invalid key"}}
+	srv.refuse = []*pool.Error{{Code: "model", Message: `openai did not answer as gpt-5.5: model_error: 401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`}}
 	s := &script{answers: map[string][]any{
 		"Name It":                    {"ops"},
 		"Who Is It For?":             {"Just me"},
@@ -217,6 +219,10 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	first, second := srv.sent[0], srv.sent[1]
 	if first.Model.Model != "gpt-5.5" || first.Key != "sk-wrong" || !first.Personal || !reflect.DeepEqual(first.Machines, []string{"mine"}) {
 		t.Fatalf("first %+v", first)
+	}
+	// The first model's answers are taken out of the checklist, which would name a key that was not used.
+	if want := []string{"That Model Did Not Work", "Which Model?", "Which OpenAI Model?", "OpenAI API Key"}; !reflect.DeepEqual(s.forgot, want) {
+		t.Fatalf("forgot %v, want %v", s.forgot, want)
 	}
 	// The server's own model: no key and no model named. What was answered before is kept.
 	if second.Key != "" || second.Model != (Model{}) || !second.Personal || second.Sandbox == nil || !*second.Sandbox {
@@ -268,6 +274,17 @@ func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 	}
 	if len(srv.sent) != 2 || srv.sent[1].Model != (Model{Provider: "google", Model: "gemini-flash-latest"}) || srv.sent[1].Key != "AIza-key" {
 		t.Fatalf("sent %+v", srv.sent)
+	}
+}
+
+// A provider's refusal reads as its sentence, not the JSON it came in.
+func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
+	got := why(&pool.Error{Code: "model", Message: `anthropic did not answer as claude-opus-5-5: model_error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_1"}`})
+	if want := "anthropic did not answer as claude-opus-5-5: model_error: 401: invalid x-api-key"; got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	if got := why(&pool.Error{Code: "model", Message: "openai did not answer as gpt-5.5: the model did not answer within 90 seconds"}); !strings.HasSuffix(got, "within 90 seconds") {
+		t.Fatalf("a plain error was changed: %q", got)
 	}
 }
 

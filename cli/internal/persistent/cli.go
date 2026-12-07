@@ -108,10 +108,11 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 	}
 	if w := wizardFor(env, cmd); w != nil {
 		defer w.Close()
-		if in.Model, in.Key, err = askModel(w, false, nil); err != nil {
+		model := &modelPages{w: w}
+		if in.Model, in.Key, err = model.ask(); err != nil {
 			return st, err
 		}
-		return sendWithModel(w, c, "Setting Up "+in.Name, path, in, false, nil)
+		return sendWithModel(w, c, "Setting Up "+in.Name, path, in, model)
 	}
 	if extensions.StdinIsTerminal(cmd) {
 		fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, or OpenRouter.")
