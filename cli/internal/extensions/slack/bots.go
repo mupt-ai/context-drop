@@ -194,8 +194,22 @@ func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
 		return "", fmt.Errorf("could not renew the Slack configuration token (%v); run `cdrop slack setup` with a new one", err)
 	}
 	fresh.By = c.By
-	err = e.update(org, func(st *state) error { st.BotConfig = &fresh; return nil })
-	return tok, err
+	return tok, e.keep(org, fresh)
+}
+
+// keep saves the configuration token pair Slack just gave. Slack retired the pair before it as it answered, so a
+// save that fails is tried again for a few seconds: giving up leaves the org with a refresh token that no longer works.
+func (e *Ext) keep(org string, cfg BotConfig) error {
+	for wait := 100 * time.Millisecond; ; wait *= 3 {
+		err := e.update(org, func(st *state) error { st.BotConfig = &cfg; return nil })
+		if err == nil {
+			return nil
+		}
+		if wait > 3*time.Second {
+			return fmt.Errorf("the server could not save the new configuration token Slack gave it (%v); run `cdrop slack setup` with a new one", err)
+		}
+		time.Sleep(wait)
+	}
 }
 
 // ── the API ─────────────────────────────────────────────────────────────────
@@ -279,7 +293,7 @@ func (e *Ext) keepConfig(ctx context.Context, c extensions.Caller, refresh strin
 		return "", fmt.Errorf("that token is for workspace %s, but the org is connected to %s (%s)", cfg.TeamID, inst.TeamName, inst.TeamID)
 	}
 	cfg.By = c.Machine
-	return tok, e.update(c.Org, func(st *state) error { st.BotConfig = &cfg; return nil })
+	return tok, e.keep(c.Org, cfg)
 }
 
 // agentID turns a request's agent into an org agent ID: machine/session, or a session on the caller's machine.

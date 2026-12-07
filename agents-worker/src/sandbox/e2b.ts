@@ -97,8 +97,8 @@ export const e2b: Provider = {
 		const ids = new Set([known.get(key), ...(await find(who))].filter((id): id is string => Boolean(id)));
 		const failed: string[] = [];
 		for (const id of ids) {
-			// Killing one that is already gone is not an error.
-			await Box.kill(id, { apiKey: who.key }).catch((error) => failed.push(`${id}: ${messageOf(error)}`));
+			// One that is already gone is thrown away: E2B goes on listing a killed sandbox for a few seconds.
+			await Box.kill(id, { apiKey: who.key }).catch((error) => error instanceof NotFoundError || failed.push(`${id}: ${messageOf(error)}`));
 		}
 		known.delete(key);
 		if (failed.length) throw new Error(`not thrown away: ${failed.join("; ")}`);
