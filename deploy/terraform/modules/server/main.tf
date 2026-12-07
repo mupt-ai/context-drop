@@ -38,7 +38,8 @@ resource "google_cloud_run_v2_service" "this" {
         }
         # CPU stays allocated between requests: the server holds daemons' connections open and runs
         # work in the background.
-        cpu_idle = false
+        cpu_idle          = false
+        startup_cpu_boost = true
       }
 
       volume_mounts {
