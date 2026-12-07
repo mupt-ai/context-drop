@@ -12,12 +12,17 @@ Not here: the secrets' values (`gcloud secrets versions add`), DNS and the domai
 ```sh
 gcloud storage buckets create gs://NAME-tfstate --project context-drop --location us-central1 --uniform-bucket-level-access
 gcloud storage buckets update gs://NAME-tfstate --versioning
+gh variable set TF_STATE_BUCKET --body NAME-tfstate   # a release plans against this state
 cd deploy/terraform
 terraform init -backend-config="bucket=NAME-tfstate"
-terraform plan -var image=IMAGE -out plan
+terraform plan -var image=IMAGE -var worker_image=WORKER_IMAGE -out plan
 ```
 
-`imports.tf` takes over what already exists. Read the first plan: it shows where Terraform's settings differ from the real ones, notably the Postgres version and the bucket's location. The database and the bucket cannot be destroyed by Terraform (`prevent_destroy`), and a release applies only a plan that changes the two services, so a plan that wants more is applied by hand. Set `database_version` and `bucket_location` to what is there, and apply only a plan with nothing unexpected in it.
+`imports.tf` takes over what already exists, and the settings here are the ones contextdrop.dev has: Postgres 17, Google's deletion protection on the database, and the bucket's rule that deletes drops after 8 days. So the first plan imports the database, the bucket, the image repository, the servers' service account and the public service without changing them, except that the public service is told of the worker. What it adds is the worker and the permissions written here. Read it before applying: anything else it wants to change is a difference between this and the real thing, to be settled here first. The database and the bucket cannot be destroyed by Terraform (`prevent_destroy`), and a release applies only a plan that changes the two services, so a plan that wants more is applied by hand.
+
+A new project needs the Secret Manager API on before its first plan, which reads the secrets that exist: `gcloud services enable secretmanager.googleapis.com`.
+
+The identity a release deploys with (`GCP_DEPLOY_SERVICE_ACCOUNT`) plans too, so it reads everything here and writes the state: beside `roles/run.admin` it needs `roles/storage.objectAdmin` on the state bucket and read access to the project (`roles/viewer` and `roles/iam.securityReviewer`).
 
 ## Secrets
 

@@ -60,7 +60,7 @@ variable "database_tier" {
 variable "database_version" {
   description = "The Postgres version of the Cloud SQL instance."
   type        = string
-  default     = "POSTGRES_15"
+  default     = "POSTGRES_17"
 }
 
 variable "bucket" {
