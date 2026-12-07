@@ -222,7 +222,7 @@ func TestSharePickerAddsAndRemovesWhatIsChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The picker opens with what is shared checked: uncheck the first, check the second, save.
-	_, screen, err := atTerminal(t, []press{{"Which Agents Can acme Reach?", tab + down + tab + enter}}, "share")
+	_, screen, err := atTerminal(t, []press{{"Which Agents Can acme Reach?", space + down + space + tab}}, "share")
 	if err != nil {
 		t.Fatalf("share: %v\n%s", err, screen)
 	}
@@ -530,12 +530,12 @@ func TestSharePickerSharesAFolderAndShowsItsAgentsAsShared(t *testing.T) {
 	_, screen, err := atTerminal(t, []press{
 		{"Which Agents Can acme Reach?", up + enter}, // from the first agent up to "Add a folder…"
 		{"Add a Folder", code + enter},
-		{"its folder is shared", enter},
+		{"its folder is shared", tab},
 	}, "share")
 	if err != nil {
 		t.Fatalf("share: %v\n%s", err, screen)
 	}
-	for _, want := range []string{"Folders", "+  Add a folder…", "Agents", "[✓] " + shortPath(code), "1 agent here now", "Save 1 Change →", "Shared " + shortPath(code) + " with acme"} {
+	for _, want := range []string{"Folders", "+ Add a folder…", "Agents", "■ " + shortPath(code), "1 agent here now", "Save 1 Change →", "Shared " + shortPath(code) + " with acme"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the screen lacks %q:\n%s", want, screen)
 		}
@@ -547,7 +547,7 @@ func TestSharePickerSharesAFolderAndShowsItsAgentsAsShared(t *testing.T) {
 		t.Fatalf("after the picker:\n%s", out)
 	}
 	// Unchecking the folder there takes it off, and its agent is its own line again.
-	_, screen, err = atTerminal(t, []press{{"Which Agents Can acme Reach?", up + up + tab + enter}}, "share")
+	_, screen, err = atTerminal(t, []press{{"Which Agents Can acme Reach?", up + up + space + tab}}, "share")
 	if err != nil {
 		t.Fatalf("share: %v\n%s", err, screen)
 	}

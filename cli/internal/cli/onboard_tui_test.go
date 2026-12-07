@@ -23,6 +23,7 @@ const (
 	down  = "\x1b[B"
 	up    = "\x1b[A"
 	tab   = "\t"
+	space = " "
 )
 
 // Setup's pages, by their titles.
@@ -52,10 +53,10 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 
 	answers := []press{
 		{pageShare, "3"},                  // the agents in some folders
-		{pageFolders, enter},              // ~/code is offered, because an agent works there, and checked
+		{pageFolders, tab},                // ~/code is offered, because an agent works there, and checked
 		{pageAccept, "2"},                 // only my machines may message them
-		{pageStart, enter},                // no: only I start agents here
-		{pageHarness, down + tab + enter}, // not Codex
+		{pageStart, tab},                  // no: only I start agents here
+		{pageHarness, down + space + tab}, // not Codex
 	}
 	// Up to the last look, where the terminal goes away: the machine is in the org, as the page said it
 	// would be, and nothing else on it has changed.
@@ -84,7 +85,7 @@ func TestSetupPagesAskEachThingAndChangeNothingBeforeTheLastPage(t *testing.T) {
 	// Again, now on a machine that is in its org: the same answers, and this time yes.
 	_, screen, err = atTerminal(t, append(append([]press{{"Context Drop on laptop", enter}}, answers...),
 		press{pageReview, enter},
-		press{"Add Agents to acme?", tab + down + tab + enter}, // the one in the shared folder is on the network already, and stays
+		press{"Add Agents to acme?", space + down + space + tab}, // the one in the shared folder is on the network already, and stays
 		press{pageDone, enter},
 	), "setup")
 	if err != nil {
@@ -122,7 +123,7 @@ func TestSetupAsksWhereNewAgentsOpenAndSavesItOnTheLastPage(t *testing.T) {
 	}
 	path := useTempCLIConfig(t)
 	steps := []press{
-		{pageHarness, enter},
+		{pageHarness, tab},
 		{pageLaunch, "3"}, // whichever I'm in, tmux, T3 Code
 	}
 	if _, screen, err := atTerminal(t, append(steps, press{pageReview, ""}), "setup", "agents"); err == nil {
@@ -148,7 +149,7 @@ func TestSetupAsksWhereNewAgentsOpenWhenAnAppIsTheOnlyPlace(t *testing.T) {
 		t.Setenv(v, "")
 	}
 	path := useTempCLIConfig(t)
-	steps := []press{{pageHarness, enter}, {pageLaunch, "2"}, {pageReview, enter}} // whichever I'm in, T3 Code
+	steps := []press{{pageHarness, tab}, {pageLaunch, "2"}, {pageReview, enter}} // whichever I'm in, T3 Code
 	if _, screen, err := atTerminal(t, steps, "setup", "agents"); err != nil {
 		t.Fatalf("setup agents: %v\n%s", err, screen)
 	}
@@ -162,11 +163,11 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	server, token := orgToJoin(t)
 	_, screen, err := atTerminal(t, []press{
 		{pageWelcome, enter},
-		{pageShare, "2"},   // every agent on this machine
-		{pageAccept, esc},  // no: back to what to share
-		{pageShare, "1"},   // only the ones I add
-		{pageAccept, "3"},  // and nobody may message them
-		{pageStart, enter}, // or start agents here
+		{pageShare, "2"},  // every agent on this machine
+		{pageAccept, esc}, // no: back to what to share
+		{pageShare, "1"},  // only the ones I add
+		{pageAccept, "3"}, // and nobody may message them
+		{pageStart, tab},  // or start agents here
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "join", "--server", server, "--name", "laptop", token)
@@ -182,7 +183,7 @@ func TestSetupPagesEscGoesBackAStepAndCtrlCLeaves(t *testing.T) {
 	}
 
 	before := f.commands()
-	_, _, err = atTerminal(t, []press{{"Context Drop on laptop", enter}, {pageShare, "2"}, {pageAccept, enter}, {pageStart, enter}, {pageReview, ctrlC}}, "setup")
+	_, _, err = atTerminal(t, []press{{"Context Drop on laptop", enter}, {pageShare, "2"}, {pageAccept, enter}, {pageStart, tab}, {pageReview, ctrlC}}, "setup")
 	if err == nil || f.commands() != before || daemonArgsIn(t) != "--accept none" {
 		t.Fatalf("ctrl+c on the last look: err %v, daemon %q, ran:\n%s", err, daemonArgsIn(t), strings.TrimPrefix(f.commands(), before))
 	}
@@ -237,7 +238,7 @@ func TestSetupPagesOpenOnWhatTheMachineSharesNow(t *testing.T) {
 	}
 	before := f.commands()
 	// Enter on every page keeps what each opened on.
-	_, screen, err := atTerminal(t, []press{{"Context Drop on box", enter}, {pageShare, enter}, {pageAccept, enter}, {pageStart, enter}, {pageNoChange, enter}, {pageDone, enter}}, "setup")
+	_, screen, err := atTerminal(t, []press{{"Context Drop on box", enter}, {pageShare, enter}, {pageAccept, enter}, {pageStart, tab}, {pageNoChange, enter}, {pageDone, enter}}, "setup")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
@@ -261,9 +262,9 @@ func TestSetupPagesWithNoFolderCheckedShareOnlyAddedAgents(t *testing.T) {
 	_, screen, err := atTerminal(t, []press{
 		{"Context Drop on box", enter},
 		{pageShare, enter},         // opens on the folders it shares now
-		{pageFolders, tab + enter}, // ~/code, unchecked
+		{pageFolders, space + tab}, // ~/code, unchecked
 		{pageAccept, enter},
-		{pageStart, enter},
+		{pageStart, tab},
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "setup")
@@ -290,15 +291,15 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{pageWelcome, enter},
 		{pageShare, "1"},
 		{pageAccept, "3"},
-		{pageStart, enter},
-		{pageHarness, enter},
+		{pageStart, tab},
+		{pageHarness, tab},
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "join", "--server", server, "--name", "laptop", token)
 	if err != nil {
 		t.Fatalf("join: %v\n%s", err, screen)
 	}
-	if !strings.Contains(screen, "[ ] Messages without asking      for Claude Code sessions that run") {
+	if !strings.Contains(screen, "□ Messages without asking      for Claude Code sessions that run") {
 		t.Errorf("the page does not offer messages without asking, unchecked:\n%s", screen)
 	}
 	if strings.Contains(screen, change) || inbound() != "" || !strings.Contains(f.read(t, ".claude/settings.json"), claudeRules[0]) {
@@ -312,12 +313,12 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{"Context Drop on laptop", enter},
 		{pageShare, enter},
 		{pageAccept, "1"},
-		{pageStart, enter},
+		{pageStart, tab},
 		{pageHarness, esc},
 		{pageStart, esc},
 		{pageAccept, "3"},
-		{pageStart, enter},
-		{pageHarness, enter},
+		{pageStart, tab},
+		{pageHarness, tab},
 		{pageNoChange, enter},
 		{pageDone, enter},
 	}, "setup")
@@ -330,8 +331,8 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{"Context Drop on laptop", enter},
 		{pageShare, enter},
 		{pageAccept, "2"},
-		{pageStart, enter},
-		{pageHarness, down + down + down + down + tab + enter},
+		{pageStart, tab},
+		{pageHarness, down + down + down + down + space + tab},
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "setup")
@@ -344,8 +345,8 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 		{"Context Drop on laptop", enter},
 		{pageShare, enter},
 		{pageAccept, enter},
-		{pageStart, enter},
-		{pageHarness, enter},
+		{pageStart, tab},
+		{pageHarness, tab},
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "setup")
@@ -363,7 +364,7 @@ func TestSetupPagesOfferMessagesWithoutAskingOnAMachineThatTakesMessages(t *test
 // A machine without Claude Code is not asked: no other harness holds messages for its person.
 func TestSetupPagesAskAboutMessagesOnlyWhereClaudeCodeIs(t *testing.T) {
 	f := newFakeMachine(t, "darwin", "codex")
-	_, screen, err := atTerminal(t, []press{{pageHarness, enter}, {pageReview, enter}}, "setup", "agents")
+	_, screen, err := atTerminal(t, []press{{pageHarness, tab}, {pageReview, enter}}, "setup", "agents")
 	if err != nil {
 		t.Fatalf("setup agents: %v\n%s", err, screen)
 	}
@@ -402,67 +403,71 @@ func TestATallPageKeepsTheCursorAndTheKeysInView(t *testing.T) {
 	if n := strings.Count(drawn, "\n"); n > 16 {
 		t.Fatalf("drew %d lines on a terminal of 16", n)
 	}
-	for _, want := range []string{"❯ [ ] " + p.items[40].label, "Submit 0 Agents →", "tab toggle", "enter submit", "↑ more", "↓ more"} {
+	for _, want := range []string{"❯ □ " + p.items[40].label, "Submit 0 Agents →", "enter select", "tab submit", "↑ more", "↓ more"} {
 		if !strings.Contains(drawn, want) {
 			t.Errorf("the screen lacks %q:\n%s", want, drawn)
 		}
 	}
 }
 
-// tab checks and unchecks the line under the cursor, as space does, and enter submits the page from any
-// line. The page says what enter would submit, counting what is checked and not the options beside it.
-func TestACheckPageTogglesWithTabAndSaysWhatEnterSubmits(t *testing.T) {
+// enter checks and unchecks the line under the cursor, as space does, and tab submits the page from any
+// line. The page says what tab would submit, counting what is checked and not the options beside it.
+func TestACheckPageTogglesWithEnterAndSubmitsWithTab(t *testing.T) {
 	p := &checkPage{title: "Set Up Your Agents", noun: "Agent", items: []*checkItem{
 		{label: "Claude Code", checked: true},
 		{label: "Codex", checked: true},
 		{label: "Context Drop's tools", checked: true, uncounted: true},
 	}}
 	screen := func() string { return stripANSI(strings.Join(p.lines(80), "\n")) }
-	for _, want := range []string{"❯ [✓] Claude Code", "  [✓] Codex", "Submit 2 Agents →", "tab toggle", "enter submit"} {
+	for _, want := range []string{"❯ ■ Claude Code", "  ■ Codex", "Submit 2 Agents →  tab", "enter select", "tab submit"} {
 		if !strings.Contains(screen(), want) {
 			t.Errorf("the page lacks %q:\n%s", want, screen())
 		}
 	}
-	if n := p.key(keyPress{name: "tab"}); n != navStay || p.items[0].checked || p.cursor != 0 {
-		t.Fatalf("tab: nav %v, checked %v, cursor %d", n, p.items[0].checked, p.cursor)
+	if n := p.key(keyPress{name: "enter"}); n != navStay || p.items[0].checked || p.cursor != 0 {
+		t.Fatalf("enter: nav %v, checked %v, cursor %d", n, p.items[0].checked, p.cursor)
 	}
-	for _, want := range []string{"❯ [ ] Claude Code", "Submit 1 Agent →"} {
+	for _, want := range []string{"❯ □ Claude Code", "Submit 1 Agent →"} {
 		if !strings.Contains(screen(), want) {
-			t.Errorf("after tab the page lacks %q:\n%s", want, screen())
+			t.Errorf("after enter the page lacks %q:\n%s", want, screen())
 		}
 	}
 	if p.key(keyPress{text: " "}); !p.items[0].checked {
 		t.Error("space did not check the line again")
 	}
 	p.cursor = 2
-	if p.key(keyPress{name: "tab"}); p.items[2].checked || !strings.Contains(screen(), "Submit 2 Agents →") {
+	if p.key(keyPress{name: "enter"}); p.items[2].checked || !strings.Contains(screen(), "Submit 2 Agents →") {
 		t.Errorf("an option beside the list changed the count:\n%s", screen())
 	}
-	if n := p.key(keyPress{name: "enter"}); n != navNext || p.picked != -1 {
-		t.Errorf("enter: nav %v, picked %d", n, p.picked)
+	if n := p.key(keyPress{name: "tab"}); n != navNext || p.picked != -1 {
+		t.Errorf("tab: nav %v, picked %d", n, p.picked)
 	}
 }
 
-// A line that does something has no box, and tab and enter both do it without submitting the page.
-func TestACheckPageRunsAnActionLineOnTabAndEnter(t *testing.T) {
+// A line that does something has no box. enter and space do it without submitting the page, and tab
+// submits the page from there as from any line.
+func TestACheckPageRunsAnActionLineOnEnter(t *testing.T) {
 	p := &checkPage{title: "Which Folders?", noun: "Folder", cursor: 1, items: []*checkItem{
 		{label: "~/code", checked: true},
 		{label: "Add a folder…", action: true},
 	}}
 	screen := stripANSI(strings.Join(p.lines(80), "\n"))
-	for _, want := range []string{"  [✓] ~/code", "❯  +  Add a folder…", "Submit 1 Folder →", "enter add a folder"} {
+	for _, want := range []string{"  ■ ~/code", "❯ + Add a folder…", "Submit 1 Folder →", "enter add a folder", "tab submit"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the page lacks %q:\n%s", want, screen)
 		}
 	}
-	if strings.Contains(screen, "tab toggle") {
-		t.Errorf("the keys offer to toggle a line that has no box:\n%s", screen)
+	if strings.Contains(screen, "enter select") {
+		t.Errorf("the keys offer to select a line that has no box:\n%s", screen)
 	}
-	for _, k := range []keyPress{{name: "tab"}, {name: "enter"}} {
+	for _, k := range []keyPress{{text: " "}, {name: "enter"}} {
 		p.picked = -1
 		if n := p.key(k); n != navNext || p.picked != 1 {
 			t.Errorf("%+v on the action line: nav %v, picked %d", k, n, p.picked)
 		}
+	}
+	if n := p.key(keyPress{name: "tab"}); n != navNext || p.picked != -1 {
+		t.Errorf("tab on the action line: nav %v, picked %d", n, p.picked)
 	}
 }
 
@@ -480,16 +485,16 @@ func TestATallPageKeepsOneBlankLineAboveWhatEnterSubmits(t *testing.T) {
 		ui.draw()
 		var lines []string
 		for _, l := range strings.Split(stripANSI(screen.String()), "\n") {
-			lines = append(lines, strings.TrimSpace(l))
+			lines = append(lines, strings.Trim(l, "│ \r")) // less the frame's sides
 		}
 		return lines
 	}
 	for _, c := range []struct {
 		cursor int
 		above  string
-	}{{0, "↓ more"}, {15, "↓ more"}, {29, "[ ] agent-29"}} {
+	}{{0, "↓ more"}, {15, "↓ more"}, {29, "□ agent-29"}} {
 		lines := draw(c.cursor)
-		at := slices.Index(lines, "Submit 0 Agents →")
+		at := slices.Index(lines, "Submit 0 Agents →  tab")
 		if at < 2 || lines[at-1] != "" || !strings.HasSuffix(lines[at-2], c.above) {
 			t.Errorf("with the cursor on line %d, above what enter submits is %q, then %q; want %q, then a blank line:\n%s",
 				c.cursor, lines[max(at-2, 0)], lines[max(at-1, 0)], c.above, strings.Join(lines, "\n"))
@@ -509,7 +514,7 @@ func TestACheckPagePartsAnActionLineFromTheChecklist(t *testing.T) {
 		lines = append(lines, strings.TrimSpace(stripANSI(l)))
 	}
 	screen := strings.Join(lines, "\n")
-	if !strings.Contains(screen, "[ ] ~/work\n\n+  Add a folder…\n\nSubmit 1 Folder →") {
+	if !strings.Contains(screen, "□ ~/work\n\n+ Add a folder…\n\nSubmit 1 Folder →") {
 		t.Errorf("the action line is not set apart:\n%s", screen)
 	}
 }
@@ -532,7 +537,7 @@ func TestAShortTerminalStillShowsTheLineUnderTheCursor(t *testing.T) {
 			if n := strings.Count(drawn, "\n"); n > rows {
 				t.Errorf("on %d rows with the cursor on line %d, drew %d lines", rows, cursor, n)
 			}
-			for _, want := range []string{fmt.Sprintf("❯ [ ] agent-%02d", cursor), "enter submit"} {
+			for _, want := range []string{fmt.Sprintf("❯ □ agent-%02d", cursor), "tab submit"} {
 				if !strings.Contains(drawn, want) {
 					t.Errorf("on %d rows with the cursor on line %d, the screen lacks %q:\n%s", rows, cursor, want, drawn)
 				}
@@ -559,16 +564,16 @@ func TestAddAgentsSaysHowManyItChangesAndTakesOffWhatIsUnchecked(t *testing.T) {
 		{"Context Drop on box", enter},
 		{pageShare, enter},
 		{pageAccept, enter},
-		{pageStart, enter},
+		{pageStart, tab},
 		{pageNoChange, enter},
-		{"Add Agents to acme?", tab + down + tab + enter}, // tab on both: one comes off, the other goes on
+		{"Add Agents to acme?", space + down + space + tab}, // space on both: one comes off, the other goes on
 		{pageDone, enter},
 	}, "setup")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, screen)
 	}
 	page := screen[strings.Index(screen, "Add Agents to acme?"):]
-	for _, want := range []string{"Save 0 Changes →", "Save 1 Change →", "Save 2 Changes →", "enter save",
+	for _, want := range []string{"Save 0 Changes →", "Save 1 Change →", "Save 2 Changes →", "tab save",
 		"Shared " + other + " with acme", "Took " + before + " off acme's network"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the screen lacks %q:\n%s", want, page)
@@ -609,7 +614,7 @@ func TestSetupPagesPickWhoMayStartAgentsHere(t *testing.T) {
 		{pageWelcome, enter},
 		{pageShare, "1"},
 		{pageAccept, "3"}, // nobody may message it, which says nothing about starting agents
-		{pageStart, down + down + tab + enter},
+		{pageStart, down + down + space + tab},
 		{pageReview, enter},
 		{pageDone, enter},
 	}, "join", "--server", srv.URL, "--name", "laptop", token)
