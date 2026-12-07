@@ -57,7 +57,7 @@ terraform apply plan
 
 ## Persistent agents
 
-With `worker_image` given and the secret `context-drop-agents-worker-token` made, a second service, `context-drop-agents-worker`, runs pi-durable for the persistent agents, and the public server is told its address. The worker has an identity of its own with no access to the database or the bucket; only the public server's service account may call it. It keeps nothing a persistent agent needs, so `worker_min_instances` and `worker_max_instances` set only how fast it answers and how much it can take at once. Without the image or the secret, persistent agents are off.
+With `worker_image` given and the secret `context-drop-agents-worker-token` made, a second service, `context-drop-agents-worker`, runs pi-durable for the persistent agents, and the public server is told its address. The worker has an identity of its own with no access to the database or the bucket; only the public server's service account may call it. It keeps nothing a persistent agent needs, so `worker_min_instances` and `worker_max_instances` set only how fast it answers and how much it can take at once. None stay up by default: the first message after a quiet spell waits a few seconds for one to start. Without the image or the secret, persistent agents are off.
 
 ## Rollback
 

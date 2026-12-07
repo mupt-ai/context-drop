@@ -40,9 +40,9 @@ variable "worker_service_name" {
 }
 
 variable "worker_min_instances" {
-  description = "How many workers stay up."
+  description = "How many workers stay up with nothing to do. None by default: a worker keeps nothing, and a message to a persistent agent starts one in a few seconds."
   type        = number
-  default     = 1
+  default     = 0
 }
 
 variable "worker_max_instances" {
