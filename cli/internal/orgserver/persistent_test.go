@@ -144,10 +144,10 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Org, Persistent, ID, Text, API, Token, Key, System string
-		Model                                              struct{ Provider, Model string }
-		Tools                                              []struct{ Name string }
-		Computer                                           *computer
+		Org, Agent, ID, Text, API, Token, Key, System string
+		Model                                         struct{ Provider, Model string }
+		Tools                                         []struct{ Name string }
+		Computer                                      *computer
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -165,7 +165,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusOK, struct{}{})
 	case "/v1/computer/kill":
 		f.mu.Lock()
-		f.killed = append(f.killed, in.Persistent+" in "+in.Key)
+		f.killed = append(f.killed, in.Agent+" in "+in.Key)
 		f.mu.Unlock()
 		send(http.StatusOK, struct{}{})
 	case "/v1/read":

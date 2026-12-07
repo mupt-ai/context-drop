@@ -46,13 +46,9 @@ type modelSpec struct {
 	BaseURL  string `json:"base_url,omitempty"`
 }
 
-func specOf(m Model) modelSpec {
-	return modelSpec{Provider: m.Provider, Model: m.Model, BaseURL: m.BaseURL}
-}
-
 type turnRequest struct {
-	Org        string `json:"org"`
-	Persistent string `json:"persistent"`
+	Org   string `json:"org"`
+	Agent string `json:"agent"`
 	// ID names the message: one sent twice runs once.
 	ID   string `json:"id"`
 	Text string `json:"text"`
@@ -192,7 +188,7 @@ func (e *Ext) check(ctx context.Context, m Model, key string) error {
 	var res struct {
 		Failed string `json:"failed"`
 	}
-	err := e.worker(ctx, "check", map[string]any{"model": specOf(m), "key": key}, &res)
+	err := e.worker(ctx, "check", map[string]any{"model": modelSpec(m), "key": key}, &res)
 	switch {
 	case ctx.Err() != nil:
 		return errors.New("the model did not answer within 90 seconds")
@@ -212,7 +208,7 @@ func (e *Ext) forgetWorker(org, name string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = e.worker(ctx, "forget", map[string]string{"org": org, "persistent": name}, nil)
+	_ = e.worker(ctx, "forget", map[string]string{"org": org, "agent": name}, nil)
 }
 
 // turn gives the persistent agent one message and waits for the worker to finish it. It returns why the model could
@@ -228,8 +224,8 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return err.Error(), nil
 	}
-	req := turnRequest{Org: r.org, Persistent: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
-		Model: specOf(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
+	req := turnRequest{Org: r.org, Agent: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
+		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
 	if st.Sandbox {
 		// Without the key its computer's tools fail, and tell the model why.
 		e2b, err := r.e.e2bKey(st)
@@ -270,7 +266,7 @@ func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message
 			Failed bool      `json:"failed"`
 		} `json:"entries"`
 	}
-	req := map[string]any{"org": r.org, "persistent": r.name, "api": r.e.api(), "token": token, "model": specOf(model), "limit": 400}
+	req := map[string]any{"org": r.org, "agent": r.name, "api": r.e.api(), "token": token, "model": modelSpec(model), "limit": 400}
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}

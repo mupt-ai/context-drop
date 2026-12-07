@@ -88,7 +88,7 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 				}
 				var res pool.SlackReadResult
 				if err := c.Post(cmd.Context(), "slack/read", map[string]any{"target": ch, "limit": 1}, &res); err != nil {
-					return in, fmt.Errorf("Slack channel %s: %w", ch, err)
+					return in, fmt.Errorf("channel %s on Slack: %w", ch, err)
 				}
 				in.Channels, in.ChannelNames = append(in.Channels, res.Channel), append(in.ChannelNames, ch)
 			}

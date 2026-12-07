@@ -53,5 +53,8 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: agents-worker
 
+      - run: npm run check
+        working-directory: agents-worker
+
       - run: npm test
         working-directory: agents-worker

@@ -15,8 +15,9 @@ Every call but `/health` carries `X-Agents-Token`, which must equal `AGENTS_WORK
 
 ```sh
 npm ci
-AGENTS_WORKER_TOKEN=secret node src/server.mjs     # listens on $PORT, default 8080
+AGENTS_WORKER_TOKEN=secret node src/server.ts     # listens on $PORT, default 8080
 npm test                                          # E2B_API_KEY=… runs the test against a real sandbox too
+npm run check                                     # typecheck (tsc); Node runs the .ts files as they are
 ```
 
 | Variable | Default | |
@@ -25,4 +26,4 @@ npm test                                          # E2B_API_KEY=… runs the tes
 | `PORT` | `8080` | |
 | `AGENTS_WORKER_DIR` | `/tmp/agents-worker` | where an instance keeps its copy of logs |
 
-Files: `src/server.mjs` (the API), `src/session.mjs` (a message and a read), `src/store.mjs` (pi-durable's storage over the server's log), `src/computer.mjs` (a persistent agent's E2B sandbox), `src/models.mjs`, `src/schema.mjs`. Needs Node 24 (`node:sqlite`).
+Files: `src/server.ts` (the API), `src/session.ts` (a message and a read), `src/store.ts` (pi-durable's storage over the server's log), `src/computer.ts` (a persistent agent's E2B sandbox), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24 (`node:sqlite`).

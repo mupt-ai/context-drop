@@ -1,10 +1,10 @@
-// Package persistent agent gives an org persistent agents: agents that are always there, on the server rather than
+// Package persistent gives an org persistent agents: agents that are always there, on the server rather than
 // on anyone's computer. An org has none until someone makes one.
 //
 // A persistent agent works for the org or for one person. Whoever makes it chooses what it is given: the
 // machines whose agents it reads and messages, whether it messages anyone in the org or only its person,
 // the Slack channels it posts in and reads, its tools, and whether it has a computer of its own (an E2B
-// sandbox). Each thinks by calling its model's API itself (see loop.go), as one more agent in the
+// sandbox). Each thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
 // org, `agent-<name>/pi-…`, listed, read, and messaged like any other. What people say to the org's
 // Slack app goes to one: a DM to the person's own persistent agent when they have one, and anything else to the
 // org's front persistent agent. It reaches the org only through its tools, each checked here against what it was
@@ -526,7 +526,7 @@ func (e *Ext) unhost(org, name string) {
 	case errors.Is(err, errNoAgent):
 		e.host.Unhost(org, Machine(name))
 	case err != nil:
-		e.host.Log().Warn("persistent agent: a removed persistent agent may still be listed", "org", org, "persistent", name, "err", err)
+		e.host.Log().Warn("persistent agent: a removed persistent agent may still be listed", "org", org, "agent", name, "err", err)
 	}
 }
 
@@ -536,11 +536,11 @@ func (e *Ext) throwAway(org string, c persistent) {
 	key, err := e.e2bKey(c)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err = e.worker(ctx, "computer/kill", map[string]string{"org": org, "persistent": c.Name, "key": key}, nil)
+		err = e.worker(ctx, "computer/kill", map[string]string{"org": org, "agent": c.Name, "key": key}, nil)
 		cancel()
 	}
 	if err != nil {
-		e.host.Log().Warn("persistent agent: its computer was not thrown away", "org", org, "persistent", c.Name, "err", err)
+		e.host.Log().Warn("persistent agent: its computer was not thrown away", "org", org, "agent", c.Name, "err", err)
 	}
 }
 

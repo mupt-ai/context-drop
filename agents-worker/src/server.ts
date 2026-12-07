@@ -1,0 +1,107 @@
+// The agents' worker: pi-durable behind a small HTTP API, for the org server to call. It serves every org's agents and
+// keeps nothing they need (see session.ts), so any number of instances can run, and it can stop at any time.
+//
+//   POST /v1/turn   {org, agent, id, text, api, token, model, key, system, tools, computer?} → {failed?}
+//   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
+//   POST /v1/check  {model, key}                                                             → {failed?}
+//   POST /v1/forget {org, agent}
+//   POST /v1/computer/kill {org, agent, key}
+//   GET  /health
+//
+// Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
+// org server for the agent: its log, and its tools. computer is {key, template?}: the E2B account the agent's own
+// computer is in, for an agent that has one (computer.ts).
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { kill } from "./computer.ts";
+import { check, forget, read, turn } from "./session.ts";
+import { Written } from "./store.ts";
+import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
+import { messageOf } from "./util.ts";
+
+const secret = process.env.AGENTS_WORKER_TOKEN ?? "";
+if (!secret) {
+	process.stderr.write("AGENTS_WORKER_TOKEN is not set: the worker takes calls only from a server that has it.\n");
+	process.exit(1);
+}
+
+const maxBody = 4 << 20;
+
+class HttpError extends Error {
+	status: number;
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+	}
+}
+
+function allowed(header: string | string[] | undefined) {
+	const given = Buffer.from(String(header ?? ""));
+	const want = Buffer.from(secret);
+	return given.length === want.length && timingSafeEqual(given, want);
+}
+
+async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+	let size = 0;
+	const parts: Buffer[] = [];
+	for await (const chunk of req as AsyncIterable<Buffer>) {
+		size += chunk.length;
+		if (size > maxBody) throw new HttpError(413, "too large");
+		parts.push(chunk);
+	}
+	try {
+		return JSON.parse(Buffer.concat(parts).toString("utf8") || "{}");
+	} catch {
+		throw new HttpError(400, "not JSON");
+	}
+}
+
+const reply = (res: ServerResponse, status: number, value: object) => {
+	const raw = JSON.stringify(value);
+	res.writeHead(status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(raw) });
+	res.end(raw);
+};
+
+// need is the request as T, or a 400 for one that lacks a field.
+function need<T>(req: Record<string, unknown>, ...fields: (keyof T & string)[]): T {
+	if (!fields.every((f) => (f === "model" ? req.model : typeof req[f] === "string" && req[f]))) throw new HttpError(400, "missing fields");
+	return req as T;
+}
+
+const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal) => Promise<object>> = {
+	"/v1/turn": async (req, signal) => ({ failed: await turn(need<TurnRequest>(req, "org", "agent", "id", "text", "api", "token", "key", "model"), signal) }),
+	"/v1/read": async (req) => ({ entries: await read(need<ReadRequest>(req, "org", "agent", "api", "token", "model")) }),
+	"/v1/check": async (req) => ({ failed: await check(need<CheckRequest>(req, "key", "model")) }),
+	"/v1/forget": async (req) => {
+		const { org, agent } = need<Agent>(req, "org", "agent");
+		forget(org, agent);
+		return {};
+	},
+	"/v1/computer/kill": async (req) => {
+		await kill(need<Agent & { key: string }>(req, "org", "agent", "key"));
+		return {};
+	},
+};
+
+export const server = createServer(async (req, res) => {
+	if (req.method === "GET" && req.url === "/health") return reply(res, 200, { ok: true });
+	if (!allowed(req.headers["x-agents-token"])) return reply(res, 401, { error: "unauthorized" });
+	const route = req.method === "POST" && req.url ? routes[req.url] : undefined;
+	if (!route) return reply(res, 404, { error: "not found" });
+	// A caller that hangs up stops what it asked for; the log holds how far it got.
+	const stopped = new AbortController();
+	res.on("close", () => !res.writableEnded && stopped.abort());
+	try {
+		reply(res, 200, await route(await body(req), stopped.signal));
+	} catch (error) {
+		if (stopped.signal.aborted) return;
+		const written = error instanceof Written;
+		reply(res, error instanceof HttpError ? error.status : written ? 409 : 500, { error: messageOf(error), written });
+	}
+});
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+	const port = Number(process.env.PORT ?? 8080);
+	server.listen(port, () => process.stderr.write(`agents worker listening on :${port}\n`));
+	process.on("SIGTERM", () => server.close(() => process.exit(0)));
+}

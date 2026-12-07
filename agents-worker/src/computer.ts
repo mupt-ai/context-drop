@@ -1,10 +1,15 @@
-// A persistent agent's computer: an E2B sandbox that is its alone, with bash and files, kept between messages.
+// An agent's computer: an E2B sandbox that is its alone, with bash and files, kept between messages.
 //
-// The worker keeps no record of which sandbox is whose. Each is made with the org and the persistent agent in its
+// The worker keeps no record of which sandbox is whose. Each is made with the org and the agent in its
 // metadata and found by them again, so any instance reaches it, and E2B pauses it when it sits idle (its
 // files and memory kept) and resumes it when it is connected to.
 import { createHash } from "node:crypto";
-import { CommandExitError, NotFoundError, Sandbox, TimeoutError } from "e2b";
+import { CommandExitError, NotFoundError, Sandbox, type SandboxInfo, TimeoutError } from "e2b";
+import type { Agent, Computer } from "./types.ts";
+import { exclusive, messageOf } from "./util.ts";
+
+/** Which computer a call is for: the agent, and the E2B account and template it is in. */
+export type Who = Agent & Computer;
 
 // IDLE is how long a computer runs with nothing to do before E2B pauses it.
 const IDLE = 10 * 60_000;
@@ -19,42 +24,33 @@ const HOME = "/home/user";
 // The tools that run here, not on the org server.
 export const TOOLS = ["bash", "read_file", "write_file"];
 
-const tagsOf = ({ org, persistent }) => ({ "context-drop-org": org, "context-drop-agent": persistent });
+const tagsOf = ({ org, agent }: Agent) => ({ "context-drop-org": org, "context-drop-agent": agent });
 
-// known remembers the sandbox this instance last used for a persistent agent, which a listing may not show yet just
+// known remembers the sandbox this instance last used for an agent, which a listing may not show yet just
 // after it is made.
-const known = new Map();
-const keyOf = (who) => createHash("sha256").update(`${who.key}\0${who.org}\0${who.persistent}`).digest("hex");
+const known = new Map<string, string>();
+const keyOf = (who: Who) => createHash("sha256").update(`${who.key}\0${who.org}\0${who.agent}`).digest("hex");
 
-async function find(who) {
+async function find(who: Who): Promise<string[]> {
 	const pages = Sandbox.list({ apiKey: who.key, query: { metadata: tagsOf(who), state: ["running", "paused"] } });
-	const found = [];
+	const found: SandboxInfo[] = [];
 	while (pages.hasNext) found.push(...(await pages.nextItems()));
 	// The oldest is the one its files are on, should two ever have been made.
-	return found.sort((a, b) => a.startedAt - b.startedAt).map((s) => s.sandboxId);
+	return found.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime()).map((s) => s.sandboxId);
 }
 
-// open returns a persistent agent's computer, running: resumed when E2B paused it, and made when it has none. alive
+// open returns an agent's computer, running: resumed when E2B paused it, and made when it has none. alive
 // is how long it must stay up for what is about to run on it. Every instance takes the oldest E2B lists
 // that is still there, so all of them use the same one; the one this instance made comes after those, for
 // while E2B does not list it yet. E2B goes on listing a killed sandbox for a few seconds, which connecting
 // finds gone.
-// The server gives a persistent agent one message at a time, and an instance opens a persistent agent's computer for one call
+// The server gives an agent one message at a time, and an instance opens an agent's computer for one call
 // at a time, so two are not made at once.
-function open(who, alive) {
+function open(who: Who, alive: number): Promise<Sandbox> {
 	return exclusive(keyOf(who), () => opening(who, alive));
 }
 
-const chains = new Map();
-function exclusive(key, work) {
-	const run = (chains.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
-	const tail = run.catch(() => {});
-	chains.set(key, tail);
-	tail.then(() => chains.get(key) === tail && chains.delete(key));
-	return run;
-}
-
-async function opening(who, alive) {
+async function opening(who: Who, alive: number): Promise<Sandbox> {
 	const opts = { apiKey: who.key, timeoutMs: IDLE + alive };
 	const key = keyOf(who);
 	const ids = await find(who);
@@ -66,31 +62,31 @@ async function opening(who, alive) {
 			known.set(key, id);
 			return box;
 		} catch (error) {
-			if (!(error instanceof NotFoundError)) throw new Error(`your computer did not start: ${error.message}`);
+			if (!(error instanceof NotFoundError)) throw new Error(`your computer did not start: ${messageOf(error)}`);
 			if (id === known.get(key)) known.delete(key);
 		}
 	}
 	try {
-		const make = { ...opts, metadata: tagsOf(who), lifecycle: { onTimeout: "pause" } };
+		const make = { ...opts, metadata: tagsOf(who), lifecycle: { onTimeout: "pause" as const } };
 		const box = await (who.template ? Sandbox.create(who.template, make) : Sandbox.create(make));
 		known.set(key, box.sandboxId);
 		return box;
 	} catch (error) {
-		throw new Error(`you have no computer: ${error.message}`);
+		throw new Error(`you have no computer: ${messageOf(error)}`);
 	}
 }
 
-// kill throws a persistent agent's computer away, files and all: every sandbox made for it in this account, and the
+// kill throws an agent's computer away, files and all: every sandbox made for it in this account, and the
 // one this instance made, which E2B may not list yet.
 // It waits for a call opening the computer to finish, so one made meanwhile is killed too.
-export function kill(who) {
+export function kill(who: Who): Promise<void> {
 	const key = keyOf(who);
 	return exclusive(key, async () => {
-		const ids = new Set([known.get(key), ...(await find(who))].filter(Boolean));
-		const failed = [];
+		const ids = new Set([known.get(key), ...(await find(who))].filter((id): id is string => Boolean(id)));
+		const failed: string[] = [];
 		for (const id of ids) {
 			// Killing one that is already gone is not an error.
-			await Sandbox.kill(id, { apiKey: who.key }).catch((error) => failed.push(`${id}: ${error.message}`));
+			await Sandbox.kill(id, { apiKey: who.key }).catch((error) => failed.push(`${id}: ${messageOf(error)}`));
 		}
 		known.delete(key);
 		if (failed.length) throw new Error(`not thrown away: ${failed.join("; ")}`);
@@ -102,7 +98,7 @@ function tail() {
 	let text = "";
 	let cut = false;
 	return {
-		add(chunk) {
+		add(chunk: string) {
 			text += chunk;
 			if (text.length > OUT) {
 				text = text.slice(-OUT);
@@ -118,20 +114,28 @@ function tail() {
 	};
 }
 
-const ended = (s) => (s === "" || s.endsWith("\n") ? s : `${s}\n`);
-const quote = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
+const ended = (s: string) => (s === "" || s.endsWith("\n") ? s : `${s}\n`);
+const quote = (s: unknown) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 
-async function bash(box, { command, cwd, timeout_seconds }, limit, signal) {
+export interface Args {
+	command?: string;
+	cwd?: string;
+	timeout_seconds?: number;
+	path?: string;
+	content?: string;
+}
+
+async function bash(box: Sandbox, { command, cwd }: Args, limit: number, signal?: AbortSignal): Promise<string> {
 	const out = tail();
 	const err = tail();
 	let last = "";
 	try {
-		const res = await box.commands.run(command, {
+		const res = await box.commands.run(command ?? "", {
 			cwd: cwd || HOME,
 			timeoutMs: limit * 1000,
 			requestTimeoutMs: 0,
-			onStdout: (d) => out.add(d),
-			onStderr: (d) => err.add(d),
+			onStdout: (d: string) => out.add(d),
+			onStderr: (d: string) => err.add(d),
 			signal,
 		});
 		last = `exit code ${res.exitCode}\n`;
@@ -148,13 +152,13 @@ async function bash(box, { command, cwd, timeout_seconds }, limit, signal) {
 	);
 }
 
-async function readFile(box, { path }, signal) {
-	const stream = await box.files.read(path, { format: "stream", signal }).catch(async (error) => {
+async function readFile(box: Sandbox, { path = "" }: Args, signal?: AbortSignal): Promise<string> {
+	const stream = await box.files.read(path, { format: "stream", signal }).catch(async (error: unknown) => {
 		if (error instanceof NotFoundError) throw new Error(`there is no file at ${path}`);
 		throw error;
 	});
 	// One byte more than is returned says whether the file goes on; the rest is not downloaded.
-	const parts = [];
+	const parts: Uint8Array[] = [];
 	let size = 0;
 	const reader = stream.getReader();
 	try {
@@ -172,16 +176,16 @@ async function readFile(box, { path }, signal) {
 	return `${Buffer.from(data.subarray(0, FILE_MAX)).toString("utf8")}\n(the file goes on past ${FILE_MAX} bytes; read the rest with bash)`;
 }
 
-async function writeFile(box, { path, content }, signal) {
+async function writeFile(box: Sandbox, { path = "", content = "" }: Args, signal?: AbortSignal): Promise<string> {
 	const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 	if (dir) await box.commands.run(`mkdir -p ${quote(dir)}`, { cwd: HOME, signal });
 	await box.files.write(path, content, { signal });
 	return `wrote ${Buffer.byteLength(content)} bytes to ${path}`;
 }
 
-// run is one call of a tool on a persistent agent's computer. who is {org, persistent, key, template}, or {error} when the
+// run is one call of a tool on an agent's computer. who is {org, agent, key, template}, or {error} when the
 // server could not give the computer's key.
-export async function run(who, tool, args, signal) {
+export async function run(who: Who, tool: string, args: Args | undefined, signal?: AbortSignal): Promise<string> {
 	if (who.error) throw new Error(`your computer is not available: ${who.error}`);
 	const a = args ?? {};
 	if (tool === "bash" && !String(a.command ?? "").trim()) throw new Error("the command is empty");

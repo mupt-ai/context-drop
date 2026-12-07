@@ -1,16 +1,21 @@
-// The model a persistent agent thinks with. The key comes with each request and is held for that request only: the
+// The model an agent thinks with. The key comes with each request and is held for that request only: the
 // worker serves many orgs, so none can come from its environment.
 import * as ai from "@earendil-works/pi-ai";
+import type { Model } from "./types.ts";
 
-const PROVIDERS = {
+const PROVIDERS: Record<string, string> = {
 	anthropic: "ANTHROPIC_API_KEY",
 	openai: "OPENAI_API_KEY",
 	google: "GEMINI_API_KEY",
 	openrouter: "OPENROUTER_API_KEY",
 };
 
-export async function openModels({ provider, model, base_url }, key) {
+// selection is the model as pi-durable's agent choices name it.
+export const selection = ({ provider, model }: Model) => ({ provider, modelId: model });
+
+export async function openModels({ provider, model, base_url }: Model, key: string) {
 	if (provider === "custom") {
+		if (!base_url) throw new Error("a custom model needs a base URL");
 		// Any OpenAI-compatible endpoint the org or the server named.
 		const models = ai.createModels();
 		const { openAICompletionsApi } = await import("@earendil-works/pi-ai/api/openai-completions.lazy");

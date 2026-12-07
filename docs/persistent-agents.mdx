@@ -117,7 +117,7 @@ Any number of workers can run; the more persistent agents and messages, the more
 
 A worker whose address ends in `.run.app` is called with the server's Google identity, so on Cloud Run only its service account may call it.
 
-To try one on a machine: `cd agents-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.mjs`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. The worker's image is `agents-worker/Dockerfile`.
+To try one on a machine: `cd agents-worker && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. The worker's image is `agents-worker/Dockerfile`.
 
 ## The server's side
 

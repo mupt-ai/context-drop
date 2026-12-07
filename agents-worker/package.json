@@ -6,8 +6,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "test": "node --test \"test/*.test.mjs\""
+    "start": "node src/server.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "tsc"
   },
   "dependencies": {
     "@earendil-works/chord": "1.7.0",
@@ -15,5 +16,9 @@
     "@earendil-works/pi-durable": "1.7.0",
     "@earendil-works/pi-schema": "1.7.0",
     "e2b": "2.63.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
   }
 }

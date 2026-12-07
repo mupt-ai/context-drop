@@ -282,7 +282,7 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	}
 	e.forget(c.Org)
 	e.host.Connection(r, c.Org, c.Machine, "Persistent agent "+in.Name, model.Provider+" "+model.Model, true)
-	e.host.Log().Info("persistent agent made", "org", c.Org, "persistent", in.Name, "personal", in.Personal, "by", c.Machine)
+	e.host.Log().Info("persistent agent made", "org", c.Org, "agent", in.Name, "personal", in.Personal, "by", c.Machine)
 	e.wake()
 	e.waitRunning(r.Context(), c.Org, in.Name, 5*time.Second)
 	e.answer(w, c.Org, in.Name)

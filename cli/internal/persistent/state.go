@@ -147,7 +147,7 @@ func (e *Ext) change(org string, fn func(*orgState) error) error {
 
 // logName is the log a persistent agent's conversation is kept in, apart from the org's state so that reading its
 // persistent agents does not read their conversations.
-func logName(persistent string) string { return Name + "-log/" + persistent }
+func logName(name string) string { return Name + "-log/" + name }
 
 // forgetSession deletes a persistent agent's conversation.
 func (e *Ext) forgetSession(org, name string) error {

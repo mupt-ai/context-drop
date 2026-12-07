@@ -73,7 +73,7 @@ func (r *runner) run(ctx context.Context) {
 			if err == nil {
 				r.serve(hctx, h)
 			} else if !errors.Is(err, extensions.ErrHeld) {
-				r.e.host.Log().Warn("persistent agent", "org", r.org, "persistent", r.name, "err", err)
+				r.e.host.Log().Warn("persistent agent", "org", r.org, "agent", r.name, "err", err)
 			}
 		}
 		stop()
@@ -206,7 +206,7 @@ func (r *runner) started(j job) (int, error) {
 	return tries, err
 }
 
-func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "persistent", r.name) }
+func (r *runner) log() *slog.Logger { return r.e.host.Log().With("org", r.org, "agent", r.name) }
 
 func (r *runner) unqueue(j job) {
 	r.mu.Lock()
