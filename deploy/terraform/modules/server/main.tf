@@ -6,6 +6,13 @@ resource "google_cloud_run_v2_service" "this" {
   location = var.location
   ingress  = var.public ? "INGRESS_TRAFFIC_ALL" : "INGRESS_TRAFFIC_INTERNAL_ONLY"
 
+  # How many instances is the template's to say (below). Cloud Run reports this block with zeros all the
+  # same, so it is written out: left unsaid, every plan would show it as a change.
+  scaling {
+    min_instance_count    = 0
+    manual_instance_count = 0
+  }
+
   template {
     service_account                  = var.service_account
     timeout                          = "3600s"
