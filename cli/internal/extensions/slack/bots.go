@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/chief"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -76,6 +77,8 @@ type BotsRequest struct {
 	NewName string `json:"new_name,omitempty"`
 	// Agent is machine/session, or a session on the calling machine.
 	Agent string `json:"agent,omitempty"`
+	// Chief names a chief of staff instead: its ID never changes, so the bot never needs restarting.
+	Chief string `json:"chief,omitempty"`
 }
 
 // BotsResult is what an operation returns.
@@ -279,7 +282,10 @@ func (e *Ext) enableBots(ctx context.Context, c extensions.Caller, in BotsReques
 }
 
 // agentID turns a request's agent into an org agent ID: machine/session, or a session on the caller's machine.
-func agentID(c extensions.Caller, a string) (string, error) {
+func agentID(c extensions.Caller, a, chiefName string) (string, error) {
+	if chiefName = strings.TrimSpace(chiefName); chiefName != "" {
+		return chief.AgentID(c.Org, chiefName), nil
+	}
 	a = strings.TrimSpace(a)
 	if a == "" {
 		return "", nil
@@ -309,7 +315,7 @@ func (e *Ext) createBot(ctx context.Context, c extensions.Caller, in BotsRequest
 	if err != nil {
 		return BotView{}, err
 	}
-	agent, err := agentID(c, in.Agent)
+	agent, err := agentID(c, in.Agent, in.Chief)
 	if err != nil {
 		return BotView{}, err
 	}
@@ -452,7 +458,7 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 }
 
 func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
-	agent, err := agentID(c, in.Agent)
+	agent, err := agentID(c, in.Agent, in.Chief)
 	if err != nil {
 		return err
 	}
@@ -592,6 +598,12 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	}
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
+	}
+	// A chief posts only where it was given, through its bot as through the app.
+	if machine, _, ok := pool.SplitID(agent); ok {
+		if err := e.host.MayReach(org, machine, e.reachOf(org, conv, false)); err != nil {
+			return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
+		}
 	}
 	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
 	if conv.thread != "" {
@@ -762,5 +774,8 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 			return
 		}
 		notice("Not delivered to `" + b.Agent + "` (" + perr.Message + ").")
+		return
 	}
+	// A chief may answer where it was asked, once the message is its own.
+	e.host.Reached(org, b.Agent, ev.Channel)
 }

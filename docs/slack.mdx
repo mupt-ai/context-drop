@@ -28,7 +28,10 @@ cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | --- | --- |
 | A reply in a thread an agent started or posted in | Pushed to every agent in that thread, as its next prompt |
 | A DM to the app | Pushed to the agent that last messaged that person |
+| A message that mentions the app, where no agent is waiting | The person is told no agent is waiting |
 | Anything else in a channel | Never pushed. Agents pull it with `slack read` (or the `slack_read` tool, listed while the org is connected) |
+
+With a [chief of staff](/chief-of-staff), the app has someone to answer for it: a DM outside an agent's thread goes to the person's own chief, or else the org's, and so does a mention where no agent is waiting. The chief answers as the app.
 
 Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 

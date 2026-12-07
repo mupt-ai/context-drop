@@ -36,7 +36,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 		return agent
 	}
 	var noOpen bool
-	var agent, token, refresh string
+	var agent, chiefName, token, refresh string
 
 	enable := &cobra.Command{
 		Use:   "enable",
@@ -77,7 +77,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 		Short: "Make a bot for an agent (default: the agent running this) and install it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := do(cmd, BotsRequest{Op: "create", Name: args[0], Agent: caller(cmd, agent)})
+			out, err := do(cmd, BotsRequest{Op: "create", Name: args[0], Agent: caller(cmd, agent), Chief: chiefName})
 			if err != nil {
 				return err
 			}
@@ -95,6 +95,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 		},
 	}
 	create.Flags().StringVar(&agent, "agent", "", "the agent it speaks for: machine/session, or a session here")
+	create.Flags().StringVar(&chiefName, "chief", "", "a chief of staff it speaks for, instead of an agent session")
 	create.Flags().BoolVar(&noOpen, "no-open", false, "print the install link without opening it")
 
 	install := &cobra.Command{
@@ -123,7 +124,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 					req.NewName = args[1]
 				}
 				if op == "restart" {
-					req.Agent = caller(cmd, agent)
+					req.Agent, req.Chief = caller(cmd, agent), chiefName
 				}
 				if _, err := do(cmd, req); err != nil {
 					return err
@@ -136,6 +137,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 	}
 	restart := simple("restart NAME", "Bring a bot back, bound to an agent (default: the agent running this)", "restart", 1, "Restarted %s.")
 	restart.Flags().StringVar(&agent, "agent", "", "the agent it speaks for: machine/session, or a session here")
+	restart.Flags().StringVar(&chiefName, "chief", "", "a chief of staff it speaks for")
 
 	list := &cobra.Command{
 		Use:   "list",

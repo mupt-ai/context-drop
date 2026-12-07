@@ -96,3 +96,18 @@ keep posting through it.
 
 Console UI; per-bot "who can message" levels (the org's restrict setting applies); channel pickers; mods
 posting as a bot; migrating DM routes from the org app; durable agent identities beyond a session.
+
+## Chiefs of staff (PR #147)
+
+A bot can speak for a chief instead of a session: `cdrop slack bots create Ops --chief ops`. A chief's agent
+ID (`chief.AgentID`) never changes, so its bot never needs `restart`, which is the durable identity sessions
+lack. Where the pieces meet:
+
+- **Sending.** An agent with an installed bot posts through the bot before the chief code's "post as the
+  org app" path applies. The bot send still goes through `MayReach`, so a chief posts only in the channels
+  it was given.
+- **Receiving.** A DM, mention or thread reply to the bot goes straight to the chief, so it skips the
+  `Fronter` (which picks a chief for messages to the org's app). After delivery the bot calls `Reached`,
+  so the chief may answer in that conversation.
+- **Not done:** deleting a chief doesn't delete its bot yet (run `slack bots delete`); `chief create` has no
+  `--bot` flag.
