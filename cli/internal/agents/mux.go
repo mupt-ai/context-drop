@@ -210,6 +210,13 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	if err != nil {
 		return err
 	}
+	if s.Location.Mux == MuxRex && s.PID > 0 {
+		// Where s runs may come from an earlier scan (PaneCache, a shared scan): ask rex about that
+		// pane before typing into it.
+		if err := rexRunsIn(ctx, env, *s.Location, s.PID); err != nil {
+			return err
+		}
+	}
 	if err := m.submit(ctx, env, *s.Location, text); err != nil {
 		return err
 	}

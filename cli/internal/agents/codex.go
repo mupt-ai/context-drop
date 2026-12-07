@@ -74,8 +74,8 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 		}
 		s.Name = names[th.id].name
 		if rollout != "" {
-			if meta, err := readFirstJSONLine(rollout); err == nil {
-				payload := obj(meta, "payload")
+			payload, status, updated, asked := codexReadRollout(rollout)
+			if payload != nil {
 				s.Cwd = str(payload, "cwd")
 				if created := parseTime(str(payload, "timestamp")); !created.IsZero() {
 					s.StartedAt = created // when the thread began, not when its process did
@@ -87,8 +87,8 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 					s.Title = str(payload, "agent_role")
 				}
 			}
-			s.Status, s.UpdatedAt = codexStatus(rollout)
-			s.derivedName = names[th.id].derived(codexFirstAsked(rollout))
+			s.Status, s.UpdatedAt = status, updated
+			s.derivedName = names[th.id].derived(asked)
 		} else {
 			s.Status = StatusIdle // Codex writes the rollout with the first message
 			s.derivedName = names[th.id].derived(time.Time{})
@@ -505,20 +505,6 @@ func codexParent(payload map[string]any) string {
 		return p
 	}
 	return str(payload, "source", "subagent", "thread_spawn", "parent_thread_id")
-}
-
-func codexRolloutPath(home, id string) string {
-	for _, pattern := range []string{
-		filepath.Join(home, "sessions", "*", "*", "*", "rollout-*"+id+".jsonl"),
-		filepath.Join(home, "sessions", "rollout-*"+id+".jsonl"),
-	} {
-		matches, _ := filepath.Glob(pattern)
-		if len(matches) > 0 {
-			sort.Strings(matches)
-			return matches[len(matches)-1]
-		}
-	}
-	return ""
 }
 
 // codexName is a thread's name, as Codex records it in session_index.jsonl: once for each time it is

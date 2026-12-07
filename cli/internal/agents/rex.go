@@ -125,6 +125,33 @@ func rexBlocks(ctx context.Context, env *Env, session string) ([]rexBlock, bool)
 	return list.Blocks, true
 }
 
+// rexRunsIn asks rex what the pane at runs now, and fails unless pid is that process or runs under
+// it. A process stays in its pane, and rex never gives a closed block's ID to another, so this only
+// fails if what placed pid there was wrong.
+func rexRunsIn(ctx context.Context, env *Env, at Location, pid int) error {
+	raw, err := env.Run(ctx, nil, env.rexBin(), append(rexScope([]string{"--autostart=false", "--timeout=3s", "block", "call", "process"}, at.scope), "-b", at.Pane)...)
+	if err != nil {
+		return fmt.Errorf("checking rex pane %s before typing into it: %w", at.describe(), err)
+	}
+	var info struct {
+		Child      struct{ PID int } `json:"child"`
+		Foreground struct{ PID int } `json:"foreground"`
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return fmt.Errorf("checking rex pane %s before typing into it: %w", at.describe(), err)
+	}
+	panes := map[int]Location{}
+	for _, p := range []int{info.Child.PID, info.Foreground.PID} {
+		if p > 0 {
+			panes[p] = at
+		}
+	}
+	if _, ok := ancestorPane(ctx, env, pid, panes); !ok {
+		return fmt.Errorf("process %d no longer runs in rex pane %s; typed nothing", pid, at.describe())
+	}
+	return nil
+}
+
 func (rexMux) locate(ctx context.Context, env *Env, pid int, _ string) (Location, bool) {
 	if env.Panes != nil {
 		return env.Panes.locate(ctx, env, pid)

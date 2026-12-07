@@ -289,3 +289,47 @@ func TestPaneCacheIsOnlyUsedWhereSet(t *testing.T) {
 	got, calls = scan(h, cache, 31)
 	want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1")
 }
+
+// Typing into a rex pane asks rex what that pane runs first, wherever the pane came from.
+func TestTypingIntoARexPaneChecksItFirst(t *testing.T) {
+	cases := []struct {
+		name      string
+		child, fg int
+		down      bool
+		typed     bool
+	}{
+		{name: "the pane runs the agent's shell", child: 30, fg: 31, typed: true},
+		{name: "the pane runs the agent itself", child: 31, fg: 31, typed: true},
+		{name: "the pane runs something else", child: 70, fg: 71},
+		{name: "rex does not answer", child: 30, fg: 31, down: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, rex, _, _ := paneCacheHost(t)
+			old := submitPause
+			submitPause = 0
+			t.Cleanup(func() { submitPause = old })
+			rex.panes[0].child, rex.panes[0].foreground = tc.child, tc.fg
+			rex.down = tc.down
+			respond := h.respond
+			h.respond = func(args []string) ([]byte, error) {
+				if len(args) > 1 && (args[1] == "send" || args[1] == "send-key") {
+					return nil, nil
+				}
+				return respond(args)
+			}
+			at := Location{Mux: MuxRex, Session: "calm-prairie", Pane: "block:b1", Label: "reviewer", scope: "session:s1"}
+			err := typeMessage(context.Background(), h.env(), Session{ID: "a", PID: 31, Location: &at}, "hello")
+			var typed bool
+			for _, cmd := range h.commands {
+				typed = typed || (len(cmd) > 1 && cmd[1] == "send")
+			}
+			if typed != tc.typed || (err == nil) != tc.typed {
+				t.Fatalf("typed=%v err=%v, want typed=%v; ran %q", typed, err, tc.typed, h.commands)
+			}
+			if first := strings.Join(h.commands[0], " "); first != "rex --autostart=false --timeout=3s block call process -s session:s1 -b block:b1" {
+				t.Errorf("first asked rex %q", first)
+			}
+		})
+	}
+}

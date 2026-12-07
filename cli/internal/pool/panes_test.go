@@ -24,14 +24,14 @@ func (oneAgent) Send(context.Context, *agents.Env, agents.Session, string, agent
 	return nil
 }
 
-// The daemon lists agents with the machine's pane cache, and rex is not asked about every pane each
-// scan. Reading an agent asks rex afresh, as typing into its pane would.
-func TestOnlyListingAgentsKeepsRexPanes(t *testing.T) {
+// The daemon's machine (shared scans and a pane cache) asks rex about every pane on its first scan
+// and not again while the panes it knows place its agents.
+func TestTheDaemonsMachineKeepsRexPanesBetweenScans(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
-	rexCalls, pane := 0, "reviewer"
+	rexCalls := 0
 	start := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	m := Machine{Name: "laptop", Panes: agents.NewPaneCache()}
+	m := Machine{Name: "laptop", Scans: &Scans{Reuse: time.Nanosecond}, Panes: agents.NewPaneCache()}
 	m.NewEnv = func() (*agents.Env, error) {
 		return &agents.Env{
 			Home:   t.TempDir(),
@@ -53,7 +53,7 @@ func TestOnlyListingAgentsKeepsRexPanes(t *testing.T) {
 				case strings.HasSuffix(cmd, " ls --json") && !strings.Contains(cmd, "block"):
 					return []byte(`{"sessions":[{"session_id":"session:s1","label":"calm-prairie"}]}`), nil
 				case strings.Contains(cmd, "block ls"):
-					return []byte(`{"blocks":[{"block_id":"block:b1","label":"` + pane + `","window_id":"window:w1"}]}`), nil
+					return []byte(`{"blocks":[{"block_id":"block:b1","label":"reviewer","window_id":"window:w1"}]}`), nil
 				case strings.Contains(cmd, "block call process"):
 					return []byte(`{"child":{"pid":30},"foreground":{"pid":31}}`), nil
 				}
@@ -64,43 +64,20 @@ func TestOnlyListingAgentsKeepsRexPanes(t *testing.T) {
 	m.Providers = func() []agents.Provider {
 		return []agents.Provider{oneAgent{agents.Session{Agent: agents.Claude, ID: "cc-1", NativeID: "1", PID: 31}}}
 	}
-	calls := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		n := rexCalls
-		rexCalls = 0
-		return n
-	}
-	placed := func(a Agent) string {
-		if a.Location == nil || a.Location.Pane == nil {
-			return ""
-		}
-		return a.Location.Pane.Label
-	}
-
 	for i, wantCalls := range []int{3, 0, 0} {
+		time.Sleep(time.Millisecond) // past Reuse: a new scan
 		list, err := m.Agents(ctx)
 		if err != nil || len(list) != 1 {
 			t.Fatalf("scan %d: %v %v", i, list, err)
 		}
-		if got := placed(list[0]); got != "reviewer" {
-			t.Errorf("scan %d placed it in %q", i, got)
+		if l := list[0].Location; l == nil || l.Pane == nil || l.Pane.Label != "reviewer" {
+			t.Errorf("scan %d placed it at %+v", i, l)
 		}
-		if got := calls(); got != wantCalls {
-			t.Errorf("scan %d ran rex %d times, want %d", i, got, wantCalls)
+		mu.Lock()
+		if rexCalls != wantCalls {
+			t.Errorf("scan %d ran rex %d times, want %d", i, rexCalls, wantCalls)
 		}
-	}
-
-	pane = "renamed"
-	read, err := m.Read(ctx, LocalRead{ID: "cc-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := placed(read.Agent); got != "renamed" || calls() == 0 {
-		t.Errorf("read placed it in %q from the cache, want a fresh read of rex", got)
-	}
-	list, _ := m.Agents(ctx)
-	if got := placed(list[0]); got != "reviewer" || calls() != 0 {
-		t.Errorf("listing placed it in %q, want the cached pane until the cache is due", got)
+		rexCalls = 0
+		mu.Unlock()
 	}
 }
