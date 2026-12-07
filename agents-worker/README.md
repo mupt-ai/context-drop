@@ -1,6 +1,6 @@
 # Persistent agents' worker
 
-Runs [persistent agents](../docs/persistent-agents.mdx) on pi-durable. The Context Drop server calls it for each message a persistent agent gets, and it calls the server back for the persistent agent's conversation log and for its tools (the server checks and runs those). The tools on a persistent agent's own computer, an E2B sandbox, it runs itself, with the E2B key the server sends for the message. It keeps nothing a persistent agent needs: its files are a copy of the log the server keeps in its database, so any number of instances can run and any can take any persistent agent's next message.
+Runs [persistent agents](../docs/persistent-agents.mdx) on pi-durable. The Context Drop server calls it for each message a persistent agent gets, and it calls the server back for the persistent agent's conversation log and for its tools (the server checks and runs those). On a persistent agent's own computer, a sandbox (E2B for now), it runs pi-durable's own `bash`, `read`, `write` and `edit`, the ones the server lets the agent use, with the E2B key the server sends for the message. It keeps nothing a persistent agent needs: its files are a copy of the log the server keeps in its database, so any number of instances can run and any can take any persistent agent's next message.
 
 ```
 POST /v1/turn    run one message to its end
