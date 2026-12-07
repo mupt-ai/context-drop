@@ -1,0 +1,291 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeRex is a rex server with some panes, each running a process (its shell, or the command the
+// pane was opened with) and maybe another in the foreground.
+type fakeRex struct {
+	down   bool            // rex does not answer at all
+	broken map[string]bool // blocks whose process rex fails to report
+	panes  []fakePane
+}
+
+type fakePane struct {
+	session, sessionLabel, block, label, window string
+	child, foreground                           int
+}
+
+func (r *fakeRex) respond(args []string) ([]byte, error) {
+	cmd := strings.Join(args, " ")
+	if args[0] != "rex" {
+		return nil, fmt.Errorf("no %s here", args[0])
+	}
+	if r.down {
+		return nil, fmt.Errorf("rex: no server")
+	}
+	arg := func(flag string) string {
+		for i, a := range args {
+			if a == flag && i+1 < len(args) {
+				return args[i+1]
+			}
+		}
+		return ""
+	}
+	switch {
+	case strings.HasSuffix(cmd, " ls --json") && !strings.Contains(cmd, "block"):
+		type session struct {
+			ID    string `json:"session_id"`
+			Label string `json:"label"`
+		}
+		var out struct {
+			Sessions []session `json:"sessions"`
+		}
+		seen := map[string]bool{}
+		for _, p := range r.panes {
+			if !seen[p.session] {
+				seen[p.session] = true
+				out.Sessions = append(out.Sessions, session{p.session, p.sessionLabel})
+			}
+		}
+		return json.Marshal(out)
+	case strings.Contains(cmd, "block ls"):
+		var out struct {
+			Blocks []rexBlock `json:"blocks"`
+		}
+		for _, p := range r.panes {
+			if p.session == arg("-s") {
+				out.Blocks = append(out.Blocks, rexBlock{BlockID: p.block, Label: p.label, WindowID: p.window})
+			}
+		}
+		return json.Marshal(out)
+	case strings.Contains(cmd, "block call process"):
+		if r.broken[arg("-b")] {
+			return nil, fmt.Errorf("rex: timed out")
+		}
+		for _, p := range r.panes {
+			if p.session == arg("-s") && p.block == arg("-b") {
+				return []byte(fmt.Sprintf(`{"child":{"pid":%d},"foreground":{"pid":%d}}`, p.child, p.foreground)), nil
+			}
+		}
+		return nil, fmt.Errorf("rex: no block %s", arg("-b"))
+	}
+	return nil, fmt.Errorf("unexpected %s", cmd)
+}
+
+var t0 = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+// paneCacheHost fakes two rex panes: "reviewer" runs shell 30 with agent 31 under it, and
+// "writer" was opened with agent 41 itself.
+func paneCacheHost(t *testing.T) (*fakeHost, *fakeRex, *PaneCache, *time.Time) {
+	h := newFakeHost(t)
+	h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+	h.procs[30] = Process{PID: 30, PPID: 1, Start: t0, Command: "-zsh"}
+	h.procs[31] = Process{PID: 31, PPID: 30, Start: t0.Add(time.Second), Command: "claude"}
+	h.procs[41] = Process{PID: 41, PPID: 1, Start: t0, Command: "codex"}
+	rex := &fakeRex{panes: []fakePane{
+		{session: "session:s1", sessionLabel: "calm-prairie", block: "block:b1", label: "reviewer", window: "window:w1", child: 30, foreground: 31},
+		{session: "session:s1", sessionLabel: "calm-prairie", block: "block:b2", label: "writer", window: "window:w1", child: 41, foreground: 41},
+	}}
+	h.respond = rex.respond
+	now := t0
+	cache := NewPaneCache()
+	cache.now = func() time.Time { return now }
+	return h, rex, cache, &now
+}
+
+// scan locates the agents with pids in a fresh Env, as one daemon scan does, and returns where
+// each was placed ("" for nowhere) and how many rex commands it ran.
+func scan(h *fakeHost, cache *PaneCache, pids ...int) ([]string, int) {
+	before := len(h.commands)
+	env := h.env()
+	env.Panes = cache
+	sessions := make([]Session, len(pids))
+	for i, pid := range pids {
+		sessions[i] = Session{ID: fmt.Sprint(pid), PID: pid}
+	}
+	Locate(context.Background(), env, sessions)
+	got := make([]string, len(pids))
+	for i, s := range sessions {
+		if s.Location != nil {
+			got[i] = s.Location.String() + " " + s.Location.Window
+		}
+	}
+	calls := 0
+	for _, cmd := range h.commands[before:] {
+		if cmd[0] == "rex" {
+			calls++
+		}
+	}
+	return got, calls
+}
+
+func want(t *testing.T, got []string, calls int, wantCalls int, wantAt ...string) {
+	t.Helper()
+	if strings.Join(got, "|") != strings.Join(wantAt, "|") {
+		t.Errorf("placed at %q, want %q", got, wantAt)
+	}
+	if calls != wantCalls {
+		t.Errorf("ran rex %d times, want %d", calls, wantCalls)
+	}
+}
+
+// A full read is rex ls, block ls for each session, and block call process for each block.
+const fullRead = 1 + 1 + 2
+
+func TestPaneCacheReadsEveryPaneOnceThenRunsNoRex(t *testing.T) {
+	h, _, cache, _ := paneCacheHost(t)
+	got, calls := scan(h, cache, 31, 41)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+	for range 3 {
+		got, calls = scan(h, cache, 31, 41)
+		want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+	}
+}
+
+func TestPaneCachePlacesLikeAFreshRead(t *testing.T) {
+	h, _, cache, _ := paneCacheHost(t)
+	h.procs[32] = Process{PID: 32, PPID: 31, Start: t0.Add(2 * time.Second), Command: "dari"} // under an agent
+	pids := []int{31, 41, 32, 30}
+	cached, _ := scan(h, cache, pids...)
+	cachedAgain, _ := scan(h, cache, pids...)
+	fresh, _ := scan(h, nil, pids...)
+	if strings.Join(cached, "|") != strings.Join(fresh, "|") || strings.Join(cachedAgain, "|") != strings.Join(fresh, "|") {
+		t.Fatalf("cache placed %q then %q, a fresh read %q", cached, cachedAgain, fresh)
+	}
+}
+
+func TestPaneCachePlacesANewAgentInAnOpenPaneWithoutRex(t *testing.T) {
+	h, _, cache, _ := paneCacheHost(t)
+	scan(h, cache, 31)
+	// The agent in reviewer ends, and another starts in the same shell.
+	delete(h.procs, 31)
+	h.procs[35] = Process{PID: 35, PPID: 30, Start: t0.Add(time.Minute / 2), Command: "claude"}
+	got, calls := scan(h, cache, 35)
+	want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1")
+}
+
+func TestPaneCacheReadsAgainForANewPane(t *testing.T) {
+	h, rex, cache, _ := paneCacheHost(t)
+	scan(h, cache, 31, 41)
+	rex.panes = append(rex.panes, fakePane{session: "session:s2", sessionLabel: "deep-lake", block: "block:b3", label: "fixer", window: "window:w2", child: 50, foreground: 51})
+	h.procs[50] = Process{PID: 50, PPID: 1, Start: t0.Add(time.Second), Command: "-zsh"}
+	h.procs[51] = Process{PID: 51, PPID: 50, Start: t0.Add(time.Second), Command: "claude"}
+	got, calls := scan(h, cache, 31, 41, 51)
+	want(t, got, calls, 1+2+3, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1", "rex deep-lake/fixer window:w2")
+	got, calls = scan(h, cache, 31, 41, 51)
+	want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1", "rex deep-lake/fixer window:w2")
+}
+
+func TestPaneCacheDoesNotTrustAReusedPID(t *testing.T) {
+	h, rex, cache, _ := paneCacheHost(t)
+	scan(h, cache, 31)
+	// reviewer closes: its shell and agent end. PID 30 comes back as a shell outside rex, with a
+	// new agent under it.
+	rex.panes = rex.panes[1:]
+	delete(h.procs, 31)
+	h.procs[30] = Process{PID: 30, PPID: 1, Start: t0.Add(time.Minute / 2), Command: "-zsh"}
+	h.procs[36] = Process{PID: 36, PPID: 30, Start: t0.Add(time.Minute / 2), Command: "claude"}
+	got, calls := scan(h, cache, 36)
+	want(t, got, calls, fullRead-1, "")
+}
+
+func TestPaneCacheDoesNotTrustAReusedAgentPID(t *testing.T) {
+	h, rex, cache, _ := paneCacheHost(t)
+	h.procs[60] = Process{PID: 60, PPID: 1, Start: t0, Command: "claude"} // outside rex
+	got, calls := scan(h, cache, 60)
+	want(t, got, calls, fullRead, "")
+	got, calls = scan(h, cache, 60)
+	want(t, got, calls, 0, "")
+	// PID 60 ends and comes back as an agent in a new pane.
+	rex.panes = append(rex.panes, fakePane{session: "session:s1", sessionLabel: "calm-prairie", block: "block:b4", label: "late", window: "window:w1", child: 60, foreground: 60})
+	h.procs[60] = Process{PID: 60, PPID: 1, Start: t0.Add(time.Minute / 2), Command: "claude"}
+	got, calls = scan(h, cache, 60)
+	want(t, got, calls, 1+1+3, "rex calm-prairie/late window:w1")
+}
+
+func TestPaneCacheRemembersAgentsOutsideRexUntilEvery(t *testing.T) {
+	h, _, cache, now := paneCacheHost(t)
+	h.procs[60] = Process{PID: 60, PPID: 1, Start: t0, Command: "claude"}
+	scan(h, cache, 31, 60)
+	got, calls := scan(h, cache, 31, 60)
+	want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1", "")
+	*now = now.Add(paneCacheEvery)
+	got, calls = scan(h, cache, 31, 60)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w1", "")
+}
+
+func TestPaneCacheShowsAMovedPaneAfterEvery(t *testing.T) {
+	h, rex, cache, now := paneCacheHost(t)
+	scan(h, cache, 31)
+	rex.panes[0].window, rex.panes[0].label = "window:w9", "renamed"
+	got, calls := scan(h, cache, 31)
+	want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1") // until Every
+	*now = now.Add(paneCacheEvery)
+	got, calls = scan(h, cache, 31)
+	want(t, got, calls, fullRead, "rex calm-prairie/renamed window:w9")
+}
+
+func TestPaneCacheKeepsNothingWhileRexIsDown(t *testing.T) {
+	h, rex, cache, now := paneCacheHost(t)
+	rex.down = true
+	got, calls := scan(h, cache, 31)
+	want(t, got, calls, 1, "")
+	rex.down = false
+	got, calls = scan(h, cache, 31)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w1")
+
+	// Down again once the read is due: placed nowhere, as a fresh read would, and the panes read
+	// before are not forgotten, nor taken for a read that found nothing.
+	rex.down = true
+	*now = now.Add(paneCacheEvery)
+	got, calls = scan(h, cache, 31, 41)
+	want(t, got, calls, 1, "", "")
+	rex.down = false
+	got, calls = scan(h, cache, 31, 41)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+}
+
+func TestPaneCacheKeepsWhatItKnowsWhenRexFailsMidway(t *testing.T) {
+	h, rex, cache, _ := paneCacheHost(t)
+	scan(h, cache, 31, 41)
+	// A new agent outside every known pane makes the next scan read rex, which times out.
+	rex.down = true
+	h.procs[60] = Process{PID: 60, PPID: 1, Start: t0, Command: "claude"}
+	got, calls := scan(h, cache, 60, 31, 41)
+	want(t, got, calls, 1, "", "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+	rex.down = false
+	got, calls = scan(h, cache, 60, 31, 41)
+	want(t, got, calls, fullRead, "", "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+}
+
+func TestPaneCacheAsksAgainWhenAPaneDidNotAnswer(t *testing.T) {
+	h, rex, cache, _ := paneCacheHost(t)
+	rex.broken = map[string]bool{"block:b2": true}
+	got, calls := scan(h, cache, 31, 41)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w1", "")
+	// writer's agent is not taken to be outside rex: the next scan asks again.
+	rex.broken = nil
+	got, calls = scan(h, cache, 31, 41)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+	got, calls = scan(h, cache, 31, 41)
+	want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1", "rex calm-prairie/writer window:w1")
+}
+
+func TestPaneCacheIsOnlyUsedWhereSet(t *testing.T) {
+	h, rex, cache, _ := paneCacheHost(t)
+	scan(h, cache, 31)
+	// rex now reports reviewer's shell in another pane. A fake can say what a pty cannot do, which
+	// shows where each answer came from: an Env without the cache reads rex afresh.
+	rex.panes[0].block, rex.panes[0].label = "block:b9", "elsewhere"
+	got, calls := scan(h, nil, 31)
+	want(t, got, calls, fullRead, "rex calm-prairie/elsewhere window:w1")
+	got, calls = scan(h, cache, 31)
+	want(t, got, calls, 0, "rex calm-prairie/reviewer window:w1")
+}

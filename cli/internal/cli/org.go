@@ -334,7 +334,9 @@ func newDaemonCommand() *cobra.Command {
 			default:
 				log.Info("sharing added agents and agents in shared folders (cdrop share)", "accept", accept)
 			}
-			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root}
+			// The daemon lists agents every few seconds: keep rex's panes between scans rather than run rex
+			// once for every block each time.
+			machine := pool.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders, Home: root, Panes: agents.NewPaneCache()}
 			if who := share.starters(); len(who) > 0 {
 				log.Info("letting others start agents here", "who", strings.Join(who, ","))
 				// The daemon keeps the machine connected whatever the config says: one it cannot read leaves

@@ -36,9 +36,15 @@ type Machine struct {
 	LaunchCommands map[string]string
 	// StartTimeout bounds how long Start waits for a new agent to appear; zero is a minute.
 	StartTimeout time.Duration
+	// Panes, when set, keeps rex's panes between calls to Agents, for a caller that lists agents
+	// every few seconds (agents.PaneCache). Read, Send and the rest read every pane afresh, since
+	// they may type into one.
+	Panes *agents.PaneCache
 }
 
-func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index, error) {
+// discover finds this machine's sessions. panes is the cache to place rex agents with; nil reads
+// every pane.
+func (m Machine) discover(ctx context.Context, panes *agents.PaneCache) (*agents.Env, []agents.Provider, agents.Index, error) {
 	newEnv, providers := m.NewEnv, m.Providers
 	if newEnv == nil {
 		newEnv = agents.NewEnv
@@ -50,6 +56,7 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 	if err != nil {
 		return nil, nil, agents.Index{}, err
 	}
+	env.Panes = panes
 	ps := providers()
 	return env, ps, agents.Discover(ctx, env, ps), nil
 }
@@ -58,7 +65,7 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
 	// When this scan began: what it found is as old as that, however long it took.
 	began := time.Now()
-	env, providers, idx, err := m.discover(ctx)
+	env, providers, idx, err := m.discover(ctx, m.Panes)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +86,7 @@ func (m Machine) Agents(ctx context.Context) ([]Agent, error) {
 
 // Read returns a local session's transcript.
 func (m Machine) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	env, providers, idx, err := m.discover(ctx, nil)
 	if err != nil {
 		return ReadResult{}, err
 	}
@@ -102,7 +109,7 @@ func (m Machine) Read(ctx context.Context, in LocalRead) (ReadResult, error) {
 
 // Send delivers a message to a local session.
 func (m Machine) Send(ctx context.Context, in LocalSend) (SendResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	env, providers, idx, err := m.discover(ctx, nil)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -120,7 +127,7 @@ func (m Machine) Send(ctx context.Context, in LocalSend) (SendResult, error) {
 
 // Seen says when a local session took in messages delivered to it, by finding them in its transcript.
 func (m Machine) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	env, providers, idx, err := m.discover(ctx, nil)
 	if err != nil {
 		return SeenResult{}, err
 	}
@@ -148,7 +155,7 @@ func (m Machine) Seen(ctx context.Context, in LocalSeen) (SeenResult, error) {
 
 // Ask answers a question about a local session without interrupting it: a copy of it answers.
 func (m Machine) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
-	env, providers, idx, err := m.discover(ctx)
+	env, providers, idx, err := m.discover(ctx, nil)
 	if err != nil {
 		return AskResult{}, err
 	}

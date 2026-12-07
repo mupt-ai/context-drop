@@ -98,7 +98,7 @@ var stopPoll = 250 * time.Millisecond
 // Stop stops a session on this machine as `cdrop stop` does there, and waits for it to end. A session
 // that is working or blocked is refused without Force, and a subagent always.
 func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
-	env, _, idx, err := m.discover(ctx)
+	env, _, idx, err := m.discover(ctx, nil)
 	if err != nil {
 		return StopResult{}, err
 	}
@@ -115,7 +115,7 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	}
 	deadline := time.Now().Add(stopTimeout(in.Timeout))
 	for {
-		_, _, idx, err := m.discover(ctx)
+		_, _, idx, err := m.discover(ctx, nil)
 		if err != nil {
 			return out, err
 		}

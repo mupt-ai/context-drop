@@ -63,8 +63,14 @@ type Env struct {
 	herdrOnce sync.Once
 	herdr     map[int]Location
 
-	rexOnce sync.Once
-	rex     map[int]Location
+	rexOnce  sync.Once
+	rex      map[int]Location
+	rexRead  bool // rex listed its sessions
+	rexWhole bool // and answered for every block in them, so rex is every pane it has
+
+	// Panes, when set, keeps rex's panes from one Env to the next (PaneCache). Nil reads every
+	// pane afresh, as typing into one or closing it needs.
+	Panes *PaneCache
 }
 
 // NewEnv returns an Env bound to the real machine.
