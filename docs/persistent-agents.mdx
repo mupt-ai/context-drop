@@ -13,7 +13,7 @@ cdrop agent create sam --personal   # yours
 
 On a server with a model of its own for persistent agents, that is all. Otherwise it asks for an API key from Anthropic, OpenAI, Google, or OpenRouter. The server tries the model first, so a wrong key fails here, and keeps the key sealed.
 
-Each one gets a Slack bot of its own, named for it: `create` makes it with the token [`slack setup`](/slack) gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too.
+On Slack a persistent agent answers as the org's app: people DM the app or mention it. Where the org has [its own Slack app](/slack), each one also gets a bot of its own, named for it: `create` makes it with the token `slack setup` gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too.
 
 ```text
 you    @ops who is on the login bug?

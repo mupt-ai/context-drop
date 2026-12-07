@@ -127,8 +127,9 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			"On a server with a model of its own for persistent agents, that is all. Otherwise you bring the model: an API key from\n" +
 			"Anthropic, OpenAI, Google, or OpenRouter (--key, or paste it when asked), or any OpenAI-compatible endpoint\n" +
 			"(--base-url, --model, --key). The server tries the model first, and keeps the key sealed.\n\n" +
-			"It gets a Slack bot of its own named NAME, which people @mention, DM, and invite to channels: approve its\n" +
-			"install in Slack with one click (--no-bot for none). That needs the org's Slack set up (`cdrop slack setup`).",
+			"On Slack it answers as the org's app: people DM the app or @mention it. Where the org has its own Slack app\n" +
+			"(`cdrop slack setup`), it also gets a bot of its own named NAME, which people @mention, DM, and invite to\n" +
+			"channels: approve its install in Slack with one click (--no-bot for none).",
 		Example: "  cdrop agent create ops\n" +
 			"  cdrop agent create sam --personal\n" +
 			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent",
@@ -176,14 +177,28 @@ type bot struct {
 	InstallURL string `json:"install_url"`
 }
 
-// makeBot gives a persistent agent its own Slack bot, named for it, and opens its install link. A bot
-// that can't be made doesn't undo the agent: it says how to make it later.
+// makeBot gives a persistent agent its own Slack bot, named for it, and opens its install link, where the
+// org has its own Slack app to make bots with. Where it does not, it says how people reach the agent as
+// things are, and how to give it a bot later; a bot that can't be made doesn't undo the agent.
 func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	errOut := cmd.ErrOrStderr()
+	later := fmt.Sprintf("For a bot of its own that people @mention, run `cdrop slack setup` once, then `cdrop slack bots create %s --persistent %s`.", name, name)
+	var slack struct {
+		Installed bool `json:"installed"`
+		BotsReady bool `json:"bots_ready"`
+	}
+	if err := c.Post(cmd.Context(), "slack/status", struct{}{}, &slack); err == nil && !slack.BotsReady {
+		if slack.Installed {
+			fmt.Fprintf(errOut, "On Slack it answers as the org's app: people DM the app or @mention it. %s\n", later)
+		} else {
+			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack install` connects it, and then people DM the org's app or @mention it. %s\n", later)
+		}
+		return
+	}
 	var out struct{ Bots []bot }
 	err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "create", "name": name, "persistent": name}, &out)
 	if err != nil || len(out.Bots) == 0 {
-		fmt.Fprintf(errOut, "It has no Slack bot yet (%v). Once Slack is set up (`cdrop slack setup`), make it one with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
+		fmt.Fprintf(errOut, "Its Slack bot could not be made (%v). Make it later with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
 		return
 	}
 	b := out.Bots[0]

@@ -82,12 +82,12 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		cmd.AddCommand(commands...)
 	}
 	section("Start here", newSetupCommand())
-	section("Agents", newListCommand(), newReadCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand())
+	section("Agents", newListCommand(), newReadCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
+		persistent.Command(extensionCLI()))
 	section("People", newReplyCommand(), newUploadCommand(), newStyleCommand())
 	section("Org", newShareCommand(), newUnshareCommand(), newInviteCommand(), newWebCommand(), newMachinesCommand(),
 		newJoinCommand(), newInitCommand(), newDaemonCommand(), newLeaveCommand())
 	section("Integrations", extensionCommands()...)
-	section("Persistent agents", persistent.Command(extensionCLI()))
 	section("Mods", newDeployCommand(), newModsCommand(), newCallCommand())
 	section("More", newUpdateCommand(build), newUninstallCommand(), newVersionCommand(build))
 	cmd.SetHelpCommandGroupID("more")

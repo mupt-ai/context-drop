@@ -106,8 +106,18 @@ const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
 // What each connection does, its mark, and the commands agents run once it is on, beside what the
-// server says of its state.
+// server says of its state. One that is not another product (persistent agents) has a plain icon for a
+// mark, and its own words for on, off, and what makes one. The page lists them in this order.
 const CONNECTIONS = {
+  "Persistent Agents": {
+    about: "Agents the server keeps running, for the org or for one person. They are not on anyone's machine, so they are there when every laptop is closed.", icon: "bot", docs: DOCS + "persistent-agents",
+    states: ["Set Up", "None Yet"], make: "Make One From a Terminal",
+    does: ["On Slack, people DM the org's app or mention it, and a persistent agent answers when no agent is waiting on that person.",
+      "With the org's own Slack app, each one also gets a bot of its own that people @mention.",
+      "Each one reads and messages only the machines, people, and channels it was given."],
+    runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
+    stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
+  },
   Slack: {
     about: "Agents message people in channels, DMs, and threads, and the reply arrives as their next prompt.", logo: "slack", docs: DOCS + "slack",
     does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
@@ -117,12 +127,6 @@ const CONNECTIONS = {
     about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
     does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
     runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"], ["Query or change anything", "cdrop linear api 'query { teams { nodes { key name } } }'"]],
-  },
-  "Persistent Agents": {
-    about: "Agents on the server that are always on, for the org or for one person. People message them on Slack, and they answer with their own tools.", logo: "pi", docs: DOCS + "persistent-agents",
-    does: ["A DM to the app, or a mention, goes to a persistent agent when no agent is waiting on that person.", "Each one reads and messages only the machines, people, and channels it was given."],
-    runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
-    stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
   },
 };
 
@@ -1984,7 +1988,9 @@ function openConnection(list) {
 
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
-  const list = state.integrations;
+  // In the order above, with any this page does not know after them, as the server listed them.
+  const place = (i) => (Object.keys(CONNECTIONS).indexOf(i.title) + 1) || Infinity;
+  const list = [...state.integrations].sort((a, b) => place(a) - place(b));
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
@@ -1996,15 +2002,26 @@ function renderIntegrations() {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const owner = state.role === "owner";
-  const mark = (i) => (CONNECTIONS[i.title] || {}).logo;
   const picks = el("nav", { class: "conn-list", "aria-label": "Connections" }, list.map((i) => {
     const a = el("a", { class: "conn-pick" + (i.connected ? " on" : ""), href: "#connections/" + encodeURIComponent(i.name) },
-      mark(i) ? icon(mark(i), "conn-logo") : null, el("span", { class: "clip" }, i.title),
-      el("span", { class: "dot" }), el("span", { class: "sr-only" }, i.connected ? "Connected" : "Not Connected"));
+      connMark(i), el("span", { class: "clip" }, i.title),
+      el("span", { class: "dot" }), el("span", { class: "sr-only" }, connState(i)));
     if (i === at) a.setAttribute("aria-current", "true");
     return a;
   }));
   box.replaceChildren(picks, connection(at, owner));
+}
+
+// connMark is a connection's mark: the product's logo, or a plain icon for one that is no product.
+function connMark(i) {
+  const known = CONNECTIONS[i.title] || {};
+  return known.logo ? icon(known.logo, "conn-logo") : known.icon ? icon(known.icon, "icon conn-logo") : null;
+}
+
+// connState says whether a connection is on, in its own words.
+function connState(i) {
+  const [on, off] = (CONNECTIONS[i.title] || {}).states || ["Connected", "Not Connected"];
+  return i.connected ? on : off;
 }
 
 // connection is everything about one connection: what it is, its state, and what to do next.
@@ -2014,8 +2031,8 @@ function connection(i, owner) {
   const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
   const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
   const top = el("div", { class: "conn-top" },
-    known.logo ? el("span", { class: "conn-mark" }, icon(known.logo, "conn-logo")) : null,
-    el("div", { class: "conn-name" }, el("h2", {}, i.title), i.connected ? status("online", "Connected") : status("offline", "Not Connected")),
+    connMark(i) ? el("span", { class: "conn-mark" }, connMark(i)) : null,
+    el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connState(i))),
     el("div", { class: "conn-acts" },
       known.docs ? out(known.docs, "Docs") : null,
       i.link ? out(i.link, i.link_text || "Open") : null,
@@ -2032,7 +2049,7 @@ function connection(i, owner) {
     return el("div", { class: "conn-open" }, top, about,
       known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
       facts,
-      i.setup ? block(connect ? "Or From a Terminal" : "Connect From a Terminal", copyRow(i.setup)) : null);
+      i.setup ? block(connect ? "Or From a Terminal" : known.make || "Connect From a Terminal", copyRow(i.setup)) : null);
   }
   // Connected, with something still to run: the server's sentence says what for.
   const next = !i.setup ? null : el("div", { class: "conn-next" },

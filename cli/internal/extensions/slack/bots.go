@@ -180,7 +180,7 @@ func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
 	}
 	c := st.BotConfig
 	if c == nil {
-		return "", errors.New("the server has no Slack configuration token for this org; run `cdrop slack setup`")
+		return "", errors.New("agents get their own Slack bots only with the org's own Slack app: run `cdrop slack setup`, which makes it and shows where to get the token Slack asks for")
 	}
 	if time.Until(c.Expires) > time.Hour {
 		return e.host.Unseal(c.TokenSealed)
