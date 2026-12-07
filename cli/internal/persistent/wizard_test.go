@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -107,10 +108,12 @@ type agentsServer struct {
 	sent   []Settings
 	refuse []*pool.Error
 	url    string
+	// by is the machine the server records as having made an agent.
+	by string
 }
 
 func newAgentsServer(t *testing.T, list List) *agentsServer {
-	a := &agentsServer{list: list}
+	a := &agentsServer{list: list, by: "laptop"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -133,7 +136,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			if m.Model == "" {
 				m.Model = "server-model"
 			}
-			st := Status{Name: in.Name, Agent: AgentID("acme", in.Name), Personal: in.Personal, Model: m, Machines: in.Machines}
+			st := Status{Name: in.Name, Agent: AgentID("acme", in.Name), Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
 			if strings.HasSuffix(r.URL.Path, "/create") {
 				a.list.Agents = append(a.list.Agents, st)
 			}
@@ -264,8 +267,14 @@ func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Made the org's persistent agent ops") {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	// One another machine made under the name meanwhile is not this command's.
+	srv.list.Agents, srv.by = nil, "someone-elses"
+	s = &script{leaves: "Making ops", answers: onServerModel()}
+	if out, err := srv.run(t, s, "create"); err == nil || strings.Contains(out, "Made the org's") {
+		t.Fatalf("another machine's agent was reported as made here: %v\n%s", err, out)
+	}
 	// Where it was not made, they are told to look, not that nothing happened.
-	srv.list.Agents = nil
+	srv.list.Agents, srv.by = nil, "laptop"
 	srv.refuse = []*pool.Error{{Code: "failed", Message: "the database is down"}}
 	s = &script{leaves: "Making ops", answers: onServerModel()}
 	if _, err := srv.run(t, s, "create"); err == nil || !strings.Contains(err.Error(), "cdrop agent list") {

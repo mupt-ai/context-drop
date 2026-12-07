@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -351,13 +352,15 @@ func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Set
 			return Status{}, err
 		}
 	}
+	asked := time.Now()
 	st, err := sendWithModel(w, c, "Making "+in.Name, "agents/create", in, model)
 	if errors.Is(err, errLeft) {
-		// The server saves the agent before it answers: one that is there now was made.
+		// The server saves the agent before it answers: one of the name that this machine made just now
+		// was made by this. Another machine's, made meanwhile under the name, is not.
 		var now List
 		if c.Post(ctx, "agents/list", struct{}{}, &now) == nil {
 			for _, a := range now.Agents {
-				if a.Name == in.Name {
+				if a.Name == in.Name && a.By == c.Machine && !a.At.Before(asked.Add(-time.Minute)) {
 					return a, nil
 				}
 			}
