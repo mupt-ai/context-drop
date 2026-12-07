@@ -157,10 +157,11 @@ func (e *Ext) forgetSession(org, name string) error {
 // Tools are what a persistent agent can do, by the names its model calls them. Each is one kind of reach,
 // so any of them can be taken away.
 var Tools = []string{"message_slack", "read_slack", "list_agents", "read_agent", "message_agent", "ask_agent",
-	"agent_messages", "message_linear", "read_linear", "list_mods", "call_mod", "bash", "read_file", "write_file"}
+	"agent_messages", "message_linear", "read_linear", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
-// sandboxTools are the tools that run on its computer, which a persistent agent without one does not have.
-var sandboxTools = []string{"bash", "read_file", "write_file"}
+// sandboxTools are the tools that run on its computer, which a persistent agent without one does not have. They are
+// pi-durable's own, which the worker has: the server only says which of them the agent may use.
+var sandboxTools = []string{"bash", "read", "write", "edit"}
 
 // checkTools returns the names that are not tools.
 func checkTools(names []string) (unknown []string) {

@@ -140,7 +140,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 			return "", err
 		}
 		return pretty(res), nil
-	case "bash", "read_file", "write_file":
+	case "bash", "read", "write", "edit":
 		// These run on the persistent agent's computer, which the worker reaches itself (worker.go).
 		return "", errors.New("your computer is not reached through the server")
 	}

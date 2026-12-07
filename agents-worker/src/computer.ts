@@ -1,9 +1,13 @@
-// An agent's computer: an E2B sandbox that is its alone, with bash and files, kept between messages.
+// An agent's computer: an E2B sandbox that is its alone, kept between messages. pi-durable's own read, write, edit and
+// bash tools run on it, through the environment made here.
 //
 // The worker keeps no record of which sandbox is whose. Each is made with the org and the agent in its
 // metadata and found by them again, so any instance reaches it, and E2B pauses it when it sits idle (its
 // files and memory kept) and resumes it when it is connected to.
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
+import type { Context } from "@earendil-works/chord/context";
+import { type BinaryReader, err, type ExecutionEnv, ExecutionError, FileError, type FileInfo, LineScanner, ok, type Result } from "@earendil-works/pi-durable/env";
 import { CommandExitError, NotFoundError, Sandbox, type SandboxInfo, TimeoutError } from "e2b";
 import type { Agent, Computer } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
@@ -13,16 +17,12 @@ export type Who = Agent & Computer;
 
 // IDLE is how long a computer runs with nothing to do before E2B pauses it.
 const IDLE = 10 * 60_000;
-// BASH_DEFAULT and BASH_MAX bound one command; OUT is how much of each of its outputs is kept, and FILE_MAX
-// how much of a file read_file returns.
+// A command runs for BASH_DEFAULT seconds when the model names no timeout, and never longer than BASH_MAX.
 const BASH_DEFAULT = 120;
 const BASH_MAX = 600;
-const OUT = 30_000;
-const FILE_MAX = 100_000;
+// READ_MAX is the largest file read whole into the worker; the model reads a larger one in parts with bash.
+const READ_MAX = 32 << 20;
 const HOME = "/home/user";
-
-// The tools that run here, not on the org server.
-export const TOOLS = ["bash", "read_file", "write_file"];
 
 const tagsOf = ({ org, agent }: Agent) => ({ "context-drop-org": org, "context-drop-agent": agent });
 
@@ -47,6 +47,8 @@ async function find(who: Who): Promise<string[]> {
 // The server gives an agent one message at a time, and an instance opens an agent's computer for one call
 // at a time, so two are not made at once.
 function open(who: Who, alive: number): Promise<Sandbox> {
+	// Without the key its tools fail, and tell the model why.
+	if (who.error) return Promise.reject(new Error(`your computer is not available: ${who.error}`));
 	return exclusive(keyOf(who), () => opening(who, alive));
 }
 
@@ -93,108 +95,101 @@ export function kill(who: Who): Promise<void> {
 	});
 }
 
-// tail keeps the end of a stream, which is where a command says what went wrong.
-function tail() {
-	let text = "";
-	let cut = false;
-	return {
-		add(chunk: string) {
-			text += chunk;
-			if (text.length > OUT) {
-				text = text.slice(-OUT);
-				cut = true;
+const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+// What pi-durable's read, write, edit and bash tools call of an environment. The rest of ExecutionEnv (watching,
+// directory listings, temp files) nothing here uses.
+type Used = "id" | "cwd" | "absolutePath" | "joinPath" | "canonicalPath" | "exists" | "fileInfo" | "readTextFile" | "writeFile" | "openBinaryReader" | "exec";
+
+// env is an agent's computer as pi-durable's tools reach it. It is made at each use, and connects to the sandbox
+// only when a tool calls it, so a message that uses no tool wakes no computer.
+export function env(who: Who): ExecutionEnv {
+	// A failure of a file call: aborted, missing, or whatever E2B said.
+	const failed = (error: unknown, path: string, context: Context) =>
+		err<never, FileError>(
+			context.abortSignal?.aborted
+				? new FileError("aborted", "aborted", path)
+				: error instanceof NotFoundError
+					? new FileError("not_found", `there is no file at ${path}`, path)
+					: new FileError("unknown", messageOf(error), path),
+		);
+	const file = async <T>(path: string, context: Context, call: (box: Sandbox, signal?: AbortSignal) => Promise<T>): Promise<Result<T, FileError>> => {
+		try {
+			return ok(await call(await open(who, 0), context.abortSignal));
+		} catch (error) {
+			return failed(error, path, context);
+		}
+	};
+	const info = (path: string, context: Context) =>
+		file(path, context, async (box, signal): Promise<FileInfo> => {
+			const i = await box.files.getInfo(path, { signal });
+			const kind = i.symlinkTarget ? "symlink" : i.type === "dir" ? "directory" : "file";
+			return { name: i.name, path: i.path, kind, size: i.size, mtimeMs: i.modifiedTime?.getTime() ?? 0 };
+		});
+	const used: Pick<ExecutionEnv, Used> = {
+		// One agent's computer has the same files whichever instance reaches it.
+		id: `e2b:${keyOf(who)}`,
+		cwd: HOME,
+		absolutePath: async (path) => ok(posix.resolve(HOME, path)),
+		joinPath: async (parts) => ok(posix.join(...parts)),
+		// Paths are not resolved through links: the tools only use this to queue writes to one file.
+		canonicalPath: async (path) => err(new FileError("not_supported", "not supported", path)),
+		exists: (path, context) => file(path, context, (box, signal) => box.files.exists(path, { signal })),
+		fileInfo: info,
+		readTextFile: (path, context) => file(path, context, (box, signal) => box.files.read(path, { signal })),
+		// E2B makes the folders a new file is in.
+		writeFile: (path, content, context) =>
+			file(path, context, async (box, signal) => {
+				await box.files.write(path, typeof content === "string" ? content : new Blob([content as BlobPart]), { signal });
+			}),
+		// The file is read whole, once: the read tool then takes the lines and bytes it wants from memory.
+		openBinaryReader: async (path, _options, context) => {
+			const found = await info(path, context);
+			if (!found.ok) return found;
+			if (found.value.kind === "directory") return err(new FileError("is_directory", `${path} is a directory`, path));
+			if (found.value.size > READ_MAX) return err(new FileError("invalid", `${path} is ${found.value.size} bytes; read part of it with bash (head, tail, sed)`, path));
+			const read = await file(path, context, (box, signal) => box.files.read(path, { format: "bytes", signal }));
+			if (!read.ok) return read;
+			const bytes = read.value;
+			const reader: BinaryReader = {
+				info: async () => ok({ ...found.value, size: bytes.length }),
+				read: async (offset, length) => ok(bytes.subarray(offset, offset + length)),
+				scanLines: async ({ startLine, endLine }) => {
+					const scan = new LineScanner(startLine, endLine);
+					scan.push(bytes);
+					return ok(scan.finish());
+				},
+				close: async () => {},
+			};
+			return ok(reader);
+		},
+		exec: async (command, options, context) => {
+			const signal = context.abortSignal;
+			const limit = Math.min(options?.timeout ?? BASH_DEFAULT, BASH_MAX);
+			const line = typeof command === "string" ? command : command.map(quote).join(" ");
+			try {
+				const box = await open(who, limit * 1000);
+				const res = await box.commands.run(line, {
+					cwd: options?.cwd || HOME,
+					envs: options?.env,
+					timeoutMs: limit * 1000,
+					requestTimeoutMs: 0,
+					onStdout: (text) => options?.onOutput?.(text, context, { stream: "stdout" }),
+					onStderr: (text) => options?.onOutput?.(text, context, { stream: "stderr" }),
+					signal,
+				});
+				return ok({ exitCode: res.exitCode });
+			} catch (error) {
+				if (error instanceof CommandExitError) return ok({ exitCode: error.exitCode });
+				if (signal?.aborted) return err(new ExecutionError("aborted", "aborted"));
+				// A sandbox that is gone is also a timeout to E2B; only a command that ran out of time is one here.
+				if (error instanceof TimeoutError && !(error instanceof NotFoundError)) {
+					if (options?.timeout === limit) return err(new ExecutionError("timeout", "timeout"));
+					return err(new ExecutionError("unknown", `Command stopped: it ran longer than ${limit} seconds, the most a command may`));
+				}
+				return err(new ExecutionError("unknown", messageOf(error)));
 			}
 		},
-		get text() {
-			return text;
-		},
-		get cut() {
-			return cut;
-		},
 	};
-}
-
-const ended = (s: string) => (s === "" || s.endsWith("\n") ? s : `${s}\n`);
-const quote = (s: unknown) => `'${String(s).replaceAll("'", `'\\''`)}'`;
-
-export interface Args {
-	command?: string;
-	cwd?: string;
-	timeout_seconds?: number;
-	path?: string;
-	content?: string;
-}
-
-async function bash(box: Sandbox, { command, cwd }: Args, limit: number, signal?: AbortSignal): Promise<string> {
-	const out = tail();
-	const err = tail();
-	let last = "";
-	try {
-		const res = await box.commands.run(command ?? "", {
-			cwd: cwd || HOME,
-			timeoutMs: limit * 1000,
-			requestTimeoutMs: 0,
-			onStdout: (d: string) => out.add(d),
-			onStderr: (d: string) => err.add(d),
-			signal,
-		});
-		last = `exit code ${res.exitCode}\n`;
-	} catch (error) {
-		if (error instanceof CommandExitError) last = `exit code ${error.exitCode}\n`;
-		else if (error instanceof TimeoutError && !(error instanceof NotFoundError)) last = `(stopped: it ran longer than ${limit} seconds)\n`;
-		else throw error;
-	}
-	return (
-		ended(out.text) +
-		(err.text ? `stderr:\n${ended(err.text)}` : "") +
-		(out.cut || err.cut ? `(only the last ${OUT} characters of each output are kept)\n` : "") +
-		last
-	);
-}
-
-async function readFile(box: Sandbox, { path = "" }: Args, signal?: AbortSignal): Promise<string> {
-	const stream = await box.files.read(path, { format: "stream", signal }).catch(async (error: unknown) => {
-		if (error instanceof NotFoundError) throw new Error(`there is no file at ${path}`);
-		throw error;
-	});
-	// One byte more than is returned says whether the file goes on; the rest is not downloaded.
-	const parts: Uint8Array[] = [];
-	let size = 0;
-	const reader = stream.getReader();
-	try {
-		while (size <= FILE_MAX) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			parts.push(value);
-			size += value.length;
-		}
-	} finally {
-		await reader.cancel().catch(() => {});
-	}
-	const data = Buffer.concat(parts);
-	if (data.length <= FILE_MAX) return data.toString("utf8");
-	return `${Buffer.from(data.subarray(0, FILE_MAX)).toString("utf8")}\n(the file goes on past ${FILE_MAX} bytes; read the rest with bash)`;
-}
-
-async function writeFile(box: Sandbox, { path = "", content = "" }: Args, signal?: AbortSignal): Promise<string> {
-	const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-	if (dir) await box.commands.run(`mkdir -p ${quote(dir)}`, { cwd: HOME, signal });
-	await box.files.write(path, content, { signal });
-	return `wrote ${Buffer.byteLength(content)} bytes to ${path}`;
-}
-
-// run is one call of a tool on an agent's computer. who is {org, agent, key, template}, or {error} when the
-// server could not give the computer's key.
-export async function run(who: Who, tool: string, args: Args | undefined, signal?: AbortSignal): Promise<string> {
-	if (who.error) throw new Error(`your computer is not available: ${who.error}`);
-	const a = args ?? {};
-	if (tool === "bash" && !String(a.command ?? "").trim()) throw new Error("the command is empty");
-	if (tool !== "bash" && !String(a.path ?? "").trim()) throw new Error("the path is empty");
-	if (tool === "write_file" && typeof a.content !== "string") throw new Error("the content is missing");
-	const limit = Math.min(Number(a.timeout_seconds) > 0 ? Number(a.timeout_seconds) : BASH_DEFAULT, BASH_MAX);
-	const box = await open(who, tool === "bash" ? limit * 1000 : 0);
-	if (tool === "bash") return bash(box, a, limit, signal);
-	if (tool === "read_file") return readFile(box, a, signal);
-	if (tool === "write_file") return writeFile(box, a, signal);
-	throw new Error(`no tool named ${tool}`);
+	return used as ExecutionEnv;
 }

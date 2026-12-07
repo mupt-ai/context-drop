@@ -33,8 +33,8 @@ const workerTimeout = 2 * time.Minute
 // toolSpec is a tool as the worker is told of it.
 type toolSpec struct {
 	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Schema      map[string]any `json:"schema"`
+	Description string         `json:"description,omitempty"`
+	Schema      map[string]any `json:"schema,omitempty"`
 	// Safe says the tool only reads, so a call a restart cut off may be made again.
 	Safe bool `json:"safe,omitempty"`
 }

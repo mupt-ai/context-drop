@@ -56,7 +56,7 @@ The server checks every tool call against these, not the model: a persistent age
 
 ## Its computer
 
-A persistent agent has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads and writes files with `read_file` and `write_file`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
+A persistent agent has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads, writes, and edits files with `read`, `write`, and `edit`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
 
 - **It is the persistent agent's alone.** No person's machine, and none of the org's agents run on it.
 - **It is made when the persistent agent first needs it,** pauses after 10 idle minutes, and resumes with its files on the next call.
@@ -77,7 +77,7 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
-| `bash`, `read_file`, `write_file` | Its computer |
+| `bash`, `read`, `write`, `edit` | Its computer |
 
 A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
 

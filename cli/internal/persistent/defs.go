@@ -22,7 +22,6 @@ var (
 	slackTo = text("A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person")
 	thread  = text("The ts of the thread; needs a channel ID")
 	issue   = text("The issue, like ENG-123")
-	path    = text("An absolute path, like /home/user/notes.md")
 )
 
 // toolDefs are the tools a persistent agent may have, by name.
@@ -61,19 +60,10 @@ var toolDefs = map[string]toolSpec{
 	"list_mods": {Name: "list_mods", Description: "List the commands the org added to Context Drop (its mods), with what each takes.", Schema: object(nil, map[string]any{})},
 	"call_mod": {Name: "call_mod", Description: "Run one of the org's mods and return what it printed.",
 		Schema: object([]string{"name"}, map[string]any{"name": text("The mod's name"), "input": map[string]any{"type": "object", "description": "The mod's input"}})},
-	"bash": {Name: "bash", Description: "Run a command with bash on your own computer: a Linux sandbox that is yours alone, with your files in " +
-		"/home/user kept from one message to the next. It has the internet, git, Python, and Node; install what " +
-		"else you need. It is not any person's computer, and the org's agents are not on it. Returns the output " +
-		"and the exit code.",
-		Schema: object([]string{"command"}, map[string]any{"command": text("The command"), "cwd": text("Where to run it (default /home/user)"),
-			"timeout_seconds": number("How long it may run (default 120, at most 600)")})},
-	"read_file": {Name: "read_file", Description: "Read a file on your own computer.", Schema: object([]string{"path"}, map[string]any{"path": path})},
-	"write_file": {Name: "write_file", Description: "Write a file on your own computer, making its folders; it replaces what was there.",
-		Schema: object([]string{"path", "content"}, map[string]any{"path": path, "content": text("The file's content")})},
 }
 
 // safeToRepeat are the tools that change nothing, so a call cut off by a restart is made again.
-var safeToRepeat = []string{"read_slack", "list_agents", "read_agent", "ask_agent", "agent_messages", "read_linear", "list_mods", "read_file"}
+var safeToRepeat = []string{"read_slack", "list_agents", "read_agent", "ask_agent", "agent_messages", "read_linear", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 
@@ -84,6 +74,9 @@ func toolsFor(names []string) []toolSpec {
 		if d, ok := toolDefs[n]; ok {
 			d.Safe = isSafe(n)
 			out = append(out, d)
+		} else if slices.Contains(sandboxTools, n) {
+			// The worker describes its own tools to the model.
+			out = append(out, toolSpec{Name: n})
 		}
 	}
 	return out

@@ -38,7 +38,7 @@ func systemPrompt(org string, c persistent) string {
 		reach.WriteString("- Slack channels: none of your own; you answer wherever someone messaged you.\n")
 	}
 	if c.Sandbox {
-		reach.WriteString("- Your own computer: a Linux sandbox with bash and files, yours alone, kept between messages. Use it to run scripts, clone repos, call APIs, and keep notes. It is not a person's computer, and the org's agents do not run on it.\n")
+		reach.WriteString("- Your own computer: a Linux sandbox with bash and files, yours alone, with your files in /home/user kept between messages. It has the internet, git, Python, and Node; install what else you need. Use it to run scripts, clone repos, call APIs, and keep notes. It is not a person's computer, and the org's agents do not run on it.\n")
 	} else {
 		reach.WriteString("- You have no computer of your own: no shell and no files, only your tools.\n")
 	}

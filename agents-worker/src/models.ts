@@ -1,35 +1,35 @@
-// The model an agent thinks with. The key comes with each request and is held for that request only: the
-// worker serves many orgs, so none can come from its environment.
-import * as ai from "@earendil-works/pi-ai";
+// The model an agent thinks with. The key comes with each request and is held for that request only: the worker serves
+// many orgs, so none can come from its environment.
+import { createModels, createProvider, type Models } from "@earendil-works/pi-ai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import type { Model } from "./types.ts";
 
-const PROVIDERS: Record<string, string> = {
-	anthropic: "ANTHROPIC_API_KEY",
-	openai: "OPENAI_API_KEY",
-	google: "GEMINI_API_KEY",
-	openrouter: "OPENROUTER_API_KEY",
-};
+// pi-ai's own providers, each with the environment variable it reads its key from.
+const PROVIDERS = {
+	anthropic: [anthropicProvider, "ANTHROPIC_API_KEY"],
+	openai: [openaiProvider, "OPENAI_API_KEY"],
+	google: [googleProvider, "GEMINI_API_KEY"],
+	openrouter: [openrouterProvider, "OPENROUTER_API_KEY"],
+} as const;
 
 // selection is the model as pi-durable's agent choices name it.
 export const selection = ({ provider, model }: Model) => ({ provider, modelId: model });
 
-export async function openModels({ provider, model, base_url }: Model, key: string) {
+export function openModels({ provider, model, base_url }: Model, key: string): Models {
 	if (provider === "custom") {
-		if (!base_url) throw new Error("a custom model needs a base URL");
 		// Any OpenAI-compatible endpoint the org or the server named.
-		const models = ai.createModels();
-		const { openAICompletionsApi } = await import("@earendil-works/pi-ai/api/openai-completions.lazy");
+		if (!base_url) throw new Error("a custom model needs a base URL");
+		const models = createModels();
 		models.setProvider(
-			ai.createProvider({
+			createProvider({
 				id: provider,
 				name: "Custom",
 				baseUrl: base_url,
-				auth: {
-					apiKey: {
-						name: "Model key",
-						resolve: async () => ({ auth: { apiKey: key }, source: "request" }),
-					},
-				},
+				auth: { apiKey: { name: "Model key", resolve: async () => ({ auth: { apiKey: key }, source: "request" }) } },
 				models: [
 					{
 						id: model,
@@ -49,13 +49,9 @@ export async function openModels({ provider, model, base_url }: Model, key: stri
 		);
 		return models;
 	}
-	const env = PROVIDERS[provider];
-	if (!env) throw new Error(`no such provider: ${provider}`);
-	// One of pi-ai's own providers, which reads its key from the environment it is given.
-	const models = ai.createModels({
-		authContext: { env: async (name) => (name === env ? key : undefined), fileExists: async () => false },
-	});
-	const mod = await import(`@earendil-works/pi-ai/providers/${provider}`);
-	models.setProvider(mod[`${provider}Provider`]());
+	if (!(provider in PROVIDERS)) throw new Error(`no such provider: ${provider}`);
+	const [make, env] = PROVIDERS[provider as keyof typeof PROVIDERS];
+	const models = createModels({ authContext: { env: async (name) => (name === env ? key : undefined), fileExists: async () => false } });
+	models.setProvider(make());
 	return models;
 }
