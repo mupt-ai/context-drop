@@ -520,7 +520,9 @@ func (s *Server) handleWebInvitePeople(w http.ResponseWriter, r *http.Request, c
 
 // handleWebJoin shows the person which org an invite link is for (GET), or joins them to it (POST).
 // A link brings one person in. The link `cdrop web` opens is also used up by someone already in
-// the org who opens it: either way it has brought its person to the dashboard.
+// the org who opens it: either way it has brought its person to the dashboard. When nobody has added
+// the machine that opened it, the GET names that machine (claim) and leaves the link to the POST, in
+// which the member says whether the machine is theirs ({"claim": true}).
 func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCaller) {
 	code := r.PathValue("code")
 	org, err := s.store.PeopleInviteFor(code)
@@ -529,7 +531,25 @@ func (s *Server) handleWebJoin(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	if s.store.Role(org, c.user.ID) != "" {
-		_ = s.store.SpendPersonLink(code, c.user.ID)
+		machine := s.store.UnownedLinkMachine(code)
+		if machine != "" && r.Method != http.MethodPost {
+			writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": true, "claim": machine})
+			return
+		}
+		var in struct {
+			Claim bool `json:"claim"`
+		}
+		if r.Method == http.MethodPost && !decode(w, r, &in) {
+			return
+		}
+		// A claim for a machine that has found an owner since the GET is the store's to refuse.
+		if err := s.store.SpendPersonLink(code, c.user.ID, in.Claim); err != nil && in.Claim {
+			storeError(w, err)
+			return
+		} else if err == nil && in.Claim && machine != "" {
+			s.log.Info("machine claimed", "org", org, "machine", machine, "user", c.user.ID)
+			s.record(r, org, Event{Event: evMachineClaimed, Actor: c.user.Name, Target: machine})
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"org": org, "member": true})
 		return
 	}
