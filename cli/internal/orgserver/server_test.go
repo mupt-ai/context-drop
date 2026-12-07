@@ -419,6 +419,12 @@ func (f *startingMachine) Start(_ context.Context, in pool.LocalStart) (pool.Sta
 	return pool.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1"}, nil
 }
 
+func (f *startingMachine) starts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.started)
+}
+
 func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
 	o := newOrg(t)
 	laptop := &startingMachine{fakeMachine: &fakeMachine{name: "laptop"}}
