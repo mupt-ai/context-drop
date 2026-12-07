@@ -432,3 +432,19 @@ func Adopt(theirs, ours map[string]any) map[string]any {
 	es["bot_events"] = union(es["bot_events"], oursSub["bot_events"])
 	return out
 }
+
+// Rename sets the name an app has in Slack, and its bot user's, in a manifest.
+func Rename(m map[string]any, name string) map[string]any {
+	d, _ := m["display_information"].(map[string]any)
+	if d == nil {
+		d = map[string]any{}
+	}
+	d["name"] = name
+	m["display_information"] = d
+	if f, ok := m["features"].(map[string]any); ok {
+		if bu, ok := f["bot_user"].(map[string]any); ok {
+			bu["display_name"] = name
+		}
+	}
+	return m
+}

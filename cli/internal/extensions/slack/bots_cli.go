@@ -67,7 +67,7 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 		},
 	}
 	create.Flags().StringVar(&agent, "agent", "", "the agent it speaks for: machine/session, or a session here")
-	create.Flags().StringVar(&chiefName, "persistent", "", "a persistent agent it speaks for (`cdrop agent`), instead of an agent session")
+	create.Flags().StringVar(&chiefName, "persistent", "", "a persistent agent it speaks for (see cdrop agent), instead of an agent session")
 	create.Flags().BoolVar(&noOpen, "no-open", false, "print the install link without opening it")
 	brought.flags(create)
 

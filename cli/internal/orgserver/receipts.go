@@ -191,19 +191,29 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	}
 }
 
+// sameDelivery is how soon after one agent got a message another may have got it and still have got
+// it with the first: the agents in a thread are reached at once, moments apart.
+func sameDelivery() time.Duration { return 10 * receiptEvery }
+
 // withSlow adds to the receipts found the ones to name slow with them: where an agent is slow to take
-// in a message, every other agent that has yet to take it in, whether due a check now or not. They got
-// it moments apart, so their checks can fall in different passes; this way the conversation hears
-// about them all in one notice.
+// in a message, the other agents that got it with that one and have yet to take it in, whether due a
+// check now or not. Their checks can fall in different passes; this way the conversation hears about
+// them all in one notice. An agent handed the message later is judged on its own wait.
 func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due {
 	type msg struct{ org, ext, message string }
-	slow := map[msg]bool{}
+	by := map[msg]int64{} // the latest an agent may have got the message and be named with the slow one
 	var msgs []msg
 	for _, d := range found {
 		k := msg{d.org, d.ext, d.message}
-		if !d.slow && d.ext != "" && d.message != "" && now.Sub(time.UnixMilli(d.sent)) > readSlow && !slow[k] {
-			slow[k] = true
+		if d.slow || d.ext == "" || d.message == "" || now.Sub(time.UnixMilli(d.sent)) <= readSlow {
+			continue
+		}
+		until := d.sent + sameDelivery().Milliseconds()
+		if cur, ok := by[k]; !ok {
 			msgs = append(msgs, k)
+			by[k] = until
+		} else if until > cur {
+			by[k] = until
 		}
 	}
 	if len(msgs) == 0 {
@@ -213,13 +223,13 @@ func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due
 	for i := range found {
 		d := &found[i]
 		have[d.id] = true
-		if !d.slow && slow[msg{d.org, d.ext, d.message}] {
+		if until, ok := by[msg{d.org, d.ext, d.message}]; ok && !d.slow && d.sent <= until {
 			d.withSlow = true
 		}
 	}
 	for _, k := range msgs {
 		rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, ext, message, conv, chat
-			FROM receipts WHERE org = ? AND ext = ? AND message = ? AND state = '' AND slow = 0`, k.org, k.ext, k.message)
+			FROM receipts WHERE org = ? AND ext = ? AND message = ? AND state = '' AND slow = 0 AND sent <= ?`, k.org, k.ext, k.message, by[k])
 		if err != nil {
 			continue
 		}

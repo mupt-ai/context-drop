@@ -105,7 +105,13 @@ func TestABotCanUseAnAppTheOrgAlreadyHasAndLeavesItOnDelete(t *testing.T) {
 		!strings.Contains(m["manifest"].(string), "files:read") {
 		t.Fatalf("update %v", m)
 	}
-	bots(t, c, slack.BotsRequest{Op: "delete", Name: "Maya"})
+	// Renaming a brought app changes its names and nothing else of its own.
+	bots(t, c, slack.BotsRequest{Op: "rename", Name: "Maya", NewName: "Ada"})
+	upd = fs.called("apps.manifest.update")
+	if m := upd[len(upd)-1]["manifest"].(string); !strings.Contains(m, `"name":"Ada"`) || !strings.Contains(m, "files:read") || !strings.Contains(m, "reaction_added") {
+		t.Fatalf("rename sent %s", m)
+	}
+	bots(t, c, slack.BotsRequest{Op: "delete", Name: "Ada"})
 	if len(fs.called("apps.manifest.delete")) != 0 {
 		t.Fatal("deleted an app the org brought")
 	}

@@ -468,7 +468,16 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 		return err
 	}
 	base := strings.TrimRight(e.host.PublicURL(), "/")
-	if err := UpdateApp(ctx, e.API, tok, b.AppID, BotManifest(to, base, base+"/v1/slack/bots/events/"+url.PathEscape(b.AppID))); err != nil {
+	manifest := BotManifest(to, base, base+"/v1/slack/bots/events/"+url.PathEscape(b.AppID))
+	if b.Brought {
+		// An app the org brought keeps its own manifest: only its names change.
+		theirs, err := ExportApp(ctx, e.API, tok, b.AppID)
+		if err != nil {
+			return err
+		}
+		manifest = Rename(Adopt(theirs, manifest), to)
+	}
+	if err := UpdateApp(ctx, e.API, tok, b.AppID, manifest); err != nil {
 		return err
 	}
 	return e.withBot(org, b.AppID, func(b *Bot) error { b.Name = to; return nil })
