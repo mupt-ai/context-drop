@@ -279,6 +279,39 @@ func TestPaneCacheKeepsPanesThatDidNotAnswer(t *testing.T) {
 	want(t, got[1:], 0, 0, "")
 }
 
+// A read where some pane times out keeps only what was known about that pane: the panes that answered
+// are as the read found them, and a pane rex no longer lists is gone.
+func TestPaneCacheKeepsOnlyThePanesThatDidNotAnswer(t *testing.T) {
+	h, rex, cache, now := paneCacheHost(t)
+	h.procs[50] = Process{PID: 50, PPID: 1, Start: t0, Command: "-zsh"}
+	h.procs[51] = Process{PID: 51, PPID: 50, Start: t0, Command: "claude"}
+	rex.panes = append(rex.panes, fakePane{session: "session:s1", sessionLabel: "calm-prairie", block: "block:b3", label: "third", window: "window:w1", child: 50, foreground: 51})
+	scan(h, cache, 31, 41, 51)
+	// reviewer moves to another window and its agent is no longer in the foreground (it runs a tool);
+	// third closes, though its shell lingers; writer times out.
+	rex.panes[0].window, rex.panes[0].foreground = "window:w2", 32
+	h.procs[32] = Process{PID: 32, PPID: 31, Start: t0, Command: "git"}
+	rex.panes = rex.panes[:2]
+	rex.broken = map[string]bool{"block:b2": true}
+	*now = now.Add(paneCacheEvery)
+	got, calls := scan(h, cache, 31, 41, 51)
+	want(t, got, calls, fullRead, "rex calm-prairie/reviewer window:w2", "rex calm-prairie/writer window:w1", "")
+	// A session whose blocks rex did not list keeps its panes too.
+	rex.broken = nil
+	*now = now.Add(paneCacheEvery)
+	scan(h, cache, 31, 41)
+	respond := h.respond
+	h.respond = func(args []string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "block ls") {
+			return nil, fmt.Errorf("rex: timed out")
+		}
+		return respond(args)
+	}
+	*now = now.Add(paneCacheEvery)
+	got, calls = scan(h, cache, 31, 41)
+	want(t, got, calls, 2, "rex calm-prairie/reviewer window:w2", "rex calm-prairie/writer window:w1")
+}
+
 func TestPaneCacheAsksAgainWhenAPaneDidNotAnswer(t *testing.T) {
 	h, rex, cache, _ := paneCacheHost(t)
 	rex.broken = map[string]bool{"block:b2": true}

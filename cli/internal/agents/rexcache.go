@@ -113,13 +113,13 @@ func (c *PaneCache) refresh(ctx context.Context, env *Env, procs map[int]Process
 			panes[pid] = paneProc{start: p.Start, loc: loc}
 		}
 	}
-	if !env.rexWhole {
-		// Some panes did not answer: keep what was known about them. An entry for a process that has
-		// since ended, or whose PID another process took, matches nothing (walk checks the start time).
-		for pid, pp := range c.panes {
-			if _, ok := panes[pid]; !ok {
-				panes[pid] = pp
-			}
+	// Keep what was known about the panes rex did not answer for this time, and only those: a pane
+	// that answered is as this read found it, and one rex no longer lists has closed. An entry for a
+	// process that has since ended, or whose PID another process took, matches nothing (walk checks the
+	// start time).
+	for pid, pp := range c.panes {
+		if _, ok := panes[pid]; !ok && (env.rexMissed[pp.loc.Pane] || env.rexMissed[pp.loc.scope]) {
+			panes[pid] = pp
 		}
 	}
 	if c.none == nil || c.read.IsZero() || c.clock().Sub(c.read) >= c.every() {

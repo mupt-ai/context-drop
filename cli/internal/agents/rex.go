@@ -184,16 +184,16 @@ func (e *Env) rexPanes(ctx context.Context) map[int]Location {
 		if json.Unmarshal(out, &sessions) != nil {
 			return
 		}
-		e.rexRead, e.rexWhole = true, true
+		e.rexRead, e.rexWhole, e.rexMissed = true, true, map[string]bool{}
 		for _, s := range sessions.Sessions {
 			blocks, ok := rexBlocks(ctx, e, s.SessionID)
 			if !ok {
-				e.rexWhole = false
+				e.rexWhole, e.rexMissed[s.SessionID] = false, true
 			}
 			for _, b := range blocks {
 				raw, err := e.Run(ctx, nil, rex, "--autostart=false", "--timeout=3s", "block", "call", "process", "-s", s.SessionID, "-b", b.BlockID)
 				if err != nil {
-					e.rexWhole = false
+					e.rexWhole, e.rexMissed[b.BlockID] = false, true
 					continue
 				}
 				var info struct {
@@ -201,7 +201,7 @@ func (e *Env) rexPanes(ctx context.Context) map[int]Location {
 					Foreground struct{ PID int } `json:"foreground"`
 				}
 				if json.Unmarshal(raw, &info) != nil {
-					e.rexWhole = false
+					e.rexWhole, e.rexMissed[b.BlockID] = false, true
 					continue
 				}
 				loc := Location{Mux: MuxRex, Session: firstNonEmpty(s.Label, s.SessionID), Window: b.WindowID, Pane: b.BlockID, Label: b.Label,

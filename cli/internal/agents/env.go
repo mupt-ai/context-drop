@@ -67,6 +67,9 @@ type Env struct {
 	rex      map[int]Location
 	rexRead  bool // rex listed its sessions
 	rexWhole bool // and answered for every block in them, so rex is every pane it has
+	// rexMissed holds what rex did not answer for: the IDs of blocks whose process it did not
+	// report, and of sessions whose blocks it did not list.
+	rexMissed map[string]bool
 
 	// Panes, when set, keeps rex's panes from one Env to the next (PaneCache). Nil reads every
 	// pane afresh, as typing into one or closing it needs.
