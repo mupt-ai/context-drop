@@ -304,6 +304,13 @@ func (c Client) Start(ctx context.Context, req StartRequest) (StartResult, error
 	return out, c.Post(ctx, "start", req, &out)
 }
 
+// Sessions lists the sessions of the multiplexer another machine starts agents in, if it lets the caller
+// start agents there. A server from before the call answers ErrUnsupported.
+func (c Client) Sessions(ctx context.Context, req SessionsRequest) (SessionsResult, error) {
+	var out SessionsResult
+	return out, c.Post(ctx, "start/sessions", req, &out)
+}
+
 // Stop stops agents on other machines, each if its machine lets the caller start agents there. A
 // server from before the call answers ErrUnsupported, and a machine from before it an "unsupported"
 // Error in its agent's result.

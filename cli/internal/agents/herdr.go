@@ -92,6 +92,27 @@ func (herdrMux) open(ctx context.Context, env *Env, at Placement, dir, label str
 	return loc, err
 }
 
+// sessions lists herdr's workspaces.
+func (herdrMux) sessions(ctx context.Context, env *Env) ([]MuxSession, error) {
+	out, err := env.Run(ctx, nil, env.Bin("herdr"), "workspace", "list")
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Result struct {
+			Workspaces []herdrNamed `json:"workspaces"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("herdr workspace list: %w", err)
+	}
+	sessions := make([]MuxSession, len(resp.Result.Workspaces))
+	for i, w := range resp.Result.Workspaces {
+		sessions[i] = MuxSession{Name: w.Label, ID: w.WorkspaceID}
+	}
+	return sessions, nil
+}
+
 // herdrResolve turns a workspace or tab label into its ID. An unknown name is
 // returned unchanged so herdr reports it.
 func herdrResolve(ctx context.Context, env *Env, kind, name, workspace string) string {

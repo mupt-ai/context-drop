@@ -22,14 +22,14 @@ import (
 func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	switch name {
 	case "start":
-		var in struct{ Harness, Cwd, Prompt, Machine, Command string }
+		var in struct{ Harness, Cwd, Prompt, Machine, Command, Session string }
 		_ = json.Unmarshal(args, &in)
 		kind := strings.ToLower(strings.TrimSpace(in.Harness))
 		if _, ok := harnessNames[kind]; !ok {
 			return "", fmt.Errorf("harness %q: use %s", in.Harness, series(harnessKinds, "or"))
 		}
 		argv := []string{kind}
-		for _, f := range []struct{ flag, value string }{{"cwd", in.Cwd}, {"prompt", in.Prompt}, {"machine", in.Machine}, {"command", in.Command}} {
+		for _, f := range []struct{ flag, value string }{{"cwd", in.Cwd}, {"prompt", in.Prompt}, {"machine", in.Machine}, {"command", in.Command}, {"session", in.Session}} {
 			if f.value != "" {
 				argv = append(argv, "--"+f.flag+"="+f.value)
 			}

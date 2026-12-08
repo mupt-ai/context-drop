@@ -24,13 +24,21 @@ func newStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start AGENT [-- AGENT_ARGS...]",
 		Short: "Start an agent in a tmux window, herdr tab, or rex block, or in an app",
-		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window (session \"context-drop\"), herdr tab, or rex\n" +
-			"block, wait until it appears in `cdrop list`, and print its ID.\n\n" +
+		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window, herdr tab, or rex block, wait until it\n" +
+			"appears in `cdrop list`, and print its ID.\n\n" +
 			"--in picks the multiplexer; the default is launch_in in ~/.context-drop/config.toml, then the one you are\n" +
 			"running inside, then whichever is installed. Arguments after -- go to the agent.\n\n" +
 			"--session, --window, and --pane name where to open it, in the multiplexer's own terms (rex session, window,\n" +
 			"block; tmux session, window, pane; herdr workspace, tab, pane), by ID or label. --session alone opens a new\n" +
-			"window (herdr: tab) there; --window or --pane opens a new pane split beside it. Nothing existing is typed into.\n\n" +
+			"window (herdr: tab) there; --window or --pane opens a new pane split beside it. Nothing existing is typed into.\n" +
+			"The session has to exist: one that does not is refused with the names of those that do, which\n" +
+			"`cdrop machines sessions` lists, here or with a machine's name for another machine.\n\n" +
+			"With no place named, start picks the session and says which:\n" +
+			"  rex    the session labelled like the folder the agent starts in, or like a folder above it, or like the\n" +
+			"         repository its git worktree belongs to; with no such session, your own when you run in a rex block,\n" +
+			"         and otherwise the session \"context-drop\", which is made when there is none\n" +
+			"  tmux   the session \"context-drop\", which is made when there is none\n" +
+			"  herdr  herdr's current workspace\n\n" +
 			"If the agent stops at a folder-trust or first-run screen, start says so and keeps waiting until --timeout\n" +
 			"so you can answer it. --trust answers a folder-trust prompt by choosing to trust the folder.\n\n" +
 			"--command (or launch_command in config) is the command line that starts the agent instead of its bare\n" +
@@ -121,7 +129,7 @@ func newStartCommand() *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s in %s pane %s is %s; still waiting up to %s\n", kind, at.Mux, at.Pane, screenAdvice(screen, trust), timeout)
 				},
 			})
-			where := fmt.Sprintf("%s pane %s", res.Mux, res.Pane)
+			where := agents.Where(res.Mux, res.Location.Session, res.Pane)
 			if err != nil {
 				if res.Pane != "" {
 					return fmt.Errorf("%w (opened %s)", err, where)
@@ -207,7 +215,7 @@ func newStartCommand() *cobra.Command {
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
 	cmd.Flags().StringVar(&name, "name", "", "label for the window, tab, or block (default: AGENT-DIRNAME)")
 	cmd.Flags().StringVar(&in, "in", "", "multiplexer (tmux, herdr, rex) or app (desktop, t3, conductor) to start the agent in")
-	cmd.Flags().StringVar(&at.Session, "session", "", "open a new window in this session (herdr: a tab in this workspace)")
+	cmd.Flags().StringVar(&at.Session, "session", "", "open a new window in this session (herdr: a tab in this workspace); `cdrop machines sessions` lists them")
 	cmd.Flags().StringVar(&at.Window, "window", "", "open a new pane split in this window (herdr: tab)")
 	cmd.Flags().StringVar(&at.Pane, "pane", "", "open a new pane split beside this pane (rex: block)")
 	cmd.Flags().BoolVar(&trust, "trust", false, "accept a folder-trust prompt by trusting the folder")
@@ -246,7 +254,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 	}
 	where := req.Machine
 	if res.Mux != "" {
-		where = fmt.Sprintf("%s %s pane %s", req.Machine, res.Mux, res.Pane)
+		where = req.Machine + " " + agents.Where(res.Mux, res.Session, res.Pane)
 	}
 	switch {
 	case res.ID == "":

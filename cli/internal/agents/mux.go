@@ -3,6 +3,8 @@ package agents
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +39,124 @@ type Placement struct {
 
 // IsZero reports whether no place is named.
 func (p Placement) IsZero() bool { return p.Session == "" && p.Window == "" && p.Pane == "" }
+
+// MuxSession is a place a Placement's Session can name: a tmux or rex session, or a herdr workspace.
+type MuxSession struct {
+	// Name is what people call it: a tmux session's name, or a rex session's or herdr workspace's label.
+	Name string `json:"name,omitempty"`
+	ID   string `json:"id,omitempty"`
+}
+
+// SessionWord is what a multiplexer calls the place a Placement's Session names.
+func SessionWord(mux string) string {
+	if mux == MuxHerdr {
+		return "workspace"
+	}
+	return "session"
+}
+
+// DefaultPlace says, to finish a sentence, where a multiplexer opens an agent that is started with no place named.
+func DefaultPlace(mux string) string {
+	switch mux {
+	case MuxTmux:
+		return "a new window of the session " + tmuxDefaultSession + ", which is made when there is none"
+	case MuxRex:
+		return "a new window of the session labelled like the folder the agent starts in (or a folder above it, or the repository its git worktree belongs to); " +
+			"with no such session, of the starter's own when it runs in a rex block, and otherwise of the session " + rexDefaultSession + ", which is made when there is none"
+	}
+	return "a new tab of herdr's current workspace"
+}
+
+// Where names a pane and the session it is in, like "rex session context-drop, pane block:1".
+func Where(mux, session, pane string) string {
+	if session == "" {
+		return mux + " pane " + pane
+	}
+	return fmt.Sprintf("%s %s %s, pane %s", mux, SessionWord(mux), session, pane)
+}
+
+// Sessions lists the sessions of a multiplexer (herdr: its workspaces), which `start --session` opens a
+// new window in. It starts no server: a multiplexer that is not running has none.
+func Sessions(ctx context.Context, env *Env, mux string) ([]MuxSession, error) {
+	m, err := muxFor(mux)
+	if err != nil {
+		return nil, err
+	}
+	return m.sessions(ctx, env)
+}
+
+// sessionNames lists sessions for a sentence, each by its name, or by its ID when it has none.
+func sessionNames(sessions []MuxSession) string {
+	names := make([]string, len(sessions))
+	for i, s := range sessions {
+		names[i] = firstNonEmpty(s.Name, s.ID)
+	}
+	return strings.Join(names, ", ")
+}
+
+// noSuchSession is why opening a pane in a named session failed, when the reason is that the multiplexer
+// has no such session: it names the ones there are, for the caller to pick from. Any other failure is
+// returned as it is.
+func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session string, failure error) error {
+	sessions, err := m.sessions(ctx, env)
+	if err != nil {
+		return failure
+	}
+	for _, s := range sessions {
+		// tmux also takes the start of a name, so a session that could have been meant is not called missing.
+		if nameMatches(session, s.Name, s.ID) || strings.HasPrefix(strings.ToLower(s.Name), strings.ToLower(session)) {
+			return failure
+		}
+	}
+	word := SessionWord(mux)
+	if len(sessions) == 0 {
+		return fmt.Errorf("%s has no %s %q: it has none at all; leave the %s out and one is picked", mux, word, session, word)
+	}
+	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, sessionNames(sessions), word)
+}
+
+// folderNames are the names a folder goes by, nearest first: its own and those of the folders above it,
+// short of home and of the root, and then the same for the checkout a git worktree belongs to. A
+// multiplexer session labelled with one of them is where the folder's agents belong.
+func folderNames(dir, home string) []string {
+	var names []string
+	walk := func(d string) {
+		for d = filepath.Clean(d); d != filepath.Clean(home) && d != filepath.Dir(d); d = filepath.Dir(d) {
+			names = append(names, filepath.Base(d))
+		}
+	}
+	walk(dir)
+	if repo := worktreeRepo(dir); repo != "" {
+		walk(repo)
+	}
+	return names
+}
+
+// worktreeRepo is the main checkout of the git worktree dir is in, or "" when it is in none. A worktree's
+// .git is a file that points into its repository's .git/worktrees.
+func worktreeRepo(dir string) string {
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		dotGit := filepath.Join(d, ".git")
+		if info, err := os.Stat(dotGit); err == nil {
+			if info.IsDir() {
+				return ""
+			}
+			data, _ := os.ReadFile(dotGit)
+			line, _, _ := strings.Cut(string(data), "\n")
+			gitDir := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+			if !filepath.IsAbs(gitDir) {
+				gitDir = filepath.Join(d, gitDir)
+			}
+			if repo, _, ok := strings.Cut(filepath.Clean(gitDir), filepath.FromSlash("/.git/worktrees/")); ok {
+				return repo
+			}
+			return ""
+		}
+		if d == filepath.Dir(d) {
+			return ""
+		}
+	}
+}
 
 // Location is the pane a process runs in.
 type Location struct {
@@ -118,6 +238,8 @@ func shortRexID(id string) string {
 type multiplexer interface {
 	// open starts argv in a new pane at the placement.
 	open(ctx context.Context, env *Env, at Placement, dir, label string, argv []string) (Location, error)
+	// sessions lists the places a Placement's Session can name, without starting a server.
+	sessions(ctx context.Context, env *Env) ([]MuxSession, error)
 	// locate finds the pane that runs pid (or owns tty).
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 	// capture returns about the last lines of the pane's screen.

@@ -377,6 +377,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			Cwd     string `json:"cwd"`
 			Name    string `json:"name"`
 			Prompt  string `json:"prompt"`
+			Session string `json:"session"`
 		}
 		_ = json.Unmarshal(args, &in)
 		asker, err := s.starter(c, in.Machine, given)
@@ -388,9 +389,11 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		case strings.TrimSpace(in.Prompt) == "":
 			return "", nil, fmt.Errorf("the prompt is empty: it is all the new agent knows")
 		}
-		// The machine starts it its own way: its multiplexer and its command. A caller here chooses neither.
+		// The machine starts it its own way: its multiplexer and its command. A caller here chooses neither,
+		// only which of the multiplexer's sessions gets the new window, and that only if it names one.
 		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, s.startOrigin(c, asker, in.Machine), pool.StartRequest{
-			Machine: in.Machine, Kind: strings.TrimSpace(in.Harness), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from()})
+			Machine: in.Machine, Kind: strings.TrimSpace(in.Harness), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
+			StartOptions: pool.StartOptions{Session: strings.TrimSpace(in.Session)}})
 		s.logMessage(c, in.Machine, "start", perr)
 		if perr != nil {
 			return "", nil, startRefused(perr, asker, in.Machine)
@@ -398,15 +401,31 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		var out pool.StartResult
 		_ = json.Unmarshal(res, &out)
 		if out.ID == "" {
-			return fmt.Sprintf("Started %s on %s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, firstOf(out.Status, "starting")), nil, nil
+			return fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out), firstOf(out.Status, "starting")), nil, nil
 		}
-		text := "Started " + out.ID + "."
+		text := "Started " + out.ID + inPlace(out) + "."
 		if out.Sent {
 			text += " It has the prompt, and what it sends back comes to you as a message."
 		} else {
 			text += " The prompt was not delivered: send it with message_agent."
 		}
 		return text + " Stop it with stop_agent when its work is done.", nil, nil
+	case "list_sessions":
+		var in struct {
+			Machine string `json:"machine"`
+		}
+		_ = json.Unmarshal(args, &in)
+		asker, err := s.starter(c, in.Machine, given)
+		if err != nil {
+			return "", nil, err
+		}
+		raw, perr := s.callFor(ctx, sessionsWait, c.Org, in.Machine, pool.CallSessions, pool.LocalSessions{Origin: s.startOrigin(c, asker, in.Machine)})
+		if perr != nil {
+			return "", nil, startRefused(perr, asker, in.Machine)
+		}
+		var out pool.SessionsResult
+		_ = json.Unmarshal(raw, &out)
+		return sessionsText(in.Machine, out), out, nil
 	case "stop_agent":
 		var in struct {
 			ID    string `json:"id"`

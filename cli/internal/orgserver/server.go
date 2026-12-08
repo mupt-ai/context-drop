@@ -237,6 +237,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
 	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
 	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.handleStart))
+	mux.HandleFunc("POST /v1/{org}/start/sessions", s.authed(s.handleStartSessions))
 	mux.HandleFunc("POST /v1/{org}/stop", s.authed(s.handleStop))
 	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))

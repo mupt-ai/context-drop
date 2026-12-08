@@ -162,20 +162,25 @@ var builtinTools = []map[string]any{
 			"question": map[string]any{"type": "string", "description": "the whole question"}}}},
 	{"name": "start", "description": "Start a new agent session in a terminal multiplexer, here or on another machine in the org, and get its ID to read, ask, send to, and stop. " +
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and how to report back (your ID, for send). " +
-		"Ask your user before starting an agent they did not ask for. A machine other than this one works only if it accepts starts from here; machines says which do.",
+		"Ask your user before starting an agent they did not ask for. A machine other than this one works only if it accepts starts from here; machines says which do. " +
+		"It opens in a new window of a session of the multiplexer, typing into nothing that is there: name the session when the work belongs with one, or leave it out and one is picked. The reply says which it opened in.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"harness"}, "properties": map[string]any{
 			"harness": map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"},
 			"cwd":     map[string]any{"type": "string", "description": "absolute directory to start it in (default: this session's; on another machine, its home folder)"},
 			"prompt":  map[string]any{"type": "string", "description": "its first message: the whole briefing"},
 			"machine": map[string]any{"type": "string", "description": "start it on this machine of the org instead of here"},
+			"session": map[string]any{"type": "string", "description": "the session to open it in, by its label or ID: a rex or tmux session, or a herdr workspace, which has to exist (machines with machine= lists them). " +
+				"Left out, rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), else in your own session here, or in the one called context-drop on another machine; tmux always uses context-drop"},
 			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"}}}},
 	{"name": "stop", "description": "Stop an agent, on this machine or by its org ID on another that lets this one start agents there. Stop the agents you started once their work is done; leave anyone else's alone unless your user asks. " +
 		"One that is working or blocked, and your own session, are refused unless force is set.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
 			"id":    map[string]any{"type": "string", "description": "agent ID, like cc-1a2b3c4d or laptop/cc-1a2b3c4d"},
 			"force": map[string]any{"type": "boolean", "description": "stop it even while it is working or blocked"}}}},
-	{"name": "machines", "description": "List the org's machines: whether each is online, how many agents it shares, whose messages it accepts, and whether it accepts starts from here (start with machine=).",
-		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
+	{"name": "machines", "description": "List the org's machines: whether each is online, how many agents it shares, whose messages it accepts, and whether it accepts starts from here (start with machine=). " +
+		"With machine=, list instead the sessions of the multiplexer that machine starts agents in, for start's session, and where an agent opens when none is named.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+			"machine": map[string]any{"type": "string", "description": "list this machine's multiplexer sessions (rex or tmux sessions, herdr workspaces); it has to accept starts from here, or be this machine"}}}},
 	{"name": "mods", "description": "List the org's mods: commands people in the org wrote and deployed, each a tool here. Says each one's name, author, description, and what it can use of the org (list, read, send: find, read, and message agents; kv: its own stored data; call: other mods).",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 	{"name": "upload", "description": "Upload a file from this machine and get a link to it that expires. Anyone who has the link can download the file until then, so do not upload credentials or private data without asking your user. " +
@@ -415,6 +420,11 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 	case "start", "stop", "upload":
 		return s.runTool(ctx, name, args)
 	case "machines":
+		var in struct{ Machine string }
+		_ = json.Unmarshal(args, &in)
+		if in.Machine != "" {
+			return runCommand(ctx, newMachinesSessionsCommand(), "--", in.Machine)
+		}
 		list, err := s.client.Machines(ctx)
 		if err != nil {
 			return "", err

@@ -55,10 +55,19 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 			wantShell: true,
 		},
 		{
-			mux:      MuxRex,
-			create:   func(a []string) []byte { return when(a[0] == "rex" && a[1] == "run", `{"block_ids":["block:abc"]}`) },
+			// Like tmux, rex with no session for the agent gets one called context-drop.
+			mux: MuxRex,
+			create: func(a []string) []byte {
+				if a[0] != "rex" {
+					return nil
+				}
+				if a[len(a)-2] == "ls" {
+					return []byte(`{"sessions":[]}`)
+				}
+				return when(a[1] == "new", `{"session_id":"session:s","initial_windows":[{"window_id":"window:w","block_ids":["block:abc"]}]}`)
+			},
 			wantPane: "block:abc",
-			wantCmd:  "rex run --cwd DIR --label claude-x --json -- dari claude --model opus",
+			wantCmd:  "rex new context-drop --cwd DIR --window claude-x --json -- dari claude --model opus",
 		},
 	}
 	for _, c := range cases {

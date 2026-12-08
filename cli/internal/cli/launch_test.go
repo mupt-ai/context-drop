@@ -21,7 +21,7 @@ func TestStartOpensAnAgentTheChosenAppCannotStartInAMultiplexer(t *testing.T) {
 	newFakeMachine(t, "darwin")
 	t.Setenv("CONTEXT_DROP_LAUNCH_IN", "conductor") // what `setup launcher` saves for Conductor
 	t.Setenv("TMUX", "/tmp/tmux-501/default,1,0")
-	if _, said, err := executeRoot(t, "start", "pi", "--cwd", t.TempDir()); err != nil || !strings.Contains(said, "tmux pane %77") {
+	if _, said, err := executeRoot(t, "start", "pi", "--cwd", t.TempDir()); err != nil || !strings.Contains(said, "in tmux session context-drop, pane %77") {
 		t.Fatalf("start pi with Conductor as the default: %q, %v", said, err)
 	}
 	// Asked for by name, the app is not swapped for something else.

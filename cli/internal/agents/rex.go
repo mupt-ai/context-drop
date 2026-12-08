@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -41,8 +43,24 @@ func rexScope(args []string, session string) []string {
 	return args
 }
 
+// rexDefaultSession holds the agents started with no place named that no other session is the place for, as
+// tmuxDefaultSession does in tmux.
+const rexDefaultSession = "context-drop"
+
 func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label string, argv []string) (Location, error) {
-	args := rexScope([]string{"run"}, at.Session)
+	session, name := at.Session, at.Session
+	if at.IsZero() {
+		home, ok, err := rexHome(ctx, env, dir)
+		switch {
+		case err != nil:
+			return Location{}, err
+		case ok && home.ID == "":
+			return rexNew(ctx, env, home.Name, dir, label, argv)
+		case ok:
+			session, name = home.ID, home.Name
+		}
+	}
+	args := rexScope([]string{"run"}, session)
 	if at.Window != "" {
 		args = append(args, "-w", at.Window)
 	}
@@ -64,7 +82,7 @@ func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label strin
 	if json.Unmarshal(out, &created) != nil || len(created.BlockIDs) == 0 {
 		return Location{}, fmt.Errorf("rex did not report the new block: %s", oneLine(string(out), 200))
 	}
-	loc := Location{Mux: MuxRex, Session: at.Session, Window: created.WindowID, Pane: created.BlockIDs[0], Label: label, scope: at.Session}
+	loc := Location{Mux: MuxRex, Session: name, Window: created.WindowID, Pane: created.BlockIDs[0], Label: label, scope: session}
 	if loc.scope == "" {
 		// Rex only finds a block outside the caller's session with -s, so
 		// look up where a split placed by window or block alone landed.
@@ -73,6 +91,84 @@ func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label strin
 		}
 	}
 	return loc, nil
+}
+
+// rexHome picks the session for an agent started in dir with no place named: the one labelled like the
+// folder (folderNames), else the caller's own, else rexDefaultSession, which comes back without an ID when
+// it has yet to be made. Not ok leaves the choice to Rex, which has one only for a caller inside a block:
+// asked by anything else, such as the daemon that starts the agents the org asks for, it refuses as soon as
+// there is more than one session to choose from.
+func rexHome(ctx context.Context, env *Env, dir string) (MuxSession, bool, error) {
+	inBlock := env.Getenv("REX_BLOCK") != ""
+	sessions, err := rexMux{}.sessions(ctx, env)
+	if err != nil {
+		if inBlock {
+			return MuxSession{}, false, nil
+		}
+		return MuxSession{}, false, fmt.Errorf("list the rex sessions: %w", err)
+	}
+	labelled := func(label string) (MuxSession, bool) {
+		i := slices.IndexFunc(sessions, func(s MuxSession) bool { return strings.EqualFold(s.Name, label) })
+		if i < 0 {
+			return MuxSession{}, false
+		}
+		return sessions[i], true
+	}
+	for _, folder := range folderNames(dir, env.Home) {
+		if s, ok := labelled(folder); ok {
+			return s, true, nil
+		}
+	}
+	if inBlock {
+		return MuxSession{}, false, nil
+	}
+	if s, ok := labelled(rexDefaultSession); ok {
+		return s, true, nil
+	}
+	return MuxSession{Name: rexDefaultSession}, true, nil
+}
+
+// rexNew makes a session whose first window runs argv.
+func rexNew(ctx context.Context, env *Env, session, dir, label string, argv []string) (Location, error) {
+	rex := env.rexBin()
+	out, err := env.Run(ctx, nil, rex, append([]string{"new", session, "--cwd", dir, "--window", label, "--json", "--"}, argv...)...)
+	if err != nil {
+		return Location{}, err
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+		Windows   []struct {
+			WindowID string   `json:"window_id"`
+			BlockIDs []string `json:"block_ids"`
+		} `json:"initial_windows"`
+	}
+	if json.Unmarshal(out, &created) != nil || len(created.Windows) == 0 || len(created.Windows[0].BlockIDs) == 0 {
+		return Location{}, fmt.Errorf("rex did not report the new session's block: %s", oneLine(string(out), 200))
+	}
+	loc := Location{Mux: MuxRex, Session: session, Window: created.Windows[0].WindowID, Pane: created.Windows[0].BlockIDs[0], Label: label, scope: created.SessionID}
+	// `rex new` labels the window; the block is told apart by its own label, as one `rex run` opens is.
+	_, _ = env.Run(ctx, nil, rex, "block", "rename", "-s", loc.scope, loc.Pane, label)
+	return loc, nil
+}
+
+// sessions lists Rex's sessions, and like discovery starts no server to do it: one that is not running has none.
+func (rexMux) sessions(ctx context.Context, env *Env) ([]MuxSession, error) {
+	out, err := env.Run(ctx, nil, env.rexBin(), "--autostart=false", "--timeout=3s", "ls", "--json")
+	if err != nil {
+		if strings.Contains(err.Error(), "no Rex server is running") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var list rexSessions
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, fmt.Errorf("rex ls: %w", err)
+	}
+	sessions := make([]MuxSession, len(list.Sessions))
+	for i, s := range list.Sessions {
+		sessions[i] = MuxSession{Name: s.Label, ID: s.SessionID}
+	}
+	return sessions, nil
 }
 
 // rexFind finds which session holds a block.

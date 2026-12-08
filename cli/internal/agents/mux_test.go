@@ -3,6 +3,8 @@ package agents
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -113,19 +115,136 @@ func TestLaunchAtPlacement(t *testing.T) {
 	}
 }
 
-func TestLaunchInMissingTmuxSessionFails(t *testing.T) {
-	h := newFakeHost(t)
-	h.respond = func(args []string) ([]byte, error) { return nil, fmt.Errorf("can't find session: work") }
-	_, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: Claude, Dir: t.TempDir(), Name: "x", Mux: MuxTmux, At: Placement{Session: "work"},
-	})
-	if err == nil {
-		t.Fatal("a named session that does not exist was accepted")
+// A session that is named and missing is never made: the caller is told which there are, to name one.
+func TestLaunchInAMissingSessionNamesTheOnesThereAre(t *testing.T) {
+	cases := []struct {
+		mux string
+		// list answers the command that lists the multiplexer's sessions; every other command fails, as
+		// the multiplexer's does for a session it does not have.
+		list func(cmd string) (string, bool)
+		want string
+	}{
+		{MuxTmux, func(cmd string) (string, bool) {
+			return "context-drop\t$0\nscratch\t$1\n", strings.HasPrefix(cmd, "tmux list-sessions")
+		}, `tmux has no session "work"; its sessions are context-drop, scratch`},
+		{MuxHerdr, func(cmd string) (string, bool) {
+			return `{"result":{"workspaces":[{"workspace_id":"w1","label":"main"},{"workspace_id":"w2","label":""}]}}`, cmd == "herdr workspace list"
+		}, `herdr has no workspace "work"; its workspaces are main, w2`},
+		{MuxRex, func(cmd string) (string, bool) {
+			return `{"sessions":[{"session_id":"session:s1","label":"evals"},{"session_id":"session:s2","label":"personal"}]}`, strings.HasSuffix(cmd, " ls --json")
+		}, `rex has no session "work"; its sessions are evals, personal`},
 	}
-	for _, cmd := range h.commands {
-		if cmd[1] == "new-session" {
-			t.Fatalf("created a session for an explicit target: %q", cmd)
+	for _, c := range cases {
+		t.Run(c.mux, func(t *testing.T) {
+			h := newFakeHost(t)
+			h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+			h.respond = func(args []string) ([]byte, error) {
+				if out, ok := c.list(strings.Join(args, " ")); ok {
+					return []byte(out), nil
+				}
+				return nil, fmt.Errorf("no such session: work")
+			}
+			_, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
+				Kind: Claude, Dir: t.TempDir(), Name: "x", Mux: c.mux, At: Placement{Session: "work"},
+			})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to say %q", err, c.want)
+			}
+			for _, cmd := range h.commands {
+				if cmd[1] == "new-session" || cmd[1] == "new" || strings.Join(cmd[1:3], " ") == "workspace create" {
+					t.Fatalf("made a session for one that was named: %q", cmd)
+				}
+			}
+		})
+	}
+}
+
+// fakeRex answers rex as the real one does for a caller that is in no block: with more than one session
+// and none named, `rex run` refuses to choose.
+func fakeRex(inBlock bool, sessions ...string) func(args []string) ([]byte, error) {
+	return func(args []string) ([]byte, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(cmd, " ls --json"):
+			var list []string
+			for _, label := range sessions {
+				list = append(list, fmt.Sprintf(`{"session_id":"session:%s","label":%q}`, label, label))
+			}
+			return []byte(`{"sessions":[` + strings.Join(list, ",") + `]}`), nil
+		case strings.HasPrefix(cmd, "rex run --cwd") && !inBlock && len(sessions) != 1:
+			return nil, fmt.Errorf("rex: exit status 3: Error: session target default is ambiguous: multiple sessions are available")
+		case strings.HasPrefix(cmd, "rex run"):
+			return []byte(`{"window_id":"window:w","block_ids":["block:new"]}`), nil
+		case strings.HasPrefix(cmd, "rex new"):
+			return []byte(`{"session_id":"session:made","initial_windows":[{"window_id":"window:w","block_ids":["block:new"]}]}`), nil
+		case strings.Contains(cmd, "block ls -s session:mine"):
+			return []byte(`{"blocks":[{"block_id":"block:new","window_id":"window:w"}]}`), nil
 		}
+		return []byte(`{}`), nil
+	}
+}
+
+// The daemon starts the agents the org asks for, and it runs in no rex block, where rex has no session of
+// its own to open a block in. The session is picked here, so the start does not fail on rex's refusal.
+func TestRexPicksTheSessionWhenNoneIsNamed(t *testing.T) {
+	cases := []struct {
+		name     string
+		dir      string // below the home folder
+		worktree string // the checkout dir is a git worktree of, below the home folder
+		inBlock  bool
+		sessions []string
+		want     string // what opens the block, with DIR for the directory
+		session  string
+	}{
+		{name: "the session labelled like the folder", dir: "code/tingus-pingus", sessions: []string{"context-drop", "Tingus-Pingus", "evals"},
+			want: "rex run -s session:Tingus-Pingus --cwd DIR --label claude-x --json -- claude", session: "Tingus-Pingus"},
+		{name: "or like a folder above it", dir: "code/evals/runs/today", sessions: []string{"context-drop", "evals"},
+			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude", session: "evals"},
+		{name: "or like the repository a worktree belongs to", dir: "worktrees/fix-login", worktree: "code/dari-mono", sessions: []string{"context-drop", "dari-mono"},
+			want: "rex run -s session:dari-mono --cwd DIR --label claude-x --json -- claude", session: "dari-mono"},
+		{name: "else the one called context-drop", dir: "notes", sessions: []string{"evals", "context-drop"},
+			want: "rex run -s session:context-drop --cwd DIR --label claude-x --json -- claude", session: "context-drop"},
+		{name: "which is made when there is none", dir: "notes", sessions: []string{"evals", "personal"},
+			want: "rex new context-drop --cwd DIR --window claude-x --json -- claude", session: "context-drop"},
+		{name: "a caller in a block keeps its own session", dir: "notes", inBlock: true, sessions: []string{"mine", "context-drop"},
+			want: "rex run --cwd DIR --label claude-x --json -- claude", session: "mine"},
+		{name: "unless another is labelled like the folder", dir: "code/evals", inBlock: true, sessions: []string{"mine", "evals"},
+			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude", session: "evals"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newFakeHost(t)
+			h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+			if c.inBlock {
+				h.vars["REX_BLOCK"] = "block:caller"
+			}
+			h.respond = fakeRex(c.inBlock, c.sessions...)
+			dir := filepath.Join(h.home, c.dir)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if c.worktree != "" {
+				h.write(c.dir+"/.git", "gitdir: "+filepath.Join(h.home, c.worktree, ".git", "worktrees", filepath.Base(dir))+"\n")
+			}
+			res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
+				Kind: Claude, Dir: dir, Name: "claude-x", Mux: MuxRex,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Pane != "block:new" || res.Location.Session != c.session {
+				t.Errorf("opened %+v, want block:new in session %q", res.Location, c.session)
+			}
+			var opened []string
+			for _, cmd := range h.commands {
+				if cmd[1] == "run" || cmd[1] == "new" {
+					opened = append(opened, strings.ReplaceAll(strings.Join(cmd, " "), dir, "DIR"))
+				}
+			}
+			if len(opened) != 1 || opened[0] != c.want {
+				t.Errorf("opened with %q, want %q", opened, c.want)
+			}
+		})
 	}
 }
 
