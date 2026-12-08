@@ -54,6 +54,9 @@ type Bot struct {
 	Brought   bool      `json:"brought,omitempty"`
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
+	// EndedSaid are the conversations told that the bot's agent ended before it saw what was said there:
+	// each hears it once. Giving the bot an agent clears them.
+	EndedSaid []string `json:"ended_said,omitempty"`
 }
 
 // BotView is a bot as `slack bots list` shows it.
@@ -572,7 +575,7 @@ func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
 	if agent == "" {
 		agent = b.Agent
 	}
-	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent = false, agent; return nil }); err != nil {
+	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent, b.EndedSaid = false, agent, nil; return nil }); err != nil {
 		return err
 	}
 	// Conversations the old session had through this bot no longer reach it.
@@ -873,8 +876,15 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 			e.host.Log().Warn("slack bot route", "err", err)
 		}
 	}
+	// 📨 says it was handed over; 👀 takes its place when the agent takes it in (see Receipts), which for
+	// an agent in the middle of something is when it gets to it.
 	_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
-	if perr := e.host.Deliver(ctx, org, b.Agent, msg, member.Name+" on Slack"); perr != nil {
+	thread := root
+	if dm {
+		thread = "" // a notice in a DM is not threaded, as above
+	}
+	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
+	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

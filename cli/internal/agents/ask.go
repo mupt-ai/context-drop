@@ -111,6 +111,7 @@ func Ask(ctx context.Context, env *Env, providers []Provider, s Session, questio
 	if len(msgs) == 0 {
 		return "", fmt.Errorf("%s has no transcript yet", s.ID)
 	}
+	began := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, AskTimeout)
 	defer cancel()
 	tmp, err := os.MkdirTemp("", askMark+"-")
@@ -159,7 +160,8 @@ func Ask(ctx context.Context, env *Env, providers []Provider, s Session, questio
 	}
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
-		return "", fmt.Errorf("no answer about %s within %s", s.ID, AskTimeout)
+		// The caller may have given it less than AskTimeout.
+		return "", fmt.Errorf("no answer about %s within %s", s.ID, time.Since(began).Round(time.Second))
 	case len(failed) == 0:
 		return "", fmt.Errorf("asking %s: none of %s is installed on its machine", s.ID, strings.Join(programs, ", "))
 	}

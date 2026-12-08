@@ -147,7 +147,7 @@ cdrop slack bots archive Ada                               # keep the app, stop 
 cdrop slack bots delete Ada                                # delete it and its app from Slack
 ```
 
-A mention of the bot, a DM to it, or a reply in a thread it is in reaches its agent, and the agent's messages go out as the bot. Each bot's events come to `<base>/v1/slack/bots/events/<app>`, signed with that app's secret. Deleting a bot made from an app the org brought only disconnects the app, unless `--delete-app`.
+A mention of the bot, a DM to it, or a reply in a thread it is in reaches its agent, and the agent's messages go out as the bot. The bot marks what you say to it: 📨 when the message is handed over, and 👀 in its place once the agent takes it in. An agent in the middle of something takes it in when it gets to it, so 📨 alone means it is waiting its turn; after two minutes of that the bot says the agent is busy. Each bot's events come to `<base>/v1/slack/bots/events/<app>`, signed with that app's secret. Deleting a bot made from an app the org brought only disconnects the app, unless `--delete-app`.
 
 ## Linking yourself
 

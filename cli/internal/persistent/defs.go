@@ -49,7 +49,8 @@ var toolDefs = map[string]toolSpec{
 		Schema: object([]string{"id", "text"}, map[string]any{"id": agentID, "text": text("The message")})},
 	"ask_agent": {Name: "ask_agent", Description: "Ask a question about one agent and get the answer from its transcript: what it is working on, what it " +
 		"decided, whether it is stuck. The agent is not interrupted and never sees the question. Use " +
-		"message_agent for anything it must act on.",
+		"message_agent for anything it must act on. An answer takes from seconds to over a minute, so ask about the one or two " +
+		"agents a question is about, never about each of many: list_agents and read_agent answer at once.",
 		Schema: object([]string{"id", "question"}, map[string]any{"id": agentID, "question": text("The question")})},
 	"start_agent": {Name: "start_agent", Description: "Start a new coding agent on one of the machines you were given, for work no running agent has. " +
 		"It works only on a machine whose owner let you start agents there, and only in the folders they gave you; a machine that refuses says why, and how its owner changes that. " +
