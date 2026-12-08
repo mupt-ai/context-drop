@@ -286,7 +286,8 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 
 // startDir is the folder a persistent agent's agent starts in: the one it named, which has to be one of
 // the folders it was given here or below one, or with none named the first of them. A folder that leads
-// out of them through a symlink is refused as the folder it leads to.
+// out of them through a symlink is refused as the folder it leads to. A refusal's code is "folder": the
+// agent is let in, so it is not the machine's list that has to change.
 func (s Shared) startDir(who, dir string) (string, error) {
 	name := strings.TrimPrefix(who, AgentPrefix)
 	var given []string
@@ -297,12 +298,12 @@ func (s Shared) startDir(who, dir string) (string, error) {
 		given = s.Folders()
 	}
 	if len(given) == 0 {
-		return "", Errorf("forbidden", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop agent start-here %s DIR` there", s.Machine, name, name)
+		return "", Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop agent start-here %s DIR` there", s.Machine, name, name)
 	}
 	if dir == "" {
 		return given[0], nil
 	}
-	only := Errorf("forbidden", "%s lets %s start agents only in %s, and below them", s.Machine, name, strings.Join(given, ", "))
+	only := Errorf("folder", "%s lets %s start agents only in %s, and below them", s.Machine, name, strings.Join(given, ", "))
 	if !filepath.IsAbs(dir) {
 		return "", only
 	}
