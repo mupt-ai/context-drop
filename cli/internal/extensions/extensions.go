@@ -68,6 +68,12 @@ type Connecter interface {
 	FinishConnect(r *http.Request, org, by, code string) error
 }
 
+// Former is an extension an owner sets up from the dashboard by filling in a form, where a click is not
+// enough: what Summary.Form asks for comes back as values, by field name. by is the person.
+type Former interface {
+	SetupForm(ctx context.Context, org, by string, values map[string]string) error
+}
+
 // Background is an extension with work of its own to do for as long as the server runs.
 type Background interface {
 	// Run works until ctx ends. The server calls it once, after Register.
@@ -157,11 +163,27 @@ type Summary struct {
 	LinkText string `json:"link_text,omitempty"`
 	// SetupNote says in a sentence what Setup is for, when Connected alone doesn't.
 	SetupNote string `json:"setup_note,omitempty"`
+	// Form is what an owner fills in on the dashboard to do what Setup does (see Former), with FormNote
+	// saying where what it asks for comes from and FormLink the page that is.
+	Form     []Field `json:"form,omitempty"`
+	FormNote string  `json:"form_note,omitempty"`
+	FormLink string  `json:"form_link,omitempty"`
 	// Facts are what the dashboard lists about a connection that is on, such as its workspace; Since
 	// and By are when it was connected and by whom, a person or a machine.
 	Facts []Fact    `json:"facts,omitempty"`
 	Since time.Time `json:"since,omitzero"`
 	By    string    `json:"by,omitempty"`
+}
+
+// Field is one thing a setup form asks for.
+type Field struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Value is what the field starts with, and Hint what shows while it is empty.
+	Value string `json:"value,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+	// Secret fields are not shown as they are typed.
+	Secret bool `json:"secret,omitempty"`
 }
 
 // Fact is one thing about a connection, under a label.

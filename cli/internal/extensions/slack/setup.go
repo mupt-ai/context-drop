@@ -63,107 +63,152 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 	if !extensions.Decode(w, r, &in) {
 		return
 	}
-	refresh := strings.TrimSpace(in.Refresh)
-	if refresh == "" && in.ConfigToken != "" {
-		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "setup needs the configuration token's refresh token now; update cdrop (`cdrop update`) and run it again")
+	plan, perr := e.planSetup(c.Org, in)
+	if perr != nil {
+		extensions.Fail(w, perr)
 		return
 	}
-	if !strings.HasPrefix(refresh, "xoxe-") {
-		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "that is not a refresh token; copy the refresh token (xoxe-…) of a configuration token from "+configTokensPage)
+	if !e.host.Approved(w, r, c, Name+".connect", plan.subject) {
 		return
 	}
-	st, err := e.get(c.Org)
+	res, perr := e.setUp(r.Context(), c.Org, c.Machine, plan)
+	if perr != nil {
+		extensions.Fail(w, perr)
+		return
+	}
+	extensions.WriteJSON(w, http.StatusOK, res)
+}
+
+// setupPlan is a setup request that can be done: what it will do, and what an owner is asked to approve.
+type setupPlan struct {
+	refresh, name, bring string
+	// making says a new app comes of it, made or brought, rather than only a fresh token for the app the
+	// org has.
+	making  bool
+	in      SetupRequest
+	subject string
+}
+
+// planSetup checks a setup request against what the org has, before anything is asked of Slack.
+func (e *Ext) planSetup(org string, in SetupRequest) (setupPlan, *pool.Error) {
+	p := setupPlan{refresh: strings.TrimSpace(in.Refresh), name: strings.TrimSpace(in.Name), bring: strings.TrimSpace(in.App), in: in, subject: "setup token"}
+	if p.refresh == "" && in.ConfigToken != "" {
+		return p, pool.Errorf("bad_request", "setup needs the configuration token's refresh token now; update cdrop (`cdrop update`) and run it again")
+	}
+	if !strings.HasPrefix(p.refresh, "xoxe-") {
+		return p, pool.Errorf("bad_request", "that is not a refresh token; copy the refresh token (xoxe-…) of a configuration token from %s", configTokensPage)
+	}
+	st, err := e.get(org)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
+		return p, pool.Errorf("failed", "%v", err)
 	}
-	bring := strings.TrimSpace(in.App)
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		name = DefaultAppName
+	if p.name == "" {
+		p.name = DefaultAppName
 	}
-	making := st.App == nil || in.New || bring != ""
-	subject := "setup token"
+	p.making = st.App == nil || in.New || p.bring != ""
 	switch {
-	case bring != "":
+	case p.bring != "":
 		if in.ClientID == "" || in.ClientSecret == "" || in.SigningSecret == "" {
-			extensions.WriteError(w, http.StatusBadRequest, "bad_request", "bringing an app needs its client ID, client secret, and signing secret (its Basic Information page)")
-			return
+			return p, pool.Errorf("bad_request", "bringing an app needs its client ID, client secret, and signing secret (its Basic Information page)")
 		}
-		subject = "setup app " + bring
-	case making:
-		if n := len([]rune(name)); n > MaxAppName {
-			extensions.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("Slack app names are at most %d characters; %q has %d", MaxAppName, name, n))
-			return
+		p.subject = "setup app " + p.bring
+	case p.making:
+		if n := len([]rune(p.name)); n > MaxAppName {
+			return p, pool.Errorf("bad_request", "Slack app names are at most %d characters; %q has %d", MaxAppName, p.name, n)
 		}
-		subject = "setup " + name
+		p.subject = "setup " + p.name
 	}
-	if !e.host.Approved(w, r, c, Name+".connect", subject) {
-		return
-	}
+	return p, nil
+}
+
+// setUp does a planned setup for an org, as by: it keeps the configuration token, and makes or brings the
+// org's app unless the org keeps the one it has.
+func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResult, *pool.Error) {
 	base := strings.TrimRight(e.host.PublicURL(), "/")
-	ctx := r.Context()
-	token, err := e.keepConfig(ctx, c, refresh)
+	// The app the org keeps is read before the token is spent, which Slack lets happen once: one removed
+	// since the plan was made stops the setup with the token still good.
+	var kept OrgApp
+	if !p.making {
+		before, err := e.get(org)
+		if err != nil {
+			return SetupResult{}, pool.Errorf("failed", "%v", err)
+		}
+		if before.App == nil {
+			return SetupResult{}, pool.Errorf("failed", "the org's Slack app was removed while this was set up; run setup again to make one")
+		}
+		kept = *before.App
+	}
+	token, err := e.keepConfig(ctx, org, by, p.refresh)
 	if err != nil {
-		extensions.WriteError(w, http.StatusBadGateway, "slack", setupHint(err, base))
-		return
+		return SetupResult{}, pool.Errorf("slack", "%s", setupHint(err, base))
 	}
-	cfg, _ := e.get(c.Org)
-	team := cfg.BotConfig.TeamID
-	if !making {
-		extensions.WriteJSON(w, http.StatusOK, SetupResult{AppID: st.App.AppID, Name: st.App.Name, Kept: true, Team: team,
-			SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(st.App.AppID) + "/general"})
-		return
+	// A state that will not read again now costs the answer its workspace, never the setup.
+	team := ""
+	if st, err := e.get(org); err == nil && st.BotConfig != nil {
+		team = st.BotConfig.TeamID
 	}
-	events := base + "/v1/slack/events/" + url.PathEscape(c.Org)
+	if !p.making {
+		return SetupResult{AppID: kept.AppID, Name: kept.Name, Kept: true, Team: team,
+			SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(kept.AppID) + "/general"}, nil
+	}
+	name, bring := p.name, p.bring
+	events := base + "/v1/slack/events/" + url.PathEscape(org)
 	var app App
 	var manifest map[string]any
 	if bring != "" {
 		theirs, err := ExportApp(ctx, e.API, token, bring)
 		if err != nil {
-			extensions.WriteError(w, http.StatusBadGateway, "slack", fmt.Sprintf("could not read the app %s (%s); the configuration token must be from someone who can manage it", bring, setupHint(err, base)))
-			return
+			return SetupResult{}, pool.Errorf("slack", "could not read the app %s (%s); the configuration token must be from someone who can manage it", bring, setupHint(err, base))
 		}
 		if d, ok := theirs["display_information"].(map[string]any); ok {
 			if n, ok := d["name"].(string); ok && n != "" {
 				name = n
 			}
 		}
-		app = App{ID: bring, ClientID: strings.TrimSpace(in.ClientID), ClientSecret: strings.TrimSpace(in.ClientSecret), SigningSecret: strings.TrimSpace(in.SigningSecret)}
+		app = App{ID: bring, ClientID: strings.TrimSpace(p.in.ClientID), ClientSecret: strings.TrimSpace(p.in.ClientSecret), SigningSecret: strings.TrimSpace(p.in.SigningSecret)}
 		manifest = Adopt(theirs, Manifest(name, base, events))
 	} else {
 		if app, err = CreateApp(ctx, e.API, token, Manifest(name, base, "")); err != nil {
-			extensions.WriteError(w, http.StatusBadGateway, "slack", setupHint(err, base))
-			return
+			return SetupResult{}, pool.Errorf("slack", "%s", setupHint(err, base))
 		}
 		manifest = Manifest(name, base, events)
 	}
-	prev, err := e.saveApp(c.Org, c.Machine, name, app)
+	prev, err := e.saveApp(org, by, name, app)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
+		return SetupResult{}, pool.Errorf("failed", "%v", err)
 	}
 	if err := UpdateApp(ctx, e.API, token, app.ID, manifest); err != nil {
 		// An app whose events never arrive is no use; keep the org on the app it had.
-		if rerr := e.restoreApp(c.Org, app.ID, prev); rerr != nil && !errors.Is(rerr, errNoChange) {
-			e.host.Log().Warn("slack app not restored", "org", c.Org, "err", rerr)
+		if rerr := e.restoreApp(org, app.ID, prev); rerr != nil && !errors.Is(rerr, errNoChange) {
+			e.host.Log().Warn("slack app not restored", "org", org, "err", rerr)
 		}
-		msg := fmt.Sprintf("could not send the app %s's events to this server (%s)", app.ID, setupHint(err, base))
 		if bring == "" {
-			msg = fmt.Sprintf("made the Slack app %s, but could not send its events to this server (%s); delete it at %s and run setup again",
+			return SetupResult{}, pool.Errorf("slack", "made the Slack app %s, but could not send its events to this server (%s); delete it at %s and run setup again",
 				app.ID, setupHint(err, base), configTokensPage)
 		}
-		extensions.WriteError(w, http.StatusBadGateway, "slack", msg)
-		return
+		return SetupResult{}, pool.Errorf("slack", "could not send the app %s's events to this server (%s)", app.ID, setupHint(err, base))
 	}
-	link, perr := e.installURL(c.Org, c.Machine)
+	link, perr := e.installURL(org, by)
 	if perr != nil {
-		extensions.Fail(w, perr)
-		return
+		return SetupResult{}, perr
 	}
-	e.host.Log().Info("slack app set up", "org", c.Org, "app", app.ID, "brought", bring != "", "by", c.Machine)
-	extensions.WriteJSON(w, http.StatusOK, SetupResult{AppID: app.ID, Name: name, Team: team, InstallURL: link,
-		SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(app.ID) + "/general"})
+	e.host.Log().Info("slack app set up", "org", org, "app", app.ID, "brought", bring != "", "by", by)
+	return SetupResult{AppID: app.ID, Name: name, Team: team, InstallURL: link,
+		SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(app.ID) + "/general"}, nil
+}
+
+// SetupForm implements extensions.Former: an owner gives the org its own app from the dashboard, with the
+// name and the configuration token's refresh token that Summary's form asks for. Being the owner, they
+// need nobody's approval.
+func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]string) error {
+	plan, perr := e.planSetup(org, SetupRequest{Refresh: values["refresh_token"], Name: values["name"]})
+	if perr != nil {
+		return perr
+	}
+	if _, perr := e.setUp(ctx, org, by, plan); perr != nil {
+		return perr
+	}
+	return nil
 }
 
 // setupHint explains the Slack errors a person can fix.
@@ -173,6 +218,8 @@ func setupHint(err error, base string) string {
 		return err.Error()
 	}
 	switch se.Code {
+	case "invalid_refresh_token":
+		return "Slack did not take that refresh token. Each works once, and Generate Token makes a new one: get a fresh one at " + configTokensPage
 	case "invalid_auth", "token_expired", "token_revoked", "not_authed":
 		return fmt.Sprintf("Slack refused the configuration token (%s); generate a fresh one at %s", se.Code, configTokensPage)
 	case "invalid_manifest":
@@ -211,6 +258,15 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			keep := before.AppID != "" && !again && brought.app == ""
+			// With something left to ask and a terminal to ask on, it asks on pages.
+			asks := refresh == "" || (brought.app != "" && (brought.clientID == "" || brought.clientSecret == "" || brought.signingSecret == ""))
+			if env.Wizard != nil && asks {
+				if w := env.Wizard(cmd, "Slack for "+m.Org); w != nil {
+					req := SetupRequest{Refresh: refresh, Name: name, New: again, App: strings.TrimSpace(brought.app),
+						ClientID: brought.clientID, ClientSecret: brought.clientSecret, SigningSecret: brought.signingSecret}
+					return setupPages(cmd, w, c, m, before, req, keep, !noOpen)
+				}
+			}
 			in := bufio.NewReader(cmd.InOrStdin())
 			interactive := refresh == "" && extensions.StdinIsTerminal(cmd)
 			if refresh == "" && !interactive {

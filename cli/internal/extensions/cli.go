@@ -51,6 +51,9 @@ type Wizard interface {
 	Work(title string, work func(ctx context.Context, say func(lines ...string)) error) error
 	// Forget takes answers back out of the checklist, by their titles, for questions asked over.
 	Forget(titles ...string)
+	// Done puts a line in the checklist, a label and what was settled for it, in place of any under the
+	// same label: for saying in a few words what several pages came to.
+	Done(label, value string)
 	// Note leaves a line under the checklist once the wizard closes.
 	Note(text string)
 	// Close gives the terminal back, leaving the checklist and the notes.

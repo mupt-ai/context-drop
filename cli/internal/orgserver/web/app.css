@@ -549,6 +549,10 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-label { font-size: 12px; line-height: 18px; font-weight: 550; letter-spacing: 0; color: hsl(var(--sage)); }
 .conn-open .row { min-height: 44px; }
 .conn-open .row > strong { font-size: 13px; }
+/* Setting a connection up from here: what the server asks for, in one column. */
+.conn-form { gap: 12px; }
+.conn-form-link { justify-self: start; }
+.conn-form-go { display: flex; }
 /* The way out, apart from everything else. */
 .conn-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
 .conn-off p { flex: 1 1 240px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }

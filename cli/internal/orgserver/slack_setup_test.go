@@ -12,37 +12,39 @@ import (
 )
 
 // No org installs the server's shared app new; one that has it keeps it until it runs setup.
-// An org with no app of its own connects with the server's shared app: one click in the console, or one
-// command. Its own app, which agents' bots need, is offered and never required.
-func TestAnOrgWithNoAppOfItsOwnInstallsTheSharedOneWithAClick(t *testing.T) {
+// The server's shared app is for the orgs that have it. They keep it, are told to move to their own, and
+// may install it again; an org without it gets nothing from it, and makes its own with `slack setup`.
+func TestOnlyOrgsAlreadyOnTheSharedAppCanInstallIt(t *testing.T) {
 	_, _, _, c, ext := slackOrgExt(t) // acme has the shared app
 	ctx := context.Background()
-	if sum := ext.Summary(ctx, "acme"); !sum.Connected || !strings.HasPrefix(sum.SetupNote, "Optional") || !strings.Contains(sum.Setup, "slack setup") {
-		t.Fatalf("summary %+v, want the org's own app offered as an option", sum)
+	var link map[string]string
+	if err := c.Post(ctx, "slack/install", struct{}{}, &link); err != nil || !strings.Contains(link["url"], "client_id=cid") {
+		t.Fatalf("reinstalling the shared app: %v %v", link, err)
+	}
+	if sum := ext.Summary(ctx, "acme"); !sum.Connected || !strings.Contains(sum.SetupNote, "retired") || !strings.Contains(sum.Setup, "slack setup") {
+		t.Fatalf("summary %+v, want the org told to move to its own app", sum)
+	}
+	// A bot of an agent's own takes the org's own app, and says so.
+	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "cdrop slack setup") {
+		t.Fatalf("a bot without the org's own app: %v, want a pointer to slack setup", err)
 	}
 	if err := c.Post(ctx, "slack/uninstall", struct{}{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Not connected: the console has a button, and the terminal one command.
-	sum := ext.Summary(ctx, "acme")
-	if sum.Connected || !sum.Connect || sum.Setup != "cdrop slack install" {
-		t.Fatalf("summary %+v, want one click or `slack install`", sum)
+	// An org without it is offered nothing of it: not by a command, not in the console.
+	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
+		t.Fatalf("installing the shared app new: %v, want a pointer to slack setup", err)
 	}
-	if link, ok := ext.ConnectURL("acme", "s"); !ok || !strings.Contains(link, "client_id=cid") {
-		t.Fatalf("the console's link %q %v, want the shared app's", link, ok)
+	if _, ok := ext.ConnectURL("acme", "s"); ok {
+		t.Fatal("the console offers the shared app to an org without it")
 	}
-	var link map[string]string
-	if err := c.Post(ctx, "slack/install", struct{}{}, &link); err != nil || !strings.Contains(link["url"], "client_id=cid") {
-		t.Fatalf("installing the shared app: %v %v", link, err)
+	if sum := ext.Summary(ctx, "acme"); sum.Connected || sum.Connect || !strings.Contains(sum.Setup, "slack setup") {
+		t.Fatalf("summary %+v, want setup and no button", sum)
 	}
 	var st slack.Status
-	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Configured || st.BotsReady {
-		t.Fatalf("status %+v %v, want an app to install and no bots yet", st, err)
-	}
-	// A bot of an agent's own is the one thing that needs the org's own app, and says so.
-	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}, nil)
-	if err == nil || !strings.Contains(err.Error(), "cdrop slack setup") {
-		t.Fatalf("a bot without the org's own app: %v, want a pointer to slack setup", err)
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.Configured {
+		t.Fatalf("status %+v %v, want not configured", st, err)
 	}
 }
 
