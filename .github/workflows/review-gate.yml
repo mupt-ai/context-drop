@@ -26,7 +26,9 @@ on:
   workflow_call:
 
 permissions:
-  contents: read
+  # Required by GET /repos/{owner}/{repo}/collaborators/{username}/permission.
+  # This workflow never checks out or executes PR code.
+  contents: write
   pull-requests: read
   checks: read
   statuses: write
@@ -60,13 +62,28 @@ jobs:
           for pr in $prs; do
             read -r sha author < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.head.sha) \(.user.login)"')
 
-            # Latest decisive review per org member/collaborator/owner, counted only on the head commit.
-            approver=$(gh api --paginate "repos/$REPO/pulls/$pr/reviews" | jq -rs --arg author "$author" --arg sha "$sha" '
+            # Latest decisive review per maintainer (write, maintain, or admin), counted only on the head commit.
+            approver=""
+            while IFS= read -r candidate; do
+              [[ "$candidate" =~ ^[A-Za-z0-9-]+$ ]] || continue
+              if ! perm_json=$(gh api "repos/$REPO/collaborators/$candidate/permission" 2>&1); then
+                if printf '%s' "$perm_json" | grep -q 'HTTP 404'; then
+                  continue
+                fi
+                echo "$perm_json" >&2
+                exit 1
+              fi
+              perm=$(printf '%s' "$perm_json" | jq -r '.permission // empty')
+              if [ "$perm" = admin ] || [ "$perm" = maintain ] || [ "$perm" = write ]; then
+                approver="$candidate"
+                break
+              fi
+            done < <(gh api --paginate "repos/$REPO/pulls/$pr/reviews" | jq -rs --arg author "$author" --arg sha "$sha" '
               add
               | map(select(.user.type == "User" and .user.login != $author and .state != "COMMENTED" and (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))))
               | group_by(.user.login) | map(last)
               | map(select(.state == "APPROVED" and .commit_id == $sha))
-              | first | .user.login // empty')
+              | .[].user.login')
 
             bugbot=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Cursor%20Bugbot" --jq '
               [.check_runs[] | select(.app.slug == "cursor")] | first

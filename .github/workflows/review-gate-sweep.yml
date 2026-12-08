@@ -10,7 +10,8 @@ on:
     - cron: "*/5 * * * *"
 
 permissions:
-  contents: read
+  # Required by review-gate.yml for GET /repos/{owner}/{repo}/collaborators/{username}/permission.
+  contents: write
   pull-requests: read
   checks: read
   statuses: write
