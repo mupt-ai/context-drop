@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -138,8 +139,8 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 	sort.Strings(c.Denied)
 	if in.Prompt != nil {
 		p := strings.TrimSpace(*in.Prompt)
-		if len(p) > MaxPrompt {
-			return fmt.Errorf("its prompt is %d characters; the most is %d", len(p), MaxPrompt)
+		if n := utf8.RuneCountInString(p); n > MaxPrompt {
+			return fmt.Errorf("its prompt is %d characters; the most is %d", n, MaxPrompt)
 		}
 		c.Prompt = p
 	}
