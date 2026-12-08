@@ -12,7 +12,7 @@ cdrop agent create ops              # the org's, with the usual settings
 cdrop agent create sam --personal   # yours
 ```
 
-With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, and whether it has a computer. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
+With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it connects the org's workspace with one click, or gives the agent a bot of its own, asking for the one token Slack wants for that, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
 On a server with a model of its own for persistent agents, a name is all it needs. Otherwise it asks which model and for its API key. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
 
@@ -42,7 +42,6 @@ Each of these is a default. Change any of them when you make it, or later with `
 cdrop agent create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
 cdrop agent edit sam --people org          # anyone may message it, and it may DM anyone
 cdrop agent edit ops --channels all        # it posts in and reads every channel the app is in
-cdrop agent edit ops --sandbox=false       # no computer
 ```
 
 | Flag | What it gives |
@@ -52,7 +51,7 @@ cdrop agent edit ops --sandbox=false       # no computer
 | `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged |
 | `--deny`, `--allow` | Takes tools away, or gives them back |
 | `--front` | Makes it the org's persistent agent that takes mentions and DMs from people with no persistent agent of their own. The org's first persistent agent is |
-| `--sandbox`, `--e2b-key` | Its own computer, and an E2B key of your own for it |
+| `--e2b-key` | An E2B key of your own for its computer |
 | `--key`, `--model`, `--provider`, `--base-url` | Its model |
 
 The server checks every tool call against these, not the model: a persistent agent told to post somewhere it was not given is refused.
@@ -66,7 +65,7 @@ A persistent agent has a computer of its own: an [E2B](https://e2b.dev) sandbox,
 - **It holds none of the server's keys,** and not the model's: the persistent agent's agent runs in the worker, and only its commands run in the sandbox. Put what it needs there yourself, or have it ask.
 - **Removing the persistent agent throws it away,** as does taking its computer away or moving it to another E2B account. If E2B lost it, the persistent agent gets a new one, without its old files.
 
-The server's E2B account is used unless the persistent agent has its own (`--e2b-key`). With neither, a persistent agent has no computer.
+Every persistent agent has one: it is where it works. The server's E2B account is used unless the persistent agent has its own (`--e2b-key`). On a server with no E2B account, `create` asks for a key, and makes no agent without one.
 
 ## Its tools
 

@@ -90,6 +90,10 @@ const wrap = (box: Box): Sandbox => ({
 
 export const e2b: Provider = {
 	home: "/home/user",
+	// Listing is the least an account lets a key do: one page, of whatever sandboxes it has.
+	check: async (key) => {
+		await Box.list({ apiKey: key, limit: 1 }).nextItems();
+	},
 	open: async (who, aliveMs) => wrap(await connect(who, aliveMs)),
 	// Every sandbox made for the agent in this account, and the one this instance made, which E2B may not list yet.
 	kill: async (who) => {
