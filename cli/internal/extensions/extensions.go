@@ -139,6 +139,21 @@ type Fronter interface {
 	Reached(org, agent, channel string)
 }
 
+// Overhearer is an extension whose agents may hear what people say in a channel without addressing
+// them, when it looks relevant to what they were told to do.
+type Overhearer interface {
+	// Listeners are the agents that may hear what from said in from.Channel without addressing them.
+	Listeners(org string, from Sender) []Listener
+}
+
+// Listener is an agent that may hear a channel: what it is called, and what it was told to do, which
+// says what is relevant to it.
+type Listener struct {
+	Agent  string
+	Name   string
+	Prompt string
+}
+
 // Sender is a person who said something to the org's app.
 type Sender struct {
 	// Machine is the machine the person linked their account from, which says who they are in the org;
@@ -345,6 +360,9 @@ type Host interface {
 	AsApp(org, agent string) bool
 	// Reached tells the front extensions that a message in channel was delivered to agent.
 	Reached(org, agent, channel string)
+	// Listeners are the agents that may hear what a person said in a channel without addressing them
+	// (see Overhearer).
+	Listeners(org string, from Sender) []Listener
 	// MayReach returns an error, meant for the caller, when an extension limits machine from reaching r.
 	MayReach(org, machine string, r Reach) error
 	// Person returns the person who added a machine to the org: their user ID and name, empty when the

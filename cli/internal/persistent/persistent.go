@@ -228,6 +228,33 @@ func (e *Ext) Reached(org, agent, channel string) {
 	e.forget(org)
 }
 
+// Listeners implements extensions.Overhearer: a persistent agent may hear what people say in the channels it
+// was given and may read, when it has a prompt to say what is relevant to it. One that hears only its
+// person hears only them.
+func (e *Ext) Listeners(org string, from extensions.Sender) []extensions.Listener {
+	if !e.ready || from.Channel == "" {
+		return nil
+	}
+	st := e.recent(org)
+	names := make([]string, 0, len(st.Agents))
+	for n := range st.Agents {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var out []extensions.Listener
+	for _, n := range names {
+		c := st.Agents[n]
+		switch {
+		case strings.TrimSpace(c.Prompt) == "", !c.has("read_slack"):
+		case !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
+		case c.People == PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
+		default:
+			out = append(out, extensions.Listener{Agent: AgentID(org, n), Name: n, Prompt: c.Prompt})
+		}
+	}
+	return out
+}
+
 // AsApp implements extensions.Fronter: persistent agents post as the org's app itself.
 func (e *Ext) AsApp(org, agent string) bool {
 	if !e.ready {

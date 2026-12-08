@@ -316,6 +316,7 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 type staffed struct {
 	*org
 	slack  *fakeSlack
+	ext    *slack.Ext
 	laptop *fakeMachine
 	c      pool.Client
 }
@@ -357,7 +358,7 @@ func staffedOrg(t *testing.T, exts ...*persistent.Ext) *staffed {
 	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
-	return &staffed{org: o, slack: fs, laptop: laptop, c: c}
+	return &staffed{org: o, slack: fs, ext: ext, laptop: laptop, c: c}
 }
 
 // create makes a persistent agent from c, with a key of the org's own unless the settings name one, and
