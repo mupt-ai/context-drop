@@ -42,7 +42,7 @@ It works like Slack's own notifications: an agent hears what is said to it, and 
 
 With a [persistent agent](/persistent-agents), the app has someone to answer for it: a DM outside an agent's thread goes to the person's own persistent agent, or else the org's, and so does a mention where no agent is waiting. The persistent agent answers as the app.
 
-Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack access restricted`; then only people linked with `slack access allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack access open` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
+Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack access restricted`; then only people linked with `slack access allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack access open` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with: at the top of a DM for a message at the top of one (with the thread under it offered too), in the thread for a reply in a thread, and in a thread under a channel message, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
 ### Questions or tasks
 

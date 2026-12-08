@@ -104,6 +104,17 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	mention := map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"}
 	o.botEvent(t, "A0000002", "own-signing", "E3", mention)
 	waitFor(t, "the mention", func() bool { return laptop.sentCount() == 2 })
+	// A DM at the top is answered at the top, with a thread under it the agent's to choose; a mention is
+	// answered in a thread under it.
+	laptop.mu.Lock()
+	dmText, mentionText := laptop.sent[0].Text, laptop.sent[1].Text
+	laptop.mu.Unlock()
+	if !strings.Contains(dmText, `cdrop reply slack:D0000ALX "..." (or cdrop reply slack:D0000ALX/1700000020.000000 "..." to answer in a thread`) {
+		t.Fatalf("the DM was handed over as %q, want it answered at the top of the DM", dmText)
+	}
+	if !strings.Contains(mentionText, `cdrop reply slack:C0000DEP/1700000030.000000 "..."`) || strings.Contains(mentionText, "(or cdrop reply") {
+		t.Fatalf("the mention was handed over as %q, want it answered in a thread under it", mentionText)
+	}
 	// A reply in that thread, without a mention, reaches it too; channel chatter does not.
 	o.botEvent(t, "A0000002", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000ALX", "text": "and?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000031.000000", "thread_ts": "1700000030.000000"})
@@ -265,5 +276,57 @@ func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
 	}
 	if b := bots(t, c, slack.BotsRequest{Op: "create", Name: "Reviewer", Agent: "cc-00000001"}).Bots[0]; b.AppID == "" || b.AppID == made.AppID {
 		t.Fatalf("a bot after the new token: %+v", b)
+	}
+}
+
+// A persistent agent with a bot of its own is told what its tools take, as through the org's app: a DM at the
+// top of the conversation is answered at the top, a reply in a DM's thread in that thread, and a mention in a
+// thread under it.
+func TestAPersistentAgentsBotAnswersADMAtTheTopAndAThreadInTheThread(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	ctx := context.Background()
+	if err := o.c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	answer := func(text string) map[string]any {
+		t.Helper()
+		var got map[string]any
+		waitFor(t, "the answer to "+text, func() bool {
+			for _, p := range o.posts() {
+				if p["text"] == "you said: "+text {
+					got = p
+				}
+			}
+			return got != nil
+		})
+		return got
+	}
+
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "hi", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000070.000000"})
+	if got := answer("hi"); got["channel"] != "D0000ALX" || got["thread_ts"] != nil {
+		t.Fatalf("it answered a DM at the top with %v, want an answer at the top of the DM", got)
+	}
+	if got := said(t, o.c, ops, "tool message_slack: sent"); !strings.Contains(got, "sent to channel D0000ALX, at the top of the DM") {
+		t.Fatalf("it was told %q, want its answer said to be at the top of the DM", got)
+	}
+	if a := o.slack.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-own" {
+		t.Fatalf("answered as %s, want its own bot", a[len(a)-1])
+	}
+
+	o.botEvent(t, made.AppID, "own-signing", "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "in a thread", "channel": "D0000ALX", "channel_type": "im",
+		"ts": "1700000071.000000", "thread_ts": "1700000070.000000"})
+	if got := answer("in a thread"); got["thread_ts"] != "1700000070.000000" {
+		t.Fatalf("it answered a reply in a DM's thread with %v, want it in that thread", got)
+	}
+
+	o.botEvent(t, made.AppID, "own-signing", "E3", map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000072.000000"})
+	if got := answer("@Ops status?"); got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000072.000000" {
+		t.Fatalf("it answered a mention with %v, want it in a thread under the mention", got)
 	}
 }
