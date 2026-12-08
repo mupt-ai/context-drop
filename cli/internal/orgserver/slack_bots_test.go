@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -191,5 +192,57 @@ func TestAMessageToABotIsMarkedSeenByTheBotOnceItsAgentTakesItIn(t *testing.T) {
 				t.Fatalf("%s as %s, want the bot", method, auth)
 			}
 		}
+	}
+}
+
+// Slack revokes a configuration token well before the server would renew it, as when a newer one is
+// generated for the workspace. A bot asked for with such a token is made all the same, with the token its
+// refresh token renews. Where Slack will not renew it either, the server forgets the token, so the org is
+// asked for another rather than told it has one, and keeps its app and bots; a new token from setup makes
+// bots again.
+func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
+	_, fs, _, c := slackOrg(t)
+	ctx := context.Background()
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	revoke := func(token string, spent bool) {
+		fs.mu.Lock()
+		fs.revoked, fs.spent = token, spent
+		fs.mu.Unlock()
+	}
+
+	revoke("xoxe.xoxp-rotated", false)
+	var out slack.BotsResult
+	if err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}, &out); err != nil || len(out.Bots) != 1 {
+		t.Fatalf("a bot with a token Slack revoked: %+v, %v, want it made with a renewed one", out, err)
+	}
+	made := out.Bots[0]
+	auths, renewals := fs.auths("apps.manifest.create"), fs.called("tooling.tokens.rotate")
+	if made.AppID == "" || auths[len(auths)-1] != "Bearer xoxe.xoxp-renewed" || len(renewals) != 2 || renewals[1]["refresh_token"] != "xoxe-refresh-2" {
+		t.Fatalf("made %+v with %v after renewals %v, want it made with the renewed token", made, auths, renewals)
+	}
+
+	revoke("xoxe.xoxp-renewed", true)
+	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Reviewer", Agent: "cc-00000001"}, nil)
+	var perr *pool.Error
+	if !errors.As(err, &perr) || perr.Code != slack.TokenLost || !strings.Contains(perr.Message, "cdrop slack setup") {
+		t.Fatalf("a bot with a token Slack will not renew: %v, want %s and how to give another", err, slack.TokenLost)
+	}
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.BotsReady || st.AppID == "" {
+		t.Fatalf("status %+v, %v: want no token for bots, and the org's app kept", st, err)
+	}
+	if have := bots(t, c, slack.BotsRequest{Op: "list"}).Bots; len(have) != 1 || have[0].Name != "Deployer" {
+		t.Fatalf("bots %+v, want the one that was made", have)
+	}
+
+	revoke("", false)
+	var again slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-3"}, &again); err != nil || !again.Kept || again.AppID != st.AppID {
+		t.Fatalf("setup with a new token: %+v, %v, want the org's app kept", again, err)
+	}
+	if b := bots(t, c, slack.BotsRequest{Op: "create", Name: "Reviewer", Agent: "cc-00000001"}).Bots[0]; b.AppID == "" || b.AppID == made.AppID {
+		t.Fatalf("a bot after the new token: %+v", b)
 	}
 }
