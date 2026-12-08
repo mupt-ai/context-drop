@@ -3,7 +3,9 @@ package orgserver
 import (
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
 	"contextdrop.dev/context-drop/internal/tailnet"
 )
 
@@ -50,6 +53,7 @@ const (
 
 func (s *Server) registerConnect(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/connections/{name}/connect", s.webAPI(person, s.handleWebConnect))
+	mux.HandleFunc("POST /api/connections/{name}/setup", s.webAPI(person, s.handleWebSetup))
 	mux.HandleFunc("GET "+connectPath, s.console(s.handleConnectDone))
 }
 
@@ -61,6 +65,42 @@ func (s *Server) connecter(name string) (extensions.Extension, extensions.Connec
 		}
 	}
 	return nil, nil
+}
+
+// handleWebSetup sets a connection up with what an owner filled in on the dashboard (extensions.Former):
+// for Slack, the org's own app, from a name and a configuration token. Connecting it is the next click.
+func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "sets it up")
+	if !ok {
+		return
+	}
+	var former extensions.Former
+	for _, e := range s.Extensions {
+		if x, ok := e.(extensions.Former); ok && e.Name() == r.PathValue("name") {
+			former = x
+		}
+	}
+	if former == nil {
+		writeError(w, http.StatusNotFound, "not_found", "this server cannot set "+r.PathValue("name")+" up from the console")
+		return
+	}
+	var in struct {
+		Values map[string]string `json:"values"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "the form could not be read")
+		return
+	}
+	if err := former.SetupForm(r.Context(), org, s.store.nameOf(c.user.ID), in.Values); err != nil {
+		var perr *pool.Error
+		if errors.As(err, &perr) {
+			writeError(w, extensions.StatusFor(perr), perr.Code, perr.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
 }
 
 // connectGrant is what a state says.

@@ -112,8 +112,8 @@ const CONNECTIONS = {
   "Persistent Agents": {
     about: "Agents the server keeps running, for the org or for one person. They are not on anyone's machine, so they are there when every laptop is closed.", icon: "bot", docs: DOCS + "persistent-agents",
     states: ["Set Up", "None Yet"], make: "Make One From a Terminal",
-    does: ["On Slack, people DM the org's app or mention it, and a persistent agent answers when no agent is waiting on that person.",
-      "With the org's own Slack app, each one also gets a bot of its own that people @mention.",
+    does: ["Each one gets a bot of its own on Slack, which people @mention or DM.",
+      "A DM to the org's app, or a mention of it, goes to a persistent agent when no agent is waiting on that person.",
       "Each one reads and messages only the machines, people, and channels it was given."],
     runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
     stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
@@ -2045,21 +2045,59 @@ function connection(i, owner) {
   const facts = listed.length
     ? el("div", { class: "rows" }, listed.map(([label, value]) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))))
     : i.detail ? el("p", { class: "conn-line" }, i.detail) : null;
+  // Where setting it up takes more than a click, an owner fills the server's form in here.
+  const form = canSetUp(i) ? setupForm(i) : null;
   if (!i.connected) {
     return el("div", { class: "conn-open" }, top, about,
       known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
       facts,
-      i.setup ? block(connect ? "Or From a Terminal" : known.make || "Connect From a Terminal", copyRow(i.setup)) : null);
+      form ? block("Connect " + i.title, form) : null,
+      i.setup ? block(connect || form ? "Or From a Terminal" : known.make || "Connect From a Terminal", copyRow(i.setup)) : null);
   }
   // Connected, with something still to run: the server's sentence says what for.
   const next = !i.setup ? null : el("div", { class: "conn-next" },
     el("p", {}, i.setup_note || "One step is left."),
     connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
-  return el("div", { class: "conn-open" }, top, about, next, facts,
+  return el("div", { class: "conn-open" }, top, about, next,
+    form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null, facts,
     known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
     owner ? el("div", { class: "conn-off" },
       el("p", {}, "Disconnecting stops agents in " + state.org + " from reaching " + i.title + "."),
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
+}
+
+// canSetUp is whether the person looking sets i up with the server's form: an owner who is signed in.
+const canSetUp = (i) => !!(i.form && i.form.length) && !!state && state.role === "owner" && !!(me && me.user);
+
+// setupForm is the form an owner fills in to set a connection up from here, where the server asks for
+// more than a click: for Slack, a name for the org's app and its configuration token. Set up, it is
+// connected the way any is, so sending the form goes straight on to the provider's approval.
+function setupForm(i) {
+  const fields = i.form.map((f) => el("label", { class: "field left" }, el("span", {}, f.label),
+    el("input", { class: "input", name: f.name, type: f.secret ? "password" : "text", value: f.value || "", placeholder: f.hint || "",
+      autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" })));
+  const go = el("button", { type: "submit", class: "btn primary sm" }, "Set Up & Connect " + i.title);
+  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+  const form = el("form", { class: "form conn-form", onsubmit: (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    const values = Object.fromEntries(i.form.map((f) => [f.name, form.elements[f.name].value.trim()]));
+    working(go, async () => {
+      try {
+        await api("POST", inOrg("connections/" + encodeURIComponent(i.name) + "/setup"), { values });
+      } catch (err) {
+        // What went wrong stays beside the form, with what was typed.
+        error.textContent = "Couldn't set up " + i.title + ": " + err.message;
+        error.hidden = false;
+        return;
+      }
+      await connectIntegration(i, go);
+    });
+  } },
+    i.form_note ? el("p", { class: "conn-line" }, i.form_note) : null,
+    i.form_link ? el("a", { class: "btn outline sm conn-form-link", href: i.form_link, target: "_blank", rel: "noopener noreferrer" }, "Open the Page at " + i.title, icon("out")) : null,
+    ...fields, error, el("div", { class: "conn-form-go" }, go));
+  return form;
 }
 
 // oneClick is whether the person looking connects i with a click: an owner, where the server can.

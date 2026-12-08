@@ -90,7 +90,8 @@ func (w wizard) Work(title string, work func(ctx context.Context, say func(lines
 	case n != navNext:
 		return extensions.ErrAborted
 	case err != nil:
-		w.t.step(title, "✗ "+title+": "+oneLine(err))
+		// The command says why, once, under the checklist.
+		w.t.step(title, "✗ "+title)
 	default:
 		w.t.step(title, title)
 	}
@@ -101,6 +102,10 @@ func (w wizard) Forget(titles ...string) {
 	for _, title := range titles {
 		w.t.unstep(title)
 	}
+}
+
+func (w wizard) Done(label, value string) {
+	w.t.step(label, label+"  "+ansiGray+value+ansiReset)
 }
 
 func (w wizard) Note(text string) { w.t.note(text) }

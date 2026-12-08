@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // models.json is the models `cdrop agent create` offers, taken from Dari's model catalog by modelsgen:
@@ -16,6 +17,12 @@ var modelsJSON []byte
 
 // modelChoice is a model as the wizard offers it: how it reads on the page, and the ID its provider takes.
 type modelChoice struct{ name, id string }
+
+// short is the model's name without its price.
+func (m modelChoice) short() string {
+	name, _, _ := strings.Cut(m.name, "  (")
+	return name
+}
 
 // providerChoice is a provider a person can bring a key from, with the models offered for it. The first is
 // the one used when none is named (defaultModels). A provider with none is asked for a model's ID.

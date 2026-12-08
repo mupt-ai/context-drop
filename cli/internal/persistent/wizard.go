@@ -33,7 +33,7 @@ func given(what string) func(string) error {
 // askModel asks which model a persistent agent thinks with, and for the key it takes. It returns the model
 // and key to send: both empty for the server's own model, or to keep what the agent has. was is the
 // agent being changed, nil for a new one.
-func askModel(w extensions.Wizard, serverModel bool, was *Status) (Model, string, error) {
+func askModel(w extensions.Wizard, serverModel bool, was *Status) (model Model, key, summary string, err error) {
 	const (
 		keep = iota
 		server
@@ -62,11 +62,13 @@ func askModel(w extensions.Wizard, serverModel bool, was *Status) (Model, string
 	}
 	i, err := w.Choose("Which Model?", "Pick whose model it thinks with. You bring the key; the server tries it, then keeps it sealed.", labels, 0)
 	if err != nil {
-		return Model{}, "", err
+		return Model{}, "", "", err
 	}
 	switch e := entries[i]; e.kind {
-	case keep, server:
-		return Model{}, "", nil
+	case keep:
+		return Model{}, "", "", nil
+	case server:
+		return Model{}, "", "this server's", nil
 	case endpoint:
 		base, err := w.Ask("Endpoint", "The base URL of the API, like https://llm.example.com/v1.", "", func(v string) error {
 			if u, err := url.Parse(strings.TrimSpace(v)); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -75,17 +77,21 @@ func askModel(w extensions.Wizard, serverModel bool, was *Status) (Model, string
 			return nil
 		})
 		if err != nil {
-			return Model{}, "", err
+			return Model{}, "", "", err
 		}
-		id, err := w.Ask("Model", "The model's name, as that endpoint takes it.", "", given("a model"))
+		id, err := w.Ask("Model Name", "The model's name, as that endpoint takes it.", "", given("a model"))
 		if err != nil {
-			return Model{}, "", err
+			return Model{}, "", "", err
 		}
 		key, err := w.Secret("API Key", "The key that endpoint takes.", given("a key"))
-		return Model{Provider: custom, Model: strings.TrimSpace(id), BaseURL: strings.TrimSpace(base)}, strings.TrimSpace(key), err
+		host := strings.TrimSpace(base)
+		if u, perr := url.Parse(host); perr == nil && u.Host != "" {
+			host = u.Host
+		}
+		return Model{Provider: custom, Model: strings.TrimSpace(id), BaseURL: strings.TrimSpace(base)}, strings.TrimSpace(key), strings.TrimSpace(id) + " at " + host, err
 	default:
 		p := e.p
-		id := ""
+		id, name := "", ""
 		if len(p.models) > 0 {
 			names := make([]string, 0, len(p.models)+1)
 			for _, m := range p.models {
@@ -93,27 +99,48 @@ func askModel(w extensions.Wizard, serverModel bool, was *Status) (Model, string
 			}
 			names = append(names, "Another model")
 			if i, err = w.Choose("Which "+p.name+" Model?", "", names, 0); err != nil {
-				return Model{}, "", err
+				return Model{}, "", "", err
 			}
 			if i < len(p.models) {
-				id = p.models[i].id
+				// As it is known, without its price.
+				id, name = p.models[i].id, p.models[i].short()
 			}
 		}
 		if id == "" {
 			if id, err = w.Ask(p.name+" Model", "The model's ID, as "+p.name+" names it.", "", given("a model")); err != nil {
-				return Model{}, "", err
+				return Model{}, "", "", err
 			}
+			name = strings.TrimSpace(id)
 		}
 		model := Model{Provider: p.id, Model: strings.TrimSpace(id)}
+		summary := name + " (" + p.name + ")"
 		// Another model from the same provider runs on the key the agent has.
 		if was != nil && was.OwnKey && was.Model.Provider == p.id {
 			if i, err = w.Choose("Which Key?", "", []string{"The key it has", "A new key"}, 0); err != nil || i == 0 {
-				return model, "", err
+				return model, "", summary, err
 			}
 		}
 		key, err := w.Secret(p.name+" API Key", "The server tries it with this model, then keeps it sealed.", given("a key"))
-		return model, strings.TrimSpace(key), err
+		return model, strings.TrimSpace(key), summary, err
 	}
+}
+
+// settled says in the checklist what some pages came to, in place of their own lines: a few words under a
+// label, where each page would leave its question and its answer.
+func settled(w extensions.Wizard, label, value string, pages ...string) {
+	w.Forget(pages...)
+	w.Done(label, value)
+}
+
+// reaches says the machines an agent was given, as a person would.
+func reaches(machines []string) string {
+	switch {
+	case len(machines) == 1 && machines[0] == All:
+		return "every machine"
+	case len(machines) == 1 && machines[0] == "mine":
+		return "your machines"
+	}
+	return strings.Join(machines, ", ")
 }
 
 // askMachines asks which machines' agents it reads and messages.
@@ -199,14 +226,16 @@ type modelPages struct {
 	w           extensions.Wizard
 	serverModel bool
 	was         *Status
-	titles      []string
 }
 
 func (m *modelPages) ask() (Model, string, error) {
-	m.w.Forget(m.titles...)
 	rec := &recorder{Wizard: m.w}
-	model, key, err := askModel(rec, m.serverModel, m.was)
-	m.titles = rec.titles
+	model, key, summary, err := askModel(rec, m.serverModel, m.was)
+	// The checklist says the model that was settled on, not the pages that got there or the key.
+	m.w.Forget(rec.titles...)
+	if err == nil && summary != "" {
+		m.w.Done("Model", summary)
+	}
 	return model, key, err
 }
 
@@ -276,11 +305,12 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 				if i, cerr := w.Choose(refused, why(err), []string{"Try another", "Cancel"}, 0); cerr != nil || i == 1 {
 					return st, extensions.ErrAborted
 				}
-				w.Forget(refused, "E2B API Key")
+				w.Forget(refused)
 			}
 			if in.E2BKey, err = askE2B(w, needsE2B); err != nil {
 				return st, err
 			}
+			settled(w, "Computer", "an E2B sandbox, in your E2B account", "E2B API Key")
 			continue
 		case !modelFailed(err):
 			return st, err
@@ -300,10 +330,14 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 // slack, sets up how people reach it there. in holds the settings the command's flags gave.
 func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal, slack bool) (Status, error) {
 	st, err := makeWithWizard(cmd, w, c, in, askPersonal)
-	if err == nil && slack {
+	if err != nil {
+		return st, err
+	}
+	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop agent list`.", st.Name, st.Agent))
+	if slack {
 		slackPages(cmd.Context(), w, c, st.Name)
 	}
-	return st, err
+	return st, nil
 }
 
 func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal bool) (Status, error) {
@@ -333,6 +367,7 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 			return Status{}, err
 		}
 		in.Name = strings.TrimSpace(in.Name)
+		settled(w, "Name", in.Name, "Name It")
 	}
 	if askPersonal {
 		i, err := w.Choose("Who Is It For?", "", []string{
@@ -343,6 +378,7 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 			return Status{}, err
 		}
 		in.Personal = i == 1
+		settled(w, "For", map[bool]string{false: "the org", true: "you"}[in.Personal], "Who Is It For?")
 	}
 	model := &modelPages{w: w, serverModel: l.ServerModel}
 	if in.Key == "" && in.Model == (Model{}) {
@@ -354,11 +390,15 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 		if in.Machines, err = askMachines(ctx, w, c, in.Personal); err != nil {
 			return Status{}, err
 		}
+		settled(w, "Reaches", reaches(in.Machines), "Which Agents Can It Reach?", "Which Machines?")
 	}
 	if in.E2BKey == "" && !l.ServerSandbox {
 		if in.E2BKey, err = askE2B(w, needsE2B); err != nil {
 			return Status{}, err
 		}
+		settled(w, "Computer", "an E2B sandbox, in your E2B account", "E2B API Key")
+	} else if in.E2BKey == "" {
+		w.Done("Computer", "an E2B sandbox, in this server's account")
 	}
 	asked := time.Now()
 	st, err := sendAsking(w, c, "Making "+in.Name, "agents/create", in, model)

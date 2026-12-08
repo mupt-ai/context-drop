@@ -31,7 +31,9 @@ type script struct {
 	said    []string
 	forgot  []string
 	notes   []string
-	closed  bool
+	// done is the checklist's short lines, by label.
+	done   map[string]string
+	closed bool
 	// leaves is the work, by title, the person leaves while it runs: it finishes, and they are gone.
 	leaves string
 }
@@ -102,8 +104,14 @@ func (s *script) Work(title string, work func(context.Context, func(...string)) 
 }
 
 func (s *script) Forget(titles ...string) { s.forgot = append(s.forgot, titles...) }
-func (s *script) Note(text string)        { s.notes = append(s.notes, text) }
-func (s *script) Close()                  { s.closed = true }
+func (s *script) Done(label, value string) {
+	if s.done == nil {
+		s.done = map[string]string{}
+	}
+	s.done[label] = value
+}
+func (s *script) Note(text string) { s.notes = append(s.notes, text) }
+func (s *script) Close()           { s.closed = true }
 
 // agentsServer is an org server as the agent commands see it: it lists what it was told to, and keeps what it
 // was sent. refuse answers the next creates and edits with errors, in order.
@@ -271,8 +279,18 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("made %+v, want %+v", got, want)
 	}
-	if !strings.Contains(out, "Made the org's persistent agent ops") || !s.closed {
-		t.Fatalf("closed %v, said:\n%s", s.closed, out)
+	if !s.running("ops") || !s.closed {
+		t.Fatalf("closed %v, notes %v, said:\n%s", s.closed, s.notes, out)
+	}
+	// The checklist says what each run of pages came to, in a few words, and never a key.
+	if want := map[string]string{"Name": "ops", "For": "the org", "Model": "Claude Opus 5.5 (Anthropic)", "Reaches": "laptop, devbox",
+		"Computer": "an E2B sandbox, in your E2B account"}; !reflect.DeepEqual(s.done, want) {
+		t.Fatalf("the checklist says %v, want %v", s.done, want)
+	}
+	for _, page := range []string{"Name It", "Who Is It For?", "Which Model?", "Which Anthropic Model?", "Anthropic API Key", "Which Machines?", "E2B API Key"} {
+		if !slices.Contains(s.forgot, page) {
+			t.Errorf("the page %q is left in the checklist", page)
+		}
 	}
 	// Only a personal agent has machines of its own, so the org's is not offered them.
 	if o := s.options["Which Agents Can It Reach?"]; !reflect.DeepEqual(o, []string{"Every machine in the org", "Let me choose"}) {
@@ -308,14 +326,19 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	if first.Model.Model != "gpt-6.2-sol" || first.Key != "sk-wrong" || !first.Personal || !reflect.DeepEqual(first.Machines, []string{"mine"}) {
 		t.Fatalf("first %+v", first)
 	}
-	// The first model's answers are taken out of the checklist, which would name a key that was not used.
-	if want := []string{"That Model Did Not Work", "Which Model?", "Which OpenAI Model?", "OpenAI API Key"}; !reflect.DeepEqual(s.forgot, want) {
-		t.Fatalf("forgot %v, want %v", s.forgot, want)
+	// The checklist names the model that was settled on, not the one that was refused.
+	if s.done["Model"] != "this server's" || !slices.Contains(s.forgot, "That Model Did Not Work") {
+		t.Fatalf("the checklist says %v, having forgotten %v", s.done, s.forgot)
 	}
 	// The server's own model: no key and no model named. What was answered before is kept.
 	if second.Key != "" || second.Model != (Model{}) || !second.Personal || second.E2BKey != "" {
 		t.Fatalf("second %+v", second)
 	}
+}
+
+// running reports whether the wizard's notes say the agent is made and running.
+func (s *script) running(name string) bool {
+	return slices.ContainsFunc(s.notes, func(n string) bool { return strings.Contains(n, name+" is running as agent-"+name+"/") })
 }
 
 // onServerModel answers the pages for the org's agent on the server's own model.
@@ -334,13 +357,13 @@ func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	s := &script{leaves: "Making ops", answers: onServerModel()}
 	out, err := srv.run(t, s, "create", "--no-bot")
-	if err != nil || !strings.Contains(out, "Made the org's persistent agent ops") {
-		t.Fatalf("%v\n%s", err, out)
+	if err != nil || !s.running("ops") {
+		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
 	}
 	// One another machine made under the name meanwhile is not this command's.
 	srv.list.Agents, srv.by = nil, "someone-elses"
 	s = &script{leaves: "Making ops", answers: onServerModel()}
-	if out, err := srv.run(t, s, "create", "--no-bot"); err == nil || strings.Contains(out, "Made the org's") {
+	if out, err := srv.run(t, s, "create", "--no-bot"); err == nil || s.running("ops") {
 		t.Fatalf("another machine's agent was reported as made here: %v\n%s", err, out)
 	}
 	// Where it was not made, they are told to look, not that nothing happened.
@@ -361,6 +384,7 @@ func TestTheWizardSetsUpTheAgentsOwnSlackBot(t *testing.T) {
 	before := len(openedSince(0))
 	answers := onServerModel()
 	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
+	answers["Name the Org's Slack App"] = []any{"Acme Agents"}
 	answers["Slack Configuration Token"] = []any{"xoxe-refresh"}
 	s := &script{answers: answers}
 	out, err := srv.run(t, s, "create")
@@ -400,11 +424,12 @@ func TestTheWizardConnectsSlackAndAFailureLeavesTheAgentMade(t *testing.T) {
 	srv.slack = &slackStatus{} // no shared app, nothing set up
 	answers = onServerModel()
 	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
+	answers["Name the Org's Slack App"] = []any{"Acme Agents"}
 	answers["Slack Configuration Token"] = []any{"xoxe-refresh"}
 	s = &script{answers: answers, leaves: "Making the Org's Slack App"}
 	out, err := srv.run(t, s, "create")
-	if err != nil || !strings.Contains(out, "Made the org's persistent agent ops") {
-		t.Fatalf("%v\n%s", err, out)
+	if err != nil || !s.running("ops") {
+		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
 	}
 	if !slices.ContainsFunc(s.notes, func(n string) bool {
 		return strings.Contains(n, "Slack is not finished") && strings.Contains(n, "cdrop slack bots create ops")
@@ -428,7 +453,7 @@ func TestSlackLeftUnfinishedSaysWhatIsLeft(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "`cdrop slack bots install ops`") && strings.Contains(n, "https://slack.example/bot") && !strings.Contains(n, "bots create")
+		return strings.Contains(n, "  cdrop slack bots install ops") && strings.Contains(n, "https://slack.example/bot") && !strings.Contains(n, "bots create")
 	}) {
 		t.Fatalf("notes %v, want installing the bot that was made, and its link", s.notes)
 	}
@@ -439,12 +464,12 @@ func TestSlackLeftUnfinishedSaysWhatIsLeft(t *testing.T) {
 	answers["How Do People Reach It on Slack?"] = []any{extensions.ErrAborted}
 	s = &script{answers: answers}
 	out, err := srv.run(t, s, "create")
-	if err != nil || !strings.Contains(out, "Made the org's persistent agent ops") {
-		t.Fatalf("%v\n%s", err, out)
+	if err != nil || !s.running("ops") {
+		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
 	}
 	// Not on Slack yet, with a shared app to connect: one command connects, and a bot of its own takes setup first.
 	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "`cdrop slack install` connects the org") && strings.Contains(n, "`cdrop slack setup` once, then `cdrop slack bots create ops")
+		return strings.Contains(n, "  cdrop slack install") && strings.Contains(n, "  cdrop slack setup\n  cdrop slack bots create ops --persistent ops")
 	}) {
 		t.Fatalf("notes %v, want how to put it on Slack later", s.notes)
 	}

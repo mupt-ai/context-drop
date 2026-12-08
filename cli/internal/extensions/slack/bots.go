@@ -283,18 +283,18 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 
 // keepConfig trades a configuration token's refresh token for a fresh pair, which proves it works and
 // starts a new 12 hours, and keeps it for the org. It returns the fresh token.
-func (e *Ext) keepConfig(ctx context.Context, c extensions.Caller, refresh string) (string, error) {
+func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, error) {
 	rotateMu.Lock()
 	defer rotateMu.Unlock()
 	tok, _, cfg, err := e.rotate(ctx, refresh)
 	if err != nil {
 		return "", err
 	}
-	if inst, _, werr := e.workspace(c.Org); werr == nil && cfg.TeamID != "" && inst.TeamID != cfg.TeamID {
+	if inst, _, werr := e.workspace(org); werr == nil && cfg.TeamID != "" && inst.TeamID != cfg.TeamID {
 		return "", fmt.Errorf("that token is for workspace %s, but the org is connected to %s (%s)", cfg.TeamID, inst.TeamName, inst.TeamID)
 	}
-	cfg.By = c.Machine
-	return tok, e.keep(c.Org, cfg)
+	cfg.By = by
+	return tok, e.keep(org, cfg)
 }
 
 // agentID turns a request's agent into an org agent ID: machine/session, or a session on the caller's machine.

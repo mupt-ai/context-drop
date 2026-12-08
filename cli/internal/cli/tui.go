@@ -1185,7 +1185,8 @@ func (t *tui) askFor(title, desc, def string, validate func(string) error, maske
 	}
 	shown := p.text()
 	if masked {
-		shown = strings.Repeat("•", len([]rune(shown)))
+		// A few dots, however long the secret: a key's length is nobody's business, and a long one fills the screen.
+		shown = strings.Repeat("•", min(len([]rune(shown)), 8))
 	}
 	t.step(title, title+"  "+ansiGray+shown+ansiReset)
 	return p.text(), nil

@@ -138,7 +138,7 @@ func Command(env extensions.CLI) *cobra.Command {
 func installCommand(env extensions.CLI) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install",
-		Short: "Connect the org's workspace: install its own Slack app, or the server's shared one when it has none",
+		Short: "Install the org's Slack app in its workspace",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -181,9 +184,10 @@ func createCommand(env extensions.CLI) *cobra.Command {
 				st, err = post(cmd, env, c, "agents/create", in)
 			} else if w := wizardFor(env, cmd); w != nil {
 				// Its pages set Slack up too, so there is no bot left to make after them.
-				st, err = createWizard(cmd, w, c, in, !cmd.Flags().Changed("personal"), !noBot)
+				// Its pages say what was made and set Slack up, so nothing is printed or made after them.
+				_, err = createWizard(cmd, w, c, in, !cmd.Flags().Changed("personal"), !noBot)
 				w.Close()
-				noBot = true
+				return err
 			} else {
 				err = errors.New("name it: `cdrop agent create NAME`. Run it with no name at a terminal to be asked for everything")
 			}
@@ -194,7 +198,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			if st.Personal {
 				whose = st.Owner + "'s"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Made %s persistent agent %s in org %s: %s, on %s.\n", whose, st.Name, m.Org, st.Agent, st.Model.Model)
+			fmt.Fprintf(cmd.OutOrStdout(), "Made %s persistent agent %s in org %s.\n\n", whose, st.Name, m.Org)
 			describe(cmd.ErrOrStderr(), st)
 			if !noBot {
 				makeBot(cmd, c, st.Name, !noOpen)
@@ -305,7 +309,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Changed persistent agent %s.\n", st.Name)
+			fmt.Fprintf(cmd.OutOrStdout(), "Changed persistent agent %s.\n\n", st.Name)
 			describe(cmd.ErrOrStderr(), st)
 			return nil
 		},
@@ -346,7 +350,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 				if st.Personal {
 					whose = st.Owner + "'s"
 				}
-				fmt.Fprintf(out, "%s  %s  (%s, on %s %s)\n", st.Name, st.Agent, whose, st.Model.Provider, st.Model.Model)
+				fmt.Fprintf(out, "%s, %s persistent agent\n\n", st.Name, whose)
 				describe(out, st)
 			}
 			return nil
@@ -381,7 +385,8 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-// describe says what a persistent agent was given, a line each.
+// describe prints what a persistent agent is and was given, one thing a line: a label, then what it is,
+// wrapped under itself so a long list of tools stays in its column.
 func describe(w io.Writer, st Status) {
 	machines := strings.Join(st.Machines, ", ")
 	switch machines {
@@ -390,32 +395,102 @@ func describe(w io.Writer, st Status) {
 	case "mine":
 		machines = st.Owner + "'s machines"
 	}
-	people := "anyone in the org"
+	people := "anyone in the org may message it"
 	if st.People == PeopleOwner {
-		people = "only " + st.Owner
+		people = "only " + st.Owner + " may message it"
+	}
+	model := st.Model.Model
+	switch {
+	case st.Model.Provider == "":
+	case st.Model.Provider == custom:
+		// An endpoint of the org's own: where it is says more than "custom".
+		at := st.Model.BaseURL
+		if u, err := url.Parse(at); err == nil && u.Host != "" {
+			at = u.Host
+		}
+		model += " (at " + at + ")"
+	case st.OwnKey:
+		model += " (" + st.Model.Provider + ", the org's key)"
+	default:
+		model += " (" + st.Model.Provider + ", this server's)"
 	}
 	channels := strings.Join(st.Channels, ", ")
 	if channels == "" {
-		channels = "none of its own (it answers where it is messaged)"
+		channels = "none of its own; it answers where it is messaged"
 	}
 	// One made before every agent had a computer may have none yet.
-	computer := fmt.Sprintf("none yet: give it one with `cdrop agent edit %s --e2b-key KEY`", st.Name)
+	computer := fmt.Sprintf("none yet; give it one with `cdrop agent edit %s --e2b-key KEY`", st.Name)
 	if st.Sandbox {
 		computer = "an E2B sandbox, made when it first needs one"
 	}
-	fmt.Fprintf(w, "  agents on: %s\n  people:    %s\n  channels:  %s\n  computer:  %s\n  tools:     %s\n", machines, people, channels, computer, strings.Join(st.Tools, ", "))
+	rows := [][2]string{
+		{"id", st.Agent},
+		{"model", model},
+		{"reaches", "agents on " + machines + "; " + people},
+		{"channels", channels},
+		{"computer", computer},
+		{"tools", strings.Join(st.Tools, ", ")},
+	}
 	if len(st.Denied) > 0 {
-		fmt.Fprintf(w, "  taken away: %s\n", strings.Join(st.Denied, ", "))
+		rows = append(rows, [2]string{"taken away", strings.Join(st.Denied, ", ")})
 	}
 	if st.Front {
-		fmt.Fprintln(w, "  It takes what people say to the org's Slack app.")
+		rows = append(rows, [2]string{"slack", "takes what people say to the org's Slack app"})
 	} else if st.Personal {
-		fmt.Fprintf(w, "  It takes %s's DMs to the org's Slack app.\n", st.Owner)
+		rows = append(rows, [2]string{"slack", "takes " + st.Owner + "'s DMs to the org's Slack app"})
 	}
 	if st.Waiting > 0 {
-		fmt.Fprintf(w, "  %d messages are waiting on it.\n", st.Waiting)
+		rows = append(rows, [2]string{"waiting", fmt.Sprintf("%d messages", st.Waiting)})
 	}
 	if st.Failed != "" {
-		fmt.Fprintf(w, "  Its model could not answer the last message: %s\n", st.Failed)
+		rows = append(rows, [2]string{"failed", "its model could not answer the last message: " + st.Failed})
 	}
+	table(w, rows)
+}
+
+// table prints rows of a label and a value, the values in one column and wrapped under themselves at
+// the terminal's width.
+func table(w io.Writer, rows [][2]string) {
+	label := 0
+	for _, r := range rows {
+		label = max(label, len(r[0]))
+	}
+	room := max(lineWidth(w)-label-4, 30)
+	for _, r := range rows {
+		for i, line := range wrap(r[1], room) {
+			name := ""
+			if i == 0 {
+				name = r[0]
+			}
+			fmt.Fprintf(w, "  %-*s  %s\n", label, name, line)
+		}
+	}
+}
+
+// lineWidth is how wide to print on w: its terminal's width, or 100 where it is none.
+func lineWidth(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		if cols, _, err := term.GetSize(int(f.Fd())); err == nil && cols > 0 {
+			return min(cols, 120)
+		}
+	}
+	return 100
+}
+
+// wrap breaks text at its spaces into lines of at most width runes; a word longer than that has a line
+// to itself.
+func wrap(text string, width int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		switch {
+		case line == "":
+			line = word
+		case len([]rune(line))+1+len([]rune(word)) <= width:
+			line += " " + word
+		default:
+			lines, line = append(lines, line), word
+		}
+	}
+	return append(lines, line)
 }

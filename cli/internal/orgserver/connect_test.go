@@ -182,6 +182,46 @@ func TestOnATailnetTheApprovalComesBackOnlyToTheDeviceThatStartedIt(t *testing.T
 	}
 }
 
+// An owner gives the org its own Slack app from the console: the form asks what `slack setup` asks at a
+// terminal, a name and the configuration token's refresh token, and the click that installs the app is
+// the one there always was.
+func TestAnOwnerSetsSlackUpFromTheConsole(t *testing.T) {
+	fs := &fakeSlack{}
+	api := httptest.NewServer(fs)
+	t.Cleanup(api.Close)
+	o, p := newAccounts(t, &slack.Ext{API: api.URL})
+	laptop := o.join(&fakeMachine{name: "laptop"})
+	link, err := laptop.WebLogin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := signInAs(t, o, p, ada)
+	if code := a.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusOK {
+		t.Fatalf("Ada joining acme: %d", code)
+	}
+	i := integration(t, a, "acme", "slack")
+	if i.Connected || i.Connect || len(i.Form) != 2 || i.Form[0].Value != "Acme Agents" || !i.Form[1].Secret || i.FormLink == "" || i.Setup != "cdrop slack setup" {
+		t.Fatalf("Slack before: %+v, want a form to fill in, and the command", i)
+	}
+	setUp := func(values map[string]string) int {
+		return a.call("POST", "connections/slack/setup?org=acme", true, map[string]any{"values": values}, nil)
+	}
+	// The access token, pasted for the refresh token under it, is refused before Slack is asked anything.
+	if code := setUp(map[string]string{"name": "Lab Agents", "refresh_token": "xoxe.xoxp-access"}); code != http.StatusBadRequest || len(fs.called("apps.manifest.create")) != 0 {
+		t.Fatalf("an access token for the refresh token: %d, want it refused", code)
+	}
+	if code := setUp(map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}); code != http.StatusOK {
+		t.Fatalf("setting Slack up: %d", code)
+	}
+	if i = integration(t, a, "acme", "slack"); i.Connected || !i.Connect || i.Detail != "“Lab Agents” not installed yet" || len(i.Form) != 0 {
+		t.Fatalf("Slack once set up: %+v, want the org's app to install with a click", i)
+	}
+	code, at := clickConnect(t, a, "acme", "slack")
+	if code != http.StatusOK || at.Host != "slack.com" || at.Query().Get("client_id") != "own-cid" {
+		t.Fatalf("Connect: %d %s, want Slack's install page for the org's own app", code, at)
+	}
+}
+
 func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
