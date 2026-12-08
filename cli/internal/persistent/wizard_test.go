@@ -130,6 +130,8 @@ type agentsServer struct {
 	// was asked of it.
 	slack      *slackStatus
 	slackCalls []string
+	// tokenLost says Slack has revoked the configuration token the server holds, which the next bot finds out.
+	tokenLost bool
 	// botStuck leaves the agent's bot never approved in Slack.
 	botStuck bool
 	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
@@ -242,13 +244,20 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			var in map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			a.slackCalls = append(a.slackCalls, "setup "+in["refresh_token"])
+			kept := a.slack.AppID != ""
 			a.slack.BotsReady, a.slack.Installed, a.slack.InstalledAppID = true, true, "A0ORG"
-			_ = json.NewEncoder(w).Encode(map[string]any{"app_id": "A0ORG", "install_url": "https://slack.example/org-app"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"app_id": "A0ORG", "install_url": "https://slack.example/org-app", "kept": kept})
 		case "/v1/acme/slack/bots":
 			var in map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			if !a.slack.BotsReady {
 				extensions.WriteError(w, http.StatusBadRequest, "bad_request", "no configuration token")
+				return
+			}
+			if a.tokenLost {
+				// Slack no longer takes the token: the server forgets it, and says so.
+				a.tokenLost, a.slack.BotsReady = false, false
+				extensions.WriteError(w, http.StatusBadGateway, "slack_token", "Slack no longer takes the configuration token")
 				return
 			}
 			if in["op"] == "create" {
@@ -478,6 +487,26 @@ func TestTheWizardConnectsSlackAndAFailureLeavesTheAgentMade(t *testing.T) {
 		return strings.Contains(n, "Slack is not finished") && strings.Contains(n, "cdrop slack bots create ops")
 	}) {
 		t.Fatalf("notes %v, want how to finish Slack", s.notes)
+	}
+}
+
+// The server may hold a configuration token Slack has since revoked, which it finds out only when it makes
+// the bot. The wizard then asks for a new token, and nothing else, since the org keeps its app, and makes
+// the bot with it.
+func TestTheWizardAsksForANewTokenWhenSlackRevokedTheServers(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.slack = &slackStatus{Configured: true, Installed: true, InstalledAppID: "A0ORG", AppID: "A0ORG", BotsReady: true}
+	srv.tokenLost = true
+	answers := onServerModel()
+	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
+	answers["Slack Configuration Token"] = []any{"xoxe-new"}
+	s := &script{answers: answers}
+	out, err := srv.run(t, s, "create")
+	if err != nil || !reflect.DeepEqual(srv.slackCalls, []string{"setup xoxe-new", "bot ops for ops"}) {
+		t.Fatalf("%v, asked Slack for %v\n%s", err, srv.slackCalls, out)
+	}
+	if slices.ContainsFunc(s.notes, func(n string) bool { return strings.Contains(n, "Slack is not finished") }) {
+		t.Fatalf("notes %v, want Slack finished", s.notes)
 	}
 }
 

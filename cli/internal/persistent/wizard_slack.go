@@ -37,6 +37,15 @@ type slackStatus struct {
 	InstalledAppID string `json:"installed_app_id"`
 	// BotsReady says the server has the org's configuration token, so it can make agents' bots.
 	BotsReady bool `json:"bots_ready"`
+	// AppID is the org's own Slack app, where it has one: a new token then keeps it.
+	AppID string `json:"app_id"`
+}
+
+// tokenLost reports the server's answer that Slack no longer takes the org's configuration token
+// (slack.TokenLost, which this package cannot import): the org gives it another.
+func tokenLost(err error) bool {
+	var perr *pool.Error
+	return errors.As(err, &perr) && perr.Code == "slack_token"
 }
 
 // approval shows where an owner approves a change, on a working page.
@@ -140,18 +149,27 @@ func (s *slackSetup) connect() error {
 }
 
 // ownApp gives the org its own Slack app, which agents' bots are made with: it asks for the token Slack
-// makes apps with, and has the app installed.
-func (s *slackSetup) ownApp() error {
+// makes apps with, and has the app installed. An org that has its app keeps it, and only the token is
+// asked for; lost says the server had one that Slack no longer takes.
+func (s *slackSetup) ownApp(keeps, lost bool) error {
 	s.finish = []string{"cdrop slack setup", s.give()}
 	const named = "Name the Org's Slack App"
-	name, err := s.w.Ask(named, "What people see the org's app as in Slack. Each agent's bot has a name of its own.", appName(s.c.Org), appNamed)
-	if err != nil {
-		return err
+	name, title := "", "Giving the Server the Token"
+	if !keeps {
+		var err error
+		if name, err = s.w.Ask(named, "What people see the org's app as in Slack. Each agent's bot has a name of its own.", appName(s.c.Org), appNamed); err != nil {
+			return err
+		}
+		title = "Making the Org's Slack App"
 	}
 	_ = openLink(slackTokens)
 	const token = "Slack Configuration Token"
+	about := "Slack lets an app be made only with a token from your workspace, so a bot of its own takes one, once for the org. "
+	if lost {
+		about = "Slack no longer takes the token the server had for the org, so it needs a new one to make this bot. The org's app and its other bots are as they were. "
+	}
 	refresh, err := s.w.Secret(token,
-		"Slack lets an app be made only with a token from your workspace, so a bot of its own takes one, once for the org. "+
+		about+
 			"At api.slack.com/apps, which is open in your browser, choose Generate Token under Your App Configuration Tokens, pick your workspace, and paste the Refresh Token here. "+
 			"The server keeps it sealed and renews it itself.",
 		func(v string) error {
@@ -167,7 +185,7 @@ func (s *slackSetup) ownApp() error {
 		return err
 	}
 	s.w.Forget(named, token)
-	return s.w.Work("Making the Org's Slack App", func(ctx context.Context, say func(...string)) error {
+	return s.w.Work(title, func(ctx context.Context, say func(...string)) error {
 		c := s.c
 		c.AskOwner = approval(say)
 		var made struct {
@@ -297,10 +315,16 @@ func slackPages(ctx context.Context, w extensions.Wizard, c pool.Client, name st
 	case bot:
 		settled(w, "Slack", "its own bot, @"+name, asked)
 		if !st.BotsReady {
-			err = s.ownApp()
+			err = s.ownApp(st.AppID != "", false)
 		}
 		if err == nil {
 			err = s.ownBot()
+		}
+		if tokenLost(err) {
+			// The token the server had is no use to Slack any more: a new one, and the bot again.
+			if err = s.ownApp(st.AppID != "", true); err == nil {
+				err = s.ownBot()
+			}
 		}
 		if err == nil {
 			w.Note("\nOn Slack, people @mention or DM @" + name + ".")

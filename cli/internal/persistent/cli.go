@@ -258,7 +258,12 @@ func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	}
 	var out struct{ Bots []bot }
 	err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "create", "name": name, "persistent": name}, &out)
-	if err != nil || len(out.Bots) == 0 {
+	switch {
+	case tokenLost(err):
+		// The server says what to run first.
+		fmt.Fprintf(errOut, "Its Slack bot could not be made: %v. Then make the bot with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
+		return
+	case err != nil || len(out.Bots) == 0:
 		fmt.Fprintf(errOut, "Its Slack bot could not be made (%v). Make it later with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
 		return
 	}
