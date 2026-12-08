@@ -165,6 +165,14 @@ type Hosting struct {
 // ErrHeld means another server is running a hosted machine.
 var ErrHeld = errors.New("another server runs it")
 
+// Movable is a hosted machine a server may take from the server a deploy is replacing, while that one
+// is still alive.
+type Movable interface {
+	// Idle reports whether the machine has no message in hand or waiting, on whichever server runs it:
+	// it is taken only then, so no message is started on one server and carried on by another.
+	Idle() bool
+}
+
 // Summary is one extension's connection, as the dashboard shows it.
 type Summary struct {
 	// Name is the extension's name, which the server fills in.

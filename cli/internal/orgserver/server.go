@@ -48,6 +48,11 @@ type Server struct {
 
 	// ID names this server among the servers sharing the database.
 	ID string
+	// Build names the code this server runs, where a deploy starts servers on new code beside the ones
+	// it is replacing: a server takes the machines it hosts from a live server of another build that
+	// started before it (see hostMachine). Empty, a server takes nothing from a live one.
+	Build   string
+	started time.Time
 	// OpenSignup lets anyone make an org (a few an hour from each address); otherwise it takes the
 	// admin token.
 	OpenSignup bool
@@ -101,12 +106,12 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), ChatKept: DefaultChatKept}
+	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), ChatKept: DefaultChatKept, started: time.Now()}
 	s.relay.s = s
 	if store.db.PG {
 		s.relay.dsn = store.db.DSN
 	}
-	_ = store.Beat(s.ID)
+	_ = store.Beat(s.ID, "", s.started)
 	return s
 }
 
@@ -118,6 +123,10 @@ func (s *Server) Run(ctx context.Context) {
 		go s.relay.pickUp(ctx)
 	}
 	go s.watchReceipts(ctx)
+	// Other servers read this one's build to tell whether it is replacing them.
+	if err := s.store.Beat(s.ID, s.Build, s.started); err != nil {
+		s.log.Warn("heartbeat", "err", err)
+	}
 	// Run returns once its extensions have stopped what they were doing.
 	var background sync.WaitGroup
 	defer background.Wait()
@@ -143,7 +152,7 @@ func (s *Server) Run(ctx context.Context) {
 			}
 			return
 		case <-beat.C:
-			if err := s.store.Beat(s.ID); err != nil {
+			if err := s.store.Beat(s.ID, s.Build, s.started); err != nil {
 				s.log.Warn("heartbeat", "err", err)
 			}
 			if s.relay.dsn != "" {

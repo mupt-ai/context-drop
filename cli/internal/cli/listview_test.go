@@ -179,7 +179,7 @@ func joinedWithDevbox(t *testing.T, old bool, devbox ...pool.Agent) {
 			devbox[i].Role = pool.RoleMain
 		}
 	}
-	if err := store.Beat("server"); err != nil {
+	if err := store.Beat("server", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Connected("acme", "devbox", "server", "conn"); err != nil {

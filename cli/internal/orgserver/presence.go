@@ -19,10 +19,35 @@ const (
 	serverTTL = 35 * time.Second
 )
 
-// Beat marks a server alive.
-func (s *Store) Beat(server string) error {
-	_, err := s.db.Exec(`INSERT INTO servers VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET seen = excluded.seen`, server, time.Now().UnixMilli())
+// Beat marks a server alive, with the build it runs and when it started.
+func (s *Store) Beat(server, build string, started time.Time) error {
+	_, err := s.db.Exec(`INSERT INTO servers (id, seen, build, started) VALUES (?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET seen = excluded.seen, build = excluded.build, started = excluded.started`,
+		server, time.Now().UnixMilli(), build, started.UnixMilli())
 	return err
+}
+
+// Outdated reports whether a server runs another build than this one and started before it: one a
+// deploy is replacing. A server from before builds were recorded has none, and started at no time.
+func (s *Store) Outdated(server, build string, started time.Time) bool {
+	var theirs string
+	var since int64
+	if build == "" || s.db.QueryRow(`SELECT build, started FROM servers WHERE id = ?`, server).Scan(&theirs, &since) != nil {
+		return false
+	}
+	return theirs != build && since < started.UnixMilli()
+}
+
+// Take makes conn, held by server, a machine's connection in place of from, and reports whether it
+// did: not when the machine's connection is no longer from.
+func (s *Store) Take(org, machine, server, conn, from string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE presence SET server = ?, conn = ?, seen = ? WHERE org = ? AND machine = ? AND conn = ?`,
+		server, conn, time.Now().UnixMilli(), org, machine, from)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // Stopped forgets a server and marks its machines offline, for a clean shutdown.

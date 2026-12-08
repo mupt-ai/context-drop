@@ -35,9 +35,11 @@ const workerSecret = "worker-secret"
 type fakeWorker struct {
 	*httptest.Server
 	// stall makes the worker hang, once, on a message that says "stall once", as when the worker or the
-	// server running the persistent agent is stopped in the middle of it. stalled is closed when it does.
+	// server running the persistent agent is stopped in the middle of it. stalled is closed when it does,
+	// and closing resume lets the message go on, as one that only took long.
 	stall   bool
 	stalled chan struct{}
+	resume  chan struct{}
 	once    sync.Once
 	// down makes the worker refuse that many turns, as a worker that is starting or being replaced does.
 	down atomic.Int32
@@ -239,8 +241,11 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		f.once.Do(func() { stalled = true })
 		if stalled {
 			close(f.stalled)
-			<-ctx.Done()
-			return "", 0, ctx.Err()
+			select {
+			case <-f.resume:
+			case <-ctx.Done():
+				return "", 0, ctx.Err()
+			}
 		}
 	}
 	name, args := "", map[string]any{}
@@ -834,6 +839,61 @@ func TestAMessageAServerStoppedInTheMiddleOfIsCarriedOnByTheNext(t *testing.T) {
 	second := newOrgOn(t, store, newAgents(t, ""))
 	c.Server = second.srv.URL
 	waitFor(t, "the next server to finish the message", func() bool { return handledOnce(c, agent, "stall once") })
+}
+
+// A deploy starts servers on new code beside the ones it replaces, which live on while their connections
+// are open: an hour, where machines hold theirs that long. A persistent agent left on one of those runs the
+// old code all that time (its messages on Slack kept 📨 and never got 👀, which only the new code gave
+// them). So the new build's server takes it over: between its messages and not in the middle of one,
+// which the old server finishes and which is answered once. A server of the same build leaves it alone.
+func TestANewBuildsServerTakesAPersistentAgentOverBetweenItsMessages(t *testing.T) {
+	store := testStore(t)
+	slow := newFakeWorker(t)
+	slow.stall, slow.stalled, slow.resume = true, make(chan struct{}), make(chan struct{})
+	one := newAgents(t, "")
+	one.Worker = slow.URL
+	old := builtOn(t, store, "rev-1", one)
+	c := old.join(&fakeMachine{name: "laptop"})
+	ctx := context.Background()
+	agent := staff(t, c)
+	hosts := func(o *org) bool {
+		server, found, err := o.server.store.Where("acme", persistent.Machine("ops"))
+		return err == nil && found && server == o.server.ID
+	}
+	waitFor(t, "the first server to run the persistent agent", func() bool { return hosts(old) })
+	// Another server of the same build is no deploy: the agent stays where it runs, idle as it is.
+	peer := builtOn(t, store, "rev-1", newAgents(t, ""))
+	time.Sleep(300 * time.Millisecond)
+	if !hosts(old) {
+		t.Fatalf("a server of the same build took the idle agent: %v", hosts(peer))
+	}
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "stall once"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-slow.stalled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the model was never asked")
+	}
+
+	// The deploy's server does not take it in the middle of the message.
+	next := builtOn(t, store, "rev-2", newAgents(t, ""))
+	time.Sleep(300 * time.Millisecond)
+	if !hosts(old) {
+		t.Fatalf("in the middle of a message the agent moved: the same build's server runs it: %v, the new build's: %v", hosts(peer), hosts(next))
+	}
+	close(slow.resume)
+	waitFor(t, "the new build's server to run the persistent agent", func() bool { return hosts(next) })
+	// The message in hand when the deploy came was finished, once, and is in the conversation there.
+	c.Server = next.srv.URL
+	waitFor(t, "the moved agent's conversation to hold the message once", func() bool { return handledOnce(c, agent, "stall once") && waiting(c) == 0 })
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "after the deploy"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the new build's server to answer the next message", func() bool { return handledOnce(c, agent, "after the deploy") && waiting(c) == 0 })
+	if !hosts(next) {
+		t.Fatalf("the agent left the new build's server: the old one runs it: %v, the old build's other server: %v", hosts(old), hosts(peer))
+	}
 }
 
 func TestAHostedMachinesCredentialEndsWithItsHosting(t *testing.T) {

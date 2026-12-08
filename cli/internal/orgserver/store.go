@@ -147,6 +147,8 @@ var addedColumns = []struct{ table, column, def string }{
 	{"org_members", "source", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
+	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
+	{"servers", "started", "BIGINT NOT NULL DEFAULT 0"},
 }
 
 // migrate makes the tables and adds the columns they lack.

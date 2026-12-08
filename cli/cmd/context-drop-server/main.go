@@ -243,6 +243,9 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		go backUpState(ctx, backup, st)
 	}
 	s := orgserver.New(st, cfg.AdminToken, nil)
+	// Cloud Run names each deploy's revision, and keeps the last one's servers alive beside the new ones
+	// while their connections are open.
+	s.Build = os.Getenv("K_REVISION")
 	s.Model = llm.New(cfg.OpenAIAPIKey, cfg.LLMModel)
 	s.OpenSignup = cfg.OpenSignup
 	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
