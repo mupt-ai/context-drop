@@ -209,6 +209,9 @@ const (
 	// sendWaitMax the longest it will: an app gives up on a call that stays open too long.
 	sendWait    = 45 * time.Second
 	sendWaitMax = 5 * time.Minute
+	// askToolWait is how long ask_agent waits for a machine's answer. A machine may take five minutes
+	// over one, and whoever asked the assistant is waiting on it, with other agents still to look at.
+	askToolWait = 90 * time.Second
 	// readDefault is how many messages read_agent returns when not told how many, and readMax how
 	// much text: an assistant has other things to keep in mind than one agent's whole transcript.
 	readDefault = 10
@@ -327,8 +330,11 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if strings.TrimSpace(in.Question) == "" {
 			return "", nil, fmt.Errorf("the question is empty")
 		}
-		out, perr := s.callFor(ctx, pool.AskWait, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(), Origin: s.originOf(c, machine)})
+		out, perr := s.callFor(ctx, askToolWait, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(), Origin: s.originOf(c, machine)})
 		s.logMessage(c, in.ID, "ask", perr)
+		if perr != nil && perr.Code == "timeout" {
+			return "", nil, fmt.Errorf("%s gave no answer about %s within %s; read_agent shows its latest messages at once", machine, in.ID, askToolWait)
+		}
 		if perr != nil {
 			return "", nil, perr
 		}
