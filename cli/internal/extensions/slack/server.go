@@ -378,6 +378,9 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	if e.forgetGoneApp(r.Context(), c.Org, false) != "" {
+		st, _ = e.get(c.Org)
+	}
 	out := Status{Configured: st.App != nil || e.onShared(c.Org), BotsReady: st.BotConfig != nil, Members: e.members(c.Org)}
 	if st.App != nil {
 		out.AppID, out.AppName = st.App.AppID, st.App.Name
@@ -387,6 +390,9 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 		out.InstalledAt, out.InstalledAppID = in.InstalledAt, in.AppID
 		out.Restricted = in.Restricted
 		out.Mode = modeOf(in)
+	} else if st.Policy != nil {
+		// The app the install was of is gone; who reaches agents holds until the org installs again.
+		out.Restricted, out.Mode = st.Policy.Restricted, modeOf(Workspace{Mode: st.Policy.Mode})
 	}
 	out.Classifier = e.Classify != nil
 	extensions.WriteJSON(w, http.StatusOK, out)
@@ -1477,8 +1483,9 @@ func frontText(m Member, opened string, ev event) string {
 }
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
-func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
+func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 	out := extensions.Summary{Title: "Slack"}
+	gone := e.forgetGoneApp(ctx, org, false)
 	st, err := e.get(org)
 	if err != nil {
 		out.Detail = "Could not read the org's Slack state."
@@ -1528,6 +1535,9 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
 		out.Setup = "cdrop slack setup"
+		if gone != "" {
+			out.SetupNote = fmt.Sprintf("“%s” is gone from Slack, so it was dropped here. Make the org a new app.", gone)
+		}
 		e.setupForm(&out, org)
 	}
 	if out.Connected {
@@ -1557,24 +1567,11 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 // what `slack setup` asks at a terminal.
 func (e *Ext) setupForm(out *extensions.Summary, org string) {
 	out.Form = []extensions.Field{
-		{Name: "name", Label: "App Name", Value: SuggestedAppName(org)},
+		{Name: "name", Label: "App Name", Value: DefaultAppName},
 		{Name: "refresh_token", Label: "Refresh Token", Hint: "xoxe-…", Secret: true},
 	}
 	out.FormNote = "Slack makes an app only with a token from your workspace. On Slack's apps page, under Your App Configuration Tokens, choose Generate Token, pick your workspace, and copy the Refresh Token. The server keeps it sealed, and makes the org's app and each agent's bot with it."
 	out.FormLink = configTokensPage
-}
-
-// SuggestedAppName is the name setup offers for an org's own app: the org's, so it is told apart from any
-// other app in the workspace, the server's shared one included.
-func SuggestedAppName(org string) string {
-	if org == "" {
-		return DefaultAppName
-	}
-	name := strings.ToUpper(org[:1]) + org[1:] + " Agents"
-	if len([]rune(name)) > MaxAppName {
-		return DefaultAppName
-	}
-	return name
 }
 
 // notInstalled says the org's own app is made but not in the workspace, or in none yet.

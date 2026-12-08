@@ -33,6 +33,8 @@ type fakeSlack struct {
 	// a renewal gives another. spent says Slack takes no refresh token either.
 	revoked string
 	spent   bool
+	// missing is an app Slack no longer has (deleted on its page): asking for it is refused.
+	missing string
 }
 
 type fakeCall struct {
@@ -85,10 +87,15 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, fakeCall{method, args, r.Header.Get("Authorization")})
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
-	revoked, spent := f.revoked, f.spent
+	revoked, spent, missing := f.revoked, f.spent, f.missing
 	if strings.HasPrefix(method, "apps.manifest.") && revoked != "" && r.Header.Get("Authorization") == "Bearer "+revoked {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "token_revoked"})
+		return
+	}
+	if method == "apps.manifest.export" && missing != "" && args["app_id"] == missing {
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "app_not_found"})
 		return
 	}
 	if method == "apps.manifest.create" {

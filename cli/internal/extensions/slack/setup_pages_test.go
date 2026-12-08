@@ -133,10 +133,6 @@ func TestSetupAsksOnPagesAtATerminal(t *testing.T) {
 	if !slices.ContainsFunc(p.notes, func(n string) bool { return strings.Contains(n, "workspace Acme as \"Acme Agents\"") }) {
 		t.Fatalf("notes %v, want the workspace it is on", p.notes)
 	}
-	// The name it starts from names the org, so it is told from any other app in the workspace.
-	if got := SuggestedAppName("acme"); got != "Acme Agents" {
-		t.Fatalf("suggested %q", got)
-	}
 
 	// With the token given, nothing is asked, and it prints what it did.
 	wizards, setup, statusCalls = 0, nil, 0
