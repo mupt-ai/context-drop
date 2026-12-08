@@ -35,8 +35,9 @@ func (s *Store) Built(build string) error {
 }
 
 // Outdated reports whether a server runs a build deployed before this one: a server a deploy is
-// replacing. A server from before builds were recorded has none, which is before them all. A later
-// server of an earlier build (the old revision replacing an instance of its own) is no newer for it.
+// replacing. A server from before builds were recorded names none, which is before them all. A later
+// server of an earlier build (the old revision replacing an instance of its own) is no newer for it,
+// and a build that could not be recorded is not known to be older than any.
 func (s *Store) Outdated(server, build string) bool {
 	var theirs string
 	if build == "" || s.db.QueryRow(`SELECT build FROM servers WHERE id = ?`, server).Scan(&theirs) != nil || theirs == build {
@@ -46,8 +47,8 @@ func (s *Store) Outdated(server, build string) bool {
 		_ = s.db.QueryRow(`SELECT seq FROM builds WHERE build = ?`, build).Scan(&n)
 		return n
 	}
-	mine := seq(build)
-	return mine > 0 && seq(theirs) < mine
+	mine, was := seq(build), seq(theirs)
+	return mine > 0 && was < mine && (was > 0 || theirs == "")
 }
 
 // Take makes conn, held by server, a machine's connection in place of from, and reports whether it

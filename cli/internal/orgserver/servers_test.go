@@ -197,3 +197,36 @@ func TestAMachineRemovedThroughAnotherServerHearsWhoRemovedIt(t *testing.T) {
 		t.Fatalf("laptop's daemon was told %q", reason)
 	}
 }
+
+// A server is one a deploy is replacing when its build was deployed before the asking server's: any
+// recorded earlier, and the servers from before builds were recorded, which name none. The same build,
+// a later one, and one that was never recorded are not; and a server that names no build replaces nobody.
+func TestAServerIsOutdatedOnlyForABuildDeployedAfterIts(t *testing.T) {
+	st := testStore(t)
+	for _, build := range []string{"rev-1", "rev-2"} {
+		if err := st.Built(build); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for server, build := range map[string]string{"before-builds": "", "one": "rev-1", "two": "rev-2", "unrecorded": "rev-x"} {
+		if err := st.Beat(server, build); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		server, asking string
+		want           bool
+	}{
+		{"one", "rev-2", true},
+		{"before-builds", "rev-2", true},
+		{"two", "rev-2", false},
+		{"two", "rev-1", false},
+		{"unrecorded", "rev-2", false},
+		{"one", "rev-x", false},
+		{"one", "", false},
+	} {
+		if got := st.Outdated(tc.server, tc.asking); got != tc.want {
+			t.Errorf("a %s server asking about %q: outdated %v, want %v", tc.asking, tc.server, got, tc.want)
+		}
+	}
+}
