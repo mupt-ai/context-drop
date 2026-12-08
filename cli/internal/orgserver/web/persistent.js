@@ -677,10 +677,15 @@
     let side = null;
     if (a.can_edit) {
       const which = choice("Which Channels", [["named", "Named"], ["all", "Every Channel"]], every ? "all" : "named");
-      // A change that fails goes back to what was saved, with why under the card.
-      which.onchange(() => save(which.node, (now) => (which.value === "all" ? ["all"] : now.filter((c) => c !== "all")))
-        .then((made) => { if (!made) which.set(every ? "all" : "named"); }));
-      side = el("span", { class: "pa-acts" }, which.node,
+      // The choices sit in a fieldset, so both are off while one is saved. The one pressed is what is
+      // saved, and a change that fails goes back to what was, with why under the card.
+      const set = el("fieldset", { class: "pa-seg-set" }, which.node);
+      which.onchange(() => {
+        const want = which.value;
+        save(set, (now) => (want === "all" ? ["all"] : now.filter((c) => c !== "all")))
+          .then((made) => { if (!made) which.set(every ? "all" : "named"); });
+      });
+      side = el("span", { class: "pa-acts" }, set,
         every ? null : el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; box.focus(); } }, icon("plus"), "Add Channel"));
     }
     return card("Channels", { tip, side }, heard, ...rows, adding, error);

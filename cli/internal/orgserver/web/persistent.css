@@ -144,6 +144,8 @@
 .pa-acts { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .pa-row .btn.sm, .pa-acts .btn.sm { height: 28px; }
 .pa-acts .pa-seg button { height: 26px; }
+.pa-seg-set { display: inline-flex; min-width: 0; margin: 0; padding: 0; border: 0; }
+.pa-seg button:disabled { opacity: .5; cursor: default; }
 .pa-bot .pa-faint { font-weight: 450; }
 .pa-heard .pa-value { flex-wrap: wrap; }
 @media (max-width: 560px) {
