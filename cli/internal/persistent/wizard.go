@@ -155,10 +155,17 @@ func askMachines(ctx context.Context, w extensions.Wizard, c pool.Client, person
 	}
 }
 
-// askE2B asks for the E2B key its computer runs with, where the server has no E2B account of its own. Every
-// persistent agent has a computer, so there is no asking whether.
-func askE2B(w extensions.Wizard) (string, error) {
-	key, err := w.Secret("E2B API Key", "Every persistent agent has a computer of its own: a Linux sandbox on E2B, where it runs commands and keeps files between messages. This server has no E2B account, so it runs in yours. Keys are made at e2b.dev.", given("a key"))
+// needsE2B is what the E2B key page says to someone making an agent on a server with no E2B account, and
+// movesE2B to someone changing the key of an agent that has a computer.
+const (
+	needsE2B = "Every persistent agent has a computer of its own: a Linux sandbox on E2B, where it runs commands and keeps files between messages. This server has no E2B account, so it runs in yours. Keys are made at e2b.dev."
+	movesE2B = "The key of the E2B account its computer runs in. Keys are made at e2b.dev."
+)
+
+// askE2B asks for the E2B key its computer runs with. Every persistent agent has a computer, so there is no
+// asking whether.
+func askE2B(w extensions.Wizard, desc string) (string, error) {
+	key, err := w.Secret("E2B API Key", desc, given("a key"))
 	return strings.TrimSpace(key), err
 }
 
@@ -271,7 +278,7 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 				}
 				w.Forget(refused, "E2B API Key")
 			}
-			if in.E2BKey, err = askE2B(w); err != nil {
+			if in.E2BKey, err = askE2B(w, needsE2B); err != nil {
 				return st, err
 			}
 			continue
@@ -349,7 +356,7 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 		}
 	}
 	if in.E2BKey == "" && !l.ServerSandbox {
-		if in.E2BKey, err = askE2B(w); err != nil {
+		if in.E2BKey, err = askE2B(w, needsE2B); err != nil {
 			return Status{}, err
 		}
 	}
@@ -406,7 +413,18 @@ func editWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, name str
 			return Status{}, err
 		}
 	case 2:
-		if in.E2BKey, err = askE2B(w); err != nil {
+		// Another account is another computer: the one it has does not move.
+		if was.Sandbox {
+			i, err := w.Choose("Move Its Computer?", "With another key its computer is made anew in that E2B account. The one it has now is thrown away, with every file on it.",
+				[]string{"Keep the computer it has", "Throw it away and use another key"}, 0)
+			if err != nil {
+				return Status{}, err
+			}
+			if i == 0 {
+				return *was, nil
+			}
+		}
+		if in.E2BKey, err = askE2B(w, movesE2B); err != nil {
 			return Status{}, err
 		}
 	}

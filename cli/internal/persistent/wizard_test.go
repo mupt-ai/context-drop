@@ -53,6 +53,8 @@ func (s *script) Choose(title, _ string, options []string, _ int) (int, error) {
 	}
 	s.options[title] = options
 	switch a := s.next(title).(type) {
+	case error: // the person leaves the page
+		return 0, a
 	case int:
 		return a, nil
 	case string: // the option that starts with it
@@ -117,6 +119,8 @@ type agentsServer struct {
 	// was asked of it.
 	slack      *slackStatus
 	slackCalls []string
+	// botStuck leaves the agent's bot never approved in Slack.
+	botStuck bool
 }
 
 // TestMain keeps the wizard's links out of a real browser, and its waits short.
@@ -211,7 +215,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 				_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: in["name"], InstallURL: "https://slack.example/bot"}}})
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: "ops", Installed: true}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: "ops", Installed: !a.botStuck}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -403,9 +407,64 @@ func TestTheWizardConnectsSlackAndAFailureLeavesTheAgentMade(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "Slack is not finished") && strings.Contains(n, "cdrop slack setup")
+		return strings.Contains(n, "Slack is not finished") && strings.Contains(n, "cdrop slack bots create ops")
 	}) {
 		t.Fatalf("notes %v, want how to finish Slack", s.notes)
+	}
+}
+
+// A bot that was made and never approved is finished by installing it, not by making it again, which is
+// refused; and the approval that was open is kept. Leaving the Slack page says how to do it later.
+func TestSlackLeftUnfinishedSaysWhatIsLeft(t *testing.T) {
+	defer func(d time.Duration) { slackWait = d }(slackWait)
+	slackWait = 20 * time.Millisecond
+	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.slack = &slackStatus{Configured: true, Installed: true, BotsReady: true}
+	srv.botStuck = true
+	answers := onServerModel()
+	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
+	s := &script{answers: answers}
+	if out, err := srv.run(t, s, "create"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !slices.ContainsFunc(s.notes, func(n string) bool {
+		return strings.Contains(n, "`cdrop slack bots install ops`") && strings.Contains(n, "https://slack.example/bot") && !strings.Contains(n, "bots create")
+	}) {
+		t.Fatalf("notes %v, want installing the bot that was made, and its link", s.notes)
+	}
+
+	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.slack = &slackStatus{Configured: true}
+	answers = onServerModel()
+	answers["How Do People Reach It on Slack?"] = []any{extensions.ErrAborted}
+	s = &script{answers: answers}
+	out, err := srv.run(t, s, "create")
+	if err != nil || !strings.Contains(out, "Made the org's persistent agent ops") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !slices.ContainsFunc(s.notes, func(n string) bool { return strings.Contains(n, "To put it on Slack later") }) {
+		t.Fatalf("notes %v, want how to put it on Slack later", s.notes)
+	}
+}
+
+// Changing the E2B key of an agent that has a computer says that the computer does not move, and asks
+// before throwing it away.
+func TestChangingTheE2BKeyAsksBeforeThrowingTheComputerAway(t *testing.T) {
+	srv := newAgentsServer(t, List{ServerSandbox: true, Agents: []Status{{Name: "ops", Sandbox: true, Model: Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}}})
+	s := &script{answers: map[string][]any{
+		"Change What About ops?": {"The E2B key"},
+		"Move Its Computer?":     {"Keep the computer"},
+	}}
+	if out, err := srv.run(t, s, "edit", "ops"); err != nil || len(srv.sent) != 0 {
+		t.Fatalf("keeping its computer sent %v: %v\n%s", srv.sent, err, out)
+	}
+	s = &script{answers: map[string][]any{
+		"Change What About ops?": {"The E2B key"},
+		"Move Its Computer?":     {"Throw it away"},
+		"E2B API Key":            {"e2b_other"},
+	}}
+	if out, err := srv.run(t, s, "edit", "ops"); err != nil || len(srv.sent) != 1 || srv.sent[0].E2BKey != "e2b_other" {
+		t.Fatalf("sent %+v: %v\n%s", srv.sent, err, out)
 	}
 }
 

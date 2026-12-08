@@ -61,19 +61,39 @@ func until(ctx context.Context, done func(context.Context) bool) error {
 	return nil
 }
 
-// approveInSlack opens an install link and waits until Slack has the app.
-func approveInSlack(ctx context.Context, say func(...string), what, link string, installed func(context.Context) bool) error {
+// slackSetup is one run of the Slack pages. It keeps what is left to do should it stop part way: the
+// command that finishes it, and the approval that was open.
+type slackSetup struct {
+	w    extensions.Wizard
+	c    pool.Client
+	name string
+	// finish is the command, or commands, that do what is still undone; link is the approval in Slack that
+	// was waited on, good for 30 minutes.
+	finish, link string
+}
+
+// give is the command that gives the agent a bot of its own.
+func (s *slackSetup) give() string {
+	return fmt.Sprintf("`cdrop slack bots create %s --persistent %s`", s.name, s.name)
+}
+
+// approve opens an install link and waits until Slack has the app.
+func (s *slackSetup) approve(ctx context.Context, say func(...string), what, link string, installed func(context.Context) bool) error {
+	s.link = link
 	say("Approve "+what+" in Slack. The page is open in your browser, or open it yourself:", "  "+link)
 	_ = openLink(link)
 	if err := until(ctx, installed); err != nil {
-		return fmt.Errorf("%w; the link works for 30 minutes: %s", err, link)
+		return err
 	}
+	s.link = ""
 	return nil
 }
 
-// connectSlack installs the app the org has in its workspace: its own, or the server's shared one.
-func connectSlack(w extensions.Wizard, c pool.Client) error {
-	return w.Work("Connecting Slack", func(ctx context.Context, say func(...string)) error {
+// connect installs the app the org has in its workspace: its own, or the server's shared one.
+func (s *slackSetup) connect() error {
+	s.finish = "`cdrop slack install`"
+	return s.w.Work("Connecting Slack", func(ctx context.Context, say func(...string)) error {
+		c := s.c
 		c.AskOwner = approval(say)
 		var out struct {
 			URL string `json:"url"`
@@ -81,7 +101,7 @@ func connectSlack(w extensions.Wizard, c pool.Client) error {
 		if err := c.Post(ctx, "slack/install", struct{}{}, &out); err != nil {
 			return err
 		}
-		return approveInSlack(ctx, say, "the app", out.URL, func(ctx context.Context) bool {
+		return s.approve(ctx, say, "the app", out.URL, func(ctx context.Context) bool {
 			var st slackStatus
 			return c.Post(ctx, "slack/status", struct{}{}, &st) == nil && st.Installed
 		})
@@ -90,9 +110,10 @@ func connectSlack(w extensions.Wizard, c pool.Client) error {
 
 // ownApp gives the org its own Slack app, which agents' bots are made with: it asks for the token Slack
 // makes apps with, and has the app installed.
-func ownApp(w extensions.Wizard, c pool.Client) error {
+func (s *slackSetup) ownApp() error {
+	s.finish = "`cdrop slack setup`, then " + s.give()
 	_ = openLink(slackTokens)
-	refresh, err := w.Secret("Slack Configuration Token",
+	refresh, err := s.w.Secret("Slack Configuration Token",
 		"Slack lets an app be made only with a token from your workspace, so a bot of its own takes one, once for the org. "+
 			"At api.slack.com/apps, which is open in your browser, choose Generate Token under Your App Configuration Tokens, pick your workspace, and paste the Refresh Token here. "+
 			"The server keeps it sealed and renews it itself.",
@@ -108,7 +129,8 @@ func ownApp(w extensions.Wizard, c pool.Client) error {
 	if err != nil {
 		return err
 	}
-	return w.Work("Making the Org's Slack App", func(ctx context.Context, say func(...string)) error {
+	return s.w.Work("Making the Org's Slack App", func(ctx context.Context, say func(...string)) error {
+		c := s.c
 		c.AskOwner = approval(say)
 		var made struct {
 			AppID      string `json:"app_id"`
@@ -118,10 +140,12 @@ func ownApp(w extensions.Wizard, c pool.Client) error {
 		if err := c.Post(ctx, "slack/setup", map[string]string{"refresh_token": strings.TrimSpace(refresh)}, &made); err != nil {
 			return err
 		}
+		// The app is made: what is left is installing it, and the bot.
+		s.finish = "`cdrop slack install`, then " + s.give()
 		if made.Kept || made.InstallURL == "" {
 			return nil
 		}
-		return approveInSlack(ctx, say, "the org's app", made.InstallURL, func(ctx context.Context) bool {
+		return s.approve(ctx, say, "the org's app", made.InstallURL, func(ctx context.Context) bool {
 			var st slackStatus
 			return c.Post(ctx, "slack/status", struct{}{}, &st) == nil && st.Installed && st.InstalledAppID == made.AppID
 		})
@@ -129,30 +153,35 @@ func ownApp(w extensions.Wizard, c pool.Client) error {
 }
 
 // ownBot makes the agent's own Slack bot, named for it, and has it installed.
-func ownBot(w extensions.Wizard, c pool.Client, name string) error {
-	return w.Work("Making @"+name+" on Slack", func(ctx context.Context, say func(...string)) error {
+func (s *slackSetup) ownBot() error {
+	s.finish = s.give()
+	return s.w.Work("Making @"+s.name+" on Slack", func(ctx context.Context, say func(...string)) error {
+		c := s.c
 		var out struct{ Bots []bot }
-		if err := c.Post(ctx, "slack/bots", map[string]string{"op": "create", "name": name, "persistent": name}, &out); err != nil {
+		if err := c.Post(ctx, "slack/bots", map[string]string{"op": "create", "name": s.name, "persistent": s.name}, &out); err != nil {
 			return err
 		}
 		if len(out.Bots) == 0 {
 			return errors.New("the server made no bot")
 		}
-		if b := out.Bots[0]; !b.Installed {
-			return approveInSlack(ctx, say, "@"+b.Name, b.InstallURL, func(ctx context.Context) bool {
-				var now struct{ Bots []bot }
-				if c.Post(ctx, "slack/bots", map[string]string{"op": "list"}, &now) != nil {
-					return false
-				}
-				for _, have := range now.Bots {
-					if have.AppID == b.AppID && have.Installed {
-						return true
-					}
-				}
-				return false
-			})
+		b := out.Bots[0]
+		// The bot is made: making it again is refused, so what is left is installing it.
+		s.finish = fmt.Sprintf("`cdrop slack bots install %s`", b.Name)
+		if b.Installed {
+			return nil
 		}
-		return nil
+		return s.approve(ctx, say, "@"+b.Name, b.InstallURL, func(ctx context.Context) bool {
+			var now struct{ Bots []bot }
+			if c.Post(ctx, "slack/bots", map[string]string{"op": "list"}, &now) != nil {
+				return false
+			}
+			for _, have := range now.Bots {
+				if have.AppID == b.AppID && have.Installed {
+					return true
+				}
+			}
+			return false
+		})
 	})
 }
 
@@ -163,6 +192,7 @@ func slackPages(ctx context.Context, w extensions.Wizard, c pool.Client, name st
 	if c.Post(ctx, "slack/status", struct{}{}, &st) != nil {
 		return // a server with no Slack
 	}
+	s := &slackSetup{w: w, c: c, name: name}
 	const (
 		asApp = iota
 		connect
@@ -195,28 +225,32 @@ func slackPages(ctx context.Context, w extensions.Wizard, c pool.Client, name st
 	for i, o := range options {
 		labels[i] = o.label
 	}
-	i, err := w.Choose("How Do People Reach It on Slack?", "They DM it or @mention it, and it answers there.", labels, 0)
-	if err != nil {
-		return
+	kind := later // leaving the page is not for now
+	if i, err := w.Choose("How Do People Reach It on Slack?", "They DM it or @mention it, and it answers there.", labels, 0); err == nil {
+		kind = options[i].kind
 	}
-	give := fmt.Sprintf("`cdrop slack bots create %s --persistent %s`", name, name)
-	finish := "`cdrop slack setup` and " + give
-	switch options[i].kind {
+	var err error
+	switch kind {
 	case asApp:
 		w.Note("On Slack, people DM the org's app or @mention it, and " + name + " answers.")
 	case later:
-		w.Note("To put it on Slack later: `cdrop slack install` connects the org, and " + give + " gives it a bot of its own.")
+		connectFirst := "`cdrop slack install` connects the org, and "
+		if st.Installed {
+			connectFirst = ""
+		} else if !st.Configured {
+			connectFirst = "`cdrop slack setup` connects the org, and "
+		}
+		w.Note("To put it on Slack later: " + connectFirst + s.give() + " gives it a bot of its own.")
 	case connect:
-		finish = "`cdrop slack install`"
-		if err = connectSlack(w, c); err == nil {
+		if err = s.connect(); err == nil {
 			w.Note("Slack is connected: people DM the org's app or @mention it, and " + name + " answers.")
 		}
 	case bot:
 		if !st.BotsReady {
-			err = ownApp(w, c)
+			err = s.ownApp()
 		}
 		if err == nil {
-			err = ownBot(w, c, name)
+			err = s.ownBot()
 		}
 		if err == nil {
 			w.Note("On Slack, people @mention or DM @" + name + ".")
@@ -227,6 +261,10 @@ func slackPages(ctx context.Context, w extensions.Wizard, c pool.Client, name st
 		if errors.Is(err, extensions.ErrAborted) {
 			reason = "you left before it was done"
 		}
-		w.Note("Slack is not finished: " + reason + ". " + name + " is made all the same; finish with " + finish + ".")
+		note := "Slack is not finished: " + reason + ". " + name + " is made all the same; finish with " + s.finish + "."
+		if s.link != "" {
+			note += "\nThe approval that was open, good for 30 minutes:\n  " + s.link
+		}
+		w.Note(note)
 	}
 }

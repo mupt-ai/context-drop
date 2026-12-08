@@ -166,8 +166,17 @@ func (e *Ext) computerKeyWorks(w http.ResponseWriter, r *http.Request, in Settin
 	if key == "" {
 		return true
 	}
-	if err := e.checkComputer(r.Context(), key); err != nil {
-		extensions.WriteError(w, http.StatusBadRequest, "e2b_required", fmt.Sprintf("E2B did not take that key: %v", err))
+	if e.off() {
+		noWorker(w)
+		return false
+	}
+	switch refused, err := e.checkComputer(r.Context(), key); {
+	case err != nil:
+		// The worker did not answer: nothing is known of the key, so no other is asked for.
+		extensions.WriteError(w, http.StatusBadGateway, "failed", fmt.Sprintf("could not try the E2B key: %v", err))
+		return false
+	case refused != "":
+		extensions.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: "+refused)
 		return false
 	}
 	return true

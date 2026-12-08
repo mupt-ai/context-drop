@@ -201,20 +201,18 @@ func (e *Ext) check(ctx context.Context, m Model, key string) error {
 }
 
 // checkComputer tries an E2B key, to find a wrong one when a persistent agent is given it rather than when it
-// first runs a command.
-func (e *Ext) checkComputer(ctx context.Context, key string) error {
+// first runs a command. refused is why E2B would not take it; err is the worker not answering, which says
+// nothing about the key.
+func (e *Ext) checkComputer(ctx context.Context, key string) (refused string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var res struct {
 		Failed string `json:"failed"`
 	}
 	if err := e.worker(ctx, "computer/check", map[string]string{"key": key}, &res); err != nil {
-		return err
+		return "", err
 	}
-	if res.Failed != "" {
-		return errors.New(oneLine(res.Failed, 300))
-	}
-	return nil
+	return oneLine(res.Failed, 300), nil
 }
 
 // forgetWorker tells the worker to drop what it holds of a removed persistent agent. It is only tidiness: a persistent agent
