@@ -161,3 +161,36 @@ func TestAnAppDeletedInSlackIsForgottenAndSetupMakesAnother(t *testing.T) {
 		t.Fatalf("setup after the app was deleted %+v %v, want a new app", second, err)
 	}
 }
+
+// An app deleted in Slack takes its install with it, whose token Slack revoked, and setup acts on what Slack
+// says now, not on a check from a moment before.
+func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testing.T) {
+	o, fs, _, c, ext := slackOrgExt(t)
+	ctx := context.Background()
+	var first slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &first); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(first.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install callback %d: %s", code, page)
+	}
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || st.InstalledAppID != first.AppID {
+		t.Fatalf("status %+v %v, want the org's app installed", st, err)
+	}
+	// Status found the app a moment ago, and it is cached; the app is deleted after that.
+	fs.mu.Lock()
+	fs.missing = first.AppID
+	fs.mu.Unlock()
+	var second slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-2"}, &second); err != nil || second.Kept || second.AppID == first.AppID {
+		t.Fatalf("setup after the app was deleted %+v %v, want a new app", second, err)
+	}
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.Installed {
+		t.Fatalf("status %+v %v, want the deleted app's install gone", st, err)
+	}
+	if sum := ext.Summary(ctx, "acme"); sum.Connected {
+		t.Fatalf("summary %+v, want not connected", sum)
+	}
+}

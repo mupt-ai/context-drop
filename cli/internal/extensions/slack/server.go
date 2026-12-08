@@ -377,7 +377,7 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	if e.forgetGoneApp(r.Context(), c.Org) != "" {
+	if e.forgetGoneApp(r.Context(), c.Org, false) != "" {
 		st, _ = e.get(c.Org)
 	}
 	out := Status{Configured: st.App != nil || e.onShared(c.Org), BotsReady: st.BotConfig != nil, Members: e.members(c.Org)}
@@ -1408,7 +1408,7 @@ func frontText(m Member, opened string, ev event) string {
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
 func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 	out := extensions.Summary{Title: "Slack"}
-	gone := e.forgetGoneApp(ctx, org)
+	gone := e.forgetGoneApp(ctx, org, false)
 	st, err := e.get(org)
 	if err != nil {
 		out.Detail = "Could not read the org's Slack state."

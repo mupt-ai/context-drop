@@ -64,7 +64,7 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 	if !extensions.Decode(w, r, &in) {
 		return
 	}
-	e.forgetGoneApp(r.Context(), c.Org)
+	e.forgetGoneApp(r.Context(), c.Org, true)
 	plan, perr := e.planSetup(c.Org, in)
 	if perr != nil {
 		extensions.Fail(w, perr)
@@ -92,15 +92,16 @@ var AppCheckEvery = time.Minute
 // by a setup that did not finish), and returns its name. Without that the org keeps a link and an app ID
 // that lead nowhere, and `slack setup` keeps the app rather than making one. It asks only when the server
 // holds a configuration token to ask with, and any other answer, Slack being unreachable included, leaves
-// the app as it is.
-func (e *Ext) forgetGoneApp(ctx context.Context, org string) string {
+// the app as it is. An install of that app goes with it: Slack took its token as it deleted the app. Slack
+// is asked again, not trusted from the last answer, when fresh is set: setup acts on what it finds.
+func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string {
 	st, err := e.get(org)
 	if err != nil || st.App == nil || st.BotConfig == nil {
 		return ""
 	}
 	app := *st.App
 	key := org + "/" + app.AppID
-	if at, ok := appChecked.Load(key); ok && time.Since(at.(time.Time)) < AppCheckEvery {
+	if at, ok := appChecked.Load(key); ok && !fresh && time.Since(at.(time.Time)) < AppCheckEvery {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -117,13 +118,17 @@ func (e *Ext) forgetGoneApp(ctx context.Context, org string) string {
 		}
 		return ""
 	}
-	err = e.update(org, func(st *state) error {
-		if st.App == nil || st.App.AppID != app.AppID {
-			return errNoChange
-		}
-		st.App = nil
-		return nil
-	})
+	if in, _, werr := e.workspace(org); werr == nil && in.AppID == app.AppID {
+		err = e.uninstall(org, true)
+	} else {
+		err = e.update(org, func(st *state) error {
+			if st.App == nil || st.App.AppID != app.AppID {
+				return errNoChange
+			}
+			st.App = nil
+			return nil
+		})
+	}
 	if err != nil {
 		return ""
 	}
