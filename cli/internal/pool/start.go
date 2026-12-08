@@ -39,6 +39,28 @@ const (
 	CallStartWith = "start_with"
 )
 
+// CallStartsIn asks a machine where a persistent agent starts agents on it. A daemon from before it
+// answers unsupported.
+const CallStartsIn = "starts_in"
+
+// LocalStartsIn asks where the persistent agent Origin names starts agents on this machine.
+type LocalStartsIn struct {
+	Origin *Origin `json:"origin,omitempty"`
+}
+
+// StartPlace is where a persistent agent starts agents on a machine that lets it: the folders its owner
+// named for it (Named), or with none named the ones the machine shares. None is a machine that lets it in
+// but where it starts nothing.
+type StartPlace struct {
+	Folders []string `json:"folders"`
+	Named   bool     `json:"named,omitempty"`
+}
+
+// StartPlacer is a Local that says where a persistent agent starts agents on it.
+type StartPlacer interface {
+	StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, error)
+}
+
 // StartOptions are how the caller wants an agent started on another machine, as `cdrop start` takes them
 // on its own. Each one left empty is that machine's choice: its launch_in, its launch_command, a new
 // window, no arguments, and a minute to appear.
@@ -290,13 +312,7 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 // agent is let in, so it is not the machine's list that has to change.
 func (s Shared) startDir(who, dir string) (string, error) {
 	name := strings.TrimPrefix(who, AgentPrefix)
-	var given []string
-	if s.StartIn != nil {
-		given = s.StartIn(who)
-	}
-	if len(given) == 0 && s.Folders != nil {
-		given = s.Folders()
-	}
+	given := s.startFolders(who).Folders
 	if len(given) == 0 {
 		return "", Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop agent start-here %s DIR` there", s.Machine, name, name)
 	}
@@ -321,6 +337,33 @@ func (s Shared) startDir(who, dir string) (string, error) {
 		return "", only
 	}
 	return dir, nil
+}
+
+// startFolders are the folders a persistent agent starts agents in here: the ones its owner named for it,
+// or with none named the ones this machine shares.
+func (s Shared) startFolders(who string) StartPlace {
+	if s.StartIn != nil {
+		if named := s.StartIn(who); len(named) > 0 {
+			return StartPlace{Folders: named, Named: true}
+		}
+	}
+	out := StartPlace{Folders: []string{}}
+	if s.Folders != nil {
+		out.Folders = append(out.Folders, s.Folders()...)
+	}
+	return out
+}
+
+// StartsIn says where the persistent agent that asks starts agents here, if this machine lets it start
+// any: who may not is told no more than that.
+func (s Shared) StartsIn(_ context.Context, in LocalStartsIn) (StartPlace, error) {
+	if err := s.starts(in.Origin, "start"); err != nil {
+		return StartPlace{}, err
+	}
+	if !IsAgentMachine(in.Origin.Machine) {
+		return StartPlace{}, Errorf("bad_request", "only a persistent agent starts agents in the folders it was given")
+	}
+	return s.startFolders(in.Origin.Machine), nil
 }
 
 // Start starts an agent in a multiplexer, adds it to the agents this machine shares so whoever started

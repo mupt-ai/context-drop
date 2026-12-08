@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -115,25 +117,49 @@ func (s *Server) given(c Caller) func(machine string) bool {
 	}
 }
 
-// StartsOn lists the machines a caller starts and stops agents on now: the ones it was given whose own
-// list of who may start agents there has it. It is what each machine's daemon would decide, from the
-// list it last gave the server.
-func (s *Server) StartsOn(c Caller) []string {
+// startsInWait is how long a machine is given to say where a persistent agent starts agents on it.
+const startsInWait = 5 * time.Second
+
+// AgentMachines are the org's machines, its persistent agents' own left out, as a persistent agent
+// reaches them: whether it was given each, whether each lets it start agents (from the list the
+// machine last gave the server), and where, which each machine that lets it and is connected is asked.
+// A machine that refuses when asked no longer lets it.
+func (s *Server) AgentMachines(ctx context.Context, c Caller) []extensions.AgentMachine {
 	asker, _, _ := pool.SplitID(c.ReplyTo)
-	out := []string{}
-	if !c.Starts || asker == "" {
-		return out
-	}
 	machines, err := s.store.Machines(c.Org)
-	if err != nil {
-		return out
+	if asker == "" || err != nil {
+		return []extensions.AgentMachine{}
 	}
+	// Room for every one from the start: the asks below write into the list as it grows.
+	out := make([]extensions.AgentMachine, 0, len(machines))
 	given := s.given(c)
+	var wg sync.WaitGroup
 	for _, m := range machines {
-		if m.Name != asker && given(m.Name) && pool.MayStart(m.AllowStart, m.Name, s.startOrigin(c, asker, m.Name)) {
-			out = append(out, m.Name)
+		if pool.IsAgentMachine(m.Name) {
+			continue
 		}
+		origin := s.startOrigin(c, asker, m.Name)
+		out = append(out, extensions.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, Online: m.Online, Given: given(m.Name),
+			Lets: pool.MayStart(m.AllowStart, m.Name, origin)})
+		at := &out[len(out)-1]
+		if !at.Lets || !at.Online {
+			continue
+		}
+		wg.Go(func() {
+			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, pool.CallStartsIn, pool.LocalStartsIn{Origin: origin})
+			var place pool.StartPlace
+			switch {
+			case perr != nil && perr.Code == "forbidden":
+				at.Lets = false
+			case perr == nil && json.Unmarshal(raw, &place) == nil:
+				at.Folders, at.Named = place.Folders, place.Named
+				if at.Folders == nil {
+					at.Folders = []string{}
+				}
+			}
+		})
 	}
+	wg.Wait()
 	return out
 }
 

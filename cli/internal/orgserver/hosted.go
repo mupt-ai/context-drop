@@ -226,8 +226,8 @@ func (h host) CallTool(ctx context.Context, org string, c extensions.ToolCaller,
 	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)
 	return text, err
 }
-func (h host) StartsOn(org string, c extensions.ToolCaller) []string {
-	return h.s.StartsOn(toolCaller(org, c))
+func (h host) AgentMachines(ctx context.Context, org string, c extensions.ToolCaller) []extensions.AgentMachine {
+	return h.s.AgentMachines(ctx, toolCaller(org, c))
 }
 func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (extensions.Hosting, error) {
 	return h.s.hostMachine(ctx, org, machine, local)

@@ -140,3 +140,16 @@
 .pa-channel-name .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .pa-channel-name .input { max-width: 320px; height: 32px; font-size: 13px; }
 .pa-channel .icon-btn.sm { margin: -4px -6px -4px 0; }
+
+/* Machines: the org's machines as an agent reaches them and starts agents on them. */
+.pa-place-head, .pa-place { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(90px, 0.8fr) 64px minmax(0, 2fr); align-items: center; column-gap: 12px; padding: 0 16px; }
+.pa-place-head { height: 32px; border-top: 1px solid hsl(var(--border)); font-size: 12px; color: hsl(var(--faint)); }
+.pa-place { min-height: 44px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
+.pa-place-name { min-width: 0; overflow: hidden; }
+.pa-place-name .status { font-weight: 550; color: hsl(var(--foreground)); }
+.pa-faint { color: hsl(var(--faint)); }
+.pa-warn { color: hsl(var(--warning)); }
+.pa-place-off { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pa-folders { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.pa-folders code.chip { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.sm.pa-copy { height: 26px; padding: 0 8px; margin: -4px 0; }

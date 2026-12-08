@@ -202,6 +202,16 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot start agents")
 		}
 		return starter.Start(ctx, in)
+	case CallStartsIn:
+		var in LocalStartsIn
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		placer, ok := local.(StartPlacer)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine's Context Drop cannot say where agents start")
+		}
+		return placer.StartsIn(ctx, in)
 	case CallStop:
 		var in LocalStop
 		if err := json.Unmarshal(input, &in); err != nil {
