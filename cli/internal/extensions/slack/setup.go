@@ -95,7 +95,8 @@ var AppCheckEvery = time.Minute
 // holds a configuration token to ask with, and any other answer, Slack being unreachable included, leaves
 // the app as it is. An install of that app goes with it: Slack took its token as it deleted the app. Slack
 // is asked again, not trusted from the last answer, when fresh is set: setup acts on what it finds. Members,
-// routes and bots stay: they belong to the workspace and to the bots' own apps, which are still there.
+// routes and bots stay: they belong to the workspace and to the bots' own apps, which are still there. So
+// does who may reach agents, kept as the state's Policy until the org installs again.
 func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string {
 	st, err := e.get(org)
 	if err != nil || st.App == nil || st.BotConfig == nil {
@@ -132,6 +133,7 @@ func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string 
 				return false
 			}
 			teams = append(teams, w.TeamID)
+			st.Policy = &Policy{Restricted: w.Restricted, Mode: w.Mode}
 			return true
 		})
 		return nil

@@ -73,6 +73,15 @@ type state struct {
 	// BotConfig and Bots are agents' own Slack apps (see bots.go).
 	BotConfig *BotConfig `json:"bot_config,omitempty"`
 	Bots      []Bot      `json:"bots,omitempty"`
+	// Policy is who reaches agents and how, kept from an install whose app Slack deleted, until the org
+	// installs again: bots still deliver, and the policy must hold meanwhile.
+	Policy *Policy `json:"policy,omitempty"`
+}
+
+// Policy is the part of an install that says who may reach agents, and what their messages become.
+type Policy struct {
+	Restricted bool   `json:"restricted,omitempty"`
+	Mode       string `json:"mode,omitempty"`
 }
 
 // routeTTL is how long a route lives after its last use.
@@ -204,7 +213,10 @@ func (e *Ext) install(in Workspace, token string) error {
 			old = st.Installs[0].TeamID
 			in.Restricted = st.Installs[0].Restricted
 			in.Mode = st.Installs[0].Mode
+		} else if st.Policy != nil {
+			in.Restricted, in.Mode = st.Policy.Restricted, st.Policy.Mode
 		}
+		st.Policy = nil
 		in.TokenSealed = sealed
 		in.InstalledAt = time.Now().UTC()
 		st.Installs = []Workspace{in}
@@ -244,6 +256,19 @@ func (e *Ext) uninstall(org string, dropApp bool) error {
 		_ = e.host.Release(Name, t, org)
 	}
 	return nil
+}
+
+// restricted says only linked people may reach the org's agents: by its install, or by the policy kept from
+// one whose app was deleted.
+func (e *Ext) restricted(org string) bool {
+	st, err := e.get(org)
+	if err != nil {
+		return false
+	}
+	if len(st.Installs) > 0 {
+		return st.Installs[0].Restricted
+	}
+	return st.Policy != nil && st.Policy.Restricted
 }
 
 // workspace returns an org's install and its unsealed bot token.

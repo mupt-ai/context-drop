@@ -842,9 +842,8 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 		_, _ = cl.Call(ctx, "chat.postMessage", args)
 	}
-	inst, _, werr := e.workspace(org)
 	member, linked := e.Member(org, ev.User)
-	if werr == nil && inst.Restricted && !linked {
+	if e.restricted(org) && !linked {
 		notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack allow @you`.")
 		return
 	}

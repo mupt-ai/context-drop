@@ -179,6 +179,9 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || st.InstalledAppID != first.AppID {
 		t.Fatalf("status %+v %v, want the org's app installed", st, err)
 	}
+	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
+		t.Fatal(err)
+	}
 	// Status found the app a moment ago, and it is cached; the app is deleted after that.
 	fs.mu.Lock()
 	fs.missing = first.AppID
@@ -192,5 +195,13 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 	}
 	if sum := ext.Summary(ctx, "acme"); sum.Connected {
 		t.Fatalf("summary %+v, want not connected", sum)
+	}
+	// Installing the new app brings back who may reach agents, which the deleted app's install held.
+	u, _ = url.Parse(second.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install callback %d: %s", code, page)
+	}
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || !st.Restricted {
+		t.Fatalf("status %+v %v, want the new app installed and still limited to linked people", st, err)
 	}
 }
