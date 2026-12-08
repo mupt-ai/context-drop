@@ -138,13 +138,13 @@ mac                             offline  0       mine     no      Alex      Nov 
 
 ### `cdrop machines sessions [MACHINE] [--in MUX] [--json]`
 
-List the sessions of the multiplexer a machine starts agents in: tmux or Rex sessions, or herdr workspaces. They are the places [`cdrop start --session`](#cdrop-start-agent---cwd-dir---in-tmuxherdrrexdesktopt3conductor---session-s---window-w---pane-p---name-name---command-cmd---prompt-text---wait---trust---share----agent_args) opens a new window in, not agent sessions, which `list` shows. With no `MACHINE` it is this machine. Another machine lists the multiplexer its own `launch_in` names, and answers only a machine it lets start agents on it (`--allow-start`); anyone else gets `forbidden`. `--in` names another multiplexer than the one agents start in. Listing starts no multiplexer: one that is not running has no sessions. The last line says where an agent opens when `start` names no session. `--json` prints `mux` and `sessions`, each with its `name` and `id`.
+List the sessions of the multiplexer a machine starts agents in: tmux or Rex sessions, or herdr workspaces. They are the places [`cdrop start --session`](#cdrop-start-agent---cwd-dir---in-tmuxherdrrexdesktopt3conductor---session-s---window-w---pane-p---name-name---command-cmd---prompt-text---wait---trust---share----agent_args) opens a new window in, not agent sessions, which `list` shows. With no `MACHINE` it is this machine. Another machine lists the multiplexer its own `launch_in` names, and answers only a machine it lets start agents on it (`--allow-start`); anyone else gets `forbidden`. `--in` names another multiplexer than the one agents start in, and the output then says that a start needs the same `--in` to open an agent there; so it does on a machine whose `launch_in` is an app, which has no sessions. Listing starts no multiplexer: one that is not running has no sessions. Rex labels and herdr's can repeat, and a session whose name repeats is named by its ID; `start` refuses the bare name and gives the IDs. The last line says where an agent opens when `start` names no session. `--json` prints `mux`, `starts_in` (where a start with no `--in` opens an agent), and `sessions`, each with its `name` and `id`.
 
 ```
 devbox starts agents in rex. Its sessions:
   billing        session:01a1a3c3-55bc-7dbf-8e34-c7217a352f3f
   context-drop   session:01a1b8fb-603e-7f0f-9e10-fe20754f1ab8
-`cdrop start --session NAME` opens the agent in a new window of one.
+`cdrop start --session NAME` opens the agent in a new window of one; an ID names one whose name repeats.
 With no --session, `cdrop start` opens it in a new window of the session labelled like the folder the agent starts in (…).
 ```
 

@@ -3,7 +3,6 @@ package orgserver
 import (
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -52,13 +51,10 @@ func inPlace(res pool.StartResult) string {
 // sessionsText says which sessions a machine has for start_agent to name, and where an agent opens with none named.
 func sessionsText(machine string, res pool.SessionsResult) string {
 	word := agents.SessionWord(res.Mux)
-	names := make([]string, len(res.Sessions))
-	for i, s := range res.Sessions {
-		names[i] = firstOf(s.Name, s.ID)
-	}
 	text := fmt.Sprintf("%s starts agents in %s, which has no %ss yet.", machine, res.Mux, word)
-	if len(names) > 0 {
-		text = fmt.Sprintf("%s starts agents in %s. Its %ss: %s. Name one as start_agent's session to open the agent in a new window there.", machine, res.Mux, word, strings.Join(names, ", "))
+	if len(res.Sessions) > 0 {
+		text = fmt.Sprintf("%s starts agents in %s. Its %ss: %s. Name one as start_agent's session, by its name or by the ID beside a name that repeats, to open the agent in a new window there.",
+			machine, res.Mux, word, agents.SessionNames(res.Sessions))
 	}
 	return text + " With no session named, the agent opens in " + agents.DefaultPlace(res.Mux) + "."
 }

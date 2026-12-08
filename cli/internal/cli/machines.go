@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -91,28 +92,46 @@ func newMachinesSessionsCommand() *cobra.Command {
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			out := cmd.OutOrStdout()
-			word := agents.SessionWord(res.Mux)
-			if len(res.Sessions) == 0 {
-				fmt.Fprintf(out, "%s starts agents in %s, which has no %ss yet.\n", machine, res.Mux, word)
-			} else {
-				fmt.Fprintf(out, "%s starts agents in %s. Its %ss:\n", machine, res.Mux, word)
-				w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-				for _, s := range res.Sessions {
-					fmt.Fprintf(w, "  %s\t%s\n", firstNonEmptyString(s.Name, "-"), s.ID)
-				}
-				if err := w.Flush(); err != nil {
-					return err
-				}
-				fmt.Fprintf(out, "`cdrop start --session NAME` opens the agent in a new window of one.\n")
-			}
-			fmt.Fprintf(out, "With no --session, `cdrop start` opens it in %s.\n", agents.DefaultPlace(res.Mux))
-			return nil
+			return writeSessions(cmd.OutOrStdout(), machine, res)
 		},
 	}
 	cmd.Flags().StringVar(&in, "in", "", "the multiplexer whose sessions to list: tmux, herdr, or rex (default: the one agents start in)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the multiplexer and its sessions as JSON")
 	return cmd
+}
+
+// writeSessions prints a machine's sessions and how a start reaches them. A start opens an agent there
+// with nothing more said only when it is where the machine starts agents: sessions listed with --in, or on
+// a machine that starts Claude Code and Codex in an app, take --in.
+func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error {
+	word, start, with := agents.SessionWord(res.Mux), "cdrop start", "With no --session"
+	head := fmt.Sprintf("%s starts agents in %s", machine, res.Mux)
+	if app := agents.LaunchApp(res.StartsIn); app != "" {
+		label := agents.AppLabel(app)
+		if app == agents.MuxDesktop {
+			label = "their desktop apps"
+		}
+		head = fmt.Sprintf("%s starts claude and codex in %s, with no sessions to name, and other agents in %s", machine, label, res.Mux)
+		start, with = "cdrop start --in "+res.Mux, "With --in "+res.Mux+" and no --session"
+	} else if res.StartsIn != "" && res.StartsIn != res.Mux {
+		head = fmt.Sprintf("%s starts agents in %s; with --in %s they open in %s", machine, res.StartsIn, res.Mux, res.Mux)
+		start, with = "cdrop start --in "+res.Mux, "With --in "+res.Mux+" and no --session"
+	}
+	if len(res.Sessions) == 0 {
+		fmt.Fprintf(out, "%s, which has no %ss yet.\n", head, word)
+	} else {
+		fmt.Fprintf(out, "%s. Its %ss:\n", head, word)
+		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		for _, s := range res.Sessions {
+			fmt.Fprintf(w, "  %s\t%s\n", firstNonEmptyString(s.Name, "-"), s.ID)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "`%s --session NAME` opens the agent in a new window of one; an ID names one whose name repeats.\n", start)
+	}
+	_, err := fmt.Fprintf(out, "%s, `%s` opens it in %s.\n", with, start, agents.DefaultPlace(res.Mux))
+	return err
 }
 
 // machineSessions lists the sessions of the multiplexer a machine starts agents in: this machine's from

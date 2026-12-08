@@ -164,11 +164,12 @@ func TestAMachineListsTheSessionsOfTheMultiplexerItStartsAgentsIn(t *testing.T) 
 			},
 		}, nil
 	}}
+	// Sessions asked for with --in are still told apart from the ones a plain start opens an agent in.
 	for in, want := range map[string]SessionsResult{
-		"":     {Mux: "rex", Sessions: []agents.MuxSession{{Name: "evals", ID: "session:1"}}},
-		"TMUX": {Mux: "tmux", Sessions: []agents.MuxSession{{Name: "work", ID: "$0"}}},
+		"":     {Mux: "rex", StartsIn: "rex", Sessions: []agents.MuxSession{{Name: "evals", ID: "session:1"}}},
+		"TMUX": {Mux: "tmux", StartsIn: "rex", Sessions: []agents.MuxSession{{Name: "work", ID: "$0"}}},
 	} {
-		if got, err := m.Sessions(ctx, LocalSessions{In: in}); err != nil || got.Mux != want.Mux || !slices.Equal(got.Sessions, want.Sessions) {
+		if got, err := m.Sessions(ctx, LocalSessions{In: in}); err != nil || got.Mux != want.Mux || got.StartsIn != want.StartsIn || !slices.Equal(got.Sessions, want.Sessions) {
 			t.Errorf("sessions --in %q = %+v, %v, want %+v", in, got, err, want)
 		}
 	}

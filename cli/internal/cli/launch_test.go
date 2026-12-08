@@ -137,8 +137,11 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 	return res, nil
 }
 
-func (r *startingRemote) Sessions(context.Context, pool.LocalSessions) (pool.SessionsResult, error) {
-	return pool.SessionsResult{Mux: "tmux", Sessions: []agents.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
+func (r *startingRemote) Sessions(_ context.Context, in pool.LocalSessions) (pool.SessionsResult, error) {
+	if in.In == "rex" {
+		return pool.SessionsResult{Mux: "rex", StartsIn: "tmux", Sessions: []agents.MuxSession{{Name: "billing", ID: "session:1"}}}, nil
+	}
+	return pool.SessionsResult{Mux: "tmux", StartsIn: "tmux", Sessions: []agents.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
 }
 
 func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
@@ -227,6 +230,11 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	listed, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "devbox"}))
 	if err != nil || !strings.Contains(listed, "devbox starts agents in tmux") || !strings.Contains(listed, "evals") || !strings.Contains(listed, "With no --session") {
 		t.Fatalf("machines for devbox = %q, %v, want its sessions and where an agent opens with none named", listed, err)
+	}
+	// Sessions of a multiplexer devbox does not start agents in are not passed off as where a start opens one.
+	other, _, err := executeRoot(t, "machines", "sessions", "devbox", "--in", "rex")
+	if err != nil || !strings.Contains(other, "devbox starts agents in tmux; with --in rex they open in rex") || !strings.Contains(other, "`cdrop start --in rex --session NAME`") {
+		t.Fatalf("machines sessions devbox --in rex = %q, %v, want it to say a start needs --in rex to open there", other, err)
 	}
 	if _, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "mini"})); err == nil || !strings.Contains(err.Error(), "cannot list its sessions") {
 		t.Fatalf("machines for a machine from before the call: %v", err)

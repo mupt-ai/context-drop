@@ -24,6 +24,9 @@ type SessionsResult struct {
 	// Mux is the multiplexer the sessions are in: tmux, herdr (its workspaces), or rex.
 	Mux      string              `json:"mux"`
 	Sessions []agents.MuxSession `json:"sessions"`
+	// StartsIn is where the machine opens an agent whose start names no multiplexer: Mux, unless the
+	// caller asked for another's sessions, or the machine starts Claude Code and Codex in an app.
+	StartsIn string `json:"starts_in,omitempty"`
 }
 
 // LocalSessions is the input of a "sessions" call to a daemon.
@@ -65,11 +68,22 @@ func (m Machine) Sessions(ctx context.Context, in LocalSessions) (SessionsResult
 	if mux != "" && !slices.Contains(agents.Multiplexers, mux) {
 		return SessionsResult{}, Errorf("bad_request", "--in %s: sessions are those of %s", in.In, strings.Join(agents.Multiplexers, ", "))
 	}
-	if mux = firstNonEmpty(mux, m.LaunchIn); mux == "" || agents.LaunchApp(mux) != "" {
+	startsIn := strings.ToLower(m.LaunchIn)
+	if startsIn == "" || mux == "" && agents.LaunchApp(startsIn) != "" {
 		// An app has no sessions: the agents it does not start open in a multiplexer.
-		if mux, err = agents.DefaultMux(env); err != nil {
+		fallback, err := agents.DefaultMux(env)
+		if err != nil {
 			return SessionsResult{}, Errorf("bad_request", "%v", err)
 		}
+		if startsIn == "" {
+			startsIn = fallback
+		}
+		if mux == "" {
+			mux = fallback
+		}
+	}
+	if mux == "" {
+		mux = startsIn
 	}
 	sessions, err := agents.Sessions(ctx, env, mux)
 	if err != nil {
@@ -78,5 +92,5 @@ func (m Machine) Sessions(ctx context.Context, in LocalSessions) (SessionsResult
 	if sessions == nil {
 		sessions = []agents.MuxSession{}
 	}
-	return SessionsResult{Mux: mux, Sessions: sessions}, nil
+	return SessionsResult{Mux: mux, Sessions: sessions, StartsIn: startsIn}, nil
 }

@@ -184,6 +184,32 @@ func fakeRex(inBlock bool, sessions ...string) func(args []string) ([]byte, erro
 	}
 }
 
+// Rex labels can repeat, and rex refuses a label that two sessions share. The refusal has to say how to
+// name the one meant, or whoever picked the label from a list has nowhere to go.
+func TestNamingASessionWhoseLabelRepeatsAsksForItsID(t *testing.T) {
+	h, dir := launchHost(t, MuxRex, func(args []string) []byte { return nil })
+	h.respond = func(args []string) ([]byte, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(cmd, " ls --json"):
+			return []byte(`{"sessions":[{"session_id":"session:aaaa1111","label":"evals"},{"session_id":"session:bbbb2222","label":"Evals"},{"session_id":"session:cccc3333","label":"work"}]}`), nil
+		case strings.HasPrefix(cmd, "rex run -s evals "):
+			return nil, fmt.Errorf("rex: exit status 3: Error: session target evals is ambiguous")
+		}
+		return []byte(`{}`), nil
+	}
+	_, err := Launch(context.Background(), newEnvFor(h), Providers(), LaunchOptions{Kind: "claude", Dir: dir, Name: "claude-x", Mux: MuxRex, At: Placement{Session: "evals"}, Timeout: time.Millisecond})
+	want := `rex has 2 sessions called "evals": name the one you mean by its ID, session:aaaa1111 or session:bbbb2222`
+	if err == nil || err.Error() != want {
+		t.Fatalf("start in a session whose label repeats: %v, want %q", err, want)
+	}
+	// A list of them for an agent to pick from tells the two apart.
+	if got, want := SessionNames([]MuxSession{{Name: "evals", ID: "session:aaaa1111"}, {Name: "Evals", ID: "session:bbbb2222"}, {Name: "work", ID: "session:cccc3333"}}),
+		"evals (session:aaaa1111), Evals (session:bbbb2222), work"; got != want {
+		t.Fatalf("the sessions are listed as %q, want %q", got, want)
+	}
+}
+
 // The daemon starts the agents the org asks for, and it runs in no rex block, where rex has no session of
 // its own to open a block in. The session is picked here, so the start does not fail on rex's refusal.
 func TestRexPicksTheSessionWhenNoneIsNamed(t *testing.T) {

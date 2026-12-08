@@ -85,22 +85,45 @@ func Sessions(ctx context.Context, env *Env, mux string) ([]MuxSession, error) {
 	return m.sessions(ctx, env)
 }
 
-// sessionNames lists sessions for a sentence, each by its name, or by its ID when it has none.
-func sessionNames(sessions []MuxSession) string {
+// SessionNames lists sessions for a sentence, each by its name. One with no name goes by its ID, and ones
+// that share a name (rex labels and herdr's can repeat) get their IDs beside it, since only the ID tells
+// them apart.
+func SessionNames(sessions []MuxSession) string {
 	names := make([]string, len(sessions))
 	for i, s := range sessions {
 		names[i] = firstNonEmpty(s.Name, s.ID)
+		if s.Name != "" && s.ID != "" && len(sessionsNamed(sessions, s.Name)) > 1 {
+			names[i] = fmt.Sprintf("%s (%s)", s.Name, s.ID)
+		}
 	}
 	return strings.Join(names, ", ")
 }
 
+// sessionsNamed are the sessions that go by a name, whatever its case.
+func sessionsNamed(sessions []MuxSession, name string) []MuxSession {
+	var out []MuxSession
+	for _, s := range sessions {
+		if strings.EqualFold(s.Name, name) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // noSuchSession is why opening a pane in a named session failed, when the reason is that the multiplexer
-// has no such session: it names the ones there are, for the caller to pick from. Any other failure is
-// returned as it is.
+// has no such session, or several by that name: it names the ones there are, for the caller to pick from.
+// Any other failure is returned as it is.
 func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session string, failure error) error {
 	sessions, err := m.sessions(ctx, env)
 	if err != nil {
 		return failure
+	}
+	if same := sessionsNamed(sessions, session); len(same) > 1 {
+		ids := make([]string, len(same))
+		for i, s := range same {
+			ids[i] = s.ID
+		}
+		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s", mux, len(same), SessionWord(mux), session, strings.Join(ids, " or "))
 	}
 	for _, s := range sessions {
 		// tmux also takes the start of a name, so a session that could have been meant is not called missing.
@@ -112,7 +135,7 @@ func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session st
 	if len(sessions) == 0 {
 		return fmt.Errorf("%s has no %s %q: it has none at all; leave the %s out and one is picked", mux, word, session, word)
 	}
-	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, sessionNames(sessions), word)
+	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, SessionNames(sessions), word)
 }
 
 // folderNames are the names a folder goes by, nearest first: its own and those of the folders above it,
