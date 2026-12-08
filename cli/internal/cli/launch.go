@@ -143,9 +143,14 @@ func newStartCommand() *cobra.Command {
 			}
 			// atLaunch: the prompt goes on the agent's command line, not to its session once it is up.
 			atLaunch := agents.PromptAtLaunch(kind, agentArgs)
+			replyTo := ""
+			if kind == agents.Devin {
+				// A Devin session cannot message anyone: its answers go to the agent that starts it.
+				replyTo = callerAgent(cmd.Context())
+			}
 			res, err := agents.Launch(cmd.Context(), newEnv, allProviders(), agents.LaunchOptions{
 				Kind: kind, Dir: abs, Worktree: worktree, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
-				Prompt: prompt, Trust: trust, Timeout: timeout, StartedBy: callerStarter(cmd.Context()),
+				Prompt: prompt, ReplyTo: replyTo, Trust: trust, Timeout: timeout, StartedBy: callerStarter(cmd.Context()),
 				OnScreen: func(screen string, at agents.Location) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s in %s pane %s is %s; still waiting up to %s\n", kind, at.Mux, at.Pane, screenAdvice(screen, trust), timeout)
 				},

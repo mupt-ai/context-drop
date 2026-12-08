@@ -208,3 +208,123 @@ func TestDevinLaunchNeedsAPrompt(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+type delivery struct{ to, from, text string }
+
+func devinRelay(newEnv func() (*Env, error), got *[]delivery) *DevinRelay {
+	return &DevinRelay{NewEnv: newEnv, Machine: "laptop", Deliver: func(_ context.Context, to, from, text string) error {
+		*got = append(*got, delivery{to, from, text})
+		return nil
+	}}
+}
+
+// A session started for an agent has its answer carried back to that agent once its turn is done, and only
+// once; a message the agent writes to it later has its answer carried back too.
+func TestDevinRelayCarriesAnswersBack(t *testing.T) {
+	f, srv := newFakeDevin(t)
+	newEnv := devinEnv(t, srv.URL)
+	ctx := context.Background()
+	env, _ := newEnv()
+
+	res, err := launchDevin(ctx, env, LaunchOptions{Kind: Devin, Name: "fix-ci", Prompt: "fix CI", ReplyTo: "laptop/pi-1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	prompt := f.messages["devin-1"][0]["message"].(string)
+	f.mu.Unlock()
+	if !strings.Contains(prompt, "fix CI") || !strings.Contains(prompt, "started by the agent laptop/pi-1234") {
+		t.Fatalf("Devin was given %q", prompt)
+	}
+
+	var got []delivery
+	relay := devinRelay(newEnv, &got)
+	// A session still working is not relayed.
+	f.mu.Lock()
+	f.sessions["devin-1"]["status_detail"] = "working"
+	f.mu.Unlock()
+	if err := relay.Pass(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("relayed while working: %v, %+v", err, got)
+	}
+	// Done: found done once, then again, which is when it goes.
+	f.mu.Lock()
+	f.sessions["devin-1"]["status_detail"] = "waiting_for_user"
+	f.mu.Unlock()
+	if err := relay.Pass(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("relayed on the first sight of done: %v, %+v", err, got)
+	}
+	if err := relay.Pass(ctx); err != nil || len(got) != 1 {
+		t.Fatalf("pass = %v, deliveries %+v", err, got)
+	}
+	d := got[0]
+	if d.to != "laptop/pi-1234" || d.from != "Devin session "+res.Session.ID || !strings.Contains(d.text, "on it") ||
+		!strings.Contains(d.text, "cdrop send laptop/"+res.Session.ID) || !strings.Contains(d.text, "https://app.devin.ai/sessions/devin-1") {
+		t.Fatalf("delivered %+v", d)
+	}
+	if err := relay.Pass(ctx); err != nil || len(got) != 1 {
+		t.Fatalf("answered twice: %+v", got)
+	}
+
+	// An agent writes to it: its answer is carried back to that agent.
+	idx := Discover(ctx, env, []Provider{devinProvider{}})
+	if _, err := Send(ctx, env, []Provider{devinProvider{}}, idx, idx.Sessions[0], "also add a test", SendOptions{ReplyTo: "cc-9999"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := relay.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || got[1].to != "cc-9999" || !strings.Contains(got[1].text, "done: ") || strings.Contains(got[1].text, "on it") {
+		t.Fatalf("second answer = %+v", got)
+	}
+}
+
+// Nothing is awaited, so nothing is read: no Devin call is made for a session no one asked for.
+func TestDevinRelayLeavesUnaskedSessionsAlone(t *testing.T) {
+	f, srv := newFakeDevin(t)
+	newEnv := devinEnv(t, srv.URL)
+	env, _ := newEnv()
+	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	before := len(f.auth)
+	f.mu.Unlock()
+	var got []delivery
+	if err := devinRelay(newEnv, &got).Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(got) != 0 || len(f.auth) != before {
+		t.Fatalf("read Devin for a session no one awaits: %d calls, %+v", len(f.auth)-before, got)
+	}
+}
+
+// An answer that could not be delivered is tried again.
+func TestDevinRelayRetriesFailedDelivery(t *testing.T) {
+	f, srv := newFakeDevin(t)
+	newEnv := devinEnv(t, srv.URL)
+	env, _ := newEnv()
+	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x", ReplyTo: "cc-1"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = f
+	fail, sent := true, 0
+	relay := &DevinRelay{NewEnv: newEnv, Deliver: func(context.Context, string, string, string) error {
+		if fail {
+			return fmt.Errorf("agent is not live")
+		}
+		sent++
+		return nil
+	}}
+	relay.Pass(context.Background())
+	if err := relay.Pass(context.Background()); err == nil {
+		t.Fatal("a failed delivery was not reported")
+	}
+	fail = false
+	if err := relay.Pass(context.Background()); err != nil || sent != 1 {
+		t.Fatalf("retry = %v, sent %d", err, sent)
+	}
+}

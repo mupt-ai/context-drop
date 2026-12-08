@@ -37,6 +37,12 @@ type devinRecord struct {
 	Name    string    `json:"name,omitempty"`
 	URL     string    `json:"url,omitempty"`
 	Started time.Time `json:"started"`
+	// ReplyTo is the agent or person that started the session or last wrote to it, as an ID the org (or this
+	// machine) reaches: Devin's answer is relayed there (DevinRelay). Pending is set while an answer is
+	// awaited, from when it is asked until it has been relayed, and PendingSince is when.
+	ReplyTo      string    `json:"reply_to,omitempty"`
+	Pending      bool      `json:"pending,omitempty"`
+	PendingSince time.Time `json:"pending_since,omitempty"`
 }
 
 func (e *Env) devinPath() string { return filepath.Join(e.ContextDropHome(), "devin-sessions.json") }
@@ -62,6 +68,30 @@ func (e *Env) rememberDevin(r devinRecord) error {
 	return updateJSON(e.devinPath(), &records, func() (bool, error) {
 		records = append(records, r)
 		return true, nil
+	})
+}
+
+// updateDevin changes the record of a session, if this machine has one.
+func (e *Env) updateDevin(id string, change func(*devinRecord)) error {
+	var records []devinRecord
+	return updateJSON(e.devinPath(), &records, func() (bool, error) {
+		for i := range records {
+			if records[i].ID == id {
+				change(&records[i])
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+}
+
+// expectDevinReply notes that replyTo is waiting for the session's answer, so the relay carries it there.
+func (e *Env) expectDevinReply(id, replyTo string) error {
+	if strings.TrimSpace(replyTo) == "" {
+		return nil
+	}
+	return e.updateDevin(id, func(r *devinRecord) {
+		r.ReplyTo, r.Pending, r.PendingSince = strings.TrimSpace(replyTo), true, time.Now()
 	})
 }
 
@@ -196,12 +226,26 @@ func (devinProvider) Transcript(ctx context.Context, env *Env, s Session) ([]Mes
 }
 
 // Send posts the message to the session, which Devin resumes if it was suspended.
-func (devinProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
+func (devinProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {
 	backend, err := env.devinBackend()
 	if err != nil {
 		return err
 	}
-	return backend.Send(ctx, s.NativeID, text)
+	if err := backend.Send(ctx, s.NativeID, text); err != nil {
+		return err
+	}
+	// Whoever wrote to it gets its answer, as an agent that sends to another gets the other's reply.
+	return env.expectDevinReply(s.NativeID, opts.ReplyTo)
+}
+
+// devinBriefing is the prompt of a session started for an agent, with what that agent cannot say to a session
+// with no Context Drop on its machine: that its answer is carried back, so it need only give one.
+func devinBriefing(prompt, replyTo string) string {
+	if strings.TrimSpace(replyTo) == "" {
+		return prompt
+	}
+	return prompt + "\n\n[context-drop] You were started by the agent " + strings.TrimSpace(replyTo) + ", not a person. Whatever you say when you " +
+		"finish a turn is carried back to it as a message, so end each turn with the result: what you did, what you found, and any link."
 }
 
 // launchDevin starts a session on Devin's cloud with the prompt, which a Devin session cannot start without,
@@ -218,11 +262,14 @@ func launchDevin(ctx context.Context, env *Env, opts LaunchOptions) (LaunchResul
 	if err != nil {
 		return res, err
 	}
-	d, err := backend.Create(ctx, devin.CreateRequest{Prompt: opts.Prompt, Title: opts.Name, Tags: []string{"context-drop"}})
+	d, err := backend.Create(ctx, devin.CreateRequest{Prompt: devinBriefing(opts.Prompt, opts.ReplyTo), Title: opts.Name, Tags: []string{"context-drop"}})
 	if err != nil {
 		return res, err
 	}
 	r := devinRecord{ID: d.ID, OrgID: d.OrgID, Name: opts.Name, URL: d.URL, Started: time.Now()}
+	if replyTo := strings.TrimSpace(opts.ReplyTo); replyTo != "" {
+		r.ReplyTo, r.Pending, r.PendingSince = replyTo, true, r.Started
+	}
 	if err := env.rememberDevin(r); err != nil {
 		return res, fmt.Errorf("started Devin session %s (%s), but could not remember it: %w", d.ID, d.URL, err)
 	}

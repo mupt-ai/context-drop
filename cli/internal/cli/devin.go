@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/devin"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"github.com/spf13/cobra"
@@ -26,7 +28,7 @@ func newDevinCommand() *cobra.Command {
 			"through `devin acp --cloud`, as you, and no key reaches Context Drop. `cdrop devin login` keeps an API key\n" +
 			"instead, which is used first when there is one.",
 	}
-	cmd.AddCommand(newDevinLoginCommand(), newDevinStatusCommand())
+	cmd.AddCommand(newDevinLoginCommand(), newDevinStatusCommand(), newDevinRelayCommand())
 	return cmd
 }
 
@@ -118,4 +120,44 @@ func readDevinKey(cmd *cobra.Command) (string, error) {
 		return "", fmt.Errorf("no API key given")
 	}
 	return strings.TrimSpace(line), nil
+}
+
+func newDevinRelayCommand() *cobra.Command {
+	var once bool
+	cmd := &cobra.Command{
+		Use:   "relay [--once]",
+		Short: "Carry Devin's answers back to the agents that asked",
+		Long: "A Devin session runs in the cloud with no cdrop, so it cannot message anyone. The daemon follows the sessions\n" +
+			"this machine started or was written to by an agent, and when Devin finishes a turn it sends what Devin said\n" +
+			"to that agent as a message. `relay` does the same in the foreground, for a machine with no daemon: --once\n" +
+			"makes one pass and exits.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			m, _, err := joined()
+			if err != nil {
+				return err
+			}
+			relay := &agents.DevinRelay{NewEnv: newEnv, Deliver: deliverFromDevin(m), Machine: m.Machine}
+			if once {
+				// A session's answer is relayed when it is found done twice, so a lagging status cannot cut it short.
+				for i := range 2 {
+					if i > 0 {
+						select {
+						case <-cmd.Context().Done():
+							return cmd.Context().Err()
+						case <-time.After(5 * time.Second):
+						}
+					}
+					if err := relay.Pass(cmd.Context()); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			relay.Run(cmd.Context())
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&once, "once", false, "make one pass and exit")
+	return cmd
 }

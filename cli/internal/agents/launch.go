@@ -38,6 +38,9 @@ type LaunchOptions struct {
 	// Prompt is passed on the command line for agents that only create a
 	// session once they receive one (PromptAtLaunch). Other agents get it with Send.
 	Prompt string
+	// ReplyTo is the agent that asked for the session, where a Devin session's answers are relayed; no other
+	// kind reads it.
+	ReplyTo string
 	// ByHand opens an app for a person to send the prompt, even when the app
 	// could be made to run it by itself (see AppSendsPrompt).
 	ByHand bool

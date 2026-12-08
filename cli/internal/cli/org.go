@@ -70,6 +70,45 @@ var endOrphans = func(ctx context.Context, log *slog.Logger) {
 	}
 }
 
+// relayDevin carries the answers of the Devin sessions this machine started to the agents that asked for them,
+// until ctx ends; the daemon runs it. A seam for tests, which must not reach Devin.
+var relayDevin = func(ctx context.Context, log *slog.Logger, m pool.Membership) {
+	(&agents.DevinRelay{NewEnv: newEnv, Deliver: deliverFromDevin(m), Machine: m.Machine, Log: log}).Run(ctx)
+}
+
+// deliverFromDevin sends what a Devin session answered to the agent or person that asked, from this machine:
+// directly when it is on this machine, through the org otherwise.
+func deliverFromDevin(m pool.Membership) func(ctx context.Context, to, from, text string) error {
+	return func(ctx context.Context, to, from, text string) error {
+		if session, ok := onThisMachine(m, to); ok {
+			env, providers, idx, err := discover(ctx)
+			if err != nil {
+				return err
+			}
+			target, err := idx.Resolve(session)
+			if err != nil {
+				return err
+			}
+			_, err = agents.Send(ctx, env, providers, idx, target, text, agents.SendOptions{From: from})
+			return err
+		}
+		req := pool.SendRequest{Target: pool.Selector{ID: to}, Text: text, From: from}
+		if pool.IsPeopleTarget(to) {
+			req = pool.SendRequest{To: to, Text: text, From: from}
+		}
+		out, err := (pool.Client{Membership: m}).Send(ctx, req)
+		if err != nil {
+			return err
+		}
+		for _, r := range out.Results {
+			if r.Error != nil {
+				return fmt.Errorf("%s: %s", r.ID, r.Error.Message)
+			}
+		}
+		return nil
+	}
+}
+
 // joined returns the membership, or ok=false when this machine has not joined an org.
 func joined() (pool.Membership, bool, error) {
 	m, err := membership()
@@ -402,6 +441,7 @@ func newDaemonCommand() *cobra.Command {
 			naming, stopNaming := context.WithCancel(run)
 			go nameAgents(naming, log, m)
 			go endOrphans(run, log)
+			go relayDevin(naming, log, m)
 			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering}.Run(run)
 			stopNaming()
 			if errors.Is(err, pool.ErrRevoked) {

@@ -180,11 +180,12 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	if err != nil {
 		return s, err
 	}
+	lineOpts := opts
 	if s.Agent == Devin && strings.TrimSpace(opts.ReplyTo) != "" {
-		// A Devin session has no cdrop to answer with: the sender reads its reply from the session.
-		opts = SendOptions{From: "agent " + strings.TrimSpace(opts.ReplyTo) + ", not your user"}
+		// A Devin session has no cdrop to answer with: its answer is carried back (DevinRelay).
+		lineOpts = SendOptions{From: "agent " + strings.TrimSpace(opts.ReplyTo) + ", not your user"}
 	}
-	if line := senderLine(opts); line != "" {
+	if line := senderLine(lineOpts); line != "" {
 		text = line + "\n\n" + text
 	}
 	if asleep(s) {
