@@ -1470,8 +1470,18 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 	if threaded {
 		args["thread_ts"] = ev.ThreadTS
 	}
-	_, err := cl.Call(ctx, "chat.postMessage", args)
-	return err
+	raw, err := cl.Call(ctx, "chat.postMessage", args)
+	if err != nil || !threaded {
+		return err
+	}
+	// The other agents in the thread hear the answer, as they hear anything an agent posts there.
+	var posted struct {
+		TS string `json:"ts"`
+	}
+	if json.Unmarshal(raw, &posted) == nil {
+		e.echo(org, ev.Channel, ev.ThreadTS, posted.TS, agent, answer)
+	}
+	return nil
 }
 
 // frontText is a person's message as the org's front agent gets it. The front agent answers with its

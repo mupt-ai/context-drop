@@ -79,6 +79,32 @@ func TestAgentsInAThreadHearEachOtherUntilAPersonHasToSpeak(t *testing.T) {
 	waitFor(t, "the agents to hear each other again", func() bool { return len(laptop.heard("cc-00000001", "relay 5")) == 1 })
 }
 
+// In auto mode a copy of each agent in a thread answers a person's question there, and each agent hears
+// what the other's copy answered, as it hears anything an agent posts in the thread.
+func TestAgentsInAThreadHearTheAnswersTheirCopiesGave(t *testing.T) {
+	o, _, laptop, c, ext := slackOrgExt(t)
+	ctx := context.Background()
+	laptop.mu.Lock()
+	laptop.agents = append(laptop.agents, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
+	laptop.mu.Unlock()
+	waitFor(t, "the second agent", func() bool { return len(o.server.agents("acme")) == 2 })
+	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := out.Results[0].ID
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
+		t.Fatal(err)
+	}
+	ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
+	slackMode(t, c, slack.ModeAuto)
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "which region?", "channel": "C0000DEP", "channel_type": "channel",
+		"ts": "1700000060.000000", "thread_ts": strings.TrimPrefix(thread, "slack:C0000DEP/")})
+	for agent, other := range map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"} {
+		waitFor(t, agent+" to hear the other's copy", func() bool { return len(laptop.heard(agent, "a copy of "+other+" says: ")) == 1 })
+	}
+}
+
 // A persistent agent overhears what nobody addressed to anyone only in auto mode, only in the channels it
 // was given, and only what the model finds is its business by its prompt. It answers in a thread under it.
 func TestAPersistentAgentOverhearsOnlyItsBusinessInItsChannels(t *testing.T) {

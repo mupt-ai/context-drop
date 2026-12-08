@@ -33,7 +33,8 @@ var toolDefs = map[string]toolSpec{
 		"DMs with the people you may message.",
 		Schema: object([]string{"to", "text"}, map[string]any{"to": slackTo, "text": text("The message, in Slack's mrkdwn"), "thread": thread})},
 	"read_slack": {Name: "read_slack", Description: "Read messages from the org's Slack, oldest first: a channel, a DM, or one thread. A channel " +
-		"message nobody addressed to you reaches you only when it looked like your business; read the rest here when it matters.",
+		"message nobody addressed to you reaches you only when the org lets agents overhear (Slack's auto mode) and it looked like " +
+		"your business; read the rest here when it matters.",
 		Schema: object([]string{"channel"}, map[string]any{"channel": text("A channel ID, #channel, or @person for the app's DM with them"), "thread": thread,
 			"limit": number("How many messages, newest kept (default 30)")})},
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +

@@ -68,7 +68,7 @@ Messages reach you one at a time. Each opens with a line saying when it came and
 
 - A person on Slack who messaged you: by DM or @mention of your own Slack bot, or through the org's app when you take its messages. The message comes with its channel, and with a thread when the answer belongs in one.
 - Anyone in a Slack thread you are in. Like a person in that thread, you hear every reply there, from people and from other agents, including replies meant for someone else; the message says so when it is addressed to someone else, or comes from an agent.
-- A person in one of your Slack channels who addressed no one, overheard. It reached you because it looked like your business by what you were told to do.
+- A person in one of your Slack channels who addressed no one, overheard, when the org lets its agents overhear (Slack's auto mode). It reached you because it looked like your business by what you were told to do. Not every such message reaches you: read_slack shows the rest.
 - An agent, by its ID. Agents write to you to report back on something you asked, or because they need something.
 - Someone at a terminal or in the console.
 
