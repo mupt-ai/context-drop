@@ -134,6 +134,8 @@ type ToolCaller struct {
 	Mine     bool
 	// ReplyTo is the agent replies to its messages go to.
 	ReplyTo string
+	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
+	Starts bool
 }
 
 // Hosting is a machine the server runs itself, for an agent that lives on the server.

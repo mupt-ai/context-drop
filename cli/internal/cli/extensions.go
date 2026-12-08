@@ -27,6 +27,8 @@ func extensionCLI() extensions.CLI {
 		JSON:     writeJSON,
 		AskOwner: askOwner,
 		Wizard:   openWizard,
+		LetStart: letStart,
+		Starters: starters,
 	}
 }
 

@@ -129,6 +129,9 @@ type agentsServer struct {
 	slackCalls []string
 	// botStuck leaves the agent's bot never approved in Slack.
 	botStuck bool
+	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
+	letStart func(who string, on bool) (bool, error)
+	starters []string
 }
 
 // TestMain keeps the wizard's links out of a real browser, and its waits short.
@@ -241,7 +244,9 @@ func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, err
 		Org: func() (pool.Membership, error) {
 			return pool.Membership{Server: a.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
 		},
-		Wizard: func(*cobra.Command, string) extensions.Wizard { return s },
+		Wizard:   func(*cobra.Command, string) extensions.Wizard { return s },
+		LetStart: a.letStart,
+		Starters: func() ([]string, bool) { return a.starters, a.letStart != nil },
 	}
 	cmd := Command(env)
 	var out bytes.Buffer
@@ -621,5 +626,62 @@ func TestTheOrgsSlackAppNameFitsSlack(t *testing.T) {
 	}
 	if appNamed(long) == nil || appNamed(" ") == nil || appNamed("Acme Agents") != nil {
 		t.Fatal("want a name of 1 to 35 characters")
+	}
+}
+
+// `agent create` asks whether the agent may start agents on the machine it is made from, and a yes puts
+// it on that machine's list, as the machine the server hosts it on, once it is made. A no, an agent that
+// was not given this machine, and one without the tool leave the list alone.
+func TestCreateAsksWhetherItStartsAgentsOnThisMachine(t *testing.T) {
+	const asked = "Can It Start Agents Here?"
+	for _, tc := range []struct {
+		name     string
+		machines string
+		answer   string
+		args     []string
+		already  []string
+		want     []string
+		starts   string
+	}{
+		{name: "yes", machines: "Every machine in the org", answer: "Yes, on laptop", want: []string{"agent-ops"}, starts: "agents on laptop"},
+		{name: "no", machines: "Every machine in the org", answer: "No", starts: "no agents"},
+		{name: "another machine only", machines: "devbox"},
+		{name: "without the tool", machines: "Every machine in the org", args: []string{"--deny", "start_agent"}},
+		{name: "a machine that lets the org", machines: "Every machine in the org", already: []string{pool.StartOrg}},
+		{name: "said by flag", machines: "Every machine in the org", args: []string{"--start-here"}, want: []string{"agent-ops"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+			var let []string
+			srv.starters = tc.already
+			srv.letStart = func(who string, on bool) (bool, error) {
+				// Only an agent there is gets let in.
+				if len(srv.sent) != 1 || !on {
+					t.Errorf("asked to let %s in (%v) after %d creates", who, on, len(srv.sent))
+				}
+				let = append(let, who)
+				return true, nil
+			}
+			answers := map[string][]any{"Name It": {"ops"}, "Who Is It For?": {"The org"}, "Which Model?": {"This server's model"}, "Which Agents Can It Reach?": {tc.machines}}
+			if tc.machines == "devbox" {
+				answers["Which Agents Can It Reach?"], answers["Which Machines?"] = []any{"Let me choose"}, []any{[]string{"devbox"}}
+			}
+			if tc.answer != "" {
+				answers[asked] = []any{tc.answer}
+			}
+			s := &script{answers: answers}
+			if out, err := srv.run(t, s, append([]string{"create", "--no-bot"}, tc.args...)...); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if !slices.Equal(let, tc.want) {
+				t.Fatalf("let %v start agents here, want %v", let, tc.want)
+			}
+			if _, was := s.options[asked]; was != (tc.answer != "") {
+				t.Fatalf("the page was asked: %v", was)
+			}
+			if s.done["Starts"] != tc.starts {
+				t.Fatalf("the checklist says it starts %q, want %q", s.done["Starts"], tc.starts)
+			}
+		})
 	}
 }

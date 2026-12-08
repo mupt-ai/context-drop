@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -679,6 +680,19 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 			}
 			add(it, pool.StartMachine(m.Name))
 		}
+		// The org's persistent agents ask as the machines the server hosts them on.
+		for i, a := range s.orgAgents() {
+			it := &checkItem{label: a.Name, note: "the org's persistent agent: anyone who may message it can have it start one"}
+			if a.Personal {
+				it.note = a.Owner + "'s persistent agent"
+			}
+			if i == 0 {
+				it.heading = "Persistent Agents"
+			}
+			id := pool.StartMachine(persistent.Machine(a.Name))
+			s.people[id] = a.Name
+			add(it, id)
+		}
 		// Whoever the machine allows now stays on the page, even when the org's list did not have them.
 		for _, id := range p.share.allowStart {
 			if !slices.Contains(s.starterIDs, id) {
@@ -744,6 +758,22 @@ func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo
 	}
 	slices.SortFunc(people, func(a, b string) int { return strings.Compare(s.people[a], s.people[b]) })
 	return people, machines
+}
+
+// orgAgents are the org's persistent agents, which a machine may let start agents on it; none where the
+// server has none or cannot be asked.
+func (s *setupPages) orgAgents() []persistent.Status {
+	m := s.p.state.member
+	if m.Org == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
+	defer cancel()
+	var l persistent.List
+	if err := (pool.Client{Membership: m}).Post(ctx, "agents/list", struct{}{}, &l); err != nil {
+		return nil
+	}
+	return l.Agents
 }
 
 // askHarnesses is one page for the agent harnesses: which ones to change, what to give them, and under

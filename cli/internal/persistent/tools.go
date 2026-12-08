@@ -84,7 +84,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	// What it sends names it by its session; the server puts its machine in front.
 	me := Session(org, ch.Name)
 	switch in.Tool {
-	case "list_agents", "read_agent", "ask_agent", "agent_messages":
+	case "list_agents", "read_agent", "ask_agent", "agent_messages", "start_agent", "stop_agent":
 		return e.host.CallTool(ctx, org, e.toolCaller(org, ch), in.Tool, in.Args)
 	case "message_agent":
 		args, _ := json.Marshal(map[string]any{"id": a.ID, "text": a.Text, "wait_seconds": 0})
@@ -151,7 +151,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 // whether it messages agents.
 func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
 	send := ch.has("message_agent")
-	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: AgentID(org, ch.Name), Access: "read"}
+	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: AgentID(org, ch.Name), Access: "read", Starts: ch.has("start_agent") || ch.has("stop_agent")}
 	if send {
 		tc.Access = "send"
 	}

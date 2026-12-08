@@ -28,7 +28,7 @@ func Command(env extensions.CLI) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME/pi-… \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
 	}
-	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), removeCommand(env))
+	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), removeCommand(env))
 	return cmd
 }
 
@@ -145,13 +145,13 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 
 func createCommand(env extensions.CLI) *cobra.Command {
 	var f flags
-	var personal, noBot, noOpen bool
+	var personal, noBot, noOpen, startHere bool
 	cmd := &cobra.Command{
 		Use:   "create [NAME]",
 		Short: "Make a persistent agent for the org, or for yourself",
-		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, and how\n" +
-			"people reach it on Slack, which it then sets up. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
-			"server has none, and takes the rest from flags.\n\n" +
+		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, whether it\n" +
+			"may start agents on this machine, and how people reach it on Slack, which it then sets up. Each is a list to\n" +
+			"pick from. With a NAME it asks nothing but a model, where the server has none, and takes the rest from flags.\n\n" +
 			"Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
@@ -185,7 +185,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			} else if w := wizardFor(env, cmd); w != nil {
 				// Its pages set Slack up too, so there is no bot left to make after them.
 				// Its pages say what was made and set Slack up, so nothing is printed or made after them.
-				_, err = createWizard(cmd, w, c, in, !cmd.Flags().Changed("personal"), !noBot)
+				_, err = createWizard(cmd, env, w, c, in, !cmd.Flags().Changed("personal"), !noBot, startHere)
 				w.Close()
 				return err
 			} else {
@@ -199,7 +199,13 @@ func createCommand(env extensions.CLI) *cobra.Command {
 				whose = st.Owner + "'s"
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Made %s persistent agent %s in org %s.\n\n", whose, st.Name, m.Org)
-			describe(cmd.ErrOrStderr(), st)
+			if startHere {
+				// Its row below then says this machine lets it.
+				if _, err := letStartHere(env, m.Machine, st.Name, true); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "It was made, but %s does not let it start agents yet: %v\n\n", m.Machine, err)
+				}
+			}
+			describe(cmd.ErrOrStderr(), st, startsRow(env, m.Machine, st))
 			if !noBot {
 				makeBot(cmd, c, st.Name, !noOpen)
 			}
@@ -210,6 +216,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 	cmd.Flags().BoolVar(&personal, "personal", false, "make it yours: it works for you, not the org")
 	cmd.Flags().BoolVar(&noBot, "no-bot", false, "make it without a Slack bot of its own")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the bot's install link without opening it")
+	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine (`cdrop agent start-here` does it later, on any machine)")
 	return cmd
 }
 
@@ -291,7 +298,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 			"  cdrop agent edit sam --people org --machines all",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, _, err := env.Client(cmd)
+			c, m, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -310,7 +317,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Changed persistent agent %s.\n\n", st.Name)
-			describe(cmd.ErrOrStderr(), st)
+			describe(cmd.ErrOrStderr(), st, startsRow(env, m.Machine, st))
 			return nil
 		},
 	}
@@ -351,7 +358,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 					whose = st.Owner + "'s"
 				}
 				fmt.Fprintf(out, "%s, %s persistent agent\n\n", st.Name, whose)
-				describe(out, st)
+				describe(out, st, startsRow(env, m.Machine, st))
 			}
 			return nil
 		},
@@ -377,6 +384,12 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Removed persistent agent %s.\n", args[0])
+			// This machine stops letting it start agents: another made under the name is not the one it let in.
+			if env.LetStart != nil {
+				if changed, err := env.LetStart(starter(args[0]), false); err == nil && changed {
+					fmt.Fprintf(cmd.ErrOrStderr(), "%s no longer lets %s start agents on it.\n", m.Machine, args[0])
+				}
+			}
 			removeBots(cmd, c, AgentID(m.Org, args[0]))
 			return nil
 		},
@@ -386,8 +399,9 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 }
 
 // describe prints what a persistent agent is and was given, one thing a line: a label, then what it is,
-// wrapped under itself so a long list of tools stays in its column.
-func describe(w io.Writer, st Status) {
+// wrapped under itself so a long list of tools stays in its column. starts, where not empty, says
+// whether the machine this is printed on lets it start agents.
+func describe(w io.Writer, st Status, starts string) {
 	machines := strings.Join(st.Machines, ", ")
 	switch machines {
 	case All:
@@ -433,6 +447,9 @@ func describe(w io.Writer, st Status) {
 	}
 	if len(st.Denied) > 0 {
 		rows = append(rows, [2]string{"taken away", strings.Join(st.Denied, ", ")})
+	}
+	if starts != "" {
+		rows = append(rows, [2]string{"starts", starts})
 	}
 	if st.Front {
 		rows = append(rows, [2]string{"slack", "takes what people say to the org's Slack app"})

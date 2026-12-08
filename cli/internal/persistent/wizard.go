@@ -328,19 +328,36 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 
 // createWizard asks for everything a new persistent agent needs that was not said, makes it, and with
 // slack, sets up how people reach it there. in holds the settings the command's flags gave.
-func createWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal, slack bool) (Status, error) {
-	st, err := makeWithWizard(cmd, w, c, in, askPersonal)
+func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c pool.Client, in Settings, askPersonal, slack, startHere bool) (Status, error) {
+	// starts is set where the person, on its page or by --start-here, lets it start agents on this machine.
+	starts := startHere
+	st, err := makeWithWizard(cmd, w, c, in, askPersonal, func(in Settings) error {
+		if starts || !canStartHere(env, c.Machine, in.Name, in.Machines, in.Deny) {
+			return nil
+		}
+		var err error
+		starts, err = askStarts(w, in.Name, c.Machine)
+		return err
+	})
 	if err != nil {
 		return st, err
 	}
 	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop agent list`.", st.Name, st.Agent))
+	if starts {
+		// The agent is made first: a machine lets in only one there is.
+		if _, err := letStartHere(env, c.Machine, st.Name, true); err != nil {
+			w.Note(fmt.Sprintf("\n%s does not let it start agents yet: %v\nLet it with:\n  cdrop agent start-here %s", c.Machine, err, st.Name))
+		}
+	}
 	if slack {
 		slackPages(cmd.Context(), w, c, st.Name)
 	}
 	return st, nil
 }
 
-func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal bool) (Status, error) {
+// makeWithWizard asks for what in lacks and makes the agent. more, where not nil, asks whatever else
+// the command wants to know once the agent's name and machines are settled, before it is made.
+func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal bool, more func(Settings) error) (Status, error) {
 	ctx := cmd.Context()
 	var l List
 	if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {
@@ -391,6 +408,11 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 			return Status{}, err
 		}
 		settled(w, "Reaches", reaches(in.Machines), "Which Agents Can It Reach?", "Which Machines?")
+	}
+	if more != nil {
+		if err := more(in); err != nil {
+			return Status{}, err
+		}
 	}
 	if in.E2BKey == "" && !l.ServerSandbox {
 		if in.E2BKey, err = askE2B(w, needsE2B); err != nil {
