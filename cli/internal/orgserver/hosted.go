@@ -42,15 +42,28 @@ func joinName(name string) error {
 }
 
 // hostMachine makes this server the one running a hosted machine until ctx ends, and returns the
-// credential its own calls carry. It fails with extensions.ErrHeld while another live server runs it.
+// credential its own calls carry. It fails with extensions.ErrHeld while another live server runs it,
+// unless that server is one a deploy is replacing (an earlier build, see Server.Build) and the machine
+// is between messages: then this server takes it. A replaced server lives on for as long as its open
+// connections do, an hour on Cloud Run, and until it is gone a machine left on it runs the old code,
+// with whatever this build fixed or added missing for the agent there.
 func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.Local) (extensions.Hosting, error) {
 	if !s.store.HasOrg(org) {
 		return extensions.Hosting{}, ErrNotFound
 	}
-	if server, found, err := s.store.Where(org, name); err != nil {
+	server, found, err := s.store.Where(org, name)
+	if err != nil {
 		return extensions.Hosting{}, err
-	} else if found && server != s.ID {
-		return extensions.Hosting{}, extensions.ErrHeld
+	}
+	from := ""
+	if found && server != s.ID {
+		m, ok := local.(extensions.Movable)
+		if !ok || !s.store.Outdated(server, s.Build) || !m.Idle() {
+			return extensions.Hosting{}, extensions.ErrHeld
+		}
+		if from, found, err = s.store.Holder(org, name); err != nil || !found {
+			return extensions.Hosting{}, extensions.ErrHeld
+		}
 	}
 	k, conn := key{org, name}, newID()
 	// The credential says who it is for and which hosting it belongs to, sealed with the server's key: any
@@ -60,7 +73,14 @@ func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.L
 		return extensions.Hosting{}, err
 	}
 	cred := hostedPrefix + sealed
-	if err := s.store.Connected(org, name, s.ID, conn); err != nil {
+	if from != "" {
+		// From the connection that was judged, and no other: the old server finds its own replaced, and
+		// stops (see reportHosted).
+		if took, err := s.store.Take(org, name, s.ID, conn, from); err != nil || !took {
+			return extensions.Hosting{}, extensions.ErrHeld
+		}
+		s.log.Info("took a hosted machine from a server of an earlier build", "org", org, "machine", name, "from", server)
+	} else if err := s.store.Connected(org, name, s.ID, conn); err != nil {
 		return extensions.Hosting{}, err
 	}
 	s.mu.Lock()
