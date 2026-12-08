@@ -2793,10 +2793,10 @@ const CAPABILITIES = [
 ];
 
 // slackCommand is how the org reaches its team on Slack: the command that connects it, as the server
-// says it (one click's worth where it has a shared app), and once connected the one that posts.
+// says it, and once connected the one that posts.
 function slackCommand() {
   const slack = (state.integrations || []).find((i) => i.name === "slack") || {};
-  return slack.connected ? "cdrop reply '#channel' \"…\"" : slack.setup || "cdrop slack install";
+  return slack.connected ? "cdrop reply '#channel' \"…\"" : slack.setup || "cdrop slack setup";
 }
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.

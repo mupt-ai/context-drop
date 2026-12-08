@@ -84,9 +84,11 @@ type setupPlan struct {
 	refresh, name, bring string
 	// making says a new app comes of it, made or brought, rather than only a fresh token for the app the
 	// org has.
-	making  bool
-	in      SetupRequest
-	subject string
+	making bool
+	// keptID and keptName are the app the org keeps, where none is made.
+	keptID, keptName string
+	in               SetupRequest
+	subject          string
 }
 
 // planSetup checks a setup request against what the org has, before anything is asked of Slack.
@@ -106,6 +108,9 @@ func (e *Ext) planSetup(org string, in SetupRequest) (setupPlan, *pool.Error) {
 		p.name = DefaultAppName
 	}
 	p.making = st.App == nil || in.New || p.bring != ""
+	if !p.making {
+		p.keptID, p.keptName = st.App.AppID, st.App.Name
+	}
 	switch {
 	case p.bring != "":
 		if in.ClientID == "" || in.ClientSecret == "" || in.SigningSecret == "" {
@@ -129,14 +134,15 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 	if err != nil {
 		return SetupResult{}, pool.Errorf("slack", "%s", setupHint(err, base))
 	}
-	st, _ := e.get(org)
+	// The token is kept by now, and Slack takes it only once: a state that will not read again costs the
+	// answer its workspace, never the setup.
 	team := ""
-	if st.BotConfig != nil {
+	if st, err := e.get(org); err == nil && st.BotConfig != nil {
 		team = st.BotConfig.TeamID
 	}
 	if !p.making {
-		return SetupResult{AppID: st.App.AppID, Name: st.App.Name, Kept: true, Team: team,
-			SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(st.App.AppID) + "/general"}, nil
+		return SetupResult{AppID: p.keptID, Name: p.keptName, Kept: true, Team: team,
+			SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(p.keptID) + "/general"}, nil
 	}
 	name, bring := p.name, p.bring
 	events := base + "/v1/slack/events/" + url.PathEscape(org)

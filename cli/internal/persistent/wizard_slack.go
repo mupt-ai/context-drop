@@ -83,13 +83,29 @@ func commands(lines ...string) string {
 	return "  " + strings.Join(lines, "\n  ")
 }
 
+// maxAppName is the longest app name Slack accepts (slack.MaxAppName, which this package cannot import).
+const maxAppName = 35
+
 // appName is the name suggested for an org's own Slack app: the org's, so it is told apart from any other
-// app in the workspace, the server's shared one included.
+// app in the workspace, the server's shared one included. An org whose name makes it too long for Slack
+// is offered a plain one.
 func appName(org string) string {
 	if org == "" {
-		return "Agents"
+		return "Drop"
 	}
-	return strings.ToUpper(org[:1]) + org[1:] + " Agents"
+	if name := strings.ToUpper(org[:1]) + org[1:] + " Agents"; len([]rune(name)) <= maxAppName {
+		return name
+	}
+	return "Drop"
+}
+
+// appNamed checks a name for the org's app before the token is asked for: the server refuses a long one
+// only after the token is pasted.
+func appNamed(v string) error {
+	if n := len([]rune(strings.TrimSpace(v))); n == 0 || n > maxAppName {
+		return fmt.Errorf("a name of at most %d characters is needed", maxAppName)
+	}
+	return nil
 }
 
 // approve opens an install link and waits until Slack has the app.
@@ -128,7 +144,7 @@ func (s *slackSetup) connect() error {
 func (s *slackSetup) ownApp() error {
 	s.finish = []string{"cdrop slack setup", s.give()}
 	const named = "Name the Org's Slack App"
-	name, err := s.w.Ask(named, "What people see the org's app as in Slack. Each agent's bot has a name of its own.", appName(s.c.Org), given("a name"))
+	name, err := s.w.Ask(named, "What people see the org's app as in Slack. Each agent's bot has a name of its own.", appName(s.c.Org), appNamed)
 	if err != nil {
 		return err
 	}
