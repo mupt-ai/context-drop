@@ -234,12 +234,28 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	if gone := fs.called("apps.manifest.delete"); len(gone) != 1 {
 		t.Fatalf("Slack was asked to delete %d apps, want the one bot", len(gone))
 	}
+	// The name is the bot's name and nothing else: a bot called what Slack calls another bot's app is
+	// the one removed, and that other bot stays.
+	var bots slack.BotsResult
+	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "list"}, &bots); err != nil {
+		t.Fatal(err)
+	}
+	deployer := bots.Bots[slices.IndexFunc(bots.Bots, func(b slack.BotView) bool { return b.Name == "Deployer" })].AppID
+	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Persistent: "ops"}, nil); err != nil {
+		t.Fatalf("making ops a bot named %s: %v", deployer, err)
+	}
+	if code := l.ada.call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("removing the bot named %s: %d", deployer, code)
+	}
+	if s := slackOf(consoleAgents(t, l.ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
+		t.Fatalf("after removing the bot named %s, the agent has %+v, want Deployer left", deployer, s.Apps)
+	}
 	// Removing the agent deletes the bots it has left from Slack, and no other agent's.
 	if code := l.ada.call("DELETE", "agents/ops?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("removing ops: %d", code)
 	}
-	if gone := fs.called("apps.manifest.delete"); len(gone) != 2 {
-		t.Fatalf("Slack was asked to delete %d apps, want ops's two bots", len(gone))
+	if gone := fs.called("apps.manifest.delete"); len(gone) != 3 {
+		t.Fatalf("Slack was asked to delete %d apps, want the three bots ops had", len(gone))
 	}
 	if s := slackOf(consoleAgents(t, l.ada)["bob"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
 		t.Fatalf("after ops is removed, bob has %+v, want his bot Scout", s.Apps)

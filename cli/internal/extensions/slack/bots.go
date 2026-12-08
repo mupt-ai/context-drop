@@ -383,16 +383,19 @@ func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensio
 }
 
 // RemoveApp implements extensions.Source: it deletes the agent's bot called name, as `slack bots delete`
-// does. A bot that is another agent's is not this agent's to delete.
+// does. Only the agent's own bots are looked through, by their names, so a bot that is another agent's is
+// not this agent's to delete.
 func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
-	b, err := e.botNamed(org, name)
+	st, err := e.get(org)
 	if err != nil {
 		return err
 	}
-	if b.Agent != agent {
-		return pool.Errorf("not_found", "the bot %s is not this agent's", b.Name)
+	for _, b := range st.Bots {
+		if b.Agent == agent && strings.EqualFold(b.Name, name) {
+			return e.renewing(ctx, org, func() error { return e.dropBot(ctx, org, b, false) })
+		}
 	}
-	return e.renewing(ctx, org, func() error { return e.deleteBot(ctx, org, b.AppID, false) })
+	return pool.Errorf("not_found", "this agent has no bot named %q", name)
 }
 
 // RemoveApps implements extensions.Source: it deletes every bot the agent has.
@@ -404,7 +407,7 @@ func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	var errs []error
 	for _, b := range st.Bots {
 		if b.Agent == agent {
-			errs = append(errs, e.renewing(ctx, org, func() error { return e.deleteBot(ctx, org, b.AppID, false) }))
+			errs = append(errs, e.renewing(ctx, org, func() error { return e.dropBot(ctx, org, b, false) }))
 		}
 	}
 	return errors.Join(errs...)
@@ -674,6 +677,12 @@ func (e *Ext) deleteBot(ctx context.Context, org, name string, deleteApp bool) e
 	if err != nil {
 		return err
 	}
+	return e.dropBot(ctx, org, b, deleteApp)
+}
+
+// dropBot deletes the bot b: its app from Slack, unless it is one the org brought and deleteApp is not
+// set, and what the org kept of it.
+func (e *Ext) dropBot(ctx context.Context, org string, b Bot, deleteApp bool) error {
 	if b.Brought && !deleteApp {
 		return e.forgetBot(org, b.AppID)
 	}
