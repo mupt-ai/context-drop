@@ -65,13 +65,13 @@ jobs:
             # Latest decisive review per maintainer (write, maintain, or admin), counted only on the head commit.
             candidates=$(gh api --paginate "repos/$REPO/pulls/$pr/reviews" | jq -rs --arg author "$author" --arg sha "$sha" '
               add
-              | map(select(.user.type == "User" and .user.login != $author and .state != "COMMENTED" and (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))))
+              | map(select(.user.type == "User" and .user.login != $author and .state != "COMMENTED"))
               | group_by(.user.login) | map(last)
               | map(select(.state == "APPROVED" and .commit_id == $sha))
               | .[].user.login')
             approver=""
             for candidate in $candidates; do
-              [[ "$candidate" =~ ^[A-Za-z0-9-]+$ ]] || continue
+              [[ "$candidate" =~ ^[A-Za-z0-9_-]+$ ]] || continue
               if ! perm_json=$(gh api "repos/$REPO/collaborators/$candidate/permission" 2>&1); then
                 if printf '%s' "$perm_json" | grep -q 'HTTP 404'; then
                   continue
