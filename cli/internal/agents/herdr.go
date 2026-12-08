@@ -13,6 +13,9 @@ import (
 // default one.
 type herdrMux struct{}
 
+// herdrDefaultWorkspace is the workspace made for an agent started with no place named when herdr has none.
+const herdrDefaultWorkspace = "context-drop"
+
 type herdrPane struct {
 	PaneID      string `json:"pane_id"`
 	TabID       string `json:"tab_id"`
@@ -50,6 +53,16 @@ func (herdrMux) open(ctx context.Context, env *Env, at Placement, dir, label str
 		if workspace != "" {
 			args = append(args, "--workspace", workspace)
 		}
+		// herdr opens a tab in its active workspace, and has none to open it in until one is made: then
+		// the agent gets a workspace of its own name, as it gets a session in tmux and rex.
+		empty := false
+		if at.Session == "" {
+			spaces, err := herdrMux{}.sessions(ctx, env)
+			empty = err == nil && len(spaces) == 0
+		}
+		if empty {
+			args = []string{"workspace", "create", "--cwd", dir, "--label", herdrDefaultWorkspace}
+		}
 		out, err := env.Run(ctx, nil, herdr, args...)
 		if err != nil {
 			return Location{}, err
@@ -63,6 +76,9 @@ func (herdrMux) open(ctx context.Context, env *Env, at Placement, dir, label str
 			return Location{}, fmt.Errorf("herdr did not report the new pane: %s", oneLine(string(out), 200))
 		}
 		pane = created.Result.RootPane
+		if empty {
+			_, _ = env.Run(ctx, nil, herdr, "tab", "rename", pane.TabID, label)
+		}
 	} else {
 		anchor := at.Pane
 		if anchor == "" {

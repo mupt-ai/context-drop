@@ -64,7 +64,7 @@ func DefaultPlace(mux string) string {
 		return "a new window of the session labelled like the folder the agent starts in (or a folder above it, or the repository its git worktree belongs to); " +
 			"with no such session, of the starter's own when it runs in a rex block, and otherwise of the session " + rexDefaultSession + ", which is made when there is none"
 	}
-	return "a new tab of herdr's current workspace"
+	return "a new tab of herdr's active workspace, or of a workspace " + herdrDefaultWorkspace + ", which is made when herdr has none"
 }
 
 // Where names a pane and the session it is in, like "rex session context-drop, pane block:1".

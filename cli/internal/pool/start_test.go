@@ -115,8 +115,8 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	if !slices.Contains(ran(), want) {
 		t.Fatalf("ran %q, want %q", ran(), want)
 	}
-	if !slices.Equal(res.Applied, []string{"in", "command", "session", "args", "timeout"}) {
-		t.Fatalf("applied = %q", res.Applied)
+	if !slices.Equal(res.Applied, []string{"in", "command", "session", "args", "timeout"}) || res.Session != "work" {
+		t.Fatalf("applied = %q, in session %q", res.Applied, res.Session)
 	}
 
 	// --timeout 0 does not wait, as it does not on the caller's own machine, rather than taking the
@@ -143,6 +143,38 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	m, ran = tmuxMachine(t, own)
 	if _, err := m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, StartOptions: StartOptions{In: "desktop"}}); errCode(err) != "bad_request" || len(ran()) != 0 {
 		t.Fatalf("start --in desktop: %v; ran %q", err, ran())
+	}
+}
+
+// A name from a machine's list of sessions has to be one a start there can use: the list is of the
+// multiplexer the machine starts agents in, or of the one the caller names as it would for a start.
+func TestAMachineListsTheSessionsOfTheMultiplexerItStartsAgentsIn(t *testing.T) {
+	ctx := context.Background()
+	m := Machine{Name: "devbox", LaunchIn: "rex", NewEnv: func() (*agents.Env, error) {
+		return &agents.Env{
+			Getenv: func(key string) string { return map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}[key] },
+			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+				switch name {
+				case "rex":
+					return []byte(`{"sessions":[{"session_id":"session:1","label":"evals"}]}`), nil
+				case "tmux":
+					return []byte("work\t$0\n"), nil
+				}
+				return nil, fmt.Errorf("%s is not installed", name)
+			},
+		}, nil
+	}}
+	for in, want := range map[string]SessionsResult{
+		"":     {Mux: "rex", Sessions: []agents.MuxSession{{Name: "evals", ID: "session:1"}}},
+		"TMUX": {Mux: "tmux", Sessions: []agents.MuxSession{{Name: "work", ID: "$0"}}},
+	} {
+		if got, err := m.Sessions(ctx, LocalSessions{In: in}); err != nil || got.Mux != want.Mux || !slices.Equal(got.Sessions, want.Sessions) {
+			t.Errorf("sessions --in %q = %+v, %v, want %+v", in, got, err, want)
+		}
+	}
+	// An app has no sessions to name.
+	if _, err := m.Sessions(ctx, LocalSessions{In: "desktop"}); errCode(err) != "bad_request" {
+		t.Errorf("sessions --in desktop: %v", err)
 	}
 }
 

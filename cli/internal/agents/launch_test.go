@@ -55,6 +55,22 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 			wantShell: true,
 		},
 		{
+			// herdr with no workspace has no tab to give: the agent gets a workspace called context-drop.
+			mux: MuxHerdr,
+			create: func(a []string) []byte {
+				switch strings.Join(a[:3], " ") {
+				case "herdr workspace list":
+					return []byte(`{"result":{"workspaces":[]}}`)
+				case "herdr workspace create":
+					return []byte(`{"result":{"root_pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}`)
+				}
+				return nil
+			},
+			wantPane:  "w1:p1",
+			wantCmd:   "herdr workspace create --cwd DIR --label context-drop",
+			wantShell: true,
+		},
+		{
 			// Like tmux, rex with no session for the agent gets one called context-drop.
 			mux: MuxRex,
 			create: func(a []string) []byte {

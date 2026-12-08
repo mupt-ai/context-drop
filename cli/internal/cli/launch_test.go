@@ -131,8 +131,14 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 	res := pool.StartResult{ID: "devbox/cx-00000003", Status: agents.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown}
 	if !r.ignores {
 		res.Applied = in.Names()
+		// With none named, the machine picks the session and says which.
+		res.Session = firstNonEmptyString(in.Session, "context-drop")
 	}
 	return res, nil
+}
+
+func (r *startingRemote) Sessions(context.Context, pool.LocalSessions) (pool.SessionsResult, error) {
+	return pool.SessionsResult{Mux: "tmux", Sessions: []agents.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
 }
 
 func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
@@ -209,6 +215,31 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	devbox.mu.Unlock()
 	if last == nil || *last != 0 {
 		t.Fatalf("--timeout 0 reached devbox as %v", last)
+	}
+
+	// An agent asks a machine for its sessions and names one, through the tools it has; the machine says
+	// where the agent opened, as it does when it picked the session itself.
+	member, err := orgMembership()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := &mcpServer{client: pool.Client{Membership: member}}
+	listed, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "devbox"}))
+	if err != nil || !strings.Contains(listed, "devbox starts agents in tmux") || !strings.Contains(listed, "evals") || !strings.Contains(listed, "With no --session") {
+		t.Fatalf("machines for devbox = %q, %v, want its sessions and where an agent opens with none named", listed, err)
+	}
+	if _, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "mini"})); err == nil || !strings.Contains(err.Error(), "cannot list its sessions") {
+		t.Fatalf("machines for a machine from before the call: %v", err)
+	}
+	out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "machine": "devbox", "session": "evals", "cwd": "/work"}))
+	devbox.mu.Lock()
+	named := devbox.started[len(devbox.started)-1]
+	devbox.mu.Unlock()
+	if err != nil || !reflect.DeepEqual(named.StartOptions, pool.StartOptions{Session: "evals"}) || !strings.Contains(out, "in devbox tmux session evals, pane %4") {
+		t.Fatalf("the start tool with a session = %q, %v; devbox was asked for %+v", out, err, named.StartOptions)
+	}
+	if out, err := tools.call(ctx, "start", toolArgs(t, map[string]any{"harness": "claude", "machine": "devbox"})); err != nil || !strings.Contains(out, "tmux session context-drop") {
+		t.Fatalf("the start tool with no session = %q, %v, want the session the machine picked", out, err)
 	}
 
 	// A machine that cannot tell what a resumed session held says so, and the wait does not guess.
