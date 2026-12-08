@@ -360,12 +360,30 @@ func (e *Ext) Apps(_ context.Context, org, agent string) extensions.AgentSource 
 	if out.Ready = st.BotConfig != nil; out.Ready {
 		out.Setup = ""
 	}
+	in, _, werr := e.workspace(org)
+	out.Connected = werr == nil
+	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(in, out.Connected)
 	for _, b := range st.Bots {
 		if b.Agent == agent && !b.Archived {
 			out.Apps = append(out.Apps, appOf(e.view(org, b, false)))
 		}
 	}
 	return out
+}
+
+// overhearing says whether persistent agents hear what nobody addressed to anyone in their channels, as
+// overhear decides it: in auto mode, with a model to tell what is an agent's business. When they don't,
+// it gives the command that turns it on, where one does, and why it is off in a few words.
+func (e *Ext) overhearing(in Workspace, connected bool) (on bool, setup, off string) {
+	switch {
+	case !connected:
+		return false, "", "Slack Not Connected"
+	case modeOf(in) != ModeAuto:
+		return false, "cdrop slack mode auto", "Auto Mode Off"
+	case e.Relevant == nil:
+		return false, "", "Relevance Model Unavailable"
+	}
+	return true, "", ""
 }
 
 func appOf(v BotView) extensions.App {

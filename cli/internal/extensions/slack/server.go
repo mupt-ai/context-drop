@@ -1605,6 +1605,11 @@ func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 			mode = "Queued (Auto Needs OPENAI_API_KEY)"
 		}
 		out.Facts = append(out.Facts, extensions.Fact{Label: "Messages to Agents", Value: mode})
+		heard := "Heard by Persistent Agents When Relevant"
+		if on, _, off := e.overhearing(in, true); !on {
+			heard = "Not Heard (" + off + ")"
+		}
+		out.Facts = append(out.Facts, extensions.Fact{Label: "Channel Messages Nobody Tagged", Value: heard})
 		out.Since, out.By = in.InstalledAt, in.InstalledBy
 	}
 	return out

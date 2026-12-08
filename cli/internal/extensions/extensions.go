@@ -99,6 +99,14 @@ type AgentSource struct {
 	// makes it so.
 	Ready bool   `json:"ready"`
 	Setup string `json:"setup,omitempty"`
+	// Connected is whether the org is connected here at all: until it is, nobody reaches an agent here.
+	Connected bool `json:"connected"`
+	// Overhears is whether agents hear, in the places they were given, what people say there to nobody
+	// in particular. When not, OverhearSetup is the command that turns it on, if one does, and
+	// OverhearOff says in a few words why it is off.
+	Overhears     bool   `json:"overhears"`
+	OverhearSetup string `json:"overhear_setup,omitempty"`
+	OverhearOff   string `json:"overhear_off,omitempty"`
 }
 
 // App is one app of an agent's own.

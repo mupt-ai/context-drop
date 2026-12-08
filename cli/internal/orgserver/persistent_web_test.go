@@ -262,6 +262,38 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	}
 }
 
+// An agent's Slack tab says whether people reach it there at all, and whether it hears what people say in
+// its channels without tagging anyone, with what is missing first: the org connected to Slack, then auto
+// mode, which a machine turns on, then a model on the server to tell what is the agent's business.
+func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
+	l, ext, _, laptop, _ := staffedLab(t)
+	slackOf := func() extensions.AgentSource {
+		t.Helper()
+		a := consoleAgents(t, l.bob)["ops"]
+		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
+			t.Fatalf("ops's sources: %+v, want Slack", a.Sources)
+		}
+		return a.Sources[0]
+	}
+	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Slack Not Connected" || s.OverhearSetup != "" {
+		t.Fatalf("before Slack is connected: %+v, want it said that nobody reaches the agent there", s)
+	}
+	if err := ext.Connect(slack.Workspace{Org: "lab", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Auto Mode Off" || s.OverhearSetup != "cdrop slack mode auto" {
+		t.Fatalf("connected, with messages queued: %+v, want the command that turns auto mode on", s)
+	}
+	slackMode(t, laptop.Client, slack.ModeAuto)
+	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
+		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
+	}
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
+		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
+	}
+}
+
 // Who starts agents on a machine is that machine's to say, from its own terminal, so the console only
 // shows it: every machine in the org, whether the agent was given it, whether it lets the agent in, and
 // the folders it starts agents in there, which the machine says when asked. A machine that lets its
