@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -93,7 +94,8 @@ var AppCheckEvery = time.Minute
 // that lead nowhere, and `slack setup` keeps the app rather than making one. It asks only when the server
 // holds a configuration token to ask with, and any other answer, Slack being unreachable included, leaves
 // the app as it is. An install of that app goes with it: Slack took its token as it deleted the app. Slack
-// is asked again, not trusted from the last answer, when fresh is set: setup acts on what it finds.
+// is asked again, not trusted from the last answer, when fresh is set: setup acts on what it finds. Members,
+// routes and bots stay: they belong to the workspace and to the bots' own apps, which are still there.
 func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string {
 	st, err := e.get(org)
 	if err != nil || st.App == nil || st.BotConfig == nil {
@@ -118,19 +120,27 @@ func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string 
 		}
 		return ""
 	}
-	if in, _, werr := e.workspace(org); werr == nil && in.AppID == app.AppID {
-		err = e.uninstall(org, true)
-	} else {
-		err = e.update(org, func(st *state) error {
-			if st.App == nil || st.App.AppID != app.AppID {
-				return errNoChange
+	// One change, made only if the org still has this app: a setup that saved another meanwhile keeps it.
+	var teams []string
+	err = e.update(org, func(st *state) error {
+		if st.App == nil || st.App.AppID != app.AppID {
+			return errNoChange
+		}
+		st.App = nil
+		st.Installs = slices.DeleteFunc(st.Installs, func(w Workspace) bool {
+			if w.AppID != app.AppID {
+				return false
 			}
-			st.App = nil
-			return nil
+			teams = append(teams, w.TeamID)
+			return true
 		})
-	}
+		return nil
+	})
 	if err != nil {
 		return ""
+	}
+	for _, t := range teams {
+		_ = e.host.Release(Name, t, org)
 	}
 	e.host.Log().Warn("slack app gone from slack", "org", org, "app", app.AppID)
 	return app.Name
