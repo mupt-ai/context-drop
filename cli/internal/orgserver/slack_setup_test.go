@@ -190,8 +190,15 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-2"}, &second); err != nil || second.Kept || second.AppID == first.AppID {
 		t.Fatalf("setup after the app was deleted %+v %v, want a new app", second, err)
 	}
-	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.Installed {
-		t.Fatalf("status %+v %v, want the deleted app's install gone", st, err)
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.Installed || !st.Restricted {
+		t.Fatalf("status %+v %v, want the deleted app's install gone and its rule kept", st, err)
+	}
+	// The rule can still be changed meanwhile, and what is set is what the next install takes.
+	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": false}, nil); err != nil {
+		t.Fatalf("changing the rule with no install: %v", err)
+	}
+	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
+		t.Fatal(err)
 	}
 	if sum := ext.Summary(ctx, "acme"); sum.Connected {
 		t.Fatalf("summary %+v, want not connected", sum)

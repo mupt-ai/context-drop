@@ -417,7 +417,11 @@ func (e *Ext) Connect(w Workspace, token string) error { return e.install(w, tok
 func (e *Ext) setRestricted(org string, on bool) error {
 	return e.update(org, func(st *state) error {
 		if len(st.Installs) == 0 {
-			return ErrNotInstalled
+			if st.Policy == nil {
+				return ErrNotInstalled
+			}
+			st.Policy.Restricted = on
+			return nil
 		}
 		st.Installs[0].Restricted = on
 		return nil
@@ -427,11 +431,15 @@ func (e *Ext) setRestricted(org string, on bool) error {
 // setMode sets what people's Slack messages to agents become: queued prompts, asks, or either.
 func (e *Ext) setMode(org, mode string) error {
 	return e.update(org, func(st *state) error {
-		if len(st.Installs) == 0 {
-			return ErrNotInstalled
-		}
 		if mode == ModeSend {
 			mode = ""
+		}
+		if len(st.Installs) == 0 {
+			if st.Policy == nil {
+				return ErrNotInstalled
+			}
+			st.Policy.Mode = mode
+			return nil
 		}
 		st.Installs[0].Mode = mode
 		return nil

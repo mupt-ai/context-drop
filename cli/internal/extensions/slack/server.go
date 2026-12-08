@@ -389,6 +389,9 @@ func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c extensions.
 		out.InstalledAt, out.InstalledAppID = in.InstalledAt, in.AppID
 		out.Restricted = in.Restricted
 		out.Mode = modeOf(in)
+	} else if st.Policy != nil {
+		// The app the install was of is gone; who reaches agents holds until the org installs again.
+		out.Restricted, out.Mode = st.Policy.Restricted, modeOf(Workspace{Mode: st.Policy.Mode})
 	}
 	out.Classifier = e.Classify != nil
 	extensions.WriteJSON(w, http.StatusOK, out)
