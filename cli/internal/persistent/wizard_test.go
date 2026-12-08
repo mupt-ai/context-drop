@@ -136,8 +136,9 @@ type agentsServer struct {
 	botStuck bool
 	// bot is the Slack bot an agent has, as the server lists it, nil for none; what is asked of it is
 	// among slackCalls. botKept has Slack refuse to delete it.
-	bot     *bot
-	botKept bool
+	bot      *bot
+	botKept  bool
+	moreBots []bot // others the same agent has
 	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
 	letStart func(who string, on bool) (bool, error)
 	starters []string
@@ -277,7 +278,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 					extensions.WriteError(w, http.StatusBadGateway, "slack", "slack apps.manifest.delete: ratelimited")
 					return
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{*a.bot}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"bots": append([]bot{*a.bot}, a.moreBots...)})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: "ops", Installed: !a.botStuck}}})
@@ -852,6 +853,7 @@ func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
 		name  string
 		bot   *bot
 		kept  bool // Slack refuses to delete the bot
+		more  bool // the agent has a second bot, Ops2
 		args  []string
 		calls []string
 		says  string
@@ -866,17 +868,23 @@ func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
 		{name: "another name for a bot it has", bot: its(true), args: []string{"slack", "ops", "--as", "Operations"}, says: "--rename"},
 		{name: "archived", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: true, Archived: true}, args: []string{"slack", "ops"},
 			calls: []string{"bot restart ops"}, says: "delivers to ops again"},
+		{name: "removed, with a second bot", bot: its(true), more: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops", "bot delete Ops2"},
+			says: "Deleted ops's Slack bot @Ops2"},
+		{name: "two bots", bot: its(true), more: true, args: []string{"slack", "ops", "--rename", "Ops3"}, says: "ops has 2 Slack bots (@ops, @Ops2)"},
 		{name: "nothing to remove", args: []string{"slack", "ops", "--remove"}, says: "ops has no Slack bot"},
 		{name: "no such agent", args: []string{"slack", "sam"}, says: "no persistent agent named sam"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newAgentsServer(t, List{Agents: []Status{ops}})
 			srv.slack, srv.bot, srv.botStuck, srv.botKept = &slackStatus{Configured: true, Installed: true, BotsReady: true, AppID: "A0ORG"}, tc.bot, true, tc.kept
+			if tc.more {
+				srv.moreBots = []bot{{AppID: "A0BOT2", Name: "Ops2", Agent: AgentID("acme", "ops"), Installed: true}}
+			}
 			out, err := srv.run(t, &script{}, append(tc.args, "--no-open")...)
 			if err != nil {
 				out += err.Error()
 			}
-			if failed := tc.name == "not removed" || tc.name == "another name for a bot it has" || tc.name == "no such agent"; failed != (err != nil) {
+			if failed := slices.Contains([]string{"not removed", "another name for a bot it has", "no such agent", "two bots"}, tc.name); failed != (err != nil) {
 				t.Fatalf("it ended with %v", err)
 			}
 			if !strings.Contains(out, tc.says) || !slices.Equal(srv.slackCalls, tc.calls) {

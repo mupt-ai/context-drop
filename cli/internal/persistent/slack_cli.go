@@ -3,6 +3,7 @@ package persistent
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -51,15 +52,29 @@ func slackCommand(env extensions.CLI) *cobra.Command {
 			}
 			agent := AgentID(m.Org, name)
 			i := slices.IndexFunc(have.Bots, func(b bot) bool { return b.Agent == agent })
+			// An agent has one bot from here; `cdrop slack bots` can have given it more.
+			var all []string
+			for _, b := range have.Bots {
+				if b.Agent == agent {
+					all = append(all, b.Name)
+				}
+			}
+			if len(all) > 1 && !remove {
+				return fmt.Errorf("%s has %d Slack bots (@%s): `cdrop slack bots` renames, installs, or deletes one by its name, and `cdrop agent slack %s --remove` deletes them all",
+					name, len(all), strings.Join(all, ", @"), name)
+			}
 			switch {
 			case remove && i < 0:
 				fmt.Fprintf(out, "%s has no Slack bot.\n", name)
 				return nil
 			case remove:
-				if err := c.Post(ctx, "slack/bots", map[string]string{"op": "delete", "name": have.Bots[i].Name}, nil); err != nil {
-					return fmt.Errorf("%s still has its Slack bot @%s: %w", name, have.Bots[i].Name, err)
+				// Every bot it has: one left would go on taking what people say to it.
+				for _, bot := range all {
+					if err := c.Post(ctx, "slack/bots", map[string]string{"op": "delete", "name": bot}, nil); err != nil {
+						return fmt.Errorf("%s still has its Slack bot @%s: %w", name, bot, err)
+					}
+					fmt.Fprintf(out, "Deleted %s's Slack bot @%s.\n", name, bot)
 				}
-				fmt.Fprintf(out, "Deleted %s's Slack bot @%s.\n", name, have.Bots[i].Name)
 				return nil
 			case as != "" && i >= 0:
 				return fmt.Errorf("%s has a Slack bot, @%s; `cdrop agent slack %s --rename %q` renames it", name, have.Bots[i].Name, name, as)
