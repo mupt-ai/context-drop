@@ -255,6 +255,11 @@ const note = (text) => el("p", { class: "note" }, text);
 // ———— The org ————
 
 const agentMachine = (a) => a.machine || a.id.split("/")[0];
+// A persistent agent runs on a machine of the server's own, agent-NAME. It has a page of its own under
+// Persistent Agents, so the Agents page, which is the machines people added, leaves it out. persistentOf
+// is that agent's name, or "" for an agent on someone's machine.
+const persistentOf = (id) => (id.startsWith("agent-") ? id.split("/")[0].slice("agent-".length) : "");
+const machineAgents = () => state.agents.filter((a) => !persistentOf(a.id));
 const agentHarness = (kind) => KINDS[kind] || kind;
 const agentStatus = (a) => STATUSES[a.status] ? a.status : "unknown";
 // An agent's person is whoever started it: the server knows who, for an agent started from another
@@ -465,7 +470,7 @@ function agentLink(id) {
 
 // withParents adds the agents that started any of these, so a subagent never shows without its parent.
 function withParents(list) {
-  const byId = new Map(state.agents.map((a) => [a.id, a]));
+  const byId = new Map(machineAgents().map((a) => [a.id, a]));
   const ids = new Set(list.map((a) => a.id));
   const out = [...list];
   for (let a of list) {
@@ -1140,7 +1145,7 @@ function renderAgents(loadTranscripts = true) {
   const focused = document.activeElement?.dataset.agent;
   // A subagent shows while it is recent; finished ones would bury the sessions people care about.
   const now = Date.now();
-  const eligible = withParents(state.agents.filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3));
+  const eligible = withParents(machineAgents().filter((a) => a.role === "main" || open.has(a.id) || now - when(a.last_active) < 3600e3));
   const ids = new Set(eligible.map((a) => a.id));
   for (const id of open.keys()) if (!ids.has(id)) open.delete(id);
   updateAgentFilters(eligible);
@@ -1269,6 +1274,8 @@ function renderAgentsEmpty() {
 function showAgent(id) {
   const agent = state.agents.find((a) => a.id === id);
   if (!agent) return;
+  // A persistent agent's transcript is on its own page.
+  if (persistentOf(id)) return void (location.hash = "#persistent/" + encodeURIComponent(persistentOf(id)));
   if (!agentMatches()(agent)) clearAgentFilters();
   const name = agentMachine(agent);
   const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));
@@ -1512,7 +1519,7 @@ function sparkShow(box, i) {
 }
 
 function renderTiles() {
-  const mains = state.agents.filter((a) => a.role === "main");
+  const mains = machineAgents().filter((a) => a.role === "main");
   const count = (s) => mains.filter((a) => a.status === s).length;
   const blocked = count("blocked");
   const tile = (id, value, detail, warn) => {

@@ -1,31 +1,40 @@
 "use strict";
 
-// Persistent Agents: the org's persistent agents in a list, and a page for each with a tab for each part
-// of it: its prompt, its model, its computer, each place it hears people (Slack, and whatever the server
-// adds), who and what it reaches, and its tools. Everything `cdrop agent` does is done here too: an agent
-// is made, changed, and removed. Whoever an agent belongs to changes it (an owner the org's, a person
-// their own); everyone else reads it. This loads after app.js and fills in persistentHooks.
+// Persistent Agents: the org's persistent agents in a list, and a page for each. A page has tabs: its
+// conversation, which people message it in too, then its prompt, its model and computer, each place it
+// hears people (Slack, and whatever the server adds), and what it may reach. Everything `cdrop agent`
+// does is done here too: an agent is made, changed, and removed. Whoever an agent belongs to changes it
+// (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
+// persistentHooks.
 (() => {
   const DOCS_PAGE = DOCS + "persistent-agents";
-  // What each tool lets an agent do, in a few words, beside the name its model calls it by.
-  const TOOLS = {
-    message_slack: "Post on Slack", read_slack: "Read Slack", list_agents: "List Agents", read_agent: "Read an Agent",
-    message_agent: "Message an Agent", ask_agent: "Ask About an Agent", start_agent: "Start Agents", stop_agent: "Stop Agents",
-    agent_messages: "Read Messages Between Agents", message_linear: "Comment on Linear", read_linear: "Read Linear",
-    list_mods: "List Mods", call_mod: "Run Mods", bash: "Run Commands on Its Computer", read: "Read Files on Its Computer",
-    write: "Write Files on Its Computer", edit: "Edit Files on Its Computer",
-  };
+  // What each tool lets an agent do, in a word or two under what it does it to. A tool this page does not know goes last,
+  // by the name its model calls it.
+  const TOOLS = [
+    ["Slack", { message_slack: "Post", read_slack: "Read" }],
+    ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop" }],
+    ["Linear", { message_linear: "Comment", read_linear: "Read" }],
+    ["Mods", { list_mods: "List", call_mod: "Run" }],
+    ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
+  ];
   // The tabs every agent has. One for each place it hears people comes between them, as the server lists them.
-  const FIRST = [["overview", "Overview"], ["prompt", "Prompt"], ["model", "Model"], ["computer", "Computer"]];
-  const LAST = [["access", "Access"], ["tools", "Tools"]];
+  const FIRST = [["activity", "Activity"], ["prompt", "Prompt"], ["model", "Model & Computer"]];
+  const LAST = [["permissions", "Permissions"]];
+  // Tabs that were once their own, for a link kept from then.
+  const MOVED = { overview: "activity", computer: "model", access: "permissions", tools: "permissions" };
 
   let list = null; // what the server last said: the agents, and what any of them can be given
   let loads = 0; // only the latest load is drawn
-  const parts = new Map(); // agent and tab → the tab as drawn, and what it was drawn from
+  let tips = 0;
+  const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
+  // agent → its changes to its channels from here: the latest, which the next waits for, the channels it left,
+  // and the last load that started before it was saved, whose list may not have it
+  const channelEdits = new Map();
+  let drawnFrom = 0; // the load the list is from
 
   const onPage = () => page() === "persistent";
   const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
-  const href = (name, tab) => "#persistent/" + encodeURIComponent(name) + (tab && tab !== "overview" ? "/" + encodeURIComponent(tab) : "");
+  const href = (name, tab) => "#persistent/" + encodeURIComponent(name) + (tab && tab !== "activity" ? "/" + encodeURIComponent(tab) : "");
   const path = (a, rest) => inOrg("agents/" + encodeURIComponent(a.name) + (rest || ""));
   // An install link is made anew for every load, so it is no change to what is shown.
   const keyOf = (data) => JSON.stringify(data, (k, v) => (k === "install_url" ? undefined : v));
@@ -39,6 +48,7 @@
       const res = await api("GET", inOrg("agents"));
       if (mine !== loads) return;
       list = res;
+      drawnFrom = mine;
     } catch (e) {
       if (mine !== loads) return;
       // A server with no persistent agents has no such page.
@@ -53,90 +63,173 @@
     }
     show("nav-persistent", true);
     draw();
+    hear();
   }
 
   // ———— Small pieces ————
 
   // standing is how an agent is doing, as a status and the words for it.
   const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
-  const whose = (a) => (a.personal ? (a.owner || "its person") + "'s" : "the org's");
-  const modelName = (a) => (a.model ? (a.provider && a.provider !== "custom" ? provider(a.provider).name + " · " : "") + a.model : "None");
-  const line = (text) => el("p", { class: "conn-line" }, text);
-  const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
-  const rows = (pairs) => el("div", { class: "rows" }, pairs.filter(Boolean).map(([label, value]) =>
-    el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))));
-  const errorBox = () => el("div", { class: "notice error", role: "alert", hidden: "" });
-  const field = (label, input) => el("label", { class: "field left" }, el("span", {}, label), input);
-  const text = (hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, autocomplete: secret ? "new-password" : "off", autocapitalize: "none", spellcheck: "false" });
-  // picker is a <select> drawn as the page draws them, under its label.
-  function picker(label, select) {
+  const person = (a) => a.owner || "Its Person";
+  const providerName = (a) => (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  // cents writes a price under a dollar to the cent: $0.1 as $0.10.
+  const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
+  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
+  // modelLabel is a model by the name people know it by, where the catalog has it.
+  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
+  // answersAs is whom people see an agent as in one of the places it hears them.
+  const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
+  const text = (label, hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, "aria-label": label,
+    autocomplete: secret ? "new-password" : "off", autocapitalize: "none", spellcheck: "false" });
+  // picker is a <select> drawn as the page draws them.
+  function picker(select) {
     const box = el("div", { class: "select" }, select, icon("down"));
     pageSelect(select);
-    return el("div", { class: "field left" }, el("span", {}, label), box);
+    return box;
+  }
+  // help is what a heading or a label has to say for itself, kept behind a "?".
+  function help(about, words) {
+    const id = "pa-tip-" + ++tips;
+    return el("span", { class: "help" },
+      el("button", { type: "button", "aria-label": "About " + about, "aria-describedby": id }, icon("help")),
+      el("span", { class: "tip", role: "tooltip", id }, words));
+  }
+  // card is one square box of a page: its title, with something on the right of it, over its rows.
+  function card(title, { tip, side, form } = {}, ...body) {
+    const head = title ? el("div", { class: "pa-card-head" }, el("div", { class: "heading" }, el("h2", {}, title), tip ? help(title, tip) : null), side || null) : null;
+    const node = el(form ? "form" : "section", { class: "pa-card", ...(title ? { "aria-label": title } : {}) }, head, ...body);
+    if (form) node.addEventListener("submit", (e) => { e.preventDefault(); form(); });
+    return node;
+  }
+  // row is a label on the left and what it has on the right: a value, or the control that changes it.
+  const row = (label, value, tip) => el("div", { class: "pa-row" },
+    el("span", { class: "pa-label" }, label, tip ? help(label, tip) : null),
+    el("div", { class: "pa-value" + (value instanceof Node && value.matches(".input, .select") ? " wide" : "") }, value));
+  // pick is a row to tick: the whole row is the tick's label.
+  function pick(label, box, tip) {
+    return el("label", { class: "pa-row pa-pick" }, el("span", { class: "pa-label" }, label, tip ? help(label, tip) : null), box);
+  }
+  const tick = (label, on, hold) => {
+    const box = el("input", { type: "checkbox", class: "pa-box", "aria-label": label, ...(hold ? { "data-hold": hold } : {}) });
+    box.checked = on;
+    return box;
+  };
+  // choice is a few choices side by side, one of them pressed.
+  function choice(label, options, value) {
+    const listen = [];
+    const node = el("div", { class: "pa-seg", role: "group", "aria-label": label });
+    const set = (v) => {
+      value = v;
+      for (const b of node.children) b.setAttribute("aria-pressed", String(b.value === v));
+    };
+    node.append(...options.filter(Boolean).map(([v, words]) => el("button", { type: "button", value: v, onclick: () => {
+      if (v === value) return;
+      set(v);
+      for (const fn of listen) fn();
+    } }, words)));
+    set(value);
+    return { node, set, onchange: (fn) => listen.push(fn), get value() { return value; } };
   }
   const said = (error, message) => {
     error.textContent = sentence(message).replace(/\.?$/, ".");
     error.hidden = false;
   };
+  // saving is the foot of a card that is saved: it is there once something on the card was changed, with
+  // the way back beside it. What went wrong saving shows over it.
+  function saving(undo) {
+    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    const save = el("button", { type: "submit", class: "btn primary sm" }, "Save");
+    const foot = el("div", { class: "pa-foot", hidden: "" }, el("button", { type: "button", class: "btn ghost sm", onclick: undo }, "Discard"), save);
+    return { error, save, nodes: [error, foot], show(changed, ready = true) {
+      foot.hidden = !changed;
+      save.disabled = !ready;
+      if (!changed) error.hidden = true;
+    } };
+  }
 
-  // change makes one change from button, and loads the page again once it is made. What went wrong shows
-  // in error, beside what was typed. It reports whether the change was made.
-  function change(button, error, call) {
+  // change makes one change from a control, and loads the page again once it is made. What went wrong
+  // shows in error, beside what was typed. It reports whether the change was made.
+  function change(control, error, call) {
     error.hidden = true;
-    return working(button, async () => {
+    const words = control.type === "submit" ? control.textContent : "";
+    if (words) control.textContent = "Saving…";
+    return working(control, async () => {
       try {
         await call();
       } catch (e) {
         said(error, e.message);
         return false;
+      } finally {
+        if (words) control.textContent = words;
       }
+      // The card that was saved is drawn again from what the server has now, whether or not it reads the
+      // same: a key that was typed is gone from its box. Other cards keep what is being typed in them.
+      if (words) for (const [where, drawn] of [...parts]) if (drawn.node.contains(control)) parts.delete(where);
       await load();
+      // A tick that saved itself was drawn again: the keys stay on it.
+      const hold = control.dataset.hold;
+      if (hold && !$("pa-detail").contains(document.activeElement)) $("pa-detail").querySelector('[data-hold="' + hold + '"]')?.focus();
       return true;
     });
   }
-  const edit = (a, button, error, body) => change(button, error, () => api("PUT", path(a), body));
+  const edit = (a, control, error, body) => change(control, error, () => api("PUT", path(a), body));
 
-  // modelFields are what choosing a model takes: whose it is, which of theirs, and the key for it. first is
-  // the choice that changes nothing: keeping what an agent has, or using the server's.
-  function modelFields(first, keyHint) {
+  // modelFields are what choosing a model takes: whose it is, which of theirs, and the key for it. start is
+  // the model there already, which the fields open on. first, if given, is a choice before the providers
+  // that names none of them: the server's own model. wrap puts a label to each field.
+  function modelFields({ start, first, wrap }) {
     const who = el("select", { "aria-label": "Provider" }, first ? el("option", { value: "" }, first) : null,
       list.providers.map((p) => el("option", { value: p.id }, p.name)));
     const which = el("select", { "aria-label": "Model" });
-    const other = text("The model's ID, as its provider takes it");
-    const base = text("https://…/v1");
-    const key = text(keyHint, true);
-    const whichField = picker("Model", which), otherField = field("Model ID", other), baseField = field("Endpoint", base), keyField = field("API Key", key);
+    const other = text("Model ID", "As its provider names it");
+    const base = text("Endpoint", "https://…/v1");
+    const key = text("API Key", "", true);
+    const whoField = wrap("Provider", picker(who)), whichField = wrap("Model", picker(which)), otherField = wrap("Model ID", other),
+      baseField = wrap("Endpoint", base), keyField = wrap("API Key", key);
     const listen = [];
+    const chosen = () => (who.value ? provider(who.value) : null);
+    const model = () => (chosen() ? (chosen().models.length && which.value ? which.value : other.value.trim()) : "");
     const typed = () => {
-      const p = who.value ? provider(who.value) : null;
+      const p = chosen();
       whichField.hidden = !p || !p.models.length;
       otherField.hidden = !p || (p.models.length > 0 && which.value !== "");
       baseField.hidden = !p || !p.custom;
       for (const fn of listen) fn();
     };
-    // offer lists the models of the provider chosen, its usual one first and picked.
-    const offer = () => {
-      const p = provider(who.value);
-      which.replaceChildren(...p.models.map((m) => el("option", { value: m.id }, m.name + (m.price ? " · " + m.price : ""))), el("option", { value: "" }, "Another Model…"));
-      which.value = p.models.length ? p.models[0].id : "";
+    // offer lists the models of the provider chosen, with the one asked for picked: one of the list, or
+    // one typed by its ID. With none asked for, it is the provider's usual one, its first.
+    const offer = (want) => {
+      const p = chosen() || { models: [] };
+      which.replaceChildren(...p.models.map((m) => el("option", { value: m.id }, m.name)), el("option", { value: "" }, "Another Model…"));
+      const listed = p.models.some((m) => m.id === want);
+      which.value = want ? (listed ? want : "") : p.models.length ? p.models[0].id : "";
+      other.value = want && !listed ? want : "";
       typed();
     };
-    who.addEventListener("change", offer);
+    const reset = () => {
+      who.value = start.provider && list.providers.some((p) => p.id === start.provider) ? start.provider : first ? "" : who.options[0].value;
+      base.value = start.base || "";
+      key.value = "";
+      offer(start.model || "");
+    };
+    who.addEventListener("change", () => offer(""));
     which.addEventListener("change", typed);
     for (const input of [other, base, key]) input.addEventListener("input", typed);
-    const node = el("div", { class: "pa-form" }, el("div", { class: "pa-two" }, picker("Provider", who), whichField), otherField, baseField, keyField);
-    offer();
+    reset();
     return {
-      node,
+      nodes: [whoField, whichField, otherField, baseField, keyField],
+      key,
+      reset,
       onchange: (fn) => listen.push(fn),
+      // differs is whether a model other than the one it opened on is chosen.
+      differs: () => who.value !== (start.provider || "") || model() !== (start.model || "") || (!!chosen() && !!chosen().custom && base.value.trim() !== (start.base || "")),
       // body is what was chosen, as the server takes it; an endpoint of one's own is named by its address alone.
       body() {
         const out = {};
-        const p = who.value ? provider(who.value) : null;
+        const p = chosen();
         if (p && !p.custom) out.provider = p.id;
         if (p && p.custom && base.value.trim()) out.base_url = base.value.trim();
-        const model = p ? (p.models.length && which.value ? which.value : other.value.trim()) : "";
-        if (model) out.model = model;
+        if (model()) out.model = model();
         if (key.value.trim()) out.key = key.value.trim();
         return out;
       },
@@ -144,7 +237,87 @@
     };
   }
 
-  // part is one tab of an agent's page, drawn again only when what it shows changed: a box someone is
+  // modelPicker chooses an agent's model: its provider above, then that provider's models in a list with
+  // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
+  // has, which it opens on.
+  function modelPicker(start) {
+    const who = choice("Provider", list.providers.map((p) => [p.id, p.custom ? "Custom" : p.name]), start.provider || "");
+    let picked = start.model || ""; // a model of the list; any other is typed in other
+    const other = text("Model ID", "As its provider names it");
+    const base = text("Endpoint", "https://…/v1");
+    const key = text("API Key", "", true);
+    const rows = el("div", { class: "pa-models" });
+    const listen = [];
+    const changed = () => { for (const fn of listen) fn(); };
+    const chosen = () => provider(who.value);
+    const listed = () => chosen().models.some((m) => m.id === picked);
+    const model = () => (listed() ? picked : other.value.trim());
+    const mark = () => el("span", { class: "pa-mark" }, icon("check"));
+    function draw() {
+      const p = chosen(), out = [];
+      if (!who.value) {
+        out.push(row("Model", "The Server's"));
+      } else if (p.models.length) {
+        out.push(el("div", { class: "pa-model-head" }, el("span", {}, "Model"), el("span", {}, "In"), el("span", {}, "Out")));
+        for (const m of p.models) {
+          out.push(el("button", { type: "button", class: "pa-model", "aria-pressed": String(m.id === picked), onclick: () => {
+            picked = m.id;
+            draw();
+            changed();
+          } }, mark(), el("span", { class: "pa-model-name" }, el("span", {}, m.name), el("code", {}, m.id)), el("span", { class: "pa-price" }, cents(m.in)), el("span", { class: "pa-price" }, cents(m.out))));
+        }
+        const mine = !listed();
+        out.push(el("div", { class: "pa-model other", "aria-pressed": String(mine) },
+          el("button", { type: "button", class: "pa-model-pick", "aria-pressed": String(mine), onclick: () => {
+            picked = "";
+            draw();
+            other.focus();
+            changed();
+          } }, mark(), el("span", {}, "Another Model")), mine ? other : null));
+      } else {
+        out.push(row("Model ID", other));
+      }
+      if (p.custom) out.push(row("Endpoint", base));
+      rows.replaceChildren(...out);
+    }
+    who.onchange(() => {
+      const p = chosen();
+      picked = p.models.length ? p.models[0].id : "";
+      other.value = "";
+      draw();
+      changed();
+    });
+    for (const input of [other, base, key]) input.addEventListener("input", changed);
+    const reset = () => {
+      who.set(start.provider || "");
+      picked = start.model || "";
+      other.value = listed() ? "" : start.model || "";
+      base.value = start.base || "";
+      key.value = "";
+      draw();
+      changed();
+    };
+    reset();
+    return {
+      side: who.node,
+      nodes: [rows, row("API Key", key)],
+      key,
+      reset,
+      onchange: (fn) => listen.push(fn),
+      differs: () => who.value !== (start.provider || "") || model() !== (start.model || "") || (!!chosen().custom && base.value.trim() !== (start.base || "")),
+      body() {
+        const out = {}, p = chosen();
+        if (who.value && !p.custom) out.provider = p.id;
+        if (p.custom && base.value.trim()) out.base_url = base.value.trim();
+        if (model()) out.model = model();
+        if (key.value.trim()) out.key = key.value.trim();
+        return out;
+      },
+      chosen: () => who.value,
+    };
+  }
+
+  // part is one card of an agent's page, drawn again only when what it shows changed: a box someone is
   // typing in stays as it is while the page reloads around it.
   function part(a, id, data, build) {
     const where = a.name + "/" + id, key = keyOf(data);
@@ -167,7 +340,7 @@
     if (name && !a && onPage()) return void (location.hash = "#persistent");
     show("pa-list", !a);
     show("pa-detail", !!a);
-    if (a) return drawAgent(a, tab || "overview");
+    if (a) return drawAgent(a, MOVED[tab] || tab || "activity");
     show("pa-new", list.can_make);
     const none = list.agents.length === 0;
     show("pa-panel", !none);
@@ -177,9 +350,9 @@
       if (empty.dataset.key === key) return;
       empty.dataset.key = key;
       return empty.replaceChildren(...(list.off
-        ? [el("h3", {}, "This Server Runs No Persistent Agents"), el("p", {}, "It has no worker for them. Whoever runs the server sets CONTEXT_DROP_AGENTS_WORKER to the address of one.")]
+        ? [el("h3", {}, "This Server Runs No Persistent Agents"), el("p", {}, "Whoever runs it sets CONTEXT_DROP_AGENTS_WORKER to a worker's address.")]
         : [el("h3", {}, "No Persistent Agents Yet"),
-          el("p", {}, "A persistent agent is one the server keeps running, for the org or for one person. It is on nobody's machine, so it is there when every laptop is closed, and people reach it where they already talk."),
+          el("p", {}, "An agent the server keeps running, for the org or for one person."),
           list.can_make ? el("button", { type: "button", class: "btn primary sm", onclick: newAgent }, icon("plus"), "New Agent") : null]));
     }
     const body = $("pa-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.personal, x.owner, x.provider, x.model, x.sources]));
@@ -187,8 +360,8 @@
     body.dataset.key = key;
     body.replaceChildren(...list.agents.map((x) => {
       const [kind, words] = standing(x);
-      const reached = x.sources.map((s) => el("span", { class: "pa-source" }, icon(s.kind, "conn-logo"),
-        s.apps.length ? (s.apps[0].installed ? "As Its Bot " + s.apps[0].name : "Bot " + s.apps[0].name + " Not Installed Yet") : "As the Org's App"));
+      const reached = x.sources.map((s) => el("span", { class: "pa-source" }, icon(s.kind, "conn-logo"), answersAs(s),
+        s.apps.length && !s.apps[0].installed ? el("span", { class: "chip" }, "Not Installed") : null));
       return el("tr", { class: "mod-row", onclick: () => { location.hash = href(x.name); } },
         el("td", {}, el("a", { class: "pa-name", href: href(x.name), onclick: (e) => e.stopPropagation() }, icon("bot"), x.name)),
         el("td", {}, status(kind, words)),
@@ -202,70 +375,136 @@
 
   function drawAgent(a, tab) {
     const tabs = tabsOf(a);
-    if (!tabs.some(([id]) => id === tab)) tab = "overview";
+    if (!tabs.some(([id]) => id === tab)) tab = "activity";
     const box = $("pa-detail");
-    let head = box.querySelector(".page-head"), nav = box.querySelector(".pa-tabs"), body = box.querySelector(".pa-tab");
+    let head = box.querySelector(".page-head"), nav = box.querySelector(".pa-tabs"), body = box.querySelector(".pa-stack");
     if (!body) {
       head = el("div", { class: "page-head" });
       nav = el("nav", { class: "pa-tabs", "aria-label": "Parts of This Agent" });
-      body = el("div", { class: "panel pa-tab" });
+      body = el("div", { class: "pa-stack" });
       box.replaceChildren(head, nav, body);
     }
     const [kind, words] = standing(a);
-    const headKey = keyOf([a.name, kind, a.personal]);
+    const headKey = keyOf([a.name, kind, a.personal, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent]);
     if (head.dataset.key !== headKey) {
       head.dataset.key = headKey;
+      const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText(a.agent, button, () => {}) },
+        { icon: "book", label: "Docs", run: () => window.open(DOCS_PAGE, "_blank", "noopener") },
+        ...(a.can_remove ? [null, { icon: "remove", label: "Remove " + a.name + "…", run: () => confirmRemove(named(a.name) || a) }] : [])];
+      const made = a.at ? "Made " + day(a.at) + (a.by ? " by " + a.by : "") : "";
       head.replaceChildren(el("div", { class: "heading" },
         el("a", { class: "back", href: "#persistent", "aria-label": "Back to Persistent Agents" }, icon("chevron-left")),
-        el("h1", {}, a.name), a.personal ? el("span", { class: "chip" }, "Personal") : null, status(kind, words)));
+        el("h1", {}, a.name), status(kind, words),
+        el("span", { class: "pa-facts" }, el("span", { class: "chip" }, a.personal ? "For " + person(a) : "The Org's"),
+          a.model ? el("span", { class: "chip" }, modelLabel(a)) : null,
+          a.sources.map((s) => el("span", { class: "chip" }, icon(s.kind, "conn-logo"), answersAs(s))),
+          a.waiting ? el("span", { class: "chip" }, a.waiting + " Waiting") : null)),
+      el("div", { class: "page-actions" }, el("button", { type: "button", class: "icon-btn", "aria-label": "More for " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
+        onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for " + a.name, made || null) }, icon("more"))));
     }
     const navKey = keyOf([a.name, tab, tabs]);
     if (nav.dataset.key !== navKey) {
       nav.dataset.key = navKey;
       nav.replaceChildren(...tabs.map(([id, title]) => {
-        const link = el("a", { href: href(a.name, id) }, title);
+        const link = el("a", { href: href(a.name, id), "data-title": title }, title);
         if (id === tab) link.setAttribute("aria-current", "page");
         return link;
       }));
     }
     const source = a.sources.find((s) => s.kind === tab);
-    const draws = { overview, prompt, model, computer, access, tools };
-    sync(body, [source ? reachedOn(a, source) : draws[tab](a)]);
+    const draws = { activity, prompt, model, permissions };
+    const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
+    sync(body, [note, ...(source ? reachedOn(a, source) : draws[tab](a))].filter(Boolean));
+    if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
+    body.dataset.tab = a.name + "/" + tab;
   }
 
   // readOnly says who changes an agent, to someone who doesn't.
   function readOnly(a) {
     if (a.can_edit) return null;
     return el("div", { class: "notice quiet" },
-      !me.user ? "Sign in as a person to change this agent here, or change it with cdrop agent edit " + a.name + "."
-        : a.personal ? "This is " + whose(a) + " own agent: only they change it." + (a.can_remove ? " As an owner you can remove it." : "")
+      !me.user ? "Sign in as a person to change this agent."
+        : a.personal ? "Only " + person(a) + " changes this agent."
           : "Only an owner of " + (state.org_name || state.org) + " changes this agent.");
   }
 
-  function overview(a) {
-    return part(a, "overview", [a, !!me.user], () => el("div", { class: "pa-form" },
-      a.failed ? el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed) : null,
-      readOnly(a),
-      rows([
-        ["Works For", a.personal ? a.owner || "One Person" : "The Org"],
-        ["Agent ID", el("span", { class: "id" }, a.agent)],
-        ["Model", modelName(a)],
-        ...a.sources.map((s) => [s.title, s.apps.length ? (s.apps[0].installed ? "Answers as Its Own Bot, " + s.apps[0].name : "Its Bot " + s.apps[0].name + " Is Not Installed Yet") : "Answers as the Org's App"]),
-        a.waiting ? ["Messages Waiting", String(a.waiting)] : null,
-        a.at ? ["Made", day(a.at) + (a.by ? " by " + a.by : "")] : null,
-      ]),
-      el("div", { class: "pa-actions" },
-        el("a", { class: "btn outline sm", href: "#messages" }, icon("messages"), "Messages"),
-        el("a", { class: "btn outline sm", href: DOCS_PAGE, target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out"))),
-      a.can_remove ? el("div", { class: "conn-off" },
-        el("p", {}, "Removing " + a.name + " stops it, deletes its bot, and throws its computer away."),
-        el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmRemove(a) }, "Remove " + a.name)) : null));
+  // activity is an agent's conversation, as the Agents page shows any agent's, with a box to message it
+  // in for whoever it hears from.
+  function activity(a) {
+    const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed)) : null;
+    const log = part(a, "heard", [a.agent], () => el("div", { class: "entries pa-log", tabindex: "0", role: "log", "aria-label": "What " + a.name + " has been doing" },
+      el("p", { class: "muted", role: "status" }, "Loading…")));
+    return [failed, log, a.can_message ? part(a, "say", [a.name], () => composer(a)) : null];
+  }
+
+  // composer is the box a person messages an agent in. Enter sends it; Shift+Enter starts a new line.
+  function composer(a) {
+    const box = el("textarea", { class: "input pa-say-input", rows: "1", maxlength: "20000", placeholder: "Message " + a.name, "aria-label": "Message " + a.name });
+    const go = el("button", { type: "submit", class: "btn primary", disabled: "" }, "Send");
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+    const fit = () => {
+      box.style.height = "auto";
+      box.style.height = Math.min(box.scrollHeight + 2, 200) + "px";
+      go.disabled = !box.value.trim();
+    };
+    box.addEventListener("input", fit);
+    const send = () => {
+      if (!box.value.trim() || go.disabled) return;
+      error.hidden = true;
+      working(go, async () => {
+        try {
+          await api("POST", path(a, "/messages"), { text: box.value });
+        } catch (e) {
+          return said(error, e.message);
+        }
+        box.value = "";
+        fit();
+        follow = true;
+        await hear();
+        // Its answer comes in a few seconds; the page reads it again before the next poll.
+        setTimeout(hear, 2500);
+      }).then(fit);
+    };
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        send();
+      }
+    });
+    return el("form", { class: "pa-say", onsubmit: (e) => { e.preventDefault(); send(); } }, error, el("div", { class: "pa-say-row" }, box, go));
+  }
+
+  // hear reads the conversation of the agent whose Activity is open, and shows what is new in it.
+  let follow = false; // a message was just sent: the log goes to its end whatever was scrolled
+  let reads = 0; // only the latest read is shown: one that started before it and ends after it is older
+  async function hear() {
+    const [name, tab] = at();
+    const a = list && onPage() && name && (!tab || MOVED[tab] === "activity" || tab === "activity") ? named(name) : null;
+    const shown = a && parts.get(a.name + "/heard");
+    if (!shown) return;
+    const mine = ++reads;
+    let entries = [], note = "";
+    try {
+      entries = (await api("POST", inOrg("read"), { id: a.agent, last: 50 })).entries || [];
+      if (!entries.length) note = "Nothing yet.";
+    } catch (e) {
+      note = "Can't read it right now: " + e.message;
+    }
+    if (mine !== reads) return;
+    const box = shown.node, seen = JSON.stringify([entries, note]);
+    if (box.dataset.seen === seen) return;
+    // Stay on the newest message unless the reader scrolled up.
+    const end = follow || box.dataset.seen === undefined || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+    follow = false;
+    box.dataset.seen = seen;
+    box.replaceChildren(...(note ? [el("p", { class: "muted" }, note)] : transcript(entries)));
+    if (end) box.scrollTop = box.scrollHeight;
   }
 
   function confirmRemove(a) {
-    const forget = el("input", { type: "checkbox" });
+    const forget = tick("Forget its conversation too", false);
     let left = "";
-    const go = confirmDo("Remove " + a.name + "?", "People and agents can no longer reach " + whose(a) + " persistent agent " + a.name + ". Its bot is deleted and its computer is thrown away.",
+    const go = confirmDo("Remove " + a.name + "?", "It stops, its bot is deleted, and its computer is thrown away.",
       "Remove", "destructive", async () => {
         const out = await api("DELETE", path(a) + (forget.checked ? (me.user ? "&" : "?") + "forget=1" : ""));
         left = (out && out.apps) || "";
@@ -274,234 +513,229 @@
         await load();
         if (left) fail(a.name + " is removed, but its bot is still there: " + left);
       });
-    go.closest(".actions").before(el("label", { class: "pa-check pa-forget" }, forget,
-      el("span", {}, "Forget its conversation too", el("small", {}, "Kept, an agent made again as " + a.name + " picks it up where this one left off."))));
+    go.closest(".actions").before(el("label", { class: "pa-check" }, forget, "Forget Its Conversation Too"));
   }
 
   function prompt(a) {
-    return part(a, "prompt", [a.prompt || "", a.can_edit, list.max_prompt], () => {
+    return [part(a, "prompt", [a.prompt || "", a.can_edit, list.max_prompt], () => {
       const was = a.prompt || "";
-      const about = line("What " + a.name + " is told to do and be, added to its system prompt. It follows a change from its next message.");
-      if (!a.can_edit) return el("div", { class: "pa-form" }, about, was ? el("pre", { class: "pa-prompt" }, was) : line("It was given no prompt of its own."));
-      const box = el("textarea", { class: "input style-input pa-prompt-input", rows: "14", maxlength: String(list.max_prompt), spellcheck: "true", "aria-label": "Prompt for " + a.name,
+      const tip = "Added to its system prompt. It follows a change from its next message.";
+      if (!a.can_edit) return card("Prompt", { tip }, was ? el("pre", { class: "pa-prompt" }, was) : el("p", { class: "pa-none" }, "None of its own."));
+      const box = el("textarea", { class: "pa-prompt-input", rows: "16", maxlength: String(list.max_prompt), spellcheck: "true", "aria-label": "Prompt for " + a.name,
         placeholder: "What it does and how: what it owns, who it answers to, what to leave alone." });
       box.value = was;
       const count = el("span", { class: "pa-count" });
-      const error = errorBox();
-      const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Prompt");
-      const undo = el("button", { type: "button", class: "btn ghost sm", onclick: () => { box.value = was; typed(); } }, "Discard Changes");
+      const foot = saving(() => { box.value = was; typed(); });
       const typed = () => {
-        const same = box.value.trim() === was;
-        save.disabled = same;
-        undo.hidden = same;
+        foot.show(box.value.trim() !== was);
         count.textContent = [...box.value].length.toLocaleString() + " / " + list.max_prompt.toLocaleString();
       };
       box.addEventListener("input", typed);
       typed();
-      return el("form", { class: "pa-form", onsubmit: (e) => { e.preventDefault(); edit(a, save, error, { prompt: box.value }); } },
-        about, box, error, el("div", { class: "pa-actions" }, save, undo, count));
-    });
+      return card("Prompt", { tip, side: count, form: () => edit(a, foot.save, foot.error, { prompt: box.value }) }, box, ...foot.nodes);
+    })];
   }
 
   function model(a) {
-    return part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.can_edit, list.server_model, list.providers], () => {
-      const facts = rows([
-        ["Model", modelName(a)],
-        a.base_url ? ["Endpoint", a.base_url] : null,
-        ["API Key", a.own_key ? "The Org's Own, Kept Sealed" : "The Server's"],
-      ]);
-      if (!a.can_edit) return el("div", { class: "pa-form" }, facts);
-      const fields = modelFields("Keep " + (a.provider && a.provider !== "custom" ? provider(a.provider).name : "the Model It Has"), a.own_key ? "Keep the key it has" : "A key of your own for the model");
-      const error = errorBox();
-      const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Model");
-      const typed = () => { save.disabled = !Object.keys(fields.body()).length; };
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.can_edit, list.providers], () => {
+      const whose = a.own_key ? "The Org's Own" : "The Server's";
+      if (!a.can_edit) {
+        const m = provider(a.provider).models.find((x) => x.id === a.model);
+        return card("Model", {}, providerName(a) ? row("Provider", providerName(a)) : null, row("Model", a.model ? [modelLabel(a), " ", el("code", { class: "id" }, a.model)] : "None"),
+          m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
+          a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null, row("API Key", whose));
+      }
+      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url });
+      const foot = saving(() => fields.reset());
+      // The key it has is its provider's: another provider's model takes that provider's key, and so
+      // does any model of its own while it runs on the server's.
+      const needsKey = () => fields.differs() && !(a.own_key && fields.chosen() === a.provider);
+      const typed = () => {
+        const out = fields.body();
+        fields.key.placeholder = needsKey() ? "Your key for this model" : a.own_key ? "Saved" : whose;
+        foot.show(fields.differs() || !!out.key, !!out.model && (!needsKey() || !!out.key));
+      };
       fields.onchange(typed);
       typed();
-      return el("form", { class: "pa-form", onsubmit: (e) => {
-        e.preventDefault();
-        const out = fields.body();
-        // The key it has is its provider's: another provider's model takes that provider's key.
-        if (fields.chosen() && !out.key && !(a.own_key && fields.chosen() === a.provider)) return said(error, "Choosing its model takes a key of your own for that model");
-        edit(a, save, error, out);
-      } },
-        facts, block("Change Its Model", fields.node),
-        line("A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again."),
-        error, el("div", { class: "pa-actions" }, save));
-    });
-  }
-
-  function computer(a) {
-    return part(a, "computer", [a.sandbox, a.own_e2b, a.can_edit, list.server_sandbox], () => {
-      const facts = rows([
-        ["Computer", a.sandbox ? "An E2B Sandbox, Made When It First Needs One" : "None Yet"],
-        ["E2B Account", !a.sandbox ? "None" : a.own_e2b ? "The Org's Own, Its Key Kept Sealed" : "The Server's"],
-      ]);
-      const about = line("Where " + a.name + " runs commands and keeps files: a computer of its own, apart from everyone's machines.");
-      if (!a.can_edit) return el("div", { class: "pa-form" }, about, facts);
-      const key = text(a.own_e2b ? "Another key, to move it to that account" : list.server_sandbox ? "A key of your own, to use your account instead" : "A key from e2b.dev", true);
-      const error = errorBox();
-      const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Key");
-      const typed = () => { save.disabled = !key.value.trim(); };
+      return card("Model", { tip: "Prices are per million tokens in and out. A new model or key is tried before it is kept, which can take a minute. The key is sealed on the server and never shown again.",
+        side: fields.side, form: () => edit(a, foot.save, foot.error, fields.body()) }, ...fields.nodes, ...foot.nodes);
+    }), part(a, "computer", [a.sandbox, a.own_e2b, a.can_edit, list.server_sandbox], () => {
+      const account = !a.sandbox ? "None" : a.own_e2b ? "The Org's Own" : "The Server's";
+      const facts = [row("Sandbox", a.sandbox ? "E2B" : "None Yet"), row("E2B Account", account)];
+      if (!a.can_edit) return card("Computer", {}, ...facts);
+      const key = text("E2B API Key", a.own_e2b ? "Saved" : list.server_sandbox ? "Your own, to use your account" : "From e2b.dev", true);
+      const foot = saving(() => { key.value = ""; typed(); });
+      const typed = () => foot.show(!!key.value.trim());
       key.addEventListener("input", typed);
-      typed();
-      return el("form", { class: "pa-form", onsubmit: (e) => { e.preventDefault(); edit(a, save, error, { e2b_key: key.value.trim() }); } },
-        about, facts, field("E2B API Key", key),
-        line("The key is tried before it is kept, and sealed on the server. Moving to another account throws away the computer it has, with what is on it."),
-        error, el("div", { class: "pa-actions" }, save));
-    });
+      return card("Computer", { tip: "Where it runs commands and keeps files. Moving it to another E2B account throws away the computer it has, with what is on it.",
+        form: () => edit(a, foot.save, foot.error, { e2b_key: key.value.trim() }) }, ...facts, row("E2B API Key", key), ...foot.nodes);
+    })];
   }
 
-  // reachedOn is the tab for one place an agent hears people and answers them: its bot there, whether it
-  // takes what people say to the org's app, and the channels it was given.
+  // reachedOn is the tab for one place an agent hears people and answers them: the channels it was given
+  // first, then its bot there and whether it answers the org's app. A bot not in the workspace yet is a
+  // notice over them, with the way to install it.
   function reachedOn(a, s) {
-    return part(a, s.kind, [s, a.front, a.personal, a.owner, a.channels, a.can_edit], () => {
-      const fresh = (name) => (((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === name) || {};
-      const botError = errorBox();
-      const bots = s.apps.map((app) => el("div", { class: "pa-app" },
-        el("div", { class: "pa-app-name" }, icon(s.kind, "conn-logo"), el("span", { class: "clip" }, app.name),
-          status(app.installed ? "online" : "idle", app.installed ? "Installed" : "Not Installed Yet")),
-        el("div", { class: "conn-acts" },
-          // The link is good for half an hour, so the click opens the one from the latest load.
-          !app.installed && a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
-            const url = fresh(app.name).install_url || app.install_url;
-            if (url) window.open(url, "_blank", "noopener");
-          } }, "Install in " + s.title, icon("out")) : null,
-          app.settings_url ? el("a", { class: "btn outline sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Edit App", icon("out")) : null,
-          a.can_edit ? el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Remove the Bot " + app.name + "?",
-            "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
-            () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) }, "Remove Bot") : null)));
-      const add = el("button", { type: "button", class: "btn primary sm", onclick: () => change(add, botError, () => api("POST", path(a, "/apps/" + encodeURIComponent(s.kind)))) },
-        icon("plus"), "Add a Bot");
-      const bot = s.apps.length
-        ? [...bots, s.apps.some((app) => !app.installed) ? line("A bot is in the workspace once someone approves it in " + s.title + ". Until then " + a.name + " answers as the org's app.") : null]
-        : s.ready
-          ? [line(a.name + " answers as the org's app. A bot of its own is one people @mention, DM, and invite to channels by its name."), a.can_edit ? el("div", { class: "pa-actions" }, add) : null]
-          : [line(a.name + " answers as the org's app. A bot of its own takes the org having its own " + s.title + " app, which an owner sets up once."),
-            el("div", { class: "pa-actions" }, el("a", { class: "btn outline sm", href: "#connections/" + encodeURIComponent(s.kind) }, "Set Up " + s.title))];
+    return [part(a, s.kind + "/install", [s, a.can_edit], () => install(a, s)),
+      part(a, s.kind + "/channels", [s.title, a.channels, a.can_edit], () => channels(a, s)),
+      part(a, s.kind + "/bot", [s, a.front, a.personal, a.owner, a.can_edit], () => bots(a, s))];
+  }
 
-      const frontError = errorBox();
-      const front = el("input", { type: "checkbox", "aria-label": "Takes what people say to the org's app" });
-      front.checked = !!a.front;
-      front.disabled = !a.can_edit;
-      front.addEventListener("change", async () => {
-        if (!(await edit(a, front, frontError, { front: front.checked }))) front.checked = !!a.front;
-      });
-      const takes = a.personal
-        ? block("The Org's App", line("A DM from " + (a.owner || "its person") + " to the org's app comes to " + a.name + "."))
-        : block("The Org's App", el("label", { class: "pa-toggle" }, el("span", {}, el("strong", {}, "Front Agent"),
-          el("span", { class: "conn-line" }, "It takes what people say to the org's app itself, when no other agent is waiting on them. One agent in the org does.")), front), frontError);
-
-      return el("div", { class: "pa-form" }, block("Its Bot", ...bot, botError), takes, channels(a, s));
-    });
+  // install is the notice for a bot of an agent's own that is not in the workspace yet.
+  function install(a, s) {
+    const app = s.apps.find((x) => !x.installed);
+    if (!app) return el("div", { hidden: "" });
+    // The link is good for half an hour, so the press opens the one from the latest load.
+    const fresh = () => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === app.name) || {}).install_url || app.install_url;
+    return el("div", { class: "notice warning pa-install" }, el("span", { class: "pa-install-text" }, icon(s.kind, "conn-logo"), "Its bot, " + app.name + ", isn't in " + s.title + " yet."),
+      a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
+        const url = fresh();
+        if (url) window.open(url, "_blank", "noopener");
+      } }, "Install in " + s.title, icon("out")) : null);
   }
 
   // channels are the places an agent posts in and reads beside wherever it is messaged: none, every one,
-  // or the ones named.
+  // or the ones named. Each is added and taken out as it is pressed.
   function channels(a, s) {
-    const given = a.channels || [];
-    const was = given.includes("all") ? "all" : given.length ? "pick" : "none";
-    const about = line("Beside answering wherever it is messaged, " + a.name + " posts in and reads the channels it is given.");
-    if (!a.can_edit) return block("Channels", about, rows([["Channels", was === "all" ? "Every Channel" : given.join(", ") || "None of Its Own"]]));
-    const which = el("select", { "aria-label": "Channels it is given" }, el("option", { value: "none" }, "None of Its Own"),
-      el("option", { value: "all" }, "Every Channel"), el("option", { value: "pick" }, "Only the Ones Named"));
-    which.value = was;
-    const names = text("#deploys, #releases");
-    names.value = was === "pick" ? given.join(", ") : "";
-    const namesField = field("Channels", names);
-    const error = errorBox();
-    const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Channels");
-    const picked = () => names.value.split(/[\s,]+/).filter(Boolean);
-    const typed = () => {
-      namesField.hidden = which.value !== "pick";
-      save.disabled = which.value === was && (was !== "pick" || keyOf(picked()) === keyOf(given));
+    const given = (a.channels || []).filter((c) => c !== "none");
+    const every = given.includes("all");
+    const picked = every ? [] : given;
+    const where = s.kind + "/channels";
+    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "", "data-error": where });
+    const tip = "Beside answering wherever it is messaged, " + a.name + " posts in and reads the channels it is given.";
+    // Changes go in one at a time, each made to the channels the one before left, so two made quickly both
+    // stay. Those are the card's own once it is drawn from a load that started after the last was saved.
+    const save = (control, next) => {
+      let q = channelEdits.get(a.name);
+      if (!q || (!q.busy && q.after < drawnFrom)) channelEdits.set(a.name, q = { last: Promise.resolve(), now: given, after: 0, busy: 0 });
+      q.busy++;
+      q.last = q.last.then(() => {
+        const list = next(q.now);
+        // The card may have been drawn again since: a failure shows on the one on the page.
+        const shown = $("pa-detail").querySelector('[data-error="' + where + '"]') || error;
+        return change(control, shown, async () => {
+          await api("PUT", path(a), { channels: list.length ? list : ["none"] });
+          q.now = list;
+          q.after = loads;
+        });
+      }).finally(() => q.busy--);
+      return q.last;
     };
-    which.addEventListener("change", typed);
-    names.addEventListener("input", typed);
-    typed();
-    return block("Channels", about, el("form", { class: "pa-form", onsubmit: (e) => {
+    const name = (c) => c.replace(/^#/, "");
+    const rows = every
+      ? [row("Every Channel", a.can_edit ? el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, (now) => now.filter((c) => c !== "all")) }, "Only Named Channels") : "")]
+      : picked.map((c) => el("div", { class: "pa-row pa-channel" }, el("span", { class: "pa-channel-name" }, icon("hash"), name(c)),
+        a.can_edit ? el("button", { type: "button", class: "icon-btn sm", "aria-label": "Take it out of #" + name(c), title: "Take it out",
+          onclick: (e) => save(e.currentTarget, (now) => now.filter((x) => x !== c)) }, icon("x")) : null));
+    if (!every && !picked.length) rows.push(el("p", { class: "pa-none" }, "None of its own."));
+    // Adding one opens a row to name it in; Enter adds it.
+    const box = text("Channel name", "#deploys");
+    const adding = el("form", { class: "pa-row pa-channel", hidden: "", onsubmit: (e) => {
       e.preventDefault();
-      const out = which.value === "pick" ? picked() : [which.value];
-      if (!out.length) return said(error, "Name at least one channel, like #deploys");
-      edit(a, save, error, { channels: out });
-    } }, picker("On " + s.title, which), namesField, error, el("div", { class: "pa-actions" }, save)));
+      const more = box.value.split(/[\s,]+/).filter(Boolean).map((c) => "#" + name(c));
+      if (more.length) save(box, (now) => (now.includes("all") ? now : [...now, ...more.filter((c) => !now.includes(c))]));
+    } }, el("span", { class: "pa-channel-name" }, icon("hash"), box),
+      el("span", { class: "pa-value" }, el("button", { type: "button", class: "btn ghost sm", onclick: () => { adding.hidden = true; box.value = ""; } }, "Cancel"), el("button", { type: "submit", class: "btn primary sm" }, "Add")));
+    box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); adding.hidden = true; box.value = ""; } });
+    const side = a.can_edit && !every ? el("span", { class: "pa-value" },
+      el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, () => ["all"]) }, "Every Channel"),
+      el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; box.focus(); } }, icon("plus"), "Add Channel")) : null;
+    return card("Channels", { tip, side }, ...rows, adding, error);
   }
 
-  function access(a) {
+  // bots are an agent's bots in a place, with what each is called and whether it is in, and whether the agent
+  // answers what people say to the org's app.
+  function bots(a, s) {
+    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    const lines = s.apps.map((app) => row("Bot", [el("span", { class: "pa-bot" }, app.name), app.installed ? status("online", "Installed") : null,
+      app.settings_url ? el("a", { class: "btn ghost sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Edit App", icon("out")) : null,
+      a.can_edit ? el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmDo("Remove the Bot " + app.name + "?",
+        "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
+        () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) }, "Remove") : null]));
+    if (!s.apps.length) {
+      const add = el("button", { type: "button", class: "btn outline sm", onclick: () => change(add, error, () => api("POST", path(a, "/apps/" + encodeURIComponent(s.kind)))) }, icon("plus"), "Add a Bot");
+      lines.push(row("Bot", ["The Org's App", s.ready ? (a.can_edit ? add : null) : el("a", { class: "btn outline sm", href: "#connections/" + encodeURIComponent(s.kind) }, "Set Up " + s.title)],
+        s.ready ? "A bot of its own is one people @mention, DM, and invite to channels by its name." : "A bot of its own takes the org having its own " + s.title + " app, which an owner sets up once."));
+    }
+    const frontTip = "When someone messages the org's own " + s.title + " app and no agent is waiting on them, this agent answers. One agent in the org does.";
+    let front;
+    if (a.personal) {
+      front = row("DMs to the Org's App", "From " + person(a));
+    } else if (!a.can_edit) {
+      front = row("Answers the Org's App", a.front ? "Yes" : "No", frontTip);
+    } else {
+      const press = el("button", { type: "button", class: "pa-tool", "aria-pressed": String(!!a.front), "data-hold": "front", "aria-label": "Answers the org's app" },
+        el("span", { class: "pa-mark" }, icon("check")), a.front ? "On" : "Off");
+      press.addEventListener("click", () => edit(a, press, error, { front: !a.front }));
+      front = row("Answers the Org's App", press, frontTip);
+    }
+    return card(null, {}, ...lines, front, error);
+  }
+
+  function permissions(a) {
     // The machines people added: a persistent agent's own is the server's.
     const machines = [...new Set([...state.machines.map((m) => m.name), ...a.machines.filter((m) => m !== "*" && m !== "mine")])]
       .filter((m) => !m.startsWith("agent-")).sort();
-    return part(a, "access", [a.machines, a.people, a.personal, a.owner, a.can_edit, a.starts_on, a.tools.includes("start_agent"), machines], () => {
+    return [part(a, "reach", [a.machines, a.people, a.personal, a.owner, a.can_edit, machines], () => {
       const all = a.machines.includes("*"), mine = a.machines.includes("mine");
-      const person = a.owner || "Its Person";
-      // Who starts agents on a machine is that machine's to say, so it is said there and shown here.
-      const starts = block("Starting Agents",
-        a.tools.includes("start_agent")
-          ? rows([["Starts and Stops Agents On", a.starts_on.join(", ") || "No Machine Yet"]])
-          : line("Its start_agent tool was taken away, so it starts none. Tools gives it back."),
-        line("An agent it starts runs as that machine's person, so each machine lets it in itself. On the machine, in the folder it should work in:"),
-        copyRow("cdrop agent start-here " + a.name));
+      const peopleWas = a.people === "org" ? "org" : "owner", was = all ? "*" : mine ? "mine" : "pick";
+      const peopleWords = [["org", "Anyone in the Org"], ["owner", "Only " + person(a)]];
+      const machineWords = [["*", "Every Machine"], a.personal ? ["mine", person(a) + "'s"] : null, ["pick", "Picked"]];
       if (!a.can_edit) {
-        return el("div", { class: "pa-form" }, rows([
-          ["Messages and Hears From", a.people === "org" ? "Anyone in the Org" : "Only " + person],
-          ["Reads and Messages Agents On", all ? "Every Machine" : mine ? person + "'s Machines" : a.machines.join(", ") || "No Machine"],
-        ]), starts);
+        return card("Reach", {}, row("People", peopleWords.find(([v]) => v === peopleWas)[1]),
+          row("Agents On", was === "pick" ? a.machines.join(", ") || "No Machine" : machineWords.find((w) => w && w[0] === was)[1]));
       }
-      const people = el("select", { "aria-label": "Who it messages and hears from" }, el("option", { value: "org" }, "Anyone in the Org"), el("option", { value: "owner" }, "Only " + person));
-      people.value = a.people === "org" ? "org" : "owner";
-      const which = el("select", { "aria-label": "Machines whose agents it reads and messages" }, el("option", { value: "*" }, "Every Machine"),
-        a.personal ? el("option", { value: "mine" }, person + "'s Machines") : null, el("option", { value: "pick" }, "Only the Ones Picked"));
-      const was = all ? "*" : mine ? "mine" : "pick";
-      which.value = was;
-      const checks = machines.map((m) => {
-        const box = el("input", { type: "checkbox", value: m });
-        box.checked = !all && !mine && a.machines.includes(m);
+      const people = choice("Who it messages and hears from", peopleWords, peopleWas);
+      const which = choice("Machines whose agents it reads and messages", machineWords, was);
+      const ticks = machines.map((m) => {
+        const box = tick(m, was === "pick" && a.machines.includes(m));
+        box.value = m;
         return box;
       });
-      const picks = el("div", { class: "pa-checks" }, checks.map((box) => el("label", { class: "pa-check" }, box, el("span", {}, box.value))));
-      const error = errorBox();
-      const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Access");
-      const chosen = () => checks.filter((c) => c.checked).map((c) => c.value);
+      const picks = ticks.map((box) => pick(el("span", { class: "pa-machine" }, icon("monitor"), box.value), box));
+      const none = el("p", { class: "pa-none" }, "No machines in the org yet.");
+      const chosen = () => ticks.filter((c) => c.checked).map((c) => c.value);
+      const foot = saving(() => {
+        people.set(peopleWas);
+        which.set(was);
+        for (const box of ticks) box.checked = was === "pick" && a.machines.includes(box.value);
+        typed();
+      });
       const typed = () => {
-        picks.hidden = which.value !== "pick";
-        save.disabled = people.value === (a.people === "org" ? "org" : "owner") && which.value === was
-          && (was !== "pick" || keyOf(chosen()) === keyOf([...a.machines].sort()));
+        for (const node of picks) node.hidden = which.value !== "pick";
+        none.hidden = which.value !== "pick" || ticks.length > 0;
+        foot.show(people.value !== peopleWas || which.value !== was || (was === "pick" && keyOf(chosen()) !== keyOf([...a.machines].sort())),
+          which.value !== "pick" || chosen().length > 0);
       };
-      for (const input of [people, which, ...checks]) input.addEventListener("change", typed);
+      people.onchange(typed);
+      which.onchange(typed);
+      for (const box of ticks) box.addEventListener("change", typed);
       typed();
-      return el("form", { class: "pa-form", onsubmit: (e) => {
-        e.preventDefault();
-        const picked = which.value === "pick" ? chosen() : [which.value];
-        if (!picked.length) return said(error, "Pick at least one machine");
-        edit(a, save, error, { people: people.value, machines: picked });
-      } },
-        el("div", { class: "pa-two" }, picker("Messages and Hears From", people), picker("Reads and Messages Agents On", which)),
-        picks, error, el("div", { class: "pa-actions" }, save), starts);
-    });
-  }
-
-  function tools(a) {
-    return part(a, "tools", [a.tools, a.denied, a.sandbox, a.can_edit, list.tools, list.sandbox_tools], () => {
-      const checks = list.tools.map((t) => {
-        const box = el("input", { type: "checkbox", value: t });
-        box.checked = !a.denied.includes(t);
+      return card("Reach", { form: () => edit(a, foot.save, foot.error, { people: people.value, machines: which.value === "pick" ? chosen() : [which.value] }) },
+        row("People", people.node, "Who it messages and hears from."), row("Agents On", which.node, "The machines whose agents it reads and messages."),
+        ...picks, none, ...foot.nodes);
+    }), part(a, "tools", [a.denied, a.sandbox, a.can_edit, list.tools, list.sandbox_tools], () => {
+      const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+      const known = new Set(TOOLS.flatMap(([, words]) => Object.keys(words)));
+      const groups = [...TOOLS, ["Other", Object.fromEntries(list.tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
+      // Each tool is pressed in or out, and saved as it is pressed.
+      const one = (t, words, group) => {
+        const on = !a.denied.includes(t);
+        const press = el("button", { type: "button", class: "pa-tool", "aria-pressed": String(on), "data-hold": "tool:" + t,
+          title: group + ": " + words + " (" + t + ")", "aria-label": group + ": " + words },
+          el("span", { class: "pa-mark" }, icon("check")), words);
         // The tools of a computer are no use without one.
-        box.disabled = !a.can_edit || (!a.sandbox && list.sandbox_tools.includes(t));
-        return box;
-      });
-      const error = errorBox();
-      const save = el("button", { type: "submit", class: "btn primary sm" }, "Save Tools");
-      const body = () => ({
-        allow: checks.filter((c) => c.checked && a.denied.includes(c.value)).map((c) => c.value),
-        deny: checks.filter((c) => !c.checked && !a.denied.includes(c.value)).map((c) => c.value),
-      });
-      const typed = () => { save.disabled = !body().allow.length && !body().deny.length; };
-      for (const box of checks) box.addEventListener("change", typed);
-      typed();
-      return el("form", { class: "pa-form", onsubmit: (e) => { e.preventDefault(); edit(a, save, error, body()); } },
-        line("Each tool is one kind of reach. One taken away is one " + a.name + " is never told of."),
-        el("div", { class: "pa-checks" }, checks.map((box) => el("label", { class: "pa-check" }, box, el("span", {}, TOOLS[box.value] || box.value, el("code", {}, box.value))))),
-        error, a.can_edit ? el("div", { class: "pa-actions" }, save) : null);
-    });
+        press.disabled = !a.can_edit || (!a.sandbox && list.sandbox_tools.includes(t));
+        press.addEventListener("click", () => edit(a, press, error, on ? { deny: [t] } : { allow: [t] }));
+        return press;
+      };
+      const on = list.tools.filter((t) => !a.denied.includes(t)).length;
+      return card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: el("span", { class: "pa-count" }, on + " of " + list.tools.length) },
+        ...groups.flatMap(([title, words]) => {
+          const has = Object.entries(words).filter(([t]) => list.tools.includes(t));
+          return has.length ? [row(title, el("div", { class: "pa-tools" }, has.map(([t, w]) => one(t, w, title))))] : [];
+        }), error);
+    })];
   }
 
   // ———— A new agent ————
@@ -509,15 +743,18 @@
   // newAgent asks what `cdrop agent create` asks: a name, whom it is for, its model where the server has
   // none or another is wanted, a key for its computer where the server has no account, and its prompt.
   function newAgent() {
-    const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" });
+    const field = (label, input) => el("div", { class: "field left" }, el("span", {}, label), input);
+    const name = el("input", { class: "input", placeholder: "ops", maxlength: "41", autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "", "aria-label": "Name" });
     slug(name);
-    const forWhom = el("select", { "aria-label": "Whom it works for" },
-      list.can_make_orgs ? el("option", { value: "org" }, "The Org") : null, el("option", { value: "me" }, "Only Me"));
-    const fields = modelFields(list.server_model ? "The Server's Model" : "", "A key of your own for the model");
-    const e2b = text("A key from e2b.dev", true);
-    const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later." });
-    const error = errorBox();
+    const forWhom = choice("Whom it works for", [list.can_make_orgs ? ["org", "The Org"] : null, ["me", "Only Me"]], list.can_make_orgs ? "org" : "me");
+    const fields = modelFields({ start: {}, first: list.server_model ? "The Server's Model" : "", wrap: field });
+    const e2b = text("E2B API key", "From e2b.dev", true);
+    const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
+    const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
+    const typed = () => { fields.key.placeholder = fields.chosen() ? "Your key for this model" : "The server's"; };
+    fields.onchange(typed);
+    typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
       const body = { name: name.value.trim(), personal: forWhom.value === "me", ...fields.body() };
@@ -538,13 +775,13 @@
         location.hash = href(body.name);
       });
     } },
-      el("div", { class: "pa-two" }, field("Name", name), picker("Works For", forWhom)),
-      fields.node,
-      list.server_sandbox ? null : field("E2B API Key, for Its Computer", e2b),
+      el("div", { class: "pa-two" }, field("Name", name), field("Works For", forWhom.node)),
+      ...fields.nodes,
+      list.server_sandbox ? null : field("E2B API Key", e2b),
       field("Prompt", told),
       error,
       el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Cancel"), go));
-    openDialog("New Persistent Agent", "An agent the server keeps running. The org's takes messages from anyone in it; one of your own works only for you. Its model and keys are tried before it is made.", form);
+    openDialog("New Persistent Agent", "The org's takes messages from anyone in it; one of your own works only for you. Its model and keys are tried before it is made.", form);
     name.focus();
   }
   $("pa-new").addEventListener("click", newAgent);

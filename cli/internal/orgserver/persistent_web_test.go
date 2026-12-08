@@ -18,10 +18,11 @@ import (
 // consoleAgent is a persistent agent as the console's page gets it.
 type consoleAgent struct {
 	persistent.Status
-	CanEdit   bool                     `json:"can_edit"`
-	CanRemove bool                     `json:"can_remove"`
-	Sources   []extensions.AgentSource `json:"sources"`
-	StartsOn  []string                 `json:"starts_on"`
+	CanEdit    bool                     `json:"can_edit"`
+	CanRemove  bool                     `json:"can_remove"`
+	CanMessage bool                     `json:"can_message"`
+	Sources    []extensions.AgentSource `json:"sources"`
+	StartsOn   []string                 `json:"starts_on"`
 }
 
 // staffedLab is the lab with Slack and persistent agents on its server, a machine of Ada's and one of
@@ -296,5 +297,37 @@ func TestTheConsoleShowsTheMachinesThatLetAPersistentAgentStartAgents(t *testing
 	}
 	if got := starts("bob"); len(got) != 0 {
 		t.Fatalf("without start_agent, bob starts agents on %v, want no machine", got)
+	}
+}
+
+// A person messages a persistent agent from its page in the console, as they would on Slack, and its answer
+// is in its conversation. One that hears only from its person takes no message from anyone else there.
+func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
+	l, _, _, laptop, _ := staffedLab(t)
+	say := func(b *browser, agent, text string) int {
+		return b.call("POST", "agents/"+agent+"/messages?org=lab", true, map[string]string{"text": text}, nil)
+	}
+	if got := consoleAgents(t, l.ada); !got["ops"].CanMessage || got["bob"].CanMessage {
+		t.Fatalf("Ada may message ops %v and Bob's own %v", got["ops"].CanMessage, got["bob"].CanMessage)
+	}
+	if code := say(l.ada, "bob", "what is Bob doing?"); code != http.StatusForbidden {
+		t.Fatalf("Ada messaging Bob's own agent: %d, want 403", code)
+	}
+	if code := say(l.bob, "bob", "summarize my day"); code != http.StatusAccepted {
+		t.Fatalf("Bob messaging his own agent: %d", code)
+	}
+	if code := say(l.bob, "ops", "what is deploying?"); code != http.StatusAccepted {
+		t.Fatalf("Bob messaging the org's agent: %d", code)
+	}
+	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "ops"), "what is deploying?") })
+	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "bob"), "summarize my day") })
+	res, err := laptop.Read(context.Background(), persistent.AgentID("lab", "bob"), pool.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range res.Entries {
+		if strings.Contains(e.Text, "what is Bob doing?") {
+			t.Fatalf("Bob's own agent was given Ada's message: %q", e.Text)
+		}
 	}
 }
