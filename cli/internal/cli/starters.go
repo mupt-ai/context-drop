@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -15,6 +16,30 @@ import (
 func starters() ([]string, bool) {
 	share, ok := installedShare()
 	return share.starters(), ok
+}
+
+// startFolders are the folders who, a persistent agent, may start agents in here as its owner named them,
+// and the folders this machine shares, which it starts them in when none were named.
+func startFolders(who string) (named, shared []string) {
+	home, err := localhome.Ensure()
+	if err != nil {
+		return nil, nil
+	}
+	list, _ := pool.LoadFolders(home)
+	for _, f := range list {
+		shared = append(shared, f.Path)
+	}
+	return pool.StartFolders(home)(who), shared
+}
+
+// setStartFolders names the folders who may start agents in here; none forgets them. The daemon reads
+// them at every start, so nothing is restarted.
+func setStartFolders(who string, dirs []string) error {
+	home, err := localhome.Ensure()
+	if err != nil {
+		return err
+	}
+	return pool.SetStartFolders(home, who, dirs)
 }
 
 // letStart adds who to those this machine lets start agents on it, or with on false takes it out, and

@@ -141,7 +141,33 @@ type LocalStart struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`
+	// Unattended starts the agent so that it asks nobody for permission: nobody is at its terminal. The
+	// machine sets it itself, for an agent a persistent agent starts; what a caller sends is not read.
+	Unattended bool `json:"-"`
 	StartOptions
+}
+
+// unattendedFlags start a harness so that it runs its tools without asking: the first is the flag given,
+// unless the command line already has one of them. A harness not here has no such prompt, or no flag for it.
+var unattendedFlags = map[string][]string{
+	"claude": {"--dangerously-skip-permissions", "--permission-mode"},
+	"codex":  {"--dangerously-bypass-approvals-and-sandbox", "--yolo"},
+}
+
+// unattended adds to args the flag that starts kind without permission prompts, where the command line
+// does not already choose how it asks.
+func unattended(kind, command string, args []string) []string {
+	flags := unattendedFlags[kind]
+	if len(flags) == 0 {
+		return args
+	}
+	has := func(word string) bool {
+		return slices.ContainsFunc(flags, func(f string) bool { return word == f || strings.HasPrefix(word, f+"=") })
+	}
+	if slices.ContainsFunc(strings.Fields(command), has) || slices.ContainsFunc(args, has) {
+		return args
+	}
+	return append(slices.Clone(args), flags[0])
 }
 
 // Starter is the optional part of a Local that starts agents.
@@ -245,7 +271,55 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 	if !ok {
 		return StartResult{}, Errorf("unsupported", "%s cannot start agents", s.Machine)
 	}
+	// A persistent agent starts agents only in the folders this machine's owner gave it, and with nobody
+	// at the terminal: an agent that stops to ask for permission there would wait for ever.
+	in.Unattended = IsAgentMachine(in.Origin.Machine)
+	if in.Unattended {
+		dir, err := s.startDir(in.Origin.Machine, in.Dir)
+		if err != nil {
+			return StartResult{}, err
+		}
+		in.Dir = dir
+	}
 	return starter.Start(ctx, in)
+}
+
+// startDir is the folder a persistent agent's agent starts in: the one it named, which has to be one of
+// the folders it was given here or below one, or with none named the first of them. A folder that leads
+// out of them through a symlink is refused as the folder it leads to.
+func (s Shared) startDir(who, dir string) (string, error) {
+	name := strings.TrimPrefix(who, AgentPrefix)
+	var given []string
+	if s.StartIn != nil {
+		given = s.StartIn(who)
+	}
+	if len(given) == 0 && s.Folders != nil {
+		given = s.Folders()
+	}
+	if len(given) == 0 {
+		return "", Errorf("forbidden", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop agent start-here %s DIR` there", s.Machine, name, name)
+	}
+	if dir == "" {
+		return given[0], nil
+	}
+	only := Errorf("forbidden", "%s lets %s start agents only in %s, and below them", s.Machine, name, strings.Join(given, ", "))
+	if !filepath.IsAbs(dir) {
+		return "", only
+	}
+	dir = filepath.Clean(dir)
+	within := func(path string) bool {
+		return slices.ContainsFunc(given, func(g string) bool {
+			return slices.ContainsFunc(FolderPaths(filepath.Clean(g)), func(p string) bool { return InFolder(path, p) })
+		})
+	}
+	if !within(dir) {
+		return "", only
+	}
+	// Where it leads is what counts: a link inside a given folder may point anywhere.
+	if real, err := filepath.EvalSymlinks(dir); err == nil && !within(real) {
+		return "", only
+	}
+	return dir, nil
 }
 
 // Start starts an agent in a multiplexer, adds it to the agents this machine shares so whoever started
@@ -291,9 +365,13 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	if in.Timeout != nil {
 		timeout = min(max(*in.Timeout, 0), MaxStartTimeout)
 	}
+	args := in.Args
+	if in.Unattended {
+		args = unattended(kind, command, args)
+	}
 	began := time.Now()
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
-		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: in.Args,
+		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
 	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}

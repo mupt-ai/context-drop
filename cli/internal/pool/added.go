@@ -93,6 +93,9 @@ type addedFile struct {
 	// started an agent does not follow itself again (FollowProcess). Each is forgotten once it ends.
 	Stopped []SharedProcess `json:"stopped,omitempty"`
 	Folders []AddedFolder   `json:"folders,omitempty"`
+	// Starts are the folders each persistent agent may start agents in, by the name the machine's list
+	// of who may start agents knows it by (agent-NAME): absolute paths, "/" for anywhere.
+	Starts map[string][]string `json:"starts,omitempty"`
 }
 
 // updateAdded changes shared.json under its lock, so the daemon (which adds the sessions shared
@@ -249,6 +252,34 @@ func SetFolders(home string, paths []string, now time.Time) error {
 			return false
 		}
 		f.Folders = kept
+		return true
+	})
+}
+
+// StartFolders returns the folders a persistent agent may start agents in on this machine, as its owner
+// named them (`cdrop agent start-here NAME DIR`). Like the shared folders it is read every time, so naming
+// one takes effect at once.
+func StartFolders(home string) func(who string) []string {
+	return func(who string) []string {
+		f, _ := loadAddedFile(home)
+		return f.Starts[who]
+	}
+}
+
+// SetStartFolders names the folders a persistent agent may start agents in; none forgets them.
+func SetStartFolders(home, who string, paths []string) error {
+	return updateAdded(home, func(f *addedFile) bool {
+		if slices.Equal(f.Starts[who], paths) {
+			return false
+		}
+		if len(paths) == 0 {
+			delete(f.Starts, who)
+			return true
+		}
+		if f.Starts == nil {
+			f.Starts = map[string][]string{}
+		}
+		f.Starts[who] = slices.Clone(paths)
 		return true
 	})
 }

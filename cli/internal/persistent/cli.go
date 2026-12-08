@@ -204,7 +204,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 				// Its row below then says this machine lets it.
 				if !h.reaches(st.Machines, person(st)) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was not given %s, so --start-here changed nothing: it starts agents only on its machines.\n\n", m.Machine)
-				} else if _, err := h.let(st.Name, st.Personal, true); err != nil {
+				} else if err := startHereNow(h, st.Name); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was made, but %s does not let it start agents yet: %v\n\n", m.Machine, err)
 				}
 			}
@@ -219,7 +219,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 	cmd.Flags().BoolVar(&personal, "personal", false, "make it yours: it works for you, not the org")
 	cmd.Flags().BoolVar(&noBot, "no-bot", false, "make it without a Slack bot of its own")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the bot's install link without opening it")
-	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine (`cdrop agent start-here` does it later, on any machine)")
+	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine, in the folder this is run in (`cdrop agent start-here` names others, on any machine)")
 	return cmd
 }
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -215,5 +217,70 @@ func TestASessionHoldingSomethingFromBeforeItsLaunchWasResumed(t *testing.T) {
 		if got := heldBefore(c.entries, prompt, began); got != c.want {
 			t.Errorf("%s: heldBefore = %v", name, got)
 		}
+	}
+}
+
+// A persistent agent starts agents only in the folders this machine's owner named for it, or with none
+// named the folders the machine shares, and nowhere when there are neither. The agent it starts asks
+// nobody for permission, since nobody is at its terminal. Another machine's start is neither kept to
+// folders nor started that way.
+func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *testing.T) {
+	ctx, home, root := context.Background(), t.TempDir(), t.TempDir()
+	mk := func(parts ...string) string {
+		dir := filepath.Join(append([]string{root}, parts...)...)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	app, sub, other, shared := mk("app"), mk("app", "api"), mk("other"), mk("shared")
+	if err := os.Symlink(other, filepath.Join(app, "out")); err != nil {
+		t.Fatal(err)
+	}
+	ops := &Origin{Machine: "agent-ops"}
+	for _, tc := range []struct {
+		name    string
+		named   []string
+		shares  []string
+		command string
+		origin  *Origin
+		dir     string
+		code    string // an error's code, or "" for started
+		ran     string // how the command that opened the pane ends
+	}{
+		{name: "in a folder it was given", named: []string{app}, origin: ops, dir: app, ran: "-c " + app + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude --dangerously-skip-permissions"},
+		{name: "below one", named: []string{app}, origin: ops, dir: sub, ran: "-- claude --dangerously-skip-permissions"},
+		{name: "no folder named: the first", named: []string{app, other}, origin: ops, ran: "-c " + app + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude --dangerously-skip-permissions"},
+		{name: "outside them", named: []string{app}, origin: ops, dir: other, code: "forbidden"},
+		{name: "out of them by a link", named: []string{app}, origin: ops, dir: filepath.Join(app, "out"), code: "forbidden"},
+		{name: "out of them by ..", named: []string{app}, origin: ops, dir: app + "/../other", code: "forbidden"},
+		{name: "anywhere", named: []string{"/"}, origin: ops, dir: other, ran: "-- claude --dangerously-skip-permissions"},
+		{name: "none named: the folders the machine shares", shares: []string{shared}, origin: ops, dir: shared, ran: "-- claude --dangerously-skip-permissions"},
+		{name: "none named, and outside the shared ones", shares: []string{shared}, origin: ops, dir: app, code: "forbidden"},
+		{name: "no folders at all", origin: ops, dir: app, code: "forbidden"},
+		{name: "a command that already says how it asks", named: []string{app}, command: "claude --permission-mode plan", origin: ops, dir: app, ran: "-- claude --permission-mode plan"},
+		{name: "another machine, anywhere and as the machine starts agents", named: []string{app}, origin: &Origin{Machine: "desk"}, dir: other, ran: "-c " + other + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := SetStartFolders(home, "agent-ops", tc.named); err != nil {
+				t.Fatal(err)
+			}
+			m, ran := tmuxMachine(t, Machine{Name: "laptop", LaunchIn: "tmux", LaunchCommand: tc.command, StartTimeout: 20 * time.Millisecond})
+			s := Shared{Local: m, Machine: "laptop", AllowStart: []string{StartOrg}, StartIn: StartFolders(home), Folders: func() []string { return tc.shares }}
+			_, err := s.Start(ctx, LocalStart{Kind: "claude", Dir: tc.dir, Origin: tc.origin})
+			if errCode(err) != tc.code {
+				t.Fatalf("Start: %v, want code %q", err, tc.code)
+			}
+			opened := slices.ContainsFunc(ran(), func(c string) bool { return strings.HasPrefix(c, "tmux new-") })
+			if tc.code != "" {
+				if opened {
+					t.Fatalf("it was refused, and still ran %q", ran())
+				}
+				return
+			}
+			if !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, tc.ran) }) {
+				t.Fatalf("ran %q, want one ending %q", ran(), tc.ran)
+			}
+		})
 	}
 }

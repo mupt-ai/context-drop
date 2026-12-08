@@ -682,7 +682,7 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 		}
 		// The org's persistent agents ask as the machines the server hosts them on.
 		for i, a := range s.orgAgents() {
-			it := &checkItem{label: a.Name, note: "the org's persistent agent: anyone who may message it can have it start one"}
+			it := &checkItem{label: a.Name, note: "the org's persistent agent, in the folders you share or name with `cdrop agent start-here`"}
 			if a.Personal {
 				it.note = a.Owner + "'s persistent agent"
 			}

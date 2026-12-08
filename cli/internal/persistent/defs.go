@@ -52,12 +52,12 @@ var toolDefs = map[string]toolSpec{
 		"message_agent for anything it must act on.",
 		Schema: object([]string{"id", "question"}, map[string]any{"id": agentID, "question": text("The question")})},
 	"start_agent": {Name: "start_agent", Description: "Start a new coding agent on one of the machines you were given, for work no running agent has. " +
-		"It works only on a machine whose owner let you start agents there; one that did not refuses, and says how its owner lets you. " +
+		"It works only on a machine whose owner let you start agents there, and only in the folders they gave you; a machine that refuses says why, and how its owner changes that. " +
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and to message you when it is done. " +
 		"It runs with that machine's permissions, in a terminal pane there. Start one when someone asked for work that needs it, and say who asked in the prompt.",
 		Schema: object([]string{"machine", "harness", "prompt"}, map[string]any{"machine": text("The machine to start it on, as list_agents names it"),
 			"harness": text("claude, codex, pi, opencode, muse, or agy"), "prompt": text("Its first message: the whole briefing"),
-			"cwd": text("An absolute folder on that machine to start it in (default: its owner's home folder)"), "name": text("A name for the session, to tell it by")})},
+			"cwd": text("An absolute folder on that machine to start it in, one you were given there or below one (default: the first you were given)"), "name": text("A name for the session, to tell it by")})},
 	"stop_agent": {Name: "stop_agent", Description: "Stop an agent on a machine that lets you start agents there. Stop the ones you started once their work is done; " +
 		"leave anyone else's alone unless a person asks. One that is working or blocked is refused unless force is set.",
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "force": map[string]any{"type": "boolean", "description": "Stop it even while it is working or blocked"}})},

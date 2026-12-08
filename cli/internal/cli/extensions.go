@@ -23,12 +23,14 @@ func extensionCLI() extensions.CLI {
 			}
 			return pool.DefaultServer
 		},
-		Agent:    callerAgent,
-		JSON:     writeJSON,
-		AskOwner: askOwner,
-		Wizard:   openWizard,
-		LetStart: letStart,
-		Starters: starters,
+		Agent:           callerAgent,
+		JSON:            writeJSON,
+		AskOwner:        askOwner,
+		Wizard:          openWizard,
+		LetStart:        letStart,
+		Starters:        starters,
+		StartFolders:    startFolders,
+		SetStartFolders: setStartFolders,
 	}
 }
 

@@ -1014,7 +1014,7 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	ctx := context.Background()
 	lets := func(name string, who ...string) *startingMachine {
 		m := &startingMachine{fakeMachine: &fakeMachine{name: name}}
-		o.joinAs(name, pool.Shared{Local: m, All: true, Machine: name, AllowStart: who})
+		o.joinAs(name, pool.Shared{Local: m, All: true, Machine: name, AllowStart: who, StartIn: func(string) []string { return []string{"/work"} }})
 		return m
 	}
 	desk, devbox := lets("desk", pool.StartMachine(persistent.Machine("ops"))), lets("devbox", pool.StartMine)
@@ -1037,8 +1037,9 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	desk.mu.Lock()
 	got := desk.started[0]
 	desk.mu.Unlock()
-	if got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || len(got.StartOptions.Names()) != 0 {
-		t.Fatalf("desk was asked to start %+v, want it from agent-ops, answering to %s, started the machine's own way", got, ops)
+	if got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || len(got.StartOptions.Names()) != 0 ||
+		got.Dir != "/work" || !got.Unattended {
+		t.Fatalf("desk was asked to start %+v, want it from agent-ops, answering to %s, started the machine's own way in the folder it gave ops, asking nobody", got, ops)
 	}
 	// Kept to the laptop, it does not ask desk at all.
 	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Machines: []string{"laptop"}}, nil); err != nil {
