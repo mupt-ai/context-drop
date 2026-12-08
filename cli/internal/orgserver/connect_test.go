@@ -200,7 +200,7 @@ func TestAnOwnerSetsSlackUpFromTheConsole(t *testing.T) {
 		t.Fatalf("Ada joining acme: %d", code)
 	}
 	i := integration(t, a, "acme", "slack")
-	if i.Connected || i.Connect || len(i.Form) != 2 || i.Form[0].Value != "Acme Agents" || !i.Form[1].Secret || i.FormLink == "" || i.Setup != "cdrop slack setup" {
+	if i.Connected || i.Connect || len(i.Form) != 2 || i.Form[0].Value != "Drop" || !i.Form[1].Secret || i.FormLink == "" || i.Setup != "cdrop slack setup" {
 		t.Fatalf("Slack before: %+v, want a form to fill in, and the command", i)
 	}
 	setUp := func(values map[string]string) int {
