@@ -743,6 +743,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err := e.botRoute(org, b.AppID, posted.Channel, root, agent); err != nil {
 		e.host.Log().Warn("slack bot route", "err", err)
 	}
+	e.echo(org, posted.Channel, conv.thread, posted.TS, agent, text, "")
 	return pool.SendResult{ID: ref(posted.Channel, root), Delivered: true, Via: Name, TS: posted.TS}, nil
 }
 
@@ -823,17 +824,34 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	dm := ev.ChannelType == "im"
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 	mention := "<@" + b.BotUserID + ">"
+	mentioned := strings.Contains(ev.Text, mention)
+	overheard := false
 	if ev.Type == "message" && !dm {
-		// A channel message reaches the bot only as a reply in a thread it is in; a mention comes as app_mention.
-		if !threaded || strings.Contains(ev.Text, mention) || !e.botRouted(org, appID, ev.Channel, ev.ThreadTS) {
+		// A channel message reaches the bot as a reply in a thread it is in, or one its persistent agent
+		// overhears; a mention comes as app_mention.
+		switch {
+		case mentioned:
+			return
+		case !threaded:
+			overheard = true
+		case !e.botRouted(org, appID, ev.Channel, ev.ThreadTS):
 			return
 		}
+	}
+	if threaded {
+		e.personSpoke(org, ev.Channel, ev.ThreadTS)
 	}
 	tok, err := e.host.Unseal(b.TokenSealed)
 	if err != nil {
 		return
 	}
 	cl := Client{Token: tok, Base: e.API}
+	if overheard {
+		if inst, _, err := e.workspace(org); err == nil && !b.Archived && b.Agent != "" {
+			e.overhear(ctx, org, cl, inst, ev, b.Agent)
+		}
+		return
+	}
 	root := ev.TS
 	if threaded {
 		root = ev.ThreadTS
@@ -863,10 +881,21 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	replyRef := ref(ev.Channel, root)
 	where := "a DM with " + b.Name
-	if !dm {
+	switch {
+	case dm:
+	case mentioned:
 		where = "<#" + ev.Channel + ">, mentioning " + b.Name
+	default:
+		where = "a thread you are in, in <#" + ev.Channel + ">"
 	}
 	text := strings.TrimSpace(strings.ReplaceAll(ev.Text, mention, "@"+b.Name))
+	// Every agent in a thread hears every reply there; one addressed to someone else says so. A DM is
+	// said to the agent, whoever it names.
+	if !dm {
+		if note := e.elsewhere(ctx, cl, org, ev.Text, b.BotUserID); note != "" {
+			text += "\n\n" + note
+		}
+	}
 	msg := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
 		member.Name, where, text, replyRef)
 	msg = pool.WithStyle(msg, e.host.Style(org))

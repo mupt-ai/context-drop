@@ -57,6 +57,11 @@ func twoAgentThread(t *testing.T) (*org, *fakeSlack, *fakeMachine, string) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the second agent to show", func() bool { return len(o.server.agents("acme")) == 2 })
+	// The first agent hears the second in the thread they share; the tests count from here.
+	waitFor(t, "the first agent to hear the second", func() bool { return laptop.sentCount() == 1 })
+	laptop.mu.Lock()
+	laptop.sent = nil
+	laptop.mu.Unlock()
 	return o, fs, laptop, strings.TrimPrefix(thread, "slack:C0000DEP/")
 }
 
