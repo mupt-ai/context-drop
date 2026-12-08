@@ -38,7 +38,7 @@ func newStartCommand() *cobra.Command {
 			"         repository its git worktree belongs to; with no such session, your own when you run in a rex block,\n" +
 			"         and otherwise the session \"context-drop\", which is made when there is none\n" +
 			"  tmux   the session \"context-drop\", which is made when there is none\n" +
-			"  herdr  herdr's current workspace\n\n" +
+			"  herdr  herdr's active workspace, or a workspace \"context-drop\", which is made when herdr has none\n\n" +
 			"If the agent stops at a folder-trust or first-run screen, start says so and keeps waiting until --timeout\n" +
 			"so you can answer it. --trust answers a folder-trust prompt by choosing to trust the folder.\n\n" +
 			"--command (or launch_command in config) is the command line that starts the agent instead of its bare\n" +
