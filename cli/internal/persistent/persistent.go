@@ -389,6 +389,7 @@ type Status struct {
 	Channels []string `json:"channels"`
 	Tools    []string `json:"tools"`
 	Denied   []string `json:"denied"`
+	Prompt   string   `json:"prompt,omitempty"`
 	Front    bool     `json:"front"`
 	// Sandbox is set when it has a computer of its own.
 	Sandbox bool `json:"sandbox"`
@@ -413,7 +414,7 @@ type List struct {
 func (e *Ext) status(org string, c persistent) Status {
 	out := Status{Name: c.Name, Agent: AgentID(org, c.Name), Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Tools: c.tools(),
-		Denied: c.Denied, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
+		Denied: c.Denied, Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {
 		out.Machines = []string{All}

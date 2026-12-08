@@ -36,7 +36,7 @@ func Command(env extensions.CLI) *cobra.Command {
 type flags struct {
 	key, provider, model, baseURL, e2bKey string
 	machines, channels, allow, deny       []string
-	people                                string
+	people, prompt, promptFile            string
 	front                                 bool
 }
 
@@ -54,6 +54,12 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 		fs.StringSliceVar(&f.allow, "allow", nil, "tools to give back")
 	}
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's Slack app (default: the org's first persistent agent does)")
+	promptHelp := "what it is told to do and be, added to its system prompt"
+	if edit {
+		promptHelp += " (empty takes it away)"
+	}
+	fs.StringVar(&f.prompt, "prompt", "", promptHelp)
+	fs.StringVar(&f.promptFile, "prompt-file", "", "read its prompt from a file, or from standard input with -")
 	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key for its computer, an E2B sandbox (default: the server's account, where it has one)")
 }
 
@@ -70,6 +76,26 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 	}
 	if fs.Changed("front") {
 		in.Front = &f.front
+	}
+	if fs.Changed("prompt") && fs.Changed("prompt-file") {
+		return in, errors.New("give its prompt with --prompt or --prompt-file, not both")
+	}
+	switch {
+	case fs.Changed("prompt"):
+		in.Prompt = &f.prompt
+	case fs.Changed("prompt-file"):
+		var b []byte
+		var err error
+		if f.promptFile == "-" {
+			b, err = io.ReadAll(cmd.InOrStdin())
+		} else {
+			b, err = os.ReadFile(f.promptFile)
+		}
+		if err != nil {
+			return in, fmt.Errorf("its prompt: %w", err)
+		}
+		text := string(b)
+		in.Prompt = &text
 	}
 	if fs.Changed("channels") {
 		for _, ch := range f.channels {
@@ -163,7 +189,9 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			"channels: approve its install in Slack with one click (--no-bot for none).",
 		Example: "  cdrop agent create ops\n" +
 			"  cdrop agent create sam --personal\n" +
-			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent",
+			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent\n" +
+			"  cdrop agent create triage --prompt 'You triage bug reports. Ask the owning agent before answering.'\n" +
+			"  cdrop agent create docs --prompt-file docs-agent.md",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, m, err := env.Client(cmd)
@@ -302,6 +330,8 @@ func editCommand(env extensions.CLI) *cobra.Command {
 		Long: "Changes a persistent agent. Only the flags given change; it starts again with them before its next message.\n" +
 			"With no flags, at a terminal, it asks what to change: its model, the machines it reaches, or its computer.",
 		Example: "  cdrop agent edit ops --channels all\n" +
+			"  cdrop agent edit ops --prompt-file ops.md\n" +
+			"  cdrop agent edit ops --prompt ''\n" +
 			"  cdrop agent edit ops --deny bash --allow message_agent\n" +
 			"  cdrop agent edit sam --people org --machines all",
 		Args: cobra.ExactArgs(1),
@@ -458,6 +488,9 @@ func describe(w io.Writer, st Status, starts string) {
 	if starts != "" {
 		rows = append(rows, [2]string{"starts", starts})
 	}
+	if st.Prompt != "" {
+		rows = append(rows, [2]string{"prompt", promptSummary(st.Prompt)})
+	}
 	if st.Front {
 		rows = append(rows, [2]string{"slack", "takes what people say to the org's Slack app"})
 	} else if st.Personal {
@@ -470,6 +503,15 @@ func describe(w io.Writer, st Status, starts string) {
 		rows = append(rows, [2]string{"failed", "its model could not answer the last message: " + st.Failed})
 	}
 	table(w, rows)
+}
+
+// promptSummary is the start of a prompt, on one line.
+func promptSummary(p string) string {
+	line := strings.Join(strings.Fields(p), " ")
+	if r := []rune(line); len(r) > 200 {
+		line = string(r[:200]) + "…"
+	}
+	return line
 }
 
 // table prints rows of a label and a value, the values in one column and wrapped under themselves at
