@@ -152,4 +152,4 @@
 .pa-place-off { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pa-folders { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .pa-folders code.chip { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.btn.sm.pa-copy { height: 26px; padding: 0 8px; margin: -4px 0; }
+.copy-cell.pa-command { margin: 0; font: 12px var(--mono); color: hsl(var(--muted-foreground)); }

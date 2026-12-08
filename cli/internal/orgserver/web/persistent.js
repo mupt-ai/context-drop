@@ -167,6 +167,8 @@
       // The card that was saved is drawn again from what the server has now, whether or not it reads the
       // same: a key that was typed is gone from its box. Other cards keep what is being typed in them.
       if (words) for (const [where, drawn] of [...parts]) if (drawn.node.contains(control)) parts.delete(where);
+      // What the machines said may hang on what changed, such as the machines it reaches: they are asked again.
+      places.clear();
       await load();
       // A tick that saved itself was drawn again: the keys stay on it.
       const hold = control.dataset.hold;
@@ -336,6 +338,7 @@
     if (!list) return;
     $("n-persistent").textContent = list.agents.length || "";
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
+    for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
     const [name, tab] = at();
     const a = name ? named(name) : null;
     // An agent that is gone leaves its page for the list.
@@ -714,12 +717,14 @@
     const rank = (m) => (m.given && m.lets ? 0 : m.given ? 1 : 2);
     const sorted = [...got.list].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
     const command = "cdrop agent start-here " + a.name;
+    // The command for a machine's owner to run there, copied when pressed; shown, so it can be selected too.
+    const copyable = (m, text) => copyCell("start-here/" + a.name + "/" + m.name, text, text, "pa-command");
     const where = (m) => {
       if (!m.given) return el("span", { class: "pa-faint", "aria-label": "Nowhere: it doesn't reach " + m.name }, "—");
-      if (!m.lets) return el("span", { class: "pa-place-off" }, el("span", { class: "pa-faint" }, "Not Let In"), copyButton(command));
+      if (!m.lets) return el("span", { class: "pa-place-off" }, el("span", { class: "pa-faint" }, "Not Let In"), copyable(m, command));
       if (!starts) return el("span", { class: "pa-faint" }, "Start Is Off");
       if (m.folders === null) return el("span", { class: "pa-faint" }, m.online ? "Let In, Folders Unknown" : "Let In, Offline");
-      if (!m.folders.length) return el("span", { class: "pa-place-off" }, el("span", { class: "pa-warn" }, "No Folders"), copyButton(command + " DIR"));
+      if (!m.folders.length) return el("span", { class: "pa-place-off" }, el("span", { class: "pa-warn" }, "No Folders"), copyable(m, command + " DIR"));
       return el("span", { class: "pa-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
         m.named ? null : el("span", { class: "pa-faint" }, "Shared"));
     };
@@ -730,12 +735,6 @@
         el("span", { class: "pa-faint" }, m.added_by || "—"),
         el("span", {}, m.given ? "Yes" : "No"),
         where(m))));
-  }
-
-  // copyButton copies a command for a machine's owner to run there.
-  function copyButton(text) {
-    const words = el("span", {}, "Copy Command");
-    return el("button", { type: "button", class: "btn ghost sm pa-copy", title: text, "aria-label": "Copy " + text, onclick: () => copyText(text, words, () => {}) }, icon("copy"), words);
   }
 
   function permissions(a) {
@@ -863,6 +862,7 @@
   };
   persistentHooks.reset = () => {
     list = null;
+    places.clear();
     asked = false;
     loads++;
     parts.clear();
