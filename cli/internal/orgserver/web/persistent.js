@@ -27,6 +27,7 @@
   let loads = 0; // only the latest load is drawn
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
+  const channelSaves = new Map(); // agent → its latest change to its channels, which the next waits for
 
   const onPage = () => page() === "persistent";
   const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
@@ -157,9 +158,9 @@
       } finally {
         if (words) control.textContent = words;
       }
-      // What was saved is drawn again from what the server has now, whether or not it reads the same: a
-      // key that was typed is gone from its box.
-      if (words) for (const where of [...parts.keys()]) if (!where.endsWith("/heard")) parts.delete(where);
+      // The card that was saved is drawn again from what the server has now, whether or not it reads the
+      // same: a key that was typed is gone from its box. Other cards keep what is being typed in them.
+      if (words) for (const [where, drawn] of [...parts]) if (drawn.node.contains(control)) parts.delete(where);
       await load();
       // A tick that saved itself was drawn again: the keys stay on it.
       const hold = control.dataset.hold;
@@ -471,11 +472,13 @@
 
   // hear reads the conversation of the agent whose Activity is open, and shows what is new in it.
   let follow = false; // a message was just sent: the log goes to its end whatever was scrolled
+  let reads = 0; // only the latest read is shown: one that started before it and ends after it is older
   async function hear() {
     const [name, tab] = at();
     const a = list && onPage() && name && (!tab || MOVED[tab] === "activity" || tab === "activity") ? named(name) : null;
     const shown = a && parts.get(a.name + "/heard");
     if (!shown) return;
+    const mine = ++reads;
     let entries = [], note = "";
     try {
       entries = (await api("POST", inOrg("read"), { id: a.agent, last: 50 })).entries || [];
@@ -483,6 +486,7 @@
     } catch (e) {
       note = "Can't read it right now: " + e.message;
     }
+    if (mine !== reads) return;
     const box = shown.node, seen = JSON.stringify([entries, note]);
     if (box.dataset.seen === seen) return;
     // Stay on the newest message unless the reader scrolled up.
@@ -594,25 +598,35 @@
     const picked = every ? [] : given;
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     const tip = "Beside answering wherever it is messaged, " + a.name + " posts in and reads the channels it is given.";
-    const save = (control, list) => edit(a, control, error, { channels: list.length ? list : ["none"] });
+    // A change is made to the channels as the server has them once the change before it is in, not as they
+    // were when the card was drawn, so two made quickly both stay.
+    const save = (control, next) => {
+      const then = (channelSaves.get(a.name) || Promise.resolve()).then(() => {
+        const now = ((named(a.name) || a).channels || []).filter((c) => c !== "none" && c !== "all");
+        const list = next(now);
+        return edit(a, control, error, { channels: list.length ? list : ["none"] });
+      });
+      channelSaves.set(a.name, then);
+      return then;
+    };
     const name = (c) => c.replace(/^#/, "");
     const rows = every
-      ? [row("Every Channel", a.can_edit ? el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, []) }, "Only Named Channels") : "")]
+      ? [row("Every Channel", a.can_edit ? el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, () => []) }, "Only Named Channels") : "")]
       : picked.map((c) => el("div", { class: "pa-row pa-channel" }, el("span", { class: "pa-channel-name" }, icon("hash"), name(c)),
         a.can_edit ? el("button", { type: "button", class: "icon-btn sm", "aria-label": "Take it out of #" + name(c), title: "Take it out",
-          onclick: (e) => save(e.currentTarget, picked.filter((x) => x !== c)) }, icon("x")) : null));
+          onclick: (e) => save(e.currentTarget, (now) => now.filter((x) => x !== c)) }, icon("x")) : null));
     if (!every && !picked.length) rows.push(el("p", { class: "pa-none" }, "None of its own."));
     // Adding one opens a row to name it in; Enter adds it.
     const box = text("Channel name", "#deploys");
     const adding = el("form", { class: "pa-row pa-channel", hidden: "", onsubmit: (e) => {
       e.preventDefault();
       const more = box.value.split(/[\s,]+/).filter(Boolean).map((c) => "#" + name(c));
-      if (more.length) save(box, [...picked, ...more.filter((c) => !picked.includes(c))]);
+      if (more.length) save(box, (now) => [...now, ...more.filter((c) => !now.includes(c))]);
     } }, el("span", { class: "pa-channel-name" }, icon("hash"), box),
       el("span", { class: "pa-value" }, el("button", { type: "button", class: "btn ghost sm", onclick: () => { adding.hidden = true; box.value = ""; } }, "Cancel"), el("button", { type: "submit", class: "btn primary sm" }, "Add")));
     box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); adding.hidden = true; box.value = ""; } });
     const side = a.can_edit && !every ? el("span", { class: "pa-value" },
-      el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, ["all"]) }, "Every Channel"),
+      el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, () => ["all"]) }, "Every Channel"),
       el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; box.focus(); } }, icon("plus"), "Add Channel")) : null;
     return card("Channels", { tip, side }, ...rows, adding, error);
   }
