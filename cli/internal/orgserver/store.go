@@ -99,6 +99,10 @@ CREATE TABLE IF NOT EXISTS servers (
 	id TEXT PRIMARY KEY,
 	seen BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS builds (
+	build TEXT PRIMARY KEY,
+	seq BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS presence (
 	org TEXT NOT NULL,
 	machine TEXT NOT NULL,
@@ -148,7 +152,6 @@ var addedColumns = []struct{ table, column, def string }{
 	{"chat_messages", "receipt", "TEXT NOT NULL DEFAULT ''"},
 	{"chat_messages", "read_at", "BIGINT NOT NULL DEFAULT 0"},
 	{"servers", "build", "TEXT NOT NULL DEFAULT ''"},
-	{"servers", "started", "BIGINT NOT NULL DEFAULT 0"},
 }
 
 // migrate makes the tables and adds the columns they lack.

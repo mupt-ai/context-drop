@@ -19,23 +19,35 @@ const (
 	serverTTL = 35 * time.Second
 )
 
-// Beat marks a server alive, with the build it runs and when it started.
-func (s *Store) Beat(server, build string, started time.Time) error {
-	_, err := s.db.Exec(`INSERT INTO servers (id, seen, build, started) VALUES (?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET seen = excluded.seen, build = excluded.build, started = excluded.started`,
-		server, time.Now().UnixMilli(), build, started.UnixMilli())
+// Beat marks a server alive, with the build it runs.
+func (s *Store) Beat(server, build string) error {
+	_, err := s.db.Exec(`INSERT INTO servers (id, seen, build) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET seen = excluded.seen, build = excluded.build`, server, time.Now().UnixMilli(), build)
 	return err
 }
 
-// Outdated reports whether a server runs another build than this one and started before it: one a
-// deploy is replacing. A server from before builds were recorded has none, and started at no time.
-func (s *Store) Outdated(server, build string, started time.Time) bool {
+// Built records a build the first time a server of it starts, after every build already recorded: the
+// order builds were deployed in, whatever each server's clock says and whenever it started.
+func (s *Store) Built(build string) error {
+	_, err := s.db.Exec(`INSERT INTO builds (build, seq) SELECT CAST(? AS TEXT), COALESCE(MAX(seq), 0) + 1 FROM builds WHERE true
+		ON CONFLICT (build) DO NOTHING`, build)
+	return err
+}
+
+// Outdated reports whether a server runs a build deployed before this one: a server a deploy is
+// replacing. A server from before builds were recorded has none, which is before them all. A later
+// server of an earlier build (the old revision replacing an instance of its own) is no newer for it.
+func (s *Store) Outdated(server, build string) bool {
 	var theirs string
-	var since int64
-	if build == "" || s.db.QueryRow(`SELECT build, started FROM servers WHERE id = ?`, server).Scan(&theirs, &since) != nil {
+	if build == "" || s.db.QueryRow(`SELECT build FROM servers WHERE id = ?`, server).Scan(&theirs) != nil || theirs == build {
 		return false
 	}
-	return theirs != build && since < started.UnixMilli()
+	seq := func(build string) (n int64) {
+		_ = s.db.QueryRow(`SELECT seq FROM builds WHERE build = ?`, build).Scan(&n)
+		return n
+	}
+	mine := seq(build)
+	return mine > 0 && seq(theirs) < mine
 }
 
 // Take makes conn, held by server, a machine's connection in place of from, and reports whether it

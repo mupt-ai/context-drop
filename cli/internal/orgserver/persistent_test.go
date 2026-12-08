@@ -887,6 +887,13 @@ func TestANewBuildsServerTakesAPersistentAgentOverBetweenItsMessages(t *testing.
 	// The message in hand when the deploy came was finished, once, and is in the conversation there.
 	c.Server = next.srv.URL
 	waitFor(t, "the moved agent's conversation to hold the message once", func() bool { return handledOnce(c, agent, "stall once") && waiting(c) == 0 })
+	// The old build starts another server of its own, as when it replaces one: later than the new
+	// build's, and still the build that was deployed before it. The agent stays on the new code.
+	late := builtOn(t, store, "rev-1", newAgents(t, ""))
+	time.Sleep(300 * time.Millisecond)
+	if !hosts(next) {
+		t.Fatalf("a server of the old build that started later took the agent back: %v", hosts(late))
+	}
 	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "after the deploy"}); err != nil {
 		t.Fatal(err)
 	}

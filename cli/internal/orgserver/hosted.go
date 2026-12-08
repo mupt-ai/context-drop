@@ -58,7 +58,7 @@ func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.L
 	from := ""
 	if found && server != s.ID {
 		m, ok := local.(extensions.Movable)
-		if !ok || !s.store.Outdated(server, s.Build, s.started) || !m.Idle() {
+		if !ok || !s.store.Outdated(server, s.Build) || !m.Idle() {
 			return extensions.Hosting{}, extensions.ErrHeld
 		}
 		if from, found, err = s.store.Holder(org, name); err != nil || !found {
