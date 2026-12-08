@@ -330,9 +330,16 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 // slack, sets up how people reach it there. in holds the settings the command's flags gave.
 func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c pool.Client, in Settings, askPersonal, slack, startHere bool) (Status, error) {
 	// starts is set where the person, on its page or by --start-here, lets it start agents on this machine.
-	starts := startHere
+	h, starts := hereOf(cmd.Context(), env, c), false
 	st, err := makeWithWizard(cmd, w, c, in, askPersonal, func(in Settings) error {
-		if starts || !canStartHere(env, c.Machine, in.Name, in.Machines, in.Deny) {
+		switch {
+		case startHere:
+			// Said by flag: it holds for an agent that reaches this machine.
+			if starts = h.reaches(in.Machines, h.maker(in.Personal)); !starts {
+				w.Done("Starts", "no agents on "+c.Machine+", which it was not given")
+			}
+			return nil
+		case !h.asks(in):
 			return nil
 		}
 		var err error
@@ -345,7 +352,7 @@ func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c
 	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop agent list`.", st.Name, st.Agent))
 	if starts {
 		// The agent is made first: a machine lets in only one there is.
-		if _, err := letStartHere(env, c.Machine, st.Name, true); err != nil {
+		if _, err := h.let(st.Name, st.Personal, true); err != nil {
 			w.Note(fmt.Sprintf("\n%s does not let it start agents yet: %v\nLet it with:\n  cdrop agent start-here %s", c.Machine, err, st.Name))
 		}
 	}

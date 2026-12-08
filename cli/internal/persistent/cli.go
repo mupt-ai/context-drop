@@ -199,13 +199,16 @@ func createCommand(env extensions.CLI) *cobra.Command {
 				whose = st.Owner + "'s"
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Made %s persistent agent %s in org %s.\n\n", whose, st.Name, m.Org)
+			h := hereOf(cmd.Context(), env, c)
 			if startHere {
 				// Its row below then says this machine lets it.
-				if _, err := letStartHere(env, m.Machine, st.Name, true); err != nil {
+				if !h.reaches(st.Machines, person(st)) {
+					fmt.Fprintf(cmd.ErrOrStderr(), "It was not given %s, so --start-here changed nothing: it starts agents only on its machines.\n\n", m.Machine)
+				} else if _, err := h.let(st.Name, st.Personal, true); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was made, but %s does not let it start agents yet: %v\n\n", m.Machine, err)
 				}
 			}
-			describe(cmd.ErrOrStderr(), st, startsRow(env, m.Machine, st))
+			describe(cmd.ErrOrStderr(), st, h.row(st))
 			if !noBot {
 				makeBot(cmd, c, st.Name, !noOpen)
 			}
@@ -298,7 +301,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 			"  cdrop agent edit sam --people org --machines all",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, m, err := env.Client(cmd)
+			c, _, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
@@ -317,7 +320,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Changed persistent agent %s.\n\n", st.Name)
-			describe(cmd.ErrOrStderr(), st, startsRow(env, m.Machine, st))
+			describe(cmd.ErrOrStderr(), st, hereOf(cmd.Context(), env, c).row(st))
 			return nil
 		},
 	}
@@ -349,6 +352,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 				fmt.Fprintf(out, "Org %s has no persistent agent. Make one with `cdrop agent create NAME`.\n", m.Org)
 				return nil
 			}
+			h := hereOf(cmd.Context(), env, c)
 			for i, st := range l.Agents {
 				if i > 0 {
 					fmt.Fprintln(out)
@@ -358,7 +362,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 					whose = st.Owner + "'s"
 				}
 				fmt.Fprintf(out, "%s, %s persistent agent\n\n", st.Name, whose)
-				describe(out, st, startsRow(env, m.Machine, st))
+				describe(out, st, h.row(st))
 			}
 			return nil
 		},
@@ -385,10 +389,8 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Removed persistent agent %s.\n", args[0])
 			// This machine stops letting it start agents: another made under the name is not the one it let in.
-			if env.LetStart != nil {
-				if changed, err := env.LetStart(starter(args[0]), false); err == nil && changed {
-					fmt.Fprintf(cmd.ErrOrStderr(), "%s no longer lets %s start agents on it.\n", m.Machine, args[0])
-				}
+			if said := hereOf(cmd.Context(), env, c).forget(args[0]); said != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), said)
 			}
 			removeBots(cmd, c, AgentID(m.Org, args[0]))
 			return nil

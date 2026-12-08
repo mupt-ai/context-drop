@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -132,6 +133,28 @@ type agentsServer struct {
 	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
 	letStart func(who string, on bool) (bool, error)
 	starters []string
+	// owner is the name of the person who added the laptop, the machine the commands run on.
+	owner string
+}
+
+// keepsList gives the machine a list of who may start agents on it that the commands change, as the
+// daemon's is; with fail, changing it fails.
+func (a *agentsServer) keepsList(fail error, who ...string) {
+	a.starters = who
+	a.letStart = func(who string, on bool) (bool, error) {
+		has := slices.Contains(a.starters, who)
+		switch {
+		case fail != nil:
+			return false, fail
+		case on == has:
+			return false, nil
+		case on:
+			a.starters = append(a.starters, who)
+		default:
+			a.starters = slices.DeleteFunc(a.starters, func(w string) bool { return w == who })
+		}
+		return true, nil
+	}
 }
 
 // TestMain keeps the wizard's links out of a real browser, and its waits short.
@@ -167,7 +190,9 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 		case "/v1/acme/agents/list":
 			_ = json.NewEncoder(w).Encode(a.list)
 		case "/v1/acme/machines":
-			_ = json.NewEncoder(w).Encode([]pool.MachineInfo{{Name: "laptop"}, {Name: "ci-runner"}, {Name: "devbox"}})
+			_ = json.NewEncoder(w).Encode([]pool.MachineInfo{{Name: "laptop", AddedBy: a.owner}, {Name: "ci-runner"}, {Name: "devbox"}})
+		case "/v1/acme/agents/remove":
+			_ = json.NewEncoder(w).Encode(struct{}{})
 		case "/v1/acme/agents/create", "/v1/acme/agents/edit":
 			var in Settings
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -681,6 +706,50 @@ func TestCreateAsksWhetherItStartsAgentsOnThisMachine(t *testing.T) {
 			}
 			if s.done["Starts"] != tc.starts {
 				t.Fatalf("the checklist says it starts %q, want %q", s.done["Starts"], tc.starts)
+			}
+		})
+	}
+}
+
+// What `start-here` and `remove` say about a machine's list is what the list then does: an agent taken
+// off by name that the list still lets in is said to be, a personal agent is let in only on its person's
+// machines, and a removed agent the list could not drop is said to be still on it.
+func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
+	ops := Status{Name: "ops", Tools: Tools, Machines: []string{All}}
+	sam := Status{Name: "sam", Personal: true, Owner: "Ada", Tools: Tools, Machines: []string{"mine"}}
+	for _, tc := range []struct {
+		name  string
+		owner string
+		fail  error
+		list  []string
+		args  []string
+		says  string
+		after []string
+	}{
+		{name: "off, and the org is still let in", list: []string{"agent-ops", pool.StartOrg}, args: []string{"start-here", "ops", "--off"},
+			says: "laptop lets anyone in the org start agents on it, which still lets ops in", after: []string{pool.StartOrg}},
+		{name: "off", list: []string{"agent-ops", pool.StartMine}, args: []string{"start-here", "ops", "--off"},
+			says: "ops no longer starts or stops agents on laptop", after: []string{pool.StartMine}},
+		{name: "a personal agent on someone else's machine", owner: "Bob", args: []string{"start-here", "sam"}, says: "sam was not given laptop"},
+		{name: "a personal agent on its person's machine", owner: "Ada", args: []string{"start-here", "sam"},
+			says: "sam may now start and stop agents on laptop", after: []string{"agent-sam"}},
+		{name: "a removed agent the list keeps", fail: errors.New("launchd said no"), list: []string{"agent-ops"}, args: []string{"remove", "ops"},
+			says: "laptop still lets an agent named ops start agents on it: launchd said no", after: []string{"agent-ops"}},
+		{name: "a removed agent", list: []string{"agent-ops"}, args: []string{"remove", "ops"}, says: "laptop no longer lets ops start agents on it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newAgentsServer(t, List{Agents: []Status{ops, sam}})
+			srv.owner = tc.owner
+			srv.keepsList(tc.fail, tc.list...)
+			out, err := srv.run(t, &script{}, tc.args...)
+			if err != nil {
+				out += err.Error()
+			}
+			if !strings.Contains(out, tc.says) {
+				t.Fatalf("it said %q, want %q", out, tc.says)
+			}
+			if !slices.Equal(srv.starters, tc.after) {
+				t.Fatalf("the list is %v, want %v", srv.starters, tc.after)
 			}
 		})
 	}

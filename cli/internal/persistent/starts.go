@@ -1,8 +1,10 @@
 package persistent
 
 import (
+	"context"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -18,63 +20,146 @@ import (
 // starter is a persistent agent as a machine's list of who may start agents on it names it.
 func starter(name string) string { return pool.StartMachine(Machine(name)) }
 
-// reachesMachine reports whether an agent given machines reaches machine: its starts are asked only of those.
-func reachesMachine(machines []string, machine string) bool {
-	return machines == nil || slices.Contains(machines, All) || slices.Contains(machines, "mine") || slices.Contains(machines, machine)
+// here is the machine a command runs on, as far as letting an agent start agents on it goes.
+type here struct {
+	env     extensions.CLI
+	machine string
+	// owner is the name of the person who added the machine, "" when nobody did; asked for once.
+	owner func() string
 }
 
-// startsHere reports whether this machine lets the agent start agents on it, and whether it has a list a
-// command can put the agent on.
-func startsHere(env extensions.CLI, name string) (lets, installed bool) {
-	if env.Starters == nil || env.LetStart == nil {
-		return false, false
+func hereOf(ctx context.Context, env extensions.CLI, c pool.Client) here {
+	return here{env: env, machine: c.Machine, owner: sync.OnceValue(func() string {
+		list, err := c.Machines(ctx)
+		if err != nil {
+			return ""
+		}
+		for _, m := range list {
+			if m.Name == c.Machine {
+				return m.AddedBy
+			}
+		}
+		return ""
+	})}
+}
+
+// reaches reports whether an agent given machines reaches this one: its starts are asked only of those.
+// person is the name of whoever a personal agent works for, whose machines "mine" and a personal
+// agent's default are; "" for the org's agent, whose default is every machine.
+func (h here) reaches(machines []string, person string) bool {
+	switch {
+	case slices.Contains(machines, All), slices.Contains(machines, h.machine), machines == nil && person == "":
+		return true
+	case machines == nil, slices.Contains(machines, "mine"):
+		return person != "" && h.owner() == person
 	}
-	who, installed := env.Starters()
-	return pool.MayStart(who, "", &pool.Origin{Machine: Machine(name)}), installed
+	return false
 }
 
-// canStartHere reports whether there is anything to ask about an agent with these settings starting
-// agents on this machine: it has the tool, it reaches the machine, and the machine has a list that does
-// not let it in yet.
-func canStartHere(env extensions.CLI, machine, name string, machines, denied []string) bool {
-	lets, installed := startsHere(env, name)
-	return installed && !lets && !slices.Contains(denied, "start_agent") && reachesMachine(machines, machine)
+// list is this machine's list of who may start agents on it, and whether it has a daemon installed whose
+// list a command can change.
+func (h here) list() (who []string, installed bool) {
+	if h.env.Starters == nil || h.env.LetStart == nil {
+		return nil, false
+	}
+	return h.env.Starters()
 }
 
-// startsRow says, for `list`, whether this machine lets the agent start agents on it, or "" where that
-// is not a question: it has no such tool, or does not reach this machine.
-func startsRow(env extensions.CLI, machine string, st Status) string {
-	lets, installed := startsHere(env, st.Name)
-	if !installed || !slices.Contains(st.Tools, "start_agent") || !reachesMachine(st.Machines, machine) {
+// lets reports whether this machine's list lets the agent in, as far as the machine itself can tell: by
+// name, or as anyone in the org. A personal agent is also let in by a machine that lets its owner's
+// machines, which is the server's to say.
+func (h here) lets(name string) bool {
+	who, _ := h.list()
+	return pool.MayStart(who, "", &pool.Origin{Machine: Machine(name)})
+}
+
+// asks reports whether there is anything to ask about a new agent starting agents on this machine: it
+// has the tool, it reaches the machine, and the machine has a list that does not let it in yet.
+func (h here) asks(in Settings) bool {
+	_, installed := h.list()
+	return installed && !h.lets(in.Name) && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, h.maker(in.Personal))
+}
+
+// maker is the person a new agent made from this machine works for, if it is personal: whoever added
+// the machine.
+func (h here) maker(personal bool) string {
+	if !personal {
 		return ""
 	}
-	if lets {
-		return "agents on " + machine + ", which lets it"
-	}
-	if st.Personal {
-		// A machine that lets its owner's machines lets its owner's agent, which only the server can tell.
-		return ""
-	}
-	return fmt.Sprintf("no agents on %s; let it with `cdrop agent start-here %s`", machine, st.Name)
+	return h.owner()
 }
 
-// letStartHere puts the agent on this machine's list, or takes it off, and says what came of it.
-func letStartHere(env extensions.CLI, machine, name string, on bool) (string, error) {
-	if env.LetStart == nil {
+// person is the person an agent works for, "" for the org's.
+func person(st Status) string {
+	if !st.Personal {
+		return ""
+	}
+	return st.Owner
+}
+
+// row says, for `list`, whether this machine lets the agent start agents on it, or "" where that is not
+// a question: it has no such tool, or does not reach this machine.
+func (h here) row(st Status) string {
+	if _, installed := h.list(); !installed || !slices.Contains(st.Tools, "start_agent") || !h.reaches(st.Machines, person(st)) {
+		return ""
+	}
+	who, _ := h.list()
+	switch {
+	case h.lets(st.Name):
+		return "agents on " + h.machine + ", which lets it"
+	case st.Personal && slices.Contains(who, pool.StartMine):
+		return "agents on " + h.machine + ", which lets its owner's machines and their agent"
+	}
+	return fmt.Sprintf("no agents on %s; let it with `cdrop agent start-here %s`", h.machine, st.Name)
+}
+
+// let puts the agent on this machine's list, or takes it off, and says what came of it. personal says the
+// agent works for one person, whom a machine that lets its owner's machines lets in whatever the list names.
+func (h here) let(name string, personal, on bool) (string, error) {
+	if h.env.LetStart == nil {
 		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")
 	}
-	changed, err := env.LetStart(starter(name), on)
-	switch {
-	case err != nil:
+	changed, err := h.env.LetStart(starter(name), on)
+	if err != nil {
 		return "", err
-	case on && changed:
-		return fmt.Sprintf("%s may now start and stop agents on %s.", name, machine), nil
-	case on:
-		return fmt.Sprintf("%s already lets %s start and stop agents on it.", machine, name), nil
-	case changed:
-		return fmt.Sprintf("%s no longer starts or stops agents on %s.", name, machine), nil
 	}
-	return fmt.Sprintf("%s was not letting %s start agents on it.", machine, name), nil
+	if on {
+		if changed {
+			return fmt.Sprintf("%s may now start and stop agents on %s.", name, h.machine), nil
+		}
+		return fmt.Sprintf("%s already lets %s start and stop agents on it.", h.machine, name), nil
+	}
+	// Off the list by name, it may still be let in by what else the list says.
+	who, _ := h.list()
+	still := ""
+	switch {
+	case slices.Contains(who, pool.StartOrg):
+		still = "anyone in the org"
+	case personal && slices.Contains(who, pool.StartMine):
+		still = "its owner's machines, and so their own agent,"
+	}
+	switch {
+	case still != "" && changed:
+		return fmt.Sprintf("Took %s off the list, but %s lets %s start agents on it, which still lets %s in. Choose who may with `cdrop setup`.", name, h.machine, still, name), nil
+	case still != "":
+		return fmt.Sprintf("%s lets %s start agents on it, which lets %s in. Choose who may with `cdrop setup`.", h.machine, still, name), nil
+	case changed:
+		return fmt.Sprintf("%s no longer starts or stops agents on %s.", name, h.machine), nil
+	}
+	return fmt.Sprintf("%s was not letting %s start agents on it.", h.machine, name), nil
+}
+
+// forget takes a removed agent off this machine's list, where it is on it by name: another agent made
+// under the name later is not the one this machine let in. It returns what to say, if anything.
+func (h here) forget(name string) string {
+	who, installed := h.list()
+	if !installed || !slices.Contains(who, starter(name)) {
+		return ""
+	}
+	if _, err := h.env.LetStart(starter(name), false); err != nil {
+		return fmt.Sprintf("%s still lets an agent named %s start agents on it: %v\nTake it off with `cdrop agent start-here %s --off`.", h.machine, name, err, name)
+	}
+	return fmt.Sprintf("%s no longer lets %s start agents on it.", h.machine, name)
 }
 
 func startHereCommand(env extensions.CLI) *cobra.Command {
@@ -98,14 +183,15 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 			if err := c.Post(cmd.Context(), "agents/list", struct{}{}, &l); err != nil {
 				return err
 			}
+			h := hereOf(cmd.Context(), env, c)
 			i := slices.IndexFunc(l.Agents, func(a Status) bool { return a.Name == args[0] })
 			switch {
 			case i < 0 && !off:
 				return fmt.Errorf("org %s has no persistent agent named %s; `cdrop agent list` shows them", m.Org, args[0])
-			case i >= 0 && !off && !reachesMachine(l.Agents[i].Machines, m.Machine):
+			case i >= 0 && !off && !h.reaches(l.Agents[i].Machines, person(l.Agents[i])):
 				return fmt.Errorf("%s was not given %s: give it the machine first with `cdrop agent edit %s --machines …`", args[0], m.Machine, args[0])
 			}
-			said, err := letStartHere(env, m.Machine, args[0], !off)
+			said, err := h.let(args[0], i >= 0 && l.Agents[i].Personal, !off)
 			if err != nil {
 				return err
 			}
