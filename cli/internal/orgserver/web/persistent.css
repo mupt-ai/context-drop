@@ -1,49 +1,142 @@
-/* Persistent Agents: the org's in a list, and a page for each with a tab for each part of it. */
-.pa-table td { vertical-align: middle; font-size: 13px; }
+/* Persistent Agents: the org's in a list, and a page for each: a column of square cards under its tabs. */
+.pa-table td { font-size: 13px; }
 .pa-name { display: inline-flex; align-items: center; gap: 10px; color: inherit; font-size: 14px; font-weight: 550; text-decoration: none; }
 .pa-name .icon { color: hsl(var(--muted-foreground)); }
 .pa-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pa-sources { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .pa-source { display: inline-flex; align-items: center; gap: 8px; color: hsl(var(--muted-foreground)); }
 .pa-source .conn-logo { width: 14px; height: 14px; }
-/* An agent's page: its name and how it is doing, its tabs, and the open one. */
+.pa-source .chip { margin: 0; }
+
+/* An agent's page is its own column: its name and how it is doing, its tabs, and the open tab's cards. */
+#pa-detail { max-width: 760px; margin: 0 auto; }
 #pa-detail .page-head { margin-bottom: 16px; }
-#pa-detail .heading { gap: 10px; }
-.pa-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid hsl(var(--border)); }
-.pa-tabs a { flex-shrink: 0; margin-bottom: -1px; padding: 8px 12px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-decoration: none; transition: color .15s; }
+#pa-detail .page-head .heading { gap: 10px; }
+.pa-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow-x: auto; border-bottom: 1px solid hsl(var(--border)); }
+.pa-tabs a { flex-shrink: 0; margin-bottom: -1px; padding: 0 2px 10px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-align: center; text-decoration: none; transition: color .15s; }
+/* A tab is as wide as its name set heavier, so the open one moves nothing. */
+.pa-tabs a::after { content: attr(data-title); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 550; }
 .pa-tabs a:hover { color: hsl(var(--foreground)); }
-.pa-tabs a[aria-current] { border-bottom-color: hsl(var(--foreground)); color: hsl(var(--foreground)); }
-.pa-tabs a:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
-.pa-tab { margin-top: 20px; padding: 24px; }
-.pa-tab .row { min-height: 44px; }
-.pa-tab .row > strong { font-size: 13px; }
-.pa-tab .id { font-size: 12px; }
-/* A tab's parts, one under another; fields that go together, two to a row. */
-.pa-form { display: grid; gap: 16px; min-width: 0; }
-.pa-form > * + .conn-block { padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
+.pa-tabs a[aria-current] { border-bottom-color: hsl(var(--brand)); color: hsl(var(--foreground)); font-weight: 550; }
+.pa-tabs a:focus-visible { outline: none; color: hsl(var(--foreground)); border-bottom-color: hsl(var(--brand) / 0.5); }
+.pa-stack { display: grid; gap: 16px; min-width: 0; }
+
+/* A card: a title with something beside it, over rows that each draw the rule above them. */
+.pa-card { min-width: 0; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.pa-card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 8px 16px; }
+.pa-card-head h2 { font-size: 14px; font-weight: 550; letter-spacing: -0.01em; }
+.pa-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 44px; padding: 6px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
+.pa-card > .pa-row:first-child { border-top: 0; }
+.pa-label { position: relative; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: hsl(var(--faint)); }
+.pa-value { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.pa-value.wide { flex: 0 1 320px; }
+.pa-value .input, .pa-value .select .select-button { height: 32px; font-size: 13px; }
+.pa-value > .select { width: 100%; }
+.pa-value .id { font-size: 12px; white-space: nowrap; }
+.pa-value .copy { min-width: 0; }
+.pa-value .command { align-items: center; width: auto; padding: 5px 10px 5px 12px; border-radius: 6px; font-size: 12px; line-height: 20px; }
+.pa-value .command .icon { margin-top: 0; }
+/* A row to tick: the whole of it takes the press. */
+.pa-pick { cursor: pointer; }
+.pa-pick:hover { background: hsl(var(--accent)); }
+.pa-pick:has(:disabled) { background: none; cursor: default; }
+.pa-machine { color: hsl(var(--foreground)); }
+.pa-machine { display: inline-flex; align-items: center; gap: 8px; }
+.pa-machine .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
+.pa-bot { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-weight: 550; }
+.pa-bot .status { font-weight: 450; }
+.pa-none { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--muted-foreground)); }
+.pa-count { font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+/* What went wrong on a card, and the foot that saves it. */
+.pa-note { margin: 4px 16px 12px; }
+.pa-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); }
+.pa-card > .entries { border-top: 1px solid hsl(var(--border)); }
+.pa-card .entry::before { box-shadow: 0 0 0 3px hsl(var(--card)); }
+.pa-card > .entries:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+
+/* A tick: empty, or ink with a charcoal check. */
+.pa-box { appearance: none; display: inline-grid; place-content: center; flex-shrink: 0; width: 16px; height: 16px; margin: 0; border: 1px solid hsl(var(--foreground) / 0.3); border-radius: 4px; background: transparent; cursor: pointer; transition: background-color .15s, border-color .15s; }
+.pa-box::before { content: ""; width: 9px; height: 5px; border: solid hsl(var(--background)); border-width: 0 0 1.5px 1.5px; opacity: 0; transform: translateY(-1px) rotate(-45deg); }
+.pa-box:checked { border-color: hsl(var(--foreground)); background: hsl(var(--foreground)); }
+.pa-box:checked::before { opacity: 1; }
+.pa-box:focus-visible { outline: none; border-color: hsl(var(--brand)); box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.pa-box:disabled { opacity: .45; cursor: default; }
+.pa-check { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 13px; cursor: pointer; }
+
+/* A few choices side by side: the group is rounded, and the one chosen is filled. */
+.pa-seg { display: inline-flex; overflow: hidden; border: 1px solid hsl(var(--input)); border-radius: 6px; }
+.pa-seg button { height: 28px; padding: 0 10px; border: 0; background: none; color: hsl(var(--muted-foreground)); font: 450 13px var(--sans); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s; }
+.pa-seg button + button { border-left: 1px solid hsl(var(--border)); }
+.pa-seg button:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.pa-seg button[aria-pressed="true"] { background: hsl(var(--foreground) / 0.15); color: hsl(var(--foreground)); }
+.pa-seg button:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+.field > .pa-seg { display: flex; }
+.field > .pa-seg button { flex: 1; height: 34px; font-size: 14px; }
+
+/* A prompt fills its card: typed in where it is someone's to change, shown as it was written where not. */
+.pa-prompt-input { display: block; width: 100%; min-height: 360px; padding: 14px 16px; border: 0; border-top: 1px solid hsl(var(--border)); border-radius: 0; background: transparent; color: inherit; font: 450 13px/20px var(--sans); resize: vertical; }
+.pa-prompt-input::placeholder { color: hsl(var(--faint)); }
+.pa-prompt-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+.pa-prompt { margin: 0; padding: 14px 16px; border-top: 1px solid hsl(var(--border)); font: 450 13px/20px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* A new agent's fields that go together, two to a row. */
 .pa-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.pa-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.pa-count { margin-left: auto; font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
-.input.pa-prompt-input { min-height: 280px; font-size: 13px; }
-/* A prompt someone else's to change, shown as it was written. */
-.pa-prompt { margin: 0; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--foreground) / 0.025); font: 450 13px/20px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Things to tick: machines, tools. A tool has the name its model calls it by under what it does. */
-.pa-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
-.pa-check { display: flex; align-items: flex-start; gap: 10px; min-width: 0; font-size: 13px; line-height: 20px; cursor: pointer; }
-.pa-check input, .pa-toggle input { flex-shrink: 0; width: 15px; height: 15px; margin: 2px 0 0; accent-color: hsl(var(--brand)); cursor: pointer; }
-.pa-check input:disabled, .pa-toggle input:disabled { cursor: default; }
-.pa-check > span { min-width: 0; overflow-wrap: anywhere; }
-.pa-check code, .pa-check small { display: block; font-size: 11.5px; line-height: 16px; color: hsl(var(--faint)); }
-.pa-forget { margin-top: 16px; }
-/* An agent's bot: its name and whether it is installed, then what to do with it. */
-.pa-app { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; }
-.pa-app-name { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; font-weight: 550; }
-.pa-app-name .status { font-weight: 450; }
-/* A setting that is on or off: what it is and what it does on the left, its tick on the right. */
-.pa-toggle { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; cursor: pointer; }
-.pa-toggle > span { display: grid; gap: 2px; min-width: 0; }
-.pa-toggle strong { font-size: 13px; font-weight: 550; }
 @media (max-width: 860px) {
   .pa-two { grid-template-columns: minmax(0, 1fr); }
-  .pa-tab { padding: 16px; }
+  .pa-tabs { gap: 16px; }
 }
+
+/* Beside an agent's name: whom it works for, its model, how people reach it. */
+.pa-facts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 6px; }
+.pa-facts .chip { gap: 5px; margin: 0; }
+.pa-facts .conn-logo { width: 12px; height: 12px; }
+
+/* Activity: the conversation on the page itself, and the box to message it under. */
+.entries.pa-log { max-height: max(320px, calc(100vh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
+.pa-say { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
+.pa-say-row { display: flex; align-items: flex-end; gap: 8px; }
+.input.pa-say-input { height: 36px; min-height: 36px; max-height: 200px; padding: 7px 12px; line-height: 20px; resize: none; overflow-y: auto; }
+.pa-say .btn { height: 36px; flex-shrink: 0; }
+
+/* A provider's models to pick from, a row each with what it costs. The chosen one is marked. */
+.pa-card-head { flex-wrap: wrap; }
+.pa-model-head, .pa-model { display: grid; grid-template-columns: 16px minmax(0, 1fr) 64px 64px; align-items: center; column-gap: 12px; padding: 0 16px; }
+.pa-model-head { height: 32px; border-top: 1px solid hsl(var(--border)); font-size: 12px; color: hsl(var(--faint)); }
+.pa-model-head > span:first-child { grid-column: 2; }
+.pa-model-head > span:nth-child(n + 2), .pa-price { text-align: right; font-variant-numeric: tabular-nums; }
+.pa-model { width: 100%; min-height: 52px; border: 0; border-top: 1px solid hsl(var(--border)); background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.pa-model:hover { background: hsl(var(--accent)); }
+.pa-model[aria-pressed="true"] { background: hsl(var(--foreground) / 0.05); }
+.pa-model:focus-visible, .pa-model-pick:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+.pa-model-name { display: grid; gap: 1px; min-width: 0; }
+.pa-model-name > span { font-weight: 550; }
+.pa-model-name code { overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); color: hsl(var(--faint)); }
+.pa-price { color: hsl(var(--muted-foreground)); }
+.pa-model.other { display: flex; flex-wrap: wrap; gap: 8px 16px; min-height: 52px; padding: 0 16px 0 0; cursor: default; }
+.pa-model.other:hover { background: none; }
+.pa-model.other .input { flex: 0 1 320px; height: 32px; margin: 10px 0 10px auto; font-size: 13px; }
+.pa-model-pick { display: inline-flex; align-items: center; gap: 12px; align-self: stretch; padding: 0 0 0 16px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+/* The mark: a check where it is chosen, nothing where it is not. */
+.pa-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex-shrink: 0; }
+.pa-mark .icon { width: 14px; height: 14px; color: hsl(var(--foreground)); visibility: hidden; }
+[aria-pressed="true"] > .pa-mark .icon { visibility: visible; }
+
+/* Tools: a group's to a row, each pressed in or out and saved as it is pressed. */
+.pa-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 4px 0; }
+.pa-tool { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px 0 6px; border: 1px solid hsl(var(--input)); border-radius: 6px; background: transparent; color: hsl(var(--faint)); font: 450 12.5px var(--sans); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s, border-color .15s; }
+.pa-tool .pa-mark { width: 12px; }
+.pa-tool .pa-mark .icon { width: 12px; height: 12px; }
+.pa-tool:hover { border-color: hsl(var(--foreground) / 0.4); color: hsl(var(--foreground)); }
+.pa-tool[aria-pressed="true"] { border-color: transparent; background: hsl(var(--foreground) / 0.15); color: hsl(var(--foreground)); }
+.pa-tool:disabled { opacity: .45; cursor: default; }
+.pa-tool:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+
+/* Slack: a bot not in the workspace yet, the channels an agent was given, and its bots. */
+.notice.pa-install { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 7px 12px; }
+.pa-install-text { display: inline-flex; align-items: center; gap: 10px; }
+.pa-install .conn-logo { width: 16px; height: 16px; }
+.pa-channel { flex-wrap: nowrap; }
+.pa-channel-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.pa-channel-name .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
+.pa-channel-name .input { max-width: 320px; height: 32px; font-size: 13px; }
+.pa-channel .icon-btn.sm { margin: -4px -6px -4px 0; }
