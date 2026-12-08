@@ -125,6 +125,10 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	bots(t, c, slack.BotsRequest{Op: "restart", Name: "Shipper"})
 	o.botEvent(t, "A0000002", "own-signing", "E7", dm)
 	waitFor(t, "the DM after restart", func() bool { return laptop.sentCount() == 4 })
+	// Brought back for the same agent, it still hears the thread it was in.
+	o.botEvent(t, "A0000002", "own-signing", "E7b", map[string]any{"type": "message", "user": "U0000ALX", "text": "still there?", "channel": "C0000DEP",
+		"channel_type": "channel", "ts": "1700000033.000000", "thread_ts": "1700000030.000000"})
+	waitFor(t, "the thread reply after restart", func() bool { return laptop.sentCount() == 5 })
 
 	// Delete removes the app from Slack, and its events stop.
 	bots(t, c, slack.BotsRequest{Op: "delete", Name: "Shipper"})
@@ -134,8 +138,8 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	if code := o.botEvent(t, "A0000002", "own-signing", "E8", dm); code != http.StatusNotFound {
 		t.Fatalf("event after delete: %d", code)
 	}
-	if laptop.sentCount() != 4 {
-		t.Fatalf("delivered %d, want 4", laptop.sentCount())
+	if laptop.sentCount() != 5 {
+		t.Fatalf("delivered %d, want 5", laptop.sentCount())
 	}
 	// Without a bot, the agent posts through the org app again.
 	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
