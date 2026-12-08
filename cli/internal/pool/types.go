@@ -13,7 +13,7 @@ import (
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
 type Agent struct {
-	ID      string `json:"id"` // "<machine>/<session>", e.g. "avyay-mbp/cc-49901f7f"
+	ID      string `json:"id"` // "<machine>/<session>", e.g. "alex-mbp/cc-49901f7f"
 	Machine string `json:"machine"`
 	Kind    string `json:"kind"` // claude, codex, pi, opencode, muse, agy
 	Role    string `json:"role"` // main, subagent, workflow
@@ -322,7 +322,7 @@ func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPref
 // ValidMachineName reports whether name can name a machine.
 func ValidMachineName(name string) bool { return machineName.MatchString(name) }
 
-// MachineName turns a hostname into a valid machine name: "Avyays-MBP.local" → "avyays-mbp".
+// MachineName turns a hostname into a valid machine name: "Alexs-MBP.local" → "alexs-mbp".
 func MachineName(host string) string {
 	host, _, _ = strings.Cut(strings.ToLower(host), ".")
 	var b strings.Builder

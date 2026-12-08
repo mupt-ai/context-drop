@@ -48,11 +48,11 @@ func TestSetupMakesTheAppAndWaitsForItsInstall(t *testing.T) {
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{"--refresh", "xoxe-1-refresh", "--name", "Dari Agents", "--no-open"})
+	cmd.SetArgs([]string{"--refresh", "xoxe-1-refresh", "--name", "Acme Agents", "--no-open"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("%v\n%s", err, errOut.String())
 	}
-	if setup["refresh_token"] != "xoxe-1-refresh" || setup["name"] != "Dari Agents" {
+	if setup["refresh_token"] != "xoxe-1-refresh" || setup["name"] != "Acme Agents" {
 		t.Fatalf("setup sent %v", setup)
 	}
 	got := out.String()
@@ -68,10 +68,10 @@ func TestSetupAgainKeepsTheOrgsAppAndOnlyHandsOverAFreshToken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/acme/slack/setup" {
 			_ = json.NewDecoder(r.Body).Decode(&setup)
-			_ = json.NewEncoder(w).Encode(SetupResult{AppID: "A1", Name: "Dari Agents", Kept: true})
+			_ = json.NewEncoder(w).Encode(SetupResult{AppID: "A1", Name: "Acme Agents", Kept: true})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(Status{Configured: true, AppID: "A1", AppName: "Dari Agents", InstalledAppID: "A1", Installed: true})
+		_ = json.NewEncoder(w).Encode(Status{Configured: true, AppID: "A1", AppName: "Acme Agents", InstalledAppID: "A1", Installed: true})
 	}))
 	defer srv.Close()
 	env := extensions.CLI{Org: func() (pool.Membership, error) { return pool.Membership{Server: srv.URL, Org: "acme"}, nil }}
@@ -86,7 +86,7 @@ func TestSetupAgainKeepsTheOrgsAppAndOnlyHandsOverAFreshToken(t *testing.T) {
 	if setup["new"] != nil || setup["app_id"] != nil || setup["refresh_token"] != "xoxe-1-refresh" {
 		t.Fatalf("setup sent %v, want only a fresh token", setup)
 	}
-	if !strings.Contains(out.String(), `its app "Dari Agents"`) {
+	if !strings.Contains(out.String(), `its app "Acme Agents"`) {
 		t.Fatalf("output: %s", out.String())
 	}
 }

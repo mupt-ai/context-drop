@@ -83,10 +83,10 @@ func newHereCommands() []*cobra.Command {
 				"The session stays shared when the agent starts a new conversation, and when you resume it later\n" +
 				"without this command, until `cdrop unshare`. Who may message it is the machine's choice,\n" +
 				"as for any shared agent (`cdrop setup --accept`).\n\n" +
-				"`cdrop PROGRAM " + kind + " ...` starts it through another program on your PATH: `cdrop dari " + kind + "`\n" +
-				"runs `dari " + kind + "`, shared the same way. To have `cdrop " + kind + "` itself do that, set\n" +
-				kind + " = \"dari " + kind + "\" (or \"" + kind + " --some-flag\") under [launch_commands] in ~/.context-drop/config.toml, or\n" +
-				"launch_command for every agent (\"dari {agent}\"). Shell aliases and functions do not apply: this\n" +
+				"`cdrop PROGRAM " + kind + " ...` starts it through another program on your PATH: `cdrop wrapper " + kind + "`\n" +
+				"runs `wrapper " + kind + "`, shared the same way. To have `cdrop " + kind + "` itself do that, set\n" +
+				kind + " = \"wrapper " + kind + "\" (or \"" + kind + " --some-flag\") under [launch_commands] in ~/.context-drop/config.toml, or\n" +
+				"launch_command for every agent (\"wrapper {agent}\"). Shell aliases and functions do not apply: this\n" +
 				"runs the program, not your shell.\n\n" +
 				"On a machine that is in no org, or whose daemon is not running, the agent still starts, and a line\n" +
 				"says it is not reachable. `cdrop start` opens an agent in another pane instead.",
@@ -846,7 +846,7 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 		typed := strings.Join(args[:i+2], " ")
 		setting := fmt.Sprintf("add %s = %q under [launch_commands] in ~/.context-drop/config.toml, and run `cdrop %s`", word, typed, word)
 		if i > 0 {
-			return fmt.Errorf("%w\n`cdrop PROGRAM %s` starts %s through another program only when `%s` comes right after the program's name, as in `cdrop dari %s`. "+
+			return fmt.Errorf("%w\n`cdrop PROGRAM %s` starts %s through another program only when `%s` comes right after the program's name, as in `cdrop wrapper %s`. "+
 				"For `%s`, %s. If `%s` is an alias in your shell, it was expanded here.",
 				err, word, harnessNames[word], word, word, typed, setting, word)
 		}

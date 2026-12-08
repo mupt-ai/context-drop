@@ -7,9 +7,9 @@ import (
 	"strconv"
 )
 
-// models.json is the models `cdrop agent create` offers, taken from Dari's model catalog by modelsgen:
-// each provider's current models, with the name people know it by, the ID the provider takes, and its
-// price. The agents' worker runs any model its provider has, so a model not listed here is typed in.
+// models.json is the catalog of models `cdrop agent create` offers: each provider's current models,
+// with the name people know it by, the ID the provider takes, and its price. The agents' worker runs
+// any model its provider has, so a model not listed here can be typed in.
 //
 //go:embed models.json
 var modelsJSON []byte

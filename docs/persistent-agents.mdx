@@ -93,7 +93,7 @@ cdrop agent remove NAME            # keeps its conversation for a persistent age
 cdrop agent remove NAME --forget   # deletes it
 ```
 
-Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `context-drop list`. `read` shows what it did, and `send` messages it.
+Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `cdrop list`. `read` shows what it did, and `send` messages it.
 
 ## What it keeps
 
@@ -135,7 +135,7 @@ A persistent agent is on the org's network while a server hosts it, so a server 
 
 ## Limits
 
-- A persistent agent cannot start or stop the org's agents, and does not answer `send --ask`.
+- A persistent agent cannot start or stop the org's agents, and does not answer `cdrop ask`.
 - A personal persistent agent knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal persistent agent posted in reaches it whoever they are.
 - With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
 - The log is kept whole, so a worker that starts cold replays all of it; a persistent agent with a very long history starts slower.

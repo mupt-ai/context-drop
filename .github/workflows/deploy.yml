@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,15 @@ jobs:
         working-directory: deploy/terraform
         run: |
           terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
-          terraform plan -input=false -no-color -var "project=${{ vars.GCP_PROJECT_ID }}" -var "region=${{ vars.GCP_REGION }}" -var "image=$IMAGE" -var "worker_image=$WORKER_IMAGE" -out plan
+          terraform plan -input=false -no-color \
+            -var "project=${{ vars.GCP_PROJECT_ID }}" \
+            -var "region=${{ vars.GCP_REGION }}" \
+            -var "bucket=${{ vars.GCS_BUCKET || 'context-drop-prod' }}" \
+            -var "base_url=${{ vars.BASE_URL || 'https://contextdrop.dev' }}" \
+            -var "console_url=${{ vars.CONSOLE_URL || 'https://console.contextdrop.dev' }}" \
+            -var "image=$IMAGE" \
+            -var "worker_image=$WORKER_IMAGE" \
+            -out plan
 
       # A release changes the images and nothing else. Anything more in the plan (the database, the bucket,
       # a new service) is applied by hand, after its plan is read.
@@ -83,7 +91,7 @@ jobs:
       - name: Check it is up
         run: |
           for i in $(seq 1 12); do
-            if curl -fsS https://contextdrop.dev/health; then exit 0; fi
+            if curl -fsS "${{ vars.BASE_URL || 'https://contextdrop.dev' }}/health"; then exit 0; fi
             sleep 5
           done
           exit 1

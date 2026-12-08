@@ -384,7 +384,7 @@ func (o *staffed) posts() []map[string]any { return o.slack.called("chat.postMes
 
 func (o *staffed) dm(t *testing.T, id, text, ts string) {
 	t.Helper()
-	o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000AVY", "text": text, "channel": "D0000AVY", "channel_type": "im", "ts": ts})
+	o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX", "channel_type": "im", "ts": ts})
 }
 
 // said returns the persistent agent's transcript entry that starts with prefix, once there is one.
@@ -412,7 +412,7 @@ func TestADMToTheAppIsAnsweredByThePersistentAgentAsTheApp(t *testing.T) {
 	o.dm(t, "E1", "what is everyone doing?", "1700000020.000000")
 	waitFor(t, "the persistent agent's answer on Slack", func() bool { return len(o.posts()) == 1 })
 	got := o.posts()[0]
-	if got["channel"] != "D0000AVY" || got["text"] != "you said: what is everyone doing?" || got["thread_ts"] != nil {
+	if got["channel"] != "D0000ALX" || got["text"] != "you said: what is everyone doing?" || got["thread_ts"] != nil {
 		t.Fatalf("it posted %v, want its answer in the DM and nothing added to it", got)
 	}
 	// An agent posts under its own name; a persistent agent is the app, so it posts as the app.
@@ -428,8 +428,8 @@ func TestAMentionIsAnsweredInAThreadThatStaysThePersistentAgents(t *testing.T) {
 	o := staffedOrg(t)
 	o.ops(t)
 	// A channel message that does not name the app is still nobody's.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "<@U0000BOT> who has the login bug?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000"})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOT> who has the login bug?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000"})
 	waitFor(t, "the answer to the mention", func() bool { return len(o.posts()) == 1 })
 	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000031.000000" {
 		t.Fatalf("it posted %v, want a reply in a thread under the mention", got)
@@ -441,7 +441,7 @@ func TestAMentionIsAnsweredInAThreadThatStaysThePersistentAgents(t *testing.T) {
 		ok, _ := o.server.store.GetExtension("slack", "acme", &st)
 		return ok && slices.ContainsFunc(st.Routes, func(r struct{ TS string }) bool { return r.TS == "1700000031.000000" })
 	})
-	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000AVY", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
+	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
 	waitFor(t, "the answer in the thread", func() bool { return len(o.posts()) == 2 })
 	if got := o.posts()[1]; got["text"] != "you said: and the signup one?" || got["thread_ts"] != "1700000031.000000" {
 		t.Fatalf("it posted %v, want the thread's next answer", got)
@@ -452,13 +452,13 @@ func TestAnAgentsThreadStaysItsOwnWhileTheDMGoesToThePersistentAgent(t *testing.
 	o := staffedOrg(t)
 	front := o.ops(t)
 	ctx := context.Background()
-	out, err := o.c.Send(ctx, pool.SendRequest{To: "@avyay", Text: "Which region?", Agent: "cc-00000001"})
+	out, err := o.c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000AVY/")
+	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	// The answer in the agent's thread is the agent's.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000041.000000", "thread_ts": ts})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000041.000000", "thread_ts": ts})
 	waitFor(t, "the thread reply to reach the agent", func() bool { return o.laptop.sentCount() == 1 })
 	// Outside the thread, the DM is with the app: the persistent agent gets it, told who may be waiting.
 	o.dm(t, "E2", "actually eu-west", "1700000042.000000")
@@ -473,7 +473,7 @@ func TestAnAgentsThreadStaysItsOwnWhileTheDMGoesToThePersistentAgent(t *testing.
 
 func TestWithNoPersistentAgentAMentionNobodyWaitsOnIsToldSo(t *testing.T) {
 	o := staffedOrg(t)
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000050.000000"})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000050.000000"})
 	waitFor(t, "a reply to the mention", func() bool { return len(o.posts()) == 1 })
 	if got := o.posts()[0]; !strings.Contains(got["text"].(string), "No agent is waiting") {
 		t.Fatalf("the mention got %v, want to be told nobody is waiting", got)
@@ -542,7 +542,7 @@ func TestTrafficInAChannelDoesNotGiveAPersistentAgentThatChannel(t *testing.T) {
 	o := staffedOrg(t)
 	front := o.ops(t)
 	// Messages the app does not take for the persistent agent: nobody is addressing it in this channel.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
 	time.Sleep(300 * time.Millisecond)
 	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: front}, Text: "post in C0000DEP: hello"}); err != nil {
 		t.Fatal(err)
@@ -571,7 +571,7 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 		}
 	}
 	ctx := context.Background()
-	if err := o.c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@avyay"}, nil); err != nil {
+	if err := o.c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@bob"}, nil); err != nil {
@@ -626,7 +626,7 @@ func TestAPersonalPersistentAgentReachesOnlyItsPersonAndTheirMachines(t *testing
 	if got := said(t, o.c, mine, "tool message_slack:"); !strings.Contains(got, "messages only Ada directly") {
 		t.Fatalf("DMing Bob said %q, want it refused", got)
 	}
-	if err := send(o.c, "post in @avyay: hello"); err != nil {
+	if err := send(o.c, "post in @alex: hello"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the DM to Ada", func() bool { return len(o.posts()) == 1 })

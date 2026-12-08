@@ -4,7 +4,7 @@ description: "Commands an org adds: one TypeScript file each, run on the org's s
 icon: "puzzle-piece"
 ---
 
-A mod is a command an org adds to context-drop. It is one TypeScript file, deployed to the org's server, and it behaves like a built-in command: `cdrop <name>` runs it, agents see it as a tool, and anything with a credential can call it over HTTP. Mods run on the server, never on the org's machines, and can do only what their `can` list grants.
+A mod is a command an org adds to Context Drop. It is one TypeScript file, deployed to the org's server, and it behaves like a built-in command: `cdrop <name>` runs it, agents see it as a tool, and anything with a credential can call it over HTTP. Mods run on the server, never on the org's machines, and can do only what their `can` list grants.
 
 ```ts
 // stuck.ts
@@ -52,6 +52,7 @@ Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree
 | `call(name, input)` | Call another mod (up to 4 deep) | `call` |
 | `kv.get(key)`, `kv.set(key, value)`, `kv.cas(key, expected, value)` | The mod's own key-value store (10 MB). `cas` writes only if the key still holds `expected` (`undefined` = absent), for locks and counters. Setting `null` deletes. | `kv` |
 | `send("#channel" \| "@person" \| "slack:C/TS", text)`, `slack.read(target, options)`, `slack.api(method, args)` | The org's [Slack](/slack) workspace: post, read, and call allowed Web API methods with its bot token | `slack` |
+| `send("linear:ENG-123", text)`, `linear.read(issue, options)`, `linear.api(query, variables)` | The org's [Linear](/linear) workspace: comment on issues, read issues/comments, and run GraphQL queries | `linear` |
 | `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
 
 ## Managing mods

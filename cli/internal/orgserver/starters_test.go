@@ -15,7 +15,7 @@ func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
 	dc := o.join(&fakeMachine{name: "devbox"})
 	store := o.server.store
 	org := store.Orgs()[0]
-	if _, err := store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, "devbox", "u_avyay"); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, "devbox", "u_alex"); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -35,7 +35,7 @@ func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
 
 	// An agent on devbox starts one on the laptop: it is devbox's owner's.
 	res := start("cc-00000009")
-	if got := store.Starter(org, res.ID); got != "u_avyay" {
+	if got := store.Starter(org, res.ID); got != "u_alex" {
 		t.Fatalf("started by %q, want devbox's owner", got)
 	}
 	// An agent that was itself started from elsewhere passes on whoever started it.
@@ -54,7 +54,7 @@ func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
 
 	// A person running cdrop start themselves is the asking machine's owner, from that machine.
 	res = start("")
-	if all, _ := store.Starters(org); all[res.ID] != (Started{Person: "u_avyay", From: "devbox"}) {
+	if all, _ := store.Starters(org); all[res.ID] != (Started{Person: "u_alex", From: "devbox"}) {
 		t.Fatalf("started by %v, want devbox's owner from devbox", all[res.ID])
 	}
 
@@ -91,7 +91,7 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 	dc := o.join(&fakeMachine{name: "devbox"})
 	store := o.server.store
 	org := store.Orgs()[0]
-	if _, err := store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, "devbox", "u_avyay"); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, "devbox", "u_alex"); err != nil {
 		t.Fatal(err)
 	}
 	inPane := func(session, pane string, began time.Time) pool.Agent {
@@ -128,7 +128,7 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 		t.Fatal("the agent in the start's pane was not claimed")
 	}
 	all, _ := store.Starters(org)
-	if want := (Started{Person: "u_avyay", From: "devbox/cc-00000009"}); all["laptop/cx-0000000c"] != want || len(all) != 1 {
+	if want := (Started{Person: "u_alex", From: "devbox/cc-00000009"}); all["laptop/cx-0000000c"] != want || len(all) != 1 {
 		t.Fatalf("starters %v, want only laptop/cx-0000000c started by %v", all, want)
 	}
 	// A pending start is claimed once.
@@ -140,7 +140,7 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 	if _, err := dc.Start(context.Background(), pool.StartRequest{Machine: "laptop", Kind: "claude", Prompt: "hi"}); code(err) != "start_failed" {
 		t.Fatalf("start with a prompt: %v", err)
 	}
-	if p, _ := store.pendingStarts(org); len(p) != 1 || p[0].pane != "%3" || p[0].by != (Started{Person: "u_avyay", From: "devbox"}) {
+	if p, _ := store.pendingStarts(org); len(p) != 1 || p[0].pane != "%3" || p[0].by != (Started{Person: "u_alex", From: "devbox"}) {
 		t.Fatalf("pending after a failed start: %+v", p)
 	}
 	// Deleting the org forgets it, and who started its agents.

@@ -1,5 +1,4 @@
 {
-  "source": "dari-mono dari-backend/config: router-model-catalog.json and provider-model-mappings.json. Written by modelsgen; do not edit.",
   "providers": [
     {
       "id": "anthropic",

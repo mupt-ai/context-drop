@@ -83,7 +83,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 
 	// The agent posts as its bot: the bot's token, no borrowed name.
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	posts := fs.called("chat.postMessage")
@@ -93,20 +93,20 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 
 	// A DM to the bot, and a mention of it, reach its agent; only its own secret is accepted.
-	dm := map[string]any{"type": "message", "user": "U0000AVY", "text": "yes", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"}
+	dm := map[string]any{"type": "message", "user": "U0000ALX", "text": "yes", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"}
 	if code := o.botEvent(t, "A0000002", "signing", "E1", dm); code != http.StatusUnauthorized {
 		t.Fatalf("signed by another app: %d", code)
 	}
 	o.botEvent(t, "A0000002", "own-signing", "E2", dm)
 	waitFor(t, "the DM", func() bool { return laptop.sentCount() == 1 })
-	mention := map[string]any{"type": "app_mention", "user": "U0000AVY", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"}
+	mention := map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"}
 	o.botEvent(t, "A0000002", "own-signing", "E3", mention)
 	waitFor(t, "the mention", func() bool { return laptop.sentCount() == 2 })
 	// A reply in that thread, without a mention, reaches it too; channel chatter does not.
-	o.botEvent(t, "A0000002", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000AVY", "text": "and?", "channel": "C0000DEP",
+	o.botEvent(t, "A0000002", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000ALX", "text": "and?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000031.000000", "thread_ts": "1700000030.000000"})
 	waitFor(t, "the thread reply", func() bool { return laptop.sentCount() == 3 })
-	o.botEvent(t, "A0000002", "own-signing", "E5", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP",
+	o.botEvent(t, "A0000002", "own-signing", "E5", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000032.000000"})
 
 	// Rename, archive, restart.
@@ -136,7 +136,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 		t.Fatalf("delivered %d, want 4", laptop.sentCount())
 	}
 	// Without a bot, the agent posts through the org app again.
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "back", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	if a := fs.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-secret" {

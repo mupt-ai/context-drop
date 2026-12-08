@@ -80,8 +80,8 @@ func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 	if got := fs.auths("oauth.v2.access"); len(got) != 1 || got[0] != "Basic "+base64.StdEncoding.EncodeToString([]byte("their-cid:their-csecret")) {
 		t.Fatalf("oauth.v2.access auth %v, want the brought app", got)
 	}
-	if code := o.slackEventTo(t, "/v1/slack/events/acme", "their-signing", "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "hi",
-		"channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"}); code != http.StatusOK {
+	if code := o.slackEventTo(t, "/v1/slack/events/acme", "their-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "hi",
+		"channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"}); code != http.StatusOK {
 		t.Fatalf("event signed with the brought app's secret: %d", code)
 	}
 

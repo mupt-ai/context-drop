@@ -13,7 +13,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// Command is `context-drop persistent agent`.
+// Command is `cdrop agent`.
 func Command(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
@@ -22,7 +22,7 @@ func Command(env extensions.CLI) *cobra.Command {
 			"conversation. It reads and messages the org's agents, answers people on Slack, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
 			"what it is given: its machines, who it messages, its Slack channels, and its tools.\n\n" +
-			"Once made it is an agent like any other: `context-drop list` shows it, `read` shows what it did, and\n" +
+			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME/pi-… \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
 	}
 	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), removeCommand(env))

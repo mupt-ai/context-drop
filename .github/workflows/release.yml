@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   tag:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       publish: ${{ steps.tag.outputs.publish }}
@@ -83,7 +83,7 @@ jobs:
   release:
     needs: tag
     if: needs.tag.outputs.publish == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.tag.outputs.tag }}
 
@@ -164,7 +164,7 @@ jobs:
 
   deploy:
     needs: [tag, release]
-    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
     uses: ./.github/workflows/deploy.yml
     permissions:
       contents: read

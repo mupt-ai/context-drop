@@ -27,7 +27,7 @@ Then:
 
 ```sh
 cdrop send '#deploys' 'v2 is ready. Ship it to prod?' --wait
-cdrop send @avyay 'Which region should the new bucket go in?'
+cdrop send @alex 'Which region should the new bucket go in?'
 cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
 
@@ -82,7 +82,7 @@ cdrop slack mode auto          # answer questions right away, queue tasks (send 
 cdrop style 'Two sentences.'   # how agents write to people, for the whole org
 cdrop slack connect            # link your own Slack account, when the org is restricted
 cdrop slack status             # the workspace and linked people
-cdrop slack allow @avyay @sam  # link people, for a restricted org
+cdrop slack allow @alex @sam   # link people, for a restricted org
 cdrop slack disallow @sam
 cdrop slack read '#deploys' -n 50
 cdrop slack read slack:C0123ABCD/1700000000.000100

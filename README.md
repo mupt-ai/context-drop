@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>A lightweight CLI for running a swarm of coding agents.</strong><br>
-  Your Claude Code, Codex, Pi, and OpenCode sessions can message each other, hand each other files, and be overseen by an orchestrator agent that reads what every one of them is doing.
+  Your Claude Code, Codex, Pi, OpenCode, Muse Code, and Antigravity sessions can message each other, hand each other files, and be overseen by an orchestrator agent that reads what every one of them is doing.
 </p>
 
 <p align="center">
@@ -93,7 +93,7 @@ See the [mods guide](https://docs.contextdrop.dev/mods) and [`mods/`](mods).
 ```sh
 cdrop slack setup --name 'Acme Agents'
 cdrop send '#deploys' 'Ship v2 to prod?'
-cdrop send @avyay 'Which region for the bucket?'
+cdrop send @alex 'Which region for the bucket?'
 cdrop linear install
 cdrop send linear:ENG-123 'Fixed in #412. OK to close?'
 ```
@@ -115,6 +115,8 @@ make test     # go test ./...
 make race     # with the race detector
 ```
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for full test and contribution guidelines, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for bundled fonts and third-party marks.

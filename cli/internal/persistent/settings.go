@@ -85,7 +85,7 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		default:
 			for _, m := range in.Machines {
 				if !e.host.HasMachine(org, m) {
-					return fmt.Errorf("the org has no machine %s (`context-drop machines` lists them)", m)
+					return fmt.Errorf("the org has no machine %s (`cdrop machines` lists them)", m)
 				}
 			}
 			c.Machines = slices.Clone(in.Machines)
@@ -287,7 +287,7 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	}
 	user, person := e.host.Person(c.Org, c.Machine)
 	if in.Personal && user == "" {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `context-drop web`, or make the org's with no --personal")
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `cdrop web`, or make the org's with no --personal")
 		return
 	}
 	draft := &persistent{Name: in.Name, Personal: in.Personal, Owner: user, OwnerName: firstOf(person, c.Machine), By: c.Machine, At: time.Now().UTC()}

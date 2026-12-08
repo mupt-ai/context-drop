@@ -270,7 +270,7 @@ func TestSlackStateFromBeforeExtensionsStillWorks(t *testing.T) {
 		"orgs":           []any{map[string]any{"id": "acme", "join_token_hash": "h"}},
 		"machines":       []any{},
 		"slack_installs": []any{map[string]any{"org": "acme", "team_id": "T1", "team_name": "Acme", "bot_user_id": "U0000BOT", "token_sealed": sealed}},
-		"slack_members":  []any{map[string]any{"org": "acme", "user_id": "U0000AVY", "name": "Avyay"}},
+		"slack_members":  []any{map[string]any{"org": "acme", "user_id": "U0000ALX", "name": "Alex"}},
 		"slack_routes":   []any{map[string]any{"org": "acme", "channel": "D1", "agents": []string{"laptop/cc-00000001"}, "at": time.Now()}},
 	}
 	raw, _ := json.Marshal(old)
@@ -286,8 +286,8 @@ func TestSlackStateFromBeforeExtensionsStillWorks(t *testing.T) {
 	s := New(store, "", nil)
 	s.Extensions = append(s.Extensions, ext)
 	s.Register(http.NewServeMux())
-	if m, ok := ext.Member("acme", "U0000AVY"); !ok || m.Name != "Avyay" {
-		t.Fatalf("member %+v %v, want Avyay carried over", m, ok)
+	if m, ok := ext.Member("acme", "U0000ALX"); !ok || m.Name != "Alex" {
+		t.Fatalf("member %+v %v, want Alex carried over", m, ok)
 	}
 	if !store.HasOrg("acme") {
 		t.Fatal("org lost")
@@ -306,7 +306,7 @@ func TestSlackStateFromBeforeExtensionsStillWorks(t *testing.T) {
 	s2 := New(again, "", nil)
 	s2.Extensions = append(s2.Extensions, ext2)
 	s2.Register(http.NewServeMux())
-	if m, ok := ext2.Member("acme", "U0000AVY"); !ok || m.Name != "Avyay" || len(again.Orgs()) != 1 {
+	if m, ok := ext2.Member("acme", "U0000ALX"); !ok || m.Name != "Alex" || len(again.Orgs()) != 1 {
 		t.Fatalf("after restart: member %+v %v, orgs %v", m, ok, again.Orgs())
 	}
 }
