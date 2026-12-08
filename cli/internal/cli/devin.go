@@ -2,8 +2,10 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	"contextdrop.dev/context-drop/internal/devin"
@@ -20,7 +22,9 @@ func newDevinCommand() *cobra.Command {
 		Long: "Context Drop starts sessions on Devin's cloud through Devin's API, and lists, reads, messages, and\n" +
 			"stops them like any agent: `cdrop start devin --prompt \"...\"` prints its ID (dv-...), and\n" +
 			"`cdrop send dv-... \"...\"` messages it. Each session uses ACUs on the Devin org.\n\n" +
-			"`cdrop devin login` keeps the key it does that with.",
+			"With the Devin CLI installed and signed in (`devin auth login`) that is all it needs: it talks to Devin's cloud\n" +
+			"through `devin acp --cloud`, as you, and no key reaches Context Drop. `cdrop devin login` keeps an API key\n" +
+			"instead, which is used first when there is one.",
 	}
 	cmd.AddCommand(newDevinLoginCommand(), newDevinStatusCommand())
 	return cmd
@@ -70,7 +74,7 @@ func newDevinLoginCommand() *cobra.Command {
 func newDevinStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "Say which Devin org sessions start in, and check its key",
+		Short: "Say how Devin sessions are reached, and check that it works",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home, err := localhome.Root()
@@ -78,13 +82,24 @@ func newDevinStatusCommand() *cobra.Command {
 				return err
 			}
 			creds, err := devin.LoadCredentials(home, os.Getenv)
-			if err != nil {
+			if err == nil {
+				if err := devin.New(creds).Check(cmd.Context()); err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Devin org %s: the API key works.\n", creds.OrgID)
+				return nil
+			}
+			if !errors.Is(err, devin.ErrNoCredentials) {
 				return err
 			}
-			if err := devin.New(creds).Check(cmd.Context()); err != nil {
-				return err
+			bin, lookErr := exec.LookPath("devin")
+			if lookErr != nil {
+				return devin.ErrNoCredentials
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Devin org %s: the key works.\n", creds.OrgID)
+			if _, err := (&devin.CLI{Bin: bin}).Statuses(cmd.Context(), nil); err != nil {
+				return fmt.Errorf("the Devin CLI (%s) could not reach Devin's cloud; sign in with `devin auth login`: %w", bin, err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "No API key set up; sessions go through the Devin CLI (%s) and its login, and it reaches Devin's cloud.\n", bin)
 			return nil
 		},
 	}
