@@ -24,6 +24,9 @@ type webAgent struct {
 	// owner removes anyone's.
 	CanEdit   bool `json:"can_edit"`
 	CanRemove bool `json:"can_remove"`
+	// CanMessage is whether they may message it from the console: anyone in the org, or for one that
+	// hears only from its person, that person.
+	CanMessage bool `json:"can_message"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as its Slack bot.
 	Sources []extensions.AgentSource `json:"sources"`
@@ -61,11 +64,12 @@ type webProvider struct {
 	Models []webModel `json:"models"`
 }
 
-// webModel is a model as the console offers it: its name, and what it costs, as `agent create` says it.
+// webModel is a model as the console offers it: its name, and what it costs per million tokens in and out.
 type webModel struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Price string `json:"price,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	In   string `json:"in,omitempty"`
+	Out  string `json:"out,omitempty"`
 }
 
 // webProviders are the providers `agent create` offers, from the same catalog.
@@ -74,8 +78,7 @@ func webProviders() []webProvider {
 	for _, p := range providerChoices {
 		models := make([]webModel, 0, len(p.models))
 		for _, m := range p.models {
-			_, price, _ := strings.Cut(m.name, "  (")
-			models = append(models, webModel{ID: m.id, Name: m.short(), Price: strings.TrimSuffix(price, ")")})
+			models = append(models, webModel{ID: m.id, Name: m.short(), In: m.in, Out: m.out})
 		}
 		out = append(out, webProvider{ID: p.id, Name: p.name, Models: models})
 	}
@@ -89,6 +92,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
 	mux.HandleFunc("DELETE /api/agents/{name}", h.Web(e.handleWebRemove))
 	mux.HandleFunc("POST /api/agents/{name}/apps/{kind}", h.Web(e.handleWebAddApp))
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
+	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
 }
 
 // mayEdit reports whether a person in the console may change a persistent agent: its own person, or for
@@ -109,8 +113,14 @@ func mayRemove(c extensions.WebCaller, a persistent) bool {
 	return mayEdit(c, a) || (c.UserID != "" && c.Owner)
 }
 
+// mayMessage reports whether a person in the console may message a persistent agent: anyone in the org,
+// unless it hears only from its person.
+func mayMessage(c extensions.WebCaller, a persistent) bool {
+	return c.UserID != "" && (a.People != PeopleOwner || a.Owner == c.UserID)
+}
+
 func (e *Ext) webAgent(r *http.Request, c extensions.WebCaller, a persistent) webAgent {
-	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a),
+	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
 		Sources: e.host.Sources(r.Context(), c.Org, AgentID(c.Org, a.Name)), StartsOn: e.host.StartsOn(c.Org, e.toolCaller(c.Org, a))}
 }
 
@@ -298,4 +308,37 @@ func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c extensions.Web
 		return
 	}
 	extensions.WriteJSON(w, http.StatusOK, e.webAgent(r, c, cur))
+}
+
+// handleWebMessage gives a persistent agent a message from the person in the console, which it takes like
+// one from Slack. Its answer is in its conversation, which the console shows beside the box it was typed in.
+func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok {
+		return
+	}
+	if !mayMessage(c, cur) {
+		who := "people in " + c.Org
+		if cur.People == PeopleOwner {
+			who = firstOf(cur.OwnerName, "its person")
+		}
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("the persistent agent %s takes messages only from %s", cur.Name, who))
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		bad(w, "the message is empty")
+		return
+	}
+	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes.
+	if perr := e.host.Deliver(r.Context(), c.Org, AgentID(c.Org, cur.Name), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
+		extensions.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
+		return
+	}
+	extensions.WriteJSON(w, http.StatusAccepted, map[string]string{"sent": cur.Name})
 }

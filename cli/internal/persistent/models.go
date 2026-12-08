@@ -15,8 +15,9 @@ import (
 //go:embed models.json
 var modelsJSON []byte
 
-// modelChoice is a model as the wizard offers it: how it reads on the page, and the ID its provider takes.
-type modelChoice struct{ name, id string }
+// modelChoice is a model as the wizard offers it: how it reads on the page, and the ID its provider takes;
+// in and out are its price per million tokens, where the catalog has one.
+type modelChoice struct{ name, id, in, out string }
 
 // short is the model's name without its price.
 func (m modelChoice) short() string {
@@ -54,7 +55,8 @@ func loadProviderChoices() []providerChoice {
 		choice := providerChoice{name: p.Name, id: p.ID}
 		def, listed := defaultModels[p.ID], false
 		for _, m := range p.Models {
-			c := modelChoice{name: fmt.Sprintf("%s  (%s in, %s out per million tokens)", m.Name, dollars(m.Input), dollars(m.Output)), id: m.ID}
+			in, out := dollars(m.Input), dollars(m.Output)
+			c := modelChoice{name: fmt.Sprintf("%s  (%s in, %s out per million tokens)", m.Name, in, out), id: m.ID, in: in, out: out}
 			if m.ID == def {
 				// The provider's usual model leads.
 				choice.models, listed = append([]modelChoice{c}, choice.models...), true
