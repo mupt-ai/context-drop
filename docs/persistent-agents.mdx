@@ -108,7 +108,7 @@ cdrop agent create ops --start-here             # make it, and let it start agen
 
 **In which session.** The agent opens in a new window (a tab in herdr) of one of the multiplexer's sessions, and types into nothing that is already there. The persistent agent may name the session, by its label or ID: `list_sessions` gives a machine's, to an agent that machine lets start agents and to nobody else, and a session that does not exist is refused with the names of the ones that do, never made. With none named the machine picks, as [`cdrop start`](/cli#cdrop-start-agent---cwd-dir---in-tmuxherdrrexdesktopt3conductor---session-s---window-w---pane-p---name-name---command-cmd---prompt-text---wait---trust---share----agent_args) does: in Rex, the session labelled like the folder the agent starts in (or a folder above it, or its git worktree's repository), else the session `context-drop`; in tmux, `context-drop`; both made when missing. Either way `start_agent` answers with the session the agent opened in.
 
-It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent` takes the tools away.
+It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent,list_sessions` takes the tools away.
 
 ## Commands
 

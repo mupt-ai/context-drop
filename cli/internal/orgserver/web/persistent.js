@@ -11,7 +11,7 @@
   const TOOLS = {
     message_slack: "Post on Slack", read_slack: "Read Slack", list_agents: "List Agents", read_agent: "Read an Agent",
     message_agent: "Message an Agent", ask_agent: "Ask About an Agent", start_agent: "Start Agents", stop_agent: "Stop Agents",
-    agent_messages: "Read Messages Between Agents", message_linear: "Comment on Linear", read_linear: "Read Linear",
+    list_sessions: "List a Machine's Sessions", agent_messages: "Read Messages Between Agents", message_linear: "Comment on Linear", read_linear: "Read Linear",
     list_mods: "List Mods", call_mod: "Run Mods", bash: "Run Commands on Its Computer", read: "Read Files on Its Computer",
     write: "Write Files on Its Computer", edit: "Edit Files on Its Computer",
   };
