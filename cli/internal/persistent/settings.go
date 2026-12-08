@@ -282,48 +282,62 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	if !extensions.Decode(w, r, &in) {
 		return
 	}
-	// A server with no worker runs none: say so before asking for keys it would have no use for.
-	if e.off() {
-		noWorker(w)
-		return
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	if !persistentName.MatchString(in.Name) || !pool.ValidMachineName(Machine(in.Name)) {
-		bad(w, "a persistent agent's name is lowercase letters, digits, and dashes, like ops or sam")
-		return
-	}
-	if cur, err := e.get(c.Org, in.Name); err == nil {
-		extensions.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a persistent agent named %s already (%s); change it with `cdrop agent edit %s`", in.Name, AgentID(c.Org, cur.Name), in.Name))
-		return
-	} else if !errors.Is(err, errNoAgent) {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
-	}
 	user, person := e.host.Person(c.Org, c.Machine)
 	if in.Personal && user == "" {
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `cdrop web`, or make the org's with no --personal")
 		return
 	}
-	draft := &persistent{Name: in.Name, Personal: in.Personal, Owner: user, OwnerName: firstOf(person, c.Machine), By: c.Machine, At: time.Now().UTC()}
-	if err := e.apply(c.Org, draft, in, true); err != nil {
+	in.Name = strings.TrimSpace(in.Name)
+	by := maker{user: user, name: firstOf(person, c.Machine), by: c.Machine}
+	if e.create(w, r, c.Org, in, by, func(draft persistent) bool { return e.mayChange(w, r, c, draft, "create", in) }) {
+		e.answer(w, c.Org, in.Name)
+	}
+}
+
+// maker is who makes a persistent agent: the person it is made by, and for when it is personal, by their
+// ID and name, and what the activity log calls whoever asked, a machine or a person.
+type maker struct{ user, name, by string }
+
+// create makes a persistent agent with in for m, once allowed says whoever asks may. It reports whether
+// it did; when not, it has answered the request.
+func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Settings, m maker, allowed func(draft persistent) bool) bool {
+	// A server with no worker runs none: say so before asking for keys it would have no use for.
+	if e.off() {
+		noWorker(w)
+		return false
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if !persistentName.MatchString(in.Name) || !pool.ValidMachineName(Machine(in.Name)) {
+		bad(w, "a persistent agent's name is lowercase letters, digits, and dashes, like ops or sam")
+		return false
+	}
+	if cur, err := e.get(org, in.Name); err == nil {
+		extensions.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a persistent agent named %s already (%s); change it with `cdrop agent edit %s`", in.Name, AgentID(org, cur.Name), in.Name))
+		return false
+	} else if !errors.Is(err, errNoAgent) {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return false
+	}
+	draft := &persistent{Name: in.Name, Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
+	if err := e.apply(org, draft, in, true); err != nil {
 		refused(w, err)
-		return
+		return false
 	}
 	if !e.computerKeyWorks(w, r, in) {
-		return
+		return false
 	}
-	if !e.mayChange(w, r, c, *draft, "create", in) {
-		return
+	if !allowed(*draft) {
+		return false
 	}
-	model, sealed, ok := e.model(w, r, c.Org, in.Name, in, persistent{})
+	model, sealed, ok := e.model(w, r, org, in.Name, in, persistent{})
 	if !ok {
-		return
+		return false
 	}
 	draft.KeySealed = sealed
 	if sealed != "" {
 		draft.Model = model
 	}
-	err := e.change(c.Org, func(st *orgState) error {
+	err := e.change(org, func(st *orgState) error {
 		if st.Agents[in.Name] != nil {
 			return fmt.Errorf("the org has a persistent agent named %s already", in.Name)
 		}
@@ -341,14 +355,14 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	})
 	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
+		return false
 	}
-	e.forget(c.Org)
-	e.host.Connection(r, c.Org, c.Machine, "Persistent agent "+in.Name, model.Provider+" "+model.Model, true)
-	e.host.Log().Info("persistent agent made", "org", c.Org, "agent", in.Name, "personal", in.Personal, "by", c.Machine)
+	e.forget(org)
+	e.host.Connection(r, org, m.by, "Persistent agent "+in.Name, model.Provider+" "+model.Model, true)
+	e.host.Log().Info("persistent agent made", "org", org, "agent", in.Name, "personal", in.Personal, "by", m.by)
 	e.wake()
-	e.waitRunning(r.Context(), c.Org, in.Name, 5*time.Second)
-	e.answer(w, c.Org, in.Name)
+	e.waitRunning(r.Context(), org, in.Name, 5*time.Second)
+	return true
 }
 
 func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -367,21 +381,29 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	if e.edit(w, r, c.Org, cur, in, func() bool { return e.mayChange(w, r, c, cur, "edit", in) }) {
+		e.answer(w, c.Org, in.Name)
+	}
+}
+
+// edit changes cur, one of the org's persistent agents, by in, once allowed says whoever asks may. It
+// reports whether it did; when not, it has answered the request.
+func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persistent, in Settings, allowed func() bool) bool {
 	draft := cur
 	draft.Denied, draft.Machines, draft.Channels = slices.Clone(cur.Denied), slices.Clone(cur.Machines), slices.Clone(cur.Channels)
-	if err := e.apply(c.Org, &draft, in, false); err != nil {
+	if err := e.apply(org, &draft, in, false); err != nil {
 		refused(w, err)
-		return
+		return false
 	}
 	if !e.computerKeyWorks(w, r, in) {
-		return
+		return false
 	}
-	if !e.mayChange(w, r, c, cur, "edit", in) {
-		return
+	if !allowed() {
+		return false
 	}
-	model, sealed, ok := e.model(w, r, c.Org, in.Name, in, cur)
+	model, sealed, ok := e.model(w, r, org, cur.Name, in, cur)
 	if !ok {
-		return
+		return false
 	}
 	// The same E2B key given again seals differently each time, and is no move to another account.
 	if draft.E2BSealed != cur.E2BSealed && cur.E2BSealed != "" {
@@ -393,7 +415,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	}
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
-	err = e.update(c.Org, in.Name, func(ch *persistent) error {
+	err := e.update(org, cur.Name, func(ch *persistent) error {
 		pending, convos, failed := ch.Pending, ch.Convos, ch.Failed
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		*ch = draft
@@ -406,22 +428,22 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		return nil
 	})
 	if err == nil && drop {
-		e.throwAway(c.Org, cur)
+		e.throwAway(org, cur)
 	}
 	if err == nil && draft.Front {
-		err = e.change(c.Org, func(st *orgState) error {
+		err = e.change(org, func(st *orgState) error {
 			for n, o := range st.Agents {
-				o.Front = n == in.Name
+				o.Front = n == cur.Name
 			}
 			return nil
 		})
 	}
 	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
-		return
+		return false
 	}
-	e.forget(c.Org)
-	e.answer(w, c.Org, in.Name)
+	e.forget(org)
+	return true
 }
 
 func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensions.Caller) {

@@ -290,18 +290,7 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		}
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}
-	// Slack makes and changes an app only with the org's configuration token. One it refuses is renewed
-	// and the change made again; one it will not renew is forgotten, and the answer says how to give another.
-	renewing := func(do func() error) error {
-		err := do()
-		if !refused(err) {
-			return err
-		}
-		if _, rerr := e.token(ctx, c.Org, true); rerr != nil {
-			return rerr
-		}
-		return do()
-	}
+	renewing := func(do func() error) error { return e.renewing(ctx, c.Org, do) }
 	var err error
 	var views []BotView
 	switch in.Op {
@@ -344,6 +333,86 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		}
 	}
 	extensions.WriteJSON(w, http.StatusOK, out)
+}
+
+// renewing makes a change to one of the org's apps at Slack, which takes the org's configuration token.
+// One Slack refuses is renewed and the change made again; one it will not renew is forgotten, and the
+// error says how to give another.
+func (e *Ext) renewing(ctx context.Context, org string, do func() error) error {
+	err := do()
+	if !refused(err) {
+		return err
+	}
+	if _, rerr := e.token(ctx, org, true); rerr != nil {
+		return rerr
+	}
+	return do()
+}
+
+// Apps implements extensions.Source: an agent's apps on Slack are its bots, which the org makes once it
+// has an app of its own.
+func (e *Ext) Apps(_ context.Context, org, agent string) extensions.AgentSource {
+	out := extensions.AgentSource{Title: "Slack", Setup: "cdrop slack setup"}
+	st, err := e.get(org)
+	if err != nil {
+		return out
+	}
+	if out.Ready = st.BotConfig != nil; out.Ready {
+		out.Setup = ""
+	}
+	for _, b := range st.Bots {
+		if b.Agent == agent && !b.Archived {
+			out.Apps = append(out.Apps, appOf(e.view(org, b, false)))
+		}
+	}
+	return out
+}
+
+func appOf(v BotView) extensions.App {
+	return extensions.App{Name: v.Name, Installed: v.Installed, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL}
+}
+
+// AddApp implements extensions.Source: it makes the agent a bot, as `slack bots create` does.
+func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensions.App, error) {
+	var v BotView
+	err := e.renewing(ctx, org, func() (err error) {
+		v, err = e.createBot(ctx, extensions.NewCaller(org, by, "", nil), BotsRequest{Name: name, Agent: agent})
+		return err
+	})
+	return appOf(v), err
+}
+
+// RemoveApps implements extensions.Source: it deletes the agent's bots, as `slack bots delete` does.
+func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
+	st, err := e.get(org)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, b := range st.Bots {
+		if b.Agent == agent {
+			errs = append(errs, e.renewing(ctx, org, func() error { return e.deleteBot(ctx, org, b.AppID, false) }))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Places implements extensions.Source: the places an agent is given on Slack are channels, named as
+// "#deploys" or by ID.
+func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
+	cl, _, perr := e.client(org)
+	if perr != nil {
+		return nil, perr
+	}
+	ids := make([]string, 0, len(names))
+	for _, name := range names {
+		id, err := e.findChannel(ctx, cl, org, name)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // keepConfig trades a configuration token's refresh token for a fresh pair, which proves it works and

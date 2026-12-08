@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -86,6 +87,20 @@ func (h host) Authed(fn func(http.ResponseWriter, *http.Request, extensions.Call
 	return h.s.authed(func(w http.ResponseWriter, r *http.Request, c caller) { fn(w, r, c.ext()) })
 }
 
+func (h host) Web(fn func(http.ResponseWriter, *http.Request, extensions.WebCaller)) http.HandlerFunc {
+	return h.s.webAPI(signedIn, func(w http.ResponseWriter, r *http.Request, c webCaller) {
+		org, role, ok := h.s.webOrg(w, r, c)
+		if !ok {
+			return
+		}
+		out := extensions.WebCaller{Org: org, Machine: c.machine, Owner: role == roleOwner}
+		if c.user != nil {
+			out.UserID, out.Name = c.user.ID, c.user.Name
+		}
+		fn(w, r, out)
+	})
+}
+
 func (h host) Approved(w http.ResponseWriter, r *http.Request, c extensions.Caller, action, what string) bool {
 	return h.s.approved(w, r, c.Org, c.Machine, change{action: action, binding: hash(what)})
 }
@@ -148,6 +163,61 @@ func (h host) Connection(r *http.Request, org, by, name, workspace string, conne
 		e.Event, e.Detail = evConnected, workspace
 	}
 	h.s.record(r, org, e)
+}
+
+func (h host) Changed(r *http.Request, org, by, what string) {
+	h.s.record(r, org, Event{Event: evChanged, Actor: by, Target: what})
+}
+
+func (h host) Sources(ctx context.Context, org, agent string) []extensions.AgentSource {
+	out := []extensions.AgentSource{}
+	for _, e := range h.s.Extensions {
+		if src, ok := e.(extensions.Source); ok {
+			at := src.Apps(ctx, org, agent)
+			at.Kind = e.Name()
+			if at.Apps == nil {
+				at.Apps = []extensions.App{}
+			}
+			out = append(out, at)
+		}
+	}
+	return out
+}
+
+// source is the extension named kind that persistent agents hear people through.
+func (h host) source(kind string) (extensions.Source, error) {
+	for _, e := range h.s.Extensions {
+		if src, ok := e.(extensions.Source); ok && e.Name() == kind {
+			return src, nil
+		}
+	}
+	return nil, fmt.Errorf("this server reaches nobody on %s", kind)
+}
+
+func (h host) AddApp(ctx context.Context, kind, org, by, agent, name string) (extensions.App, error) {
+	src, err := h.source(kind)
+	if err != nil {
+		return extensions.App{}, err
+	}
+	return src.AddApp(ctx, org, by, agent, name)
+}
+
+func (h host) RemoveApps(ctx context.Context, kind, org, agent string) error {
+	var errs []error
+	for _, e := range h.s.Extensions {
+		if src, ok := e.(extensions.Source); ok && (kind == "" || e.Name() == kind) {
+			errs = append(errs, src.RemoveApps(ctx, org, agent))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (h host) Places(ctx context.Context, kind, org string, names []string) ([]string, error) {
+	src, err := h.source(kind)
+	if err != nil {
+		return nil, err
+	}
+	return src.Places(ctx, org, names)
 }
 
 func (h host) HasOrg(org string) bool  { return h.s.store.HasOrg(org) }

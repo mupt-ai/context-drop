@@ -120,6 +120,24 @@ cdrop agent remove NAME --forget   # deletes it
 
 Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `cdrop list`. `read` shows what it did, and `send` messages it.
 
+## In the console
+
+Everything `cdrop agent` does, the console does too. **Persistent Agents** lists the org's agents, and **New Agent** makes one: an owner the org's, anyone one of their own. Each agent has a page of its own, with a tab for each part of it. Everyone in the org sees each agent and what it was given. Whoever an agent belongs to changes it there, with nothing to approve: an owner the org's, and a person their own.
+
+| Tab | What it holds | At a terminal |
+| --- | --- | --- |
+| Overview | Whom it works for, how it is doing, and removing it | `agent list`, `agent remove` |
+| Prompt | What it is told to do and be | `--prompt`, `--prompt-file` |
+| Model | Its provider and model, and the API key for it. A new model or key is tried before it is kept, and the key is sealed and never shown again | `--provider`, `--model`, `--base-url`, `--key` |
+| Computer | The E2B account its computer is on | `--e2b-key` |
+| Slack | Its bot (made, installed in the workspace, removed), whether it is the org's front agent, and the channels it was given, by name | `cdrop slack bots`, `--front`, `--channels` |
+| Access | Who it messages and hears from, the machines whose agents it reads and messages, and the machines that let it start agents | `--people`, `--machines` |
+| Tools | Each tool, given or taken away | `--allow`, `--deny` |
+
+Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
+
+One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop agent start-here` run on it. The Access tab shows the machines that have.
+
 ## What it keeps
 
 A persistent agent runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the persistent agent, each request to its model, and each tool call and result. Nothing a persistent agent needs lives anywhere else.
