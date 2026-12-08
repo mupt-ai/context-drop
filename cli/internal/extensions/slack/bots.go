@@ -879,7 +879,12 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		notice(b.Name + " has no agent yet. `cdrop slack bots restart \"" + b.Name + "\" --agent <id>` gives it one.")
 		return
 	}
+	// A DM at the top is answered at the top, as through the org's app; a reply in a thread stays in it,
+	// and a channel message is answered in a thread under it.
 	replyRef := ref(ev.Channel, root)
+	if dm && !threaded {
+		replyRef = ref(ev.Channel, "")
+	}
 	where := "a DM with " + b.Name
 	switch {
 	case dm:
@@ -888,16 +893,27 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	default:
 		where = "a thread you are in, in <#" + ev.Channel + ">"
 	}
-	text := strings.TrimSpace(strings.ReplaceAll(ev.Text, mention, "@"+b.Name))
+	shown := ev
+	shown.Text = strings.TrimSpace(strings.ReplaceAll(ev.Text, mention, "@"+b.Name))
 	// Every agent in a thread hears every reply there; one addressed to someone else says so. A DM is
 	// said to the agent, whoever it names.
+	note := ""
 	if !dm {
-		if note := e.elsewhere(ctx, cl, org, ev.Text, b.BotUserID); note != "" {
+		note = e.elsewhere(ctx, cl, org, ev.Text, b.BotUserID)
+	}
+	var msg string
+	if e.host.AsApp(org, b.Agent) {
+		// A persistent agent answers with its own tools, not a command: it is given what they take, as
+		// through the org's app, so a DM at the top comes with no thread to answer in.
+		msg = frontText(member, "", note, shown)
+	} else {
+		text := shown.Text
+		if note != "" {
 			text += "\n\n" + note
 		}
+		msg = fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
+			member.Name, where, text, replyLine(replyRef, dm && !threaded, ev))
 	}
-	msg := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
-		member.Name, where, text, replyRef)
 	msg = pool.WithStyle(msg, e.host.Style(org))
 	if !dm {
 		if err := e.botRoute(org, appID, ev.Channel, root, b.Agent); err != nil {

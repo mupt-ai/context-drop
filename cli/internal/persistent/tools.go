@@ -236,7 +236,7 @@ func slackTarget(to, thread string) (string, error) {
 	return "", fmt.Errorf("%s is not a Slack channel ID, user ID, #channel, or @person", to)
 }
 
-// sent says where a message went, so the next one can go to the same thread.
+// sent says where a message went, so the next one can go to the same conversation.
 func sent(res pool.SendResponse) (string, error) {
 	if len(res.Results) == 0 {
 		return "sent", nil
@@ -246,6 +246,10 @@ func sent(res pool.SendResponse) (string, error) {
 		return "", errors.New(r.Error.Message)
 	}
 	if m := slackRef.FindStringSubmatch(r.ID); m != nil {
+		if strings.HasPrefix(m[1], "D") && m[2] != "" && m[2] == r.TS {
+			// A post at the top of a DM: the next one goes there too, not into a thread under this one.
+			return "sent to channel " + m[1] + ", at the top of the DM", nil
+		}
 		if m[2] != "" {
 			return "sent to channel " + m[1] + ", thread " + m[2], nil
 		}
