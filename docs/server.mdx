@@ -4,7 +4,7 @@ description: "Run your own server: one binary, no database to run."
 icon: "server"
 ---
 
-The Context Drop server is a self-hosted TTL file store. It exposes health checks, one optionally authenticated upload endpoint, and opaque public download URLs. It has no chains, machine pairing, inboxes, handoffs, listing, pull, or delete APIs.
+The Context Drop server coordinates orgs of coding agents across machines (listing, reading, messaging, starting/stopping, mods, Slack/Linear extensions, persistent agents, and the web console) and serves expiring TTL file drops.
 
 ## Self-host in a minute
 
@@ -89,7 +89,7 @@ The GCS backend uses normal Google Cloud authentication. Put production deployme
 ## Docker
 
 ```sh
-docker build -t context-drop-server .
+docker build -t context-drop-server cli
 docker run --rm -p 8080:8080 \
   -e CONTEXT_DROP_UPLOAD_TOKEN='replace-with-a-long-random-secret' \
   -e CONTEXT_DROP_STORAGE=local \
@@ -128,7 +128,7 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | no | unset, `base` | An [E2B](https://e2b.dev) account for persistent agents' computers, for orgs that bring no E2B key, and the template they are made from. |
 | `CONTEXT_DROP_TOKEN_KEY` | with Postgres or GCS | `token.key` beside the SQLite database | Seals the apps and tokens [extensions](/extensions) store; changing it disconnects every org. A server on its own disk makes one on first start (back it up with the database); with Postgres or GCS backups, unset turns Slack and Linear off. `CONTEXT_DROP_SLACK_KEY` is its older name. |
 | `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | for the Linear app | unset | The [Linear](/linear) OAuth app; without it, orgs connect Linear with an API key. |
-| `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](/slack#a-shared-app) for every org. Without it, orgs make their own with `slack setup`. |
+| `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](/slack#a-shared-app-being-retired), for orgs that installed it before each had its own. No org installs it new: each makes its own with `slack setup`. |
 | `CONTEXT_DROP_SLACK_CLIENT_SECRET` | with the client ID | — | The shared app's client secret. |
 | `CONTEXT_DROP_SLACK_SIGNING_SECRET` | with the client ID | — | Verifies events the shared app sends to `/v1/slack/events`. |
 | `OPENAI_API_KEY` | no | — | Gives the server a small OpenAI model. Slack's `auto` mode (`slack mode auto`) uses it, through the Decisions API, to tell questions from tasks, and the server names machines' agents with it for what they are doing (machines send it the start and end of each agent's transcript). Without it, auto mode queues every message, and each machine names its agents with its own agent program. |
@@ -138,7 +138,7 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_GITHUB_URL`, `CONTEXT_DROP_GITHUB_API_URL` | for GitHub Enterprise Server | github.com | The GitHub to sign in at: `https://HOST` and `https://HOST/api/v3`. |
 | `CONTEXT_DROP_TAILSCALE` | no | unset | `true` runs the server [inside your Tailscale network](#on-a-tailnet). It changes two defaults: `CONTEXT_DROP_ADDR` becomes `127.0.0.1:8080`, and `CONTEXT_DROP_BASE_URL` the server's address in the tailnet. |
 | `TS_AUTHKEY` | no | unset | The auth key the server joins the tailnet with, the first time. Unset, it logs a link to open instead. |
-| `CONTEXT_DROP_TAILSCALE_HOSTNAME` | no | `cdrop` | The server's name in the tailnet. The CLI finds a server by the default name; one renamed takes `--server`. |
+| `CONTEXT_DROP_TAILSCALE_HOSTNAME` | no | `context-drop` | The server's name in the tailnet. The CLI finds a server by the default name; one renamed takes `--server`. |
 | `CONTEXT_DROP_TAILSCALE_DIR` | no | `<data dir>/tailscale` | The server's tailnet device keys. Keep it with the database: without it, a restart is a new device. |
 | `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` | no | unset | `true` takes orgs' people only from the [tailnet policy's grants](#people-from-the-tailnet-policy). |
 | `CONTEXT_DROP_TAILSCALE_FUNNEL` | for Slack and Linear | unset | `true` also serves [Slack's and Linear's webhooks](#slack-and-linear-on-a-tailnet), and nothing else, to the internet through Tailscale Funnel. |
@@ -271,10 +271,6 @@ Slack and Linear deliver webhooks from the internet, which cannot reach a tailne
 
 Moving a server that already has orgs into a tailnet changes its address, so its machines join again (`cdrop leave`, then `setup`). Until they do, their old credentials work from any device on the tailnet and from nowhere else.
 
-## contextdrop.dev
+## Deploying on Google Cloud
 
-`https://contextdrop.dev` runs on Cloud Run (service `context-drop` in GCP project `context-drop`, us-central1, 1–2 servers, and a service `context-drop-agents-worker` that runs [persistent agents](/persistent-agents#the-worker) on pi-durable, which only the server may call) with its state in Cloud SQL Postgres (`context-drop:us-central1:context-drop`, daily backups and point-in-time recovery). Servers share everything through the database, including which machine is connected to which server; a call for a machine on another server is relayed through Postgres. Drops are stored in the `context-drop-prod` bucket. A deploy is a release: running the Release workflow from main (`gh workflow run release.yml`) tags main with the next version, publishes the CLI and then runs `deploy.yml`, which builds the server and worker images and applies [`deploy/terraform`](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) as the `github-actions-deploy` service account through Workload Identity Federation. Pushing a `v*` tag on main yourself does the same for that tag. Run the Release workflow again on a main that is already tagged to redeploy it, or run `terraform plan` and `apply` there from your machine. DNS for contextdrop.dev and console.contextdrop.dev points at the service's domain mappings; the console is the dashboard and contextdrop.dev the home page and API.
-
-Terraform deploys the image with the settings in `deploy/terraform/main.tf` and the secrets from Secret Manager that exist: `context-drop-database-url` and `context-drop-admin-token`, plus the token key (`context-drop-slack-key`), the OpenAI key (`context-drop-openai-key`, passed as `OPENAI_API_KEY`), the shared Slack app's secrets (`context-drop-slack-client-id`, `-client-secret`, `-signing-secret`), Linear secrets (`context-drop-linear-client-id`, `-client-secret`, `-webhook-secret`), and the [sign-in](#sign-in) apps (`context-drop-github-client-id`, `-github-client-secret`, `context-drop-google-client-id`, `-google-client-secret`) when they exist. The token key turns on [Slack](/slack) (orgs make their own apps) and [Linear](/linear). A deploy moves daemons to the new revision as their connections end; they reconnect on their own. Logs: `gcloud run services logs read cdrop --project cdrop --region us-central1`.
-
-The `dari` org's join token is in Secret Manager as `context-drop-join-dari`.
+The repository includes a Terraform configuration in [`deploy/terraform`](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) that runs the server on Cloud Run backed by Cloud SQL (Postgres) and a GCS bucket for drops and console photos, with an optional internal Cloud Run service for the [persistent agents worker](/persistent-agents#the-worker). Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup and variables.

@@ -53,8 +53,8 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 	"brief it fully, and ask your user before starting an agent they did not ask for. stop the agents you started once their " +
 	"work is done. upload shares a file by a link that expires.\n\n" +
 	"A mod is a command someone in the org wrote and deployed with `cdrop deploy`, live for every agent in the org as a tool " +
-	"here; mods lists them. If a mod would make communicating or coordinating easier, suggest it to your user and write it " +
-	"with them, and ask before you run `cdrop deploy`: a deploy reaches the whole org."
+	"here; mods lists them. Use an existing mod if it would make coordination easier. If none fits and a new mod would help, " +
+	"suggest it to your user and write it with them. Ask before you run `cdrop deploy`: a deploy reaches the whole org."
 
 type mcpServer struct {
 	client pool.Client
@@ -168,7 +168,7 @@ var builtinTools = []map[string]any{
 			"cwd":     map[string]any{"type": "string", "description": "absolute directory to start it in (default: this session's; on another machine, its home folder)"},
 			"prompt":  map[string]any{"type": "string", "description": "its first message: the whole briefing"},
 			"machine": map[string]any{"type": "string", "description": "start it on this machine of the org instead of here"},
-			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"dari {agent}\"; leave out for the machine's own"}}}},
+			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"}}}},
 	{"name": "stop", "description": "Stop an agent, on this machine or by its org ID on another that lets this one start agents there. Stop the agents you started once their work is done; leave anyone else's alone unless your user asks. " +
 		"One that is working or blocked, and your own session, are refused unless force is set.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{

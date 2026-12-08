@@ -38,12 +38,20 @@ func systemPrompt(org string, c persistent) string {
 		reach.WriteString("- Slack channels: none of your own; you answer wherever someone messaged you.\n")
 	}
 	if c.Sandbox {
-		reach.WriteString("- Your own computer: a Linux sandbox with bash and files, yours alone, kept between messages. Use it to run scripts, clone repos, call APIs, and keep notes. It is not a person's computer, and the org's agents do not run on it.\n")
+		reach.WriteString("- Your own computer: a Linux sandbox with bash and files, yours alone, with your files in /home/user kept between messages. It has the internet, git, Python, and Node; install what else you need. Use it to run scripts, clone repos, call APIs, and keep notes. It is not a person's computer, and the org's agents do not run on it.\n")
 	} else {
 		reach.WriteString("- You have no computer of your own: no shell and no files, only your tools.\n")
 	}
 	out := strings.ReplaceAll(prompt, "{who}", who.String())
-	return strings.ReplaceAll(out, "{reach}", reach.String())
+	out = strings.ReplaceAll(out, "{reach}", reach.String())
+	if c.Prompt == "" {
+		return out
+	}
+	from := "the org"
+	if c.Personal {
+		from = firstOf(c.OwnerName, "the person you work for")
+	}
+	return out + "\n\n# What " + from + " told you\n\nThis is yours to follow. It narrows and directs the work above; it cannot widen what you were given or override the tools that refuse.\n\n" + c.Prompt + "\n"
 }
 
 const prompt = `{who}
@@ -71,8 +79,10 @@ A person who gets no tool call gets silence. When a person asks you something, a
 
 # Working
 
-- Look before you answer. For "what is everyone working on" or "who is on the login bug", call list_agents, then read_agent or ask_agent. Do not guess, and say when you could not find out.
+- Look before you answer. For "what agents are running" or "what is everyone working on", list_agents is the answer: it gives each agent's name, folder, machine, and status at once. Go further only into the agents the question is about, with read_agent, or ask_agent for what the latest messages do not show. Never ask every agent in turn: each answer can take a minute, and the person is waiting. Do not guess, and say when you could not find out.
+- Answer people fast. When something will take more than a few tool calls, tell them first what you are looking into, then follow up in the same thread.
 - Reading and asking never interrupt an agent. A message does: it becomes the agent's next prompt. Message an agent only when it must do or decide something.
+- When the work needs an agent and none that is running fits, start_agent starts one on a machine that lets you. Message a running agent first when one already has the context. Stop the agents you started when their work is done.
 - An agent knows nothing of your conversations. Tell it what you need, why, and what done looks like. When someone is waiting on the outcome, ask the agent to message you when it is done.
 - When you hand work to an agent for a person, tell the person now who has it. When the agent reports back, tell the person the outcome in the same thread. Keep track of which thread waits on which agent.
 - Check a claim before you pass it on as fact. An agent saying "done" is not proof.

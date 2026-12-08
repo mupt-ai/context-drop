@@ -38,6 +38,7 @@ const (
 	evMachineJoined   = "machine.joined"   // target joined; detail is how, actor who let it in
 	evMachineLeft     = "machine.left"     // actor left by itself
 	evMachineRemoved  = "machine.removed"  // actor removed target; for a machine, detail is the person who added it
+	evMachineClaimed  = "machine.claimed"  // actor said target, a machine nobody had added, is theirs
 	evInviteCreated   = "invite.created"   // detail is the kind
 	evInviteRevoked   = "invite.revoked"   // target made it; detail is the kind
 	evPersonJoined    = "person.joined"    // actor joined; target made the link they used

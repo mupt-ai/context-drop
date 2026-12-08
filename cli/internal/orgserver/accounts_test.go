@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -441,6 +442,124 @@ func TestAnOrgStartedFromAMachineGetsItsPeopleThroughIt(t *testing.T) {
 	var expires int64
 	if err := o.server.store.db.QueryRow(`SELECT max(expires) FROM invites`).Scan(&expires); err != nil || time.Until(time.UnixMilli(expires)) > webJoinTTL {
 		t.Fatalf("the link lasts until %v: %v", time.UnixMilli(expires), err)
+	}
+}
+
+// A machine nobody added, like an org's first from before people signed in, is nobody's, so letting
+// its owner's machines start agents lets none in. A member who opens `cdrop web` on it says whether
+// it is theirs; then their other machines start agents there.
+func TestAMemberMakesAMachineNobodyAddedTheirs(t *testing.T) {
+	o, p := newAccounts(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	joinStarting := func(name string) (*startingMachine, pool.Client) {
+		m, err := pool.Join(ctx, nil, o.srv.URL, o.token, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		local := &startingMachine{fakeMachine: &fakeMachine{name: name}}
+		mine := []string{pool.StartMine}
+		go pool.Daemon{Membership: m, Local: pool.Shared{Local: local, All: true, Machine: name, AllowStart: mine}, AllowStart: mine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		return local, pool.Client{Membership: m}
+	}
+	mini, miniClient := joinStarting("mini")
+	_, spareClient := joinStarting("spare")
+	laptop := o.join(&fakeMachine{name: "laptop"})
+	link, err := laptop.WebLogin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := signInAs(t, o, p, ada)
+	if code := b.call("POST", "join/"+path.Base(link), true, nil, nil); code != http.StatusOK {
+		t.Fatalf("Ada joining through her laptop: %d", code)
+	}
+
+	// The refusal says what to do about it.
+	var perr *pool.Error
+	waitFor(t, "mini to connect", func() bool {
+		_, err = laptop.Start(ctx, pool.StartRequest{Machine: "mini", Kind: "claude"})
+		return !errors.As(err, &perr) || perr.Code != "offline"
+	})
+	if perr == nil || perr.Code != "forbidden" || !strings.Contains(perr.Message, "run `cdrop web` on it") {
+		t.Fatalf("starting on a machine nobody added: %v", err)
+	}
+
+	// Ada is asked, and the link waits for her answer.
+	var seen struct {
+		Member bool   `json:"member"`
+		Claim  string `json:"claim"`
+	}
+	if link, err = miniClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || !seen.Member || seen.Claim != "mini" {
+			t.Fatalf("Ada opening the mini's link: %d %+v", code, seen)
+		}
+	}
+	if code := b.call("POST", "join/"+path.Base(link), true, map[string]bool{"claim": true}, nil); code != http.StatusOK {
+		t.Fatalf("Ada saying the mini is hers: %d", code)
+	}
+	if !o.server.store.SameOwner("acme", "laptop", "mini") {
+		t.Fatal("the mini and the laptop are not one person's")
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone {
+		t.Fatalf("the link after Ada answered: %d", code)
+	}
+	if _, err := laptop.Start(ctx, pool.StartRequest{Machine: "mini", Kind: "claude"}); err != nil || mini.starts() != 1 {
+		t.Fatalf("starting on Ada's mini: %v", err)
+	}
+	var page struct {
+		Events []Event `json:"events"`
+	}
+	b.call("GET", "activity?org=acme", true, nil, &page)
+	if !slices.ContainsFunc(page.Events, func(e Event) bool { return e.Event == evMachineClaimed && e.Target == "mini" }) {
+		t.Fatalf("the activity log does not say Ada made the mini hers: %+v", page.Events)
+	}
+
+	// A machine someone added is not offered again.
+	if link, err = miniClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	seen.Claim = ""
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "" {
+		t.Fatalf("opening a link from a machine with an owner: %d %+v", code, seen)
+	}
+
+	// Saying no uses the link up and leaves the machine nobody's.
+	if link, err = spareClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("POST", "join/"+path.Base(link), true, map[string]bool{"claim": false}, nil); code != http.StatusOK {
+		t.Fatalf("Ada saying the spare is not hers: %d", code)
+	}
+	if owner := o.server.store.Owner("acme", "spare"); owner != "" {
+		t.Fatalf("the spare is %q's", owner)
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone {
+		t.Fatalf("the spare's link after Ada answered: %d", code)
+	}
+
+	// Someone else's claim may land between the question and the answer: hers is refused, and the
+	// link is left for her to open again.
+	if link, err = spareClient.WebLogin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "spare" {
+		t.Fatalf("Ada opening the spare's link: %d %+v", code, seen)
+	}
+	if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', 'spare', 'u_someone')`); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.call("POST", "join/"+path.Base(link), true, map[string]bool{"claim": true}, nil); code != http.StatusConflict {
+		t.Fatalf("Ada claiming a spare someone else took: %d", code)
+	}
+	if owner := o.server.store.Owner("acme", "spare"); owner != "u_someone" {
+		t.Fatalf("the spare is %q's", owner)
+	}
+	seen.Claim = ""
+	if code := b.call("GET", "join/"+path.Base(link), true, nil, &seen); code != http.StatusOK || seen.Claim != "" {
+		t.Fatalf("the spare's link after the refused claim: %d %+v", code, seen)
 	}
 }
 

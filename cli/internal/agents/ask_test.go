@@ -115,12 +115,12 @@ func TestAskIsAnsweredFromAnOpenCodeSessionsContext(t *testing.T) {
 		return []byte(`{"data":{"text":" It does. "}}`), nil
 	}
 	s := Session{ID: "oc-1a2b3c4d", Agent: OpenCode, NativeID: "ses_1", Subagent: true}
-	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{From: "avyay"})
+	got, err := Ask(context.Background(), env, said(OpenCode), s, "does parse() set stmt.sql_text?", SendOptions{From: "alex"})
 	if err != nil || got != "It does." {
 		t.Fatalf("answer = %q, %v", got, err)
 	}
 	call := strings.Join(ran, "\n")
-	wants(t, call, "opencode\napi\nPOST\n/api/session/ses_1/generate\n-d\n", "avyay has a question for agent oc-1a2b3c4d", "You are a copy of that agent")
+	wants(t, call, "opencode\napi\nPOST\n/api/session/ses_1/generate\n-d\n", "alex has a question for agent oc-1a2b3c4d", "You are a copy of that agent")
 	// It has no tools there, so it is not told to read files.
 	lacks(t, call, "You may read files")
 }

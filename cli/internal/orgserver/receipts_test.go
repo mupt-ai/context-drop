@@ -62,7 +62,7 @@ func twoAgentThread(t *testing.T) (*org, *fakeSlack, *fakeMachine, string) {
 
 func TestASlackMessageIsMarkedSeenOnlyOnceAnAgentTakesItIn(t *testing.T) {
 	o, fs, laptop, thread := twoAgentThread(t)
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "ship it", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": thread})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "ship it", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": thread})
 	waitFor(t, "the message to reach both agents", func() bool { return laptop.sentCount() == 2 })
 	waitFor(t, "the message to show it was delivered", func() bool { return len(fs.reactions("add", "1700000011.000000")) == 1 })
 	time.Sleep(100 * time.Millisecond)
@@ -97,7 +97,7 @@ func TestASlowAgentIsReportedOnceInAThreadThenSeesTheMessages(t *testing.T) {
 	waitFor(t, "the agents' status", func() bool { return o.server.agentStatus("acme", "laptop/cc-00000002") == "blocked" })
 	for i, text := range []string{"ship it", "actually, wait", "ok now ship it"} {
 		ts := "170000002" + string(rune('0'+i)) + ".000000"
-		o.slackEvent(t, "E"+ts, map[string]any{"type": "message", "user": "U0000AVY", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": ts, "thread_ts": thread})
+		o.slackEvent(t, "E"+ts, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": ts, "thread_ts": thread})
 	}
 	waitFor(t, "the agents to be reported slow", func() bool { return len(fs.posted("will see your message")) > 0 })
 	time.Sleep(2 * readSlow)
@@ -124,8 +124,8 @@ func TestASlowAgentIsReportedOnceInAThreadThenSeesTheMessages(t *testing.T) {
 
 func TestAnAgentThatEndsBeforeSeeingAMessageIsReportedOnce(t *testing.T) {
 	o, fs, laptop, thread := twoAgentThread(t)
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "ship it", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000", "thread_ts": thread})
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "hello?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000", "thread_ts": thread})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "ship it", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000", "thread_ts": thread})
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000", "thread_ts": thread})
 	waitFor(t, "both messages to reach both agents", func() bool { return laptop.sentCount() == 4 })
 	laptop.mu.Lock()
 	laptop.agents = laptop.agents[1:]
@@ -137,7 +137,7 @@ func TestAnAgentThatEndsBeforeSeeingAMessageIsReportedOnce(t *testing.T) {
 		t.Fatalf("notices %q, want one naming the ended agent", notices)
 	}
 	// Replies go only to the agent still there.
-	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000AVY", "text": "still there?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": thread})
+	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "still there?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": thread})
 	waitFor(t, "the reply to reach the live agent", func() bool { return laptop.sentCount() == 5 })
 	time.Sleep(100 * time.Millisecond)
 	if n := len(fs.posted("ended")); n != 1 {
@@ -150,10 +150,10 @@ func TestAMachineThatCannotTellLeavesAMessageDelivered(t *testing.T) {
 	laptop.mu.Lock()
 	laptop.agents[0].Status = "working"
 	laptop.mu.Unlock()
-	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@avyay", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000041.000000"})
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000041.000000"})
 	waitFor(t, "the reply to reach the agent", func() bool { return laptop.sentCount() == 1 })
 	time.Sleep(3 * readSlow)
 	if got := fs.reactions("add", "1700000041.000000"); len(got) != 1 || got[0] != "incoming_envelope" {

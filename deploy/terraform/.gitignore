@@ -1,3 +1,14 @@
 .terraform/
 *.tfstate*
 *.tfplan
+plan
+plan.json
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+crash.log
+.terraformrc
+terraform.rc

@@ -106,8 +106,18 @@ const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
 // What each connection does, its mark, and the commands agents run once it is on, beside what the
-// server says of its state.
+// server says of its state. One that is not another product (persistent agents) has a plain icon for a
+// mark, and its own words for on, off, and what makes one. The page lists them in this order.
 const CONNECTIONS = {
+  "Persistent Agents": {
+    about: "Agents the server keeps running, for the org or for one person. They are not on anyone's machine, so they are there when every laptop is closed.", icon: "bot", docs: DOCS + "persistent-agents",
+    states: ["Set Up", "None Yet"], make: "Make One From a Terminal",
+    does: ["Each one gets a bot of its own on Slack, which people @mention or DM.",
+      "A DM to the org's app, or a mention of it, goes to a persistent agent when no agent is waiting on that person.",
+      "Each one reads and messages only the machines, people, and channels it was given."],
+    runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
+    stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
+  },
   Slack: {
     about: "Agents message people in channels, DMs, and threads, and the reply arrives as their next prompt.", logo: "slack", docs: DOCS + "slack",
     does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
@@ -117,12 +127,6 @@ const CONNECTIONS = {
     about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
     does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
     runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"], ["Query or change anything", "cdrop linear api 'query { teams { nodes { key name } } }'"]],
-  },
-  "Persistent Agents": {
-    about: "Agents on the server that are always on, for the org or for one person. People message them on Slack, and they answer with their own tools.", logo: "pi", docs: DOCS + "persistent-agents",
-    does: ["A DM to the app, or a mention, goes to a persistent agent when no agent is waiting on that person.", "Each one reads and messages only the machines, people, and channels it was given."],
-    runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
-    stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
   },
 };
 
@@ -1946,6 +1950,7 @@ function describe(e) {
       if (e.detail === "init") return [t, " joined as the org's first machine"];
       return [t, " joined with the org's join token"];
     case "machine.left": return [a, " left the org"];
+    case "machine.claimed": return [a, " said ", t, " is theirs"];
     case "machine.removed": return e.detail ? [a, " (", e.detail, "'s machine) removed ", t] : [a, " removed ", t];
     case "invite.created": return [a, " made an invite for " + kind];
     case "invite.revoked": return [a, " revoked an invite for " + kind + " from ", t];
@@ -1986,7 +1991,9 @@ function openConnection(list) {
 
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
-  const list = state.integrations;
+  // In the order above, with any this page does not know after them, as the server listed them.
+  const place = (i) => (Object.keys(CONNECTIONS).indexOf(i.title) + 1) || Infinity;
+  const list = [...state.integrations].sort((a, b) => place(a) - place(b));
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
@@ -1998,15 +2005,26 @@ function renderIntegrations() {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const owner = state.role === "owner";
-  const mark = (i) => (CONNECTIONS[i.title] || {}).logo;
   const picks = el("nav", { class: "conn-list", "aria-label": "Connections" }, list.map((i) => {
     const a = el("a", { class: "conn-pick" + (i.connected ? " on" : ""), href: "#connections/" + encodeURIComponent(i.name) },
-      mark(i) ? icon(mark(i), "conn-logo") : null, el("span", { class: "clip" }, i.title),
-      el("span", { class: "dot" }), el("span", { class: "sr-only" }, i.connected ? "Connected" : "Not Connected"));
+      connMark(i), el("span", { class: "clip" }, i.title),
+      el("span", { class: "dot" }), el("span", { class: "sr-only" }, connState(i)));
     if (i === at) a.setAttribute("aria-current", "true");
     return a;
   }));
   box.replaceChildren(picks, connection(at, owner));
+}
+
+// connMark is a connection's mark: the product's logo, or a plain icon for one that is no product.
+function connMark(i) {
+  const known = CONNECTIONS[i.title] || {};
+  return known.logo ? icon(known.logo, "conn-logo") : known.icon ? icon(known.icon, "icon conn-logo") : null;
+}
+
+// connState says whether a connection is on, in its own words.
+function connState(i) {
+  const [on, off] = (CONNECTIONS[i.title] || {}).states || ["Connected", "Not Connected"];
+  return i.connected ? on : off;
 }
 
 // connection is everything about one connection: what it is, its state, and what to do next.
@@ -2016,8 +2034,8 @@ function connection(i, owner) {
   const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
   const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
   const top = el("div", { class: "conn-top" },
-    known.logo ? el("span", { class: "conn-mark" }, icon(known.logo, "conn-logo")) : null,
-    el("div", { class: "conn-name" }, el("h2", {}, i.title), i.connected ? status("online", "Connected") : status("offline", "Not Connected")),
+    connMark(i) ? el("span", { class: "conn-mark" }, connMark(i)) : null,
+    el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connState(i))),
     el("div", { class: "conn-acts" },
       known.docs ? out(known.docs, "Docs") : null,
       i.link ? out(i.link, i.link_text || "Open") : null,
@@ -2030,21 +2048,59 @@ function connection(i, owner) {
   const facts = listed.length
     ? el("div", { class: "rows" }, listed.map(([label, value]) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))))
     : i.detail ? el("p", { class: "conn-line" }, i.detail) : null;
+  // Where setting it up takes more than a click, an owner fills the server's form in here.
+  const form = canSetUp(i) ? setupForm(i) : null;
   if (!i.connected) {
     return el("div", { class: "conn-open" }, top, about,
       known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
       facts,
-      i.setup ? block(connect ? "Or From a Terminal" : "Connect From a Terminal", copyRow(i.setup)) : null);
+      form ? block("Connect " + i.title, form) : null,
+      i.setup ? block(connect || form ? "Or From a Terminal" : known.make || "Connect From a Terminal", copyRow(i.setup)) : null);
   }
   // Connected, with something still to run: the server's sentence says what for.
   const next = !i.setup ? null : el("div", { class: "conn-next" },
     el("p", {}, i.setup_note || "One step is left."),
     connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
-  return el("div", { class: "conn-open" }, top, about, next, facts,
+  return el("div", { class: "conn-open" }, top, about, next,
+    form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null, facts,
     known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
     owner ? el("div", { class: "conn-off" },
       el("p", {}, "Disconnecting stops agents in " + state.org + " from reaching " + i.title + "."),
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
+}
+
+// canSetUp is whether the person looking sets i up with the server's form: an owner who is signed in.
+const canSetUp = (i) => !!(i.form && i.form.length) && !!state && state.role === "owner" && !!(me && me.user);
+
+// setupForm is the form an owner fills in to set a connection up from here, where the server asks for
+// more than a click: for Slack, a name for the org's app and its configuration token. Set up, it is
+// connected the way any is, so sending the form goes straight on to the provider's approval.
+function setupForm(i) {
+  const fields = i.form.map((f) => el("label", { class: "field left" }, el("span", {}, f.label),
+    el("input", { class: "input", name: f.name, type: f.secret ? "password" : "text", value: f.value || "", placeholder: f.hint || "",
+      autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" })));
+  const go = el("button", { type: "submit", class: "btn primary sm" }, "Set Up & Connect " + i.title);
+  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+  const form = el("form", { class: "form conn-form", onsubmit: (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    const values = Object.fromEntries(i.form.map((f) => [f.name, form.elements[f.name].value.trim()]));
+    working(go, async () => {
+      try {
+        await api("POST", inOrg("connections/" + encodeURIComponent(i.name) + "/setup"), { values });
+      } catch (err) {
+        // What went wrong stays beside the form, with what was typed.
+        error.textContent = "Couldn't set up " + i.title + ": " + err.message;
+        error.hidden = false;
+        return;
+      }
+      await connectIntegration(i, go);
+    });
+  } },
+    i.form_note ? el("p", { class: "conn-line" }, i.form_note) : null,
+    i.form_link ? el("a", { class: "btn outline sm conn-form-link", href: i.form_link, target: "_blank", rel: "noopener noreferrer" }, "Open the Page at " + i.title, icon("out")) : null,
+    ...fields, error, el("div", { class: "conn-form-go" }, go));
+  return form;
 }
 
 // oneClick is whether the person looking connects i with a click: an owner, where the server can.
@@ -2372,7 +2428,8 @@ $("create-form").addEventListener("submit", (e) => {
   });
 });
 
-// joinView answers an invite link: someone already in the org goes straight to it.
+// joinView answers an invite link: someone already in the org goes straight to it, unless the link
+// came from a machine nobody has added (claim), which they say is theirs or not first.
 async function joinView(code) {
   const path = "join/" + encodeURIComponent(code);
   let invite;
@@ -2387,6 +2444,7 @@ async function joinView(code) {
     const title = { used: "Invite Already Used", expired: "Invite Expired", revoked: "Invite Revoked" }[e.code] || "Invite Not Found";
     return message(title, "Each link adds one person. Ask someone in the org for a new one.", "Open the Console", me.orgs.length ? "/" : "");
   }
+  if (invite.member && invite.claim) return claimView(path, invite);
   if (invite.member) return location.replace(dashboard(invite.org));
   $("join-title").textContent = "Join " + invite.org;
   $("join-text").textContent = "You'll see every agent in " + invite.org + ", and can add machines to it.";
@@ -2401,6 +2459,29 @@ async function joinView(code) {
       show("join-error", true);
     }
   }));
+  solo("join");
+}
+
+// claimView asks a member who opened `cdrop web` on a machine nobody has added whether it is theirs.
+// A machine that is nobody's lets none of its owner's machines start agents on it or reach it as theirs.
+function claimView(path, invite) {
+  const answer = (button, claim) => working(button, async () => {
+    try {
+      await api("POST", path, { claim });
+      location.replace(dashboard(invite.org));
+    } catch (e) {
+      $("join-error").textContent = sentence(e.message) + ".";
+      show("join-error", true);
+    }
+  });
+  $("join-title").textContent = "Is " + invite.claim + " Yours?";
+  $("join-text").textContent = "Nobody has added " + invite.claim + " to " + invite.org + " as theirs. Make it yours, and your other machines can start agents on it and reach it as one of yours.";
+  $("join-yes").textContent = "It's Mine";
+  $("join-no").textContent = "Not Mine";
+  document.title = "Is " + invite.claim + " yours? · context-drop";
+  $("join-yes").addEventListener("click", () => answer($("join-yes"), true));
+  $("join-no").addEventListener("click", () => answer($("join-no"), false));
+  show("join-no", true);
   solo("join");
 }
 
@@ -2865,9 +2946,16 @@ const CAPABILITIES = [
   { icon: "eye", title: "Read Any Agent", command: "cdrop read TARGET" },
   { icon: "file", title: "Send Files", command: "cdrop send TARGET \"…\" --file PATH" },
   { icon: "play", title: "Start Agents", command: "cdrop start claude --in tmux" },
-  { icon: "hash", title: "Reach Your Team", command: "cdrop slack setup" },
+  { icon: "hash", title: "Reach Your Team", command: () => slackCommand() },
   { icon: "terminal", title: "Add Commands", command: "cdrop deploy FILE", mods: true },
 ];
+
+// slackCommand is how the org reaches its team on Slack: the command that connects it, as the server
+// says it, and once connected the one that posts.
+function slackCommand() {
+  const slack = (state.integrations || []).find((i) => i.name === "slack") || {};
+  return slack.connected ? "cdrop reply '#channel' \"…\"" : slack.setup || "cdrop slack setup";
+}
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.
 function startedOrg() {
@@ -2885,7 +2973,7 @@ function intro() {
   const caps = CAPABILITIES.filter((c) => !c.mods || state.mods_on).map((c) =>
     el("li", { class: "cap" },
       el("span", { class: "cap-icon" }, icon(c.icon)),
-      el("div", { class: "cap-text" }, el("strong", {}, c.title), el("code", {}, c.command))));
+      el("div", { class: "cap-text" }, el("strong", {}, c.title), el("code", {}, typeof c.command === "function" ? c.command() : c.command))));
   const go = (hash) => () => {
     $("dialog").close();
     location.hash = hash;

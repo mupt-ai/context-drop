@@ -189,7 +189,7 @@ func (h host) Person(org, machine string) (userID, name string) {
 func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
 func (h host) CallTool(ctx context.Context, org string, c extensions.ToolCaller, name string, args json.RawMessage) (string, error) {
 	text, _, err := h.s.CallTool(ctx, Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
-		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo}, name, args)
+		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts}, name, args)
 	return text, err
 }
 func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (extensions.Hosting, error) {
@@ -209,3 +209,5 @@ func (h host) Unhost(org, machine string) {
 	}
 }
 func (h host) Loopback() string { return h.s.Loopback }
+
+func (h host) ToolWait() time.Duration { return h.s.ToolWait() }

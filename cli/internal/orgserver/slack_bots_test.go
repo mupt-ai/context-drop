@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -83,7 +85,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 
 	// The agent posts as its bot: the bot's token, no borrowed name.
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	posts := fs.called("chat.postMessage")
@@ -93,20 +95,20 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 
 	// A DM to the bot, and a mention of it, reach its agent; only its own secret is accepted.
-	dm := map[string]any{"type": "message", "user": "U0000AVY", "text": "yes", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"}
+	dm := map[string]any{"type": "message", "user": "U0000ALX", "text": "yes", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"}
 	if code := o.botEvent(t, "A0000002", "signing", "E1", dm); code != http.StatusUnauthorized {
 		t.Fatalf("signed by another app: %d", code)
 	}
 	o.botEvent(t, "A0000002", "own-signing", "E2", dm)
 	waitFor(t, "the DM", func() bool { return laptop.sentCount() == 1 })
-	mention := map[string]any{"type": "app_mention", "user": "U0000AVY", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"}
+	mention := map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"}
 	o.botEvent(t, "A0000002", "own-signing", "E3", mention)
 	waitFor(t, "the mention", func() bool { return laptop.sentCount() == 2 })
 	// A reply in that thread, without a mention, reaches it too; channel chatter does not.
-	o.botEvent(t, "A0000002", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000AVY", "text": "and?", "channel": "C0000DEP",
+	o.botEvent(t, "A0000002", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000ALX", "text": "and?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000031.000000", "thread_ts": "1700000030.000000"})
 	waitFor(t, "the thread reply", func() bool { return laptop.sentCount() == 3 })
-	o.botEvent(t, "A0000002", "own-signing", "E5", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP",
+	o.botEvent(t, "A0000002", "own-signing", "E5", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000032.000000"})
 
 	// Rename, archive, restart.
@@ -136,7 +138,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 		t.Fatalf("delivered %d, want 4", laptop.sentCount())
 	}
 	// Without a bot, the agent posts through the org app again.
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@avyay", Text: "back", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	if a := fs.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-secret" {
@@ -152,5 +154,112 @@ func TestABotCanSpeakForAPersistentAgentByName(t *testing.T) {
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
 	if want := persistent.AgentID("acme", "ops"); made.Agent != want {
 		t.Fatalf("bot speaks for %q, want the persistent agent %q", made.Agent, want)
+	}
+}
+
+// What a person says to an agent's own bot is marked by that bot: handed over at once, and seen only when
+// its agent takes the message in, which for an agent in the middle of something is later.
+func TestAMessageToABotIsMarkedSeenByTheBotOnceItsAgentTakesItIn(t *testing.T) {
+	o, fs, laptop, c := slackOrg(t)
+	ctx := context.Background()
+	laptop.mu.Lock()
+	laptop.confirms = true
+	laptop.mu.Unlock()
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	const ts = "1700000020.000000"
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "ship it", "channel": "D0000ALX", "channel_type": "im", "ts": ts})
+	waitFor(t, "the DM to reach the agent", func() bool { return laptop.sentCount() == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if got := fs.reactions("add", ts); len(got) != 1 || got[0] != "incoming_envelope" {
+		t.Fatalf("reactions %v before the agent took it in, want only delivered", got)
+	}
+
+	laptop.takeIn("cc-00000001", "ship it")
+	waitFor(t, "delivered to give way to seen", func() bool { return len(fs.reactions("add", ts)) == 2 && len(fs.reactions("remove", ts)) == 1 })
+	if add, remove := fs.reactions("add", ts), fs.reactions("remove", ts); add[1] != "eyes" || remove[0] != "incoming_envelope" {
+		t.Fatalf("added %v and took off %v, want seen in place of delivered", add, remove)
+	}
+	// The bot's own token: the org's app is not in a DM with the bot.
+	for _, method := range []string{"reactions.add", "reactions.remove"} {
+		for _, auth := range fs.auths(method) {
+			if auth != "Bearer xoxb-own" {
+				t.Fatalf("%s as %s, want the bot", method, auth)
+			}
+		}
+	}
+
+	// An agent that ends before it sees what was said: the bot says so once in the conversation, however
+	// many messages were waiting, and how to give it another agent.
+	for i, text := range []string{"and the docs?", "hello?"} {
+		o.botEvent(t, made.AppID, "own-signing", fmt.Sprintf("E%d", i+2), map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX",
+			"channel_type": "im", "ts": fmt.Sprintf("17000000%d.000000", 30+i)})
+	}
+	waitFor(t, "both to reach the agent", func() bool { return laptop.sentCount() == 3 })
+	laptop.mu.Lock()
+	laptop.agents = nil
+	laptop.mu.Unlock()
+	waitFor(t, "the DM to hear the agent ended", func() bool { return len(fs.posted("ended before it saw your message")) > 0 })
+	time.Sleep(300 * time.Millisecond)
+	if said := fs.posted("ended before it saw your message"); len(said) != 1 || !strings.Contains(said[0], `cdrop slack bots restart "Deployer"`) {
+		t.Fatalf("said %q, want it once, with how to give the bot another agent", said)
+	}
+}
+
+// Slack revokes a configuration token well before the server would renew it, as when a newer one is
+// generated for the workspace. A bot asked for with such a token is made all the same, with the token its
+// refresh token renews. Where Slack will not renew it either, the server forgets the token, so the org is
+// asked for another rather than told it has one, and keeps its app and bots; a new token from setup makes
+// bots again.
+func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
+	_, fs, _, c := slackOrg(t)
+	ctx := context.Background()
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	revoke := func(token string, spent bool) {
+		fs.mu.Lock()
+		fs.revoked, fs.spent = token, spent
+		fs.mu.Unlock()
+	}
+
+	revoke("xoxe.xoxp-rotated", false)
+	var out slack.BotsResult
+	if err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}, &out); err != nil || len(out.Bots) != 1 {
+		t.Fatalf("a bot with a token Slack revoked: %+v, %v, want it made with a renewed one", out, err)
+	}
+	made := out.Bots[0]
+	auths, renewals := fs.auths("apps.manifest.create"), fs.called("tooling.tokens.rotate")
+	if made.AppID == "" || auths[len(auths)-1] != "Bearer xoxe.xoxp-renewed" || len(renewals) != 2 || renewals[1]["refresh_token"] != "xoxe-refresh-2" {
+		t.Fatalf("made %+v with %v after renewals %v, want it made with the renewed token", made, auths, renewals)
+	}
+
+	revoke("xoxe.xoxp-renewed", true)
+	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Reviewer", Agent: "cc-00000001"}, nil)
+	var perr *pool.Error
+	if !errors.As(err, &perr) || perr.Code != slack.TokenLost || !strings.Contains(perr.Message, "cdrop slack setup") {
+		t.Fatalf("a bot with a token Slack will not renew: %v, want %s and how to give another", err, slack.TokenLost)
+	}
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.BotsReady || st.AppID == "" {
+		t.Fatalf("status %+v, %v: want no token for bots, and the org's app kept", st, err)
+	}
+	if have := bots(t, c, slack.BotsRequest{Op: "list"}).Bots; len(have) != 1 || have[0].Name != "Deployer" {
+		t.Fatalf("bots %+v, want the one that was made", have)
+	}
+
+	revoke("", false)
+	var again slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-3"}, &again); err != nil || !again.Kept || again.AppID != st.AppID {
+		t.Fatalf("setup with a new token: %+v, %v, want the org's app kept", again, err)
+	}
+	if b := bots(t, c, slack.BotsRequest{Op: "create", Name: "Reviewer", Agent: "cc-00000001"}).Bots[0]; b.AppID == "" || b.AppID == made.AppID {
+		t.Fatalf("a bot after the new token: %+v", b)
 	}
 }

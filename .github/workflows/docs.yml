@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   validate:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,7 +20,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: docs/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
         working-directory: docs
       - run: npm run validate
         working-directory: docs

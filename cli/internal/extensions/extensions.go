@@ -68,6 +68,12 @@ type Connecter interface {
 	FinishConnect(r *http.Request, org, by, code string) error
 }
 
+// Former is an extension an owner sets up from the dashboard by filling in a form, where a click is not
+// enough: what Summary.Form asks for comes back as values, by field name. by is the person.
+type Former interface {
+	SetupForm(ctx context.Context, org, by string, values map[string]string) error
+}
+
 // Background is an extension with work of its own to do for as long as the server runs.
 type Background interface {
 	// Run works until ctx ends. The server calls it once, after Register.
@@ -128,6 +134,8 @@ type ToolCaller struct {
 	Mine     bool
 	// ReplyTo is the agent replies to its messages go to.
 	ReplyTo string
+	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
+	Starts bool
 }
 
 // Hosting is a machine the server runs itself, for an agent that lives on the server.
@@ -157,11 +165,27 @@ type Summary struct {
 	LinkText string `json:"link_text,omitempty"`
 	// SetupNote says in a sentence what Setup is for, when Connected alone doesn't.
 	SetupNote string `json:"setup_note,omitempty"`
+	// Form is what an owner fills in on the dashboard to do what Setup does (see Former), with FormNote
+	// saying where what it asks for comes from and FormLink the page that is.
+	Form     []Field `json:"form,omitempty"`
+	FormNote string  `json:"form_note,omitempty"`
+	FormLink string  `json:"form_link,omitempty"`
 	// Facts are what the dashboard lists about a connection that is on, such as its workspace; Since
 	// and By are when it was connected and by whom, a person or a machine.
 	Facts []Fact    `json:"facts,omitempty"`
 	Since time.Time `json:"since,omitzero"`
 	By    string    `json:"by,omitempty"`
+}
+
+// Field is one thing a setup form asks for.
+type Field struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Value is what the field starts with, and Hint what shows while it is empty.
+	Value string `json:"value,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+	// Secret fields are not shown as they are typed.
+	Secret bool `json:"secret,omitempty"`
 }
 
 // Fact is one thing about a connection, under a label.
@@ -280,6 +304,9 @@ type Host interface {
 	// CallTool runs one of the org's tools for c, and returns what it says; a refusal is an error meant
 	// for the caller.
 	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
+	// ToolWait is the longest one of the org's tools may take to answer, for whoever keeps a connection
+	// open for it.
+	ToolWait() time.Duration
 	// HostMachine makes this server the one running a machine of the org's that lives on the server
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.

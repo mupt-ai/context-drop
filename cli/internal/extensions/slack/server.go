@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,9 +27,11 @@ import (
 // Name is the extension's name and the capability a mod needs to use it.
 const Name = "slack"
 
-// Ext is the server's Slack extension. Each org makes its own Slack app with `slack setup`. A server may
-// still have a shared app (ClientID, ClientSecret, SigningSecret), which orgs that installed it before
-// keep using until they run `slack setup`; no org installs it new.
+// Ext is the server's Slack extension. Each org has a Slack app of its own, which `slack setup` makes
+// from a configuration token: it is the org's, with the name it chose, and each agent's bot is made with
+// the same token. A server may still hold a shared app (ClientID, ClientSecret, SigningSecret) for orgs
+// that installed it before every org had its own: they keep it until they run setup, and no org installs
+// it new.
 type Ext struct {
 	ClientID      string
 	ClientSecret  string
@@ -271,8 +274,8 @@ func (e *Ext) installFrom(r *http.Request, org, by, code string) (team, linked s
 	return got.TeamName, linked, nil
 }
 
-// ConnectURL implements extensions.Connecter. An owner installs the org's own app (`slack setup` makes
-// it) from the dashboard when the workspace doesn't have it yet.
+// ConnectURL implements extensions.Connecter. An owner installs the org's own app from the dashboard
+// when setup made it and the workspace doesn't have it yet.
 func (e *Ext) ConnectURL(org, state string) (string, bool) {
 	if !e.canInstall(org) {
 		return "", false
@@ -299,8 +302,8 @@ func (e *Ext) canInstall(org string) bool {
 	return len(st.Installs) == 0 || st.Installs[0].AppID != st.App.AppID
 }
 
-// onShared reports whether the org's workspace has the server's shared app, from before orgs made
-// their own: it may install that again, until it runs `slack setup`.
+// onShared reports whether the org's workspace has the server's shared app, from before every org had its
+// own: it may install that again, until it runs `slack setup`.
 func (e *Ext) onShared(org string) bool {
 	st, err := e.get(org)
 	return err == nil && e.ClientID != "" && st.App == nil && len(st.Installs) > 0 && st.Installs[0].AppID == ""
@@ -1154,7 +1157,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 			react(ctx, "add", reactDelivered)
 		})
 	}
-	watch := extensions.Watch{Message: ev.Channel + "/" + ev.TS, Conversation: ev.Channel + "/" + ev.ThreadTS}
+	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, ""), Conversation: watched(ev.Channel, ev.ThreadTS, "")}
 	ask := e.asks(ctx, org, inst, ev.Text)
 	if !ask {
 		handOff(ctx)
@@ -1228,28 +1231,78 @@ const (
 	reactRead      = "eyes"
 )
 
+// watched names a Slack message, or the conversation it is in, for a Watch: its channel and timestamp
+// (a conversation's thread, "" for none), and the app of the agent's own bot when it was said to one,
+// which is who marks it and answers there.
+func watched(channel, ts, app string) string {
+	if app == "" {
+		return channel + "/" + ts
+	}
+	return channel + "/" + ts + "/" + app
+}
+
+// unwatched reads what watched wrote.
+func unwatched(s string) (channel, ts, app string) {
+	channel, ts, _ = strings.Cut(s, "/")
+	ts, app, _ = strings.Cut(ts, "/")
+	return channel, ts, app
+}
+
 // Receipts tells people what came of their messages: 👀 on a message when an agent takes it in, and,
 // once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
-// has done one or the other, when any took it in.
+// has done one or the other, when any took it in. What was said to an agent's own bot is marked and
+// answered by that bot, under its name.
 func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt) {
-	cl, _, perr := e.client(org)
-	if perr != nil {
-		return
+	// The org's app, or a bot by its app: nil where it has no token to speak with.
+	type speaker struct {
+		cl   Client
+		name string // a bot's, for what it says of its agent
 	}
-	post := func(conv, text string) {
-		channel, thread, _ := strings.Cut(conv, "/")
+	speakers := map[string]*speaker{}
+	as := func(app string) *speaker {
+		if s, ok := speakers[app]; ok {
+			return s
+		}
+		var s *speaker
+		if app == "" {
+			if cl, _, perr := e.client(org); perr == nil {
+				s = &speaker{cl: cl}
+			}
+		} else if b, err := e.botNamed(org, app); err == nil && b.TokenSealed != "" {
+			if tok, err := e.host.Unseal(b.TokenSealed); err == nil {
+				s = &speaker{cl: Client{Token: tok, Base: e.API}, name: b.Name}
+			}
+		}
+		speakers[app] = s
+		return s
+	}
+	post := func(conv, text string) error {
+		channel, thread, app := unwatched(conv)
+		s := as(app)
+		if s == nil {
+			return errors.New("no app to say it as")
+		}
 		args := map[string]any{"channel": channel, "text": text}
 		if thread != "" {
 			args["thread_ts"] = thread
 		}
-		_, _ = cl.Call(ctx, "chat.postMessage", args)
+		_, err := s.cl.Call(ctx, "chat.postMessage", args)
+		return err
 	}
 	slow := map[string][]extensions.Receipt{}
 	var convs []string
 	for _, r := range rs {
-		channel, ts, _ := strings.Cut(r.Message, "/")
+		channel, ts, app := unwatched(r.Message)
+		s := as(app)
+		if s == nil {
+			continue
+		}
 		react := func(method, name string) {
-			_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
+			_, _ = s.cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
+		}
+		if s.name != "" {
+			// People know a bot's agent by the bot's name.
+			r.Agent = s.name
 		}
 		switch r.State {
 		case extensions.ReceiptRead:
@@ -1261,7 +1314,30 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 			slow[r.Conversation] = append(slow[r.Conversation], r)
 			continue
 		case extensions.ReceiptEnded:
-			_, thread, _ := strings.Cut(r.Conversation, "/")
+			if app != "" {
+				// A bot has the one agent, so there is no route to drop: the conversation is told once, in
+				// the words deliverToBot answers the next message there with.
+				first := false
+				err := e.withBot(org, app, func(b *Bot) error {
+					if slices.Contains(b.EndedSaid, r.Conversation) {
+						return errNoChange
+					}
+					b.EndedSaid, first = append(b.EndedSaid, r.Conversation), true
+					return nil
+				})
+				if err == nil && first {
+					said := fmt.Sprintf("%s's agent ended before it saw your message. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", s.name, s.name)
+					if post(r.Conversation, said) != nil {
+						// Not said after all: the next message that ends unseen there says it.
+						_ = e.withBot(org, app, func(b *Bot) error {
+							b.EndedSaid = slices.DeleteFunc(b.EndedSaid, func(c string) bool { return c == r.Conversation })
+							return nil
+						})
+					}
+				}
+				break
+			}
+			_, thread, _ := unwatched(r.Conversation)
 			// Slack's DM channels start with D; a DM is one conversation, threads and all (see unroute).
 			dm := strings.HasPrefix(channel, "D")
 			changed, err := e.unroute(org, channel, thread, dm, []string{r.Agent})
@@ -1274,7 +1350,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 				if len(left) == 0 && dm {
 					left = e.routed(org, channel, "")
 				}
-				post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
+				_ = post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
 			}
 		}
 		if r.Waiting == 0 && r.Read > 0 {
@@ -1286,7 +1362,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 		for i, r := range slow[conv] {
 			lines[i] = slowNotice(r.Agent, r.Status)
 		}
-		post(conv, strings.Join(lines, "\n"))
+		_ = post(conv, strings.Join(lines, "\n"))
 	}
 }
 
@@ -1426,9 +1502,11 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.Connected = true
 		out.Detail = in.TeamName + " · shared app"
 		app = "Shared App"
-		out.Setup = "cdrop slack setup --name 'Your Agents'"
-		out.SetupNote = "The shared app is going away: give the org its own app, which also lets agents have their own bots."
+		out.Setup = "cdrop slack setup"
+		out.SetupNote = "The shared app is being retired. Give the org its own Slack app, which also gives each agent a bot of its own."
+		e.setupForm(&out, org)
 		if st.App != nil {
+			out.Form = nil
 			out.Setup = "cdrop slack install"
 			out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 		}
@@ -1449,7 +1527,8 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.Setup = "cdrop slack install"
 		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
-		out.Setup = "cdrop slack setup --name 'Your Agents'"
+		out.Setup = "cdrop slack setup"
+		e.setupForm(&out, org)
 	}
 	if out.Connected {
 		reach := "Anyone in the Workspace"
@@ -1472,6 +1551,30 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		out.Since, out.By = in.InstalledAt, in.InstalledBy
 	}
 	return out
+}
+
+// setupForm puts on a summary the form an owner fills in to give the org its own app from the dashboard:
+// what `slack setup` asks at a terminal.
+func (e *Ext) setupForm(out *extensions.Summary, org string) {
+	out.Form = []extensions.Field{
+		{Name: "name", Label: "App Name", Value: SuggestedAppName(org)},
+		{Name: "refresh_token", Label: "Refresh Token", Hint: "xoxe-…", Secret: true},
+	}
+	out.FormNote = "Slack makes an app only with a token from your workspace. On Slack's apps page, under Your App Configuration Tokens, choose Generate Token, pick your workspace, and copy the Refresh Token. The server keeps it sealed, and makes the org's app and each agent's bot with it."
+	out.FormLink = configTokensPage
+}
+
+// SuggestedAppName is the name setup offers for an org's own app: the org's, so it is told apart from any
+// other app in the workspace, the server's shared one included.
+func SuggestedAppName(org string) string {
+	if org == "" {
+		return DefaultAppName
+	}
+	name := strings.ToUpper(org[:1]) + org[1:] + " Agents"
+	if len([]rune(name)) > MaxAppName {
+		return DefaultAppName
+	}
+	return name
 }
 
 // notInstalled says the org's own app is made but not in the workspace, or in none yet.

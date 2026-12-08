@@ -7,17 +7,22 @@ icon: "slack"
 An org can connect one Slack workspace. Then `send` reaches people as well as agents, and people answer agents from Slack.
 
 ```sh
-cdrop slack setup --name "Acme Agents"   # once per org: make the org's Slack app and install it
-cdrop slack setup --app A0123ABCD        # or use an app the org already has
+cdrop slack setup                        # asks for a name and a token, on pages
+cdrop slack setup --name "Acme Agents" --refresh xoxe-…   # or says it all, and asks nothing
+cdrop slack setup --app A0123ABCD        # use an app the org already has
 ```
 
-`setup` is the org's one Slack setup, and asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the **refresh token** (`xoxe-…`). The server keeps it sealed and renews it before it expires (Slack's tokens last 12 hours), and makes every Slack app the org has with it: the org's own app now, and [each agent's bot](#agents-own-bots) later. Setup then opens Slack to install the app and waits until you approve. Running it again when the org has its app only hands the server a fresh token; do that if the server says it can no longer renew its token. The app is your workspace's own: it has the name you chose (`--name`, default "Drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
+An owner can do the same in the console: **Connections → Slack** has a form for the name and the token, and then sends them to Slack to approve the app. `cdrop agent create` does it too, on its last page.
+
+Setup gives the org a Slack app of its own, with the name it chooses, and with it [a bot of its own for each agent](#agents-own-bots). At a terminal it asks on full-screen pages; given `--refresh` it asks nothing and prints what it did.
+
+`setup` asks for one thing: an app configuration token, which Slack lets only you make. At https://api.slack.com/apps (setup opens it), choose **Generate Token** under **Your App Configuration Tokens**, pick your workspace, and paste the **refresh token** (`xoxe-…`). The server keeps it sealed and renews it before it expires (Slack's tokens last 12 hours), and makes every Slack app the org has with it: the org's own app now, and [each agent's bot](#agents-own-bots) later. Setup then opens Slack to install the app and waits until you approve. Running it again when the org has its app only hands the server a fresh token. Slack can stop taking the one the server holds (it was revoked on that page, or its renewal was lost): the server then tries to renew it, and where Slack refuses that too it forgets the token and says so, and `cdrop agent create` asks for a new one where it would have made the bot. The org's app and its bots are untouched by this; only making, renaming, and deleting a bot wait for the new token. The app is your workspace's own: it has the name you chose (`--name`, default "Drop"), and you give it a picture at the settings link setup prints (**Display Information → App icon**; Slack takes pictures only by hand). Because it is your own app, Slack does not apply the limits it puts on apps distributed to other workspaces outside its Marketplace, which allow reading only 15 messages a minute.
 
 Then:
 
 ```sh
 cdrop send '#deploys' 'v2 is ready. Ship it to prod?' --wait
-cdrop send @avyay 'Which region should the new bucket go in?'
+cdrop send @alex 'Which region should the new bucket go in?'
 cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
 
@@ -72,7 +77,7 @@ cdrop slack mode auto          # answer questions right away, queue tasks (send 
 cdrop style 'Two sentences.'   # how agents write to people, for the whole org
 cdrop slack connect            # link your own Slack account, when the org is restricted
 cdrop slack status             # the workspace and linked people
-cdrop slack allow @avyay @sam  # link people, for a restricted org
+cdrop slack allow @alex @sam   # link people, for a restricted org
 cdrop slack disallow @sam
 cdrop slack read '#deploys' -n 50
 cdrop slack read slack:C0123ABCD/1700000000.000100
@@ -80,7 +85,7 @@ cdrop slack uninstall         # disconnect the workspace; the app is kept for `s
 cdrop slack manifest --server https://ctx.example.com   # a server-wide shared app (below)
 ```
 
-Once the org has an owner, `setup`, `install`, and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser. In the console (Connections), an owner can also disconnect the workspace, and install the org's app with one click when `setup` made it but the workspace doesn't have it yet (as `slack install` does): Slack asks to approve it and sends them back to Connections.
+Once the org has an owner, `setup`, `install`, and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser. In the console (Connections), an owner can also set Slack up with the form there, disconnect the workspace, and install the org's app with one click when `setup` made it but the workspace doesn't have it yet (as `slack install` does): Slack asks to approve it and sends them back to Connections.
 
 `send --wait` to a Slack target prints the first replies from people. Agents do not need it; their replies are pushed.
 
@@ -113,15 +118,15 @@ A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_D
 
 A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`, and machines' photos at `<base>/v1/photos/machines/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
 
-### A shared app (going away)
+### A shared app (being retired)
 
-A server operator could instead offer one app to every org. No org installs it new any more: orgs that have it keep it (and may install it again) until they run `slack setup`, and the console asks them to. To keep one running:
+A server could offer one app to every org. No org installs it new any more: an org that has it keeps it, and may install it again, until it runs `slack setup`, and the console asks it to. To keep one running for those orgs:
 
 1. Print its manifest: `cdrop slack manifest --server https://ctx.example.com > manifest.json`.
 2. At https://api.slack.com/apps, choose **Create New App → From a manifest**, pick a workspace, and paste it. To let other workspaces install it, turn on **Manage Distribution**.
 3. From **Basic Information**, give the server the client ID, client secret, and signing secret as `CONTEXT_DROP_SLACK_CLIENT_ID`, `CONTEXT_DROP_SLACK_CLIENT_SECRET`, and `CONTEXT_DROP_SLACK_SIGNING_SECRET`, and restart it. Slack sends the shared app's events to `<base>/v1/slack/events`.
 
-An org that later runs `slack setup` moves to its own app; the shared app no longer delivers its messages, and its admin can remove the shared app from the workspace.
+An org that runs `slack setup` moves to its own app; the shared app no longer delivers its messages, and its admin can remove the shared app from the workspace.
 
 ### Bringing your own app
 
@@ -142,7 +147,7 @@ cdrop slack bots archive Ada                               # keep the app, stop 
 cdrop slack bots delete Ada                                # delete it and its app from Slack
 ```
 
-A mention of the bot, a DM to it, or a reply in a thread it is in reaches its agent, and the agent's messages go out as the bot. Each bot's events come to `<base>/v1/slack/bots/events/<app>`, signed with that app's secret. Deleting a bot made from an app the org brought only disconnects the app, unless `--delete-app`.
+A mention of the bot, a DM to it, or a reply in a thread it is in reaches its agent, and the agent's messages go out as the bot. The bot marks what you say to it: 📨 when the message is handed over, and 👀 in its place once the agent takes it in. An agent in the middle of something takes it in when it gets to it, so 📨 alone means it is waiting its turn; after two minutes of that the bot says the agent is busy. Each bot's events come to `<base>/v1/slack/bots/events/<app>`, signed with that app's secret. Deleting a bot made from an app the org brought only disconnects the app, unless `--delete-app`.
 
 ## Linking yourself
 

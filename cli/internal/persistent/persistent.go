@@ -3,8 +3,8 @@
 //
 // A persistent agent works for the org or for one person. Whoever makes it chooses what it is given: the
 // machines whose agents it reads and messages, whether it messages anyone in the org or only its person,
-// the Slack channels it posts in and reads, its tools, and whether it has a computer of its own (an E2B
-// sandbox). Each thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
+// the Slack channels it posts in and reads, and its tools. Each has a computer of its own (an E2B
+// sandbox), and thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
 // org, `agent-<name>/pi-…`, listed, read, and messaged like any other. What people say to the org's
 // Slack app goes to one: a DM to the person's own persistent agent when they have one, and anything else to the
 // org's front persistent agent. It reaches the org only through its tools, each checked here against what it was
@@ -389,6 +389,7 @@ type Status struct {
 	Channels []string `json:"channels"`
 	Tools    []string `json:"tools"`
 	Denied   []string `json:"denied"`
+	Prompt   string   `json:"prompt,omitempty"`
 	Front    bool     `json:"front"`
 	// Sandbox is set when it has a computer of its own.
 	Sandbox bool `json:"sandbox"`
@@ -413,7 +414,7 @@ type List struct {
 func (e *Ext) status(org string, c persistent) Status {
 	out := Status{Name: c.Name, Agent: AgentID(org, c.Name), Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Tools: c.tools(),
-		Denied: c.Denied, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
+		Denied: c.Denied, Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {
 		out.Machines = []string{All}
@@ -578,18 +579,20 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		return out
 	}
 	out.Connected = true
-	var parts []string
+	// One row for each, its name over who it works for, so the console can list them.
 	for _, c := range l.Agents {
-		part := c.Name
+		who := "For the org"
 		if c.Personal {
-			part += " (" + c.Owner + "'s)"
+			who = "For " + c.Owner
 		}
-		if c.Failed != "" {
-			part += ", whose model failed: " + oneLine(c.Failed, 80)
+		switch {
+		case c.Failed != "":
+			who += " · its model failed: " + oneLine(c.Failed, 80)
+		case !c.Running:
+			who += " · not running"
 		}
-		parts = append(parts, part)
+		out.Facts = append(out.Facts, extensions.Fact{Label: c.Name, Value: who})
 	}
-	out.Detail = strings.Join(parts, " · ")
 	return out
 }
 

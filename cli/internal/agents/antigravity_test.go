@@ -183,7 +183,7 @@ func TestAntigravityDiscoverFindsHeldPresenceLocks(t *testing.T) {
 		Home:   home,
 		Getenv: func(string) string { return "" },
 		Processes: func(context.Context) (map[int]Process, error) {
-			return map[int]Process{4242: {PID: 4242, Command: "/usr/local/bin/agy --model dari/routing"}}, nil
+			return map[int]Process{4242: {PID: 4242, Command: "/usr/local/bin/agy --model provider/routing"}}, nil
 		},
 		OpenFiles: func(_ context.Context, paths []string) (map[string][]int, error) {
 			return map[string][]int{lock: {4242}}, nil

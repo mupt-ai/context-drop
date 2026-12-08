@@ -1,12 +1,13 @@
 # Persistent agents' worker
 
-Runs [persistent agents](../docs/persistent-agents.mdx) on pi-durable. The Context Drop server calls it for each message a persistent agent gets, and it calls the server back for the persistent agent's conversation log and for its tools (the server checks and runs those). The tools on a persistent agent's own computer, an E2B sandbox, it runs itself, with the E2B key the server sends for the message. It keeps nothing a persistent agent needs: its files are a copy of the log the server keeps in its database, so any number of instances can run and any can take any persistent agent's next message.
+Runs [persistent agents](../docs/persistent-agents.mdx) on pi-durable. The Context Drop server calls it for each message a persistent agent gets, and it calls the server back for the persistent agent's conversation log and for its tools (the server checks and runs those). On a persistent agent's own computer, a sandbox (E2B for now), it runs pi-durable's own `bash`, `read`, `write` and `edit`, the ones the server lets the agent use, with the E2B key the server sends for the message. It keeps nothing a persistent agent needs: its files are a copy of the log the server keeps in its database, so any number of instances can run and any can take any persistent agent's next message.
 
 ```
 POST /v1/turn    run one message to its end
 POST /v1/read    a persistent agent's transcript
 POST /v1/check   try a model with one prompt
 POST /v1/forget  drop what this instance holds of a removed persistent agent
+POST /v1/computer/check try an E2B key before an agent gets a computer with it
 POST /v1/computer/kill  throw a persistent agent's computer away
 GET  /health
 ```
@@ -26,4 +27,4 @@ npm run check                                     # typecheck (tsc); Node runs t
 | `PORT` | `8080` | |
 | `AGENTS_WORKER_DIR` | `/tmp/agents-worker` | where an instance keeps its copy of logs |
 
-Files: `src/server.ts` (the API), `src/session.ts` (a message and a read), `src/store.ts` (pi-durable's storage over the server's log), `src/computer.ts` (a persistent agent's E2B sandbox), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24 (`node:sqlite`).
+Files: `src/server.ts` (the API), `src/session.ts` (a message and a read), `src/store.ts` (pi-durable's storage over the server's log), `src/sandbox/` (a persistent agent's computer: `types.ts` is what a sandbox provider implements, `e2b.ts` the one there is, `index.ts` what pi-durable's tools run on), `src/util.ts` (one call at a time per agent), `src/types.ts` (what the server sends), `src/models.ts`. Needs Node 24 (`node:sqlite`).

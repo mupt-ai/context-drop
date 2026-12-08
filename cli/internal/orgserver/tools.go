@@ -60,6 +60,10 @@ type Caller struct {
 	Mine bool
 	// ReplyTo is the agent that replies to its messages go to, for a caller that is an agent itself.
 	ReplyTo string
+	// Starts lets it ask a machine to start an agent, or stop one (start_agent and stop_agent): a
+	// persistent agent, which has a machine of its own for the machines it asks to know it by. The
+	// machine still decides, by its list of who may start agents on it.
+	Starts bool
 }
 
 // from is the name the caller's messages arrive under, and its name in the activity log.
@@ -113,6 +117,40 @@ func (s *Server) originOf(c Caller, machine string) *pool.Origin {
 		return &pool.Origin{Machine: c.Machine, SameOwner: s.store.SameOwner(c.Org, c.Machine, machine)}
 	}
 	return &pool.Origin{}
+}
+
+// starter is the machine a caller asks as when it starts or stops an agent on machine: its own, which
+// the server hosts. Only a caller that Starts has one, and only for a machine it was given.
+func (s *Server) starter(c Caller, machine string, given func(string) bool) (string, error) {
+	asker, _, _ := pool.SplitID(c.ReplyTo)
+	switch {
+	case !c.Starts || asker == "":
+		return "", fmt.Errorf("%s cannot start or stop agents", c.Name)
+	case !pool.ValidMachineName(machine):
+		return "", fmt.Errorf("%q is not a machine name; list_agents shows the machines' names", machine)
+	case !given(machine):
+		return "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
+	}
+	return asker, nil
+}
+
+// startOrigin is who machine is told asks to start or stop an agent on it: the caller's own machine,
+// and for one that speaks for a person, that person, so a machine that lets its owner's machines start
+// agents lets its owner's own agent.
+func (s *Server) startOrigin(c Caller, asker, machine string) *pool.Origin {
+	if c.UserID != "" {
+		return &pool.Origin{Machine: asker, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
+	}
+	return &pool.Origin{Machine: asker, Owner: s.store.Owner(c.Org, asker), SameOwner: s.store.SameOwner(c.Org, asker, machine)}
+}
+
+// startRefused adds to a machine's refusal how its owner lets the caller in, which the caller can pass on.
+func startRefused(perr *pool.Error, asker, machine string) error {
+	if perr.Code != "forbidden" {
+		return perr
+	}
+	name := strings.TrimPrefix(asker, pool.AgentPrefix)
+	return fmt.Errorf("%s. Whoever owns %s lets you by running `cdrop agent start-here %s` on it", perr.Message, machine, name)
 }
 
 // logMessage records a caller's message or question in the activity log.
@@ -171,6 +209,12 @@ const (
 	// sendWaitMax the longest it will: an app gives up on a call that stays open too long.
 	sendWait    = 45 * time.Second
 	sendWaitMax = 5 * time.Minute
+	// askToolWait is how long ask_agent gives a machine to answer. A machine may take five minutes over
+	// one, and whoever asked the assistant is waiting on it, with other agents still to look at. The
+	// machine is told, and stops then; askToolGrace is what the server waits past that to hear it say so,
+	// and for a machine too old to stop.
+	askToolWait  = 90 * time.Second
+	askToolGrace = 15 * time.Second
 	// readDefault is how many messages read_agent returns when not told how many, and readMax how
 	// much text: an assistant has other things to keep in mind than one agent's whole transcript.
 	readDefault = 10
@@ -289,8 +333,13 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if strings.TrimSpace(in.Question) == "" {
 			return "", nil, fmt.Errorf("the question is empty")
 		}
-		out, perr := s.callFor(ctx, pool.AskWait, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(), Origin: s.originOf(c, machine)})
+		out, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(),
+			Origin: s.originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
 		s.logMessage(c, in.ID, "ask", perr)
+		if perr != nil && perr.Code == "timeout" {
+			// Out of time, on the machine or on the way to it; an ask that went wrong says why itself.
+			return "", nil, fmt.Errorf("%s; read_agent shows its latest messages at once", perr.Message)
+		}
 		if perr != nil {
 			return "", nil, perr
 		}
@@ -321,6 +370,68 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		}
 		text, err := s.sendToAgent(ctx, c, in.ID, in.Text, wait)
 		return text, nil, err
+	case "start_agent":
+		var in struct {
+			Machine string `json:"machine"`
+			Harness string `json:"harness"`
+			Cwd     string `json:"cwd"`
+			Name    string `json:"name"`
+			Prompt  string `json:"prompt"`
+		}
+		_ = json.Unmarshal(args, &in)
+		asker, err := s.starter(c, in.Machine, given)
+		switch {
+		case err != nil:
+			return "", nil, err
+		case strings.TrimSpace(in.Harness) == "":
+			return "", nil, fmt.Errorf("name the agent to start, such as claude or codex")
+		case strings.TrimSpace(in.Prompt) == "":
+			return "", nil, fmt.Errorf("the prompt is empty: it is all the new agent knows")
+		}
+		// The machine starts it its own way: its multiplexer and its command. A caller here chooses neither.
+		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, s.startOrigin(c, asker, in.Machine), pool.StartRequest{
+			Machine: in.Machine, Kind: strings.TrimSpace(in.Harness), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from()})
+		s.logMessage(c, in.Machine, "start", perr)
+		if perr != nil {
+			return "", nil, startRefused(perr, asker, in.Machine)
+		}
+		var out pool.StartResult
+		_ = json.Unmarshal(res, &out)
+		if out.ID == "" {
+			return fmt.Sprintf("Started %s on %s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, firstOf(out.Status, "starting")), nil, nil
+		}
+		text := "Started " + out.ID + "."
+		if out.Sent {
+			text += " It has the prompt, and what it sends back comes to you as a message."
+		} else {
+			text += " The prompt was not delivered: send it with message_agent."
+		}
+		return text + " Stop it with stop_agent when its work is done.", nil, nil
+	case "stop_agent":
+		var in struct {
+			ID    string `json:"id"`
+			Force bool   `json:"force"`
+		}
+		_ = json.Unmarshal(args, &in)
+		machine, session, err := splitAgent(in.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		asker, err := s.starter(c, machine, given)
+		if err != nil {
+			return "", nil, err
+		}
+		raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.CallStop, pool.LocalStop{ID: session, Force: in.Force, Origin: s.startOrigin(c, asker, machine)})
+		s.logMessage(c, in.ID, "stop", perr)
+		if perr != nil {
+			return "", nil, startRefused(perr, asker, machine)
+		}
+		var out pool.StopResult
+		_ = json.Unmarshal(raw, &out)
+		if !out.Stopped {
+			return fmt.Sprintf("Asked %s to stop (%s), but it was still running when the wait ended.", in.ID, firstOf(out.How, "stop")), nil, nil
+		}
+		return "Stopped " + in.ID + ".", nil, nil
 	case "agent_messages":
 		var in struct {
 			Query string  `json:"query"`
@@ -335,7 +446,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 
 // ToolWait is the longest a tool may take to answer, for whoever must keep a connection open for it.
 func (s *Server) ToolWait() time.Duration {
-	return max(pool.AskWait, sendWaitMax+s.callTimeout()) + time.Minute
+	return max(askToolWait+askToolGrace, sendWaitMax+s.callTimeout()) + time.Minute
 }
 
 func splitAgent(id string) (machine, session string, err error) {

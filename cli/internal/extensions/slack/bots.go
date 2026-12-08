@@ -3,7 +3,7 @@ package slack
 // Bots give agents Slack identities of their own. Each bot is its own Slack app, made from a manifest
 // with the configuration token the org hands the server in `slack setup`, so people can
 // @mention it, DM it, and invite it to channels. Every bot's events come to one route, keyed by its
-// app ID. See docs/design/slack-dynamic-bot-provisioning.md.
+// app ID.
 
 import (
 	"context"
@@ -54,6 +54,9 @@ type Bot struct {
 	Brought   bool      `json:"brought,omitempty"`
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
+	// EndedSaid are the conversations told that the bot's agent ended before it saw what was said there:
+	// each hears it once. Giving the bot an agent clears them.
+	EndedSaid []string `json:"ended_said,omitempty"`
 }
 
 // BotView is a bot as `slack bots list` shows it.
@@ -139,7 +142,8 @@ var rotateMu sync.Mutex
 
 // rotate trades a refresh token for a fresh configuration token pair.
 func (e *Ext) rotate(ctx context.Context, refresh string) (token, next string, cfg BotConfig, err error) {
-	raw, err := Client{Base: e.API}.Call(ctx, "tooling.tokens.rotate", map[string]any{"refresh_token": refresh})
+	// Slack reads this method's argument from a form, and it takes no token: the refresh token is the credential.
+	raw, err := Client{Base: e.API}.Form(ctx, "tooling.tokens.rotate", url.Values{"refresh_token": {refresh}})
 	if err != nil {
 		return "", "", cfg, err
 	}
@@ -170,8 +174,26 @@ func (e *Ext) rotate(ctx context.Context, refresh string) (token, next string, c
 	return out.Token, out.RefreshToken, cfg, nil
 }
 
-// configToken is the org's configuration token, rotated first when it has under an hour left.
+// TokenLost is the code of the error that says Slack no longer takes the org's configuration token, and
+// the server has forgotten it: `slack setup` gives it another.
+const TokenLost = "slack_token"
+
+// refused reports an answer from Slack that says a configuration token is no use any more: revoked, run
+// out, or not one. Slack revokes a token that is renewed, and the ones a person revokes on its page.
+func refused(err error) bool {
+	var se *Error
+	return errors.As(err, &se) && slices.Contains([]string{"token_revoked", "token_expired", "invalid_auth", "not_authed", "invalid_refresh_token"}, se.Code)
+}
+
+// configToken is the org's configuration token, renewed first when it has under an hour left.
 func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
+	return e.token(ctx, org, false)
+}
+
+// token is the org's configuration token, renewed with its refresh token first when it has under an hour
+// left, or when renew says Slack refused it. One Slack will not renew is forgotten, so the org is asked
+// for another rather than told it has one.
+func (e *Ext) token(ctx context.Context, org string, renew bool) (string, error) {
 	rotateMu.Lock()
 	defer rotateMu.Unlock()
 	st, err := e.get(org)
@@ -180,9 +202,9 @@ func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
 	}
 	c := st.BotConfig
 	if c == nil {
-		return "", errors.New("the server has no Slack configuration token for this org; run `cdrop slack setup`")
+		return "", errors.New("agents get their own Slack bots only with the org's own Slack app: run `cdrop slack setup`, which makes it and shows where to get the token Slack asks for")
 	}
-	if time.Until(c.Expires) > time.Hour {
+	if !renew && time.Until(c.Expires) > time.Hour {
 		return e.host.Unseal(c.TokenSealed)
 	}
 	refresh, err := e.host.Unseal(c.RefreshSealed)
@@ -190,12 +212,58 @@ func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
 		return "", err
 	}
 	tok, _, fresh, err := e.rotate(ctx, refresh)
+	if refused(err) {
+		return e.lost(org, *c, err)
+	}
 	if err != nil {
-		return "", fmt.Errorf("could not renew the Slack configuration token (%v); run `cdrop slack setup` with a new one", err)
+		return "", fmt.Errorf("could not renew the Slack configuration token (%v)", err)
 	}
 	fresh.By = c.By
-	err = e.update(org, func(st *state) error { st.BotConfig = &fresh; return nil })
-	return tok, err
+	return tok, e.keep(org, fresh)
+}
+
+// lost forgets a configuration token Slack will not renew, and says how the org gets another. Another
+// server may have renewed it in the meantime, which spends the refresh token this one tried: then the
+// token it kept is the org's.
+func (e *Ext) lost(org string, c BotConfig, cause error) (string, error) {
+	var now *BotConfig
+	err := e.update(org, func(st *state) error {
+		if st.BotConfig == nil || st.BotConfig.RefreshSealed != c.RefreshSealed {
+			now = st.BotConfig
+			return errNoChange
+		}
+		st.BotConfig = nil
+		return nil
+	})
+	if err != nil && !errors.Is(err, errNoChange) {
+		return "", err
+	}
+	if now != nil {
+		return e.host.Unseal(now.TokenSealed)
+	}
+	e.host.Log().Warn("slack configuration token lost", "org", org, "err", cause)
+	var se *Error
+	code := ""
+	if errors.As(cause, &se) {
+		code = " (" + se.Code + ")"
+	}
+	return "", pool.Errorf(TokenLost, "Slack no longer takes the configuration token the server held for this org%s. The org's Slack app and its bots are as they were, "+
+		"but the server makes and changes them with that token: run `cdrop slack setup` to give it a new one, which keeps the app the org has", code)
+}
+
+// keep saves the configuration token pair Slack just gave. Slack retired the pair before it as it answered, so a
+// save that fails is tried again for a few seconds: giving up leaves the org with a refresh token that no longer works.
+func (e *Ext) keep(org string, cfg BotConfig) error {
+	for wait := 100 * time.Millisecond; ; wait *= 3 {
+		err := e.update(org, func(st *state) error { st.BotConfig = &cfg; return nil })
+		if err == nil {
+			return nil
+		}
+		if wait > 3*time.Second {
+			return fmt.Errorf("the server could not save the new configuration token Slack gave it (%v); run `cdrop slack setup` with a new one", err)
+		}
+		time.Sleep(wait)
+	}
 }
 
 // ── the API ─────────────────────────────────────────────────────────────────
@@ -222,25 +290,37 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		}
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}
+	// Slack makes and changes an app only with the org's configuration token. One it refuses is renewed
+	// and the change made again; one it will not renew is forgotten, and the answer says how to give another.
+	renewing := func(do func() error) error {
+		err := do()
+		if !refused(err) {
+			return err
+		}
+		if _, rerr := e.token(ctx, c.Org, true); rerr != nil {
+			return rerr
+		}
+		return do()
+	}
 	var err error
 	var views []BotView
 	switch in.Op {
 	case "create":
 		var v BotView
-		v, err = e.createBot(ctx, c, in)
+		err = renewing(func() (err error) { v, err = e.createBot(ctx, c, in); return err })
 		views = []BotView{v}
 	case "install":
 		var v BotView
 		v, err = e.botView(c.Org, in.Name, true)
 		views = []BotView{v}
 	case "rename":
-		err = e.renameBot(ctx, c.Org, in.Name, in.NewName)
+		err = renewing(func() error { return e.renameBot(ctx, c.Org, in.Name, in.NewName) })
 	case "restart":
 		err = e.restartBot(c, in)
 	case "archive":
 		err = e.withBot(c.Org, in.Name, func(b *Bot) error { b.Archived = true; return nil })
 	case "delete":
-		err = e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp)
+		err = renewing(func() error { return e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp) })
 	case "list":
 	default:
 		err = fmt.Errorf("unknown op %q", in.Op)
@@ -268,18 +348,18 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 
 // keepConfig trades a configuration token's refresh token for a fresh pair, which proves it works and
 // starts a new 12 hours, and keeps it for the org. It returns the fresh token.
-func (e *Ext) keepConfig(ctx context.Context, c extensions.Caller, refresh string) (string, error) {
+func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, error) {
 	rotateMu.Lock()
 	defer rotateMu.Unlock()
 	tok, _, cfg, err := e.rotate(ctx, refresh)
 	if err != nil {
 		return "", err
 	}
-	if inst, _, werr := e.workspace(c.Org); werr == nil && cfg.TeamID != "" && inst.TeamID != cfg.TeamID {
+	if inst, _, werr := e.workspace(org); werr == nil && cfg.TeamID != "" && inst.TeamID != cfg.TeamID {
 		return "", fmt.Errorf("that token is for workspace %s, but the org is connected to %s (%s)", cfg.TeamID, inst.TeamName, inst.TeamID)
 	}
-	cfg.By = c.Machine
-	return tok, e.update(c.Org, func(st *state) error { st.BotConfig = &cfg; return nil })
+	cfg.By = by
+	return tok, e.keep(org, cfg)
 }
 
 // agentID turns a request's agent into an org agent ID: machine/session, or a session on the caller's machine.
@@ -495,7 +575,7 @@ func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
 	if agent == "" {
 		agent = b.Agent
 	}
-	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent = false, agent; return nil }); err != nil {
+	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent, b.EndedSaid = false, agent, nil; return nil }); err != nil {
 		return err
 	}
 	// Conversations the old session had through this bot no longer reach it.
@@ -796,8 +876,15 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 			e.host.Log().Warn("slack bot route", "err", err)
 		}
 	}
+	// 📨 says it was handed over; 👀 takes its place when the agent takes it in (see Receipts), which for
+	// an agent in the middle of something is when it gets to it.
 	_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
-	if perr := e.host.Deliver(ctx, org, b.Agent, msg, member.Name+" on Slack"); perr != nil {
+	thread := root
+	if dm {
+		thread = "" // a notice in a DM is not threaded, as above
+	}
+	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
+	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

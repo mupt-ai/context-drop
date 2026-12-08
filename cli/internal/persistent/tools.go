@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -49,6 +50,9 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
+	// A tool may wait on a machine for longer than the server gives a request to answer: an ask, a
+	// message waiting on its reply, a start. Cut off, the agent would never hear what came of it.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(e.host.ToolWait()))
 	text, err := e.call(r.Context(), r.Header.Get("Authorization"), c.Org, ch, in)
 	if err != nil {
 		extensions.WriteError(w, http.StatusUnprocessableEntity, "tool", err.Error())
@@ -84,7 +88,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	// What it sends names it by its session; the server puts its machine in front.
 	me := Session(org, ch.Name)
 	switch in.Tool {
-	case "list_agents", "read_agent", "ask_agent", "agent_messages":
+	case "list_agents", "read_agent", "ask_agent", "agent_messages", "start_agent", "stop_agent":
 		return e.host.CallTool(ctx, org, e.toolCaller(org, ch), in.Tool, in.Args)
 	case "message_agent":
 		args, _ := json.Marshal(map[string]any{"id": a.ID, "text": a.Text, "wait_seconds": 0})
@@ -140,7 +144,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 			return "", err
 		}
 		return pretty(res), nil
-	case "bash", "read_file", "write_file":
+	case "bash", "read", "write", "edit":
 		// These run on the persistent agent's computer, which the worker reaches itself (worker.go).
 		return "", errors.New("your computer is not reached through the server")
 	}
@@ -151,7 +155,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 // whether it messages agents.
 func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
 	send := ch.has("message_agent")
-	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: AgentID(org, ch.Name), Access: "read"}
+	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: AgentID(org, ch.Name), Access: "read", Starts: ch.has("start_agent") || ch.has("stop_agent")}
 	if send {
 		tc.Access = "send"
 	}

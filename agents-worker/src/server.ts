@@ -5,15 +5,16 @@
 //   POST /v1/read   {org, agent, api, token, model, limit}                                   → {entries}
 //   POST /v1/check  {model, key}                                                             → {failed?}
 //   POST /v1/forget {org, agent}
+//   POST /v1/computer/check {key}                                                           → {failed?}
 //   POST /v1/computer/kill {org, agent, key}
 //   GET  /health
 //
 // Every call but /health carries the shared secret, as X-Agents-Token. api and token are how the worker reaches the
 // org server for the agent: its log, and its tools. computer is {key, template?}: the E2B account the agent's own
-// computer is in, for an agent that has one (computer.ts).
+// computer is in, for an agent that has one (sandbox/).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { kill } from "./computer.ts";
+import { check as checkComputer, kill } from "./sandbox/index.ts";
 import { check, forget, read, turn } from "./session.ts";
 import { Written } from "./store.ts";
 import type { Agent, CheckRequest, ReadRequest, TurnRequest } from "./types.ts";
@@ -77,6 +78,7 @@ const routes: Record<string, (req: Record<string, unknown>, signal: AbortSignal)
 		forget(org, agent);
 		return {};
 	},
+	"/v1/computer/check": async (req) => ({ failed: await checkComputer(need<{ key: string }>(req, "key").key) }),
 	"/v1/computer/kill": async (req) => {
 		await kill(need<Agent & { key: string }>(req, "org", "agent", "key"));
 		return {};

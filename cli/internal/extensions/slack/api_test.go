@@ -26,16 +26,16 @@ func TestVerifyAcceptsOnlyFreshSignedBodies(t *testing.T) {
 }
 
 func TestManifestPointsSlackAtTheServer(t *testing.T) {
-	raw, _ := json.Marshal(Manifest("Dari Agents", "https://ctx.example.com/", "https://ctx.example.com/v1/slack/events/acme"))
+	raw, _ := json.Marshal(Manifest("Acme Agents", "https://ctx.example.com/", "https://ctx.example.com/v1/slack/events/acme"))
 	m := string(raw)
-	for _, want := range []string{`"name":"Dari Agents"`, `"display_name":"Dari Agents"`, "https://ctx.example.com/v1/slack/events/acme",
+	for _, want := range []string{`"name":"Acme Agents"`, `"display_name":"Acme Agents"`, "https://ctx.example.com/v1/slack/events/acme",
 		"https://ctx.example.com/v1/slack/oauth", "message.im", "chat:write.customize", `"openid"`, `"profile"`} {
 		if !strings.Contains(m, want) {
 			t.Errorf("manifest lacks %s", want)
 		}
 	}
 	// Without an events URL, the app subscribes to nothing yet: Slack would check the URL right away.
-	raw, _ = json.Marshal(Manifest("Dari Agents", "https://ctx.example.com", ""))
+	raw, _ = json.Marshal(Manifest("Acme Agents", "https://ctx.example.com", ""))
 	if strings.Contains(string(raw), "event_subscriptions") {
 		t.Errorf("manifest without events subscribes to them: %s", raw)
 	}

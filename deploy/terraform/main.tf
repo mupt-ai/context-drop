@@ -1,4 +1,4 @@
-# Context Drop on Google Cloud: contextdrop.dev's Cloud Run servers, their Cloud SQL database, the bucket
+# Context Drop on Google Cloud: the Cloud Run servers, their Cloud SQL database, the bucket
 # drops are kept in, and the image repository. State lives in Cloud SQL (Postgres), so servers come and
 # go freely: a deploy starts new ones, and daemons reconnect within seconds.
 #
@@ -52,10 +52,9 @@ locals {
     [for group in values(local.secret_groups) : group if alltrue([for id in values(group) : contains(local.existing_secrets, id)])]...
   )
 
-  env = {
+  env = merge({
     CONTEXT_DROP_ADDR        = ":8080"
-    CONTEXT_DROP_BASE_URL    = "https://contextdrop.dev"
-    CONTEXT_DROP_CONSOLE_URL = "https://console.contextdrop.dev" # the dashboard; contextdrop.dev serves the home page and the API
+    CONTEXT_DROP_BASE_URL    = var.base_url
     CONTEXT_DROP_STORAGE     = "gcs"
     CONTEXT_DROP_GCS_BUCKET  = var.bucket
     CONTEXT_DROP_DEFAULT_TTL = "24h"
@@ -64,12 +63,14 @@ locals {
     CONTEXT_DROP_PROXY_HOPS  = "1" # Google's front end appends one hop
     CONTEXT_DROP_DATA_DIR    = "/tmp/data"
     CONTEXT_DROP_MODS_DIR    = "/tmp/mods"
-  }
+  }, var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {})
 }
 
+# Read at plan time, since what exists decides what is made (the worker, and each server's settings). It
+# must not wait on anything Terraform has yet to make, or the plan cannot count the worker. A new project
+# has the Secret Manager API turned on by hand before its first plan (see the README).
 data "google_secret_manager_secrets" "all" {
-  project    = var.project
-  depends_on = [google_project_service.apis]
+  project = var.project
 }
 
 # ── APIs ───────────────────────────────────────────────────────────────────
@@ -85,7 +86,7 @@ resource "google_project_service" "apis" {
 
 resource "google_service_account" "server" {
   account_id   = "context-drop-server"
-  display_name = "Context Drop server"
+  display_name = "context-drop server"
 }
 
 resource "google_project_iam_member" "server" {
@@ -112,6 +113,9 @@ resource "google_sql_database_instance" "main" {
 
   settings {
     tier = var.database_tier
+    # Google's own guard against deleting the instance, beside Terraform's two.
+    deletion_protection_enabled = true
+    enable_dataplex_integration = true
 
     backup_configuration {
       enabled                        = true
@@ -132,6 +136,18 @@ resource "google_storage_bucket" "drops" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
+  # Drops are deleted a day after the longest they may live (CONTEXT_DROP_MAX_TTL, 7 days): the server does
+  # not delete them itself. Only drops: the console's photos are in the same bucket and are kept.
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+    condition {
+      age            = 8
+      matches_prefix = ["drops/"]
+    }
+  }
+
   lifecycle {
     prevent_destroy = true
   }
@@ -143,6 +159,7 @@ resource "google_artifact_registry_repository" "images" {
   repository_id = "context-drop"
   location      = var.region
   format        = "DOCKER"
+  description   = "context-drop images"
 
   depends_on = [google_project_service.apis]
 }

@@ -7,13 +7,16 @@ icon: "tower-broadcast"
 A persistent agent is an agent that lives on the org's server, not on anyone's computer. Its conversation is one persistent session kept in the server's database, and a message it was in the middle of when the server stopped is carried on with, not begun again. An org has none until someone makes one.
 
 ```sh
-cdrop agent create ops              # the org's
+cdrop agent create                  # asks for everything
+cdrop agent create ops              # the org's, with the usual settings
 cdrop agent create sam --personal   # yours
 ```
 
-On a server with a model of its own for persistent agents, that is all. Otherwise it asks for an API key from Anthropic, OpenAI, Google, or OpenRouter. The server tries the model first, so a wrong key fails here, and keeps the key sealed.
+With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
-Each one gets a Slack bot of its own, named for it: `create` makes it with the token [`slack setup`](/slack) gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too.
+On a server with a model of its own for persistent agents, a name is all it needs. Otherwise it asks which model and for its API key. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
+
+Each one gets a Slack bot of its own, named for it: `create` makes it with the token `slack setup` gave the server and opens its install link, which you approve with one click (`--no-bot` makes none). People then @mention it, DM it, and invite it to channels like any teammate, and it answers as itself. `remove` deletes the bot too.
 
 ```text
 you    @ops who is on the login bug?
@@ -39,7 +42,6 @@ Each of these is a default. Change any of them when you make it, or later with `
 cdrop agent create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny message_agent
 cdrop agent edit sam --people org          # anyone may message it, and it may DM anyone
 cdrop agent edit ops --channels all        # it posts in and reads every channel the app is in
-cdrop agent edit ops --sandbox=false       # no computer
 ```
 
 | Flag | What it gives |
@@ -48,22 +50,23 @@ cdrop agent edit ops --sandbox=false       # no computer
 | `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and hears from |
 | `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged |
 | `--deny`, `--allow` | Takes tools away, or gives them back |
+| `--prompt`, `--prompt-file` | What it is told to do and be, added to its system prompt (up to 20,000 characters). `--prompt-file -` reads standard input; `edit --prompt ''` takes it away. It takes effect on the next message |
 | `--front` | Makes it the org's persistent agent that takes mentions and DMs from people with no persistent agent of their own. The org's first persistent agent is |
-| `--sandbox`, `--e2b-key` | Its own computer, and an E2B key of your own for it |
+| `--e2b-key` | An E2B key of your own for its computer |
 | `--key`, `--model`, `--provider`, `--base-url` | Its model |
 
 The server checks every tool call against these, not the model: a persistent agent told to post somewhere it was not given is refused.
 
 ## Its computer
 
-A persistent agent has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads and writes files with `read_file` and `write_file`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
+A persistent agent has a computer of its own: an [E2B](https://e2b.dev) sandbox, a small Linux machine with the internet, git, Python, and Node. It runs commands there with `bash`, and reads, writes, and edits files with `read`, `write`, and `edit`. It clones repos, runs scripts, calls APIs, and keeps notes in `/home/user`.
 
 - **It is the persistent agent's alone.** No person's machine, and none of the org's agents run on it.
 - **It is made when the persistent agent first needs it,** pauses after 10 idle minutes, and resumes with its files on the next call.
 - **It holds none of the server's keys,** and not the model's: the persistent agent's agent runs in the worker, and only its commands run in the sandbox. Put what it needs there yourself, or have it ask.
 - **Removing the persistent agent throws it away,** as does taking its computer away or moving it to another E2B account. If E2B lost it, the persistent agent gets a new one, without its old files.
 
-The server's E2B account is used unless the persistent agent has its own (`--e2b-key`). With neither, a persistent agent has no computer.
+Every persistent agent has one: it is where it works. The server's E2B account is used unless the persistent agent has its own (`--e2b-key`). On a server with no E2B account, `create` asks for a key, and makes no agent without one.
 
 ## Its tools
 
@@ -75,23 +78,47 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
+| `start_agent(machine, harness, prompt, cwd, name)`, `stop_agent(id, force)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
-| `bash`, `read_file`, `write_file` | Its computer |
+| `bash`, `read`, `write`, `edit` | Its computer |
 
 A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
+
+## Starting agents
+
+A persistent agent can start a new coding agent when the work needs one and no running agent fits: `start_agent` names a machine, a harness (`claude`, `codex`, …), and the prompt, and the new agent reports back to it. It works only on a machine that lets it, and only in the folders that machine gave it. A started agent runs a prompt as the machine's owner, so each person decides for their own machines, and nobody is let in by default:
+
+```sh
+cdrop agent start-here ops                      # on a machine: let ops start and stop agents here, in this folder
+cdrop agent start-here ops ~/code/app ~/code/api  # in these folders, and below them
+cdrop agent start-here ops --anywhere           # in any folder
+cdrop agent start-here ops --off                # take it back
+cdrop agent create ops --start-here             # make it, and let it start agents in this folder
+```
+
+`cdrop agent create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's persistent agents on its "Who Can Start Agents Here?" page, beside the people and machines it can let in, and `cdrop agent list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.
+
+**Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`), as `agent-NAME`, the machine the server hosts it on. A machine that lets anyone in the org (`org`) lets every persistent agent; one that lets its owner's machines (`mine`) lets that person's personal agent, and not the org's, which anyone in the org may message.
+
+**Where.** The machine's daemon starts an agent for it only in a folder named for it, or below one; a folder that leads out of them through a symlink is refused. `start_agent` with no folder starts in the first. An agent let in with no folders of its own (by `org`, or on setup's page) starts agents in the folders the machine shares (`cdrop share DIR`), and nowhere on a machine that shares none.
+
+**How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The persistent agent chooses the harness, the folder, and the prompt, never the command line. Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
+
+It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent` takes the tools away.
 
 ## Commands
 
 ```sh
-cdrop agent create NAME [--personal] [flags]
+cdrop agent create [NAME] [--personal] [flags]
 cdrop agent edit NAME [flags]
 cdrop agent list
+cdrop agent start-here NAME [DIR...] [--anywhere | --off]  # let it start and stop agents on this machine
 cdrop agent remove NAME            # keeps its conversation for a persistent agent made again under the name
 cdrop agent remove NAME --forget   # deletes it
 ```
 
-Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `context-drop list`. `read` shows what it did, and `send` messages it.
+Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `cdrop list`. `read` shows what it did, and `send` messages it.
 
 ## What it keeps
 
@@ -133,7 +160,7 @@ A persistent agent is on the org's network while a server hosts it, so a server 
 
 ## Limits
 
-- A persistent agent cannot start or stop the org's agents, and does not answer `send --ask`.
+- A persistent agent cannot start or stop the org's agents, and does not answer `cdrop ask`.
 - A personal persistent agent knows its person by the machines they added, and their Slack account by `slack connect` from one of those machines. Someone who replies in a thread a personal persistent agent posted in reaches it whoever they are.
 - With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys. `slack restrict` limits who that is.
 - The log is kept whole, so a worker that starts cold replays all of it; a persistent agent with a very long history starts slower.

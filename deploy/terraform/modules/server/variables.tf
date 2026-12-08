@@ -52,5 +52,5 @@ variable "max_instances" {
 variable "memory" {
   description = "The memory of each server."
   type        = string
-  default     = "1Gi"
+  default     = "512Mi"
 }

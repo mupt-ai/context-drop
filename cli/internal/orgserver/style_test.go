@@ -86,7 +86,7 @@ func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
 	reply := func(id, text, at string) pool.LocalSend {
 		t.Helper()
 		before := laptop.sentCount()
-		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000AVY", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": at, "thread_ts": ts})
+		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": at, "thread_ts": ts})
 		waitFor(t, "the reply to reach the agent", func() bool { return laptop.sentCount() == before+1 })
 		laptop.mu.Lock()
 		defer laptop.mu.Unlock()

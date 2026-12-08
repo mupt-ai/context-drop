@@ -11,7 +11,7 @@ import (
 
 // Model is the model a persistent agent thinks with, and where it is served.
 type Model struct {
-	// Provider is anthropic, openai, google, openrouter, or custom for an OpenAI-compatible endpoint
+	// Provider is anthropic, openai, google, xai, meta, openrouter, or custom for an OpenAI-compatible endpoint
 	// at BaseURL.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
@@ -59,6 +59,8 @@ type persistent struct {
 	ChannelNames []string `json:"channel_names,omitempty"`
 	// Denied are the tools taken away from it.
 	Denied []string `json:"denied,omitempty"`
+	// Prompt is what whoever made it told it to do and be, added to its system prompt.
+	Prompt string `json:"prompt,omitempty"`
 	// Front is set for the org's persistent agent that takes what people say to the org's app.
 	Front bool `json:"front,omitempty"`
 	// Sandbox gives it a computer of its own, an E2B sandbox, which the worker makes when it first needs
@@ -157,10 +159,11 @@ func (e *Ext) forgetSession(org, name string) error {
 // Tools are what a persistent agent can do, by the names its model calls them. Each is one kind of reach,
 // so any of them can be taken away.
 var Tools = []string{"message_slack", "read_slack", "list_agents", "read_agent", "message_agent", "ask_agent",
-	"agent_messages", "message_linear", "read_linear", "list_mods", "call_mod", "bash", "read_file", "write_file"}
+	"start_agent", "stop_agent", "agent_messages", "message_linear", "read_linear", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
-// sandboxTools are the tools that run on its computer, which a persistent agent without one does not have.
-var sandboxTools = []string{"bash", "read_file", "write_file"}
+// sandboxTools are the tools that run on its computer, which a persistent agent without one does not have. They are
+// pi-durable's own, which the worker has: the server only says which of them the agent may use.
+var sandboxTools = []string{"bash", "read", "write", "edit"}
 
 // checkTools returns the names that are not tools.
 func checkTools(names []string) (unknown []string) {
@@ -190,8 +193,10 @@ func (c persistent) has(tool string) bool { return slices.Contains(c.tools(), to
 // none.
 var defaultModels = map[string]string{
 	"anthropic":  "claude-sonnet-5-5",
-	"openai":     "gpt-5.5",
+	"openai":     "gpt-6.2-sol",
 	"google":     "gemini-flash-latest",
+	"xai":        "grok-4.7",
+	"meta":       "muse-spark-1.3",
 	"openrouter": "",
 	custom:       "",
 }
@@ -208,6 +213,8 @@ func providerOf(key string) string {
 		return "openrouter"
 	case strings.HasPrefix(key, "AIza"):
 		return "google"
+	case strings.HasPrefix(key, "xai-"):
+		return "xai"
 	case strings.HasPrefix(key, "sk-"):
 		return "openai"
 	}
@@ -227,9 +234,9 @@ func (m Model) complete(key string) (Model, error) {
 	def, ok := defaultModels[m.Provider]
 	switch {
 	case m.Provider == "":
-		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
 	case !ok:
-		return m, errors.New("provider is anthropic, openai, google, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("provider is anthropic, openai, google, xai, meta, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
 	case m.Provider == custom && m.BaseURL == "":
 		return m, errors.New("a custom provider needs --base-url")
 	case m.Provider != custom && m.BaseURL != "":

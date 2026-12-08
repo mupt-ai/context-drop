@@ -170,11 +170,25 @@ test("a log another worker has written to stops the message, and the caller is t
 	forget("acme6", "ops");
 });
 
+test("an agent with a computer is given pi-durable's own tools, the ones the server lets, and is told when it has none", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ call: ["bash", { command: "echo hi" }] }, { say: "done" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const tools = [...request(org, model).tools, { name: "bash" }, { name: "read" }];
+	const res = await post("/v1/turn", request(org, model, { org: "acme-pc", tools, computer: { error: "the org has no E2B key" } }));
+	assert.equal(res.body.failed, "", JSON.stringify(res.body));
+	const offered = model.seen[0].tools.map((tool: Body) => tool.function.name).sort();
+	assert.deepEqual(offered, ["bash", "list_agents", "message_agent", "read"]);
+	assert.match(JSON.stringify(model.seen.at(-1)), /your computer is not available: the org has no E2B key/);
+	assert.deepEqual(org.calls, [], "a computer's tool went to the org server");
+	forget("acme-pc", "ops");
+});
+
 // With E2B_API_KEY set, an agent's computer is a real E2B sandbox. Run by hand: CI has no key.
 test("an agent's computer runs its tools in its own sandbox, keeps its files between messages, and is thrown away", { skip: !process.env.E2B_API_KEY && "E2B_API_KEY is not set" }, async (t) => {
 	const org = await orgServer({});
 	const model = await scriptedModel([
-		{ call: ["write_file", { path: "notes/plan.txt", content: "kept\n" }] },
+		{ call: ["write", { path: "notes/plan.txt", content: "kept\n" }] },
 		{ say: "wrote it" },
 		{ call: ["bash", { command: "tr a-z A-Z < notes/plan.txt; exit 3" }] },
 		(body: Body) => ({ say: `saw: ${JSON.stringify(body.messages.at(-1))}` }),
@@ -185,16 +199,13 @@ test("an agent's computer runs its tools in its own sandbox, keeps its files bet
 	const req = request(org, model, { org: "acme-live", agent, tools: [], computer });
 	const kill = () => post("/v1/computer/kill", { org: "acme-live", agent, key: computer.key });
 	t.after(kill);
-	const str = { type: "string" };
-	const sandboxTools = [
-		{ name: "bash", description: "Run a command.", schema: { type: "object", required: ["command"], properties: { command: str } } },
-		{ name: "write_file", description: "Write a file.", schema: { type: "object", required: ["path", "content"], properties: { path: str, content: str } } },
-	];
+	// Its computer's tools are pi-durable's own: the server only names the ones it may use.
+	const sandboxTools = [{ name: "bash" }, { name: "write" }];
 	assert.equal((await post("/v1/turn", { ...req, tools: sandboxTools })).body.failed, "");
 	assert.equal((await post("/v1/turn", { ...req, tools: sandboxTools, id: "job-2", text: "read it back" })).body.failed, "");
 	const last = JSON.stringify(model.seen.at(-1));
 	assert.match(last, /KEPT/, "the file was not on the computer the next message used");
-	assert.match(last, /exit code 3/);
+	assert.match(last, /exited with code 3/);
 	assert.deepEqual(org.calls, [], "the computer's tools went to the org server");
 	assert.equal((await kill()).status, 200);
 	// E2B lists a killed sandbox for a few seconds more.

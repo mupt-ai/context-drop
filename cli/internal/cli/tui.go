@@ -479,7 +479,15 @@ func (t *tui) draw() {
 	if progress == 0 {
 		body = append(t.checklistFor(width, room-len(page)), page...)
 	}
-	body = scrollToFocus(body, room)
+	// A page too tall scrolls with its keys back under it, where scrollToFocus expects them, so it
+	// holds no line of the page in place but one the page pins. The keys and the blank over them
+	// come off again: the frame has its own rule there.
+	if len(keys) > 0 && len(body) > room {
+		body = scrollToFocus(append(slices.Clone(body), "", keys[0]), room+2)
+		body = body[:len(body)-2]
+	} else {
+		body = scrollToFocus(body, room)
+	}
 	body = append(body, make([]string, max(room-len(body), 0))...)[:room]
 
 	gray := func(s string) string { return ansiGray + s + ansiReset }
@@ -920,6 +928,8 @@ type inputPage struct {
 	// validate says what is wrong with what was typed, for the page to show; "" when nothing is.
 	validate func(string) string
 	problem  string
+	// esc is what esc does, for the key hints: "back" unless the page says otherwise.
+	esc string
 }
 
 func (p *inputPage) text() string { return strings.TrimSpace(string(p.value)) }
@@ -940,7 +950,7 @@ func (p *inputPage) lines(width int) []string {
 		field = ansiMint + "▏" + ansiReset + ansiDim + p.placeholder + ansiReset
 	}
 	lines = append(lines, focused(cursorMark(true)+field, true))
-	return withHint(lines, p.problem, "enter confirm", "esc back")
+	return withHint(lines, p.problem, "enter confirm", "esc "+firstNonEmptyString(p.esc, "back"))
 }
 
 func (p *inputPage) key(k keyPress) nav {
@@ -1158,7 +1168,7 @@ func (t *tui) secret(title, desc string, validate func(string) error) (string, e
 }
 
 func (t *tui) askFor(title, desc, def string, validate func(string) error, masked bool) (string, error) {
-	p := &inputPage{title: title, value: []rune(def), masked: masked}
+	p := &inputPage{title: title, value: []rune(def), masked: masked, esc: "cancel"}
 	if validate != nil {
 		p.validate = func(v string) string {
 			if err := validate(v); err != nil {
@@ -1175,7 +1185,8 @@ func (t *tui) askFor(title, desc, def string, validate func(string) error, maske
 	}
 	shown := p.text()
 	if masked {
-		shown = strings.Repeat("•", len([]rune(shown)))
+		// A few dots, however long the secret: a key's length is nobody's business, and a long one fills the screen.
+		shown = strings.Repeat("•", min(len([]rune(shown)), 8))
 	}
 	t.step(title, title+"  "+ansiGray+shown+ansiReset)
 	return p.text(), nil

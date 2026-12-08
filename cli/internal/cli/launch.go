@@ -34,8 +34,8 @@ func newStartCommand() *cobra.Command {
 			"If the agent stops at a folder-trust or first-run screen, start says so and keeps waiting until --timeout\n" +
 			"so you can answer it. --trust answers a folder-trust prompt by choosing to trust the folder.\n\n" +
 			"--command (or launch_command in config) is the command line that starts the agent instead of its bare\n" +
-			"executable; {agent} becomes the agent name, so launch_command = \"dari {agent}\" runs `dari claude`,\n" +
-			"`dari codex`, and so on. An agent's own entry under [launch_commands] comes before it\n" +
+			"executable; {agent} becomes the agent name, so launch_command = \"wrapper {agent}\" runs `wrapper claude`,\n" +
+			"`wrapper codex`, and so on. An agent's own entry under [launch_commands] comes before it\n" +
 			"(codex = \"codex --yolo\"). The agent kind still decides how the session is found.\n\n" +
 			"--prompt sends a first message once the agent is up (OpenCode, Codex, and Antigravity receive it on their\n" +
 			"command line, because they only create a session when they get one). --share puts the agent on the org's network as soon as it is\n" +
@@ -211,7 +211,7 @@ func newStartCommand() *cobra.Command {
 	cmd.Flags().StringVar(&at.Window, "window", "", "open a new pane split in this window (herdr: tab)")
 	cmd.Flags().StringVar(&at.Pane, "pane", "", "open a new pane split beside this pane (rex: block)")
 	cmd.Flags().BoolVar(&trust, "trust", false, "accept a folder-trust prompt by trusting the folder")
-	cmd.Flags().StringVar(&command, "command", "", `command line that starts the agent, e.g. "dari {agent}"`)
+	cmd.Flags().StringVar(&command, "command", "", `command line that starts the agent, e.g. "wrapper {agent}"`)
 	cmd.Flags().StringVar(&prompt, "prompt", "", "first message to send once the agent is up")
 	cmd.Flags().BoolVar(&wait, "wait", false, "with --prompt, wait for the reply and print it")
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "how long to wait for the agent to appear")

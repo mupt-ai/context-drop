@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -38,12 +39,19 @@ type Settings struct {
 	// Allow gives tools back, and Deny takes them away.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	// Prompt is what it is told to do and be, added to its system prompt: empty takes it away, and left out
+	// keeps what it was.
+	Prompt *string `json:"prompt,omitempty"`
 	// Front makes it the org's persistent agent that takes what people say to the app, or stops it being that.
 	Front *bool `json:"front,omitempty"`
-	// Sandbox gives it a computer of its own, or takes it away; E2BKey is the org's own E2B key for it.
+	// E2BKey is the org's own E2B key for its computer, where the server has no account of its own. Sandbox is
+	// from when a persistent agent could be without a computer: false is refused.
 	Sandbox *bool  `json:"sandbox,omitempty"`
 	E2BKey  string `json:"e2b_key,omitempty"`
 }
+
+// MaxPrompt is the most characters a persistent agent's prompt may have.
+const MaxPrompt = 20000
 
 var persistentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 
@@ -84,7 +92,7 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		default:
 			for _, m := range in.Machines {
 				if !e.host.HasMachine(org, m) {
-					return fmt.Errorf("the org has no machine %s (`context-drop machines` lists them)", m)
+					return fmt.Errorf("the org has no machine %s (`cdrop machines` lists them)", m)
 				}
 			}
 			c.Machines = slices.Clone(in.Machines)
@@ -129,6 +137,13 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		}
 	}
 	sort.Strings(c.Denied)
+	if in.Prompt != nil {
+		p := strings.TrimSpace(*in.Prompt)
+		if n := utf8.RuneCountInString(p); n > MaxPrompt {
+			return fmt.Errorf("its prompt is %d characters; the most is %d", n, MaxPrompt)
+		}
+		c.Prompt = p
+	}
 	if in.Front != nil {
 		if *in.Front && c.Personal {
 			return errors.New("a personal persistent agent takes its own person's DMs; only the org's can take what everyone says to the app")
@@ -141,21 +156,61 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 			return err
 		}
 		c.E2BSealed = sealed
-		if in.Sandbox == nil {
-			c.Sandbox = true
-		}
 	}
-	serverBox := e.E2BKey != ""
+	// Every persistent agent has a computer of its own, in the server's E2B account or one the org brings: it
+	// is where it does its work. None is made without one, and none gives its up.
+	if in.Sandbox != nil && !*in.Sandbox {
+		return errors.New("every persistent agent has a computer of its own; it cannot be without one")
+	}
 	switch {
-	case in.Sandbox != nil:
-		c.Sandbox = *in.Sandbox
-	case fresh:
-		c.Sandbox = serverBox || c.E2BSealed != ""
+	case e.E2BKey != "" || c.E2BSealed != "":
+		c.Sandbox = true
+	case fresh || in.Sandbox != nil:
+		return errNeedsComputer
 	}
-	if c.Sandbox && !serverBox && c.E2BSealed == "" {
-		return errors.New("this server has no E2B account for persistent agents' computers: give one with --e2b-key, or leave it without one with --sandbox=false")
-	}
+	// One made before every agent had a computer, on a server with no E2B account, stays as it is until it is
+	// given a key.
 	return nil
+}
+
+// computerKeyWorks tries an E2B key the org gave, and answers the request when E2B will not take it. The
+// refusal is the one for a missing key, so a person is asked again.
+func (e *Ext) computerKeyWorks(w http.ResponseWriter, r *http.Request, in Settings) bool {
+	key := strings.TrimSpace(in.E2BKey)
+	if key == "" {
+		return true
+	}
+	if e.off() {
+		noWorker(w)
+		return false
+	}
+	switch refused, err := e.checkComputer(r.Context(), key); {
+	case err != nil:
+		// The worker did not answer: nothing is known of the key, so no other is asked for.
+		extensions.WriteError(w, http.StatusBadGateway, "failed", fmt.Sprintf("could not try the E2B key: %v", err))
+		return false
+	case refused != "":
+		extensions.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: "+refused)
+		return false
+	}
+	return true
+}
+
+func noWorker(w http.ResponseWriter) {
+	extensions.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run persistent agents; set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
+}
+
+// errNeedsComputer is a persistent agent with no E2B account to have its computer in.
+var errNeedsComputer = errors.New("a persistent agent has a computer of its own, an E2B sandbox, and this server has no E2B account for it: give a key from e2b.dev with --e2b-key")
+
+// refused answers a create or edit whose settings will not do. One that only lacks an E2B key has a code of
+// its own, so a person at a terminal is asked for the key.
+func refused(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNeedsComputer) {
+		extensions.WriteError(w, http.StatusBadRequest, "e2b_required", err.Error())
+		return
+	}
+	bad(w, "%v", err)
 }
 
 // model works out the model a persistent agent runs with from what it asks for: a key of its own, the key it was
@@ -178,7 +233,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		bad(w, "choosing a model takes a key of your own for it: add --key")
 		return Model{}, "", false
 	case key == "":
-		extensions.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, or OpenRouter with --key")
+		extensions.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter with --key")
 		return Model{}, "", false
 	}
 	if !named {
@@ -189,7 +244,7 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		return Model{}, "", false
 	}
 	if e.off() {
-		extensions.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run persistent agents; set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
+		noWorker(w)
 		return Model{}, "", false
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
@@ -227,6 +282,11 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	if !extensions.Decode(w, r, &in) {
 		return
 	}
+	// A server with no worker runs none: say so before asking for keys it would have no use for.
+	if e.off() {
+		noWorker(w)
+		return
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	if !persistentName.MatchString(in.Name) || !pool.ValidMachineName(Machine(in.Name)) {
 		bad(w, "a persistent agent's name is lowercase letters, digits, and dashes, like ops or sam")
@@ -241,12 +301,15 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.
 	}
 	user, person := e.host.Person(c.Org, c.Machine)
 	if in.Personal && user == "" {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `context-drop web`, or make the org's with no --personal")
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `cdrop web`, or make the org's with no --personal")
 		return
 	}
 	draft := &persistent{Name: in.Name, Personal: in.Personal, Owner: user, OwnerName: firstOf(person, c.Machine), By: c.Machine, At: time.Now().UTC()}
 	if err := e.apply(c.Org, draft, in, true); err != nil {
-		bad(w, "%v", err)
+		refused(w, err)
+		return
+	}
+	if !e.computerKeyWorks(w, r, in) {
 		return
 	}
 	if !e.mayChange(w, r, c, *draft, "create", in) {
@@ -307,7 +370,10 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	draft := cur
 	draft.Denied, draft.Machines, draft.Channels = slices.Clone(cur.Denied), slices.Clone(cur.Machines), slices.Clone(cur.Channels)
 	if err := e.apply(c.Org, &draft, in, false); err != nil {
-		bad(w, "%v", err)
+		refused(w, err)
+		return
+	}
+	if !e.computerKeyWorks(w, r, in) {
 		return
 	}
 	if !e.mayChange(w, r, c, cur, "edit", in) {

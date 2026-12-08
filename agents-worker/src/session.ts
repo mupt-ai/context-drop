@@ -9,8 +9,9 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
-import * as computer from "./computer.ts";
+import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { openModels, selection } from "./models.ts";
+import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
 import { logClient, logged, openStore, removeFiles, serverUrl } from "./store.ts";
@@ -48,14 +49,13 @@ async function failure(harness: durable.Harness, root: Root, settled: Exclude<Se
 	return why ? `${settled.reason}: ${why}` : settled.reason;
 }
 
-// callTool is one call of a tool. Those on the agent's own computer run from here, with the E2B key the server sent
-// for this message. Every other is made to the org server as this agent, which checks it against what the agent was
-// given and runs it.
+// The tools that run on the agent's own computer are pi-durable's own, by the names the server lets them by.
+const COMPUTER_TOOLS = { bash: createBashTool(), read: createReadTool(), write: createWriteTool(), edit: createEditTool() };
+const onComputer = (name: string): name is keyof typeof COMPUTER_TOOLS => name in COMPUTER_TOOLS;
+
+// callTool is one call of one of the org's tools, made to the org server as this agent, which checks it against what
+// the agent was given and runs it.
 async function callTool(req: TurnRequest, tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
-	if (req.computer && computer.TOOLS.includes(tool)) {
-		const text = await computer.run({ org: req.org, agent: req.agent, ...req.computer }, tool, args as computer.Args, signal);
-		return { output: [{ type: "text" as const, text }] };
-	}
 	const res = await fetch(`${serverUrl(req)}/tool`, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
@@ -72,27 +72,37 @@ async function callTool(req: TurnRequest, tool: string, args: Record<string, unk
 }
 
 function registryFor(req: TurnRequest, signal?: AbortSignal) {
+	const tools = req.tools ?? [];
 	const registry = durable.createRegistry();
 	registry.install(
 		durable.defineExtension({
 			name: "agent",
 			// Its own text, not a coding agent's: it replaces any default preamble.
 			sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
-			tools: (req.tools ?? []).map((t) =>
-				durable.defineTool({
-					name: t.name,
-					description: t.description,
-					parameters: t.schema ?? { type: "object" },
-					// Reading changes nothing, so a read cut off by a restart runs again. Anything else is never run
-					// twice: one cut off comes back to the model as interrupted, and the model decides.
-					...(t.safe ? { replay: "safe" } : {}),
-					execute: (params) => callTool(req, t.name, params as Record<string, unknown>, signal),
-				}),
-			),
+			tools: tools
+				.filter((t) => !onComputer(t.name))
+				.map((t) =>
+					durable.defineTool({
+						name: t.name,
+						description: t.description,
+						parameters: t.schema ?? { type: "object" },
+						// Reading changes nothing, so a read cut off by a restart runs again. Anything else is never run
+						// twice: one cut off comes back to the model as interrupted, and the model decides.
+						...(t.safe ? { replay: "safe" } : {}),
+						execute: (params) => callTool(req, t.name, params as Record<string, unknown>, signal),
+					}),
+				),
 		}),
 	);
+	if (req.computer) {
+		const names = tools.map((t) => t.name).filter(onComputer);
+		registry.install(durable.defineExtension({ name: "computer", tools: names.map((n) => COMPUTER_TOOLS[n]) }));
+	}
 	return registry;
 }
+
+// computerOf is the agent's computer as pi-durable's tools reach it, for an agent that has one.
+const computerOf = ({ computer: c, org, agent }: TurnRequest) => (c ? sandbox.env({ org, agent, ...c }) : undefined);
 
 // turn gives an agent one message and waits for the end of it. It returns why the model could not answer, when it
 // could not.
@@ -104,10 +114,10 @@ export function turn(req: TurnRequest, signal?: AbortSignal): Promise<string> {
 		const wrapped = logged(store.db, store.at, log);
 		let harness: durable.Harness | undefined;
 		try {
-			const models = await openModels(req.model, req.key);
+			const models = openModels(req.model, req.key);
 			harness = await durable.Harness.open(
 				await SqliteStorage.open(wrapped.storage),
-				{ ...options, models, registry: registryFor(req, signal) },
+				{ ...options, models, registry: registryFor(req, signal), env: () => computerOf(req) },
 				ctx,
 			);
 			const model = selection(req.model);
@@ -190,7 +200,7 @@ export function read(req: ReadRequest): Promise<Line[]> {
 		const { db } = await openStore(join(dirOf(req.org, req.agent), "read.sqlite"), logClient(req));
 		let harness: durable.Harness | undefined;
 		try {
-			const models = await openModels(req.model, "unused");
+			const models = openModels(req.model, "unused");
 			harness = await durable.Harness.open(await SqliteStorage.open(db), { models, registry: durable.createRegistry(), readOnly: true }, ctx);
 			return await transcript(await harness.root(ctx, { agent: { model: selection(req.model) } }), req.limit);
 		} catch (error) {
@@ -206,7 +216,7 @@ export function read(req: ReadRequest): Promise<Line[]> {
 
 // check tries a model with one prompt, before an agent is made with it.
 export async function check(req: CheckRequest): Promise<string> {
-	const models = await openModels(req.model, req.key);
+	const models = openModels(req.model, req.key);
 	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry: durable.createRegistry() }, ctx);
 	try {
 		const root = await harness.root(ctx, { agent: { model: selection(req.model), instructions: "Reply with the single word OK." } });

@@ -26,7 +26,7 @@ import (
 // pi-durable and a model. The stand-in has no intelligence. Like the worker, it keeps nothing of its own: a
 // persistent agent's conversation is the log it reads and writes on the server. It does what a model would be told
 // to: it answers a Slack message with message_slack and an agent with message_agent, and does what a
-// message spells out ("run: CMD", "post in TO: TEXT", "list agents"), by calling the tool as the persistent agent, and
+// message spells out ("run: CMD", "post in TO: TEXT", "start HARNESS on MACHINE: PROMPT", "list agents"), by calling the tool as the persistent agent, and
 // says what the tool said back as "tool NAME: RESULT". Every other message is answered "handled: TEXT".
 // The server checks and runs each tool call, as it does for the real worker's.
 
@@ -54,6 +54,7 @@ var (
 	threadRE  = regexp.MustCompile(`(?m)^thread: (\S+)$`)
 	fromAgent = regexp.MustCompile(`From agent (\S+)\.`)
 	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
+	startRE   = regexp.MustCompile(`^start (\S+) on (\S+): (.*)$`)
 )
 
 // entry is what the stand-in keeps in the persistent agent's log, and what the worker reads out of it.
@@ -163,6 +164,13 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusOK, map[string]string{"failed": ""})
 	case "/v1/forget":
 		send(http.StatusOK, struct{}{})
+	case "/v1/computer/check":
+		// One key E2B will not take.
+		failed := ""
+		if in.Key == "e2b-wrong" {
+			failed = "401: Invalid API key"
+		}
+		send(http.StatusOK, map[string]string{"failed": failed})
 	case "/v1/computer/kill":
 		f.mu.Lock()
 		f.killed = append(f.killed, in.Agent+" in "+in.Key)
@@ -241,6 +249,9 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		name, args = "bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")}
 	case m != nil:
 		name, args = "message_slack", map[string]any{"to": m[1], "text": m[2]}
+	case startRE.MatchString(said):
+		m := startRE.FindStringSubmatch(said)
+		name, args = "start_agent", map[string]any{"harness": m[1], "machine": m[2], "prompt": m[3]}
 	case said == "list agents":
 		name = "list_agents"
 	case channelRE.MatchString(text):
@@ -313,7 +324,8 @@ type staffed struct {
 func newAgents(t *testing.T, _ string) *persistent.Ext {
 	w := newFakeWorker(t)
 	fakeWorkers.Store(w.URL, w)
-	return &persistent.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: w.URL, WorkerToken: workerSecret}
+	// Every persistent agent has a computer, so the server here has an E2B account for them, as a hosted one does.
+	return &persistent.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: w.URL, WorkerToken: workerSecret, E2BKey: "e2b-server-key"}
 }
 
 // fakeWorkers are the stand-ins newAgents made, by address.
@@ -376,7 +388,7 @@ func (o *staffed) posts() []map[string]any { return o.slack.called("chat.postMes
 
 func (o *staffed) dm(t *testing.T, id, text, ts string) {
 	t.Helper()
-	o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000AVY", "text": text, "channel": "D0000AVY", "channel_type": "im", "ts": ts})
+	o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX", "channel_type": "im", "ts": ts})
 }
 
 // said returns the persistent agent's transcript entry that starts with prefix, once there is one.
@@ -404,7 +416,7 @@ func TestADMToTheAppIsAnsweredByThePersistentAgentAsTheApp(t *testing.T) {
 	o.dm(t, "E1", "what is everyone doing?", "1700000020.000000")
 	waitFor(t, "the persistent agent's answer on Slack", func() bool { return len(o.posts()) == 1 })
 	got := o.posts()[0]
-	if got["channel"] != "D0000AVY" || got["text"] != "you said: what is everyone doing?" || got["thread_ts"] != nil {
+	if got["channel"] != "D0000ALX" || got["text"] != "you said: what is everyone doing?" || got["thread_ts"] != nil {
 		t.Fatalf("it posted %v, want its answer in the DM and nothing added to it", got)
 	}
 	// An agent posts under its own name; a persistent agent is the app, so it posts as the app.
@@ -420,8 +432,8 @@ func TestAMentionIsAnsweredInAThreadThatStaysThePersistentAgents(t *testing.T) {
 	o := staffedOrg(t)
 	o.ops(t)
 	// A channel message that does not name the app is still nobody's.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000AVY", "text": "<@U0000BOT> who has the login bug?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000"})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOT> who has the login bug?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000"})
 	waitFor(t, "the answer to the mention", func() bool { return len(o.posts()) == 1 })
 	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000031.000000" {
 		t.Fatalf("it posted %v, want a reply in a thread under the mention", got)
@@ -433,7 +445,7 @@ func TestAMentionIsAnsweredInAThreadThatStaysThePersistentAgents(t *testing.T) {
 		ok, _ := o.server.store.GetExtension("slack", "acme", &st)
 		return ok && slices.ContainsFunc(st.Routes, func(r struct{ TS string }) bool { return r.TS == "1700000031.000000" })
 	})
-	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000AVY", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
+	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
 	waitFor(t, "the answer in the thread", func() bool { return len(o.posts()) == 2 })
 	if got := o.posts()[1]; got["text"] != "you said: and the signup one?" || got["thread_ts"] != "1700000031.000000" {
 		t.Fatalf("it posted %v, want the thread's next answer", got)
@@ -444,13 +456,13 @@ func TestAnAgentsThreadStaysItsOwnWhileTheDMGoesToThePersistentAgent(t *testing.
 	o := staffedOrg(t)
 	front := o.ops(t)
 	ctx := context.Background()
-	out, err := o.c.Send(ctx, pool.SendRequest{To: "@avyay", Text: "Which region?", Agent: "cc-00000001"})
+	out, err := o.c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000AVY/")
+	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	// The answer in the agent's thread is the agent's.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "us-east", "channel": "D0000AVY", "channel_type": "im", "ts": "1700000041.000000", "thread_ts": ts})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000041.000000", "thread_ts": ts})
 	waitFor(t, "the thread reply to reach the agent", func() bool { return o.laptop.sentCount() == 1 })
 	// Outside the thread, the DM is with the app: the persistent agent gets it, told who may be waiting.
 	o.dm(t, "E2", "actually eu-west", "1700000042.000000")
@@ -465,7 +477,7 @@ func TestAnAgentsThreadStaysItsOwnWhileTheDMGoesToThePersistentAgent(t *testing.
 
 func TestWithNoPersistentAgentAMentionNobodyWaitsOnIsToldSo(t *testing.T) {
 	o := staffedOrg(t)
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000050.000000"})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000050.000000"})
 	waitFor(t, "a reply to the mention", func() bool { return len(o.posts()) == 1 })
 	if got := o.posts()[0]; !strings.Contains(got["text"].(string), "No agent is waiting") {
 		t.Fatalf("the mention got %v, want to be told nobody is waiting", got)
@@ -534,7 +546,7 @@ func TestTrafficInAChannelDoesNotGiveAPersistentAgentThatChannel(t *testing.T) {
 	o := staffedOrg(t)
 	front := o.ops(t)
 	// Messages the app does not take for the persistent agent: nobody is addressing it in this channel.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
 	time.Sleep(300 * time.Millisecond)
 	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: front}, Text: "post in C0000DEP: hello"}); err != nil {
 		t.Fatal(err)
@@ -563,7 +575,7 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 		}
 	}
 	ctx := context.Background()
-	if err := o.c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@avyay"}, nil); err != nil {
+	if err := o.c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@bob"}, nil); err != nil {
@@ -618,7 +630,7 @@ func TestAPersonalPersistentAgentReachesOnlyItsPersonAndTheirMachines(t *testing
 	if got := said(t, o.c, mine, "tool message_slack:"); !strings.Contains(got, "messages only Ada directly") {
 		t.Fatalf("DMing Bob said %q, want it refused", got)
 	}
-	if err := send(o.c, "post in @avyay: hello"); err != nil {
+	if err := send(o.c, "post in @alex: hello"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the DM to Ada", func() bool { return len(o.posts()) == 1 })
@@ -646,9 +658,30 @@ func TestAPersonalPersistentAgentIsItsPersonsToChange(t *testing.T) {
 	}
 }
 
+// On a server with no E2B account, a persistent agent is made only with a key for its computer, and the
+// refusal has a code of its own so the CLI asks for one.
+func TestAPersistentAgentIsNotMadeWithoutAComputer(t *testing.T) {
+	ext := newAgents(t, t.TempDir())
+	ext.E2BKey = ""
+	o := staffedOrg(t, ext)
+	ctx := context.Background()
+	err := o.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+	if code(err) != "e2b_required" {
+		t.Fatalf("made without a computer: %v, want e2b_required", err)
+	}
+	// A key E2B will not take is refused here, not when the agent first runs a command.
+	err = o.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-wrong"}, nil)
+	if code(err) != "e2b_required" || !strings.Contains(err.Error(), "Invalid API key") {
+		t.Fatalf("made with a key E2B refuses: %v, want it refused with E2B's reason", err)
+	}
+	var st persistent.Status
+	if err := o.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-org-key"}, &st); err != nil || !st.Sandbox || !st.OwnE2B {
+		t.Fatalf("with the org's own E2B key: %+v, %v", st, err)
+	}
+}
+
 func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T) {
 	ext := newAgents(t, t.TempDir())
-	ext.E2BKey = "e2b-server-key"
 	worker := fakeWorkerOf(t, ext)
 	o := staffedOrg(t, ext)
 	front := o.ops(t)
@@ -678,24 +711,16 @@ func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t 
 		t.Fatalf("moving its computer threw away %v, want the one in the server's account", got)
 	}
 	ran("run: echo two", "tool bash: ran echo two in e2b-org-key")
-	// Without a computer, it has no shell, and the one it had is thrown away.
-	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Sandbox: new(bool)}, nil); err != nil {
-		t.Fatal(err)
+	// It cannot be left without one: its computer is where it works.
+	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Sandbox: new(bool)}, nil); err == nil || !strings.Contains(err.Error(), "computer") {
+		t.Fatalf("taking its computer away: %v, want it refused", err)
 	}
-	if got := killed(); len(got) != 2 || got[1] != "ops in e2b-org-key" {
-		t.Fatalf("taking its computer away threw away %v, want the one in the org's account", got)
-	}
-	ran("run: echo three", "tool bash: no such tool")
-	// Given one again, it goes with the persistent agent when it is removed.
-	on := true
-	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Sandbox: &on}, nil); err != nil {
-		t.Fatal(err)
-	}
-	ran("run: echo four", "tool bash: ran echo four in e2b-org-key")
+	ran("run: echo three", "tool bash: ran echo three in e2b-org-key")
+	// It goes with the persistent agent when it is removed.
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := killed(); len(got) != 3 || got[2] != "ops in e2b-org-key" {
+	if got := killed(); len(got) != 2 || got[1] != "ops in e2b-org-key" {
 		t.Fatalf("removing the persistent agent threw away %v, want its computer too", got)
 	}
 	// It is not listed afterwards, not even as an offline agent.
@@ -978,4 +1003,54 @@ func TestAMessageWaitsOutAWorkerThatIsDownAndIsAnsweredOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the message to be answered once the worker is back", func() bool { return handledOnce(c, agent, "hold on") && waiting(c) == 0 })
+}
+
+// A persistent agent starts an agent on a machine that lets it, asking as the machine the server hosts it
+// on, and the machine starts it its own way. A machine that only lets its owner's machines refuses the
+// org's agent, and says how its owner lets it in; a machine the agent was not given is never asked.
+func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	ctx := context.Background()
+	lets := func(name string, who ...string) *startingMachine {
+		m := &startingMachine{fakeMachine: &fakeMachine{name: name}}
+		o.joinAs(name, pool.Shared{Local: m, All: true, Machine: name, AllowStart: who, StartIn: func(string) []string { return []string{"/work"} }})
+		return m
+	}
+	desk, devbox := lets("desk", pool.StartMachine(persistent.Machine("ops"))), lets("devbox", pool.StartMine)
+	waitFor(t, "the machines to connect", func() bool {
+		list, err := o.c.Machines(ctx)
+		return err == nil && len(list) >= 3 && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
+	})
+	send := func(text string) {
+		t.Helper()
+		if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("start claude on devbox: fix the build")
+	if got := said(t, o.c, ops, "tool start_agent:"); !strings.Contains(got, "devbox does not let agent-ops start agents on it") || !strings.Contains(got, "cdrop agent start-here ops") {
+		t.Fatalf("a machine that lets only its owner's machines said %q, want it refused with how to let ops in", got)
+	}
+	send("start claude on desk: fix the login bug")
+	waitFor(t, "the agent on desk", func() bool { return desk.starts() == 1 })
+	desk.mu.Lock()
+	got := desk.started[0]
+	desk.mu.Unlock()
+	if got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || len(got.StartOptions.Names()) != 0 ||
+		got.Dir != "/work" || !got.Unattended {
+		t.Fatalf("desk was asked to start %+v, want it from agent-ops, answering to %s, started the machine's own way in the folder it gave ops, asking nobody", got, ops)
+	}
+	// Kept to the laptop, it does not ask desk at all.
+	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Machines: []string{"laptop"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	send("start codex on desk: one more")
+	waitFor(t, "the start it was not given the machine for", func() bool {
+		res, err := o.c.Read(ctx, ops, pool.ReadOptions{})
+		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "ops was not given machine desk") })
+	})
+	if desk.starts() != 1 || devbox.starts() != 0 {
+		t.Fatalf("desk started %d agents and devbox %d, want 1 and 0", desk.starts(), devbox.starts())
+	}
 }

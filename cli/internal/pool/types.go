@@ -13,7 +13,7 @@ import (
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
 type Agent struct {
-	ID      string `json:"id"` // "<machine>/<session>", e.g. "avyay-mbp/cc-49901f7f"
+	ID      string `json:"id"` // "<machine>/<session>", e.g. "alex-mbp/cc-49901f7f"
 	Machine string `json:"machine"`
 	Kind    string `json:"kind"` // claude, codex, pi, opencode, muse, agy
 	Role    string `json:"role"` // main, subagent, workflow
@@ -308,6 +308,9 @@ type LocalAsk struct {
 	ReplyTo  string `json:"reply_to,omitempty"` // the asking agent's org ID
 	// Origin is who asked, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`
+	// WaitMS is how long whoever asked waits for the answer, in milliseconds: the machine stops working
+	// on it then. Zero is as long as an ask may take.
+	WaitMS int64 `json:"wait_ms,omitempty"`
 }
 
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -322,7 +325,7 @@ func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPref
 // ValidMachineName reports whether name can name a machine.
 func ValidMachineName(name string) bool { return machineName.MatchString(name) }
 
-// MachineName turns a hostname into a valid machine name: "Avyays-MBP.local" → "avyays-mbp".
+// MachineName turns a hostname into a valid machine name: "Alexs-MBP.local" → "alexs-mbp".
 func MachineName(host string) string {
 	host, _, _ = strings.Cut(strings.ToLower(host), ".")
 	var b strings.Builder

@@ -12,6 +12,8 @@ import (
 )
 
 // No org installs the server's shared app new; one that has it keeps it until it runs setup.
+// The server's shared app is for the orgs that have it. They keep it, are told to move to their own, and
+// may install it again; an org without it gets nothing from it, and makes its own with `slack setup`.
 func TestOnlyOrgsAlreadyOnTheSharedAppCanInstallIt(t *testing.T) {
 	_, _, _, c, ext := slackOrgExt(t) // acme has the shared app
 	ctx := context.Background()
@@ -19,17 +21,26 @@ func TestOnlyOrgsAlreadyOnTheSharedAppCanInstallIt(t *testing.T) {
 	if err := c.Post(ctx, "slack/install", struct{}{}, &link); err != nil || !strings.Contains(link["url"], "client_id=cid") {
 		t.Fatalf("reinstalling the shared app: %v %v", link, err)
 	}
-	if sum := ext.Summary(ctx, "acme"); !strings.Contains(sum.SetupNote, "going away") || sum.Setup == "" {
-		t.Fatalf("summary %+v, want a nudge to slack setup", sum)
+	if sum := ext.Summary(ctx, "acme"); !sum.Connected || !strings.Contains(sum.SetupNote, "retired") || !strings.Contains(sum.Setup, "slack setup") {
+		t.Fatalf("summary %+v, want the org told to move to its own app", sum)
+	}
+	// A bot of an agent's own takes the org's own app, and says so.
+	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "cdrop slack setup") {
+		t.Fatalf("a bot without the org's own app: %v, want a pointer to slack setup", err)
 	}
 	if err := c.Post(ctx, "slack/uninstall", struct{}{}, nil); err != nil {
 		t.Fatal(err)
 	}
+	// An org without it is offered nothing of it: not by a command, not in the console.
 	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
 		t.Fatalf("installing the shared app new: %v, want a pointer to slack setup", err)
 	}
 	if _, ok := ext.ConnectURL("acme", "s"); ok {
 		t.Fatal("the console offers the shared app to an org without it")
+	}
+	if sum := ext.Summary(ctx, "acme"); sum.Connected || sum.Connect || !strings.Contains(sum.Setup, "slack setup") {
+		t.Fatalf("summary %+v, want setup and no button", sum)
 	}
 	var st slack.Status
 	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.Configured {
@@ -71,8 +82,8 @@ func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 	if got := fs.auths("oauth.v2.access"); len(got) != 1 || got[0] != "Basic "+base64.StdEncoding.EncodeToString([]byte("their-cid:their-csecret")) {
 		t.Fatalf("oauth.v2.access auth %v, want the brought app", got)
 	}
-	if code := o.slackEventTo(t, "/v1/slack/events/acme", "their-signing", "E1", map[string]any{"type": "message", "user": "U0000AVY", "text": "hi",
-		"channel": "D0000AVY", "channel_type": "im", "ts": "1700000020.000000"}); code != http.StatusOK {
+	if code := o.slackEventTo(t, "/v1/slack/events/acme", "their-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "hi",
+		"channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"}); code != http.StatusOK {
 		t.Fatalf("event signed with the brought app's secret: %d", code)
 	}
 
