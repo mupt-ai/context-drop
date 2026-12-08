@@ -2,101 +2,27 @@ package agents
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/devin"
+	"contextdrop.dev/context-drop/internal/devin/devintest"
 )
 
-// fakeDevin is Devin's v3 session API as its OpenAPI spec describes it, for one org. Each message a user sends
-// gets an answer from Devin, and the session waits for the user again.
-type fakeDevin struct {
-	mu       sync.Mutex
-	sessions map[string]map[string]any
-	messages map[string][]map[string]any
-	auth     []string
-	n        int
-}
-
-func newFakeDevin(t *testing.T) (*fakeDevin, *httptest.Server) {
-	f := &fakeDevin{sessions: map[string]map[string]any{}, messages: map[string][]map[string]any{}}
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(srv.Close)
-	return f, srv
-}
-
-func (f *fakeDevin) say(id, source, text string) {
-	f.n++
-	f.messages[id] = append(f.messages[id], map[string]any{"event_id": fmt.Sprintf("e%d", f.n), "source": source, "message": text, "created_at": time.Now().Unix()})
-}
-
-func (f *fakeDevin) serve(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.auth = append(f.auth, r.Header.Get("Authorization"))
-	path, ok := strings.CutPrefix(r.URL.Path, "/v3/organizations/org-test/sessions")
-	if !ok {
-		http.Error(w, `{"detail":"not found"}`, http.StatusNotFound)
-		return
-	}
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	var body map[string]any
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
-	switch {
-	case r.Method == http.MethodPost && path == "":
-		id := fmt.Sprintf("devin-%d", len(f.sessions)+1)
-		now := time.Now().Unix()
-		s := map[string]any{"session_id": id, "url": "https://app.devin.ai/sessions/" + id, "status": "running", "status_detail": "waiting_for_user",
-			"title": body["title"], "tags": body["tags"], "org_id": "org-test", "created_at": now, "updated_at": now, "acus_consumed": 0, "pull_requests": []any{}}
-		f.sessions[id] = s
-		f.say(id, "user", body["prompt"].(string))
-		f.say(id, "devin", "on it")
-		reply(s)
-	case r.Method == http.MethodGet && path == "":
-		reply(map[string]any{"items": []any{}, "has_next_page": false})
-	case len(parts) == 1 && f.sessions[parts[0]] == nil:
-		http.Error(w, `{"detail":"Session not found"}`, http.StatusNotFound)
-	case r.Method == http.MethodGet && len(parts) == 1:
-		reply(f.sessions[parts[0]])
-	case r.Method == http.MethodDelete && len(parts) == 1:
-		f.sessions[parts[0]]["status"] = "exit"
-		reply(f.sessions[parts[0]])
-	case r.Method == http.MethodGet && len(parts) == 2 && parts[1] == "messages":
-		all := f.messages[parts[0]]
-		// One message a page, so reading a transcript follows the cursor.
-		start := 0
-		if after := r.URL.Query().Get("after"); after != "" {
-			fmt.Sscanf(after, "%d", &start)
-		}
-		page := map[string]any{"items": all[start:min(start+1, len(all))], "has_next_page": start+1 < len(all), "end_cursor": fmt.Sprint(start + 1)}
-		reply(page)
-	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "messages":
-		f.say(parts[0], "user", body["message"].(string))
-		f.say(parts[0], "devin", "done: "+body["message"].(string))
-		reply(f.sessions[parts[0]])
-	default:
-		http.Error(w, `{"detail":"not found"}`, http.StatusNotFound)
-	}
-}
-
-func devinEnv(t *testing.T, url string) func() (*Env, error) {
+func devinEnv(t *testing.T, api *devintest.API) func() (*Env, error) {
 	home := t.TempDir()
-	vars := map[string]string{"CONTEXT_DROP_HOME": home, "DEVIN_API_KEY": "cog_secret", "DEVIN_ORG_ID": "org-test", "DEVIN_API_URL": url}
+	vars := api.Env()
+	vars["CONTEXT_DROP_HOME"] = home
 	return func() (*Env, error) { return &Env{Home: home, Getenv: func(k string) string { return vars[k] }}, nil }
 }
 
 // A Devin session is started, listed, read, messaged with a reply waited for, and stopped, through the same
 // calls as every other agent.
 func TestDevinSessionLifecycle(t *testing.T) {
-	f, srv := newFakeDevin(t)
-	newEnv := devinEnv(t, srv.URL)
+	api := devintest.NewAPI(t)
+	newEnv := devinEnv(t, api)
 	ctx := context.Background()
 	providers := []Provider{devinProvider{}}
 
@@ -131,9 +57,7 @@ func TestDevinSessionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Devin has no cdrop to answer with, so it is not told to use one.
-	f.mu.Lock()
-	got := f.messages["devin-1"][2]["message"].(string)
-	f.mu.Unlock()
+	got := api.Said("devin-1")[2]
 	if !strings.Contains(got, "cc-1") || strings.Contains(got, "cdrop send") {
 		t.Fatalf("delivered %q", got)
 	}
@@ -148,13 +72,13 @@ func TestDevinSessionLifecycle(t *testing.T) {
 	if _, err := Stop(ctx, env, s, StopOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if f.sessions["devin-1"]["status"] != "exit" {
-		t.Fatalf("stop did not terminate: %v", f.sessions["devin-1"])
+	if status, _ := api.Status("devin-1"); status != "exit" {
+		t.Fatalf("stop left the session %s", status)
 	}
 	if idx := Discover(ctx, env, providers); len(idx.Sessions) != 0 {
 		t.Fatalf("stopped session still listed: %+v", idx.Sessions)
 	}
-	for _, a := range f.auth {
+	for _, a := range api.Auth() {
 		if a != "Bearer cog_secret" {
 			t.Fatalf("request authorized with %q", a)
 		}
@@ -163,8 +87,8 @@ func TestDevinSessionLifecycle(t *testing.T) {
 
 // A session that is gone from Devin is forgotten; one Devin ended is no longer listed.
 func TestDevinDiscoverDropsEndedSessions(t *testing.T) {
-	f, srv := newFakeDevin(t)
-	newEnv := devinEnv(t, srv.URL)
+	api := devintest.NewAPI(t)
+	newEnv := devinEnv(t, api)
 	ctx := context.Background()
 	env, _ := newEnv()
 	for _, p := range []string{"a", "b"} {
@@ -172,10 +96,8 @@ func TestDevinDiscoverDropsEndedSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.mu.Lock()
-	delete(f.sessions, "devin-1")
-	f.sessions["devin-2"]["status"] = "error"
-	f.mu.Unlock()
+	api.Forget("devin-1")
+	api.SetStatus("devin-2", "error", "")
 	if got := Discover(ctx, env, []Provider{devinProvider{}}).Sessions; len(got) != 0 {
 		t.Fatalf("listed %+v", got)
 	}
@@ -202,8 +124,8 @@ func TestDevinStatus(t *testing.T) {
 }
 
 func TestDevinLaunchNeedsAPrompt(t *testing.T) {
-	_, srv := newFakeDevin(t)
-	_, err := Launch(context.Background(), devinEnv(t, srv.URL), []Provider{devinProvider{}}, LaunchOptions{Kind: Devin})
+	api := devintest.NewAPI(t)
+	_, err := Launch(context.Background(), devinEnv(t, api), []Provider{devinProvider{}}, LaunchOptions{Kind: Devin})
 	if err == nil || !strings.Contains(err.Error(), "--prompt") {
 		t.Fatalf("err = %v", err)
 	}
@@ -221,8 +143,8 @@ func devinRelay(newEnv func() (*Env, error), got *[]delivery) *DevinRelay {
 // A session started for an agent has its answer carried back to that agent once its turn is done, and only
 // once; a message the agent writes to it later has its answer carried back too.
 func TestDevinRelayCarriesAnswersBack(t *testing.T) {
-	f, srv := newFakeDevin(t)
-	newEnv := devinEnv(t, srv.URL)
+	api := devintest.NewAPI(t)
+	newEnv := devinEnv(t, api)
 	ctx := context.Background()
 	env, _ := newEnv()
 
@@ -230,9 +152,7 @@ func TestDevinRelayCarriesAnswersBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	prompt := f.messages["devin-1"][0]["message"].(string)
-	f.mu.Unlock()
+	prompt := api.Said("devin-1")[0]
 	if !strings.Contains(prompt, "fix CI") || !strings.Contains(prompt, "started by the agent laptop/pi-1234") {
 		t.Fatalf("Devin was given %q", prompt)
 	}
@@ -240,16 +160,12 @@ func TestDevinRelayCarriesAnswersBack(t *testing.T) {
 	var got []delivery
 	relay := devinRelay(newEnv, &got)
 	// A session still working is not relayed.
-	f.mu.Lock()
-	f.sessions["devin-1"]["status_detail"] = "working"
-	f.mu.Unlock()
+	api.SetStatus("devin-1", "running", "working")
 	if err := relay.Pass(ctx); err != nil || len(got) != 0 {
 		t.Fatalf("relayed while working: %v, %+v", err, got)
 	}
 	// Done: found done once, then again, which is when it goes.
-	f.mu.Lock()
-	f.sessions["devin-1"]["status_detail"] = "waiting_for_user"
-	f.mu.Unlock()
+	api.SetStatus("devin-1", "running", "waiting_for_user")
 	if err := relay.Pass(ctx); err != nil || len(got) != 0 {
 		t.Fatalf("relayed on the first sight of done: %v, %+v", err, got)
 	}
@@ -257,7 +173,7 @@ func TestDevinRelayCarriesAnswersBack(t *testing.T) {
 		t.Fatalf("pass = %v, deliveries %+v", err, got)
 	}
 	d := got[0]
-	if d.to != "laptop/pi-1234" || d.from != "Devin session "+res.Session.ID || !strings.Contains(d.text, "on it") ||
+	if d.to != "laptop/pi-1234" || d.from != "Devin session "+res.Session.ID || !strings.Contains(d.text, devintest.Answer("fix CI")) ||
 		!strings.Contains(d.text, "cdrop send laptop/"+res.Session.ID) || !strings.Contains(d.text, "https://app.devin.ai/sessions/devin-1") {
 		t.Fatalf("delivered %+v", d)
 	}
@@ -275,42 +191,37 @@ func TestDevinRelayCarriesAnswersBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(got) != 2 || got[1].to != "cc-9999" || !strings.Contains(got[1].text, "done: ") || strings.Contains(got[1].text, "on it") {
+	if len(got) != 2 || got[1].to != "cc-9999" || !strings.Contains(got[1].text, devintest.Answer("[context-drop]")) || strings.Contains(got[1].text, devintest.Answer("fix CI")) {
 		t.Fatalf("second answer = %+v", got)
 	}
 }
 
 // Nothing is awaited, so nothing is read: no Devin call is made for a session no one asked for.
 func TestDevinRelayLeavesUnaskedSessionsAlone(t *testing.T) {
-	f, srv := newFakeDevin(t)
-	newEnv := devinEnv(t, srv.URL)
+	api := devintest.NewAPI(t)
+	newEnv := devinEnv(t, api)
 	env, _ := newEnv()
 	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	before := len(f.auth)
-	f.mu.Unlock()
+	before := api.Calls()
 	var got []delivery
 	if err := devinRelay(newEnv, &got).Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(got) != 0 || len(f.auth) != before {
-		t.Fatalf("read Devin for a session no one awaits: %d calls, %+v", len(f.auth)-before, got)
+	if len(got) != 0 || api.Calls() != before {
+		t.Fatalf("read Devin for a session no one awaits: %d calls, %+v", api.Calls()-before, got)
 	}
 }
 
 // An answer that could not be delivered is tried again.
 func TestDevinRelayRetriesFailedDelivery(t *testing.T) {
-	f, srv := newFakeDevin(t)
-	newEnv := devinEnv(t, srv.URL)
+	api := devintest.NewAPI(t)
+	newEnv := devinEnv(t, api)
 	env, _ := newEnv()
 	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x", ReplyTo: "cc-1"}); err != nil {
 		t.Fatal(err)
 	}
-	_ = f
 	fail, sent := true, 0
 	relay := &DevinRelay{NewEnv: newEnv, Deliver: func(context.Context, string, string, string) error {
 		if fail {

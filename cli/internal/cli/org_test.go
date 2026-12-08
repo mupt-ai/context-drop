@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/devin/devintest"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
@@ -23,6 +24,10 @@ import (
 // Every test starts on a machine that has not joined an org, whatever the
 // developer's own ~/.context-drop holds.
 func TestMain(m *testing.M) {
+	// Run again as the Devin CLI (devintest.NewACP), the test binary is only that.
+	if devintest.ServeACPIfAsked() {
+		return
+	}
 	home, err := os.MkdirTemp("", "context-drop-cli-test")
 	if err != nil {
 		panic(err)
