@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1313,8 +1314,19 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 			continue
 		case extensions.ReceiptEnded:
 			if app != "" {
-				// A bot has one agent, and deliverToBot says how to give it another.
-				post(r.Conversation, unseenNotice(r.Agent, true))
+				// A bot has the one agent, so there is no route to drop: the conversation is told once, in
+				// the words deliverToBot answers the next message there with.
+				first := false
+				err := e.withBot(org, app, func(b *Bot) error {
+					if slices.Contains(b.EndedSaid, r.Conversation) {
+						return errNoChange
+					}
+					b.EndedSaid, first = append(b.EndedSaid, r.Conversation), true
+					return nil
+				})
+				if err == nil && first {
+					post(r.Conversation, fmt.Sprintf("%s's agent ended before it saw your message. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", s.name, s.name))
+				}
 				break
 			}
 			_, thread, _ := unwatched(r.Conversation)

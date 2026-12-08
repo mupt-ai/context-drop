@@ -209,3 +209,5 @@ func (h host) Unhost(org, machine string) {
 	}
 }
 func (h host) Loopback() string { return h.s.Loopback }
+
+func (h host) ToolWait() time.Duration { return h.s.ToolWait() }

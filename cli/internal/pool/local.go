@@ -184,6 +184,12 @@ func (m Machine) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 		return AskResult{}, err
 	}
 	env, providers := sc.env, sc.providers
+	if in.WaitMS > 0 {
+		// Nobody is waiting past this: an answer made later would be thrown away.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(in.WaitMS)*time.Millisecond)
+		defer cancel()
+	}
 	answer, err := agents.Ask(ctx, env, providers, s, in.Question, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 	if err != nil {
 		return AskResult{}, Errorf("ask_failed", "%v", err)

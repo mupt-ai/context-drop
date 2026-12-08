@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -192,6 +193,22 @@ func TestAMessageToABotIsMarkedSeenByTheBotOnceItsAgentTakesItIn(t *testing.T) {
 				t.Fatalf("%s as %s, want the bot", method, auth)
 			}
 		}
+	}
+
+	// An agent that ends before it sees what was said: the bot says so once in the conversation, however
+	// many messages were waiting, and how to give it another agent.
+	for i, text := range []string{"and the docs?", "hello?"} {
+		o.botEvent(t, made.AppID, "own-signing", fmt.Sprintf("E%d", i+2), map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX",
+			"channel_type": "im", "ts": fmt.Sprintf("17000000%d.000000", 30+i)})
+	}
+	waitFor(t, "both to reach the agent", func() bool { return laptop.sentCount() == 3 })
+	laptop.mu.Lock()
+	laptop.agents = nil
+	laptop.mu.Unlock()
+	waitFor(t, "the DM to hear the agent ended", func() bool { return len(fs.posted("ended before it saw your message")) > 0 })
+	time.Sleep(300 * time.Millisecond)
+	if said := fs.posted("ended before it saw your message"); len(said) != 1 || !strings.Contains(said[0], `cdrop slack bots restart "Deployer"`) {
+		t.Fatalf("said %q, want it once, with how to give the bot another agent", said)
 	}
 }
 

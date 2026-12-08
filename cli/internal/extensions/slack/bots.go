@@ -54,6 +54,9 @@ type Bot struct {
 	Brought   bool      `json:"brought,omitempty"`
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
+	// EndedSaid are the conversations told that the bot's agent ended before it saw what was said there:
+	// each hears it once. Giving the bot an agent clears them.
+	EndedSaid []string `json:"ended_said,omitempty"`
 }
 
 // BotView is a bot as `slack bots list` shows it.
@@ -572,7 +575,7 @@ func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
 	if agent == "" {
 		agent = b.Agent
 	}
-	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent = false, agent; return nil }); err != nil {
+	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent, b.EndedSaid = false, agent, nil; return nil }); err != nil {
 		return err
 	}
 	// Conversations the old session had through this bot no longer reach it.

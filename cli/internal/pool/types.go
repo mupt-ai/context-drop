@@ -308,6 +308,9 @@ type LocalAsk struct {
 	ReplyTo  string `json:"reply_to,omitempty"` // the asking agent's org ID
 	// Origin is who asked, which the daemon accepts or refuses as it does a message.
 	Origin *Origin `json:"origin,omitempty"`
+	// WaitMS is how long whoever asked waits for the answer, in milliseconds: the machine stops working
+	// on it then. Zero is as long as an ask may take.
+	WaitMS int64 `json:"wait_ms,omitempty"`
 }
 
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)

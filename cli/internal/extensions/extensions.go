@@ -304,6 +304,9 @@ type Host interface {
 	// CallTool runs one of the org's tools for c, and returns what it says; a refusal is an error meant
 	// for the caller.
 	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
+	// ToolWait is the longest one of the org's tools may take to answer, for whoever keeps a connection
+	// open for it.
+	ToolWait() time.Duration
 	// HostMachine makes this server the one running a machine of the org's that lives on the server
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.

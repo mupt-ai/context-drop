@@ -209,9 +209,12 @@ const (
 	// sendWaitMax the longest it will: an app gives up on a call that stays open too long.
 	sendWait    = 45 * time.Second
 	sendWaitMax = 5 * time.Minute
-	// askToolWait is how long ask_agent waits for a machine's answer. A machine may take five minutes
-	// over one, and whoever asked the assistant is waiting on it, with other agents still to look at.
-	askToolWait = 90 * time.Second
+	// askToolWait is how long ask_agent gives a machine to answer. A machine may take five minutes over
+	// one, and whoever asked the assistant is waiting on it, with other agents still to look at. The
+	// machine is told, and stops then; askToolGrace is what the server waits past that to hear it say so,
+	// and for a machine too old to stop.
+	askToolWait  = 90 * time.Second
+	askToolGrace = 15 * time.Second
 	// readDefault is how many messages read_agent returns when not told how many, and readMax how
 	// much text: an assistant has other things to keep in mind than one agent's whole transcript.
 	readDefault = 10
@@ -330,10 +333,11 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if strings.TrimSpace(in.Question) == "" {
 			return "", nil, fmt.Errorf("the question is empty")
 		}
-		out, perr := s.callFor(ctx, askToolWait, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(), Origin: s.originOf(c, machine)})
+		out, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(),
+			Origin: s.originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
 		s.logMessage(c, in.ID, "ask", perr)
-		if perr != nil && perr.Code == "timeout" {
-			return "", nil, fmt.Errorf("%s gave no answer about %s within %s; read_agent shows its latest messages at once", machine, in.ID, askToolWait)
+		if perr != nil && (perr.Code == "timeout" || perr.Code == "ask_failed") {
+			return "", nil, fmt.Errorf("%s; read_agent shows its latest messages at once", perr.Message)
 		}
 		if perr != nil {
 			return "", nil, perr
@@ -441,7 +445,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 
 // ToolWait is the longest a tool may take to answer, for whoever must keep a connection open for it.
 func (s *Server) ToolWait() time.Duration {
-	return max(pool.AskWait, sendWaitMax+s.callTimeout()) + time.Minute
+	return max(askToolWait+askToolGrace, sendWaitMax+s.callTimeout()) + time.Minute
 }
 
 func splitAgent(id string) (machine, session string, err error) {
