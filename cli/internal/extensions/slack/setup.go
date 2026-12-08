@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -63,6 +65,7 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 	if !extensions.Decode(w, r, &in) {
 		return
 	}
+	e.forgetGoneApp(r.Context(), c.Org, true)
 	plan, perr := e.planSetup(c.Org, in)
 	if perr != nil {
 		extensions.Fail(w, perr)
@@ -77,6 +80,72 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 		return
 	}
 	extensions.WriteJSON(w, http.StatusOK, res)
+}
+
+// appChecked is when each org's app was last found in Slack, so the dashboard and status do not ask Slack
+// each time they are read.
+var appChecked sync.Map // org + "/" + app ID -> time.Time
+
+// AppCheckEvery is how long an app found in Slack is taken to be there still.
+var AppCheckEvery = time.Minute
+
+// forgetGoneApp forgets the org's own app when Slack says it no longer has it (deleted on Slack's page, or
+// by a setup that did not finish), and returns its name. Without that the org keeps a link and an app ID
+// that lead nowhere, and `slack setup` keeps the app rather than making one. It asks only when the server
+// holds a configuration token to ask with, and any other answer, Slack being unreachable included, leaves
+// the app as it is. An install of that app goes with it: Slack took its token as it deleted the app. Slack
+// is asked again, not trusted from the last answer, when fresh is set: setup acts on what it finds. Members,
+// routes and bots stay: they belong to the workspace and to the bots' own apps, which are still there. So
+// does who may reach agents, kept as the state's Policy until the org installs again.
+func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string {
+	st, err := e.get(org)
+	if err != nil || st.App == nil || st.BotConfig == nil {
+		return ""
+	}
+	app := *st.App
+	key := org + "/" + app.AppID
+	if at, ok := appChecked.Load(key); ok && !fresh && time.Since(at.(time.Time)) < AppCheckEvery {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tok, err := e.configToken(ctx, org)
+	if err != nil {
+		return ""
+	}
+	_, err = ExportApp(ctx, e.API, tok, app.AppID)
+	var se *Error
+	if !errors.As(err, &se) || (se.Code != "app_not_found" && se.Code != "invalid_app_id") {
+		if err == nil {
+			appChecked.Store(key, time.Now())
+		}
+		return ""
+	}
+	// One change, made only if the org still has this app: a setup that saved another meanwhile keeps it.
+	var teams []string
+	err = e.update(org, func(st *state) error {
+		if st.App == nil || st.App.AppID != app.AppID {
+			return errNoChange
+		}
+		st.App = nil
+		st.Installs = slices.DeleteFunc(st.Installs, func(w Workspace) bool {
+			if w.AppID != app.AppID {
+				return false
+			}
+			teams = append(teams, w.TeamID)
+			st.Policy = &Policy{Restricted: w.Restricted, Mode: w.Mode}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	for _, t := range teams {
+		_ = e.host.Release(Name, t, org)
+	}
+	e.host.Log().Warn("slack app gone from slack", "org", org, "app", app.AppID)
+	return app.Name
 }
 
 // setupPlan is a setup request that can be done: what it will do, and what an owner is asked to approve.

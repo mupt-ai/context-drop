@@ -169,6 +169,15 @@ func (h host) Reached(org, agent, channel string) {
 		}
 	}
 }
+func (h host) Listeners(org string, from extensions.Sender) []extensions.Listener {
+	var out []extensions.Listener
+	for _, e := range h.s.Extensions {
+		if o, ok := e.(extensions.Overhearer); ok {
+			out = append(out, o.Listeners(org, from)...)
+		}
+	}
+	return out
+}
 func (h host) MayReach(org, machine string, r extensions.Reach) error {
 	for _, e := range h.s.Extensions {
 		if l, ok := e.(extensions.Limiter); ok {

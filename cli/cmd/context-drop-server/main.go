@@ -296,6 +296,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
 	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model),
+		Relevant:       slack.NewRelevance(s.Model),
 		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1"})
 	s.Loopback = loopback(cfg.Addr)
 	s.Extensions = append(s.Extensions, newAgents(cfg))

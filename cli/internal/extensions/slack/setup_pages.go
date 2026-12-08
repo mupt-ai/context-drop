@@ -72,7 +72,7 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 	default:
 		const named = "Name the Org's Slack App"
 		if req.Name == "" {
-			if req.Name, err = w.Ask(named, "What people see the org's app as in Slack. Each agent's bot has a name of its own.", SuggestedAppName(m.Org), func(v string) error {
+			if req.Name, err = w.Ask(named, "What people see the org's app as in Slack. Each agent's bot has a name of its own.", DefaultAppName, func(v string) error {
 				if n := len([]rune(strings.TrimSpace(v))); n == 0 || n > MaxAppName {
 					return fmt.Errorf("a name of at most %d characters is needed", MaxAppName)
 				}

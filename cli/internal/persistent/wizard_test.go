@@ -701,11 +701,8 @@ func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
 // that asks for it, before the token, which Slack takes only once, is pasted.
 func TestTheOrgsSlackAppNameFitsSlack(t *testing.T) {
 	long := strings.Repeat("a", 40)
-	if got := appName("acme"); got != "Acme Agents" {
-		t.Fatalf("acme is offered %q", got)
-	}
-	if got := appName(long); appNamed(got) != nil {
-		t.Fatalf("an org with a long name is offered %q, which Slack refuses", got)
+	if appNamed(appName) != nil {
+		t.Fatalf("the name offered, %q, is one Slack refuses", appName)
 	}
 	if appNamed(long) == nil || appNamed(" ") == nil || appNamed("Acme Agents") != nil {
 		t.Fatal("want a name of 1 to 35 characters")

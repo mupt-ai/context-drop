@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 )
@@ -128,5 +129,86 @@ func TestABotCanUseAnAppTheOrgAlreadyHasAndLeavesItOnDelete(t *testing.T) {
 	}
 	if l := bots(t, c, slack.BotsRequest{Op: "list"}); len(l.Bots) != 0 {
 		t.Fatalf("bots %+v after delete", l.Bots)
+	}
+}
+
+// An app deleted in Slack is dropped from the org, not kept behind a link that leads nowhere, and setup
+// then makes another instead of keeping it.
+func TestAnAppDeletedInSlackIsForgottenAndSetupMakesAnother(t *testing.T) {
+	_, fs, _, c, ext := slackOrgExt(t)
+	ctx := context.Background()
+	slack.AppCheckEvery = 0
+	t.Cleanup(func() { slack.AppCheckEvery = time.Minute })
+	var first slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &first); err != nil {
+		t.Fatal(err)
+	}
+	if sum := ext.Summary(ctx, "acme"); !strings.Contains(sum.Link, first.AppID) {
+		t.Fatalf("summary link %q, want the app's settings", sum.Link)
+	}
+	fs.mu.Lock()
+	fs.missing = first.AppID
+	fs.mu.Unlock()
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.AppID != "" {
+		t.Fatalf("status %+v %v, want the gone app forgotten", st, err)
+	}
+	if sum := ext.Summary(ctx, "acme"); sum.Link != "" {
+		t.Fatalf("summary %+v, want no link to the app", sum)
+	}
+	var second slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-2"}, &second); err != nil || second.Kept || second.AppID == first.AppID {
+		t.Fatalf("setup after the app was deleted %+v %v, want a new app", second, err)
+	}
+}
+
+// An app deleted in Slack takes its install with it, whose token Slack revoked, and setup acts on what Slack
+// says now, not on a check from a moment before.
+func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testing.T) {
+	o, fs, _, c, ext := slackOrgExt(t)
+	ctx := context.Background()
+	var first slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, &first); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(first.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install callback %d: %s", code, page)
+	}
+	var st slack.Status
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || st.InstalledAppID != first.AppID {
+		t.Fatalf("status %+v %v, want the org's app installed", st, err)
+	}
+	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Status found the app a moment ago, and it is cached; the app is deleted after that.
+	fs.mu.Lock()
+	fs.missing = first.AppID
+	fs.mu.Unlock()
+	var second slack.SetupResult
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-2"}, &second); err != nil || second.Kept || second.AppID == first.AppID {
+		t.Fatalf("setup after the app was deleted %+v %v, want a new app", second, err)
+	}
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.Installed || !st.Restricted {
+		t.Fatalf("status %+v %v, want the deleted app's install gone and its rule kept", st, err)
+	}
+	// The rule can still be changed meanwhile, and what is set is what the next install takes.
+	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": false}, nil); err != nil {
+		t.Fatalf("changing the rule with no install: %v", err)
+	}
+	if err := c.Post(ctx, "slack/restrict", map[string]bool{"restricted": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if sum := ext.Summary(ctx, "acme"); sum.Connected {
+		t.Fatalf("summary %+v, want not connected", sum)
+	}
+	// Installing the new app brings back who may reach agents, which the deleted app's install held.
+	u, _ = url.Parse(second.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install callback %d: %s", code, page)
+	}
+	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || !st.Restricted {
+		t.Fatalf("status %+v %v, want the new app installed and still limited to linked people", st, err)
 	}
 }
