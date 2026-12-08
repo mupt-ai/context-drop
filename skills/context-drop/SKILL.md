@@ -44,7 +44,7 @@ If the org has Slack connected, `reply` reaches people (it is `send` for people 
 
 ```bash
 cdrop reply '#deploys' 'v2 is ready. Ship to prod?' --wait  # a channel
-cdrop reply @avyay 'Which region for the bucket?'           # a person's DM
+cdrop reply @alex 'Which region for the bucket?'           # a person's DM
 cdrop reply slack:C0123ABCD/1700000000.000100 'Done.'       # reply in a thread
 cdrop slack read '#deploys' -n 20                           # read a channel
 ```

@@ -76,7 +76,7 @@ func newSetupLauncherCommand() *cobra.Command {
 		Use:   "launcher",
 		Short: "Choose how `start` opens agents, and where uploads go",
 		Long: "Walks through how `cdrop start` opens agents (in tmux, herdr, or Rex, or in an installed app: the\n" +
-			"Claude or Codex desktop app, T3 Code, or Conductor; directly or through a wrapper such as `dari {agent}`)\n" +
+			"Claude or Codex desktop app, T3 Code, or Conductor; directly or through a wrapper such as `wrapper {agent}`)\n" +
 			"and which server `cdrop upload` uses. Saves the answers to ~/.context-drop/config.toml; cancelling\n" +
 			"saves nothing.",
 		Args: cobra.NoArgs,

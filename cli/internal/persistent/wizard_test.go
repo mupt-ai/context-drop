@@ -548,7 +548,7 @@ func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
 	}
 }
 
-// The models offered are Dari's catalog (models.json): each provider the worker runs is there with its
+// The models offered come from models.json: each provider the worker runs is there with its
 // current models, and the first offered is the one the server uses when none is named.
 func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
 	want := map[string][]string{

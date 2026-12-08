@@ -189,7 +189,7 @@ func TestOrgIDsAreNeverLocalIDs(t *testing.T) {
 			t.Errorf("%q parsed as an org ID", id)
 		}
 	}
-	if m, s, ok := pool.SplitID("avyay-mbp/cc-1234abcd"); !ok || m != "avyay-mbp" || s != "cc-1234abcd" {
+	if m, s, ok := pool.SplitID("alex-mbp/cc-1234abcd"); !ok || m != "alex-mbp" || s != "cc-1234abcd" {
 		t.Errorf("SplitID = %q %q %v", m, s, ok)
 	}
 	var buf bytes.Buffer

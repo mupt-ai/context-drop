@@ -1,4 +1,4 @@
-# Context Drop on Google Cloud: contextdrop.dev's Cloud Run servers, their Cloud SQL database, the bucket
+# Context Drop on Google Cloud: the Cloud Run servers, their Cloud SQL database, the bucket
 # drops are kept in, and the image repository. State lives in Cloud SQL (Postgres), so servers come and
 # go freely: a deploy starts new ones, and daemons reconnect within seconds.
 #
@@ -52,10 +52,9 @@ locals {
     [for group in values(local.secret_groups) : group if alltrue([for id in values(group) : contains(local.existing_secrets, id)])]...
   )
 
-  env = {
+  env = merge({
     CONTEXT_DROP_ADDR        = ":8080"
-    CONTEXT_DROP_BASE_URL    = "https://contextdrop.dev"
-    CONTEXT_DROP_CONSOLE_URL = "https://console.contextdrop.dev" # the dashboard; contextdrop.dev serves the home page and the API
+    CONTEXT_DROP_BASE_URL    = var.base_url
     CONTEXT_DROP_STORAGE     = "gcs"
     CONTEXT_DROP_GCS_BUCKET  = var.bucket
     CONTEXT_DROP_DEFAULT_TTL = "24h"
@@ -64,7 +63,7 @@ locals {
     CONTEXT_DROP_PROXY_HOPS  = "1" # Google's front end appends one hop
     CONTEXT_DROP_DATA_DIR    = "/tmp/data"
     CONTEXT_DROP_MODS_DIR    = "/tmp/mods"
-  }
+  }, var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {})
 }
 
 # Read at plan time, since what exists decides what is made (the worker, and each server's settings). It

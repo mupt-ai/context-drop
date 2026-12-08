@@ -1,7 +1,6 @@
 variable "project" {
   description = "The Google Cloud project everything is in."
   type        = string
-  default     = "context-drop"
 }
 
 variable "region" {
@@ -64,13 +63,23 @@ variable "database_version" {
 }
 
 variable "bucket" {
-  description = "The bucket drops are stored in."
+  description = "The globally unique GCS bucket drops and console photos are stored in."
   type        = string
-  default     = "context-drop-prod"
 }
 
 variable "bucket_location" {
   description = "Where the drops bucket is."
   type        = string
   default     = "US"
+}
+
+variable "base_url" {
+  description = "Public base URL of the server (for example https://contextdrop.example.com)."
+  type        = string
+}
+
+variable "console_url" {
+  description = "Optional separate origin for the web dashboard (for example https://console.example.com). Empty serves the dashboard on base_url."
+  type        = string
+  default     = ""
 }

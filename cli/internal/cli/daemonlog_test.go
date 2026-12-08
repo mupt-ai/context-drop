@@ -38,7 +38,7 @@ func TestDaemonStatusSaysWhyTheDaemonStopped(t *testing.T) {
 }
 
 func TestDaemonStatusShowsAnUnknownErrorWithoutAFix(t *testing.T) {
-	stoppedService(t, `time=x level=ERROR msg="the org no longer accepts this machine" org=dari`+"\n")
+	stoppedService(t, `time=x level=ERROR msg="the org no longer accepts this machine" org=acme`+"\n")
 	out, _, _ := executeRoot(t, "daemon", "status")
 	if !strings.Contains(out, "It last stopped with: the org no longer accepts this machine\n") || strings.Contains(out, "Run `") {
 		t.Errorf("status says %q", out)

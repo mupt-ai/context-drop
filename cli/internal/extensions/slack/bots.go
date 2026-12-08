@@ -3,7 +3,7 @@ package slack
 // Bots give agents Slack identities of their own. Each bot is its own Slack app, made from a manifest
 // with the configuration token the org hands the server in `slack setup`, so people can
 // @mention it, DM it, and invite it to channels. Every bot's events come to one route, keyed by its
-// app ID. See docs/design/slack-dynamic-bot-provisioning.md.
+// app ID.
 
 import (
 	"context"

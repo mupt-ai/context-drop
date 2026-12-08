@@ -48,7 +48,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 			"gives each (and each subagent) a deterministic ID, and lets you read and message them.\n" +
 			"`cdrop setup` connects this machine to your org, so the same commands reach every machine in it.\n\n" +
 			"`cdrop claude` (or codex, pi, opencode, muse, agy) starts that agent in this terminal, already on\n" +
-			"your org's network; what follows the name goes to the agent. `cdrop dari claude` starts it through\n" +
+			"your org's network; what follows the name goes to the agent. `cdrop WRAPPER claude` starts it through\n" +
 			"another program. `cdrop help claude` says more.",
 		// `cdrop --version` prints what `cdrop version` does.
 		Version:           build.Version,
