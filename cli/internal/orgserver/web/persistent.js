@@ -27,7 +27,10 @@
   let loads = 0; // only the latest load is drawn
   let tips = 0;
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
-  const channelSaves = new Map(); // agent → its latest change to its channels, which the next waits for
+  // agent → its changes to its channels from here: the latest, which the next waits for, the channels it left,
+  // and the last load that started before it was saved, whose list may not have it
+  const channelEdits = new Map();
+  let drawnFrom = 0; // the load the list is from
 
   const onPage = () => page() === "persistent";
   const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
@@ -45,6 +48,7 @@
       const res = await api("GET", inOrg("agents"));
       if (mine !== loads) return;
       list = res;
+      drawnFrom = mine;
     } catch (e) {
       if (mine !== loads) return;
       // A server with no persistent agents has no such page.
@@ -596,22 +600,30 @@
     const given = (a.channels || []).filter((c) => c !== "none");
     const every = given.includes("all");
     const picked = every ? [] : given;
-    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    const where = s.kind + "/channels";
+    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "", "data-error": where });
     const tip = "Beside answering wherever it is messaged, " + a.name + " posts in and reads the channels it is given.";
-    // A change is made to the channels as the server has them once the change before it is in, not as they
-    // were when the card was drawn, so two made quickly both stay.
+    // Changes go in one at a time, each made to the channels the one before left, so two made quickly both
+    // stay. Those are the card's own once it is drawn from a load that started after the last was saved.
     const save = (control, next) => {
-      const then = (channelSaves.get(a.name) || Promise.resolve()).then(() => {
-        const now = ((named(a.name) || a).channels || []).filter((c) => c !== "none" && c !== "all");
-        const list = next(now);
-        return edit(a, control, error, { channels: list.length ? list : ["none"] });
-      });
-      channelSaves.set(a.name, then);
-      return then;
+      let q = channelEdits.get(a.name);
+      if (!q || (!q.busy && q.after < drawnFrom)) channelEdits.set(a.name, q = { last: Promise.resolve(), now: given, after: 0, busy: 0 });
+      q.busy++;
+      q.last = q.last.then(() => {
+        const list = next(q.now);
+        // The card may have been drawn again since: a failure shows on the one on the page.
+        const shown = $("pa-detail").querySelector('[data-error="' + where + '"]') || error;
+        return change(control, shown, async () => {
+          await api("PUT", path(a), { channels: list.length ? list : ["none"] });
+          q.now = list;
+          q.after = loads;
+        });
+      }).finally(() => q.busy--);
+      return q.last;
     };
     const name = (c) => c.replace(/^#/, "");
     const rows = every
-      ? [row("Every Channel", a.can_edit ? el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, () => []) }, "Only Named Channels") : "")]
+      ? [row("Every Channel", a.can_edit ? el("button", { type: "button", class: "btn ghost sm", onclick: (e) => save(e.currentTarget, (now) => now.filter((c) => c !== "all")) }, "Only Named Channels") : "")]
       : picked.map((c) => el("div", { class: "pa-row pa-channel" }, el("span", { class: "pa-channel-name" }, icon("hash"), name(c)),
         a.can_edit ? el("button", { type: "button", class: "icon-btn sm", "aria-label": "Take it out of #" + name(c), title: "Take it out",
           onclick: (e) => save(e.currentTarget, (now) => now.filter((x) => x !== c)) }, icon("x")) : null));
@@ -621,7 +633,7 @@
     const adding = el("form", { class: "pa-row pa-channel", hidden: "", onsubmit: (e) => {
       e.preventDefault();
       const more = box.value.split(/[\s,]+/).filter(Boolean).map((c) => "#" + name(c));
-      if (more.length) save(box, (now) => [...now, ...more.filter((c) => !now.includes(c))]);
+      if (more.length) save(box, (now) => (now.includes("all") ? now : [...now, ...more.filter((c) => !now.includes(c))]));
     } }, el("span", { class: "pa-channel-name" }, icon("hash"), box),
       el("span", { class: "pa-value" }, el("button", { type: "button", class: "btn ghost sm", onclick: () => { adding.hidden = true; box.value = ""; } }, "Cancel"), el("button", { type: "submit", class: "btn primary sm" }, "Add")));
     box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); adding.hidden = true; box.value = ""; } });
