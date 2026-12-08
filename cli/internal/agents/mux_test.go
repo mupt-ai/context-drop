@@ -199,7 +199,8 @@ func TestNamingASessionWhoseLabelRepeatsAsksForItsID(t *testing.T) {
 		return []byte(`{}`), nil
 	}
 	_, err := Launch(context.Background(), newEnvFor(h), Providers(), LaunchOptions{Kind: "claude", Dir: dir, Name: "claude-x", Mux: MuxRex, At: Placement{Session: "evals"}, Timeout: time.Millisecond})
-	want := `rex has 2 sessions called "evals": name the one you mean by its ID, session:aaaa1111 or session:bbbb2222`
+	// What rex said is kept: with a label that repeats, the start may still have failed for another reason.
+	want := `rex has 2 sessions called "evals": name the one you mean by its ID, session:aaaa1111 or session:bbbb2222 (rex: exit status 3: Error: session target evals is ambiguous)`
 	if err == nil || err.Error() != want {
 		t.Fatalf("start in a session whose label repeats: %v, want %q", err, want)
 	}

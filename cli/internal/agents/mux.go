@@ -112,7 +112,7 @@ func sessionsNamed(sessions []MuxSession, name string) []MuxSession {
 
 // noSuchSession is why opening a pane in a named session failed, when the reason is that the multiplexer
 // has no such session, or several by that name: it names the ones there are, for the caller to pick from.
-// Any other failure is returned as it is.
+// Any other failure is returned as it is, and one in a session whose name repeats keeps its own words.
 func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session string, failure error) error {
 	sessions, err := m.sessions(ctx, env)
 	if err != nil {
@@ -123,7 +123,8 @@ func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session st
 		for i, s := range same {
 			ids[i] = s.ID
 		}
-		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s", mux, len(same), SessionWord(mux), session, strings.Join(ids, " or "))
+		// The failure may have another cause than the name, so it is still told.
+		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s (%w)", mux, len(same), SessionWord(mux), session, strings.Join(ids, " or "), failure)
 	}
 	for _, s := range sessions {
 		// tmux also takes the start of a name, so a session that could have been meant is not called missing.
