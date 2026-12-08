@@ -42,6 +42,8 @@ func TestMain(m *testing.M) {
 	nameAgents = func(context.Context, *slog.Logger, pool.Membership) {}
 	// Ending orphaned agents would stop the developer's own.
 	endOrphans = func(context.Context, *slog.Logger) {}
+	// Relaying Devin's answers reaches Devin.
+	relayDevin = func(context.Context, *slog.Logger, pool.Membership) {}
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
