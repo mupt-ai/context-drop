@@ -521,3 +521,55 @@ func TestAMachineLeavingTakesItsOwnAssistantsAndLeavesTheirPersons(t *testing.T)
 		t.Fatal("an assistant for a person who is still in the org went with the machine they approved it from")
 	}
 }
+
+// A refresh token that was traded in works once more for an app that never got the answer, and gets it
+// fresh tokens; doing so neither renews the moment it has nor keeps the tokens it replaces, so replays cannot
+// chain.
+func TestARefreshTokenTradedInTwiceGetsNewTokensWithoutRenewingItsGrace(t *testing.T) {
+	l := newLab(t)
+	muse := connect(t, l.srv.URL, l.ada, "lab", AccessRead)
+	trade := func(refresh string) (int, map[string]any) {
+		return postForm(t, l.srv.URL+"/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {muse.appID}})
+	}
+	ping := func(token string) int { muse.token = token; code, _ := muse.rpc("ping", nil); return code }
+	tokens := func(out map[string]any) (access, refresh string) {
+		access, _ = out["access_token"].(string)
+		refresh, _ = out["refresh_token"].(string)
+		return
+	}
+
+	first, out := trade(muse.refresh)
+	if first != http.StatusOK {
+		t.Fatalf("the first trade: %d %v", first, out)
+	}
+	t1, r1 := tokens(out)
+	// The answer never arrived, so the app trades the same token again.
+	code, out := trade(muse.refresh)
+	if code != http.StatusOK {
+		t.Fatalf("trading it again inside the grace: %d %v", code, out)
+	}
+	t2, r2 := tokens(out)
+	if t2 == t1 || r2 == r1 {
+		t.Fatal("the second trade handed out the first trade's tokens")
+	}
+	if got := ping(t2); got != http.StatusOK {
+		t.Fatalf("the latest access token: %d", got)
+	}
+	if got := ping(t1); got != http.StatusUnauthorized {
+		t.Fatalf("the access token it replaced: %d", got)
+	}
+	// The refresh token it replaced is gone: it is not given a grace of its own.
+	if code, _ := trade(r1); code != http.StatusBadRequest {
+		t.Fatalf("the refresh token it replaced: %d", code)
+	}
+	// The moment the first token had was not renewed: once it ends, the token is done, and the latest stays good.
+	if _, err := l.server.store.db.Exec(`UPDATE personal_agents SET old_refresh_until = 1 WHERE client_id = ?`, muse.appID); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := trade(muse.refresh); code != http.StatusBadRequest {
+		t.Fatalf("the first token after its grace: %d", code)
+	}
+	if code, _ := trade(r2); code != http.StatusOK {
+		t.Fatalf("the latest refresh token: %d", code)
+	}
+}

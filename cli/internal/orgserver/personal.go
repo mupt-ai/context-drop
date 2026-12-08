@@ -249,8 +249,13 @@ func (s *Store) personalFor(tok string) (PersonalAgent, bool) {
 	return p, true
 }
 
-// refreshPersonal trades an app's refresh token for its next tokens. The token traded in works a
-// moment longer (refreshGrace), and then never again.
+// refreshPersonal trades an app's refresh token for its next tokens. A token traded in works a moment
+// longer (refreshGrace) for an app that never got the answer, and then never again. That moment is set once,
+// when the token is first traded in. Trading it in again, inside the moment, hands out fresh tokens in place of
+// the ones the first trade made, and changes nothing else: the moment is not renewed, and the token that
+// replaces is not itself kept, so no chain of replays can keep a session alive or push the newer token
+// into a grace of its own. Two copies of an app that trade the same token at once leave the later one's tokens
+// good, and the other copy signs in again.
 func (s *Store) refreshPersonal(refresh, clientID string) (tok personalTokens, ok bool) {
 	if !strings.HasPrefix(refresh, "cdr_") {
 		return tok, false
@@ -269,6 +274,12 @@ func (s *Store) refreshPersonal(refresh, clientID string) (tok personalTokens, o
 			return ErrNotFound
 		}
 		tok.Token, tok.Refresh = "cdp_"+secret(), "cdr_"+secret()
+		if h != current {
+			// The token was traded in before: only the tokens change, and the grace it has stays as it was.
+			_, err = tx.Exec(`UPDATE personal_agents SET access_hash = ?, access_expires = ?, refresh_hash = ? WHERE id = ?`,
+				hash(tok.Token), now.Add(personalAccessTTL).UnixMilli(), hash(tok.Refresh), id)
+			return err
+		}
 		_, err = tx.Exec(`UPDATE personal_agents SET access_hash = ?, access_expires = ?, refresh_hash = ?, old_refresh_hash = ?, old_refresh_until = ? WHERE id = ?`,
 			hash(tok.Token), now.Add(personalAccessTTL).UnixMilli(), hash(tok.Refresh), current, now.Add(refreshGrace).UnixMilli(), id)
 		return err
