@@ -155,20 +155,52 @@ go build -o /tmp/cdrop ./cmd/cdrop
 /tmp/cdrop stop hello                          # REST: terminates the session; CLI: cancels its turn
 ```
 
+## How an agent uses a Devin session: starting it, and getting the answer back
+
+A persistent agent (the org's "super agent") starts one with `start_agent`, `harness: devin`, on a machine
+that lets it start agents. The server passes the harness name to that machine, which runs `agents.Launch`
+with the machine owner's Devin login. The tool's description now offers `devin`, with what differs: it runs
+on Devin's computer, takes no folder, so the prompt must hold everything, and it uses the owner's Devin
+account. The machine's existing rules decide whether the agent may start anything there (`--allow-start`,
+the folders it was given); a Devin session has no folder, so the folder rule only has to let the agent in.
+
+A Devin VM has no `cdrop`, so it cannot message anyone. The answer comes back by a relay instead:
+
+1. **Who asked is remembered.** The session's record (`~/.context-drop/devin-sessions.json`) holds
+   `reply_to`: the agent that started it (`LocalStart.ReplyTo` from `start_agent`, or the agent running
+   `cdrop start devin`), replaced by whoever sends it a message later (`SendOptions.ReplyTo`). It is
+   `pending` from then until the answer has been relayed. The first prompt ends with a line saying it was
+   started by that agent and that what it says at the end of each turn is carried back.
+2. **The daemon follows it.** `DevinRelay` (`agents/devin_relay.go`, started with the daemon next to the
+   namer; `cdrop devin relay` runs it in the foreground) reads only the pending sessions, every ten
+   seconds. With none pending it runs nothing, so no Devin CLI process is spawned.
+3. **A finished turn is relayed.** When a session is idle (or ended), what Devin said after the last
+   message sent to it is delivered to `reply_to` as a message from `Devin session dv-…`, with the session's
+   URL and `cdrop send MACHINE/dv-… "..."` to write back. A session must be found done on two passes in a
+   row first, so a status that lags a message just sent cannot cut an answer short. A failed delivery is
+   retried; an answer is awaited for a day at most.
+4. **Delivery** is direct when `reply_to` is an agent on this machine, and through the org
+   (`pool.Client.Send`) otherwise, which reaches another machine's agent, a persistent agent on the server,
+   or a person (`@name`, `#channel`).
+
+Only the answer to the last message is relayed. Something Devin posts later without being asked (a PR check
+failing an hour on) is not, until someone writes to the session again.
+
 ## Not built yet
 
-- **Replies with no one waiting.** A Devin reply reaches the sender only if the sender waits for it
-  (`send --wait`) or reads the session. Nothing pushes Devin's later messages to the agent or person
-  who wrote to it. That needs a daemon loop that follows each session's messages and forwards new
-  `source: devin` ones to the last sender. The ACP stream is the natural feed for it. Another way is
-  to give Devin the org's Context Drop MCP server, so that Devin calls `send` itself.
-- **Slack bots for Devin sessions.** A persistent agent's bot routes to sessions by ID, so it should
-  reach a `dv-` session once that session is shared. This has not been tried.
-- **Agents starting Devin sessions.** The `start` MCP tool refuses `harness: devin`: it accepts only
-  the local harnesses (`harnessNames`). That is left as it is for now, so agents do not spend ACUs
-  unasked. A persistent agent's `start_agent` reaches a machine's `agents.Launch` through the pool,
-  which takes `devin`, but nothing offers it and it has not been tried. A machine's start rules
-  (folders, `--allow-start`) say nothing about Devin either.
+- **Context Drop's tools inside the Devin session.** Today the session can be answered and messaged, but it
+  cannot call `list`, `read`, `send` or `ask` itself. What it would take: Devin takes remote MCP servers
+  (HTTP or SSE, with headers) added in its web UI at Customize > MCPs, for yourself or the whole org (an
+  admin, "Manage MCP Servers"). Added once for the org, every Devin session would have the tools. The org
+  server's `/mcp` endpoint, which answers such a client with the shared tool layer and its access levels,
+  is **not on main**: it is PR #192. The v3 session-create API has no per-session MCP option that I could
+  find, and `devin acp --cloud` reports no HTTP MCP support in `session/new`. One credential would serve
+  every session, so they would share an access level and could not each be told apart.
+- **Slack bots for Devin sessions.** A persistent agent's bot routes to sessions by ID, so it should reach a
+  `dv-` session once that session is shared. Not tried.
+- **The `start` MCP tool** (what a coding agent has, as opposed to a persistent agent's `start_agent`)
+  refuses `harness: devin`: it accepts only the local harnesses. That is deliberate, so agents do not spend
+  ACUs unasked.
 
 ## Verified live, and not
 
@@ -186,6 +218,10 @@ no API key, an isolated `CONTEXT_DROP_HOME`, and the built `cdrop`:
 - `cdrop stop` cancelled the turn and the session stopped being listed. It was not ended on Devin: ACP has no
   close, so these probe sessions sit idle in the mupt-ai Devin org until archived in the web app.
 - Timestamps over ACP are milliseconds (`createdAtMs`).
+- **The relay, live.** A session started from an agent by `cdrop start devin` recorded that agent as
+  `reply_to`. Devin ran `sleep 10`, and its answer, `RELAY-LIVE-OK`, arrived in the agent as a message from
+  `Devin session dv-be598afa` with the session URL, after about a minute (two ten-second confirmations
+  plus Devin's own time), and `pending` cleared.
 
 Not verified live:
 
@@ -198,7 +234,11 @@ Not verified live:
 - Approval-gated sessions (`waiting_for_approval`): the relay's server requests are refused, so such a session
   would wait for a person in the Devin app.
 - Rate limits, and whether a process per `list` is acceptable in the daemon.
-- The org's pool, other machines, and Slack bots reaching a `dv-` session.
+- A persistent agent calling `start_agent` with `devin` through the org server and a machine's daemon: each
+  piece is tested (the pool passes `ReplyTo` to `Launch`, which records it; the relay delivers to a local
+  agent live and to an org ID in a unit test), but the whole path was not run against a server.
+- Delivery to an agent on another machine or on the server through `pool.Client.Send`, outside a unit test.
+- Slack bots reaching a `dv-` session.
 
 ## Gated
 
