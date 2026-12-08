@@ -100,8 +100,21 @@ func TestAgentsInAThreadHearTheAnswersTheirCopiesGave(t *testing.T) {
 	slackMode(t, c, slack.ModeAuto)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "which region?", "channel": "C0000DEP", "channel_type": "channel",
 		"ts": "1700000060.000000", "thread_ts": strings.TrimPrefix(thread, "slack:C0000DEP/")})
-	for agent, other := range map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"} {
-		waitFor(t, agent+" to hear the other's copy", func() bool { return len(laptop.heard(agent, "a copy of "+other+" says: ")) == 1 })
+	other := map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"}
+	for agent, them := range other {
+		waitFor(t, agent+" to hear the other's copy", func() bool { return len(laptop.heard(agent, "a copy of "+them+" says: ")) == 1 })
+		if got := laptop.heard(agent, "a copy of "+them+" says: ")[0].Text; !strings.Contains(got, `answered a person's question in the thread, "which region?"`) {
+			t.Fatalf("%s was handed %q, want it told a copy answered the person's question", agent, got)
+		}
+	}
+	// The copies answered the person; they are not agents talking to each other, so the agents still have
+	// their three messages in a row.
+	for i, agent := range []string{"cc-00000001", "cc-00000002", "cc-00000001"} {
+		text := "after " + string(rune('1'+i))
+		if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: text, Agent: agent}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.heard(other[agent], text)) == 1 })
 	}
 }
 

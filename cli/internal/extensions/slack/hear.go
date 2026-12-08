@@ -126,8 +126,10 @@ type Relay struct {
 }
 
 // echo hands what an agent posted in a thread to the other agents in that thread, as a person's reply
-// there is handed to them all, until maxRelay of the agents' messages in a row have been.
-func (e *Ext) echo(org, channel, thread, ts, sender, text string) {
+// there is handed to them all, until maxRelay of the agents' messages in a row have been. question is
+// set when a copy of the agent posted text, answering a person's question there in auto mode: that is
+// an answer to the person, not a turn in agents talking to each other, so it does not count.
+func (e *Ext) echo(org, channel, thread, ts, sender, text, question string) {
 	if sender == "" || thread == "" {
 		return
 	}
@@ -135,21 +137,23 @@ func (e *Ext) echo(org, channel, thread, ts, sender, text string) {
 	if len(others) == 0 {
 		return
 	}
-	n, err := e.relayed(org, channel, thread)
-	if err != nil {
-		e.host.Log().Warn("slack relay", "err", err)
-		return
-	}
-	if n > maxRelay {
-		e.host.Log().Info("slack relay stopped until a person speaks", "org", org, "channel", channel, "thread", thread, "agents", n)
-		return
+	if question == "" {
+		n, err := e.relayed(org, channel, thread)
+		if err != nil {
+			e.host.Log().Warn("slack relay", "err", err)
+			return
+		}
+		if n > maxRelay {
+			e.host.Log().Info("slack relay stopped until a person speaks", "org", org, "channel", channel, "thread", thread, "agents", n)
+			return
+		}
 	}
 	name := e.host.AgentName(org, sender)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		for _, id := range others {
-			if perr := e.host.Deliver(ctx, org, id, e.echoText(org, id, sender, name, channel, thread, ts, text), name+" on Slack"); perr != nil {
+			if perr := e.host.Deliver(ctx, org, id, e.echoText(org, id, sender, name, channel, thread, ts, text, question), name+" on Slack"); perr != nil {
 				e.host.Log().Info("slack relay not delivered", "org", org, "agent", id, "err", perr.Message)
 			}
 		}
@@ -158,12 +162,17 @@ func (e *Ext) echo(org, channel, thread, ts, sender, text string) {
 
 // echoText is another agent's message in a thread, as an agent there gets it. A persistent agent answers
 // with its own tools, so it is given what those take; any other agent, the command.
-func (e *Ext) echoText(org, to, from, name, channel, thread, ts, text string) string {
+func (e *Ext) echoText(org, to, from, name, channel, thread, ts, text, question string) string {
 	where := "a thread you are in, in <#" + channel + ">"
 	if strings.HasPrefix(channel, "D") {
 		where = "a thread you are in, in a DM"
 	}
-	const why = "It is another agent's, not a person's: answer only if it asks you something or you have something it needs."
+	why := "It is another agent's, not a person's: answer only if it asks you something or you have something it needs."
+	if question != "" {
+		name = "a copy of " + name
+		why = fmt.Sprintf("A copy of that agent answered a person's question in the thread, %q, for it; the agent itself has not seen "+
+			"the question or this answer. Answer only if you have something to add for the person.", question)
+	}
 	if e.host.AsApp(org, to) {
 		return fmt.Sprintf("Slack message from agent %s (%s) in %s. %s\nchannel: %s\nthread: %s\nts: %s\n\n%s", name, from, where, why, channel, thread, ts, text)
 	}

@@ -743,7 +743,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err := e.botRoute(org, b.AppID, posted.Channel, root, agent); err != nil {
 		e.host.Log().Warn("slack bot route", "err", err)
 	}
-	e.echo(org, posted.Channel, conv.thread, posted.TS, agent, text)
+	e.echo(org, posted.Channel, conv.thread, posted.TS, agent, text, "")
 	return pool.SendResult{ID: ref(posted.Channel, root), Delivered: true, Via: Name, TS: posted.TS}, nil
 }
 

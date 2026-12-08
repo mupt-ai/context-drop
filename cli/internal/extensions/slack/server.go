@@ -820,7 +820,7 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 				e.host.Log().Warn("slack route", "err", err)
 			}
 		}
-		e.echo(c.Org, posted.Channel, conv.thread, posted.TS, replyTo, said)
+		e.echo(c.Org, posted.Channel, conv.thread, posted.TS, replyTo, said, "")
 	}
 	return pool.SendResult{ID: ref(posted.Channel, root), Delivered: true, Via: Name, TS: posted.TS}, nil
 }
@@ -1479,7 +1479,7 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 		TS string `json:"ts"`
 	}
 	if json.Unmarshal(raw, &posted) == nil {
-		e.echo(org, ev.Channel, ev.ThreadTS, posted.TS, agent, answer)
+		e.echo(org, ev.Channel, ev.ThreadTS, posted.TS, agent, answer, ev.Text)
 	}
 	return nil
 }
