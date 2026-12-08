@@ -347,6 +347,13 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	return pool.SendResult{ID: AgentID(r.org, r.name), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
 }
 
+// Idle implements extensions.Movable, from the persistent agent's own record, which the server running it
+// writes each message to as it arrives and takes it off when it is finished.
+func (r *runner) Idle() bool {
+	c, err := r.e.get(r.org, r.name)
+	return err == nil && len(c.Pending) == 0
+}
+
 // Seen implements pool.Local: a persistent agent has taken a message in once it has started on it, or is done with
 // it and it is off the queue.
 func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {

@@ -12,7 +12,7 @@
 //
 // Nothing else in the server knows about persistent agents. They are hosted through the Extension interface, take
 // what people say through extensions.Fronter, are limited through extensions.Limiter, and live in
-// presence as machines the server hosts.
+// presence as machines the server hosts. The console has a page of its own for them (see web.go).
 package persistent
 
 import (
@@ -117,6 +117,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
 	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))
 	mux.HandleFunc("POST /v1/{org}/agents/log/commit", h.Authed(e.handleLogCommit))
+	e.registerWeb(mux, h)
 	e.ready = true
 	return nil
 }
@@ -591,36 +592,6 @@ func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
 		removed = removed || was
 	}
 	return removed, nil
-}
-
-// Summary implements extensions.Summarizer, for the console.
-func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
-	out := extensions.Summary{Title: "Persistent Agents"}
-	l, err := e.list(org)
-	if err != nil {
-		out.Detail = "Could not read the org's persistent agents."
-		return out
-	}
-	if len(l.Agents) == 0 {
-		out.Setup = "cdrop agent create ops"
-		return out
-	}
-	out.Connected = true
-	// One row for each, its name over who it works for, so the console can list them.
-	for _, c := range l.Agents {
-		who := "For the org"
-		if c.Personal {
-			who = "For " + c.Owner
-		}
-		switch {
-		case c.Failed != "":
-			who += " · its model failed: " + oneLine(c.Failed, 80)
-		case !c.Running:
-			who += " · not running"
-		}
-		out.Facts = append(out.Facts, extensions.Fact{Label: c.Name, Value: who})
-	}
-	return out
 }
 
 func firstOf(values ...string) string {

@@ -1,0 +1,49 @@
+/* Persistent Agents: the org's in a list, and a page for each with a tab for each part of it. */
+.pa-table td { vertical-align: middle; font-size: 13px; }
+.pa-name { display: inline-flex; align-items: center; gap: 10px; color: inherit; font-size: 14px; font-weight: 550; text-decoration: none; }
+.pa-name .icon { color: hsl(var(--muted-foreground)); }
+.pa-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pa-sources { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.pa-source { display: inline-flex; align-items: center; gap: 8px; color: hsl(var(--muted-foreground)); }
+.pa-source .conn-logo { width: 14px; height: 14px; }
+/* An agent's page: its name and how it is doing, its tabs, and the open one. */
+#pa-detail .page-head { margin-bottom: 16px; }
+#pa-detail .heading { gap: 10px; }
+.pa-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid hsl(var(--border)); }
+.pa-tabs a { flex-shrink: 0; margin-bottom: -1px; padding: 8px 12px; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); font-size: 14px; text-decoration: none; transition: color .15s; }
+.pa-tabs a:hover { color: hsl(var(--foreground)); }
+.pa-tabs a[aria-current] { border-bottom-color: hsl(var(--foreground)); color: hsl(var(--foreground)); }
+.pa-tabs a:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
+.pa-tab { margin-top: 20px; padding: 24px; }
+.pa-tab .row { min-height: 44px; }
+.pa-tab .row > strong { font-size: 13px; }
+.pa-tab .id { font-size: 12px; }
+/* A tab's parts, one under another; fields that go together, two to a row. */
+.pa-form { display: grid; gap: 16px; min-width: 0; }
+.pa-form > * + .conn-block { padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
+.pa-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pa-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pa-count { margin-left: auto; font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+.input.pa-prompt-input { min-height: 280px; font-size: 13px; }
+/* A prompt someone else's to change, shown as it was written. */
+.pa-prompt { margin: 0; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--foreground) / 0.025); font: 450 13px/20px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Things to tick: machines, tools. A tool has the name its model calls it by under what it does. */
+.pa-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
+.pa-check { display: flex; align-items: flex-start; gap: 10px; min-width: 0; font-size: 13px; line-height: 20px; cursor: pointer; }
+.pa-check input, .pa-toggle input { flex-shrink: 0; width: 15px; height: 15px; margin: 2px 0 0; accent-color: hsl(var(--brand)); cursor: pointer; }
+.pa-check input:disabled, .pa-toggle input:disabled { cursor: default; }
+.pa-check > span { min-width: 0; overflow-wrap: anywhere; }
+.pa-check code, .pa-check small { display: block; font-size: 11.5px; line-height: 16px; color: hsl(var(--faint)); }
+.pa-forget { margin-top: 16px; }
+/* An agent's bot: its name and whether it is installed, then what to do with it. */
+.pa-app { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; }
+.pa-app-name { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; font-weight: 550; }
+.pa-app-name .status { font-weight: 450; }
+/* A setting that is on or off: what it is and what it does on the left, its tick on the right. */
+.pa-toggle { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; cursor: pointer; }
+.pa-toggle > span { display: grid; gap: 2px; min-width: 0; }
+.pa-toggle strong { font-size: 13px; font-weight: 550; }
+@media (max-width: 860px) {
+  .pa-two { grid-template-columns: minmax(0, 1fr); }
+  .pa-tab { padding: 16px; }
+}

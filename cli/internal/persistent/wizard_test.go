@@ -134,6 +134,11 @@ type agentsServer struct {
 	tokenLost bool
 	// botStuck leaves the agent's bot never approved in Slack.
 	botStuck bool
+	// bot is the Slack bot an agent has, as the server lists it, nil for none; what is asked of it is
+	// among slackCalls. botKept has Slack refuse to delete it.
+	bot      *bot
+	botKept  bool
+	moreBots []bot // others the same agent has
 	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
 	letStart func(who string, on bool) (bool, error)
 	starters []string
@@ -263,6 +268,17 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			if in["op"] == "create" {
 				a.slackCalls = append(a.slackCalls, "bot "+in["name"]+" for "+in["persistent"])
 				_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: in["name"], InstallURL: "https://slack.example/bot"}}})
+				return
+			}
+			if a.bot != nil {
+				if in["op"] != "list" {
+					a.slackCalls = append(a.slackCalls, strings.TrimSpace("bot "+in["op"]+" "+in["name"]+" "+in["new_name"]))
+				}
+				if in["op"] == "delete" && a.botKept {
+					extensions.WriteError(w, http.StatusBadGateway, "slack", "slack apps.manifest.delete: ratelimited")
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"bots": append([]bot{*a.bot}, a.moreBots...)})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: "ops", Installed: !a.botStuck}}})
@@ -484,7 +500,7 @@ func TestTheWizardConnectsSlackAndAFailureLeavesTheAgentMade(t *testing.T) {
 		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
 	}
 	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "Slack is not finished") && strings.Contains(n, "cdrop slack bots create ops")
+		return strings.Contains(n, "Slack is not finished") && strings.Contains(n, "cdrop agent slack ops")
 	}) {
 		t.Fatalf("notes %v, want how to finish Slack", s.notes)
 	}
@@ -525,7 +541,7 @@ func TestSlackLeftUnfinishedSaysWhatIsLeft(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "  cdrop slack bots install ops") && strings.Contains(n, "https://slack.example/bot") && !strings.Contains(n, "bots create")
+		return strings.Contains(n, "  cdrop agent slack ops") && strings.Contains(n, "https://slack.example/bot") && !strings.Contains(n, "cdrop slack setup")
 	}) {
 		t.Fatalf("notes %v, want installing the bot that was made, and its link", s.notes)
 	}
@@ -539,9 +555,9 @@ func TestSlackLeftUnfinishedSaysWhatIsLeft(t *testing.T) {
 	if err != nil || !s.running("ops") {
 		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
 	}
-	// Not on Slack yet, with a shared app to connect: one command connects, and a bot of its own takes setup first.
+	// Not on Slack yet: setup connects the org, and then the agent gets its bot.
 	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "  cdrop slack install") && strings.Contains(n, "  cdrop slack setup\n  cdrop slack bots create ops --persistent ops")
+		return strings.Contains(n, "  cdrop slack setup\n  cdrop agent slack ops")
 	}) {
 		t.Fatalf("notes %v, want how to put it on Slack later", s.notes)
 	}
@@ -817,6 +833,59 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			who := "agent-" + tc.args[1]
 			if !slices.Equal(srv.starters, tc.after) || !slices.Equal(srv.folders[who], tc.in) {
 				t.Fatalf("the list is %v and its folders %v, want %v and %v", srv.starters, srv.folders[who], tc.after, tc.in)
+			}
+		})
+	}
+}
+
+// `agent slack NAME` is a persistent agent's Slack bot from the one command: it makes the bot, named for
+// the agent unless told otherwise, finishes one that was made and never approved, and renames or removes
+// the one it has. Nobody says the agent's name twice.
+func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
+	ops := Status{Name: "ops", Tools: Tools, Machines: []string{All}}
+	its := func(installed bool) *bot {
+		return &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: installed, InstallURL: "https://slack.example/bot"}
+	}
+	for _, tc := range []struct {
+		name  string
+		bot   *bot
+		kept  bool // Slack refuses to delete the bot
+		more  bool // the agent has a second bot, Ops2
+		args  []string
+		calls []string
+		says  string
+	}{
+		{name: "no bot yet", args: []string{"slack", "ops"}, calls: []string{"bot ops for ops"}, says: "https://slack.example/bot"},
+		{name: "with another name in Slack", args: []string{"slack", "ops", "--as", "Operations"}, calls: []string{"bot Operations for ops"}, says: "Approve @Operations"},
+		{name: "made and never approved", bot: its(false), args: []string{"slack", "ops"}, calls: []string{"bot install ops"}, says: "https://slack.example/bot"},
+		{name: "already on Slack", bot: its(true), args: []string{"slack", "ops"}, says: "ops is on Slack as @ops"},
+		{name: "renamed", bot: its(true), args: []string{"slack", "ops", "--rename", "Ops2"}, calls: []string{"bot rename ops Ops2"}, says: "now @Ops2"},
+		{name: "removed", bot: its(true), args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "Deleted ops's Slack bot @ops"},
+		{name: "not removed", bot: its(true), kept: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "ops still has its Slack bot @ops"},
+		{name: "another name for a bot it has", bot: its(true), args: []string{"slack", "ops", "--as", "Operations"}, says: "--rename"},
+		{name: "archived", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: true, Archived: true}, args: []string{"slack", "ops"},
+			calls: []string{"bot restart ops"}, says: "delivers to ops again"},
+		{name: "removed, with a second bot", bot: its(true), more: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops", "bot delete Ops2"},
+			says: "Deleted ops's Slack bot @Ops2"},
+		{name: "two bots", bot: its(true), more: true, args: []string{"slack", "ops", "--rename", "Ops3"}, says: "ops has 2 Slack bots (@ops, @Ops2)"},
+		{name: "nothing to remove", args: []string{"slack", "ops", "--remove"}, says: "ops has no Slack bot"},
+		{name: "no such agent", args: []string{"slack", "sam"}, says: "no persistent agent named sam"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newAgentsServer(t, List{Agents: []Status{ops}})
+			srv.slack, srv.bot, srv.botStuck, srv.botKept = &slackStatus{Configured: true, Installed: true, BotsReady: true, AppID: "A0ORG"}, tc.bot, true, tc.kept
+			if tc.more {
+				srv.moreBots = []bot{{AppID: "A0BOT2", Name: "Ops2", Agent: AgentID("acme", "ops"), Installed: true}}
+			}
+			out, err := srv.run(t, &script{}, append(tc.args, "--no-open")...)
+			if err != nil {
+				out += err.Error()
+			}
+			if failed := slices.Contains([]string{"not removed", "another name for a bot it has", "no such agent", "two bots"}, tc.name); failed != (err != nil) {
+				t.Fatalf("it ended with %v", err)
+			}
+			if !strings.Contains(out, tc.says) || !slices.Equal(srv.slackCalls, tc.calls) {
+				t.Fatalf("it said %q and asked Slack for %v, want %q and %v", out, srv.slackCalls, tc.says, tc.calls)
 			}
 		})
 	}

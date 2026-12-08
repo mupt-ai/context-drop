@@ -984,7 +984,9 @@ func (s *setupPages) next(bool) (nav, error) {
 	var slack struct {
 		// Configured says there is an app to install with one command: the org's own, or the server's shared one.
 		Configured bool `json:"configured"`
-		Installed  bool `json:"installed"`
+		// AppID is the org's own app, "" when the app to install is the server's shared one.
+		AppID     string `json:"app_id"`
+		Installed bool   `json:"installed"`
 	}
 	noSlack := c.Post(ctx, "slack/status", struct{}{}, &slack) == nil && !slack.Installed
 	cancel()
@@ -1018,7 +1020,8 @@ func (s *setupPages) next(bool) (nav, error) {
 	if noSlack {
 		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
 			connect := "cdrop slack setup"
-			if slack.Configured {
+			if slack.Configured && slack.AppID == "" {
+				// The app to install is the server's shared one: setup would make another.
 				connect = "cdrop slack install"
 			}
 			return "Run `" + connect + "` after this.",

@@ -106,6 +106,37 @@ func (s *Server) mine(c Caller) func(machine string) bool {
 	}
 }
 
+// given reports whether a machine is one a caller was given: one of the machines named for it, and for
+// a caller kept to its person's machines, one of those.
+func (s *Server) given(c Caller) func(machine string) bool {
+	mine := s.mine(c)
+	return func(machine string) bool {
+		return (c.Machines == nil || slices.Contains(c.Machines, machine)) && (!c.Mine || mine(machine))
+	}
+}
+
+// StartsOn lists the machines a caller starts and stops agents on now: the ones it was given whose own
+// list of who may start agents there has it. It is what each machine's daemon would decide, from the
+// list it last gave the server.
+func (s *Server) StartsOn(c Caller) []string {
+	asker, _, _ := pool.SplitID(c.ReplyTo)
+	out := []string{}
+	if !c.Starts || asker == "" {
+		return out
+	}
+	machines, err := s.store.Machines(c.Org)
+	if err != nil {
+		return out
+	}
+	given := s.given(c)
+	for _, m := range machines {
+		if m.Name != asker && given(m.Name) && pool.MayStart(m.AllowStart, m.Name, s.startOrigin(c, asker, m.Name)) {
+			out = append(out, m.Name)
+		}
+	}
+	return out
+}
+
 // originOf is who the receiving machine is told a caller's message comes from, for it to accept or
 // refuse: the caller's person, and whether they added that machine; the machine it speaks for; or
 // nobody in particular, which only a machine that takes messages from the whole org accepts.
@@ -274,9 +305,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		return "", nil, fmt.Errorf("%s has not been let do anything in %s", c.Name, c.Org)
 	}
 	mine := s.mine(c)
-	given := func(machine string) bool {
-		return (c.Machines == nil || slices.Contains(c.Machines, machine)) && (!c.Mine || mine(machine))
-	}
+	given := s.given(c)
 	// Below AccessRead, a caller reads only its own machines.
 	reads := func(machine string) bool { return given(machine) && (rank >= accessRank[AccessRead] || mine(machine)) }
 	// how says where a caller's access is changed, after a refusal.

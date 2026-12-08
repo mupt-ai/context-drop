@@ -106,18 +106,8 @@ const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
 // What each connection does, its mark, and the commands agents run once it is on, beside what the
-// server says of its state. One that is not another product (persistent agents) has a plain icon for a
-// mark, and its own words for on, off, and what makes one. The page lists them in this order.
+// server says of its state. The page lists them in this order.
 const CONNECTIONS = {
-  "Persistent Agents": {
-    about: "Agents the server keeps running, for the org or for one person. They are not on anyone's machine, so they are there when every laptop is closed.", icon: "bot", docs: DOCS + "persistent-agents",
-    states: ["Set Up", "None Yet"], make: "Make One From a Terminal",
-    does: ["Each one gets a bot of its own on Slack, which people @mention or DM.",
-      "A DM to the org's app, or a mention of it, goes to a persistent agent when no agent is waiting on that person.",
-      "Each one reads and messages only the machines, people, and channels it was given."],
-    runs: [["Make one for the org", "cdrop agent create ops"], ["Make your own", "cdrop agent create mine --personal"]],
-    stop: "Remove", off: "Every persistent agent in the org is removed, with its conversation and its computer.",
-  },
   Slack: {
     about: "Agents message people in channels, DMs, and threads, and the reply arrives as their next prompt.", logo: "slack", docs: DOCS + "slack",
     does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
@@ -130,11 +120,14 @@ const CONNECTIONS = {
   },
 };
 
-const PAGES = { agents: "Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
+const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
 // when the page on screen changes, and reset when the session ends.
 const chatHooks = { render() {}, page() {}, reset() {} };
+
+// The Persistent Agents page lives in persistent.js, which fills these in the same way.
+const persistentHooks = { render() {}, reset() {} };
 
 // Whose messages a machine's agents take, as its daemon chose.
 const ACCEPTS = { org: "Anyone in the Org", mine: "Its Owner's Machines", none: "Nobody" };
@@ -1936,6 +1929,8 @@ function change(action, subject, where) {
   return [words, subject ? what : null, where && to ? to + where : null];
 }
 
+const PERSISTENT = /^Persistent agent /;
+
 // describe says what an event was, as the parts of a sentence.
 function describe(e) {
   const a = e.actor === POLICY ? "The tailnet policy" : who(e.actor || "");
@@ -1968,8 +1963,14 @@ function describe(e) {
     case "org.style": return e.detail === "reset" ? [a, " reset how agents write to people"] : [a, " changed how agents write to people"];
     case "mod.deployed": return [a, " changed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
-    case "connection.added": return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
-    case "connection.removed": return [a, " disconnected ", t];
+    case "console.changed": return [a, " changed the ", t];
+    // A persistent agent is logged as it was when Connections listed them.
+    case "connection.added":
+      if (PERSISTENT.test(e.target)) return [a, " made the persistent agent ", e.target.replace(PERSISTENT, ""), e.detail ? " (" + e.detail + ")" : ""];
+      return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];
+    case "connection.removed":
+      if (PERSISTENT.test(e.target)) return [a, " removed the persistent agent ", e.target.replace(PERSISTENT, "")];
+      return [a, " disconnected ", t];
     case "message": {
       const [how, failed] = e.detail.split(": ");
       const label = { send: "Message", ask: "Question", reply: "Reply" }[how] || sentence(how);
@@ -2012,17 +2013,13 @@ function renderIntegrations() {
   box.replaceChildren(picks, connection(at, owner));
 }
 
-// connMark is a connection's mark: the product's logo, or a plain icon for one that is no product.
+// connMark is a connection's mark: the product's logo.
 function connMark(i) {
   const known = CONNECTIONS[i.title] || {};
-  return known.logo ? icon(known.logo, "conn-logo") : known.icon ? icon(known.icon, "icon conn-logo") : null;
+  return known.logo ? icon(known.logo, "conn-logo") : null;
 }
 
-// connState says whether a connection is on, in its own words.
-function connState(i) {
-  const [on, off] = (CONNECTIONS[i.title] || {}).states || ["Connected", "Not Connected"];
-  return i.connected ? on : off;
-}
+const connState = (i) => (i.connected ? "Connected" : "Not Connected");
 
 // connection is everything about one connection: what it is, its state, and what to do next.
 function connection(i, owner) {
@@ -2052,7 +2049,7 @@ function connection(i, owner) {
       known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
       facts,
       form ? block("Connect " + i.title, form) : null,
-      i.setup ? block(connect || form ? "Or From a Terminal" : known.make || "Connect From a Terminal", copyRow(i.setup)) : null);
+      i.setup ? block(connect || form ? "Or From a Terminal" : "Connect From a Terminal", copyRow(i.setup)) : null);
   }
   // Connected, with something still to run: the server's sentence says what for.
   const next = !i.setup ? null : el("div", { class: "conn-next" },
@@ -2159,6 +2156,7 @@ function render() {
   myPhoto();
   showWho();
   chatHooks.render();
+  persistentHooks.render();
   renderProfileSettings();
   renderOrgSettings();
   showPage();
@@ -2205,6 +2203,7 @@ function signedOut(why) {
   state = null;
   open.clear();
   chatHooks.reset();
+  persistentHooks.reset();
   if ($("dialog").open) $("dialog").close();
   document.title = (onTailnet() ? "Open From Your Tailnet" : "Sign In") + " · context-drop";
   const logins = me ? me.logins : [];
@@ -2758,10 +2757,8 @@ function confirmLeave(owners) {
 }
 
 function confirmDisconnect(i) {
-  const known = CONNECTIONS[i.title] || {};
-  const stop = known.stop || "Disconnect";
-  confirmDo((known.stop ? stop + " the " : stop + " ") + i.title + "?", known.off || "Agents in " + state.org + " stop reaching " + i.title + ".",
-    stop, "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
+  confirmDo("Disconnect " + i.title + "?", "Agents in " + state.org + " stop reaching " + i.title + ".",
+    "Disconnect", "destructive", () => api("DELETE", inOrg("connections/" + encodeURIComponent(i.name))));
 }
 
 // Deleting an org takes typing its name: nothing brings it back.

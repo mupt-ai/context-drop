@@ -125,10 +125,20 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 		if err := c.Post(ctx, "slack/setup", req, &made); err != nil {
 			return err
 		}
-		if made.Kept {
+		// An app the org keeps may never have been approved in its workspace: that is what is left.
+		installed := before.Installed && before.InstalledAppID == made.AppID
+		switch {
+		case made.Kept && installed:
 			return nil
+		case made.Kept:
+			var again struct{ URL string }
+			if err := c.Post(ctx, "slack/install", struct{}{}, &again); err != nil {
+				return err
+			}
+			link = again.URL
+		default:
+			link = made.InstallURL
 		}
-		link = made.InstallURL
 		say("Approve the app in Slack. The page is open in your browser, or open it yourself:", "  "+link)
 		if open {
 			_ = openLink(link)
@@ -143,7 +153,7 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 	switch {
 	case err != nil && link != "":
 		// The app is made and waits to be approved: say how to finish, whatever stopped the wait.
-		w.Note("\nThe app is made, and not installed yet. Approve it in Slack (the link is good for 30 minutes):\n  " + link + "\nOr get a new link with:\n  cdrop slack install")
+		w.Note("\nThe app is made, and not installed yet. Approve it in Slack (the link is good for 30 minutes):\n  " + link + "\nOr get a new link with:\n  cdrop slack setup")
 		if errors.Is(err, extensions.ErrAborted) {
 			return nil
 		}
@@ -152,8 +162,8 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 		return err
 	case made.Kept:
 		w.Note(fmt.Sprintf("\nSlack is set up for org %s: its app %q, and a configuration token the server renews.", m.Org, made.Name))
-		if !before.Installed || before.InstalledAppID != made.AppID {
-			w.Note("The app isn't installed in the workspace yet. Install it with:\n  cdrop slack install")
+		if st.Installed {
+			w.Note(fmt.Sprintf("It is on the Slack workspace %s now. Anyone there can answer agents.", st.Team))
 		}
 		return nil
 	}
@@ -161,6 +171,6 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 	if req.App == "" {
 		w.Note("Give the app a picture, which Slack takes only by hand, under Display Information:\n  " + made.SettingsURL)
 	}
-	w.Note("Give an agent a bot of its own with:\n  cdrop slack bots create NAME")
+	w.Note("Give a persistent agent a bot of its own with:\n  cdrop agent slack NAME")
 	return nil
 }

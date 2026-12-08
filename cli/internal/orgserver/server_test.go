@@ -190,7 +190,14 @@ func newOrg(t *testing.T, exts ...extensions.Extension) *org {
 // newOrgOn serves an org from a store, which another server may share.
 func newOrgOn(t *testing.T, store *Store, exts ...extensions.Extension) *org {
 	t.Helper()
+	return builtOn(t, store, "", exts...)
+}
+
+// builtOn is newOrgOn for a server of a named build, as a deploy starts beside the ones it replaces.
+func builtOn(t *testing.T, store *Store, build string, exts ...extensions.Extension) *org {
+	t.Helper()
 	s := New(store, "admin-secret", nil)
+	s.Build = build
 	s.CallTimeout = 5 * time.Second
 	s.Extensions = exts
 	mux := http.NewServeMux()

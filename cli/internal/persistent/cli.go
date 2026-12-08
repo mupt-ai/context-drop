@@ -28,7 +28,7 @@ func Command(env extensions.CLI) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME/pi-… \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
 	}
-	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), removeCommand(env))
+	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), slackCommand(env), startHereCommand(env), removeCommand(env))
 	return cmd
 }
 
@@ -258,6 +258,7 @@ type bot struct {
 	Name       string `json:"name"`
 	Agent      string `json:"agent"`
 	Installed  bool   `json:"installed"`
+	Archived   bool   `json:"archived"`
 	InstallURL string `json:"install_url"`
 }
 
@@ -266,7 +267,7 @@ type bot struct {
 // things are, and how to give it a bot later; a bot that can't be made doesn't undo the agent.
 func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	errOut := cmd.ErrOrStderr()
-	later := fmt.Sprintf("For a bot of its own that people @mention, run `cdrop slack setup` once, then `cdrop slack bots create %s --persistent %s`.", name, name)
+	later := fmt.Sprintf("For a bot of its own that people @mention, run `cdrop slack setup` once, then `cdrop agent slack %s`.", name)
 	var slack struct {
 		// Configured says there is an app to install: the org's own, or the server's shared one.
 		Configured bool `json:"configured"`
@@ -278,9 +279,9 @@ func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 		case slack.Installed:
 			fmt.Fprintf(errOut, "On Slack it answers as the org's app: people DM the app or @mention it. %s\n", later)
 		case slack.Configured:
-			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack install` connects it, and then people DM the org's app or @mention it. %s\n", later)
+			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack setup` connects it. %s\n", later)
 		default:
-			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack setup` connects it with an app of its own. Then give this agent its bot with `cdrop slack bots create %s --persistent %s`.\n", name, name)
+			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack setup` connects it with an app of its own. Then give this agent its bot with `cdrop agent slack %s`.\n", name)
 		}
 		return
 	}
@@ -289,10 +290,10 @@ func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	switch {
 	case tokenLost(err):
 		// The server says what to run first.
-		fmt.Fprintf(errOut, "Its Slack bot could not be made: %v. Then make the bot with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
+		fmt.Fprintf(errOut, "Its Slack bot could not be made: %v. Then make the bot with `cdrop agent slack %s`.\n", err, name)
 		return
 	case err != nil || len(out.Bots) == 0:
-		fmt.Fprintf(errOut, "Its Slack bot could not be made (%v). Make it later with `cdrop slack bots create %s --persistent %s`.\n", err, name, name)
+		fmt.Fprintf(errOut, "Its Slack bot could not be made (%v). Make it later with `cdrop agent slack %s`.\n", err, name)
 		return
 	}
 	b := out.Bots[0]
@@ -315,7 +316,7 @@ func removeBots(cmd *cobra.Command, c pool.Client, agent string) {
 			continue
 		}
 		if err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "delete", "name": b.Name}, nil); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Its Slack bot %q is still there (%v); `cdrop slack bots delete %s` removes it.\n", b.Name, err, b.Name)
+			fmt.Fprintf(cmd.ErrOrStderr(), "Its Slack bot %q is still there (%v); `cdrop slack bots delete %q` removes it.\n", b.Name, err, b.Name)
 			continue
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "Deleted its Slack bot %q.\n", b.Name)

@@ -1152,7 +1152,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	member, ok := e.Member(org, ev.User)
 	if !ok && inst.Restricted {
 		if dm {
-			notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack allow @you`.")
+			notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack access allow @you`.")
 		}
 		return
 	}
@@ -1562,13 +1562,13 @@ func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 		e.setupForm(&out, org)
 		if st.App != nil {
 			out.Form = nil
-			out.Setup = "cdrop slack install"
+			out.Setup = "cdrop slack setup"
 			out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 		}
 	case werr == nil && st.App != nil && in.AppID != st.App.AppID:
 		out.Connected = true
 		out.Detail = fmt.Sprintf("%s · “%s” not installed yet", in.TeamName, st.App.Name)
-		out.Setup = "cdrop slack install"
+		out.Setup = "cdrop slack setup"
 		out.SetupNote = notInstalled(st.App.Name, in.TeamName)
 	case werr == nil:
 		out.Connected = true
@@ -1579,7 +1579,7 @@ func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 		}
 	case st.App != nil:
 		out.Detail = fmt.Sprintf("“%s” not installed yet", st.App.Name)
-		out.Setup = "cdrop slack install"
+		out.Setup = "cdrop slack setup"
 		out.SetupNote = notInstalled(st.App.Name, "")
 	default:
 		out.Setup = "cdrop slack setup"
