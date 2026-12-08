@@ -236,12 +236,13 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 	var brought broughtApp
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Connect the org to Slack: give the server a configuration token, and make or bring the org's app",
+		Short: "Connect the org to Slack, or finish connecting it",
 		Long: "The org's one Slack setup. You generate an app configuration token at https://api.slack.com/apps and\n" +
 			"paste its refresh token; the server keeps it (sealed, renewed before it expires) and makes every Slack\n" +
 			"app the org has with it: the org's own app, which this makes (--name) or takes from one you already\n" +
-			"have (--app), and each agent's bot (`cdrop slack bots`). Then it opens Slack to install the app.\n" +
-			"Run it again with a fresh token when the server says it can no longer renew its token.",
+			"have (--app), and each persistent agent's bot (`cdrop agent slack`). Then it opens Slack to install the app.\n\n" +
+			"Run again, it does what is left: it installs an app that was made and never approved, and otherwise takes\n" +
+			"a fresh token for the app the org keeps, as when the server says Slack no longer takes the one it has.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if oldToken != "" {
@@ -258,6 +259,11 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			keep := before.AppID != "" && !again && brought.app == ""
+			uninstalled := !before.Installed || before.InstalledAppID != before.AppID
+			if keep && before.BotsReady && uninstalled && refresh == "" {
+				// The app is made and the server has its token: approving it in Slack is all that is left.
+				return installApp(cmd, c, m, before, !noOpen)
+			}
 			// With something left to ask and a terminal to ask on, it asks on pages.
 			asks := refresh == "" || (brought.app != "" && (brought.clientID == "" || brought.clientSecret == "" || brought.signingSecret == ""))
 			if env.Wizard != nil && asks {
@@ -301,7 +307,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 			if made.Kept {
 				fmt.Fprintf(out, "Slack is set up for org %s: its app %q, and a configuration token the server renews.\n", m.Org, made.Name)
 				if !before.Installed || before.InstalledAppID != made.AppID {
-					fmt.Fprintln(out, "The app isn't installed in the workspace yet; `cdrop slack install` installs it.")
+					return installApp(cmd, c, m, before, !noOpen)
 				}
 				return nil
 			}
@@ -332,6 +338,22 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
+// installApp has the org's app approved in its workspace: it opens Slack's page for that, and waits.
+func installApp(cmd *cobra.Command, c pool.Client, m pool.Membership, before Status, open bool) error {
+	var link struct{ URL string }
+	if err := c.Post(cmd.Context(), "slack/install", struct{}{}, &link); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "Approve installing the org's Slack app %q in your browser (the link expires in 30 minutes):\n", before.AppName)
+	extensions.ShowLink(cmd, link.URL, open)
+	st, err := waitForInstall(cmd.Context(), c, before.AppID, before.InstalledAt)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Connected org %s to the Slack workspace %s as %q. Anyone there can now answer agents.\n", m.Org, st.Team, before.AppName)
+	return nil
+}
+
 // waitForInstall waits until the org's app is installed later than since.
 func waitForInstall(ctx context.Context, c pool.Client, appID string, since time.Time) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
@@ -343,7 +365,7 @@ func waitForInstall(ctx context.Context, c pool.Client, appID string, since time
 		}
 		select {
 		case <-ctx.Done():
-			return Status{}, fmt.Errorf("timed out after %s waiting for the install; run `cdrop slack install` to try again", connectTimeout)
+			return Status{}, fmt.Errorf("timed out after %s waiting for the install; run `cdrop slack setup` to try again", connectTimeout)
 		case <-time.After(connectEvery):
 		}
 	}

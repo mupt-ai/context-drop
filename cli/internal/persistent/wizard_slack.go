@@ -84,7 +84,7 @@ type slackSetup struct {
 
 // give is the command that gives the agent a bot of its own.
 func (s *slackSetup) give() string {
-	return fmt.Sprintf("cdrop slack bots create %s --persistent %s", s.name, s.name)
+	return "cdrop agent slack " + s.name
 }
 
 // commands sets a few commands out for a note, each on a line of its own to copy.
@@ -131,7 +131,7 @@ func (s *slackSetup) approve(ctx context.Context, say func(...string), what, lin
 
 // connect installs the app the org has in its workspace: its own, or the server's shared one.
 func (s *slackSetup) connect() error {
-	s.finish = []string{"cdrop slack install"}
+	s.finish = []string{"cdrop slack setup"}
 	return s.w.Work("Connecting Slack", func(ctx context.Context, say func(...string)) error {
 		c := s.c
 		c.AskOwner = approval(say)
@@ -197,7 +197,7 @@ func (s *slackSetup) ownApp(keeps, lost bool) error {
 			return err
 		}
 		// The app is made: what is left is installing it, and the bot.
-		s.finish = []string{"cdrop slack install", s.give()}
+		s.finish = []string{"cdrop slack setup", s.give()}
 		if made.Kept || made.InstallURL == "" {
 			return nil
 		}
@@ -222,7 +222,7 @@ func (s *slackSetup) ownBot() error {
 		}
 		b := out.Bots[0]
 		// The bot is made: making it again is refused, so what is left is installing it.
-		s.finish = []string{"cdrop slack bots install " + b.Name}
+		s.finish = []string{s.give()}
 		if b.Installed {
 			return nil
 		}
@@ -302,8 +302,6 @@ func slackPages(ctx context.Context, w extensions.Wizard, c pool.Client, name st
 			w.Note("\nTo give it a bot of its own, @" + name + ":\n" + commands(s.give()))
 		case st.Installed:
 			w.Note("\n" + answers + "\n" + ownLater)
-		case st.Configured:
-			w.Note("\nTo put it on Slack, answering as the org's app:\n" + commands("cdrop slack install") + "\n" + ownLater)
 		default:
 			w.Note("\nTo put it on Slack, with a bot of its own:\n" + commands("cdrop slack setup", s.give()))
 		}

@@ -143,7 +143,7 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 	switch {
 	case err != nil && link != "":
 		// The app is made and waits to be approved: say how to finish, whatever stopped the wait.
-		w.Note("\nThe app is made, and not installed yet. Approve it in Slack (the link is good for 30 minutes):\n  " + link + "\nOr get a new link with:\n  cdrop slack install")
+		w.Note("\nThe app is made, and not installed yet. Approve it in Slack (the link is good for 30 minutes):\n  " + link + "\nOr get a new link with:\n  cdrop slack setup")
 		if errors.Is(err, extensions.ErrAborted) {
 			return nil
 		}
@@ -153,7 +153,7 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 	case made.Kept:
 		w.Note(fmt.Sprintf("\nSlack is set up for org %s: its app %q, and a configuration token the server renews.", m.Org, made.Name))
 		if !before.Installed || before.InstalledAppID != made.AppID {
-			w.Note("The app isn't installed in the workspace yet. Install it with:\n  cdrop slack install")
+			w.Note("The app isn't installed in the workspace yet. Install it with:\n  cdrop slack setup")
 		}
 		return nil
 	}
@@ -161,6 +161,6 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 	if req.App == "" {
 		w.Note("Give the app a picture, which Slack takes only by hand, under Display Information:\n  " + made.SettingsURL)
 	}
-	w.Note("Give an agent a bot of its own with:\n  cdrop slack bots create NAME")
+	w.Note("Give a persistent agent a bot of its own with:\n  cdrop agent slack NAME")
 	return nil
 }

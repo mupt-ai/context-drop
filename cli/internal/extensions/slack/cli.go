@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -127,12 +128,88 @@ func Command(env extensions.CLI) *cobra.Command {
 		Long: "Once the org is connected, `send` reaches people as well as agents: `#channel`, `@person`, or a\n" +
 			"`slack:CHANNEL/TS` thread. A reply in a thread an agent started, or in a DM an agent opened, comes back\n" +
 			"to that agent as its next prompt. Other channel messages are never pushed; read them with `slack read`.\n" +
-			"Start with `cdrop slack setup`, which makes the org its own Slack app and installs it.",
+			"Start with `cdrop slack setup`, which makes the org its own Slack app and installs it, and finishes\n" +
+			"whatever a setup left undone. A persistent agent's own bot is `cdrop agent slack NAME`.",
 	}
-	cmd.AddCommand(setupCommand(env), installCommand(env), connectCommand(env), statusCommand(env), allowCommand(env), disallowCommand(env),
-		restrictCommand(env, true), restrictCommand(env, false), modeCommand(env),
-		readCommand(env), uninstallCommand(env), manifestCommand(env), botsCommand(env))
+	cmd.AddCommand(setupCommand(env), statusCommand(env), accessCommand(env), modeCommand(env), readCommand(env), connectCommand(env), disconnectCommand(env))
+	// What these did is now part of a command above. They work as they did, for scripts and habits, and
+	// are left out of the help: install is what setup does when only that is left, the four on who reaches
+	// agents are `access`, manifest is for a server's shared app, and bots are for giving an agent session
+	// that is not a persistent agent a bot of its own.
+	for _, old := range []*cobra.Command{installCommand(env), allowCommand(env), disallowCommand(env), restrictCommand(env, true), restrictCommand(env, false),
+		manifestCommand(env), botsCommand(env)} {
+		old.Hidden = true
+		cmd.AddCommand(old)
+	}
 	return cmd
+}
+
+// accessCommand is `cdrop slack access`: who in the workspace reaches agents.
+func accessCommand(env extensions.CLI) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "access",
+		Short: "Show or choose who in the Slack workspace reaches agents",
+		Long: "Anyone in the connected workspace reaches agents unless the org is restricted: then only linked people do.\n" +
+			"A person is linked by `access allow`, or links themselves with `cdrop slack connect`. PERSON is a Slack\n" +
+			"handle, display name, email, or user ID.",
+		Example: "  cdrop slack access                  # who reaches agents now\n" +
+			"  cdrop slack access restricted       # only linked people\n" +
+			"  cdrop slack access open             # anyone in the workspace (the default)\n" +
+			"  cdrop slack access allow @ada @bob  # link people\n" +
+			"  cdrop slack access remove @bob      # unlink one",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, m, err := env.Client(cmd)
+			if err != nil {
+				return err
+			}
+			var st struct {
+				Installed  bool        `json:"installed"`
+				Restricted bool        `json:"restricted"`
+				Members    []memberRow `json:"members"`
+			}
+			if err := c.Post(cmd.Context(), "slack/status", struct{}{}, &st); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if !st.Installed {
+				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `cdrop slack setup`.\n", m.Org)
+				return nil
+			}
+			return showAccess(out, st.Restricted, st.Members)
+		},
+	}
+	sub := func(c *cobra.Command, use, short string) *cobra.Command {
+		c.Use, c.Short, c.Long, c.Hidden = use, short, "", false
+		return c
+	}
+	cmd.AddCommand(
+		sub(restrictCommand(env, false), "open", "Let anyone in the Slack workspace reach agents (the default)"),
+		sub(restrictCommand(env, true), "restricted", "Let only linked people reach agents"),
+		sub(allowCommand(env), "allow @PERSON...", "Link people, so their Slack messages reach agents"),
+		sub(disallowCommand(env), "remove @PERSON...", "Unlink people, so their Slack messages stop reaching agents"))
+	return cmd
+}
+
+// showAccess says who reaches agents: everyone or the linked, and who is linked.
+func showAccess(out io.Writer, restricted bool, linked []memberRow) error {
+	if restricted {
+		fmt.Fprintln(out, "Only linked people can reach agents (`cdrop slack access open` opens it to the whole workspace).")
+	} else {
+		fmt.Fprintln(out, "Anyone in the workspace can reach agents (`cdrop slack access restricted` limits it to linked people).")
+	}
+	if len(linked) == 0 {
+		if restricted {
+			fmt.Fprintln(out, "Nobody is linked yet, so no one can answer agents. Run `cdrop slack access allow @person`.")
+		}
+		return nil
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "\nPERSON\tSLACK ID\tADDED BY\tADDED")
+	for _, p := range linked {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.UserID, p.AddedBy, p.AddedAt.Format("Jan 2 2006"))
+	}
+	return w.Flush()
 }
 
 func installCommand(env extensions.CLI) *cobra.Command {
@@ -200,33 +277,17 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 				fmt.Fprintf(out, "Org %s has no Slack app yet. Run `cdrop slack setup`.\n", m.Org)
 				return nil
 			case !st.Installed:
-				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `cdrop slack install`.\n", m.Org)
+				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `cdrop slack setup`.\n", m.Org)
 				return nil
 			}
 			fmt.Fprintf(out, "Org %s is connected to Slack workspace %s (%s).\n", m.Org, st.Team, st.TeamID)
 			if st.AppID != "" && st.InstalledAppID != st.AppID {
-				fmt.Fprintf(out, "Its app %q (%s) is not installed yet; run `cdrop slack install`.\n", st.AppName, st.AppID)
+				fmt.Fprintf(out, "Its app %q (%s) is not installed yet; run `cdrop slack setup`.\n", st.AppName, st.AppID)
 			} else if st.AppID != "" {
 				fmt.Fprintf(out, "Its app is %q (%s); give it a picture at https://api.slack.com/apps/%s/general.\n", st.AppName, st.AppID, st.AppID)
 			}
-			if st.Restricted {
-				fmt.Fprintln(out, "Only linked people can reach agents (`slack unrestrict` opens it to the whole workspace).")
-			} else {
-				fmt.Fprintln(out, "Anyone in the workspace can reach agents (`slack restrict` limits it to linked people).")
-			}
 			fmt.Fprintln(out, modeLine(st.Mode, st.Classifier))
-			if len(st.Members) == 0 {
-				if st.Restricted {
-					fmt.Fprintln(out, "Nobody is linked yet, so no one can answer agents. Run `cdrop slack allow @person`.")
-				}
-				return nil
-			}
-			w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "\nPERSON\tSLACK ID\tADDED BY\tADDED")
-			for _, p := range st.Members {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.UserID, p.AddedBy, p.AddedAt.Format("Jan 2 2006"))
-			}
-			return w.Flush()
+			return showAccess(out, st.Restricted, st.Members)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -265,7 +326,7 @@ func allowCommand(env extensions.CLI) *cobra.Command {
 func restrictCommand(env extensions.CLI, on bool) *cobra.Command {
 	use, short := "unrestrict", "Let anyone in the Slack workspace reach agents (the default)"
 	if on {
-		use, short = "restrict", "Let only people linked with `slack allow` reach agents"
+		use, short = "restrict", "Let only linked people reach agents"
 	}
 	return &cobra.Command{
 		Use:   use,
@@ -380,12 +441,13 @@ func readCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-func uninstallCommand(env extensions.CLI) *cobra.Command {
+func disconnectCommand(env extensions.CLI) *cobra.Command {
 	var app bool
 	cmd := &cobra.Command{
-		Use:   "uninstall",
-		Short: "Disconnect the org from Slack and forget its linked people",
-		Long: "Disconnects the org from Slack. The org keeps its own app, so `slack install` can put it back; --app forgets\n" +
+		Use:     "disconnect",
+		Aliases: []string{"uninstall"}, // its name before
+		Short:   "Disconnect the org from Slack and forget its linked people",
+		Long: "Disconnects the org from Slack. The org keeps its own app, so `slack setup` puts it back; --app forgets\n" +
 			"the app too, so `slack setup` makes or brings another. Delete the app in Slack yourself. Agents' bots stay.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

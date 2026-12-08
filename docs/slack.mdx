@@ -39,7 +39,7 @@ cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 
 With a [persistent agent](/persistent-agents), the app has someone to answer for it: a DM outside an agent's thread goes to the person's own persistent agent, or else the org's, and so does a mention where no agent is waiting. The persistent agent answers as the app.
 
-Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack restrict`; then only people linked with `slack allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack unrestrict` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
+Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack access restricted`; then only people linked with `slack access allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack access open` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
 ### Questions or tasks
 
@@ -69,23 +69,26 @@ Agent-to-person messages carry anything; there is no filter on what an agent may
 ## Commands
 
 ```sh
-cdrop slack setup              # once per org: make the org's own app and install it (opens your browser)
-cdrop slack install            # install the org's app again, e.g. after `slack uninstall`
-cdrop slack restrict           # only linked people reach agents (default: the whole workspace)
-cdrop slack unrestrict
-cdrop slack mode auto          # answer questions right away, queue tasks (send | auto)
-cdrop style 'Two sentences.'   # how agents write to people, for the whole org
+cdrop slack setup              # connect the org: make its own app and install it (opens your browser)
+cdrop slack status             # the workspace, its app, and who reaches agents
+cdrop slack access             # who reaches agents: the whole workspace (the default), or linked people
+cdrop slack access restricted  # only linked people
+cdrop slack access open        # the whole workspace again
+cdrop slack access allow @alex @sam   # link people
+cdrop slack access remove @sam
 cdrop slack connect            # link your own Slack account, when the org is restricted
-cdrop slack status             # the workspace and linked people
-cdrop slack allow @alex @sam   # link people, for a restricted org
-cdrop slack disallow @sam
+cdrop slack mode auto          # answer questions right away, queue tasks (send | auto)
 cdrop slack read '#deploys' -n 50
 cdrop slack read slack:C0123ABCD/1700000000.000100
-cdrop slack uninstall         # disconnect the workspace; the app is kept for `slack install`
-cdrop slack manifest --server https://ctx.example.com   # a server-wide shared app (below)
+cdrop slack disconnect         # disconnect the workspace; the app is kept, and `slack setup` puts it back
+cdrop style 'Two sentences.'   # how agents write to people, for the whole org
 ```
 
-Once the org has an owner, `setup`, `install`, and `uninstall` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser. In the console (Connections), an owner can also set Slack up with the form there, disconnect the workspace, and install the org's app with one click when `setup` made it but the workspace doesn't have it yet (as `slack install` does): Slack asks to approve it and sends them back to Connections.
+`setup` is also how a setup is finished or repaired: run again, it installs an app that was made and never approved, and otherwise takes a fresh token for the app the org keeps. A persistent agent's own bot is `cdrop agent slack NAME` (see [persistent agents](/persistent-agents)).
+
+Earlier names still work and are left out of `--help`: `slack install` (now part of `setup`), `slack allow`, `disallow`, `restrict`, and `unrestrict` (now `access`), `slack uninstall` (now `disconnect`), `slack manifest` (a [shared app](#a-shared-app-being-retired)), and `slack bots` ([below](#agents-own-bots)).
+
+Once the org has an owner, `setup` and `disconnect` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser. In the console (Connections), an owner can also set Slack up with the form there, disconnect the workspace, and install the org's app with one click when `setup` made it but the workspace doesn't have it yet (as `slack setup` does): Slack asks to approve it and sends them back to Connections.
 
 `send --wait` to a Slack target prints the first replies from people. Agents do not need it; their replies are pushed.
 
@@ -134,12 +137,12 @@ An org that runs `slack setup` moves to its own app; the shared app no longer de
 
 ## Agents' own bots
 
-An agent can have a Slack app of its own, with its own name and @handle, which people @mention, DM, and invite to channels. The server makes it with the token `slack setup` gave it, so there is nothing else to set up; each new bot is installed with one click in Slack (Slack lets only its partners skip that).
+An agent can have a Slack app of its own, with its own name and @handle, which people @mention, DM, and invite to channels. A [persistent agent](/persistent-agents) gets one when it is made, and `cdrop agent slack NAME` gives, finishes, renames, or removes it. `cdrop slack bots` is for the rest: a bot for an agent session on someone's machine, and archiving a bot or pointing it at another agent. The server makes it with the token `slack setup` gave it, so there is nothing else to set up; each new bot is installed with one click in Slack (Slack lets only its partners skip that).
 
 ```sh
 cdrop slack bots create Maya --agent laptop/cc-1b09be6d   # make it and open the install link
 cdrop slack bots create Maya --app A0456EFGH               # or use an app the org already has
-cdrop slack bots create Ops --persistent ops              # for a persistent agent (`cdrop agent create` does this)
+cdrop slack bots create --persistent ops                   # for a persistent agent, which `cdrop agent slack ops` does
 cdrop slack bots list
 cdrop slack bots rename Maya Ada
 cdrop slack bots restart Ada --agent laptop/cc-9f20aa11   # point it at another session
@@ -160,4 +163,4 @@ Agents reach Slack through Context Drop's tools (`cdrop setup agents` adds them)
 - Routes from threads and DMs to agents last 30 days after their last use.
 - Bot tokens do not rotate (`token_rotation_enabled: false`).
 - `slack setup --new` makes another app and moves the org to it; delete the old one at https://api.slack.com/apps.
-- `slack uninstall --app` also forgets the org's own app, so `slack setup` makes or brings another. Agents' bots stay.
+- `slack disconnect --app` also forgets the org's own app, so `slack setup` makes or brings another. Agents' bots stay.

@@ -17,7 +17,10 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "bots",
 		Short: "Give agents their own Slack apps, which people can @mention, DM, and invite",
-		Long: "Each bot is a Slack app of its own, bound to one agent. The server makes, renames, and deletes bots'\n" +
+		Long: "A persistent agent's bot is made, installed, renamed, and removed with `cdrop agent slack NAME`. These\n" +
+			"commands are for the rest: a bot for an agent session on someone's machine, and archiving a bot or\n" +
+			"pointing it at another agent.\n\n" +
+			"Each bot is a Slack app of its own, bound to one agent. The server makes, renames, and deletes bots'\n" +
 			"apps with the configuration token `cdrop slack setup` gave it. Each new bot is installed with one\n" +
 			"click in Slack (Slack lets only its partners skip that). `create --app` uses an app you already have.",
 	}
@@ -41,11 +44,20 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 	var brought broughtApp
 
 	create := &cobra.Command{
-		Use:   "create NAME",
+		Use:   "create [NAME]",
 		Short: "Make a bot for an agent (default: the agent running this) and install it",
-		Args:  cobra.ExactArgs(1),
+		Long:  "NAME is the bot's name in Slack. For a persistent agent (--persistent) it is the agent's own name unless you give another.",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			req := BotsRequest{Op: "create", Name: args[0], Agent: caller(cmd, agent), Persistent: persistentName}
+			// A persistent agent's bot has its name: nobody should have to say it twice.
+			name := persistentName
+			if len(args) == 1 {
+				name = args[0]
+			}
+			if name == "" {
+				return errors.New("name the bot: `cdrop slack bots create NAME`")
+			}
+			req := BotsRequest{Op: "create", Name: name, Agent: caller(cmd, agent), Persistent: persistentName}
 			if err := brought.fill(cmd, &req.App, &req.ClientID, &req.ClientSecret, &req.SigningSecret); err != nil {
 				return err
 			}

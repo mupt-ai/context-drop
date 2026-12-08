@@ -1017,10 +1017,7 @@ func (s *setupPages) next(bool) (nav, error) {
 	}
 	if noSlack {
 		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
-			connect := "cdrop slack setup"
-			if slack.Configured {
-				connect = "cdrop slack install"
-			}
+			const connect = "cdrop slack setup"
 			return "Run `" + connect + "` after this.",
 				"Connect Slack:\n    " + connect
 		}})
