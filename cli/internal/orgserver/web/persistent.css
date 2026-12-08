@@ -140,6 +140,19 @@
 .pa-channel-name .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .pa-channel-name .input { max-width: 320px; height: 32px; font-size: 13px; }
 .pa-channel .icon-btn.sm { margin: -4px -6px -4px 0; }
+/* A row's or a card head's buttons, together on the right; in a row they are as tall as its other controls. */
+.pa-acts { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.pa-row .btn.sm, .pa-acts .btn.sm { height: 28px; }
+.pa-acts .pa-seg button { height: 26px; }
+.pa-bot .pa-faint { font-weight: 450; }
+.pa-heard .pa-value { flex-wrap: wrap; }
+@media (max-width: 560px) {
+  /* Narrow, a card head's buttons go under its title, and an agent's facts under its name. */
+  .pa-card-head .pa-acts { width: 100%; justify-content: flex-start; padding-bottom: 4px; }
+  #pa-detail .page-head { flex-wrap: nowrap; align-items: flex-start; }
+  #pa-detail .page-head .heading { flex-wrap: wrap; }
+  .pa-facts { margin-left: 0; }
+}
 
 /* Machines: the org's machines as an agent reaches them and starts agents on them. */
 .pa-place-head, .pa-place { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(90px, 0.8fr) 64px minmax(0, 2fr); align-items: center; column-gap: 12px; padding: 0 16px; }
