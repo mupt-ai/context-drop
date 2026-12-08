@@ -139,7 +139,8 @@ var rotateMu sync.Mutex
 
 // rotate trades a refresh token for a fresh configuration token pair.
 func (e *Ext) rotate(ctx context.Context, refresh string) (token, next string, cfg BotConfig, err error) {
-	raw, err := Client{Base: e.API}.Call(ctx, "tooling.tokens.rotate", map[string]any{"refresh_token": refresh})
+	// Slack reads this method's argument from a form, and it takes no token: the refresh token is the credential.
+	raw, err := Client{Base: e.API}.Form(ctx, "tooling.tokens.rotate", url.Values{"refresh_token": {refresh}})
 	if err != nil {
 		return "", "", cfg, err
 	}

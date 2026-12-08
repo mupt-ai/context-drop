@@ -26,9 +26,16 @@ const DefaultAPI = "https://slack.com/api"
 type Error struct {
 	Method string
 	Code   string
+	// Detail is what Slack said was wrong with the arguments, when it said.
+	Detail string
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("slack %s: %s", e.Method, e.Code) }
+func (e *Error) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("slack %s: %s (%s)", e.Method, e.Code, e.Detail)
+	}
+	return fmt.Sprintf("slack %s: %s", e.Method, e.Code)
+}
 
 // Client calls the Web API with one bot token.
 type Client struct {
@@ -67,6 +74,21 @@ func (c Client) Call(ctx context.Context, method string, args map[string]any) (j
 	return c.do(req, method)
 }
 
+// Form runs one Web API method with form arguments. A few methods read their arguments from a form only
+// (tooling.tokens.rotate is one): sent as JSON, Slack answers invalid_arguments, as if nothing had been
+// sent. A client with no token sends none.
+func (c Client) Form(ctx context.Context, method string, args url.Values) (json.RawMessage, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base()+"/"+method, strings.NewReader(args.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	return c.do(req, method)
+}
+
 // Get runs a read method with query arguments. Some read methods (conversations.history, users.list)
 // take only form or query arguments.
 func (c Client) Get(ctx context.Context, method string, args url.Values) (json.RawMessage, error) {
@@ -94,12 +116,16 @@ func (c Client) do(req *http.Request, method string) (json.RawMessage, error) {
 	var head struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
+		// Metadata says what was wrong with the arguments, when Slack says.
+		Metadata struct {
+			Messages []string `json:"messages"`
+		} `json:"response_metadata"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
 		return nil, fmt.Errorf("slack %s: %s: %s", method, resp.Status, strings.TrimSpace(string(raw)))
 	}
 	if !head.OK {
-		return nil, &Error{Method: method, Code: head.Error}
+		return nil, &Error{Method: method, Code: head.Error, Detail: strings.Join(head.Metadata.Messages, "; ")}
 	}
 	return raw, nil
 }
