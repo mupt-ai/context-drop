@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/devin"
@@ -81,12 +80,21 @@ func (e *Env) forgetDevin(id string) error {
 	})
 }
 
-func (e *Env) devinClient() (*devin.Client, error) {
+// devinBackend is how this machine reaches Devin: an API key when one is set up (cdrop devin login,
+// DEVIN_API_KEY), and otherwise the Devin CLI's own login through its ACP relay.
+func (e *Env) devinBackend() (devin.Backend, error) {
 	creds, err := devin.LoadCredentials(e.ContextDropHome(), e.Getenv)
-	if err != nil {
+	if err == nil {
+		return devin.New(creds), nil
+	}
+	if !errors.Is(err, devin.ErrNoCredentials) {
 		return nil, err
 	}
-	return devin.New(creds), nil
+	bin := e.Bin("devin")
+	if path, lookErr := exec.LookPath(bin); lookErr == nil {
+		return &devin.CLI{Bin: path}, nil
+	}
+	return nil, devin.ErrNoCredentials
 }
 
 // devinStatus is a Devin session's state as Context Drop's statuses say it. A suspended session is idle: a
@@ -131,49 +139,35 @@ func (devinProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 	if err != nil || len(records) == 0 {
 		return nil, err
 	}
-	client, err := env.devinClient()
+	backend, err := env.devinBackend()
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		s       Session
-		live    bool
-		missing bool
-		err     error
-	}
-	results := make([]result, len(records))
-	var wg sync.WaitGroup
-	limit := make(chan struct{}, 8)
+	ids := make([]string, len(records))
 	for i, r := range records {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			limit <- struct{}{}
-			defer func() { <-limit }()
-			d, err := client.Get(ctx, r.ID)
-			var apiErr *devin.APIError
-			switch {
-			case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
-				results[i] = result{missing: true}
-			case err != nil:
-				results[i] = result{s: devinSession(r, devin.Session{}), live: true, err: err}
-			default:
-				results[i] = result{s: devinSession(r, d), live: !d.Ended()}
-			}
-		}()
+		ids[i] = r.ID
 	}
-	wg.Wait()
+	found, err := backend.Statuses(ctx, ids)
+	if err != nil {
+		// Nothing could be read: the sessions stay listed, so they can still be messaged or stopped.
+		var sessions []Session
+		for _, r := range records {
+			sessions = append(sessions, devinSession(r, devin.Session{}))
+		}
+		return sessions, err
+	}
 	var sessions []Session
 	var errs []error
-	for i, res := range results {
-		if res.missing {
-			_ = env.forgetDevin(records[i].ID) // deleted on Devin's side: nothing left to reach
-		}
-		if res.live {
-			sessions = append(sessions, res.s)
-		}
-		if res.err != nil {
-			errs = append(errs, res.err)
+	for _, r := range records {
+		l, ok := found[r.ID]
+		switch {
+		case !ok:
+			_ = env.forgetDevin(r.ID) // gone from Devin: nothing left to reach
+		case l.Err != nil:
+			sessions = append(sessions, devinSession(r, devin.Session{}))
+			errs = append(errs, l.Err)
+		case !l.Session.Ended():
+			sessions = append(sessions, devinSession(r, l.Session))
 		}
 	}
 	return sessions, errors.Join(errs...)
@@ -182,11 +176,11 @@ func (devinProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 // Transcript reads the session's messages: the person's (and Context Drop's) as user messages, Devin's as
 // replies.
 func (devinProvider) Transcript(ctx context.Context, env *Env, s Session) ([]Message, error) {
-	client, err := env.devinClient()
+	backend, err := env.devinBackend()
 	if err != nil {
 		return nil, err
 	}
-	items, err := client.Messages(ctx, s.NativeID)
+	items, err := backend.Messages(ctx, s.NativeID)
 	if err != nil {
 		return nil, err
 	}
@@ -203,11 +197,11 @@ func (devinProvider) Transcript(ctx context.Context, env *Env, s Session) ([]Mes
 
 // Send posts the message to the session, which Devin resumes if it was suspended.
 func (devinProvider) Send(ctx context.Context, env *Env, s Session, text string, _ SendOptions) error {
-	client, err := env.devinClient()
+	backend, err := env.devinBackend()
 	if err != nil {
 		return err
 	}
-	return client.Send(ctx, s.NativeID, text)
+	return backend.Send(ctx, s.NativeID, text)
 }
 
 // launchDevin starts a session on Devin's cloud with the prompt, which a Devin session cannot start without,
@@ -220,15 +214,15 @@ func launchDevin(ctx context.Context, env *Env, opts LaunchOptions) (LaunchResul
 	if len(opts.Args) > 0 {
 		return res, fmt.Errorf("devin takes no agent arguments")
 	}
-	client, err := env.devinClient()
+	backend, err := env.devinBackend()
 	if err != nil {
 		return res, err
 	}
-	d, err := client.Create(ctx, devin.CreateRequest{Prompt: opts.Prompt, Title: opts.Name, Tags: []string{"context-drop"}})
+	d, err := backend.Create(ctx, devin.CreateRequest{Prompt: opts.Prompt, Title: opts.Name, Tags: []string{"context-drop"}})
 	if err != nil {
 		return res, err
 	}
-	r := devinRecord{ID: d.ID, OrgID: client.OrgID, Name: opts.Name, URL: d.URL, Started: time.Now()}
+	r := devinRecord{ID: d.ID, OrgID: d.OrgID, Name: opts.Name, URL: d.URL, Started: time.Now()}
 	if err := env.rememberDevin(r); err != nil {
 		return res, fmt.Errorf("started Devin session %s (%s), but could not remember it: %w", d.ID, d.URL, err)
 	}
@@ -237,18 +231,18 @@ func launchDevin(ctx context.Context, env *Env, opts LaunchOptions) (LaunchResul
 	return res, nil
 }
 
-// stopDevin ends the session on Devin's cloud and forgets it.
+// stopDevin ends the session as far as this machine's way of reaching Devin can, and forgets it.
 func stopDevin(ctx context.Context, env *Env, s Session) (string, error) {
-	client, err := env.devinClient()
+	backend, err := env.devinBackend()
 	if err != nil {
 		return "", err
 	}
-	var apiErr *devin.APIError
-	if err := client.Terminate(ctx, s.NativeID); err != nil && !(errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound) {
+	did, err := backend.Stop(ctx, s.NativeID)
+	if err != nil {
 		return "", err
 	}
 	if err := env.forgetDevin(s.NativeID); err != nil {
 		return "", err
 	}
-	return "terminated Devin session " + s.NativeID, nil
+	return did, nil
 }

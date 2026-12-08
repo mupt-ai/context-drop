@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,7 +34,7 @@ type Credentials struct {
 func CredentialsFile(home string) string { return filepath.Join(home, "devin.json") }
 
 // ErrNoCredentials reports that no Devin key is set up here.
-var ErrNoCredentials = errors.New("no Devin credentials: run `cdrop devin login --org ORG_ID`, or set DEVIN_API_KEY and DEVIN_ORG_ID")
+var ErrNoCredentials = errors.New("no way to reach Devin: sign in with the Devin CLI (`devin auth login`), or run `cdrop devin login --org ORG_ID`, or set DEVIN_API_KEY and DEVIN_ORG_ID")
 
 // LoadCredentials reads DEVIN_API_KEY and DEVIN_ORG_ID (and DEVIN_API_URL), which win over the file
 // `cdrop devin login` writes under home.
@@ -291,4 +292,64 @@ func (c *Client) Send(ctx context.Context, id, text string) error {
 // Terminate ends a session.
 func (c *Client) Terminate(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(id), nil, nil)
+}
+
+// Backend is how Context Drop reaches Devin: the REST API with a key (Client), or the local Devin CLI's
+// ACP relay with the login the CLI already holds (CLI).
+type Backend interface {
+	// Create starts a session with a prompt.
+	Create(ctx context.Context, req CreateRequest) (Session, error)
+	// Statuses reads the sessions with these IDs. A session Devin no longer has is left out; one it could not
+	// read has its Err set.
+	Statuses(ctx context.Context, ids []string) (map[string]Lookup, error)
+	// Messages reads a session's messages, oldest first.
+	Messages(ctx context.Context, id string) ([]Message, error)
+	// Send gives a session a message.
+	Send(ctx context.Context, id, text string) error
+	// Stop ends the session as far as this transport can, and says what it did.
+	Stop(ctx context.Context, id string) (string, error)
+}
+
+// Lookup is one session read by Statuses.
+type Lookup struct {
+	Session Session
+	Err     error
+}
+
+var _ Backend = (*Client)(nil)
+
+// Statuses reads each session with its own request, a few at a time.
+func (c *Client) Statuses(ctx context.Context, ids []string) (map[string]Lookup, error) {
+	var mu sync.Mutex
+	out := map[string]Lookup{}
+	var wg sync.WaitGroup
+	limit := make(chan struct{}, 8)
+	for _, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			limit <- struct{}{}
+			defer func() { <-limit }()
+			s, err := c.Get(ctx, id)
+			var apiErr *APIError
+			if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+				return
+			}
+			mu.Lock()
+			out[id] = Lookup{Session: s, Err: err}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out, nil
+}
+
+// Stop terminates the session on Devin.
+func (c *Client) Stop(ctx context.Context, id string) (string, error) {
+	err := c.Terminate(ctx, id)
+	var apiErr *APIError
+	if err != nil && !(errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound) {
+		return "", err
+	}
+	return "terminated Devin session " + id, nil
 }

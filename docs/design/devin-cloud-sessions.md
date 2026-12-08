@@ -77,32 +77,42 @@ come back as `401` (bad, expired, or legacy key), `403` (role, or the wrong org)
 - **Labelled unstable**: "does not guarantee full parity with ACP … subject to change at any time."
 - **PAT only.** Service-user keys and OAuth apps need Cognition's account team.
 
-## Transport: REST v3 first, ACP later
+## Transports: the Devin CLI's ACP relay, and REST v3 with a key
 
-The prototype uses REST polling. ACP is the better wire in principle, but:
+`agents.devinBackend` picks one per call: an API key when one is set up (`cdrop devin login`, or
+`DEVIN_API_KEY` and `DEVIN_ORG_ID`), and otherwise the local Devin CLI.
 
-1. **Credentials.** The credential an org would give Context Drop for shared automation is a
-   service-user key, and ACP refuses those unless Cognition enables it. ACP needs a person's PAT,
-   which enterprises disable by default and force to expire. REST takes either.
-2. **Shape.** A provider in `cli/internal/agents` answers `Discover`, `Transcript`, and `Send`, one
-   call at a time, from whichever process asks: the CLI, the daemon, or the pool. REST maps onto that
-   directly: `GET /sessions/{id}`, `GET …/messages`, and `POST …/messages`. ACP needs one long-lived
-   socket per org, held by the daemon, with re-attach and server-request handling. That is a
-   daemon-side subsystem, not a provider.
-3. **Stability.** ACP is documented as unstable. REST v3 is the supported API.
+**Devin CLI, `devin acp --cloud` (the default when the CLI is installed and signed in).** The CLI is an ACP
+server on stdin/stdout that relays to Devin's cloud ACP WebSocket with the login it already holds
+(`devin auth login`). No key reaches Context Drop, there is no service user to set up, and it is the
+account's own PAT-level access, so none of the "PATs are off for enterprise" gating applies. This is the
+transport the prototype was tested live on. Each call runs one short-lived `devin acp --cloud` (about 1-3s):
 
-ACP is the upgrade path once a PAT is available: the daemon holds a socket, turns
-`AgentMessageChunk` and `StateUpdate` into transcript entries and status, and the provider reads from
-the daemon instead of polling. `github.com/coder/websocket` is already in `go.mod`. Nothing in the
-provider's interface has to change.
+| Call | ACP |
+| - | - |
+| start | `initialize` (protocolVersion 1), `session/new` (returns `devin-…`), `session/prompt`. Once Devin echoes the prompt (a `user_message_chunk`) and two seconds pass, the CLI is stopped. The turn goes on in the cloud without a client. |
+| list / status | one `session/list`, matched against the sessions this machine started. `_meta["cognition.ai/sessionStatus"]`, `statusEnum` (`blocked` once a turn is done and Devin waits for the user), `isArchived`. |
+| read | `session/load`: Devin replays history as `user_message_chunk` / `agent_message_chunk` updates, one per message, with an event ID and `createdAtMs` (milliseconds), and then answers. |
+| send | `session/load`, then `session/prompt`, detached the same way. |
+| stop | `session/load`, then a `session/cancel` notification. **The relay has no way to end a session** (`session/close` is "Method not found"): it stays on Devin until archived or until it sleeps. |
+
+**REST v3 with a key.** The one that works from a server, or a machine without the Devin CLI, and the only
+one that can terminate a session (`DELETE`). The key is a service user's (Member role) or a PAT. This is
+the path tested only against a fake server.
+
+ACP straight to `wss://api.devin.ai/acp/live` from Go is not used: it needs a PAT (service-user keys need
+Cognition's account team), the docs call it unstable, and the CLI already is a maintained client of it that
+holds the login. Holding a socket in the daemon, instead of one process per call, is the upgrade if the cost
+of a process per call matters (`list` runs every few seconds in the daemon).
 
 ## What the prototype adds
 
-- `cli/internal/devin`: a small v3 client (`Create`, `Get`, `Messages` with every page, `Send`, and
-  `Terminate`) and the credential loader. Errors carry the status and a short body, never the key.
+- `cli/internal/devin`: a `Backend` interface with two implementations: a small v3 client (`Client`:
+  `Create`, `Get`, `Messages` with every page, `Send`, `Terminate`, and the credential loader; errors carry
+  the status and a short body, never the key) and the Devin CLI's ACP relay (`CLI`, in `acp.go`).
 - `cli/internal/agents/devin.go`: the `devin` provider (ID prefix `dv-`, Delivery `devin api message`).
   - **Discover** lists the sessions this machine started, from `~/.context-drop/devin-sessions.json`,
-    with a `GET` each for status. It does not list every session in the Devin org: only the ones
+    with their status from the backend (a `GET` each over REST, one `session/list` over the CLI). It does not list every session in the Devin org: only the ones
     Context Drop started belong to this machine. `exit`, `error`, and archived sessions are not live.
   - **Status**:
     - `running`/`working`, `new`, `claimed`, and `resuming` are `working`.
@@ -133,16 +143,16 @@ Unit tests (`go test ./internal/devin ./internal/agents -run Devin`) run the pro
 waited-for reply, stop, paging through messages, sessions that ended or disappeared, the status
 mapping, and a key that never shows up in an error.
 
-Against real Devin, from `cli/`:
+Against real Devin, from `cli/`, with the Devin CLI signed in (`devin auth login`), or with an API key:
 
 ```sh
 go build -o /tmp/cdrop ./cmd/cdrop
-/tmp/cdrop devin login --org org-...          # asks for the cog_ key without echoing it
+/tmp/cdrop devin login --org org-...          # only for the REST transport; asks for the cog_ key without echo
 /tmp/cdrop devin status
 /tmp/cdrop start devin --name hello --prompt "Reply with hello world. Do not open a PR." --wait
 /tmp/cdrop list --local                        # dv-... devin, WHERE "devin cloud"
 /tmp/cdrop send hello --wait "Now say goodbye."
-/tmp/cdrop stop hello                          # terminates the session on Devin
+/tmp/cdrop stop hello                          # REST: terminates the session; CLI: cancels its turn
 ```
 
 ## Not built yet
@@ -160,22 +170,42 @@ go build -o /tmp/cdrop ./cmd/cdrop
   which takes `devin`, but nothing offers it and it has not been tried. A machine's start rules
   (folders, `--allow-start`) say nothing about Devin either.
 
-## Gated and unverified
+## Verified live, and not
 
-- **Not run against real Devin.** No credential was available, and Slack is not connected for this
-  org, so Avyay could not be asked through `cdrop send @avyay`. The client is tested against an
-  `httptest` server built from the OpenAPI shapes.
-- **Timestamp units.** `created_at` and `updated_at` are integers, and the spec gives no unit. The
-  code takes values above 10^12 as milliseconds and the rest as seconds.
-- **Message echo.** `WaitForReply` finds the sent message in the transcript by its opening text. That
-  assumes Devin lists our `POST …/messages` text verbatim as a `source: user` message. The initial
-  prompt is assumed to be listed the same way.
-- **Rate limits** are undocumented. Discover makes one `GET` per recorded session each time it runs,
-  and the daemon runs it often. A real deployment wants caching or the ACP stream.
-- **ACP** needs a PAT, and for enterprise accounts a PAT policy. Service-user ACP needs Cognition's
-  account team.
-- **Org-wide reach.** Sessions are shared through the machine that started them, like any other
-  agent. A Devin session belongs in the org server, so it survives that machine going to sleep, but
-  that needs the org's key held sealed on the server (as `persistent` does with `host.Seal`). That is
-  the next step if the prototype holds up.
+Run on 2026-12-07 against Devin's cloud through the local Devin CLI (`devin 3000.12.57`, signed in), with
+no API key, an isolated `CONTEXT_DROP_HOME`, and the built `cdrop`:
+
+- `cdrop start devin --prompt "Run 'sleep 20' then reply: live one"` returned in 3.6s with `dv-…` and the
+  Devin URL. The session showed as `working` with Devin's own title, then `idle` once the turn ended.
+- `cdrop read` showed the user prompt, Devin's interim message and `live one`, with correct local times.
+- `cdrop send NAME --wait "Now reply with exactly: live two"` delivered the message (with its sender line)
+  and printed `live two`. So `send --wait` reply matching works over the CLI transport: the message comes
+  back as a user message with its text intact.
+- A session keeps running after the client that prompted it is gone: a `sleep 40` session finished and
+  answered after the CLI was killed 12s in. That is what lets `start` return without waiting for the turn.
+- `cdrop stop` cancelled the turn and the session stopped being listed. It was not ended on Devin: ACP has no
+  close, so these probe sessions sit idle in the mupt-ai Devin org until archived in the web app.
+- Timestamps over ACP are milliseconds (`createdAtMs`).
+
+Not verified live:
+
+- **REST v3 with a key**, including the real request and response shapes, and the seconds-or-milliseconds
+  of its `created_at` and `updated_at` (the code guesses from the size). It is tested only against a fake
+  server built from the OpenAPI spec.
+- The rest of `statusEnum`: only `blocked` (turn done) was seen. Anything other than `working` is read as
+  "waiting for the user". `sessionStatus` values other than `running` and `claimed` are unseen, so ending
+  states (`exit`, `error`) over the CLI transport come from REST's vocabulary and are unconfirmed.
+- Approval-gated sessions (`waiting_for_approval`): the relay's server requests are refused, so such a session
+  would wait for a person in the Devin app.
+- Rate limits, and whether a process per `list` is acceptable in the daemon.
+- The org's pool, other machines, and Slack bots reaching a `dv-` session.
+
+## Gated
+
+- **ACP needs a PAT-level login**: the CLI's own. Service-user keys over ACP need Cognition's account
+  team. REST takes either kind of key.
+- **Only `stop` over REST ends a session.**
+- **Org-wide reach.** Sessions are shared through the machine that started them, like any other agent. A
+  Devin session belongs in the org server, so it survives that machine going to sleep, but that needs a key
+  (REST) held sealed on the server, as `persistent` does with `host.Seal`.
 - **Cost.** Every session uses ACUs. `max_acu_limit` is not set yet.
