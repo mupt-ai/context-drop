@@ -747,6 +747,16 @@ func handleIcon(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
+// replyLine tells an agent how to answer a person's message at to. A message at the top of a DM is
+// answered at the top, as a person would; a thread under it is there for the agent to choose.
+func replyLine(to string, topOfDM bool, ev event) string {
+	line := "Reply to them with: cdrop reply " + to + ` "..."`
+	if topOfDM {
+		line += " (or cdrop reply " + ref(ev.Channel, ev.TS) + ` "..." to answer in a thread under their message)`
+	}
+	return line
+}
+
 func ref(channel, ts string) string {
 	if ts == "" {
 		return "slack:" + channel
@@ -1168,8 +1178,8 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if note != "" {
 		said += "\n\n" + note
 	}
-	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
-		member.Name, where, said, replyRef)
+	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
+		member.Name, where, said, replyLine(replyRef, dm && !threaded, ev))
 	style := e.host.Style(org)
 	text = pool.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
