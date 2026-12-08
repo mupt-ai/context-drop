@@ -578,18 +578,20 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 		return out
 	}
 	out.Connected = true
-	var parts []string
+	// One row for each, its name over who it works for, so the console can list them.
 	for _, c := range l.Agents {
-		part := c.Name
+		who := "For the org"
 		if c.Personal {
-			part += " (" + c.Owner + "'s)"
+			who = "For " + c.Owner
 		}
-		if c.Failed != "" {
-			part += ", whose model failed: " + oneLine(c.Failed, 80)
+		switch {
+		case c.Failed != "":
+			who += " · its model failed: " + oneLine(c.Failed, 80)
+		case !c.Running:
+			who += " · not running"
 		}
-		parts = append(parts, part)
+		out.Facts = append(out.Facts, extensions.Fact{Label: c.Name, Value: who})
 	}
-	out.Detail = strings.Join(parts, " · ")
 	return out
 }
 
