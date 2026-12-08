@@ -202,10 +202,18 @@ func (h host) AddApp(ctx context.Context, kind, org, by, agent, name string) (ex
 	return src.AddApp(ctx, org, by, agent, name)
 }
 
-func (h host) RemoveApps(ctx context.Context, kind, org, agent string) error {
+func (h host) RemoveApp(ctx context.Context, kind, org, agent, name string) error {
+	src, err := h.source(kind)
+	if err != nil {
+		return err
+	}
+	return src.RemoveApp(ctx, org, agent, name)
+}
+
+func (h host) RemoveApps(ctx context.Context, org, agent string) error {
 	var errs []error
 	for _, e := range h.s.Extensions {
-		if src, ok := e.(extensions.Source); ok && (kind == "" || e.Name() == kind) {
+		if src, ok := e.(extensions.Source); ok {
 			errs = append(errs, src.RemoveApps(ctx, org, agent))
 		}
 	}

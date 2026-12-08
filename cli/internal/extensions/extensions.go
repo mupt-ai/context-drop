@@ -82,7 +82,8 @@ type Source interface {
 	Apps(ctx context.Context, org, agent string) AgentSource
 	// AddApp makes the agent an app called name, for by, a person.
 	AddApp(ctx context.Context, org, by, agent, name string) (App, error)
-	// RemoveApps deletes every app the agent has here.
+	// RemoveApp deletes the agent's app called name, and RemoveApps every app the agent has here.
+	RemoveApp(ctx context.Context, org, agent, name string) error
 	RemoveApps(ctx context.Context, org, agent string) error
 	// Places returns the IDs of the places named, as people name them here ("#deploys"), in order.
 	Places(ctx context.Context, org string, names []string) ([]string, error)
@@ -398,11 +399,12 @@ type Host interface {
 	Changed(r *http.Request, org, by, what string)
 	// Sources are where the org's persistent agents hear people and answer them, one entry for each
 	// extension that is one (see Source), with the apps agent has there. AddApp makes it an app at the
-	// source named kind, and RemoveApps deletes the ones it has there, or everywhere when kind is empty.
-	// Places returns the IDs of the places named at that source.
+	// source named kind, RemoveApp deletes the one called name there, and RemoveApps deletes every app
+	// it has at every source. Places returns the IDs of the places named at that source.
 	Sources(ctx context.Context, org, agent string) []AgentSource
 	AddApp(ctx context.Context, kind, org, by, agent, name string) (App, error)
-	RemoveApps(ctx context.Context, kind, org, agent string) error
+	RemoveApp(ctx context.Context, kind, org, agent, name string) error
+	RemoveApps(ctx context.Context, org, agent string) error
 	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
 	// Style is how the org's owners said agents write to people; empty when they haven't (see
 	// pool.WithStyle).

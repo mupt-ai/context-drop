@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // The console's pages for persistent agents do what `cdrop agent` does at a terminal: make one, change
@@ -87,7 +88,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
 	mux.HandleFunc("PUT /api/agents/{name}", h.Web(e.handleWebEdit))
 	mux.HandleFunc("DELETE /api/agents/{name}", h.Web(e.handleWebRemove))
 	mux.HandleFunc("POST /api/agents/{name}/apps/{kind}", h.Web(e.handleWebAddApp))
-	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}", h.Web(e.handleWebRemoveApps))
+	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
 }
 
 // mayEdit reports whether a person in the console may change a persistent agent: its own person, or for
@@ -250,7 +251,7 @@ func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extensio
 	e.host.Connection(r, c.Org, c.Name, "Persistent agent "+cur.Name, "", false)
 	out := map[string]string{"removed": cur.Name}
 	// An app that would not go leaves the agent removed all the same: say which is left.
-	if err := e.host.RemoveApps(r.Context(), "", c.Org, AgentID(c.Org, cur.Name)); err != nil {
+	if err := e.host.RemoveApps(r.Context(), c.Org, AgentID(c.Org, cur.Name)); err != nil {
 		e.host.Log().Warn("persistent agent: its apps were not removed", "org", c.Org, "agent", cur.Name, "err", err)
 		out["apps"] = oneLine(err.Error(), 200)
 	}
@@ -271,13 +272,19 @@ func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extensio
 	e.webAnswer(w, r, c, cur.Name)
 }
 
-func (e *Ext) handleWebRemoveApps(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+// handleWebRemoveApp deletes one of a persistent agent's apps at a source, by its name: on Slack, one bot.
+func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
-	if err := e.host.RemoveApps(r.Context(), r.PathValue("kind"), c.Org, AgentID(c.Org, cur.Name)); err != nil {
-		extensions.WriteError(w, http.StatusBadGateway, "failed", strings.TrimSpace(err.Error()))
+	if err := e.host.RemoveApp(r.Context(), r.PathValue("kind"), c.Org, AgentID(c.Org, cur.Name), r.PathValue("app")); err != nil {
+		status := http.StatusBadGateway
+		var perr *pool.Error
+		if errors.As(err, &perr) && perr.Code == "not_found" {
+			status = http.StatusNotFound
+		}
+		extensions.WriteError(w, status, "failed", strings.TrimSpace(err.Error()))
 		return
 	}
 	e.webAnswer(w, r, c, cur.Name)

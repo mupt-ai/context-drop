@@ -180,7 +180,7 @@ func TestPersistentAgentsAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *t
 // An agent's Slack bot is made and removed on its page, once the org has a Slack app of its own to make
 // bots with, and goes when the agent does.
 func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
-	l, _, fs, _, _ := staffedLab(t)
+	l, _, fs, laptop, _ := staffedLab(t)
 	slackOf := func(a consoleAgent) extensions.AgentSource {
 		t.Helper()
 		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
@@ -214,12 +214,35 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	if s := slackOf(consoleAgents(t, l.ada)["bob"]); len(s.Apps) != 0 {
 		t.Fatalf("bob has ops's bot: %+v", s)
 	}
-	// Removing the agent deletes its bot from Slack.
+	// A bot is removed by its name: another the agent was given at a terminal stays, and so does one
+	// that is another agent's.
+	ctx := context.Background()
+	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "bob"} {
+		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Persistent: agent}, nil); err != nil {
+			t.Fatalf("making %s the bot %s at a terminal: %v", agent, name, err)
+		}
+	}
+	if code := l.ada.call("DELETE", "agents/ops/apps/slack/Scout?org=lab", true, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("removing bob's bot from ops's page: %d, want it refused", code)
+	}
+	if code := l.ada.call("DELETE", "agents/ops/apps/slack/ops?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("removing the bot ops: %d", code)
+	}
+	if s := slackOf(consoleAgents(t, l.ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
+		t.Fatalf("after removing the bot ops, the agent has %+v, want Deployer left", s.Apps)
+	}
+	if gone := fs.called("apps.manifest.delete"); len(gone) != 1 {
+		t.Fatalf("Slack was asked to delete %d apps, want the one bot", len(gone))
+	}
+	// Removing the agent deletes the bots it has left from Slack, and no other agent's.
 	if code := l.ada.call("DELETE", "agents/ops?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("removing ops: %d", code)
 	}
-	if gone := fs.called("apps.manifest.delete"); len(gone) != 1 {
-		t.Fatalf("Slack was asked to delete %d apps, want ops's bot", len(gone))
+	if gone := fs.called("apps.manifest.delete"); len(gone) != 2 {
+		t.Fatalf("Slack was asked to delete %d apps, want ops's two bots", len(gone))
+	}
+	if s := slackOf(consoleAgents(t, l.ada)["bob"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
+		t.Fatalf("after ops is removed, bob has %+v, want his bot Scout", s.Apps)
 	}
 }
 

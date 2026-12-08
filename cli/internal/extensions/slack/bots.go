@@ -382,7 +382,20 @@ func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensio
 	return appOf(v), err
 }
 
-// RemoveApps implements extensions.Source: it deletes the agent's bots, as `slack bots delete` does.
+// RemoveApp implements extensions.Source: it deletes the agent's bot called name, as `slack bots delete`
+// does. A bot that is another agent's is not this agent's to delete.
+func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
+	b, err := e.botNamed(org, name)
+	if err != nil {
+		return err
+	}
+	if b.Agent != agent {
+		return pool.Errorf("not_found", "the bot %s is not this agent's", b.Name)
+	}
+	return e.renewing(ctx, org, func() error { return e.deleteBot(ctx, org, b.AppID, false) })
+}
+
+// RemoveApps implements extensions.Source: it deletes every bot the agent has.
 func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	st, err := e.get(org)
 	if err != nil {

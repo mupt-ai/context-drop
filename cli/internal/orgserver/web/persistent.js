@@ -368,8 +368,8 @@
           } }, "Install in " + s.title, icon("out")) : null,
           app.settings_url ? el("a", { class: "btn outline sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Edit App", icon("out")) : null,
           a.can_edit ? el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Remove the Bot " + app.name + "?",
-            "Its app is deleted from " + s.title + ". " + a.name + " goes back to answering as the org's app.", "Remove Bot", "destructive",
-            () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind))), load) }, "Remove Bot") : null)));
+            "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
+            () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) }, "Remove Bot") : null)));
       const add = el("button", { type: "button", class: "btn primary sm", onclick: () => change(add, botError, () => api("POST", path(a, "/apps/" + encodeURIComponent(s.kind)))) },
         icon("plus"), "Add a Bot");
       const bot = s.apps.length
