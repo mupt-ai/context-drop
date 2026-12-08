@@ -65,7 +65,8 @@ func (f *fakeSlack) called(method string) []map[string]any {
 func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method := strings.TrimPrefix(r.URL.Path, "/")
 	args := map[string]any{}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+	form := r.Method == http.MethodPost && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	if form {
 		_ = r.ParseForm()
 		for k, v := range r.PostForm {
 			args[k] = v[0]
@@ -113,6 +114,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"settings":            map[string]any{"event_subscriptions": map[string]any{"request_url": "https://old.example/events", "bot_events": []any{"reaction_added"}}},
 		}}
 	case "tooling.tokens.rotate":
+		// As Slack does: this method reads its argument from a form only, and takes no token.
+		if !form || r.Header.Get("Authorization") != "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_arguments",
+				"response_metadata": map[string]any{"messages": []string{"[ERROR] missing required field: refresh_token"}}})
+			return
+		}
 		out = map[string]any{"token": "xoxe.xoxp-rotated", "refresh_token": "xoxe-refresh-2", "team_id": "T1", "user_id": "U0000AVY",
 			"exp": time.Now().Add(12 * time.Hour).Unix()}
 	case "apps.manifest.update":
