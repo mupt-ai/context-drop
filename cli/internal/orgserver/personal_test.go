@@ -573,3 +573,46 @@ func TestARefreshTokenTradedInTwiceGetsNewTokensWithoutRenewingItsGrace(t *testi
 		t.Fatalf("the latest refresh token: %d", code)
 	}
 }
+
+// Everything that changes what a backup holds marks the store changed, or the next snapshot is skipped and a
+// restore brings back a removed assistant, a higher access than it was left with, or a refresh token already
+// traded in.
+func TestChangingAPersonalAgentMarksTheStoreForItsNextSnapshot(t *testing.T) {
+	l := newLab(t)
+	muse := connect(t, l.srv.URL, l.ada, "lab", AccessRead)
+	store := l.server.store
+	changes := func(what string, change func()) {
+		t.Helper()
+		store.changed.Store(false)
+		change()
+		if !store.changed.Load() {
+			t.Fatalf("%s did not mark the store changed", what)
+		}
+	}
+	listed, err := store.PersonalAgents("lab")
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("assistants: %v %v", listed, err)
+	}
+	id := listed[0].ID
+
+	changes("a refresh", func() {
+		if code, _ := postForm(t, l.srv.URL+"/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {muse.refresh}, "client_id": {muse.appID}}); code != http.StatusOK {
+			t.Fatalf("refreshing: %d", code)
+		}
+	})
+	changes("lowering access", func() {
+		if err := store.setPersonalAccess("lab", id, AccessReadMine); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// A sweep that finds nothing to drop writes nothing, so it does not cost a snapshot.
+	store.changed.Store(false)
+	if err := store.sweepPersonal(); err != nil || store.changed.Load() {
+		t.Fatalf("a sweep that dropped nothing: changed=%v err=%v", store.changed.Load(), err)
+	}
+	changes("removing it", func() {
+		if err := store.removePersonal("lab", id); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

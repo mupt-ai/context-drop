@@ -284,6 +284,9 @@ func (s *Store) refreshPersonal(refresh, clientID string) (tok personalTokens, o
 			hash(tok.Token), now.Add(personalAccessTTL).UnixMilli(), hash(tok.Refresh), current, now.Add(refreshGrace).UnixMilli(), id)
 		return err
 	})
+	if err == nil {
+		s.changed.Store(true) // a refresh token traded in must not come back from a backup
+	}
 	return tok, err == nil
 }
 
@@ -311,13 +314,22 @@ func (s *Store) PersonalAgents(org string) ([]PersonalAgent, error) {
 	return out, rows.Err()
 }
 
+// The snapshots of the org's state are written only when something marks it changed, so every write to what
+// a backup holds does: a restore must not bring back an assistant that was removed, or a higher access than
+// it was left with.
 func (s *Store) setPersonalAccess(org, id, access string) error {
 	_, err := s.db.Exec(`UPDATE personal_agents SET access = ? WHERE org = ? AND id = ?`, access, org, id)
+	if err == nil {
+		s.changed.Store(true)
+	}
 	return err
 }
 
 func (s *Store) removePersonal(org, id string) error {
 	_, err := s.db.Exec(`DELETE FROM personal_agents WHERE org = ? AND id = ?`, org, id)
+	if err == nil {
+		s.changed.Store(true)
+	}
 	return err
 }
 
@@ -332,19 +344,34 @@ func (s *Store) Owns(org, userID, machine string) bool {
 // assistants of people and machines that left their org.
 func (s *Store) sweepPersonal() error {
 	now := time.Now()
-	if _, err := s.db.Exec(`DELETE FROM oauth_codes WHERE expires < ?`, now.UnixMilli()); err != nil {
+	dropped := false
+	drop := func(query string, args ...any) error {
+		res, err := s.db.Exec(query, args...)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			dropped = true
+		}
+		return nil
+	}
+	defer func() {
+		if dropped {
+			s.changed.Store(true)
+		}
+	}()
+	if err := drop(`DELETE FROM oauth_codes WHERE expires < ?`, now.UnixMilli()); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM oauth_clients WHERE created < ? AND id NOT IN (SELECT client_id FROM personal_agents)`, now.Add(-clientKept).UnixMilli()); err != nil {
+	if err := drop(`DELETE FROM oauth_clients WHERE created < ? AND id NOT IN (SELECT client_id FROM personal_agents)`, now.Add(-clientKept).UnixMilli()); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM personal_agents WHERE user_id <> '' AND NOT EXISTS
+	if err := drop(`DELETE FROM personal_agents WHERE user_id <> '' AND NOT EXISTS
 		(SELECT 1 FROM org_members m WHERE m.org = personal_agents.org AND m.user_id = personal_agents.user_id)`); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM personal_agents WHERE user_id = '' AND NOT EXISTS
+	return drop(`DELETE FROM personal_agents WHERE user_id = '' AND NOT EXISTS
 		(SELECT 1 FROM machines m WHERE m.org = personal_agents.org AND m.name = personal_agents.machine AND m.cred_hash = personal_agents.cred_hash)`)
-	return err
 }
 
 func (s *Server) registerPersonal(mux *http.ServeMux) {
