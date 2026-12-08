@@ -112,6 +112,21 @@ type App struct {
 	SettingsURL string `json:"settings_url,omitempty"`
 }
 
+// AgentMachine is one of the org's machines as a persistent agent has it.
+type AgentMachine struct {
+	Name    string `json:"name"`
+	AddedBy string `json:"added_by,omitempty"`
+	Online  bool   `json:"online"`
+	// Given is whether the agent was given the machine, to read and message its agents, and Lets whether
+	// the machine lets it start and stop agents there.
+	Given bool `json:"given"`
+	Lets  bool `json:"lets"`
+	// Folders are where it starts them, as the machine says when asked: the ones its owner named for the
+	// agent (Named), or the ones it shares. Nil is a machine that could not be asked.
+	Folders []string `json:"folders"`
+	Named   bool     `json:"named,omitempty"`
+}
+
 // WebCaller is who made a call from the console: a person in the org, or on a server with no sign-in,
 // the machine whose session it is.
 type WebCaller struct {
@@ -382,8 +397,9 @@ type Host interface {
 	// CallTool runs one of the org's tools for c, and returns what it says; a refusal is an error meant
 	// for the caller.
 	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
-	// StartsOn lists the machines c starts and stops agents on now: the ones it was given that let it.
-	StartsOn(org string, c ToolCaller) []string
+	// AgentMachines are the org's machines as c, a persistent agent, reaches them and starts agents on
+	// them, with where it starts them on each machine that lets it, which is asked.
+	AgentMachines(ctx context.Context, org string, c ToolCaller) []AgentMachine
 	// ToolWait is the longest one of the org's tools may take to answer, for whoever keeps a connection
 	// open for it.
 	ToolWait() time.Duration

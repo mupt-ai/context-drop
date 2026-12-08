@@ -30,9 +30,6 @@ type webAgent struct {
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as its Slack bot.
 	Sources []extensions.AgentSource `json:"sources"`
-	// StartsOn are the machines it starts and stops agents on: the ones it was given that let it, which
-	// each does from its own terminal (`cdrop agent start-here`).
-	StartsOn []string `json:"starts_on"`
 }
 
 // webList is what the console's pages are drawn from.
@@ -93,6 +90,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
 	mux.HandleFunc("POST /api/agents/{name}/apps/{kind}", h.Web(e.handleWebAddApp))
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
+	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
 }
 
 // mayEdit reports whether a person in the console may change a persistent agent: its own person, or for
@@ -121,7 +119,7 @@ func mayMessage(c extensions.WebCaller, a persistent) bool {
 
 func (e *Ext) webAgent(r *http.Request, c extensions.WebCaller, a persistent) webAgent {
 	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
-		Sources: e.host.Sources(r.Context(), c.Org, AgentID(c.Org, a.Name)), StartsOn: e.host.StartsOn(c.Org, e.toolCaller(c.Org, a))}
+		Sources: e.host.Sources(r.Context(), c.Org, AgentID(c.Org, a.Name))}
 }
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
@@ -312,6 +310,16 @@ func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c extensions.Web
 
 // handleWebMessage gives a persistent agent a message from the person in the console, which it takes like
 // one from Slack. Its answer is in its conversation, which the console shows beside the box it was typed in.
+// handleWebMachines is the org's machines as an agent reaches them and starts agents on them, for anyone
+// who sees the agent.
+func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok {
+		return
+	}
+	extensions.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.toolCaller(c.Org, cur)))
+}
+
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {

@@ -22,7 +22,6 @@ type consoleAgent struct {
 	CanRemove  bool                     `json:"can_remove"`
 	CanMessage bool                     `json:"can_message"`
 	Sources    []extensions.AgentSource `json:"sources"`
-	StartsOn   []string                 `json:"starts_on"`
 }
 
 // staffedLab is the lab with Slack and persistent agents on its server, a machine of Ada's and one of
@@ -264,39 +263,64 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 }
 
 // Who starts agents on a machine is that machine's to say, from its own terminal, so the console only
-// shows it: the machines an agent was given whose daemons said they let it in. A machine that lets its
-// owner's machines lets its owner's own agent, and nobody else's.
-func TestTheConsoleShowsTheMachinesThatLetAPersistentAgentStartAgents(t *testing.T) {
+// shows it: every machine in the org, whether the agent was given it, whether it lets the agent in, and
+// the folders it starts agents in there, which the machine says when asked. A machine that lets its
+// owner's machines lets its owner's own agent, and nobody else's; persistent agents' own are not listed.
+func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
 	l, _, _, _, _ := staffedLab(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	lets := func(b *browser, name string, who ...string) {
+	lets := func(b *browser, name string, shared []string, named map[string][]string, who ...string) {
 		t.Helper()
 		m, err := pool.Join(ctx, nil, l.srv.URL, l.invite(b), name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		go pool.Daemon{Membership: m, Local: pool.Shared{Local: &fakeMachine{name: name}, All: true, Machine: name, AllowStart: who}, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		local := pool.Shared{Local: &fakeMachine{name: name}, All: true, Machine: name, AllowStart: who,
+			Folders: func() []string { return shared }, StartIn: func(who string) []string { return named[who] }}
+		go pool.Daemon{Membership: m, Local: local, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
-	lets(l.ada, "devbox", pool.StartMachine(persistent.Machine("ops")))
-	lets(l.bob, "mini", pool.StartMine)
-	starts := func(name string) []string { return consoleAgents(t, l.ada)[name].StartsOn }
-	waitFor(t, "the machines to say who starts agents on them", func() bool {
-		return slices.Equal(starts("ops"), []string{"devbox"}) && slices.Equal(starts("bob"), []string{"mini"})
+	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{persistent.Machine("ops"): {"/src/app"}}, pool.StartMachine(persistent.Machine("ops")))
+	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartMine)
+	machines := func(name string) map[string]extensions.AgentMachine {
+		t.Helper()
+		var list []extensions.AgentMachine
+		if code := l.ada.call("GET", "agents/"+name+"/machines?org=lab", true, nil, &list); code != http.StatusOK {
+			t.Fatalf("the machines of %s: %d", name, code)
+		}
+		out := map[string]extensions.AgentMachine{}
+		for _, m := range list {
+			out[m.Name] = m
+		}
+		return out
+	}
+	waitFor(t, "the machines to say where agents start on them", func() bool {
+		return machines("ops")["devbox"].Folders != nil && machines("bob")["mini"].Folders != nil
 	})
-	// Kept to another machine, ops is no longer one devbox is asked by.
+	ops, bob := machines("ops"), machines("bob")
+	if m := ops["devbox"]; !m.Given || !m.Lets || !m.Named || !slices.Equal(m.Folders, []string{"/src/app"}) {
+		t.Fatalf("ops on devbox, which named it a folder: %+v", m)
+	}
+	if m := ops["mini"]; !m.Given || m.Lets || m.Folders != nil {
+		t.Fatalf("ops on Bob's mini, which lets only Bob's: %+v", m)
+	}
+	if m := bob["mini"]; !m.Lets || m.Named || !slices.Equal(m.Folders, []string{"/Users/bob/code"}) {
+		t.Fatalf("bob on his mini, which shares a folder and named none: %+v", m)
+	}
+	if m := bob["devbox"]; m.Lets {
+		t.Fatalf("bob on Ada's devbox, which lets only ops: %+v", m)
+	}
+	for name := range ops {
+		if strings.HasPrefix(name, pool.AgentPrefix) {
+			t.Fatalf("a persistent agent's own machine is listed: %v", ops)
+		}
+	}
+	// Kept to another machine, ops is not given devbox, which still lets it.
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, map[string]any{"machines": []string{"laptop"}}, nil); code != http.StatusOK {
 		t.Fatalf("keeping ops to the laptop: %d", code)
 	}
-	if got := starts("ops"); len(got) != 0 {
-		t.Fatalf("kept to the laptop, ops starts agents on %v, want no machine", got)
-	}
-	// With the tool taken away it starts none anywhere.
-	if code := l.bob.call("PUT", "agents/bob?org=lab", true, map[string]any{"deny": []string{"start_agent", "stop_agent"}}, nil); code != http.StatusOK {
-		t.Fatalf("taking bob's start_agent away: %d", code)
-	}
-	if got := starts("bob"); len(got) != 0 {
-		t.Fatalf("without start_agent, bob starts agents on %v, want no machine", got)
+	if m := machines("ops")["devbox"]; m.Given || !m.Lets {
+		t.Fatalf("kept to the laptop, ops on devbox: %+v", m)
 	}
 }
 

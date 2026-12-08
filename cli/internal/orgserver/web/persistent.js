@@ -19,7 +19,7 @@
   ];
   // The tabs every agent has. One for each place it hears people comes between them, as the server lists them.
   const FIRST = [["activity", "Activity"], ["prompt", "Prompt"], ["model", "Model & Computer"]];
-  const LAST = [["permissions", "Permissions"]];
+  const LAST = [["machines", "Machines"], ["permissions", "Permissions"]];
   // Tabs that were once their own, for a link kept from then.
   const MOVED = { overview: "activity", computer: "model", access: "permissions", tools: "permissions" };
 
@@ -31,6 +31,8 @@
   // and the last load that started before it was saved, whose list may not have it
   const channelEdits = new Map();
   let drawnFrom = 0; // the load the list is from
+  // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
+  const places = new Map();
 
   const onPage = () => page() === "persistent";
   const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
@@ -165,6 +167,8 @@
       // The card that was saved is drawn again from what the server has now, whether or not it reads the
       // same: a key that was typed is gone from its box. Other cards keep what is being typed in them.
       if (words) for (const [where, drawn] of [...parts]) if (drawn.node.contains(control)) parts.delete(where);
+      // What the machines said may hang on what changed, such as the machines it reaches: they are asked again.
+      places.clear();
       await load();
       // A tick that saved itself was drawn again: the keys stay on it.
       const hold = control.dataset.hold;
@@ -334,6 +338,7 @@
     if (!list) return;
     $("n-persistent").textContent = list.agents.length || "";
     for (const where of [...parts.keys()]) if (!named(where.split("/")[0])) parts.delete(where);
+    for (const name of [...places.keys()]) if (!named(name)) places.delete(name);
     const [name, tab] = at();
     const a = name ? named(name) : null;
     // An agent that is gone leaves its page for the list.
@@ -412,8 +417,8 @@
       }));
     }
     const source = a.sources.find((s) => s.kind === tab);
-    const draws = { activity, prompt, model, permissions };
-    const note = tab === "activity" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
+    const draws = { activity, prompt, model, machines, permissions };
+    const note = tab === "activity" || tab === "machines" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
     sync(body, [note, ...(source ? reachedOn(a, source) : draws[tab](a))].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
     body.dataset.tab = a.name + "/" + tab;
@@ -672,6 +677,66 @@
     return card(null, {}, ...lines, front, error);
   }
 
+  // machines are the org's machines as an agent has them: whether it reaches each (Permissions says), and
+  // whether it starts agents there and in which folders, which only each machine's owner changes, from
+  // its terminal. The machines are asked when the tab is open, and again every few seconds while it is.
+  function machines(a) {
+    const got = places.get(a.name);
+    if (!got || (!got.asking && Date.now() - got.at > 10000)) askPlaces(a);
+    const starts = a.tools.includes("start_agent");
+    const off = starts ? null : part(a, "machines-off", [a.can_edit], () => el("div", { class: "notice warning pa-install" },
+      el("span", {}, "Start is off in its tools, so it starts agents nowhere."),
+      a.can_edit ? el("a", { class: "btn outline sm", href: href(a.name, "permissions") }, "Permissions") : null));
+    return [off, part(a, "machines", [got && got.list, got && got.error, starts, a.can_edit], () => placesCard(a, got, starts))];
+  }
+
+  async function askPlaces(a) {
+    const got = places.get(a.name) || { at: 0 };
+    places.set(a.name, got);
+    got.asking = true;
+    try {
+      got.list = await api("GET", path(a, "/machines"));
+      got.error = "";
+    } catch (e) {
+      got.error = e.message;
+    }
+    got.at = Date.now();
+    got.asking = false;
+    if (onPage()) draw();
+  }
+
+  function placesCard(a, got, starts) {
+    const tip = "Permissions says which machines it reaches. Whether it starts agents on one, and in which folders, is up to that machine: its owner runs `cdrop agent start-here " + a.name + "` there.";
+    const side = a.can_edit ? el("a", { class: "btn ghost sm", href: href(a.name, "permissions") }, "Change Reach") : null;
+    if (!got || !got.list) {
+      return card("Machines", { tip, side }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't ask the machines: " + got.error)
+        : el("p", { class: "pa-none", role: "status" }, "Asking the machines…"));
+    }
+    if (!got.list.length) return card("Machines", { tip, side }, el("p", { class: "pa-none" }, "No machines in the org yet."));
+    // The ones it starts agents on first, then the ones it reaches, then the rest.
+    const rank = (m) => (m.given && m.lets ? 0 : m.given ? 1 : 2);
+    const sorted = [...got.list].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
+    const command = "cdrop agent start-here " + a.name;
+    // The command for a machine's owner to run there, copied when pressed; shown, so it can be selected too.
+    const copyable = (m, text) => copyCell("start-here/" + a.name + "/" + m.name, text, text, "pa-command");
+    const where = (m) => {
+      if (!m.given) return el("span", { class: "pa-faint", "aria-label": "Nowhere: it doesn't reach " + m.name }, "—");
+      if (!m.lets) return el("span", { class: "pa-place-off" }, el("span", { class: "pa-faint" }, "Not Let In"), copyable(m, command));
+      if (!starts) return el("span", { class: "pa-faint" }, "Start Is Off");
+      if (m.folders === null) return el("span", { class: "pa-faint" }, m.online ? "Let In, Folders Unknown" : "Let In, Offline");
+      if (!m.folders.length) return el("span", { class: "pa-place-off" }, el("span", { class: "pa-warn" }, "No Folders"), copyable(m, command + " DIR"));
+      return el("span", { class: "pa-folders" }, m.folders.map((f) => (f === "/" ? el("span", { class: "chip" }, "Anywhere") : el("code", { class: "chip" }, f))),
+        m.named ? null : el("span", { class: "pa-faint" }, "Shared"));
+    };
+    return card("Machines", { tip, side },
+      el("div", { class: "pa-place-head" }, el("span", {}, "Machine"), el("span", {}, "Added By"), el("span", {}, "Reaches"), el("span", {}, "Starts Agents In")),
+      ...sorted.map((m) => el("div", { class: "pa-place" },
+        el("span", { class: "pa-place-name" }, status(m.online ? "online" : "offline", m.name)),
+        el("span", { class: "pa-faint" }, m.added_by || "—"),
+        el("span", {}, m.given ? "Yes" : "No"),
+        where(m))));
+  }
+
   function permissions(a) {
     // The machines people added: a persistent agent's own is the server's.
     const machines = [...new Set([...state.machines.map((m) => m.name), ...a.machines.filter((m) => m !== "*" && m !== "mine")])]
@@ -797,6 +862,7 @@
   };
   persistentHooks.reset = () => {
     list = null;
+    places.clear();
     asked = false;
     loads++;
     parts.clear();
