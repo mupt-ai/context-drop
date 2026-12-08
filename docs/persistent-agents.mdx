@@ -119,7 +119,7 @@ A personal persistent agent's conversation is its person's: only they read it, f
 
 ## Starting agents
 
-A persistent agent can start a new coding agent when the work needs one and no running agent fits: `start_agent` names a machine, a harness (`claude`, `codex`, …), a short Title Case name for the task, shown as the tab's label, and the prompt, and the new agent reports back to it. It works only on a machine that lets it, and only in the folders that machine gave it. A started agent runs a prompt as the machine's owner, so each person decides for their own machines, and nobody is let in by default:
+A persistent agent can start a new coding agent when the work needs one and no running agent fits: `start_agent` names a machine, a harness (`claude`, `codex`, …), a short Title Case name for the task, shown as the tab's label, and the prompt, and the new agent reports back to it. The harness can also be `devin`: a session on [Devin's cloud](/cli#cdrop-devin-login---org-org_id-and-cdrop-devin-status), which runs on Devin's own computer with no folder, so the prompt must hold everything it needs, and the name titles the session. It uses the machine owner's Devin account (the machine's Devin CLI login or API key), and what it says at the end of each turn comes back to the persistent agent as a message. It works only on a machine that lets it, and only in the folders that machine gave it. A started agent runs a prompt as the machine's owner, so each person decides for their own machines, and nobody is let in by default:
 
 ```sh
 cdrop agent start-here ops                      # on a machine: let ops start and stop agents here, in this folder
