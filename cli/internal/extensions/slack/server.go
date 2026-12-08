@@ -1156,7 +1156,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 			react(ctx, "add", reactDelivered)
 		})
 	}
-	watch := extensions.Watch{Message: ev.Channel + "/" + ev.TS, Conversation: ev.Channel + "/" + ev.ThreadTS}
+	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, ""), Conversation: watched(ev.Channel, ev.ThreadTS, "")}
 	ask := e.asks(ctx, org, inst, ev.Text)
 	if !ask {
 		handOff(ctx)
@@ -1230,28 +1230,77 @@ const (
 	reactRead      = "eyes"
 )
 
+// watched names a Slack message, or the conversation it is in, for a Watch: its channel and timestamp
+// (a conversation's thread, "" for none), and the app of the agent's own bot when it was said to one,
+// which is who marks it and answers there.
+func watched(channel, ts, app string) string {
+	if app == "" {
+		return channel + "/" + ts
+	}
+	return channel + "/" + ts + "/" + app
+}
+
+// unwatched reads what watched wrote.
+func unwatched(s string) (channel, ts, app string) {
+	channel, ts, _ = strings.Cut(s, "/")
+	ts, app, _ = strings.Cut(ts, "/")
+	return channel, ts, app
+}
+
 // Receipts tells people what came of their messages: 👀 on a message when an agent takes it in, and,
 // once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
-// has done one or the other, when any took it in.
+// has done one or the other, when any took it in. What was said to an agent's own bot is marked and
+// answered by that bot, under its name.
 func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt) {
-	cl, _, perr := e.client(org)
-	if perr != nil {
-		return
+	// The org's app, or a bot by its app: nil where it has no token to speak with.
+	type speaker struct {
+		cl   Client
+		name string // a bot's, for what it says of its agent
+	}
+	speakers := map[string]*speaker{}
+	as := func(app string) *speaker {
+		if s, ok := speakers[app]; ok {
+			return s
+		}
+		var s *speaker
+		if app == "" {
+			if cl, _, perr := e.client(org); perr == nil {
+				s = &speaker{cl: cl}
+			}
+		} else if b, err := e.botNamed(org, app); err == nil && b.TokenSealed != "" {
+			if tok, err := e.host.Unseal(b.TokenSealed); err == nil {
+				s = &speaker{cl: Client{Token: tok, Base: e.API}, name: b.Name}
+			}
+		}
+		speakers[app] = s
+		return s
 	}
 	post := func(conv, text string) {
-		channel, thread, _ := strings.Cut(conv, "/")
+		channel, thread, app := unwatched(conv)
+		s := as(app)
+		if s == nil {
+			return
+		}
 		args := map[string]any{"channel": channel, "text": text}
 		if thread != "" {
 			args["thread_ts"] = thread
 		}
-		_, _ = cl.Call(ctx, "chat.postMessage", args)
+		_, _ = s.cl.Call(ctx, "chat.postMessage", args)
 	}
 	slow := map[string][]extensions.Receipt{}
 	var convs []string
 	for _, r := range rs {
-		channel, ts, _ := strings.Cut(r.Message, "/")
+		channel, ts, app := unwatched(r.Message)
+		s := as(app)
+		if s == nil {
+			continue
+		}
 		react := func(method, name string) {
-			_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
+			_, _ = s.cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
+		}
+		if s.name != "" {
+			// People know a bot's agent by the bot's name.
+			r.Agent = s.name
 		}
 		switch r.State {
 		case extensions.ReceiptRead:
@@ -1263,7 +1312,12 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 			slow[r.Conversation] = append(slow[r.Conversation], r)
 			continue
 		case extensions.ReceiptEnded:
-			_, thread, _ := strings.Cut(r.Conversation, "/")
+			if app != "" {
+				// A bot has one agent, and deliverToBot says how to give it another.
+				post(r.Conversation, unseenNotice(r.Agent, true))
+				break
+			}
+			_, thread, _ := unwatched(r.Conversation)
 			// Slack's DM channels start with D; a DM is one conversation, threads and all (see unroute).
 			dm := strings.HasPrefix(channel, "D")
 			changed, err := e.unroute(org, channel, thread, dm, []string{r.Agent})

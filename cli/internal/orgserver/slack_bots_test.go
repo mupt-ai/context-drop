@@ -154,3 +154,42 @@ func TestABotCanSpeakForAPersistentAgentByName(t *testing.T) {
 		t.Fatalf("bot speaks for %q, want the persistent agent %q", made.Agent, want)
 	}
 }
+
+// What a person says to an agent's own bot is marked by that bot: handed over at once, and seen only when
+// its agent takes the message in, which for an agent in the middle of something is later.
+func TestAMessageToABotIsMarkedSeenByTheBotOnceItsAgentTakesItIn(t *testing.T) {
+	o, fs, laptop, c := slackOrg(t)
+	ctx := context.Background()
+	laptop.mu.Lock()
+	laptop.confirms = true
+	laptop.mu.Unlock()
+	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	const ts = "1700000020.000000"
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "ship it", "channel": "D0000ALX", "channel_type": "im", "ts": ts})
+	waitFor(t, "the DM to reach the agent", func() bool { return laptop.sentCount() == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if got := fs.reactions("add", ts); len(got) != 1 || got[0] != "incoming_envelope" {
+		t.Fatalf("reactions %v before the agent took it in, want only delivered", got)
+	}
+
+	laptop.takeIn("cc-00000001", "ship it")
+	waitFor(t, "delivered to give way to seen", func() bool { return len(fs.reactions("add", ts)) == 2 && len(fs.reactions("remove", ts)) == 1 })
+	if add, remove := fs.reactions("add", ts), fs.reactions("remove", ts); add[1] != "eyes" || remove[0] != "incoming_envelope" {
+		t.Fatalf("added %v and took off %v, want seen in place of delivered", add, remove)
+	}
+	// The bot's own token: the org's app is not in a DM with the bot.
+	for _, method := range []string{"reactions.add", "reactions.remove"} {
+		for _, auth := range fs.auths(method) {
+			if auth != "Bearer xoxb-own" {
+				t.Fatalf("%s as %s, want the bot", method, auth)
+			}
+		}
+	}
+}
