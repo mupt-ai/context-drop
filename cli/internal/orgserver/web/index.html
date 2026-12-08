@@ -13,10 +13,12 @@
 <link rel="stylesheet" href="/chat.css">
 <link rel="stylesheet" href="/select.css">
 <link rel="stylesheet" href="/avatar.css">
+<link rel="stylesheet" href="/persistent.css">
 <script src="/select.js" defer></script>
 <script src="/avatar.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/chat.js" defer></script>
+<script src="/persistent.js" defer></script>
 </head>
 <body>
 <svg class="sprite" aria-hidden="true">
@@ -229,6 +231,7 @@
         <div class="sb-label">Org</div>
         <ul>
           <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
+          <li id="nav-persistent" hidden><a class="nav-item" href="#persistent" data-view="persistent"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span>Persistent Agents</span><span class="count" id="n-persistent"></span></a></li>
           <li><a class="nav-item" href="#messages" data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-messages"/></svg><span>Messages</span><span class="count" id="n-messages"></span></a></li>
           <li><a class="nav-item" href="#machines" data-view="machines"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Machines</span><span class="count" id="n-machines"></span></a></li>
           <li id="nav-people"><a class="nav-item" href="#people" data-view="people"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>People</span><span class="count" id="n-people"></span></a></li>
@@ -454,6 +457,30 @@
         <h3>Slack and Linear Are Off</h3>
         <p>Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on.</p>
       </div>
+    </section>
+
+    <!-- Persistent agents: the org's in a list, and a page for each with a tab for each part of it (persistent.js). -->
+    <section id="v-persistent" class="page" hidden>
+      <div id="pa-list">
+        <div class="page-head">
+          <div class="heading">
+            <h1>Persistent Agents</h1>
+            <span class="help">
+              <button type="button" aria-label="About Persistent Agents" aria-describedby="tip-persistent"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+              <span class="tip" role="tooltip" id="tip-persistent">Agents the server keeps running, for the org or for one person. They are on nobody's machine, so they are there when every laptop is closed. Owners change the org's; a person changes their own.</span>
+            </span>
+          </div>
+          <div class="page-actions"><button type="button" class="btn primary sm" id="pa-new" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Agent</button></div>
+        </div>
+        <div class="panel scroll" id="pa-panel" hidden>
+          <table class="pa-table">
+            <thead><tr><th>Agent</th><th>Status</th><th>Works For</th><th>Model</th><th>Reached On</th></tr></thead>
+            <tbody id="pa-rows"></tbody>
+          </table>
+        </div>
+        <div id="pa-empty" class="empty" hidden></div>
+      </div>
+      <div id="pa-detail" hidden></div>
     </section>
 
     <section id="v-activity" class="page" hidden>

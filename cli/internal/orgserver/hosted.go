@@ -216,10 +216,18 @@ func (h host) Person(org, machine string) (userID, name string) {
 	return userID, name
 }
 func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
+
+// toolCaller is an extension's caller of the org's tools as the server knows callers.
+func toolCaller(org string, c extensions.ToolCaller) Caller {
+	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
+		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts}
+}
 func (h host) CallTool(ctx context.Context, org string, c extensions.ToolCaller, name string, args json.RawMessage) (string, error) {
-	text, _, err := h.s.CallTool(ctx, Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
-		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts}, name, args)
+	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)
 	return text, err
+}
+func (h host) StartsOn(org string, c extensions.ToolCaller) []string {
+	return h.s.StartsOn(toolCaller(org, c))
 }
 func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (extensions.Hosting, error) {
 	return h.s.hostMachine(ctx, org, machine, local)

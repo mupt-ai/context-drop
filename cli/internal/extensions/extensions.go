@@ -74,6 +74,54 @@ type Former interface {
 	SetupForm(ctx context.Context, org, by string, values map[string]string) error
 }
 
+// Source is an extension a persistent agent hears people through and answers them on, such as Slack. It
+// gives the agent an app of its own there, something people reach the one agent through apart from the
+// org's own app, and knows the places the agent can be given by the names people call them.
+type Source interface {
+	// Apps are the apps an agent has here, and whether the org can make it one.
+	Apps(ctx context.Context, org, agent string) AgentSource
+	// AddApp makes the agent an app called name, for by, a person.
+	AddApp(ctx context.Context, org, by, agent, name string) (App, error)
+	// RemoveApp deletes the agent's app called name, and RemoveApps every app the agent has here.
+	RemoveApp(ctx context.Context, org, agent, name string) error
+	RemoveApps(ctx context.Context, org, agent string) error
+	// Places returns the IDs of the places named, as people name them here ("#deploys"), in order.
+	Places(ctx context.Context, org string, names []string) ([]string, error)
+}
+
+// AgentSource is what one source gives an agent of its own.
+type AgentSource struct {
+	// Kind is the extension's name, which the server fills in, and Title what people call it.
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Apps  []App  `json:"apps"`
+	// Ready is whether the org can make an agent an app here now. When not, Setup is the command that
+	// makes it so.
+	Ready bool   `json:"ready"`
+	Setup string `json:"setup,omitempty"`
+}
+
+// App is one app of an agent's own.
+type App struct {
+	Name string `json:"name"`
+	// Installed is set once the app is in the org's workspace. Until then InstallURL is where a person
+	// approves it; the link works for half an hour.
+	Installed  bool   `json:"installed"`
+	InstallURL string `json:"install_url,omitempty"`
+	// SettingsURL is the app's page at its provider.
+	SettingsURL string `json:"settings_url,omitempty"`
+}
+
+// WebCaller is who made a call from the console: a person in the org, or on a server with no sign-in,
+// the machine whose session it is.
+type WebCaller struct {
+	Org string
+	// UserID and Name are the person. Both are empty for a machine's session, which speaks for Machine.
+	UserID, Name, Machine string
+	// Owner is set for an owner of the org.
+	Owner bool
+}
+
 // Background is an extension with work of its own to do for as long as the server runs.
 type Background interface {
 	// Run works until ctx ends. The server calls it once, after Register.
@@ -292,6 +340,9 @@ var ErrTaken = errors.New("held by another org")
 type Host interface {
 	// Authed admits requests carrying a credential for the org in the path, a machine's or a mod's.
 	Authed(func(http.ResponseWriter, *http.Request, Caller)) http.HandlerFunc
+	// Web admits the console's calls about the org its ?org= names, from a person in that org or, on a
+	// server with no sign-in, a machine's session.
+	Web(func(http.ResponseWriter, *http.Request, WebCaller)) http.HandlerFunc
 	// Approved reports whether a machine may make a change that the org's owners approve once it has
 	// any, such as "slack.connect"; when not, it has answered the request. An approval is for the
 	// request that asked for it: the same action and the same what, which says which of the ways to
@@ -330,6 +381,8 @@ type Host interface {
 	// CallTool runs one of the org's tools for c, and returns what it says; a refusal is an error meant
 	// for the caller.
 	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
+	// StartsOn lists the machines c starts and stops agents on now: the ones it was given that let it.
+	StartsOn(org string, c ToolCaller) []string
 	// ToolWait is the longest one of the org's tools may take to answer, for whoever keeps a connection
 	// open for it.
 	ToolWait() time.Duration
@@ -349,6 +402,18 @@ type Host interface {
 	// Connection adds to an org's activity log that by connected the extension (name, such as
 	// "Slack") to a workspace, or disconnected it.
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)
+	// Changed adds to an org's activity log that by changed what, such as "persistent agent ops", in
+	// the console.
+	Changed(r *http.Request, org, by, what string)
+	// Sources are where the org's persistent agents hear people and answer them, one entry for each
+	// extension that is one (see Source), with the apps agent has there. AddApp makes it an app at the
+	// source named kind, RemoveApp deletes the one called name there, and RemoveApps deletes every app
+	// it has at every source. Places returns the IDs of the places named at that source.
+	Sources(ctx context.Context, org, agent string) []AgentSource
+	AddApp(ctx context.Context, kind, org, by, agent, name string) (App, error)
+	RemoveApp(ctx context.Context, kind, org, agent, name string) error
+	RemoveApps(ctx context.Context, org, agent string) error
+	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
 	// Style is how the org's owners said agents write to people; empty when they haven't (see
 	// pool.WithStyle).
 	Style(org string) string
