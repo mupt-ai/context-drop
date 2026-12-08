@@ -53,8 +53,8 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 	"brief it fully, and ask your user before starting an agent they did not ask for. stop the agents you started once their " +
 	"work is done. upload shares a file by a link that expires.\n\n" +
 	"A mod is a command someone in the org wrote and deployed with `cdrop deploy`, live for every agent in the org as a tool " +
-	"here; mods lists them. If a mod would make communicating or coordinating easier, suggest it to your user and write it " +
-	"with them, and ask before you run `cdrop deploy`: a deploy reaches the whole org."
+	"here; mods lists them. Use an existing mod if it would make coordination easier. If none fits and a new mod would help, " +
+	"suggest it to your user and write it with them. Ask before you run `cdrop deploy`: a deploy reaches the whole org."
 
 type mcpServer struct {
 	client pool.Client
