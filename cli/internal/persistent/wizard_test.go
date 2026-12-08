@@ -442,7 +442,10 @@ func TestSlackLeftUnfinishedSaysWhatIsLeft(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Made the org's persistent agent ops") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !slices.ContainsFunc(s.notes, func(n string) bool { return strings.Contains(n, "To put it on Slack later") }) {
+	// Not on Slack yet, with a shared app to connect: one command connects, and a bot of its own takes setup first.
+	if !slices.ContainsFunc(s.notes, func(n string) bool {
+		return strings.Contains(n, "`cdrop slack install` connects the org") && strings.Contains(n, "`cdrop slack setup` once, then `cdrop slack bots create ops")
+	}) {
 		t.Fatalf("notes %v, want how to put it on Slack later", s.notes)
 	}
 }

@@ -234,13 +234,19 @@ func slackPages(ctx context.Context, w extensions.Wizard, c pool.Client, name st
 	case asApp:
 		w.Note("On Slack, people DM the org's app or @mention it, and " + name + " answers.")
 	case later:
-		connectFirst := "`cdrop slack install` connects the org, and "
-		if st.Installed {
-			connectFirst = ""
-		} else if !st.Configured {
-			connectFirst = "`cdrop slack setup` connects the org, and "
+		// A bot of its own takes the org's own app, which `slack setup` makes; the shared app answers for it
+		// meanwhile, once the org is on it.
+		own := "For a bot of its own, run `cdrop slack setup` once, then " + s.give() + "."
+		switch {
+		case st.BotsReady:
+			w.Note("To put it on Slack later: " + s.give() + " gives it a bot of its own.")
+		case st.Installed:
+			w.Note("On Slack, people DM the org's app or @mention it, and " + name + " answers. " + own)
+		case st.Configured:
+			w.Note("To put it on Slack later: `cdrop slack install` connects the org, and it answers as the org's app. " + own)
+		default:
+			w.Note("To put it on Slack later: `cdrop slack setup` connects the org with an app of its own, and then " + s.give() + " gives it a bot.")
 		}
-		w.Note("To put it on Slack later: " + connectFirst + s.give() + " gives it a bot of its own.")
 	case connect:
 		if err = s.connect(); err == nil {
 			w.Note("Slack is connected: people DM the org's app or @mention it, and " + name + " answers.")
