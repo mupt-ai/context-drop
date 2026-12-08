@@ -191,6 +191,10 @@ func (m Machine) Ask(ctx context.Context, in LocalAsk) (AskResult, error) {
 		defer cancel()
 	}
 	answer, err := agents.Ask(ctx, env, providers, s, in.Question, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
+	if err != nil && in.WaitMS > 0 && ctx.Err() == context.DeadlineExceeded {
+		// Out of the asker's time, which is not the ask going wrong.
+		return AskResult{}, Errorf("timeout", "%v", err)
+	}
 	if err != nil {
 		return AskResult{}, Errorf("ask_failed", "%v", err)
 	}

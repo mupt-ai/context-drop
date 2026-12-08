@@ -1276,17 +1276,18 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 		speakers[app] = s
 		return s
 	}
-	post := func(conv, text string) {
+	post := func(conv, text string) error {
 		channel, thread, app := unwatched(conv)
 		s := as(app)
 		if s == nil {
-			return
+			return errors.New("no app to say it as")
 		}
 		args := map[string]any{"channel": channel, "text": text}
 		if thread != "" {
 			args["thread_ts"] = thread
 		}
-		_, _ = s.cl.Call(ctx, "chat.postMessage", args)
+		_, err := s.cl.Call(ctx, "chat.postMessage", args)
+		return err
 	}
 	slow := map[string][]extensions.Receipt{}
 	var convs []string
@@ -1325,7 +1326,14 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 					return nil
 				})
 				if err == nil && first {
-					post(r.Conversation, fmt.Sprintf("%s's agent ended before it saw your message. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", s.name, s.name))
+					said := fmt.Sprintf("%s's agent ended before it saw your message. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", s.name, s.name)
+					if post(r.Conversation, said) != nil {
+						// Not said after all: the next message that ends unseen there says it.
+						_ = e.withBot(org, app, func(b *Bot) error {
+							b.EndedSaid = slices.DeleteFunc(b.EndedSaid, func(c string) bool { return c == r.Conversation })
+							return nil
+						})
+					}
 				}
 				break
 			}
@@ -1342,7 +1350,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 				if len(left) == 0 && dm {
 					left = e.routed(org, channel, "")
 				}
-				post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
+				_ = post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
 			}
 		}
 		if r.Waiting == 0 && r.Read > 0 {
@@ -1354,7 +1362,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 		for i, r := range slow[conv] {
 			lines[i] = slowNotice(r.Agent, r.Status)
 		}
-		post(conv, strings.Join(lines, "\n"))
+		_ = post(conv, strings.Join(lines, "\n"))
 	}
 }
 

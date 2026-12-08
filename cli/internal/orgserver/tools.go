@@ -336,7 +336,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		out, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(),
 			Origin: s.originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
 		s.logMessage(c, in.ID, "ask", perr)
-		if perr != nil && (perr.Code == "timeout" || perr.Code == "ask_failed") {
+		if perr != nil && perr.Code == "timeout" {
+			// Out of time, on the machine or on the way to it; an ask that went wrong says why itself.
 			return "", nil, fmt.Errorf("%s; read_agent shows its latest messages at once", perr.Message)
 		}
 		if perr != nil {
