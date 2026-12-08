@@ -50,6 +50,7 @@ cdrop agent edit ops --channels all        # it posts in and reads every channel
 | `--people` | `owner` (only its person) or `org` (anyone): whom it DMs and hears from |
 | `--channels` | The Slack channels it posts in and reads: `#names`, IDs, `all`, or `none`. It always answers where it was messaged |
 | `--deny`, `--allow` | Takes tools away, or gives them back |
+| `--prompt`, `--prompt-file` | What it is told to do and be, added to its system prompt (up to 20,000 characters). `--prompt-file -` reads standard input; `edit --prompt ''` takes it away. It takes effect on the next message |
 | `--front` | Makes it the org's persistent agent that takes mentions and DMs from people with no persistent agent of their own. The org's first persistent agent is |
 | `--e2b-key` | An E2B key of your own for its computer |
 | `--key`, `--model`, `--provider`, `--base-url` | Its model |

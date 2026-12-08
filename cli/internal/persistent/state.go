@@ -59,6 +59,8 @@ type persistent struct {
 	ChannelNames []string `json:"channel_names,omitempty"`
 	// Denied are the tools taken away from it.
 	Denied []string `json:"denied,omitempty"`
+	// Prompt is what whoever made it told it to do and be, added to its system prompt.
+	Prompt string `json:"prompt,omitempty"`
 	// Front is set for the org's persistent agent that takes what people say to the org's app.
 	Front bool `json:"front,omitempty"`
 	// Sandbox gives it a computer of its own, an E2B sandbox, which the worker makes when it first needs

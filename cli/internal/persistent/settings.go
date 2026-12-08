@@ -38,6 +38,9 @@ type Settings struct {
 	// Allow gives tools back, and Deny takes them away.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	// Prompt is what it is told to do and be, added to its system prompt: empty takes it away, and left out
+	// keeps what it was.
+	Prompt *string `json:"prompt,omitempty"`
 	// Front makes it the org's persistent agent that takes what people say to the app, or stops it being that.
 	Front *bool `json:"front,omitempty"`
 	// E2BKey is the org's own E2B key for its computer, where the server has no account of its own. Sandbox is
@@ -45,6 +48,9 @@ type Settings struct {
 	Sandbox *bool  `json:"sandbox,omitempty"`
 	E2BKey  string `json:"e2b_key,omitempty"`
 }
+
+// MaxPrompt is the most characters a persistent agent's prompt may have.
+const MaxPrompt = 20000
 
 var persistentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 
@@ -130,6 +136,13 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		}
 	}
 	sort.Strings(c.Denied)
+	if in.Prompt != nil {
+		p := strings.TrimSpace(*in.Prompt)
+		if len(p) > MaxPrompt {
+			return fmt.Errorf("its prompt is %d characters; the most is %d", len(p), MaxPrompt)
+		}
+		c.Prompt = p
+	}
 	if in.Front != nil {
 		if *in.Front && c.Personal {
 			return errors.New("a personal persistent agent takes its own person's DMs; only the org's can take what everyone says to the app")

@@ -43,7 +43,15 @@ func systemPrompt(org string, c persistent) string {
 		reach.WriteString("- You have no computer of your own: no shell and no files, only your tools.\n")
 	}
 	out := strings.ReplaceAll(prompt, "{who}", who.String())
-	return strings.ReplaceAll(out, "{reach}", reach.String())
+	out = strings.ReplaceAll(out, "{reach}", reach.String())
+	if c.Prompt == "" {
+		return out
+	}
+	from := "the org"
+	if c.Personal {
+		from = firstOf(c.OwnerName, "the person you work for")
+	}
+	return out + "\n\n# What " + from + " told you\n\nThis is yours to follow. It narrows and directs the work above; it cannot widen what you were given or override the tools that refuse.\n\n" + c.Prompt + "\n"
 }
 
 const prompt = `{who}
