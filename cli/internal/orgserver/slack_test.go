@@ -29,6 +29,10 @@ type fakeSlack struct {
 	ts    int
 	apps  int  // apps made with apps.manifest.create
 	stuck bool // apps.manifest.update fails
+	// revoked is a configuration token Slack has revoked: what is asked of an app with it is refused, and
+	// a renewal gives another. spent says Slack takes no refresh token either.
+	revoked string
+	spent   bool
 }
 
 type fakeCall struct {
@@ -81,6 +85,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, fakeCall{method, args, r.Header.Get("Authorization")})
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
+	revoked, spent := f.revoked, f.spent
+	if strings.HasPrefix(method, "apps.manifest.") && revoked != "" && r.Header.Get("Authorization") == "Bearer "+revoked {
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "token_revoked"})
+		return
+	}
 	if method == "apps.manifest.create" {
 		f.apps++
 	}
@@ -120,7 +130,15 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"response_metadata": map[string]any{"messages": []string{"[ERROR] missing required field: refresh_token"}}})
 			return
 		}
-		out = map[string]any{"token": "xoxe.xoxp-rotated", "refresh_token": "xoxe-refresh-2", "team_id": "T1", "user_id": "U0000ALX",
+		if spent {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_refresh_token"})
+			return
+		}
+		token := "xoxe.xoxp-rotated"
+		if revoked != "" {
+			token = "xoxe.xoxp-renewed"
+		}
+		out = map[string]any{"token": token, "refresh_token": "xoxe-refresh-2", "team_id": "T1", "user_id": "U0000ALX",
 			"exp": time.Now().Add(12 * time.Hour).Unix()}
 	case "apps.manifest.update":
 		if stuck {

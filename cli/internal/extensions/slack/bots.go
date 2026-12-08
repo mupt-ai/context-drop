@@ -171,8 +171,26 @@ func (e *Ext) rotate(ctx context.Context, refresh string) (token, next string, c
 	return out.Token, out.RefreshToken, cfg, nil
 }
 
-// configToken is the org's configuration token, rotated first when it has under an hour left.
+// TokenLost is the code of the error that says Slack no longer takes the org's configuration token, and
+// the server has forgotten it: `slack setup` gives it another.
+const TokenLost = "slack_token"
+
+// refused reports an answer from Slack that says a configuration token is no use any more: revoked, run
+// out, or not one. Slack revokes a token that is renewed, and the ones a person revokes on its page.
+func refused(err error) bool {
+	var se *Error
+	return errors.As(err, &se) && slices.Contains([]string{"token_revoked", "token_expired", "invalid_auth", "not_authed", "invalid_refresh_token"}, se.Code)
+}
+
+// configToken is the org's configuration token, renewed first when it has under an hour left.
 func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
+	return e.token(ctx, org, false)
+}
+
+// token is the org's configuration token, renewed with its refresh token first when it has under an hour
+// left, or when renew says Slack refused it. One Slack will not renew is forgotten, so the org is asked
+// for another rather than told it has one.
+func (e *Ext) token(ctx context.Context, org string, renew bool) (string, error) {
 	rotateMu.Lock()
 	defer rotateMu.Unlock()
 	st, err := e.get(org)
@@ -183,7 +201,7 @@ func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
 	if c == nil {
 		return "", errors.New("agents get their own Slack bots only with the org's own Slack app: run `cdrop slack setup`, which makes it and shows where to get the token Slack asks for")
 	}
-	if time.Until(c.Expires) > time.Hour {
+	if !renew && time.Until(c.Expires) > time.Hour {
 		return e.host.Unseal(c.TokenSealed)
 	}
 	refresh, err := e.host.Unseal(c.RefreshSealed)
@@ -191,11 +209,43 @@ func (e *Ext) configToken(ctx context.Context, org string) (string, error) {
 		return "", err
 	}
 	tok, _, fresh, err := e.rotate(ctx, refresh)
+	if refused(err) {
+		return e.lost(org, *c, err)
+	}
 	if err != nil {
-		return "", fmt.Errorf("could not renew the Slack configuration token (%v); run `cdrop slack setup` with a new one", err)
+		return "", fmt.Errorf("could not renew the Slack configuration token (%v)", err)
 	}
 	fresh.By = c.By
 	return tok, e.keep(org, fresh)
+}
+
+// lost forgets a configuration token Slack will not renew, and says how the org gets another. Another
+// server may have renewed it in the meantime, which spends the refresh token this one tried: then the
+// token it kept is the org's.
+func (e *Ext) lost(org string, c BotConfig, cause error) (string, error) {
+	var now *BotConfig
+	err := e.update(org, func(st *state) error {
+		if st.BotConfig == nil || st.BotConfig.RefreshSealed != c.RefreshSealed {
+			now = st.BotConfig
+			return errNoChange
+		}
+		st.BotConfig = nil
+		return nil
+	})
+	if err != nil && !errors.Is(err, errNoChange) {
+		return "", err
+	}
+	if now != nil {
+		return e.host.Unseal(now.TokenSealed)
+	}
+	e.host.Log().Warn("slack configuration token lost", "org", org, "err", cause)
+	var se *Error
+	code := ""
+	if errors.As(cause, &se) {
+		code = " (" + se.Code + ")"
+	}
+	return "", pool.Errorf(TokenLost, "Slack no longer takes the configuration token the server held for this org%s. The org's Slack app and its bots are as they were, "+
+		"but the server makes and changes them with that token: run `cdrop slack setup` to give it a new one, which keeps the app the org has", code)
 }
 
 // keep saves the configuration token pair Slack just gave. Slack retired the pair before it as it answered, so a
@@ -237,25 +287,37 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		}
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}
+	// Slack makes and changes an app only with the org's configuration token. One it refuses is renewed
+	// and the change made again; one it will not renew is forgotten, and the answer says how to give another.
+	renewing := func(do func() error) error {
+		err := do()
+		if !refused(err) {
+			return err
+		}
+		if _, rerr := e.token(ctx, c.Org, true); rerr != nil {
+			return rerr
+		}
+		return do()
+	}
 	var err error
 	var views []BotView
 	switch in.Op {
 	case "create":
 		var v BotView
-		v, err = e.createBot(ctx, c, in)
+		err = renewing(func() (err error) { v, err = e.createBot(ctx, c, in); return err })
 		views = []BotView{v}
 	case "install":
 		var v BotView
 		v, err = e.botView(c.Org, in.Name, true)
 		views = []BotView{v}
 	case "rename":
-		err = e.renameBot(ctx, c.Org, in.Name, in.NewName)
+		err = renewing(func() error { return e.renameBot(ctx, c.Org, in.Name, in.NewName) })
 	case "restart":
 		err = e.restartBot(c, in)
 	case "archive":
 		err = e.withBot(c.Org, in.Name, func(b *Bot) error { b.Archived = true; return nil })
 	case "delete":
-		err = e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp)
+		err = renewing(func() error { return e.deleteBot(ctx, c.Org, in.Name, in.DeleteApp) })
 	case "list":
 	default:
 		err = fmt.Errorf("unknown op %q", in.Op)
