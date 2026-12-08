@@ -125,10 +125,20 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 		if err := c.Post(ctx, "slack/setup", req, &made); err != nil {
 			return err
 		}
-		if made.Kept {
+		// An app the org keeps may never have been approved in its workspace: that is what is left.
+		installed := before.Installed && before.InstalledAppID == made.AppID
+		switch {
+		case made.Kept && installed:
 			return nil
+		case made.Kept:
+			var again struct{ URL string }
+			if err := c.Post(ctx, "slack/install", struct{}{}, &again); err != nil {
+				return err
+			}
+			link = again.URL
+		default:
+			link = made.InstallURL
 		}
-		link = made.InstallURL
 		say("Approve the app in Slack. The page is open in your browser, or open it yourself:", "  "+link)
 		if open {
 			_ = openLink(link)
@@ -152,8 +162,8 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 		return err
 	case made.Kept:
 		w.Note(fmt.Sprintf("\nSlack is set up for org %s: its app %q, and a configuration token the server renews.", m.Org, made.Name))
-		if !before.Installed || before.InstalledAppID != made.AppID {
-			w.Note("The app isn't installed in the workspace yet. Install it with:\n  cdrop slack setup")
+		if st.Installed {
+			w.Note(fmt.Sprintf("It is on the Slack workspace %s now. Anyone there can answer agents.", st.Team))
 		}
 		return nil
 	}

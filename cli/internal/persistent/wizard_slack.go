@@ -131,7 +131,8 @@ func (s *slackSetup) approve(ctx context.Context, say func(...string), what, lin
 
 // connect installs the app the org has in its workspace: its own, or the server's shared one.
 func (s *slackSetup) connect() error {
-	s.finish = []string{"cdrop slack setup"}
+	// The app here may be the server's shared one, which setup would replace with one of the org's own.
+	s.finish = []string{"cdrop slack install"}
 	return s.w.Work("Connecting Slack", func(ctx context.Context, say func(...string)) error {
 		c := s.c
 		c.AskOwner = approval(say)

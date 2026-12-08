@@ -1017,7 +1017,11 @@ func (s *setupPages) next(bool) (nav, error) {
 	}
 	if noSlack {
 		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
-			const connect = "cdrop slack setup"
+			connect := "cdrop slack setup"
+			if slack.Configured {
+				// There is an app to install, which may be the server's shared one: setup would make another.
+				connect = "cdrop slack install"
+			}
 			return "Run `" + connect + "` after this.",
 				"Connect Slack:\n    " + connect
 		}})

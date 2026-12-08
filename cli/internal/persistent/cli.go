@@ -258,6 +258,7 @@ type bot struct {
 	Name       string `json:"name"`
 	Agent      string `json:"agent"`
 	Installed  bool   `json:"installed"`
+	Archived   bool   `json:"archived"`
 	InstallURL string `json:"install_url"`
 }
 

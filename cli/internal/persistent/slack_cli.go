@@ -56,8 +56,13 @@ func slackCommand(env extensions.CLI) *cobra.Command {
 				fmt.Fprintf(out, "%s has no Slack bot.\n", name)
 				return nil
 			case remove:
-				removeBots(cmd, c, agent)
+				if err := c.Post(ctx, "slack/bots", map[string]string{"op": "delete", "name": have.Bots[i].Name}, nil); err != nil {
+					return fmt.Errorf("%s still has its Slack bot @%s: %w", name, have.Bots[i].Name, err)
+				}
+				fmt.Fprintf(out, "Deleted %s's Slack bot @%s.\n", name, have.Bots[i].Name)
 				return nil
+			case as != "" && i >= 0:
+				return fmt.Errorf("%s has a Slack bot, @%s; `cdrop agent slack %s --rename %q` renames it", name, have.Bots[i].Name, name, as)
 			case rename != "" && i < 0:
 				return fmt.Errorf("%s has no Slack bot to rename; `cdrop agent slack %s --as %q` makes one", name, name, rename)
 			case rename != "":
@@ -69,8 +74,15 @@ func slackCommand(env extensions.CLI) *cobra.Command {
 			}
 			var b bot
 			if i >= 0 {
-				// Made already: what is left, if anything, is approving it in Slack.
-				if b = have.Bots[i]; b.Installed {
+				// Made already: what is left, if anything, is bringing it back from being archived, which
+				// stops it delivering, and approving it in Slack.
+				if b = have.Bots[i]; b.Archived {
+					if err := c.Post(ctx, "slack/bots", map[string]string{"op": "restart", "name": b.Name, "persistent": name}, nil); err != nil {
+						return err
+					}
+					fmt.Fprintf(out, "@%s was archived, and delivers to %s again.\n", b.Name, name)
+				}
+				if b.Installed {
 					fmt.Fprintf(out, "%s is on Slack as @%s: people @mention or DM it.\n", name, b.Name)
 					return nil
 				}

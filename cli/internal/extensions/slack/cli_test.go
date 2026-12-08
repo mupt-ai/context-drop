@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -21,6 +23,8 @@ type slackServer struct {
 	status Status
 	asked  []string
 	url    string
+	// pages answers what a command asks at a terminal, nil where there is none.
+	pages extensions.Wizard
 }
 
 func newSlackServer(t *testing.T, st Status) *slackServer {
@@ -41,6 +45,10 @@ func newSlackServer(t *testing.T, st Status) *slackServer {
 			// Approved as soon as it is asked.
 			s.status.Installed, s.status.InstalledAppID, s.status.Team, s.status.InstalledAt = true, s.status.AppID, "Acme", time.Now()
 			_ = json.NewEncoder(w).Encode(map[string]string{"url": "https://slack.example/install"})
+		case "setup":
+			// The org keeps the app it has, and the server has its token from here on.
+			s.status.BotsReady = true
+			_ = json.NewEncoder(w).Encode(SetupResult{AppID: s.status.AppID, Name: s.status.AppName, Kept: s.status.AppID != ""})
 		case "bots":
 			_ = json.NewEncoder(w).Encode(BotsResult{Bots: []BotView{{AppID: "A9", Name: "ops", Installed: true}}})
 		case "members":
@@ -56,9 +64,13 @@ func newSlackServer(t *testing.T, st Status) *slackServer {
 
 func (s *slackServer) run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	cmd := Command(extensions.CLI{Org: func() (pool.Membership, error) {
+	env := extensions.CLI{Org: func() (pool.Membership, error) {
 		return pool.Membership{Server: s.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
-	}})
+	}}
+	if s.pages != nil {
+		env.Wizard = func(*cobra.Command, string) extensions.Wizard { return s.pages }
+	}
+	cmd := Command(env)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -120,5 +132,25 @@ func TestSetupRunAgainInstallsAnAppThatWasNeverApproved(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// An org that keeps its app and gives the server a fresh token on setup's pages has the app installed
+// there too, when the workspace never approved it: the pages do not end with a command left to run.
+func TestSetupsPagesInstallAKeptAppThatWasNeverApproved(t *testing.T) {
+	defer func(e time.Duration) { connectEvery = e }(connectEvery)
+	connectEvery = time.Millisecond
+	srv := newSlackServer(t, Status{Configured: true, AppID: "A1", AppName: "Acme Agents"})
+	p := &pages{t: t, answers: map[string]string{"Slack Configuration Token": "xoxe-1-refresh"}}
+	srv.pages = p
+	if out, err := srv.run(t, "setup", "--no-open"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(srv.asked) != 2 || !strings.HasPrefix(srv.asked[0], "setup ") || !strings.Contains(srv.asked[0], "xoxe-1-refresh") || srv.asked[1] != "install {}" {
+		t.Fatalf("asked the server for %q, want the token and then the install", srv.asked)
+	}
+	if !slices.ContainsFunc(p.said, func(l string) bool { return strings.Contains(l, "https://slack.example/install") }) ||
+		!slices.ContainsFunc(p.notes, func(n string) bool { return strings.Contains(n, "on the Slack workspace Acme now") }) {
+		t.Fatalf("said %q and noted %q, want the approval and where the org is now", p.said, p.notes)
 	}
 }

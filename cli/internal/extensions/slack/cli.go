@@ -173,7 +173,7 @@ func accessCommand(env extensions.CLI) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if !st.Installed {
-				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `cdrop slack setup`.\n", m.Org)
+				fmt.Fprintf(out, "Org %s is not connected to Slack; `cdrop slack status` says what is left.\n", m.Org)
 				return nil
 			}
 			return showAccess(out, st.Restricted, st.Members)
@@ -277,7 +277,13 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 				fmt.Fprintf(out, "Org %s has no Slack app yet. Run `cdrop slack setup`.\n", m.Org)
 				return nil
 			case !st.Installed:
-				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `cdrop slack setup`.\n", m.Org)
+				// With no app of its own, the app there is to install is the server's shared one, which setup
+				// would replace.
+				how := "cdrop slack setup"
+				if st.AppID == "" {
+					how = "cdrop slack install"
+				}
+				fmt.Fprintf(out, "Org %s is not connected to Slack. Run `%s`.\n", m.Org, how)
 				return nil
 			}
 			fmt.Fprintf(out, "Org %s is connected to Slack workspace %s (%s).\n", m.Org, st.Team, st.TeamID)
