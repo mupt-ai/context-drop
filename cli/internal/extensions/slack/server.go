@@ -41,6 +41,10 @@ type Ext struct {
 	// Classify reports whether a person's message is only a question, for orgs in auto mode. Nil
 	// means auto mode queues every message.
 	Classify func(ctx context.Context, text string) (bool, error)
+	// Relevant reports whether a message nobody addressed to an agent is its business, for orgs in auto
+	// mode: a persistent agent hears such a message in its channels when it is. Nil means agents hear a
+	// channel only when someone addresses them.
+	Relevant func(ctx context.Context, l extensions.Listener, text string) (bool, error)
 	// ManagedInstall has new bots tried with apps.managedInstall (no OAuth click) before the install
 	// link. Only apps Slack's partner program enrolled may; see bots.go.
 	ManagedInstall bool
@@ -763,6 +767,7 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 	if err := e.host.MayReach(c.Org, c.Machine, e.reachOf(c.Org, conv, false)); err != nil {
 		return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
 	}
+	said := text
 	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
 	if e.host.AsApp(c.Org, replyTo) {
 		// The org's front agent is who people talk to when they message the app, so it posts as the app
@@ -815,6 +820,7 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 				e.host.Log().Warn("slack route", "err", err)
 			}
 		}
+		e.echo(c.Org, posted.Channel, conv.thread, posted.TS, replyTo, said)
 	}
 	return pool.SendResult{ID: ref(posted.Channel, root), Delivered: true, Via: Name, TS: posted.TS}, nil
 }
@@ -1064,7 +1070,8 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 
 // deliver pushes a person's message to the agents waiting on it: a reply in a thread an agent posted
 // in goes to every agent in that thread, and a DM goes to the agent that last opened the DM. Anything
-// else in a channel stays there, for agents to pull with a read.
+// else in a channel stays there, for agents to pull with a read, unless a persistent agent overhears it
+// (see hear.go).
 //
 // An org with a front agent (a persistent agent) has someone to take what people say to the app itself:
 // a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
@@ -1094,6 +1101,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	var agents []string
 	replyRef := ref(ev.Channel, "")
 	if threaded {
+		e.personSpoke(org, ev.Channel, ev.ThreadTS)
 		agents = e.routed(org, ev.Channel, ev.ThreadTS)
 		replyRef = ref(ev.Channel, ev.ThreadTS)
 	}
@@ -1111,7 +1119,12 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		agents = []string{front}
 	}
 	if len(agents) == 0 && !dm && !mentioned {
-		return // a channel message no agent is waiting on, and not said to the app: pull only
+		// A channel message no agent is waiting on, and not said to the app: pull only, unless a persistent
+		// agent overhears it.
+		if !threaded {
+			e.overhear(ctx, org, cl, inst, ev, "")
+		}
+		return
 	}
 	notice := func(text string) {
 		args := map[string]any{"channel": ev.Channel, "text": text}
@@ -1139,8 +1152,18 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if !dm {
 		where = "a thread in <#" + ev.Channel + ">"
 	}
+	// Every agent in a thread hears every reply there; one addressed to someone else says so. A DM is
+	// said to the agent, whoever it names.
+	note := ""
+	if !dm {
+		note = e.elsewhere(ctx, cl, org, ev.Text, inst.BotUserID)
+	}
+	said := ev.Text
+	if note != "" {
+		said += "\n\n" + note
+	}
 	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\nReply to them with: cdrop reply %s \"...\"",
-		member.Name, where, ev.Text, replyRef)
+		member.Name, where, said, replyRef)
 	style := e.host.Style(org)
 	text = pool.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
@@ -1158,7 +1181,8 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		})
 	}
 	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, ""), Conversation: watched(ev.Channel, ev.ThreadTS, "")}
-	ask := e.asks(ctx, org, inst, ev.Text)
+	// A question for someone else is not one for the agents' copies to answer.
+	ask := note == "" && e.asks(ctx, org, inst, ev.Text)
 	if !ask {
 		handOff(ctx)
 	}
@@ -1180,7 +1204,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 			// The org's front agent answers with its own tools, so it gets the message itself, as it was said.
 			said, asked := text, ask
 			if e.host.AsApp(org, id) {
-				said, asked = frontText(member, opened, ev), false
+				said, asked = frontText(member, opened, note, ev), false
 			}
 			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, asked, question, said, who, watch, handOff)
 			results[i] = reached{queued, perr}
@@ -1452,8 +1476,9 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 
 // frontText is a person's message as the org's front agent gets it. The front agent answers with its
 // own tools rather than a command, so it is given what those take: the channel, and the thread an
-// answer belongs in. A message in a channel is answered in a thread under it, and a DM in the DM.
-func frontText(m Member, opened string, ev event) string {
+// answer belongs in. A message in a channel is answered in a thread under it, and a DM in the DM. note,
+// when set, says the message is addressed to someone else.
+func frontText(m Member, opened, note string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
 	if ev.ChannelType != "im" {
 		where = "<#" + ev.Channel + ">"
@@ -1472,6 +1497,9 @@ func frontText(m Member, opened string, ev event) string {
 	fmt.Fprintf(&b, "ts: %s\n", ev.TS)
 	if opened != "" {
 		fmt.Fprintf(&b, "Agent %s last messaged this person in this DM, and may be waiting on this answer.\n", opened)
+	}
+	if note != "" {
+		b.WriteString(note + "\n")
 	}
 	return b.String() + "\n" + ev.Text
 }

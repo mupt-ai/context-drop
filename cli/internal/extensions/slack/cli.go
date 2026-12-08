@@ -295,7 +295,7 @@ func modeLine(mode string, classifier bool) string {
 		if !classifier {
 			return "Messages to agents are in auto mode, but the server has no OPENAI_API_KEY, so every one is queued (`slack mode`)."
 		}
-		return "Questions to agents are answered right away by a copy of the agent; anything else is queued for the agent (`slack mode`)."
+		return "Questions to agents are answered right away by a copy of the agent; anything else is queued for the agent. Persistent agents hear what is their business in their channels (`slack mode`)."
 	}
 	return "Messages to agents are queued as their next prompt (`slack mode` can answer questions right away instead)."
 }
@@ -308,7 +308,9 @@ func modeCommand(env extensions.CLI) *cobra.Command {
 			"  send  queued as the agent's next prompt (the default)\n" +
 			"  auto  a small model decides per message: a question is answered right away by a copy of the\n" +
 			"        agent, as `cdrop ask` does, and the agent itself never sees it; anything else is sent.\n" +
-			"        Needs OPENAI_API_KEY on the server; without it every message is sent.",
+			"        A persistent agent with a prompt also hears what nobody addressed in the channels it was\n" +
+			"        given, when the model finds it is the agent's business by its prompt.\n" +
+			"        Needs OPENAI_API_KEY on the server; without it every message is sent, and channels are only read.",
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: []string{ModeSend, ModeAuto},
 		RunE: func(cmd *cobra.Command, args []string) error {

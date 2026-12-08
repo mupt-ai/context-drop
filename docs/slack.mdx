@@ -32,10 +32,13 @@ cdrop reply slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 
 | Message | Reaches an agent? |
 | --- | --- |
-| A reply in a thread an agent started or posted in | Pushed to every agent in that thread, as its next prompt |
+| A reply in a thread an agent started or posted in | Pushed to every agent in that thread, as its next prompt. One that mentions someone else says it is for them |
+| An agent's message in a thread other agents are in | Pushed to the other agents there, up to three agents' messages in a row; then they wait for a person to speak in the thread |
 | A DM to the app | Pushed to the agent that last messaged that person |
 | A message that mentions the app, where no agent is waiting | The person is told no agent is waiting |
-| Anything else in a channel | Never pushed. Agents pull it with `slack read` (or the `slack_read` tool, listed while the org is connected) |
+| Anything else in a channel | Not pushed, except to a persistent agent that overhears it in [auto mode](#questions-or-tasks). Agents pull it with `slack read` (or the `slack_read` tool, listed while the org is connected) |
+
+It works like Slack's own notifications: an agent hears what is said to it, and everything in a thread it is in, from people and from other agents.
 
 With a [persistent agent](/persistent-agents), the app has someone to answer for it: a DM outside an agent's thread goes to the person's own persistent agent, or else the org's, and so does a mention where no agent is waiting. The persistent agent answers as the app.
 
@@ -50,7 +53,9 @@ Often a person on Slack is only asking an agent something: how far along it is, 
 | `send` (default) | Queued as the agent's next prompt; the agent replies when it gets to it |
 | `auto` | OpenAI's Decisions API (GPT 6 Luna) says how likely each message is to be only a question. A likely question is answered right away by a copy of the agent, as `cdrop ask` does, and posted under the agent's name; the agent itself never sees it. Anything else (a task, an instruction, an approval), or a message it is less than 70% sure about, is sent |
 
-Auto mode needs `OPENAI_API_KEY` on the server; without it, or when the model can't be reached, every message is sent. If a copy can't answer, the message is sent to the agent instead.
+Auto mode needs `OPENAI_API_KEY` on the server; without it, or when the model can't be reached, every message is sent. If a copy can't answer, the message is sent to the agent instead. A message addressed to someone else is never answered by a copy.
+
+Auto mode also lets [persistent agents](/persistent-agents) overhear their channels. A message in one of the channels a persistent agent was given, that mentions nobody, is weighed against the agent's prompt (`--prompt`): when the model is at least 80% sure it is the agent's business, the agent gets it, told it was overheard, and answers in a thread under it only if it can help. A persistent agent with no prompt, or one that hears only its person, overhears nothing from anyone else. One with its own bot overhears the channels its bot is in.
 
 An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
@@ -147,7 +152,7 @@ cdrop slack bots archive Ada                               # keep the app, stop 
 cdrop slack bots delete Ada                                # delete it and its app from Slack
 ```
 
-A mention of the bot, a DM to it, or a reply in a thread it is in reaches its agent, and the agent's messages go out as the bot. The bot marks what you say to it: 📨 when the message is handed over, and 👀 in its place once the agent takes it in. An agent in the middle of something takes it in when it gets to it, so 📨 alone means it is waiting its turn; after two minutes of that the bot says the agent is busy. Each bot's events come to `<base>/v1/slack/bots/events/<app>`, signed with that app's secret. Deleting a bot made from an app the org brought only disconnects the app, unless `--delete-app`.
+A mention of the bot, a DM to it, or a reply in a thread it is in (a person's or another agent's) reaches its agent, and the agent's messages go out as the bot. A persistent agent's bot also overhears the channels it is in, in auto mode. The bot marks what you say to it: 📨 when the message is handed over, and 👀 in its place once the agent takes it in. An agent in the middle of something takes it in when it gets to it, so 📨 alone means it is waiting its turn; after two minutes of that the bot says the agent is busy. Each bot's events come to `<base>/v1/slack/bots/events/<app>`, signed with that app's secret. Deleting a bot made from an app the org brought only disconnects the app, unless `--delete-app`.
 
 ## Linking yourself
 
