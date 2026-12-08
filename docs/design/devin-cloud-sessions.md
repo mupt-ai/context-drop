@@ -141,7 +141,15 @@ uninstaller configure. Devin has nothing to install.
 Unit tests (`go test ./internal/devin ./internal/agents -run Devin`) run the provider against an
 `httptest` server that follows the v3 OpenAPI shapes. They cover start, list, read, send with a
 waited-for reply, stop, paging through messages, sessions that ended or disappeared, the status
-mapping, and a key that never shows up in an error.
+mapping, and a key that never shows up in an error. `internal/devin/devintest` holds the two fakes every
+Devin test uses: `API` (REST v3 for one org) and `ACP` (the test binary run again as `devin acp --cloud`, so
+the real CLI transport spawns a real process).
+
+The end-to-end test, `TestADevinSessionAnswersTheAgentsThatAskAcrossTheOrg` in `internal/cli`, runs once
+per transport. It sets up a real org server, a laptop that runs the real `cdrop daemon` (with its Devin
+relay) and a devbox whose agent asks. Devbox starts a Devin session on laptop through the org, hears Devin's
+answer as a message, reads the session, writes to it and hears that answer, and stops it. An agent on laptop
+runs `cdrop start devin` and hears the answer typed into its tmux pane, and `cdrop list` shows the session.
 
 Against real Devin, from `cli/`, with the Devin CLI signed in (`devin auth login`), or with an API key:
 
@@ -234,10 +242,9 @@ Not verified live:
 - Approval-gated sessions (`waiting_for_approval`): the relay's server requests are refused, so such a session
   would wait for a person in the Devin app.
 - Rate limits, and whether a process per `list` is acceptable in the daemon.
-- A persistent agent calling `start_agent` with `devin` through the org server and a machine's daemon: each
-  piece is tested (the pool passes `ReplyTo` to `Launch`, which records it; the relay delivers to a local
-  agent live and to an org ID in a unit test), but the whole path was not run against a server.
-- Delivery to an agent on another machine or on the server through `pool.Client.Send`, outside a unit test.
+- A persistent agent calling `start_agent` with `devin`. The end-to-end test covers the same path from a
+  machine's agent (org server, daemon, `ReplyTo`, relay, delivery through the org), but not the persistent
+  agent's own tool call or its answer arriving through the agents worker.
 - Slack bots reaching a `dv-` session.
 
 ## Gated
