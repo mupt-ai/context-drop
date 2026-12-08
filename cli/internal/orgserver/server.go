@@ -890,32 +890,44 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
 	// The machine decides who may start agents on it: by its owner, by machine, or by person.
 	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
+	in.From = sender(in.From, c.machine)
+	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, origin, in)
+	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
+	if perr != nil {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+// startOn asks in.Machine to start an agent for asker, a machine, and its session replyTo if an agent
+// asks, and returns the machine's answer. origin is who the machine is told asks; in.From is the name
+// the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn.
+func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
 	method := pool.CallStart
 	if len(in.StartOptions.Names()) > 0 {
 		method = pool.CallStartWith
 	}
 	began := time.Now()
-	out, perr := s.callFor(r.Context(), wait, c.org, in.Machine, method, pool.LocalStart{
+	out, perr := s.callFor(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
-		From: sender(in.From, c.machine), ReplyTo: replyTo, Origin: origin, StartOptions: in.StartOptions,
+		From: in.From, ReplyTo: replyTo, Origin: origin, StartOptions: in.StartOptions,
 	})
-	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
-	s.explainUnowned(c.org, in.Machine, perr)
+	s.explainUnowned(org, in.Machine, perr)
 	if perr != nil {
 		// The agent may have been opened all the same, to show up later.
 		if perr.Pane != "" {
-			s.noteStarter(c.org, c.machine, replyTo, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
+			s.noteStarter(org, asker, replyTo, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
 		}
-		writeError(w, statusFor(perr), perr.Code, perr.Message)
-		return
+		return nil, perr
 	}
 	var res pool.StartResult
 	if json.Unmarshal(out, &res) == nil {
-		s.noteStarter(c.org, c.machine, replyTo, in.Machine, began, res)
+		s.noteStarter(org, asker, replyTo, in.Machine, began, res)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(out)
+	return out, nil
 }
 
 // explainUnowned adds to a refused start or stop how to fix the usual reason for it on a server where

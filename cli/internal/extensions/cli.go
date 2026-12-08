@@ -32,6 +32,17 @@ type CLI struct {
 	// Wizard opens the pages a command asks a person several things with, under subtitle. It is nil, or
 	// returns nil, where there is no terminal to draw them on: the command then takes flags.
 	Wizard func(cmd *cobra.Command, subtitle string) Wizard
+	// LetStart adds who, as a machine's list of who may start agents on it names them (pool.StartMachine),
+	// to this machine's list, or with on false takes it out, and restarts the daemon with it. It reports
+	// whether the list changed. Starters is that list, and whether this machine has a daemon installed
+	// whose list LetStart can change.
+	LetStart func(who string, on bool) (changed bool, err error)
+	Starters func() (who []string, installed bool)
+	// StartFolders are the folders who, a persistent agent, may start agents in on this machine as its
+	// owner named them, and the folders the machine shares, which it starts them in when none were named.
+	// SetStartFolders names them; none forgets them.
+	StartFolders    func(who string) (named, shared []string)
+	SetStartFolders func(who string, dirs []string) error
 }
 
 // Wizard is the full-screen pages `cdrop setup` asks its questions with, for a command of an extension:

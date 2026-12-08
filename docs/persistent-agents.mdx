@@ -12,7 +12,7 @@ cdrop agent create ops              # the org's, with the usual settings
 cdrop agent create sam --personal   # yours
 ```
 
-With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
+With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
 On a server with a model of its own for persistent agents, a name is all it needs. Otherwise it asks which model and for its API key. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
 
@@ -77,11 +77,34 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
+| `start_agent(machine, harness, prompt, cwd, name)`, `stop_agent(id, force)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
 | `bash`, `read`, `write`, `edit` | Its computer |
 
 A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
+
+## Starting agents
+
+A persistent agent can start a new coding agent when the work needs one and no running agent fits: `start_agent` names a machine, a harness (`claude`, `codex`, …), and the prompt, and the new agent reports back to it. It works only on a machine that lets it, and only in the folders that machine gave it. A started agent runs a prompt as the machine's owner, so each person decides for their own machines, and nobody is let in by default:
+
+```sh
+cdrop agent start-here ops                      # on a machine: let ops start and stop agents here, in this folder
+cdrop agent start-here ops ~/code/app ~/code/api  # in these folders, and below them
+cdrop agent start-here ops --anywhere           # in any folder
+cdrop agent start-here ops --off                # take it back
+cdrop agent create ops --start-here             # make it, and let it start agents in this folder
+```
+
+`cdrop agent create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's persistent agents on its "Who Can Start Agents Here?" page, beside the people and machines it can let in, and `cdrop agent list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.
+
+**Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`), as `agent-NAME`, the machine the server hosts it on. A machine that lets anyone in the org (`org`) lets every persistent agent; one that lets its owner's machines (`mine`) lets that person's personal agent, and not the org's, which anyone in the org may message.
+
+**Where.** The machine's daemon starts an agent for it only in a folder named for it, or below one; a folder that leads out of them through a symlink is refused. `start_agent` with no folder starts in the first. An agent let in with no folders of its own (by `org`, or on setup's page) starts agents in the folders the machine shares (`cdrop share DIR`), and nowhere on a machine that shares none.
+
+**How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The persistent agent chooses the harness, the folder, and the prompt, never the command line. Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
+
+It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent` takes the tools away.
 
 ## Commands
 
@@ -89,6 +112,7 @@ A machine set to `--accept mine` or `none` takes messages only as it would from 
 cdrop agent create [NAME] [--personal] [flags]
 cdrop agent edit NAME [flags]
 cdrop agent list
+cdrop agent start-here NAME [DIR...] [--anywhere | --off]  # let it start and stop agents on this machine
 cdrop agent remove NAME            # keeps its conversation for a persistent agent made again under the name
 cdrop agent remove NAME --forget   # deletes it
 ```

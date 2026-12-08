@@ -26,6 +26,10 @@ type Shared struct {
 	// AllowStart is who may start new agents here (StartOrg, StartMine, machine names, people's IDs),
 	// whatever Accept says about messages. Empty, the default, is nobody.
 	AllowStart []string
+	// StartIn returns the folders a persistent agent, by its machine's name (agent-NAME), may start agents
+	// in, as this machine's owner named them: absolute paths, "/" for anywhere. With none named it starts
+	// them in the folders shared by hand, and with none of those, nowhere. It is asked every time.
+	StartIn func(who string) []string
 }
 
 // Why an agent is shared, as SharedBy reports it.
