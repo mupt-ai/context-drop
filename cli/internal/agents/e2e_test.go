@@ -1,0 +1,309 @@
+package agents
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// These tests drive the real tmux, herdr, and rex, which the rest of the package only scripts. They run
+// when CONTEXT_DROP_E2E is set (`make e2e`), and skip a multiplexer that is not installed.
+//
+// Each multiplexer gets a server of its own that nothing else uses, so no session a person has open is
+// touched, wherever the tests run from (a pane of that very multiplexer included):
+//   - the server and every command start with none of this process's environment (realMux.env), so
+//     nothing inherits the TMUX, HERDR_*, or REX_* of the pane the tests run in, or the person's home;
+//   - every command names the server's own socket (realMux.bin), and rex is told never to start one;
+//   - the server is ended by killing the process this test started, never by asking a server to stop.
+
+// realMux is a multiplexer server started for one test.
+type realMux struct {
+	name string
+	// bin runs the multiplexer's command against this server only.
+	bin string
+	// newSession makes a session (herdr: a workspace) labelled label, without moving to it.
+	newSession func(label string) []string
+}
+
+// e2eEnv is the environment the servers and their commands get: a home of their own, and nothing of the
+// multiplexer the tests may be running in.
+func e2eEnv(home string, extra ...string) []string {
+	return append([]string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "PATH=" + os.Getenv("PATH"),
+		"TERM=xterm-256color", "SHELL=/bin/sh", "LANG=en_US.UTF-8"}, extra...)
+}
+
+// pinned writes a command that runs real with env and args in front of its own arguments, and nothing else
+// of the caller's environment.
+func pinned(t *testing.T, dir, name, real string, env []string, args ...string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	line := "exec env -i " + shellJoin(env) + " " + shellJoin(append([]string{real}, args...)) + ` "$@"`
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+line+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// serve starts a multiplexer's server for the test and kills it when the test ends. It waits for the
+// server's socket.
+func serve(t *testing.T, socket string, env []string, name string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Env, cmd.Dir = env, filepath.Dir(socket)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	eventually(t, filepath.Base(name)+" to listen on its socket", func() bool {
+		_, err := os.Stat(socket)
+		return err == nil
+	})
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func startTmux(t *testing.T, dir, home string) realMux {
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux is not installed")
+	}
+	socket := filepath.Join(dir, "tmux.sock")
+	bin := pinned(t, dir, "tmux", real, e2eEnv(home), "-S", socket, "-f", "/dev/null")
+	// tmux starts its server with its first session; it is found by its socket and killed.
+	t.Cleanup(func() {
+		out, err := exec.Command(bin, "display-message", "-p", "#{pid}").Output()
+		if pid, _ := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && pid > 1 {
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Kill()
+			}
+		}
+	})
+	return realMux{name: MuxTmux, bin: bin, newSession: func(label string) []string { return []string{"new-session", "-d", "-s", label} }}
+}
+
+func startHerdr(t *testing.T, dir, home string) realMux {
+	real, err := exec.LookPath("herdr")
+	if err != nil {
+		t.Skip("herdr is not installed")
+	}
+	// herdr keeps its saved session below its home: one of its own, so a person's is never read or written.
+	socket := filepath.Join(dir, "herdr.sock")
+	env := e2eEnv(home, "HERDR_SOCKET_PATH="+socket)
+	serve(t, socket, env, real, "server")
+	return realMux{name: MuxHerdr, bin: pinned(t, dir, "herdr", real, env),
+		newSession: func(label string) []string { return []string{"workspace", "create", "--label", label, "--no-focus"} }}
+}
+
+func startRex(t *testing.T, dir, home string) realMux {
+	real := (&Env{Getenv: os.Getenv}).rexBin()
+	if _, err := exec.LookPath(real); err != nil {
+		t.Skip("rex is not installed")
+	}
+	socket := filepath.Join(dir, "rex.sock")
+	env := e2eEnv(home)
+	serve(t, socket, env, real, "server", "run", "--listen", "unix://"+socket, "--state-dir", filepath.Join(dir, "rex-state"), "--restore=false")
+	return realMux{name: MuxRex, bin: pinned(t, dir, "rex", real, env, "--autostart=false", "-S", "unix://"+socket),
+		newSession: func(label string) []string { return []string{"new", label} }}
+}
+
+var readyRE = regexp.MustCompile(`ready pid=(\d+) cwd=(\S+)`)
+
+func TestMultiplexersEndToEnd(t *testing.T) {
+	if os.Getenv("CONTEXT_DROP_E2E") == "" {
+		t.Skip("set CONTEXT_DROP_E2E=1 (or run `make e2e`) to drive the real tmux, herdr, and rex, each on a server of its own")
+	}
+	for name, start := range map[string]func(t *testing.T, dir, home string) realMux{MuxTmux: startTmux, MuxHerdr: startHerdr, MuxRex: startRex} {
+		t.Run(name, func(t *testing.T) {
+			// A socket's path has to be short, which a test's own temporary folder is not.
+			dir, err := os.MkdirTemp("/tmp", "cdrop-e2e-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			if dir, err = filepath.EvalSymlinks(dir); err != nil {
+				t.Fatal(err)
+			}
+			home, work := filepath.Join(dir, "home"), filepath.Join(dir, "home", "code", "billing")
+			if err := os.MkdirAll(work, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			m := start(t, dir, home)
+
+			// The agent is a command that says where it runs and repeats what it is told.
+			agent := filepath.Join(dir, "agent")
+			if err := os.WriteFile(agent, []byte("#!/bin/sh\necho \"ready pid=$$ cwd=$(pwd -P)\"\nwhile IFS= read -r line; do echo \"got:$line\"; done\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// Only the multiplexer under test is there to be found: the others are never a person's own.
+			vars := map[string]string{"CONTEXT_DROP_CLAUDE_BIN": agent}
+			for _, other := range Multiplexers {
+				vars["CONTEXT_DROP_"+strings.ToUpper(other)+"_BIN"] = filepath.Join(dir, "not-installed")
+			}
+			vars["CONTEXT_DROP_"+strings.ToUpper(m.name)+"_BIN"] = m.bin
+			newEnv := func() (*Env, error) {
+				env, err := NewEnv()
+				if err != nil {
+					return nil, err
+				}
+				env.Home, env.Getenv = home, func(key string) string { return vars[key] }
+				return env, nil
+			}
+			ctx := context.Background()
+			mux := muxes[m.name]
+			sessions := func() []MuxSession {
+				t.Helper()
+				env, _ := newEnv()
+				list, err := Sessions(ctx, env, m.name)
+				if err != nil {
+					t.Fatalf("list the sessions: %v", err)
+				}
+				return list
+			}
+			// in is the name of the session a pane opened in: herdr reports a workspace by its ID.
+			in := func(loc Location) string {
+				t.Helper()
+				for _, s := range sessions() {
+					if s.ID == loc.Session || s.Name == loc.Session {
+						return s.Name
+					}
+				}
+				return "no session (" + loc.Session + ")"
+			}
+			launch := func(label string, at Placement) (Location, error) {
+				t.Helper()
+				res, err := Launch(ctx, newEnv, []Provider{claudeProvider{}}, LaunchOptions{Kind: Claude, Dir: work, Name: label, Mux: m.name, At: at})
+				return res.Location, err
+			}
+			screen := func(loc Location) string {
+				env, _ := newEnv()
+				text, _ := Capture(ctx, env, Session{ID: "e2e", Location: &loc}, 40)
+				return text
+			}
+
+			if got := sessions(); len(got) != 0 {
+				t.Fatalf("a server nothing was started in has sessions %+v", got)
+			}
+
+			// With nowhere to open it, the first agent gets a session called context-drop, and runs there.
+			first, err := launch("first", Placement{})
+			if err != nil {
+				t.Fatalf("start with no session to open in: %v", err)
+			}
+			if got := in(first); got != "context-drop" {
+				t.Errorf("the first agent opened in %q, want a new context-drop", got)
+			}
+			var ready []string
+			eventually(t, "the agent to say it is ready", func() bool {
+				ready = readyRE.FindStringSubmatch(screen(first))
+				return ready != nil
+			})
+			if ready[2] != work {
+				t.Errorf("the agent runs in %s, want %s", ready[2], work)
+			}
+			pid, _ := strconv.Atoi(ready[1])
+
+			// A message typed into its pane reaches it as one line.
+			env, _ := newEnv()
+			if err := typeMessage(ctx, env, Session{ID: "e2e", Location: &first}, "hello  there\nagain"); err != nil {
+				t.Fatalf("type a message: %v", err)
+			}
+			eventually(t, "the agent to get the message", func() bool { return strings.Contains(screen(first), "got:hello") })
+			if text := screen(first); !regexp.MustCompile(`got:hello +there again`).MatchString(text) {
+				t.Errorf("the agent got something else than the one line it was sent:\n%s", text)
+			}
+
+			// The pane is found again from the agent's process alone.
+			procs, err := env.FreshProcs(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := []Session{{ID: "e2e", PID: pid, TTY: procs[pid].TTY}}
+			env, _ = newEnv()
+			Locate(ctx, env, found)
+			if found[0].Location == nil || found[0].Location.Pane != first.Pane {
+				t.Errorf("the agent's process (pid %d) was found in %+v, want pane %s", pid, found[0].Location, first.Pane)
+			}
+
+			// More sessions change nothing: rex itself refuses to choose between several, so this is the
+			// start that failed for every agent the org asked a machine to start in rex.
+			for _, label := range []string{"work", "spare"} {
+				if out, err := exec.Command(m.bin, m.newSession(label)...).CombinedOutput(); err != nil {
+					t.Fatalf("make the session %s: %v: %s", label, err, out)
+				}
+			}
+			second, err := launch("second", Placement{})
+			if err != nil {
+				t.Fatalf("start with several sessions to choose from: %v", err)
+			}
+			if got := in(second); got != "context-drop" {
+				t.Errorf("with several sessions the agent opened in %q, want context-drop", got)
+			}
+			if second.Pane == first.Pane {
+				t.Errorf("the second agent opened in the first one's pane %s", first.Pane)
+			}
+
+			// In rex, a session labelled like the agent's folder is where it belongs.
+			if m.name == MuxRex {
+				if out, err := exec.Command(m.bin, m.newSession("Billing")...).CombinedOutput(); err != nil {
+					t.Fatalf("make the session Billing: %v: %s", err, out)
+				}
+				loc, err := launch("third", Placement{})
+				if err != nil || in(loc) != "Billing" {
+					t.Errorf("an agent started in %s opened in %q (%v), want the session labelled like the folder", work, in(loc), err)
+				}
+			}
+
+			// A session that is named gets the agent, in a pane of its own.
+			named, err := launch("named", Placement{Session: "work"})
+			if err != nil {
+				t.Fatalf("start in the session work: %v", err)
+			}
+			if got := in(named); got != "work" {
+				t.Errorf("an agent started in the session work opened in %q", got)
+			}
+			eventually(t, "the agent in the session work to say it is ready", func() bool { return readyRE.MatchString(screen(named)) })
+
+			// One that does not exist is not made: the caller is told which there are.
+			before := len(sessions())
+			_, err = launch("lost", Placement{Session: "nowhere"})
+			if err == nil || !strings.Contains(err.Error(), `"nowhere"`) || !strings.Contains(err.Error(), "context-drop") || !strings.Contains(err.Error(), "work") {
+				t.Errorf("start in a session that does not exist: %v, want it refused with the sessions there are", err)
+			}
+			if after := len(sessions()); after != before {
+				t.Errorf("a start in a session that does not exist left %d sessions where there were %d", after, before)
+			}
+
+			// Closing the pane ends the agent in it, and no other.
+			env, _ = newEnv()
+			if err := mux.close(ctx, env, first); err != nil {
+				t.Fatalf("close the first agent's pane: %v", err)
+			}
+			eventually(t, "the first agent to end", func() bool {
+				procs, err := env.FreshProcs(ctx)
+				_, alive := procs[pid]
+				return err == nil && !alive
+			})
+			if text := screen(named); !readyRE.MatchString(text) {
+				t.Errorf("closing one agent's pane took another's with it; its pane now shows:\n%s", fmt.Sprint(text))
+			}
+		})
+	}
+}

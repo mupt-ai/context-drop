@@ -78,7 +78,8 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
-| `start_agent(machine, harness, prompt, cwd, name)`, `stop_agent(id, force)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
+| `start_agent(machine, harness, prompt, cwd, session, name)`, `stop_agent(id, force)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
+| `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
 | `bash`, `read`, `write`, `edit` | Its computer |
@@ -103,9 +104,11 @@ cdrop agent create ops --start-here             # make it, and let it start agen
 
 **Where.** The machine's daemon starts an agent for it only in a folder named for it, or below one; a folder that leads out of them through a symlink is refused. `start_agent` with no folder starts in the first. An agent let in with no folders of its own (by `org`, or on setup's page) starts agents in the folders the machine shares (`cdrop share DIR`), and nowhere on a machine that shares none.
 
-**How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The persistent agent chooses the harness, the folder, and the prompt, never the command line. Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
+**How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The persistent agent chooses the harness, the folder, and the prompt, never the multiplexer or the command line. Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
 
-It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent` takes the tools away.
+**In which session.** The agent opens in a new window (a tab in herdr) of one of the multiplexer's sessions, and types into nothing that is already there. The persistent agent may name the session, by its label or ID: `list_sessions` gives a machine's, to an agent that machine lets start agents and to nobody else, and a session that does not exist is refused with the names of the ones that do, never made. Sessions that share a label are listed with their IDs, which tell them apart. With none named the machine picks, as [`cdrop start`](/cli#cdrop-start-agent---cwd-dir---in-tmuxherdrrexdesktopt3conductor---session-s---window-w---pane-p---name-name---command-cmd---prompt-text---wait---trust---share----agent_args) does: in Rex, the session labelled like the folder the agent starts in (or a folder above it, or its git worktree's repository), else the session `context-drop`; in tmux, `context-drop`; both made when missing. Either way `start_agent` answers with the session the agent opened in.
+
+It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent,list_sessions` takes the tools away.
 
 ## Commands
 

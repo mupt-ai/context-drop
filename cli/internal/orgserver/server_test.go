@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -438,7 +439,11 @@ func (f *startingMachine) Start(_ context.Context, in pool.LocalStart) (pool.Sta
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, in)
-	return pool.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1"}, nil
+	return pool.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1", Session: in.Session}, nil
+}
+
+func (f *startingMachine) Sessions(context.Context, pool.LocalSessions) (pool.SessionsResult, error) {
+	return pool.SessionsResult{Mux: "tmux", Sessions: []agents.MuxSession{{Name: "evals", ID: "$0"}, {Name: "context-drop", ID: "$1"}}}, nil
 }
 
 func (f *startingMachine) starts() int {

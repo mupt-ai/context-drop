@@ -32,6 +32,10 @@ jobs:
       - run: make coverage test
         working-directory: cli
 
+      - name: Multiplexers end to end (tmux)
+        run: sudo apt-get install -y --no-install-recommends tmux && make e2e
+        working-directory: cli
+
       - name: Org server against Postgres
         run: go test -race -count=1 ./internal/orgserver ./internal/mods
         working-directory: cli

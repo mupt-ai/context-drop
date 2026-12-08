@@ -206,6 +206,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	res := LaunchResult{Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
 	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, opts.Name, argv)
 	res.Pane = res.Location.Pane
+	if err != nil && opts.At.Session != "" && res.Pane == "" {
+		err = noSuchSession(ctx, env, mux, opts.Mux, opts.At.Session, err)
+	}
 	if err != nil || opts.Timeout <= 0 {
 		return res, err
 	}

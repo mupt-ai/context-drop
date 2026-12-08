@@ -45,6 +45,24 @@ func (tmuxMux) open(ctx context.Context, env *Env, at Placement, dir, label stri
 	return loc, nil
 }
 
+// sessions lists tmux's sessions. With no server running there are none.
+func (tmuxMux) sessions(ctx context.Context, env *Env) ([]MuxSession, error) {
+	out, err := env.Run(ctx, nil, env.Bin("tmux"), "list-sessions", "-F", "#{session_name}\t#{session_id}")
+	if err != nil {
+		if msg := err.Error(); strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var sessions []MuxSession
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if name, id, _ := strings.Cut(line, "\t"); name != "" {
+			sessions = append(sessions, MuxSession{Name: name, ID: id})
+		}
+	}
+	return sessions, nil
+}
+
 // tmuxTarget turns a placement into a tmux target: a pane ID or full target
 // is used as is, otherwise "SESSION:WINDOW.PANE" with the parts given.
 func tmuxTarget(at Placement) string {

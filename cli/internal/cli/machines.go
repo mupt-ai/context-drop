@@ -2,12 +2,17 @@ package cli
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
@@ -20,7 +25,8 @@ func newMachinesCommand() *cobra.Command {
 		Long: "List the machines in this machine's org: whether each is connected, how many agents it shares, whose\n" +
 			"messages it accepts (its daemon's --accept; - when it has not said), whether `cdrop start --machine` from\n" +
 			"this machine would start an agent on it (its daemon's --allow-start; no when it has not said), who added\n" +
-			"it, when it joined, and when it last reported. `machines rm NAME` takes one out of the org.",
+			"it, when it joined, and when it last reported. `machines rm NAME` takes one out of the org, and\n" +
+			"`machines sessions [NAME]` lists the multiplexer sessions `cdrop start --session` can name on one.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := orgMembership()
@@ -61,8 +67,96 @@ func newMachinesCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the machines as JSON")
-	cmd.AddCommand(newMachinesRemoveCommand())
+	cmd.AddCommand(newMachinesRemoveCommand(), newMachinesSessionsCommand())
 	return cmd
+}
+
+func newMachinesSessionsCommand() *cobra.Command {
+	var in string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "sessions [MACHINE]",
+		Short: "List the multiplexer sessions an agent can be started in",
+		Long: "List the sessions of the multiplexer a machine starts agents in (tmux or rex sessions, herdr workspaces):\n" +
+			"the places `cdrop start --session` opens a new window in. They are not agent sessions, which `cdrop list`\n" +
+			"shows. With no MACHINE it is this one. Another machine answers only if it lets this one start agents on\n" +
+			"it (its --allow-start), and lists the multiplexer its own launch_in names.\n\n" +
+			"--in names another multiplexer than the one agents start in. It also says where an agent opens when\n" +
+			"`cdrop start` names no session.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, machine, err := machineSessions(cmd.Context(), args, in)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			return writeSessions(cmd.OutOrStdout(), machine, res)
+		},
+	}
+	cmd.Flags().StringVar(&in, "in", "", "the multiplexer whose sessions to list: tmux, herdr, or rex (default: the one agents start in)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the multiplexer and its sessions as JSON")
+	return cmd
+}
+
+// writeSessions prints a machine's sessions and how a start reaches them. A start opens an agent there
+// with nothing more said only when it is where the machine starts agents: sessions listed with --in, or on
+// a machine that starts Claude Code and Codex in an app, take --in.
+func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error {
+	word, start, with := agents.SessionWord(res.Mux), "cdrop start", "With no --session"
+	head := fmt.Sprintf("%s starts agents in %s", machine, res.Mux)
+	if app := agents.LaunchApp(res.StartsIn); app != "" {
+		label := agents.AppLabel(app)
+		if app == agents.MuxDesktop {
+			label = "their desktop apps"
+		}
+		head = fmt.Sprintf("%s starts claude and codex in %s, with no sessions to name, and other agents in %s", machine, label, res.Mux)
+		start, with = "cdrop start --in "+res.Mux, "With --in "+res.Mux+" and no --session"
+	} else if res.StartsIn != "" && res.StartsIn != res.Mux {
+		head = fmt.Sprintf("%s starts agents in %s; with --in %s they open in %s", machine, res.StartsIn, res.Mux, res.Mux)
+		start, with = "cdrop start --in "+res.Mux, "With --in "+res.Mux+" and no --session"
+	}
+	if len(res.Sessions) == 0 {
+		fmt.Fprintf(out, "%s, which has no %ss yet.\n", head, word)
+	} else {
+		fmt.Fprintf(out, "%s. Its %ss:\n", head, word)
+		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		for _, s := range res.Sessions {
+			fmt.Fprintf(w, "  %s\t%s\n", firstNonEmptyString(s.Name, "-"), s.ID)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "`%s --session NAME` opens the agent in a new window of one; an ID names one whose name repeats.\n", start)
+	}
+	_, err := fmt.Fprintf(out, "%s, `%s` opens it in %s.\n", with, start, agents.DefaultPlace(res.Mux))
+	return err
+}
+
+// machineSessions lists the sessions of the multiplexer a machine starts agents in: this machine's from
+// here, as `cdrop start` would find them, and another's through the org. It returns the machine's name.
+func machineSessions(ctx context.Context, args []string, in string) (pool.SessionsResult, string, error) {
+	local := pool.Machine{Name: "this machine"}
+	if m, err := orgMembership(); err == nil {
+		local.Name = m.Machine
+		if len(args) == 1 && args[0] != m.Machine {
+			res, err := (pool.Client{Membership: m}).Sessions(ctx, pool.SessionsRequest{Machine: args[0], In: in})
+			if errors.Is(err, pool.ErrUnsupported) {
+				return res, args[0], fmt.Errorf("the org's server runs a cdrop that cannot list a machine's sessions: update it")
+			}
+			return res, args[0], err
+		}
+	} else if len(args) == 1 {
+		return pool.SessionsResult{}, args[0], err
+	}
+	cfg, err := config.LoadCLIConfig()
+	if err != nil {
+		return pool.SessionsResult{}, local.Name, err
+	}
+	local.NewEnv, local.LaunchIn = newEnv, cfg.LaunchIn
+	res, err := local.Sessions(ctx, pool.LocalSessions{In: in})
+	return res, local.Name, err
 }
 
 // joinedOn is the day a machine joined, with the year when it was not this one.

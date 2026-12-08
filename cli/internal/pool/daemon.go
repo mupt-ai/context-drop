@@ -212,6 +212,16 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot stop agents")
 		}
 		return stopper.Stop(ctx, in)
+	case CallSessions:
+		var in LocalSessions
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		lister, ok := local.(SessionLister)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine's Context Drop cannot list its sessions")
+		}
+		return lister.Sessions(ctx, in)
 	}
 	return nil, Errorf("unsupported", "this machine's Context Drop does not support %q; update it", name)
 }

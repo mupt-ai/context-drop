@@ -48,7 +48,8 @@ type StartOptions struct {
 	// Command is the command line that starts the agent instead of its bare executable; "{agent}"
 	// becomes the agent's name, so "dari {agent}" runs `dari claude`.
 	Command string `json:"command,omitempty"`
-	// Session, Window, and Pane name where in the multiplexer to open it (agents.Placement).
+	// Session, Window, and Pane name where in the multiplexer to open it (agents.Placement). With none
+	// named the machine picks the session (agents.DefaultPlace).
 	Session string `json:"session,omitempty"`
 	Window  string `json:"window,omitempty"`
 	Pane    string `json:"pane,omitempty"`
@@ -115,6 +116,9 @@ type StartResult struct {
 	Status string `json:"status"`
 	Mux    string `json:"mux,omitempty"`
 	Pane   string `json:"pane,omitempty"`
+	// Session is the multiplexer session the pane opened in (herdr: its workspace), by its name: the one
+	// asked for, or the one the machine picked. A machine from before it leaves it out.
+	Session string `json:"session,omitempty"`
 	// Sent says whether the prompt was delivered.
 	Sent bool `json:"sent,omitempty"`
 	// Applied names the StartOptions the agent was started with (StartOptions.Names). A machine or
@@ -375,7 +379,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
-	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Applied: in.Names()}
+	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
 	if err != nil {
 		// The pane may be open all the same; say where, as below.
 		e := Errorf("start_failed", "%v", err)

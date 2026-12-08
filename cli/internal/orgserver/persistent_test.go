@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,7 +57,8 @@ var (
 	threadRE  = regexp.MustCompile(`(?m)^thread: (\S+)$`)
 	fromAgent = regexp.MustCompile(`From agent (\S+)\.`)
 	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
-	startRE   = regexp.MustCompile(`^start (\S+) on (\S+): (.*)$`)
+	startRE   = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?: (.*)$`)
+	listRE    = regexp.MustCompile(`^sessions on (\S+)$`)
 )
 
 // entry is what the stand-in keeps in the persistent agent's log, and what the worker reads out of it.
@@ -256,7 +258,12 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		name, args = "message_slack", map[string]any{"to": m[1], "text": m[2]}
 	case startRE.MatchString(said):
 		m := startRE.FindStringSubmatch(said)
-		name, args = "start_agent", map[string]any{"harness": m[1], "machine": m[2], "prompt": m[3]}
+		name, args = "start_agent", map[string]any{"harness": m[1], "machine": m[2], "prompt": m[4]}
+		if m[3] != "" {
+			args["session"] = m[3]
+		}
+	case listRE.MatchString(said):
+		name, args = "list_sessions", map[string]any{"machine": listRE.FindStringSubmatch(said)[1]}
 	case said == "list agents":
 		name = "list_agents"
 	case channelRE.MatchString(text):
@@ -1109,6 +1116,31 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 		got.Dir != "/work" || !got.Unattended {
 		t.Fatalf("desk was asked to start %+v, want it from agent-ops, answering to %s, started the machine's own way in the folder it gave ops, asking nobody", got, ops)
 	}
+	// Which of the machine's sessions the agent opens in is the one thing of how it starts that ops may
+	// choose, and it is told where the agent opened. A machine tells its sessions only to whom it lets
+	// start agents on it.
+	send("sessions on desk")
+	if got := said(t, o.c, ops, "desk starts agents in"); !strings.Contains(got, "Its sessions: evals, context-drop.") || !strings.Contains(got, "start_agent's session") {
+		t.Fatalf("asked for desk's sessions, ops was told %q, want their names and how to pick one", got)
+	}
+	send("sessions on devbox")
+	waitFor(t, "devbox to keep its sessions from ops, which it does not let start agents", func() bool {
+		res, err := o.c.Read(ctx, ops, pool.ReadOptions{})
+		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool {
+			return strings.HasPrefix(e.Text, "tool list_sessions:") && strings.Contains(e.Text, "devbox does not let agent-ops start agents on it")
+		})
+	})
+	send("start claude on desk in evals: triage the flaky test")
+	waitFor(t, "the agent on desk in the session ops named", func() bool { return desk.starts() == 2 })
+	desk.mu.Lock()
+	got = desk.started[1]
+	desk.mu.Unlock()
+	if !reflect.DeepEqual(got.StartOptions, pool.StartOptions{Session: "evals"}) || got.Dir != "/work" || !got.Unattended {
+		t.Fatalf("desk was asked to start %+v, want only the session evals named, in the folder it gave ops, asking nobody", got)
+	}
+	if reply := said(t, o.c, ops, "Started desk/cc-0000000a in"); !strings.Contains(reply, "in the tmux session evals.") {
+		t.Fatalf("ops was told %q, want where the agent opened", reply)
+	}
 	// Kept to the laptop, it does not ask desk at all.
 	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Machines: []string{"laptop"}}, nil); err != nil {
 		t.Fatal(err)
@@ -1118,7 +1150,7 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 		res, err := o.c.Read(ctx, ops, pool.ReadOptions{})
 		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "ops was not given machine desk") })
 	})
-	if desk.starts() != 1 || devbox.starts() != 0 {
-		t.Fatalf("desk started %d agents and devbox %d, want 1 and 0", desk.starts(), devbox.starts())
+	if desk.starts() != 2 || devbox.starts() != 0 {
+		t.Fatalf("desk started %d agents and devbox %d, want 2 and 0", desk.starts(), devbox.starts())
 	}
 }

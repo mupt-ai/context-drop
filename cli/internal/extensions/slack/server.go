@@ -1237,10 +1237,6 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		if perr == nil && results[i].queued {
 			queued++
 		}
-		if perr == nil {
-			// It may answer where it was asked, once the message is its own.
-			e.host.Reached(org, id, ev.Channel)
-		}
 		switch {
 		case perr == nil:
 		case perr.Code == "not_found":
@@ -1470,6 +1466,9 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	handOff(dctx)
+	// It may answer where it was asked. That is so before the message is handed over: a persistent agent
+	// can be answering before the hand-over returns, and its answer must not be refused.
+	e.host.Reached(org, id, ev.Channel)
 	return true, e.host.DeliverWatched(dctx, org, id, text, who, watch)
 }
 
