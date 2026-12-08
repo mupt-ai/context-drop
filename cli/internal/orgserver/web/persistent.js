@@ -606,16 +606,22 @@
       } }, "Install in " + s.title, icon("out")) : null);
   }
 
+  // hearsThrough is what must be in a channel for an agent to hear it: its own bot once that is installed,
+  // and until then the org's app, which hears for every agent with no bot of its own.
+  const hearsThrough = (s) => (s.apps.find((x) => x.installed) || { name: "the Org's App" }).name;
+
   // untagged is whether an agent hears what people say in its channels without tagging anyone: as a status,
-  // and the next thing to do where something is missing. It takes the org's say (auto mode, and a model to
-  // tell what is the agent's business), a prompt to weigh messages against, leave to read, and channels.
+  // and the next thing to do where something is missing. It takes the org's say (connected, in auto mode,
+  // with a model to tell what is the agent's business), a prompt to weigh messages against, its tool to
+  // read Slack, and channels. Slack sends a channel's messages only to what is in the channel, which is
+  // said beside it once it hears.
   function untagged(a, s, given) {
     const go = (tab, words) => (a.can_edit ? el("a", { class: "btn outline sm", href: href(a.name, tab) }, words) : null);
     if (!s.overhears) return [status("offline", s.overhear_off || "Off"), s.overhear_setup ? copyRow(s.overhear_setup) : null];
     if (!(a.prompt || "").trim()) return [status("offline", "Needs a Prompt"), go("prompt", "Prompt")];
-    if (!a.tools.includes("read_" + s.kind)) return [status("offline", s.title + " Read Access Needed"), go("permissions", "Permissions")];
+    if (!a.tools.includes("read_" + s.kind)) return [status("offline", "Read " + s.title + " Tool Off"), go("permissions", "Permissions")];
     if (!given.length) return [status("offline", "Needs a Channel")];
-    return [status("online", "Heard When Relevant")];
+    return [status("online", "Heard When Relevant"), el("span", { class: "pa-faint" }, "Where " + hearsThrough(s) + " Is a Member")];
   }
 
   // channels are the places an agent posts in and reads beside wherever it is messaged: none, every one,
@@ -626,7 +632,7 @@
     const picked = every ? [] : given;
     const where = s.kind + "/channels";
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "", "data-error": where });
-    const tip = "Beside answering wherever it is messaged, " + a.name + " posts in and reads the channels it is given. It hears a message there that tags nobody when the org is in auto mode and the message is its business by its prompt; its bot, or the org's app, must be in the channel.";
+    const tip = "Beside answering wherever it is messaged, " + a.name + " posts in and reads the channels it is given.";
     // Changes go in one at a time, each made to the channels the one before left, so two made quickly both
     // stay. Those are the card's own once it is drawn from a load that started after the last was saved.
     const save = (control, next) => {
@@ -646,8 +652,11 @@
       return q.last;
     };
     const name = (c) => c.replace(/^#/, "");
+    const through = hearsThrough(s);
     const heard = row("Untagged Messages", untagged(a, s, given),
-      "Messages in its channels that tag nobody. Mentions and DMs don't need any of this.");
+      "A message in one of its channels that tags nobody reaches it when the org's " + s.title + " is in auto mode and a model finds it is its business by its prompt. " +
+      s.title + " sends it only to apps in the channel: " + (through === "the Org's App" ? "the org's app, which hears for agents with no bot of their own" : "its bot, " + through) +
+      ", must be a member of each one. Its Read tool for " + s.title + " in Permissions must be on too. Mentions and DMs don't need any of this.");
     heard.classList.add("pa-heard");
     const rows = every
       ? [el("div", { class: "pa-row pa-channel" }, el("span", { class: "pa-channel-name" }, icon("hash"), "Every Channel"))]
