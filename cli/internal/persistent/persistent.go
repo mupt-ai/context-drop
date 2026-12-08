@@ -229,8 +229,9 @@ func (e *Ext) Reached(org, agent, channel string) {
 }
 
 // Listeners implements extensions.Overhearer: a persistent agent may hear what people say in the channels it
-// was given and may read, when it has a prompt to say what is relevant to it. One that hears only its
-// person hears only them.
+// was given and may read, when it has a prompt to say what is relevant to it. What its own bot heard, in a
+// channel someone invited the bot to, only it may hear, whether or not it was given the channel. One that
+// hears only its person hears only them.
 func (e *Ext) Listeners(org string, from extensions.Sender) []extensions.Listener {
 	if !e.ready || from.Channel == "" {
 		return nil
@@ -238,7 +239,9 @@ func (e *Ext) Listeners(org string, from extensions.Sender) []extensions.Listene
 	st := e.recent(org)
 	names := make([]string, 0, len(st.Agents))
 	for n := range st.Agents {
-		names = append(names, n)
+		if from.Invited == "" || from.Invited == AgentID(org, n) {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	var out []extensions.Listener
@@ -246,7 +249,7 @@ func (e *Ext) Listeners(org string, from extensions.Sender) []extensions.Listene
 		c := st.Agents[n]
 		switch {
 		case strings.TrimSpace(c.Prompt) == "", !c.has("read_slack"):
-		case !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
+		case from.Invited == "" && !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
 		case c.People == PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
 		default:
 			out = append(out, extensions.Listener{Agent: AgentID(org, n), Name: n, Prompt: c.Prompt})
@@ -269,7 +272,8 @@ func (e *Ext) AsApp(org, agent string) bool {
 }
 
 // MayReach implements extensions.Limiter: a persistent agent posts in and reads only the channels it was given,
-// the conversations people reached it in, and DMs with the people it may message.
+// the conversations people reached it in, and DMs with the people it may message, and posts in the thread
+// under a message its own bot overheard.
 func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 	if !e.ready || !pool.IsAgentMachine(machine) || r.Kind != "slack" {
 		return nil
@@ -287,6 +291,8 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 	case !c.has(tool):
 		return fmt.Errorf("%s was not given %s", name, tool)
 	case slices.Contains(c.Channels, All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
+		return nil
+	case r.Overheard && !r.Read:
 		return nil
 	case r.User != "" && c.People == PeopleOrg:
 		return nil

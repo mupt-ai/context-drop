@@ -2,15 +2,16 @@ package slack
 
 // Who hears what is said on Slack works like Slack's own notifications. An agent hears a DM to it, a
 // mention of it, and every reply in a thread it is in, from people and from the other agents there.
-// What nobody addressed to anyone in a channel stays there to be read, except that in auto mode a
-// persistent agent hears it in the channels it was given when a small model finds it relevant to what
-// the agent was told to do.
+// What nobody addressed to anyone in a channel stays there to be read, except that a persistent agent
+// hears it when a small model finds it relevant to what the agent was told to do: in a channel someone
+// invited the agent's own bot to, or, through the org's app in auto mode, in a channel it was given.
 
 import (
 	"context"
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,24 +53,34 @@ func (e *Ext) elsewhere(ctx context.Context, cl Client, org, text, self string) 
 
 // ── channels: what a persistent agent overhears ────────────────────────────
 
-// overhear hands a channel message nobody addressed to anyone to the persistent agents that may hear the
-// channel, when the org is in auto mode and the model finds it relevant to what each was told to do.
-// only, when set, is the one agent that may hear it, the agent of the bot whose event this is; the org's
-// app hears for the agents that have no bot of their own, since one with a bot hears what its bot is in.
-func (e *Ext) overhear(ctx context.Context, org string, cl Client, inst Workspace, ev event, only string) {
-	if modeOf(inst) != ModeAuto || e.Relevant == nil || strings.TrimSpace(ev.Text) == "" || len(mentions(ev.Text)) > 0 {
+// maxOverheard is how old a message may be when it is overheard: one Slack sends again much later, after
+// the server was away, is no longer news to interrupt an agent with.
+const maxOverheard = 10 * time.Minute
+
+// overhear hands a channel message nobody addressed to anyone to the persistent agents that may hear it,
+// when the model finds it relevant to what each was told to do. bot, when set, is the agent's own bot
+// whose event this is: the agent alone may hear it, the bot having been invited to the channel, and it
+// may answer in a thread under the message and nowhere else it was not given. The org's app hears for the
+// agents that were given the channel and have no bot of their own, since one with a bot hears what its
+// bot is in.
+func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot *Bot) {
+	if e.Relevant == nil || strings.TrimSpace(ev.Text) == "" || len(mentions(ev.Text)) > 0 || stale(ev.TS, maxOverheard) {
 		return
 	}
 	member, ok := e.Member(org, ev.User)
-	if !ok && inst.Restricted {
+	if !ok && e.restricted(org) {
 		return
 	}
+	from := extensions.Sender{Machine: member.AddedBy, Channel: ev.Channel}
+	if bot != nil {
+		from.Invited = bot.Agent
+	}
 	var listeners []extensions.Listener
-	for _, l := range e.host.Listeners(org, extensions.Sender{Machine: member.AddedBy, Channel: ev.Channel}) {
-		if only != "" && l.Agent != only {
+	for _, l := range e.host.Listeners(org, from) {
+		if bot != nil && l.Agent != bot.Agent {
 			continue
 		}
-		if _, _, hasBot := e.botFor(org, l.Agent); only == "" && hasBot {
+		if _, _, hasBot := e.botFor(org, l.Agent); bot == nil && hasBot {
 			continue
 		}
 		listeners = append(listeners, l)
@@ -95,12 +106,27 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, inst Workspac
 			if !hear {
 				return
 			}
+			if bot != nil {
+				// Its bot is in the thread under the message from now on: replies there reach the agent, and it
+				// may answer there, though the channel itself stays as given.
+				if err := e.overheardRoute(org, bot.AppID, ev.Channel, ev.TS, l.Agent); err != nil {
+					e.host.Log().Warn("slack bot route", "err", err)
+					return
+				}
+			}
 			if perr := e.host.Deliver(ctx, org, l.Agent, overheardText(member, ev), member.Name+" on Slack"); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 			}
 		}()
 	}
 	wg.Wait()
+}
+
+// stale says a Slack timestamp is older than d, or not one.
+func stale(ts string, d time.Duration) bool {
+	sec, _, _ := strings.Cut(ts, ".")
+	n, err := strconv.ParseInt(sec, 10, 64)
+	return err != nil || time.Since(time.Unix(n, 0)) > d
 }
 
 // overheardText is a channel message as a persistent agent that overheard it gets it: with what its

@@ -50,6 +50,10 @@ type Route struct {
 	At      time.Time `json:"at"`
 	// App is set for a thread a bot is in: replies there reach the bot's agent through the bot.
 	App string `json:"app,omitempty"`
+	// Overheard is set for a thread a bot is in because its agent overheard the message at its top: the agent
+	// may answer there, and replies there reach it, but they do not give it the channel as a message said to
+	// it does.
+	Overheard bool `json:"overheard,omitempty"`
 }
 
 // OrgApp is a Slack app an org made for itself with `slack setup`, so it has its own name and picture.

@@ -1033,7 +1033,9 @@ type envelope struct {
 	TeamID    string `json:"team_id"`
 	APIAppID  string `json:"api_app_id"`
 	EventID   string `json:"event_id"`
-	Event     event  `json:"event"`
+	// ExtShared is set for an event in a channel shared with another organization (Slack Connect).
+	ExtShared bool  `json:"is_ext_shared_channel"`
+	Event     event `json:"event"`
 }
 
 // verified checks a request from Slack's Events API against an app's signing secrets and answers it.
@@ -1136,9 +1138,9 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	if len(agents) == 0 && !dm && !mentioned {
 		// A channel message no agent is waiting on, and not said to the app: pull only, unless a persistent
-		// agent overhears it.
-		if !threaded {
-			e.overhear(ctx, org, cl, inst, ev, "")
+		// agent given the channel overhears it, which through the org's app is in auto mode.
+		if !threaded && modeOf(inst) == ModeAuto {
+			e.overhear(ctx, org, cl, ev, nil)
 		}
 		return
 	}

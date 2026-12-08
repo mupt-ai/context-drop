@@ -354,6 +354,12 @@ func fakeWorkerOf(t *testing.T, ext *persistent.Ext) *fakeWorker {
 
 func staffedOrg(t *testing.T, exts ...*persistent.Ext) *staffed {
 	t.Helper()
+	return newStaffed(t, true, exts...)
+}
+
+// newStaffed is staffedOrg, with the org's app installed in the workspace only when installed is set.
+func newStaffed(t *testing.T, installed bool, exts ...*persistent.Ext) *staffed {
+	t.Helper()
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
 	t.Cleanup(api.Close)
@@ -364,8 +370,10 @@ func staffedOrg(t *testing.T, exts ...*persistent.Ext) *staffed {
 		ch = exts[0]
 	}
 	o := newOrg(t, ext, ch)
-	if err := ext.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-		t.Fatal(err)
+	if installed {
+		if err := ext.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
