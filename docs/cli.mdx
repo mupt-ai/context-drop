@@ -153,7 +153,7 @@ In the console, an owner removes any machine and a member the ones they added.
 
 An org started with `init` has no people in it, and its machines change it freely. Once the org has an owner (the first person to open its console with `cdrop web`, or whoever created it there), these changes from a machine need an owner's approval:
 
-- connecting or disconnecting Slack or Linear (`slack setup`, `slack install`, `slack uninstall`, `linear install`, `linear uninstall`);
+- connecting or disconnecting Slack or Linear (`slack setup`, `slack disconnect`, `linear install`, `linear uninstall`);
 - making, changing, or removing the org's persistent agents (`agent create`, `edit`, `remove`); a personal one is its person's to change, with no approval;
 - deploying a mod (`deploy`);
 - removing a machine that chose whose messages it takes (`machines rm` of an `--accept mine` or `none` machine that is not its owner's).

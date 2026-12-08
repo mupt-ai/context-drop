@@ -578,6 +578,10 @@ func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
 	if err := e.withBot(c.Org, b.AppID, func(b *Bot) error { b.Archived, b.Agent, b.EndedSaid = false, agent, nil; return nil }); err != nil {
 		return err
 	}
+	if agent == b.Agent {
+		// Brought back for the agent it had: its conversations are still its own.
+		return nil
+	}
 	// Conversations the old session had through this bot no longer reach it.
 	return e.update(c.Org, func(st *state) error {
 		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == b.AppID })
@@ -865,7 +869,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	member, linked := e.Member(org, ev.User)
 	if e.restricted(org) && !linked {
-		notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack allow @you`.")
+		notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack access allow @you`.")
 		return
 	}
 	if !linked {
