@@ -289,6 +289,10 @@ func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopActio
 	if s.Subagent {
 		return action, fmt.Errorf("%s is a subagent; stop its parent %s instead", s.ID, s.ParentID)
 	}
+	if s.Agent == Devin {
+		how, err := stopDevin(ctx, env, s)
+		return StopAction{How: how}, err
+	}
 	if asleep(s) {
 		// Nothing runs it; all Context Drop holds is the way to wake it.
 		if err := env.forgetThread(s.ID); err != nil {

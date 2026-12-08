@@ -172,7 +172,7 @@ var agyOneShot = []string{"-p", "--print", "--prompt", "-i", "--prompt-interacti
 // session exists, or it reads its arguments another way.
 func PromptAtLaunch(kind string, args []string) bool {
 	switch kind {
-	case OpenCode:
+	case OpenCode, Devin:
 		return true
 	case Codex:
 		return len(args) == 0 || !slices.Contains(codexCommands, args[0])
@@ -202,6 +202,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	env, err := newEnv()
 	if err != nil {
 		return LaunchResult{}, err
+	}
+	if opts.Kind == Devin {
+		return launchDevin(ctx, env, opts)
 	}
 	if opts.Mux == "" {
 		if opts.Mux, err = DefaultMux(env); err != nil {
