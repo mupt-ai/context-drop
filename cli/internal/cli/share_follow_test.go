@@ -19,9 +19,17 @@ import (
 // process a new session: what /clear does. It returns the session's ID.
 func (f *fakeMachine) claude(t *testing.T, pid int, native, cwd string) string {
 	t.Helper()
+	return f.claudeUnder(t, pid, 1, native, cwd)
+}
+
+// claudeUnder is claude as a child of process parent, such as the `cdrop claude` that started it. The
+// process has its parent from the moment it is listed, as a real one does: a look in between would
+// see it under no one.
+func (f *fakeMachine) claudeUnder(t *testing.T, pid, parent int, native, cwd string) string {
+	t.Helper()
 	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
 	f.mu.Lock()
-	f.procs[pid] = agents.Process{PID: pid, PPID: 1, TTY: fmt.Sprintf("/dev/ttys%03d", pid), Command: "claude", Start: start}
+	f.procs[pid] = agents.Process{PID: pid, PPID: parent, TTY: fmt.Sprintf("/dev/ttys%03d", pid), Command: "claude", Start: start}
 	f.cwds[pid] = cwd
 	f.mu.Unlock()
 	reg, _ := json.Marshal(map[string]any{"pid": pid, "sessionId": native, "cwd": cwd, "status": "idle", "startedAt": start.UnixMilli()})

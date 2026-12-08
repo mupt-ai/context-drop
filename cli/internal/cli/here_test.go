@@ -53,20 +53,10 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 	f.mu.Unlock()
 	var first string
 	argv := agentRuns(t, 0, func() {
-		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		org.lists("laptop", "laptop/"+first)
 		// /clear while it runs: still the same agent.
-		second := f.claude(t, 51, "22222222-bbbb", "/work/app")
-		f.mu.Lock()
-		p = f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		second := f.claudeUnder(t, 51, 900, "22222222-bbbb", "/work/app")
 		org.lists("laptop", "laptop/"+second)
 	})
 
@@ -626,12 +616,7 @@ func TestAHarnessIsStartedThroughAnotherProgram(t *testing.T) {
 	f.mu.Unlock()
 	var session string
 	agentRuns(t, 0, func() {
-		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 901
-		f.procs[51] = p
-		f.mu.Unlock()
+		session = f.claudeUnder(t, 51, 901, "11111111-aaaa", "/work/app")
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), session) {
 				return
@@ -734,12 +719,7 @@ func TestAHarnessStartedHereAddsItsSessionWithoutWaitingForTheDaemon(t *testing.
 	f.mu.Unlock()
 	var session string
 	agentRuns(t, 0, func() {
-		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		session = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		// The agent answers and exits; no daemon scans in that time.
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), session) {
@@ -775,12 +755,7 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 	f.mu.Unlock()
 	var first, next string
 	agentRuns(t, 0, func() {
-		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		waitFor := func(id string) bool {
 			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 				if slices.Contains(pool.AddedIDs(home)(), id) {
@@ -802,12 +777,7 @@ func TestAHarnessStartedHereSharesNothingMoreOnceItsSessionIsTakenOff(t *testing
 			t.Error(err)
 		}
 		// Then a /clear: the same agent, a new session.
-		next = f.claude(t, 51, "22222222-bbbb", "/work/app")
-		f.mu.Lock()
-		p = f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		next = f.claudeUnder(t, 51, 900, "22222222-bbbb", "/work/app")
 		if waitFor(next) {
 			t.Errorf("%s was shared after %s was taken off", next, first)
 		}
@@ -842,13 +812,7 @@ func launchedClaude(t *testing.T, gap time.Duration) (f *fakeMachine, home strin
 	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
 	return f, home, func(native string) string {
-		id := f.claude(t, 51, native, "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
-		return id
+		return f.claudeUnder(t, 51, 900, native, "/work/app")
 	}
 }
 
@@ -946,12 +910,7 @@ func TestAHarnessStartedHereIsSharedWhenADaemonDropsItsEntry(t *testing.T) {
 		}
 		// No check that the entry is gone: the launcher writes it back at its next look, which can come
 		// before any check here.
-		session = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
+		session = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), session) {
 				return
@@ -1122,13 +1081,6 @@ func runHereWithClear(t *testing.T, atTerminal bool) (first, second, stderr stri
 	f.mu.Lock()
 	f.procs[900] = agents.Process{PID: 900, PPID: 1, Command: "context-drop claude", Start: time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)}
 	f.mu.Unlock()
-	under := func() {
-		f.mu.Lock()
-		p := f.procs[51]
-		p.PPID = 900
-		f.procs[51] = p
-		f.mu.Unlock()
-	}
 	waitAdded := func(id string) {
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(pool.AddedIDs(home)(), id) {
@@ -1138,11 +1090,9 @@ func runHereWithClear(t *testing.T, atTerminal bool) (first, second, stderr stri
 		t.Errorf("%s was not added: %v", id, pool.AddedIDs(home)())
 	}
 	agentRuns(t, 0, func() {
-		first = f.claude(t, 51, "11111111-aaaa", "/work/app")
-		under()
+		first = f.claudeUnder(t, 51, 900, "11111111-aaaa", "/work/app")
 		waitAdded(first)
-		second = f.claude(t, 51, "22222222-bbbb", "/work/app") // /clear
-		under()
+		second = f.claudeUnder(t, 51, 900, "22222222-bbbb", "/work/app") // /clear
 		waitAdded(second)
 	})
 	_, stderr, err := executeRoot(t, "claude")

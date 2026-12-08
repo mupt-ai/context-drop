@@ -205,7 +205,7 @@ func (e *Ext) Front(org string, from extensions.Sender) (string, bool) {
 }
 
 // Reached implements extensions.Fronter: a persistent agent may answer where it was asked, whatever channels it was
-// given. This is told only of messages that were delivered to it, never of ones the app turned away.
+// given. This is told as a message is handed to it, before it can answer, and never of ones the app turned away.
 func (e *Ext) Reached(org, agent, channel string) {
 	machine, _, ok := pool.SplitID(agent)
 	if !e.ready || channel == "" || !ok || !pool.IsAgentMachine(machine) {
