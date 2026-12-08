@@ -1023,6 +1023,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		thread = "" // a notice in a DM is not threaded, as above
 	}
 	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
+	// A persistent agent may answer where it was asked. That is so before the message is handed over: it can
+	// be answering before the hand-over returns, and its answer must not be refused.
+	e.host.Reached(org, b.Agent, ev.Channel)
 	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
@@ -1030,8 +1033,5 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 			return
 		}
 		notice("Not delivered to `" + b.Agent + "` (" + perr.Message + ").")
-		return
 	}
-	// A persistent agent may answer where it was asked, once the message is its own.
-	e.host.Reached(org, b.Agent, ev.Channel)
 }

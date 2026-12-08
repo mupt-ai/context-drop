@@ -135,8 +135,9 @@ type Fronter interface {
 	Front(org string, from Sender) (agent string, ok bool)
 	// AsApp reports whether an agent speaks as the org's app itself, as a front agent does.
 	AsApp(org, agent string) bool
-	// Reached is told that a message in channel was delivered to agent, which may then answer there. It is
-	// not told of messages that were turned away.
+	// Reached is told that a message in channel is being handed to agent, which may then answer there. It is
+	// told before the hand-over, which the agent can be answering before it returns, and not of messages
+	// that were turned away or that no agent was addressed by.
 	Reached(org, agent, channel string)
 }
 
@@ -367,7 +368,7 @@ type Host interface {
 	// app, as a front agent does.
 	Front(org string, from Sender) (agent string, ok bool)
 	AsApp(org, agent string) bool
-	// Reached tells the front extensions that a message in channel was delivered to agent.
+	// Reached tells the front extensions that a message in channel is being handed to agent.
 	Reached(org, agent, channel string)
 	// Listeners are the agents that may hear what a person said in a channel without addressing them
 	// (see Overhearer).
