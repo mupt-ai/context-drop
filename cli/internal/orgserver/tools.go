@@ -69,6 +69,15 @@ type Caller struct {
 	Starts bool
 }
 
+// persistent returns the machine of the persistent agent a caller is, or "" for any other caller.
+func (c Caller) persistent() string {
+	asker, _, _ := pool.SplitID(c.ReplyTo)
+	if !pool.IsAgentMachine(asker) {
+		return ""
+	}
+	return asker
+}
+
 // from is the name the caller's messages arrive under, and its name in the activity log.
 func (c Caller) from() string {
 	switch {
@@ -170,7 +179,7 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller) []extensions.Agent
 func (s *Server) originOf(c Caller, machine string) *pool.Origin {
 	switch {
 	case c.UserID != "":
-		return &pool.Origin{Person: c.For, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
+		return &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
 	case c.Machine != "":
 		return &pool.Origin{Machine: c.Machine, SameOwner: s.store.SameOwner(c.Org, c.Machine, machine)}
 	}
@@ -410,11 +419,20 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		}
 		_ = json.Unmarshal(args, &in)
 		machine, _, err := splitAgent(in.ID)
+		// A persistent agent's machine is nobody's, so one persistent agent messages another whatever
+		// people's machines it was kept to, unless it was named the machines it messages. The other
+		// decides whether it takes the message (persistent.runner.admits); nothing here lets it read the
+		// other one.
+		self := c.persistent()
+		peer := self != "" && pool.IsAgentMachine(machine)
 		switch {
 		case rank < accessRank[AccessSendMine]:
 			return "", nil, fmt.Errorf("%s is read-only here: it cannot message agents.%s", c.Name, how)
 		case err != nil:
 			return "", nil, err
+		case peer && machine == self:
+			return "", nil, fmt.Errorf("%s is you", in.ID)
+		case peer && rank >= accessRank[AccessSend] && (c.Machines == nil || slices.Contains(c.Machines, machine)):
 		case rank < accessRank[AccessSend] && !mine(machine):
 			return "", nil, fmt.Errorf("%s messages only the agents on %s, and %s is not one of them.%s", c.Name, c.own(), machine, how)
 		case !given(machine):
@@ -664,6 +682,17 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 	}
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("the message is empty")
+	}
+	if c.persistent() != "" && pool.IsAgentMachine(machine) {
+		// One persistent agent's message to another: it hears the answer as a message of its own, and reads
+		// nothing of the other's transcript, not even where it ends.
+		_, perr := s.call(ctx, c.Org, machine, "send", pool.LocalSend{ID: session, Text: text, From: c.from(), ReplyTo: c.ReplyTo,
+			Origin: s.originOf(c, machine)})
+		s.logMessage(c, id, "send", perr)
+		if perr != nil {
+			return "", perr
+		}
+		return "Delivered to " + id + ".", nil
 	}
 	// Where the transcript ends now, so the reply is looked for only in what comes after.
 	before, err := s.readAgent(ctx, c.Org, id, pool.ReadOptions{Last: 1})
