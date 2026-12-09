@@ -186,7 +186,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000ALX"},
 			"team": map[string]any{"id": "T1", "name": "Acme"}}
 	case "conversations.list":
-		out = map[string]any{"channels": []any{map[string]any{"id": "C0000DEP", "name": "deploys"}}}
+		channels := []any{map[string]any{"id": "C0000DEP", "name": "deploys"}}
+		if r.Header.Get("Authorization") != "Bearer xoxb-secret" && slices.Contains(invited, "G0000WAR") {
+			// A private channel shows only to those in it.
+			channels = append(channels, map[string]any{"id": "G0000WAR", "name": "war-room"})
+		}
+		out = map[string]any{"channels": channels}
 	case "conversations.open":
 		out = map[string]any{"channel": map[string]any{"id": "D0000ALX"}}
 	case "conversations.info":

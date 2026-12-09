@@ -580,3 +580,40 @@ func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 		t.Fatalf("weighed for %+v through the org's app, want watch, with no other name", l)
 	}
 }
+
+// Beside the org's app, an agent reads a channel its bot is in through the bot, which is the one in it:
+// one it was given as well as one it was not, and a private one only the bot can find by name.
+func TestAnAgentReadsWhereItsBotWasInvitedThroughTheBot(t *testing.T) {
+	o := newStaffed(t, true)
+	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{persistent.All}})
+	o.ownBot(t, "ops")
+	o.slack.mu.Lock()
+	o.slack.invited = []string{"C0000DEP", "G0000WAR"}
+	o.slack.mu.Unlock()
+	read := func(target string, n int) {
+		t.Helper()
+		if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "read " + target}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "reading "+target, func() bool { return len(o.slack.called("conversations.history")) == n })
+		if a := o.slack.auths("conversations.history"); a[n-1] != "Bearer xoxb-own" {
+			t.Fatalf("read %s with %s, want its own bot", target, a[n-1])
+		}
+	}
+	read("C0000DEP", 1)
+	read("#war-room", 2)
+	if c := o.slack.called("conversations.history"); c[1]["channel"] != "G0000WAR" {
+		t.Fatalf("read %v, want the private channel", c[1])
+	}
+	// A channel the bot is not in, it reads through the org's app, as it was given every channel.
+	o.slack.mu.Lock()
+	o.slack.invited = nil
+	o.slack.mu.Unlock()
+	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "read C0000DEP"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "reading C0000DEP again", func() bool { return len(o.slack.called("conversations.history")) == 3 })
+	if a := o.slack.auths("conversations.history"); a[2] != "Bearer xoxb-secret" {
+		t.Fatalf("read with %s, want the org's app", a[2])
+	}
+}
