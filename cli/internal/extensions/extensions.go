@@ -95,6 +95,14 @@ type Former interface {
 	SetupForm(ctx context.Context, org, by string, values map[string]string) error
 }
 
+// Iconer is an extension whose apps an owner gives a new icon from the console: the org's own app
+// (Summary.IconApp), or an agent's (App.ID), by its ID. The picture goes to the provider and is not kept.
+// An error with the code "refused" means the provider would not take it from the server, and the icon
+// is changed on the app's page there (Summary.Link, App.SettingsURL) instead.
+type Iconer interface {
+	SetIcon(ctx context.Context, org, app string, image []byte) error
+}
+
 // Source is an extension a persistent agent hears people through and answers them on, such as Slack. It
 // gives the agent an app of its own there, something people reach the one agent through apart from the
 // org's own app, and knows the places the agent can be given by the names people call them.
@@ -139,6 +147,8 @@ type App struct {
 	InstallURL string `json:"install_url,omitempty"`
 	// SettingsURL is the app's page at its provider.
 	SettingsURL string `json:"settings_url,omitempty"`
+	// ID is the app's ID at its provider, which an owner gives a new icon by (see Iconer).
+	ID string `json:"id,omitempty"`
 }
 
 // AgentMachine is one of the org's machines as a persistent agent has it.
@@ -287,6 +297,8 @@ type Summary struct {
 	Connect  bool   `json:"connect,omitempty"`
 	Link     string `json:"link,omitempty"`
 	LinkText string `json:"link_text,omitempty"`
+	// IconApp is the org's own app, whose icon an owner changes from the dashboard (see Iconer).
+	IconApp string `json:"icon_app,omitempty"`
 	// SetupNote says in a sentence what Setup is for, when Connected alone doesn't.
 	SetupNote string `json:"setup_note,omitempty"`
 	// Form is what an owner fills in on the dashboard to do what Setup does (see Former), with FormNote
@@ -543,6 +555,10 @@ func StatusFor(e *pool.Error) int {
 		return http.StatusGatewayTimeout
 	case "unsupported", "bad_request":
 		return http.StatusBadRequest
+	case "refused":
+		return http.StatusConflict
+	case "unavailable":
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusBadGateway
 }

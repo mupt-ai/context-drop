@@ -152,6 +152,9 @@
 .pa-seg-set { display: inline-flex; min-width: 0; margin: 0; padding: 0; border: 0; }
 .pa-seg button:disabled { opacity: .5; cursor: default; }
 .pa-bot .pa-faint { font-weight: 450; }
+/* A bot's name keeps its width: its buttons go under it where the row is narrow. */
+.pa-value:has(> .pa-bot) { flex-wrap: wrap; }
+.pa-value > .pa-bot { flex-shrink: 0; }
 .pa-heard .pa-value { flex-wrap: wrap; }
 @media (max-width: 560px) {
   /* Narrow, a card head's buttons go under its title, and an agent's facts under its name. */

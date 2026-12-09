@@ -2033,12 +2033,16 @@ function connection(i, owner) {
   const known = CONNECTIONS[i.title] || {};
   const out = (href, text) => el("a", { class: "btn outline sm", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
   const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
+  // An owner signed in changes the icon of the org's own app here; the page beside it is for the rest.
+  const iconError = el("div", { class: "notice error icon-error", role: "alert", hidden: "" });
+  const changeIcon = owner && me && me.user && i.icon_app ? iconButton(i.name, i.icon_app, i.link, i.title, iconError) : null;
   const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
   const top = el("div", { class: "conn-top" },
     connMark(i) ? el("span", { class: "conn-mark" }, connMark(i)) : null,
     el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connState(i))),
     el("div", { class: "conn-acts" },
       known.docs ? out(known.docs, "Docs") : null,
+      changeIcon,
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
   const about = known.about ? el("p", { class: "conn-about" }, known.about) : null;
@@ -2052,7 +2056,7 @@ function connection(i, owner) {
   // Where setting it up takes more than a click, an owner fills the server's form in here.
   const form = canSetUp(i) ? setupForm(i) : null;
   if (!i.connected) {
-    return el("div", { class: "conn-open" }, top, about,
+    return el("div", { class: "conn-open" }, top, iconError, about,
       known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
       facts,
       form ? block("Connect " + i.title, form) : null,
@@ -2062,12 +2066,44 @@ function connection(i, owner) {
   const next = !i.setup ? null : el("div", { class: "conn-next" },
     el("p", {}, i.setup_note || "One step is left."),
     connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
-  return el("div", { class: "conn-open" }, top, about, next,
+  return el("div", { class: "conn-open" }, top, iconError, about, next,
     form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null, facts,
     known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
     owner ? el("div", { class: "conn-off" },
       el("p", {}, "Disconnecting stops agents in " + state.org + " from reaching " + i.title + "."),
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
+}
+
+// ICON_SIDES are how large an app's icon is sent: Slack takes 512 to 2000 pixels a side.
+const ICON_SIDES = { min: 512, max: 1024 };
+
+// iconButton is an owner's Change Icon for one of the org's apps, by its ID, at the connection named kind
+// (titled where): the picture is cropped to a square here and sent on to the provider, which keeps it.
+// What went wrong shows in error; where the provider won't take an icon from the server, with link, the
+// app's own page there, to change it by hand.
+function iconButton(kind, app, link, where, error) {
+  const words = "Change Icon";
+  const button = el("button", { type: "button", class: "btn outline sm" }, words);
+  const path = inOrg("connections/" + encodeURIComponent(kind) + "/apps/" + encodeURIComponent(app) + "/icon");
+  let changed = 0; // the timer that puts the words back after "Icon Changed"
+  button.addEventListener("click", () => pickPhoto(button, (picture) => working(button, async () => {
+    clearTimeout(changed);
+    button.replaceChildren(words);
+    error.hidden = true;
+    try {
+      await sendPhoto(path, await picture());
+    } catch (e) {
+      const why = e.message.replace(/\.?$/, ".");
+      const byHand = e.code === "refused" && link;
+      error.replaceChildren(el("span", {}, byHand ? why + " Change it on the app's page in " + where + " instead." : why));
+      if (byHand) error.append(el("a", { class: "btn outline sm", href: link, target: "_blank", rel: "noopener noreferrer" }, "Change Icon in " + where, icon("out")));
+      error.hidden = false;
+      return;
+    }
+    button.replaceChildren(icon("check"), "Icon Changed");
+    changed = setTimeout(() => button.replaceChildren(words), 4000);
+  }), false, ICON_SIDES));
+  return button;
 }
 
 // canSetUp is whether the person looking sets i up with the server's form: an owner who is signed in.

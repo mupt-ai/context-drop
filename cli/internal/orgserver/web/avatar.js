@@ -92,11 +92,12 @@ window.machineMark = machineMark;
 // ———— Sending a photo ————
 
 // cropPhoto lets the person choose which square of a picture to keep, and resolves to that square at
-// most PHOTO_SIDE pixels a side, or to null if they cancel. Nothing is sent until then: the caller
+// most PHOTO_SIDE pixels a side (or within sides, {min, max}: a smaller square is drawn larger), or to
+// null if they cancel. Nothing is sent until then: the caller
 // uploads what it resolves to. The server draws it again; this keeps the upload small. A file that
 // can't be a photo, or that the browser can't open, rejects before the crop opens. round shows the
 // square as the circle a person's photo is cut to; opener has the focus back when the crop closes.
-async function cropPhoto(file, round, opener) {
+async function cropPhoto(file, round, opener, sides) {
   const bad = photoFileError(file);
   if (bad) throw new Error(bad);
   let bmp;
@@ -110,7 +111,8 @@ async function cropPhoto(file, round, opener) {
   try {
     const side = await cropDialog(bmp, round, opener);
     if (!side) return null;
-    const out = Math.min(PHOTO_SIDE, Math.round(side.size));
+    const { min, max } = sides || { min: 1, max: PHOTO_SIDE };
+    const out = Math.max(min, Math.min(max, Math.round(side.size)));
     const canvas = el("canvas", { width: String(out), height: String(out) });
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingQuality = "high";
@@ -249,22 +251,28 @@ async function sendPhoto(path, blob) {
     body: blob,
     credentials: "same-origin",
   });
+  if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data.error && data.error.message) || res.statusText);
+  if (!res.ok) {
+    const err = new Error((data.error && data.error.message) || res.statusText);
+    err.code = data.error && data.error.code;
+    throw err;
+  }
   return data;
 }
 
 // pickPhoto asks for a picture with the system's file picker, has the person crop it, and gives use a
 // function that returns the square they kept, or throws why the picture couldn't be used. Nothing is
 // given when they cancel. from is the button that asked, which has the focus back after the crop.
-// round crops to the circle a person's photo shows as.
-function pickPhoto(from, use, round) {
+// round crops to the circle a person's photo shows as, and sides are how large the square is sent (see
+// cropPhoto).
+function pickPhoto(from, use, round, sides) {
   const input = el("input", { type: "file", accept: PHOTO_TYPES.join(",") + ",.heic,.heif", hidden: "" });
   input.addEventListener("change", () => {
     const file = input.files && input.files[0];
     input.remove();
     if (!file) return;
-    cropPhoto(file, round, from).then((blob) => { if (blob) use(async () => blob); }, (e) => use(async () => { throw e; }));
+    cropPhoto(file, round, from, sides).then((blob) => { if (blob) use(async () => blob); }, (e) => use(async () => { throw e; }));
   });
   input.addEventListener("cancel", () => input.remove());
   document.body.append(input);

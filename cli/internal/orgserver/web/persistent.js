@@ -690,8 +690,11 @@
   function reachedOn(a, s) {
     return [part(a, s.kind + "/install", [s, a.can_edit], () => install(a, s)),
       part(a, s.kind + "/channels", [s, a.channels, !!(a.prompt || "").trim(), a.tools.includes("read_" + s.kind), a.can_edit], () => channels(a, s)),
-      part(a, s.kind + "/bot", [s, a.front, a.personal, a.owner, a.can_edit], () => bots(a, s))];
+      part(a, s.kind + "/bot", [s, a.front, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s))];
   }
+
+  // ownsOrg is whether the person looking is a signed-in owner of the org.
+  const ownsOrg = () => !!(me && me.user && state && state.role === "owner");
 
   // setUp is the way to the org's connection page for a place, where it is connected and set up.
   const setUp = (s, words, kind = "outline") => el("a", { class: "btn " + kind + " sm", href: "#connections/" + encodeURIComponent(s.kind) }, words);
@@ -804,8 +807,11 @@
   // it is in, or the way to give it one, and whether the agent answers what people say to the org's app.
   function bots(a, s) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    // An owner of the org changes a bot's icon, as they do the org's app's on its connection page.
+    const iconError = el("div", { class: "notice error pa-note icon-error", role: "alert", hidden: "" });
     const lines = s.apps.map((app) => row("Bot", [el("span", { class: "pa-bot" }, app.name, app.installed ? status("online", "Installed") : status("offline", "Not Installed")),
       el("span", { class: "pa-acts" },
+        ownsOrg() && app.id ? iconButton(s.kind, app.id, app.settings_url, s.title, iconError) : null,
         app.settings_url ? el("a", { class: "btn outline sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Edit App", icon("out")) : null,
         a.can_edit ? el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Remove the Bot " + app.name + "?",
           "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
@@ -834,7 +840,7 @@
       press.addEventListener("click", () => edit(a, press, error, { front: !a.front }));
       front = row("Answers the Org's App", press, frontTip);
     }
-    return card("Mentions & DMs", { tip: "People @mention and DM its bot, and invite the bot to channels, by its name. Unlike messages that tag nobody, these don't need auto mode." }, ...lines, front, error);
+    return card("Mentions & DMs", { tip: "People @mention and DM its bot, and invite the bot to channels, by its name. Unlike messages that tag nobody, these don't need auto mode." }, ...lines, iconError, front, error);
   }
 
   // machines are the org's machines as an agent has them: whether it reaches each (Permissions says), and

@@ -1542,7 +1542,7 @@ func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 	}
 	in, _, werr := e.workspace(org)
 	if st.App != nil {
-		out.Link, out.LinkText = "https://api.slack.com/apps/"+st.App.AppID+"/general", "Edit App"
+		out.Link, out.LinkText, out.IconApp = SettingsURL(st.App.AppID), "Edit App", st.App.AppID
 	}
 	app := "" // the app the workspace has, as the dashboard names it
 	// An owner installs the org's app from the dashboard, as `slack install` does.
