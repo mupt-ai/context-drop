@@ -75,6 +75,9 @@ var toolDefs = map[string]toolSpec{
 		Schema: object(nil, map[string]any{"query": text("Only messages that say this, or that this agent sent or got"), "limit": number("At most this many (default 20, up to 50)")})},
 	"message_linear": {Name: "message_linear", Description: "Comment on a Linear issue, if the org connected Linear. Later comments on it come back to you.",
 		Schema: object([]string{"issue", "text"}, map[string]any{"issue": issue, "text": text("The comment")})},
+	"message_imessage": {Name: "message_imessage", Description: "Answer a person who messaged you on iMessage, through the org's line. You can only answer, " +
+		"in the conversation they wrote to you in, for a day after their last message: pass the conversation their message came with.",
+		Schema: object([]string{"to", "text"}, map[string]any{"to": text("The conversation, like imessage:CHAT_ID"), "text": text("The message, in plain text")})},
 	"read_linear": {Name: "read_linear", Description: "Read a Linear issue and its latest comments, oldest first, if the org connected Linear.",
 		Schema: object([]string{"issue"}, map[string]any{"issue": issue, "limit": number("How many comments (default 20)")})},
 	"list_mods": {Name: "list_mods", Description: "List the commands the org added to Context Drop (its mods), with what each takes.", Schema: object(nil, map[string]any{})},

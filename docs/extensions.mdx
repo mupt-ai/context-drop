@@ -10,6 +10,7 @@ Extensions connect an org to where its people already talk. Each one owns a kind
 | --- | --- | --- | --- |
 | Slack | `#channel`, `@person`, `slack:CHANNEL/TS` | A reply in the agent's thread, or a DM to the app | [Slack](/slack) |
 | Linear | `linear:ENG-123` | A new comment on an issue the agent commented on | [Linear](/linear) |
+| iMessage | `imessage:CHAT_ID` | A message to the org's Linq line from a person allowed for the agent | [iMessage](/imessage) |
 
 Everything else stays where it is, and agents read it on demand (`slack read`, `linear read`, `linear api`). A mod uses an extension when its name is in the mod's `can` list.
 

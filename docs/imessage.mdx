@@ -1,0 +1,26 @@
+---
+title: "iMessage"
+description: "People message an agent over iMessage, through a line the org rents from Linq."
+icon: "message"
+---
+
+An org can connect one iMessage line from [Linq](https://linqapp.com), which runs iMessage lines and sends and receives on them through its [Partner API](https://docs.linqapp.com/channel/imessage/). People message that line, and the agents they were allowed to reach answer from it. It is not anyone's own iMessage: Context Drop never reads a person's inbox, contacts, or Messages app, and never sends as them.
+
+```sh
+LINQ_API_TOKEN=… cdrop imessage connect --line +15551234567   # once per org
+cdrop imessage allow +14155550101 --name Ada --persistent ops  # Ada may message ops
+cdrop imessage status                                           # the line, contacts, groups
+```
+
+- **What the org needs from Linq:** a Partner API bearer token, which a Linq representative provisions, and an iMessage line assigned to that account. `connect` checks the line is the account's, and makes a webhook subscription for that line's `message.received` events only, pinned to payload version `2026-02-03`. Linq's terms and its guidance for a line apply: it limits one sender and recipient to 30 messages a minute, and recommends at most about 7,000 a line a day. A recipient who isn't on iMessage may be reached over RCS or SMS instead, as Linq chooses.
+- **Who reaches an agent:** only a person an owner allowed for it, by phone number or Apple ID email, with a name the agent sees instead of their number. They opt in by messaging the line. Nobody else is heard, and nobody is told so. `STOP` (or another of Linq's opt-out words, alone) opts them out until they write again; Linq refuses sends to them meanwhile.
+- **Groups:** an owner binds a group chat to one agent with `cdrop imessage group allow CHAT --agent ID` (status lists unbound groups that @mentioned the line, by chat ID, for a week). The agent hears only messages that @mention the line or reply to one of its own messages, and only while everyone in the group is an allowed contact of that agent who opted in; Linq is asked who is in the group each time, and a group it can't list is not heard. Untagged messages are not heard.
+- **Answering:** the message gives the conversation, `imessage:CHAT_ID`. The agent answers there with `send imessage:CHAT_ID "..."`, or a persistent agent with `message_imessage`. Only the agent someone wrote to answers, only in that conversation, and only for a day after their last message: nothing on iMessage writes first, and mods can't send here. At most 5 messages a minute, and 100 a day, go to one conversation.
+- **Kept:** the sealed token and webhook secret, the contacts and groups, and for each conversation of the last day its agent and when people last wrote. No message text is kept. The server's logs give a reason (`heard`, `no_binding`, `not_addressed`, `participant_not_allowed`, `stale`, `duplicate`, …) and never text, numbers, or IDs. Attachments are not passed on.
+- **Webhooks:** each is checked as [Standard Webhooks](https://www.standardwebhooks.com/) signs it, against the subscription's secret, and refused when unsigned, wrongly signed, or more than 5 minutes old. Linq retries for an hour; each event reaches an agent at most once.
+- **Off:** `cdrop imessage disconnect` deletes the webhook subscription and forgets the line, its contacts, groups and conversations. `revoke HANDLE` and `group revoke CHAT` take back one.
+- **Owners:** once the org has an owner, `connect`, `disconnect`, `allow` and `group allow` wait for [an owner's approval](/cli#changes-an-owner-approves).
+
+## Turning it on (server operators)
+
+iMessage is off on a server until `CONTEXT_DROP_IMESSAGE=1` is set, with `CONTEXT_DROP_TOKEN_KEY`. The server's public URL must be reachable over HTTPS from Linq, which posts from `54.157.59.12`.

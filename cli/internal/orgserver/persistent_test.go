@@ -73,12 +73,13 @@ func (f *fakeWorker) given() []workerTurn {
 type computer struct{ Key, Template string }
 
 var (
-	channelRE = regexp.MustCompile(`(?m)^channel: (\S+)$`)
-	threadRE  = regexp.MustCompile(`(?m)^thread: (\S+)$`)
-	fromAgent = regexp.MustCompile(`From agent (\S+)\.`)
-	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
-	startRE   = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?: (.*)$`)
-	listRE    = regexp.MustCompile(`^sessions on (\S+)$`)
+	channelRE  = regexp.MustCompile(`(?m)^channel: (\S+)$`)
+	threadRE   = regexp.MustCompile(`(?m)^thread: (\S+)$`)
+	fromAgent  = regexp.MustCompile(`From agent (\S+)\.`)
+	imessageRE = regexp.MustCompile(`(?m)^conversation: (imessage:\S+)$`)
+	postInRE   = regexp.MustCompile(`^post in (\S+): (.*)$`)
+	startRE    = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?: (.*)$`)
+	listRE     = regexp.MustCompile(`^sessions on (\S+)$`)
 )
 
 // entry is what the stand-in keeps in the persistent agent's log, and what the worker reads out of it.
@@ -289,6 +290,8 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		name, args = "list_sessions", map[string]any{"machine": listRE.FindStringSubmatch(said)[1]}
 	case said == "list agents":
 		name = "list_agents"
+	case imessageRE.MatchString(text):
+		name, args = "message_imessage", map[string]any{"to": imessageRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
 	case channelRE.MatchString(text):
 		name, args = "message_slack", map[string]any{"to": channelRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
 		if m := threadRE.FindStringSubmatch(text); m != nil {
