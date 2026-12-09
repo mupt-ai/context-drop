@@ -304,6 +304,12 @@ func (h here) args(st Status, on bool) (string, error) {
 	if err := h.env.SetStartArgs(starter(st), on); err != nil {
 		return "", err
 	}
+	// Taken back, it is taken back by its machine's name too, which lets the agent its name made.
+	if !on {
+		if err := h.env.SetStartArgs(pool.StartMachine(Machine(name)), false); err != nil {
+			return "", err
+		}
+	}
 	if on {
 		return fmt.Sprintf("%s may give the agents it starts on %s arguments of their own, and launcher flags beyond a local model's.", name, h.machine), nil
 	}

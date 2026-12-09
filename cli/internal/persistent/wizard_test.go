@@ -826,6 +826,8 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			args: []string{"start-here", "ops"}, says: "ops may start and stop agents on laptop, in ", after: []string{"agent-ops", opsID}, in: []string{app}},
 		{name: "the arguments its name was let give are kept, for the agent its name made", byName: true, byArgs: true, list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
 			args: []string{"start-here", "ops"}, says: "ops may start and stop agents on laptop, in ", after: []string{"agent-ops", opsID}, in: []string{app}, hasArgs: true},
+		{name: "arguments its name was let give, taken back", byName: true, byArgs: true, list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
+			args: []string{"start-here", "ops", "--no-args"}, says: "ops starts agents on laptop with no arguments of its own", after: []string{"agent-ops", opsID}, in: []string{app}},
 		{name: "a list naming its machine alone lets in only the agent its name made", list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
 			args: []string{"list"}, says: "no agents on laptop; let it with `cdrop agent start-here ops`", after: []string{"agent-ops"}},
 		{name: "anywhere", args: []string{"start-here", "ops", "--anywhere"}, says: "ops may start and stop agents on laptop, in any folder", after: []string{opsID}, in: []string{"/"}},
@@ -879,6 +881,9 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			}
 			if has := slices.Contains(srv.args, who); has != tc.hasArgs {
 				t.Fatalf("it may give arguments: %v, want %v", has, tc.hasArgs)
+			}
+			if tc.byArgs && !tc.hasArgs && slices.Contains(srv.args, "agent-ops") {
+				t.Fatal("its machine's name may still give arguments")
 			}
 		})
 	}
