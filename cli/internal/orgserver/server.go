@@ -404,10 +404,15 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 				h(w, r, caller{org: g.Org, mod: &g})
 				return
 			}
-		} else if m, ok := s.store.Authenticate(tok); ok && m.Org == r.PathValue("org") {
+		} else if m, ok, err := s.store.Authenticate(tok); err != nil {
+			// Not 401: that says the credential is no longer any good.
+			s.log.Warn("checking a credential", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this credential just now; try again")
+			return
+		} else if ok && m.Org == r.PathValue("org") {
 			bound, err := s.boundTo(r, m)
 			if err != nil {
-				// Not 401: a daemon takes that as its machine being removed, and stops.
+				// Not 401: that says the credential is no longer any good.
 				writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this machine's tailnet device just now; try again")
 				return
 			}
