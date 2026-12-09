@@ -1611,7 +1611,7 @@ func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 		// whatever the mode.
 		heard := "Heard by Persistent Agents When Relevant"
 		if on, _, off := e.overhearing(in, true, false); !on && e.Relevant != nil && slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.TokenSealed != "" && !b.Archived && b.Agent != "" }) {
-			heard = "Only Where Agents' Bots Are Invited (" + off + ")"
+			heard = "Heard Where Agents' Bots Are Invited; Not Through the Org's App (" + off + ")"
 		} else if !on {
 			heard = "Not Heard (" + off + ")"
 		}

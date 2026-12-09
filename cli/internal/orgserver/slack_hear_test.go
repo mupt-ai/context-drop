@@ -292,7 +292,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 	}
 	// The console says the org's app hears nothing in send mode, but agents' own bots hear where invited.
 	for _, f := range o.ext.Summary(context.Background(), "acme").Facts {
-		if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Only Where Agents' Bots Are Invited (Auto Mode Off)" {
+		if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Heard Where Agents' Bots Are Invited; Not Through the Org's App (Auto Mode Off)" {
 			t.Fatalf("console says channels are %q, want only agents' bots heard", f.Value)
 		}
 	}
