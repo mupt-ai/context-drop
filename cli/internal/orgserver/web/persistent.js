@@ -814,12 +814,16 @@
     // menu. Whether it is installed shows in the card's title bar, or on its line where it has several.
     const stateOf = (app) => (app.installed ? status("online", "Installed") : status("offline", "Not Installed"));
     const lines = s.apps.map((app) => {
-      const picture = app.icon ? el("img", { class: "pa-bot-icon", src: app.icon, alt: "" }) : el("span", { class: "pa-bot-icon" }, icon("bot"));
+      let picture = app.icon ? el("img", { class: "pa-bot-icon", src: app.icon, alt: "" }) : el("span", { class: "pa-bot-icon" }, icon("bot"));
       const actions = [];
       if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, (sent) => {
         // The picture just sent shows at once (as data: the page loads no other kind), until Slack's comes.
         const read = new FileReader();
-        read.onload = () => picture.replaceWith(el("img", { class: "pa-bot-icon", src: read.result, alt: "" }));
+        read.onload = () => {
+          const shown = el("img", { class: "pa-bot-icon", src: read.result, alt: "" });
+          picture.replaceWith(shown);
+          picture = shown;
+        };
         read.readAsDataURL(sent);
       }) });
       if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });

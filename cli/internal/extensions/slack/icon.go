@@ -131,6 +131,10 @@ func (e *Ext) SetIcon(ctx context.Context, org, app string, raw []byte) error {
 		e.host.Log().Info("slack app icon changed", "org", org, "app", app)
 		e.iconMu.Lock()
 		delete(e.icons, org+"|"+app)
+		if e.iconsSet == nil {
+			e.iconsSet = map[string]int{}
+		}
+		e.iconsSet[org+"|"+app]++
 		e.iconMu.Unlock()
 	}
 	return iconError(err)
@@ -156,6 +160,7 @@ func (e *Ext) botIcon(ctx context.Context, org string, b Bot) string {
 	key := org + "|" + b.AppID
 	e.iconMu.Lock()
 	had, ok := e.icons[key]
+	set := e.iconsSet[key]
 	e.iconMu.Unlock()
 	if ok && time.Since(had.at) < iconFresh {
 		return had.url
@@ -179,10 +184,13 @@ func (e *Ext) botIcon(ctx context.Context, org string, b Bot) string {
 		}
 	}
 	e.iconMu.Lock()
-	if e.icons == nil {
-		e.icons = map[string]shownIcon{}
+	// A new icon given while Slack was asked makes what it said old: the next load asks again.
+	if e.iconsSet[key] == set {
+		if e.icons == nil {
+			e.icons = map[string]shownIcon{}
+		}
+		e.icons[key] = shownIcon{url: now, at: time.Now()}
 	}
-	e.icons[key] = shownIcon{url: now, at: time.Now()}
 	e.iconMu.Unlock()
 	return now
 }

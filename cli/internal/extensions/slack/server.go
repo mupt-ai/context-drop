@@ -62,6 +62,8 @@ type Ext struct {
 
 	iconMu sync.Mutex
 	icons  map[string]shownIcon // org|app ID → the picture a bot shows, as Slack said it lately
+	// iconsSet counts the icons given each bot (org|app ID): what Slack said before one is not kept after.
+	iconsSet map[string]int
 }
 
 // Name implements extensions.Extension.
