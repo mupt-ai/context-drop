@@ -43,6 +43,51 @@
   const named = (name) => list.agents.find((a) => a.name === name);
   const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
   const tabsOf = (a) => [...FIRST, ...a.sources.map((s) => [s.kind, s.title]), ...LAST];
+  const linked = (a) => a.provider === "dari-link" && a.own_key;
+
+  // connectLink sends the browser to Dari to approve an agent thinking with the person's own plans, and says
+  // whether it did. Dari sends it back to the agent's Model tab, #persistent/NAME/model=OUTCOME.
+  async function connectLink(name, error) {
+    if (error) error.hidden = true;
+    try {
+      const res = await api("POST", inOrg("connections/agents/items/" + encodeURIComponent(name) + "/connect"));
+      location.href = res.url;
+      return true;
+    } catch (err) {
+      if (error) said(error, err.message);
+      else fail("Couldn't connect with Dari: " + err.message);
+      return false;
+    }
+  }
+  // opening is a button's look while the browser goes to Dari: it stays that way once it has gone.
+  async function opening(button, fn) {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Opening Dari…";
+    if (await fn()) return;
+    button.disabled = false;
+    button.textContent = label;
+  }
+  // DARI_MANAGE is where a person manages what they share through Dari, and disconnects it.
+  const DARI_MANAGE = "https://link.dari.dev";
+  const LINK_REFUSED = {
+    cancelled: "It wasn't allowed at Dari, so the agent thinks with what it had.",
+    expired: "That approval expired or was used already. Connect with Dari again.",
+    keys: "That connection shares API keys. A persistent agent uses only the plans you share through Dari: connect again and share only plans.",
+    noplans: "That connection shares no plans. Connect again and choose a plan to share.",
+    forbidden: "You can no longer change this agent.",
+    failed: "Dari couldn't be connected. Try again; if it keeps failing, the server's log says why.",
+  };
+  // linkReturned takes the address Dari's approval comes back to and leaves the agent's Model tab, saying what
+  // went wrong, if anything did.
+  function linkReturned() {
+    const back = /^#persistent\/([^/=]+)\/model=(\w+)$/.exec(location.hash);
+    if (!back) return;
+    history.replaceState(null, "", location.pathname + location.search + "#persistent/" + back[1] + "/model");
+    if (back[2] === "connected") return;
+    openDialog("Not Connected With Dari", "", el("p", { class: "dialog-text" }, LINK_REFUSED[back[2]] || LINK_REFUSED.failed),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => $("dialog").close() }, "OK")));
+  }
 
   async function load() {
     const mine = ++loads;
@@ -73,12 +118,13 @@
   // standing is how an agent is doing, as a status and the words for it.
   const standing = (a) => (a.failed ? ["blocked", "Model Failed"] : a.running ? ["online", "Running"] : ["offline", "Not Running"]);
   const person = (a) => a.owner || "Its Person";
-  const providerName = (a) => (a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
+  // Dari Link is Dari with the person's subscriptions, as people choose it.
+  const providerName = (a) => (a.provider === "dari-link" ? "Dari" : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
-  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + a.model : "None");
+  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? "Your Subscriptions" : a.model) : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name;
+  const modelLabel = (a) => (a.provider === "dari-link" ? "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   const text = (label, hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, "aria-label": label,
@@ -132,6 +178,17 @@
     set(value);
     return { node, set, onchange: (fn) => listen.push(fn), get value() { return value; } };
   }
+  // Dari is one provider people choose, used two ways: their own subscriptions, shared by connecting
+  // with Dari (Dari Link, its own provider to the server), or a Dari API key on Dari's hosted router. linkProvider is Dari Link, on a
+  // server with an app there; shownProviders are the ones a person picks from.
+  const linkProvider = () => list.providers.find((p) => p.link);
+  const shownProviders = () => list.providers.filter((p) => !p.link);
+  // dariWays is the choice between the two, where both are offered; null where only a key is.
+  const dariWays = (start) => (linkProvider()
+    ? choice("Use", [["link", "Your Subscriptions"], ["key", "A Dari API Key"]], start === "key" ? "key" : "link")
+    : null);
+  // pickedProvider is the provider the server is told of: Dari Link for the person's subscriptions.
+  const pickedProvider = (id, ways) => (id === "dari" && ways && ways.value === "link" ? linkProvider() : id ? provider(id) : null);
   const said = (error, message) => {
     error.textContent = sentence(message).replace(/\.?$/, ".");
     error.hidden = false;
@@ -183,21 +240,29 @@
   // that names none of them: the server's own model. wrap puts a label to each field.
   function modelFields({ start, first, wrap }) {
     const who = el("select", { "aria-label": "Provider" }, first ? el("option", { value: "" }, first) : null,
-      list.providers.map((p) => el("option", { value: p.id }, p.name)));
+      shownProviders().map((p) => el("option", { value: p.id }, p.name)));
+    const ways = dariWays(start.provider === "dari" ? "key" : "link");
     const which = el("select", { "aria-label": "Model" });
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
+    const router = text("Router", "Your Default Router");
     const key = text("API Key", "", true);
+    const waysField = ways ? wrap("Use", ways.node) : el("div", { hidden: "" });
     const whoField = wrap("Provider", picker(who)), whichField = wrap("Model", picker(which)), otherField = wrap("Model ID", other),
-      baseField = wrap("Endpoint", base), keyField = wrap("API Key", key);
+      baseField = wrap("Endpoint", base), routerField = wrap("Router", router), keyField = wrap("API Key", key);
     const listen = [];
-    const chosen = () => (who.value ? provider(who.value) : null);
+    const chosen = () => pickedProvider(who.value, ways);
     const model = () => (chosen() ? (chosen().models.length && which.value ? which.value : other.value.trim()) : "");
     const typed = () => {
       const p = chosen();
-      whichField.hidden = !p || !p.models.length;
-      otherField.hidden = !p || (p.models.length > 0 && which.value !== "");
+      waysField.hidden = who.value !== "dari" || !ways;
+      // A router picks the model itself: what is chosen is which router.
+      whichField.hidden = !p || !p.models.length || p.router || p.link;
+      otherField.hidden = !p || p.router || p.link || (p.models.length > 0 && which.value !== "");
+      // Dari Link takes no key: the person approves at Dari once the agent is made.
+      keyField.hidden = !!p && !!p.link;
       baseField.hidden = !p || !p.custom;
+      routerField.hidden = !p || !p.router;
       for (const fn of listen) fn();
     };
     // offer lists the models of the provider chosen, with the one asked for picked: one of the list, or
@@ -211,33 +276,39 @@
       typed();
     };
     const reset = () => {
-      who.value = start.provider && list.providers.some((p) => p.id === start.provider) ? start.provider : first ? "" : who.options[0].value;
+      const was = start.provider === "dari-link" ? "dari" : start.provider;
+      who.value = was && shownProviders().some((p) => p.id === was) ? was : first ? "" : who.options[0].value;
+      if (ways) ways.set(start.provider === "dari" ? "key" : "link");
       base.value = start.base || "";
+      router.value = start.base || "";
       key.value = "";
       offer(start.model || "");
     };
     who.addEventListener("change", () => offer(""));
+    if (ways) ways.onchange(() => offer(""));
     which.addEventListener("change", typed);
-    for (const input of [other, base, key]) input.addEventListener("input", typed);
+    for (const input of [other, base, router, key]) input.addEventListener("input", typed);
     reset();
+    const endpoint = () => (chosen() && chosen().custom ? base : router);
     return {
-      nodes: [whoField, whichField, otherField, baseField, keyField],
+      nodes: [whoField, waysField, whichField, otherField, baseField, routerField, keyField],
       key,
       reset,
       onchange: (fn) => listen.push(fn),
       // differs is whether a model other than the one it opened on is chosen.
-      differs: () => who.value !== (start.provider || "") || model() !== (start.model || "") || (!!chosen() && !!chosen().custom && base.value.trim() !== (start.base || "")),
+      differs: () => (chosen() ? chosen().id : "") !== (start.provider || "") || model() !== (start.model || "") || (!!chosen() && (chosen().custom || chosen().router) && endpoint().value.trim() !== (start.base || "")),
       // body is what was chosen, as the server takes it; an endpoint of one's own is named by its address alone.
       body() {
         const out = {};
         const p = chosen();
         if (p && !p.custom) out.provider = p.id;
-        if (p && p.custom && base.value.trim()) out.base_url = base.value.trim();
+        if (p && (p.custom || p.router) && endpoint().value.trim()) out.base_url = endpoint().value.trim();
         if (model()) out.model = model();
         if (key.value.trim()) out.key = key.value.trim();
         return out;
       },
       chosen: () => who.value,
+      link: () => !!chosen() && !!chosen().link,
     };
   }
 
@@ -245,22 +316,49 @@
   // what each costs, or a model's ID for a provider with none listed, and the key. start is the model it
   // has, which it opens on.
   function modelPicker(start) {
-    const who = choice("Provider", list.providers.map((p) => [p.id, p.custom ? "Custom" : p.name]), start.provider || "");
+    const was = () => (start.provider === "dari-link" ? "dari" : start.provider || "");
+    const who = el("select", { "aria-label": "Provider" }, !start.provider ? el("option", { value: "" }, "The Server's Model") : null,
+      shownProviders().map((p) => el("option", { value: p.id }, p.custom ? "Custom" : p.name)));
+    const ways = dariWays(start.provider === "dari" ? "key" : "link");
+    const waysRow = ways ? row("Use", ways.node, "Your subscriptions: you connect with Dari and choose which plans to share with Context Drop. A Dari API key: you paste a key, and Dari's hosted router answers on your Dari account, with no subscription of yours.") : null;
     let picked = start.model || ""; // a model of the list; any other is typed in other
     const other = text("Model ID", "As its provider names it");
     const base = text("Endpoint", "https://…/v1");
     const key = text("API Key", "", true);
     const rows = el("div", { class: "pa-models" });
+    const keyRow = row("API Key", key);
+    const linkError = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     const listen = [];
     const changed = () => { for (const fn of listen) fn(); };
-    const chosen = () => provider(who.value);
+    const chosen = () => pickedProvider(who.value, ways) || provider("");
     const listed = () => chosen().models.some((m) => m.id === picked);
     const model = () => (listed() ? picked : other.value.trim());
     const mark = () => el("span", { class: "pa-mark" }, icon("check"));
     function draw() {
       const p = chosen(), out = [];
+      base.placeholder = p.router ? "Your Default Router" : "https://…/v1";
+      base.setAttribute("aria-label", p.router ? "Router" : "Endpoint");
+      keyRow.hidden = !!p.link;
+      if (who.value === "dari" && waysRow) out.push(waysRow);
       if (!who.value) {
         out.push(row("Model", "The Server's"));
+      } else if (p.link) {
+        // Dari Link takes no key and no model: the person approves at Dari, and the router picks.
+        if (start.linked && start.provider === "dari-link") {
+          out.push(row("Shared Plans", el("span", { class: "pa-linked" },
+            el("span", { class: "pa-ok" }, icon("check"), "Connected"),
+            el("a", { class: "btn ghost sm", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage")),
+          "You choose at Dari which plans it shares, and disconnect it there. A plan kept on your computer answers only while Dari runs there."));
+          // Why the last message got no answer, such as the computer with the plans being offline.
+          if (start.failed) out.push(el("div", { class: "notice warning pa-note", role: "status" }, start.failed));
+        } else {
+          const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, "Connect With Dari");
+          out.push(row("Share a plan you pay for", go,
+            "Dari asks which of your plans, such as Claude or ChatGPT, to share with Context Drop. A plan kept on your computer answers only while Dari runs there; a connection that shares an API key is refused."), linkError);
+        }
+      } else if (p.router) {
+        // A router picks the model for each request: what is chosen is which router.
+        out.push(row("Router", base, "Its endpoint, from the Dari dashboard or `dari router get`. Empty is the account's default router."));
       } else if (p.models.length) {
         out.push(el("div", { class: "pa-model-head" }, el("span", {}, "Model"), el("span", {}, "In"), el("span", {}, "Out")));
         for (const m of p.models) {
@@ -284,16 +382,19 @@
       if (p.custom) out.push(row("Endpoint", base));
       rows.replaceChildren(...out);
     }
-    who.onchange(() => {
+    const switched = () => {
       const p = chosen();
       picked = p.models.length ? p.models[0].id : "";
       other.value = "";
       draw();
       changed();
-    });
+    };
+    who.addEventListener("change", switched);
+    if (ways) ways.onchange(switched);
     for (const input of [other, base, key]) input.addEventListener("input", changed);
     const reset = () => {
-      who.set(start.provider || "");
+      who.value = was();
+      if (ways) ways.set(start.provider === "dari" ? "key" : "link");
       picked = start.model || "";
       other.value = listed() ? "" : start.model || "";
       base.value = start.base || "";
@@ -303,21 +404,22 @@
     };
     reset();
     return {
-      side: who.node,
-      nodes: [rows, row("API Key", key)],
+      side: picker(who),
+      nodes: [rows, keyRow],
       key,
       reset,
       onchange: (fn) => listen.push(fn),
-      differs: () => who.value !== (start.provider || "") || model() !== (start.model || "") || (!!chosen().custom && base.value.trim() !== (start.base || "")),
+      // Dari Link is chosen by connecting it, not by saving.
+      differs: () => !chosen().link && (chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || ""))),
       body() {
         const out = {}, p = chosen();
         if (who.value && !p.custom) out.provider = p.id;
-        if (p.custom && base.value.trim()) out.base_url = base.value.trim();
+        if ((p.custom || p.router) && base.value.trim()) out.base_url = base.value.trim();
         if (model()) out.model = model();
         if (key.value.trim()) out.key = key.value.trim();
         return out;
       },
-      chosen: () => who.value,
+      chosen: () => chosen().id,
     };
   }
 
@@ -548,9 +650,11 @@
         const m = provider(a.provider).models.find((x) => x.id === a.model);
         return card("Model", {}, providerName(a) ? row("Provider", providerName(a)) : null, row("Model", a.model ? [modelLabel(a), " ", el("code", { class: "id" }, a.model)] : "None"),
           m && m.in ? row("Price per Million Tokens", cents(m.in) + " in · " + cents(m.out) + " out") : null,
-          a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null, row("API Key", whose));
+          provider(a.provider).router ? row("Router", a.base_url ? el("span", { class: "id" }, a.base_url) : "The Account's Default")
+            : a.base_url ? row("Endpoint", el("span", { class: "id" }, a.base_url)) : null,
+          a.provider === "dari-link" ? row("Shared Plans", linked(a) ? "Connected" : "Not Connected") : row("API Key", whose));
       }
-      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url });
+      const fields = modelPicker({ provider: a.provider, model: a.model, base: a.base_url, name: a.name, linked: linked(a), failed: a.failed });
       const foot = saving(() => fields.reset());
       // The key it has is its provider's: another provider's model takes that provider's key, and so
       // does any model of its own while it runs on the server's.
@@ -868,17 +972,34 @@
     const told = el("textarea", { class: "input style-input", rows: "4", maxlength: String(list.max_prompt), placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const go = el("button", { type: "submit", class: "btn primary" }, "Make Agent");
-    const typed = () => { fields.key.placeholder = fields.chosen() ? "Your key for this model" : "The server's"; };
+    // With the person's own plans, making the agent goes on to Dari: that is what the button says.
+    const typed = () => {
+      fields.key.placeholder = fields.chosen() ? "Your key for this model" : "The server's";
+      go.textContent = fields.link() ? "Connect With Dari" : "Make Agent";
+    };
     fields.onchange(typed);
     typed();
     const form = el("form", { class: "form", onsubmit: (e) => {
       e.preventDefault();
       const body = { name: name.value.trim(), personal: forWhom.value === "me", ...fields.body() };
-      if (!list.server_model && !body.key) return said(error, "This server has no model of its own for persistent agents: choose one and give its key");
-      if (fields.chosen() && !body.key) return said(error, "Choosing its model takes a key of your own for that model");
+      const link = fields.link();
+      if (!link && !list.server_model && !body.key) return said(error, "This server has no model of its own for persistent agents: choose one and give its key");
+      if (!link && fields.chosen() && !body.key) return said(error, "Choosing its model takes a key of your own for that model");
       if (e2b.value.trim()) body.e2b_key = e2b.value.trim();
       if (told.value.trim()) body.prompt = told.value;
       error.hidden = true;
+      if (link) {
+        // On Dari Link, the person approves at Dari next, and comes back to its Model tab.
+        return opening(go, async () => {
+          try {
+            await api("POST", inOrg("agents"), body);
+          } catch (err) {
+            said(error, err.message);
+            return false;
+          }
+          return connectLink(body.name, error);
+        });
+      }
       working(go, async () => {
         try {
           await api("POST", inOrg("agents"), body);
@@ -908,6 +1029,7 @@
   persistentHooks.render = () => {
     if (asked && !onPage()) return;
     asked = true;
+    linkReturned();
     draw();
     load();
   };

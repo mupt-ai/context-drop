@@ -671,6 +671,7 @@ func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
 		"xai":        {"grok-4.7"},
 		"meta":       {"muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.0"},
 		"openrouter": nil,
+		"dari":       {"dari/routing"},
 	}
 	if len(providerChoices) != len(want) {
 		t.Fatalf("%d providers offered, want %d", len(providerChoices), len(want))

@@ -299,6 +299,11 @@ type ServerConfig struct {
 	// template they are made from; empty is E2B's base image.
 	E2BKey      string
 	E2BTemplate string
+	// DariLinkClientID and DariLinkClientSecret are the server's app at Dari Link, a confidential client
+	// registered with the redirect URI BaseURL/v1/agents/dari-link. With them, a persistent agent can think
+	// with a person's own plans through Dari Link.
+	DariLinkClientID     string
+	DariLinkClientSecret string
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -340,7 +345,10 @@ func LoadServerConfig() (ServerConfig, error) {
 		AgentsBaseURL:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_BASE_URL")),
 		E2BKey:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_KEY")),
 		E2BTemplate:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_TEMPLATE")),
-		MaxBytes:       envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
+
+		DariLinkClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_ID")),
+		DariLinkClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_SECRET")),
+		MaxBytes:             envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
 		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),

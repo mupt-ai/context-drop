@@ -47,6 +47,26 @@ type fakeWorker struct {
 	// killed are the computers it was told to throw away, as "persistent agent in key".
 	mu     sync.Mutex
 	killed []string
+	// turns are the messages it was given, with the model and key each came with.
+	turns []workerTurn
+}
+
+// workerTurn is one message as the server gave it to the worker.
+type workerTurn struct {
+	Agent, Text, Key string
+	Model            workerModel
+}
+
+type workerModel struct {
+	Provider, Model string
+	BaseURL         string `json:"base_url"`
+}
+
+// given is the messages the worker was given so far.
+func (f *fakeWorker) given() []workerTurn {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.turns)
 }
 
 // computer is a persistent agent's computer as the server names it to the worker: the E2B account it is in.
@@ -150,7 +170,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Org, Agent, ID, Text, API, Token, Key, System string
-		Model                                         struct{ Provider, Model string }
+		Model                                         workerModel
 		Tools                                         []struct{ Name string }
 		Computer                                      *computer
 	}
@@ -197,6 +217,9 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			send(http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"})
 			return
 		}
+		f.mu.Lock()
+		f.turns = append(f.turns, workerTurn{Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model})
+		f.mu.Unlock()
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer)
 		switch {
 		case code == http.StatusConflict:
@@ -765,6 +788,31 @@ func TestMakingAPersistentAgentTriesTheModelAndKeepsTheKeySealed(t *testing.T) {
 	}
 	if strings.Contains(saved, "sk-ant-right") {
 		t.Fatal("the org's model key is stored in the clear")
+	}
+}
+
+// A Dari key makes an agent that thinks with a Dari router: the account's default one, or the one whose
+// endpoint is given. The router picks the model, so another model is refused.
+func TestAPersistentAgentThinksWithADariRouter(t *testing.T) {
+	o := staffedOrg(t)
+	ctx := context.Background()
+	var st persistent.Status
+	if err := o.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "dari_right"}, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Model != (persistent.Model{Provider: "dari", Model: "dari/routing"}) {
+		t.Fatalf("made with a Dari key, ops thinks with %+v, want the default router", st.Model)
+	}
+	router := "https://routing.dari.dev/rtr_abc/v1"
+	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Model: persistent.Model{BaseURL: router}, Key: "dari_right"}, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Model != (persistent.Model{Provider: "dari", Model: "dari/routing", BaseURL: strings.TrimSuffix(router, "/")}) {
+		t.Fatalf("given a router's endpoint, ops thinks with %+v", st.Model)
+	}
+	err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari", Model: "gpt-6.2-sol"}, Key: "dari_right"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "picks the model itself") {
+		t.Fatalf("a Dari router asked for one model: %v, want it refused", err)
 	}
 }
 

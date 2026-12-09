@@ -1,0 +1,388 @@
+package persistent
+
+// Dari Link lets a persistent agent think with the plans a person keeps on their own computer, such as a
+// Claude or ChatGPT plan, through Dari's router: the computer serves each request with its own sign-in,
+// which never leaves it. The server is an app at Dari Link, a confidential OAuth client with PKCE. A person
+// who may change the agent clicks Connect with Dari Link in the console, approves at Dari, and the server
+// trades the code for the grant's refresh token, which it keeps sealed on the agent. For each message it
+// makes a fresh access token from it, which the worker calls Dari's default router with; the refresh token
+// never leaves this server, and is no use without the app's secret.
+//
+// A grant can also share API keys the person added at Dari, which Dari's servers call providers with. A
+// persistent agent on Dari Link takes plans only: a grant that shares a key is refused when it is connected
+// and again before every message, and nothing falls back to a key of the org's or the server's.
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/pool"
+)
+
+// dariLink is the provider of a persistent agent that thinks with a Dari Link grant, always on Dari's
+// default router, which is the one Link tokens are served on.
+const dariLink = "dari-link"
+
+// DariURL is Dari's own address, where Dari Link is.
+const DariURL = "https://routing.dari.dev"
+
+// linkCallback is where Dari sends the person back to, at the server's public URL: the address the app
+// is registered with.
+const linkCallback = "/v1/agents/dari-link"
+
+// linkTTL is how long a person has to approve at Dari.
+const linkTTL = 10 * time.Minute
+
+// DariLink is the server's app at Dari Link. Without a client ID and secret, persistent agents can't use it.
+type DariLink struct {
+	ClientID, ClientSecret string
+	// URL is Dari's (default DariURL). It is the server's to set, for a test; an agent can't name another.
+	URL string
+}
+
+// linkStart is a connection to Dari Link a person started: the state it was sent with, as a hash, and its
+// PKCE verifier, sealed. It is used once.
+type linkStart struct {
+	State    string    `json:"state"`
+	Verifier string    `json:"verifier"`
+	By       string    `json:"by"`
+	Until    time.Time `json:"until"`
+}
+
+func (e *Ext) linkOn() bool { return e.Link.ClientID != "" && e.Link.ClientSecret != "" }
+
+func (e *Ext) linkURL() string { return strings.TrimRight(firstOf(e.Link.URL, DariURL), "/") }
+
+// linkRedirect is the redirect URI the app is registered with.
+func (e *Ext) linkRedirect() string { return strings.TrimRight(e.host.PublicURL(), "/") + linkCallback }
+
+// handleLinkCallback is where Dari sends the person back. The dashboard started the connection, so the
+// server hands the browser on to it; anything else is a link that has gone stale.
+func (e *Ext) handleLinkCallback(w http.ResponseWriter, r *http.Request) {
+	if e.host.HandOff(w, r) {
+		return
+	}
+	extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Connect with Dari Link again from the persistent agent's Model tab.</p>")
+}
+
+// ItemPage implements extensions.ItemConnecter.
+func (e *Ext) ItemPage(name string) string { return "persistent/" + url.PathEscape(name) + "/model" }
+
+// ConnectItem implements extensions.ItemConnecter: where the person approves the persistent agent named
+// name thinking with their plans through Dari Link.
+func (e *Ext) ConnectItem(_ context.Context, c extensions.WebCaller, name, state string) (string, error) {
+	if !e.linkOn() {
+		return "", pool.Errorf("unsupported", "this server has no Dari Link app, so its persistent agents can't use Dari Link")
+	}
+	cur, err := e.get(c.Org, name)
+	if errors.Is(err, errNoAgent) {
+		return "", pool.Errorf("not_found", "%s has no persistent agent named %s", c.Org, name)
+	} else if err != nil {
+		return "", err
+	}
+	if !mayEdit(c, cur) {
+		return "", pool.Errorf("forbidden", "only whoever may change the persistent agent %s connects it", name)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(raw)
+	sealed, err := e.host.Seal(verifier)
+	if err != nil {
+		return "", err
+	}
+	start := &linkStart{State: stateHash(state), Verifier: sealed, By: c.UserID, Until: time.Now().Add(linkTTL)}
+	if err := e.update(c.Org, name, func(p *persistent) error { p.LinkStart = start; return nil }); err != nil {
+		return "", err
+	}
+	challenge := sha256.Sum256([]byte(verifier))
+	q := url.Values{"client_id": {e.Link.ClientID}, "redirect_uri": {e.linkRedirect()}, "response_type": {"code"}, "scope": {"route"},
+		"state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
+	return e.linkURL() + "/v1/link/authorize?" + q.Encode(), nil
+}
+
+// What FinishItem tells the dashboard of a grant it would not take.
+const (
+	linkKeys    = "keys"    // the grant shares API keys
+	linkNoPlans = "noplans" // the grant shares nothing
+)
+
+// FinishItem implements extensions.ItemConnecter: it trades Dari's code for the grant, and the persistent agent
+// thinks with it from its next message.
+func (e *Ext) FinishItem(r *http.Request, c extensions.WebCaller, name, state, code string) string {
+	cur, err := e.get(c.Org, name)
+	if err != nil {
+		return extensions.ItemExpired
+	}
+	if !mayEdit(c, cur) {
+		return extensions.ItemForbidden
+	}
+	// The verifier is taken off the agent first, so the same state finishes nothing twice.
+	var start *linkStart
+	err = e.update(c.Org, name, func(p *persistent) error {
+		s := p.LinkStart
+		if s == nil || s.By != c.UserID || time.Now().After(s.Until) || subtle.ConstantTimeCompare([]byte(s.State), []byte(stateHash(state))) != 1 {
+			return errNoChange
+		}
+		start, p.LinkStart = s, nil
+		return nil
+	})
+	if err != nil || start == nil {
+		return extensions.ItemExpired
+	}
+	verifier, err := e.host.Unseal(start.Verifier)
+	if err != nil {
+		return extensions.ItemFailed
+	}
+	log := e.host.Log().With("org", c.Org, "agent", name)
+	g, err := e.linkToken(r.Context(), url.Values{"grant_type": {"authorization_code"}, "code": {code},
+		"redirect_uri": {e.linkRedirect()}, "code_verifier": {verifier}})
+	if err != nil {
+		log.Warn("persistent agent: Dari Link not connected", "err", err)
+		return extensions.ItemFailed
+	}
+	if refused := g.refused(); refused != "" {
+		log.Info("persistent agent: a Dari Link grant refused", "why", refused)
+		e.revokeLink(g.RefreshToken)
+		return refused
+	}
+	sealed, err := e.host.Seal(g.RefreshToken)
+	if err != nil {
+		e.revokeLink(g.RefreshToken)
+		return extensions.ItemFailed
+	}
+	var was persistent
+	err = e.update(c.Org, name, func(p *persistent) error {
+		was = *p
+		p.Model, p.KeySealed = Model{Provider: dariLink, Model: dariRouter}, sealed
+		return nil
+	})
+	if err != nil {
+		e.revokeLink(g.RefreshToken)
+		return extensions.ItemExpired
+	}
+	e.revokeSealed(was)
+	e.forget(c.Org)
+	e.wake()
+	e.host.Connection(r, c.Org, firstOf(c.Name, c.UserID), "Persistent agent "+name, dariLink+" "+dariRouter, true)
+	log.Info("persistent agent connected to Dari Link", "by", c.UserID)
+	return ""
+}
+
+func stateHash(state string) string {
+	h := sha256.Sum256([]byte(state))
+	return hex.EncodeToString(h[:])
+}
+
+// linkGrant is what Dari's token endpoint answers: the tokens, and what the grant shares now.
+type linkGrant struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	// State is "ready", or "unavailable" for Reason, until AvailableAt when that is known.
+	State       string `json:"state"`
+	Reason      string `json:"reason"`
+	AvailableAt string `json:"available_at"`
+	Plans       []struct {
+		Kind   string `json:"kind"`
+		Title  string `json:"title"`
+		Device *struct {
+			Name   string `json:"name"`
+			Online bool   `json:"online"`
+		} `json:"device"`
+	} `json:"plans"`
+}
+
+// refused is why a persistent agent won't think with the grant: it shares an API key, which Dari's servers
+// would call a provider with, or nothing at all.
+func (g linkGrant) refused() string {
+	if len(g.Plans) == 0 {
+		return linkNoPlans
+	}
+	for _, p := range g.Plans {
+		if p.Kind == "api_key" {
+			return linkKeys
+		}
+	}
+	return ""
+}
+
+// unavailable says why the grant can't serve a message now, when Dari says it can't.
+func (g linkGrant) unavailable() string {
+	if g.State != "unavailable" {
+		return ""
+	}
+	until := ""
+	if t, err := time.Parse(time.RFC3339, g.AvailableAt); err == nil {
+		until = " until " + t.UTC().Format("Jan 2 15:04 MST")
+	}
+	switch g.Reason {
+	case "link_device_offline":
+		var names []string
+		for _, p := range g.Plans {
+			if p.Device != nil && !p.Device.Online && !slices.Contains(names, p.Device.Name) {
+				names = append(names, p.Device.Name)
+			}
+		}
+		which := firstOf(strings.Join(names, " and "), "The computer with the plans you shared")
+		return which + " is offline. Open Dari on it, then send the message again."
+	case "subscription_exhausted":
+		return "Dari: the plans you shared are at their usage limits" + until + "."
+	case "grant_budget_exhausted":
+		return "Dari: this agent used the most you allowed it at Dari" + until + "."
+	}
+	return "Dari can't serve this agent now (" + firstOf(g.Reason, "unavailable") + ")."
+}
+
+// linkError is what Dari's token endpoint refused with.
+type linkError struct{ Code, Description string }
+
+func (e *linkError) Error() string {
+	if e.Description == "" {
+		return "Dari Link refused: " + e.Code
+	}
+	return "Dari Link refused: " + e.Code + ": " + e.Description
+}
+
+// linkToken calls Dari Link's token endpoint as the app.
+func (e *Ext) linkToken(ctx context.Context, form url.Values) (linkGrant, error) {
+	form.Set("client_id", e.Link.ClientID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.linkURL()+"/v1/link/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return linkGrant{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(url.QueryEscape(e.Link.ClientID), url.QueryEscape(e.Link.ClientSecret))
+	res, err := linkHTTP.Do(req)
+	if err != nil {
+		return linkGrant{}, fmt.Errorf("Dari Link did not answer: %w", netErr(err))
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode != http.StatusOK {
+		var le struct {
+			Error       string `json:"error"`
+			Description string `json:"error_description"`
+		}
+		_ = json.Unmarshal(raw, &le)
+		return linkGrant{}, &linkError{Code: firstOf(le.Error, res.Status), Description: oneLine(le.Description, 200)}
+	}
+	var g linkGrant
+	if err := json.Unmarshal(raw, &g); err != nil || g.AccessToken == "" {
+		return linkGrant{}, errors.New("Dari Link answered with no token")
+	}
+	return g, nil
+}
+
+// linkAccess makes the access token one message of a persistent agent's is served with, from the grant's
+// refresh token, once Dari says the grant still shares only plans and can serve it now. Anything else is
+// why the message gets no answer, worded for the person.
+func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (string, error) {
+	if c.KeySealed == "" {
+		return "", errors.New("it isn't connected with Dari: Connect With Dari on the persistent agent's Model tab in the console")
+	}
+	refresh, err := e.host.Unseal(c.KeySealed)
+	if err != nil {
+		return "", err
+	}
+	g, err := e.linkToken(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	var le *linkError
+	switch {
+	case errors.As(err, &le) && le.Code == "invalid_grant":
+		// Ended at Dari: the agent is no longer connected, so its Model tab offers Connect With Dari again.
+		_ = e.update(org, c.Name, func(p *persistent) error {
+			if p.KeySealed == c.KeySealed {
+				p.KeySealed = ""
+			}
+			return nil
+		})
+		return "", errors.New("its Dari connection was ended at Dari: Connect With Dari again on the persistent agent's Model tab")
+	case err != nil:
+		return "", err
+	}
+	switch g.refused() {
+	case linkKeys:
+		return "", errors.New("Dari: this agent's connection now shares an API key, and a persistent agent uses only the plans you share. Stop sharing the key at link.dari.dev")
+	case linkNoPlans:
+		return "", errors.New("Dari: this agent's connection shares no plans now. Share one at link.dari.dev")
+	}
+	if why := g.unavailable(); why != "" {
+		return "", errors.New(why)
+	}
+	if g.RefreshToken != "" && g.RefreshToken != refresh {
+		// A token that turns over is kept, so the next message has it.
+		if sealed, err := e.host.Seal(g.RefreshToken); err == nil {
+			_ = e.update(org, c.Name, func(p *persistent) error {
+				if p.KeySealed == c.KeySealed {
+					p.KeySealed = sealed
+				}
+				return nil
+			})
+		}
+	}
+	return g.AccessToken, nil
+}
+
+// revokeSealed ends the Dari Link grant a persistent agent had, if it had one, as when it is removed or
+// given another model.
+func (e *Ext) revokeSealed(was persistent) {
+	if was.Provider != dariLink || was.KeySealed == "" {
+		return
+	}
+	if token, err := e.host.Unseal(was.KeySealed); err == nil {
+		e.revokeLink(token)
+	}
+}
+
+// revokeLink ends a grant at Dari, in the background: the agent is done with it whatever Dari says.
+func (e *Ext) revokeLink(refresh string) {
+	if !e.linkOn() || refresh == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		form := url.Values{"client_id": {e.Link.ClientID}, "token": {refresh}}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.linkURL()+"/v1/link/revoke", strings.NewReader(form.Encode()))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth(url.QueryEscape(e.Link.ClientID), url.QueryEscape(e.Link.ClientSecret))
+		res, err := linkHTTP.Do(req)
+		if err != nil {
+			e.host.Log().Warn("persistent agent: a Dari Link grant was not revoked", "err", netErr(err))
+			return
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			e.host.Log().Warn("persistent agent: a Dari Link grant was not revoked", "status", res.StatusCode)
+		}
+	}()
+}
+
+// linkHTTP is the client for calls to Dari Link.
+var linkHTTP = &http.Client{Timeout: 30 * time.Second}
+
+// netErr is why a call did not get an answer, without the address it went to.
+func netErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}

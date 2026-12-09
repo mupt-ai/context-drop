@@ -91,6 +91,9 @@ func askModel(w extensions.Wizard, serverModel bool, was *Status) (model Model, 
 		return Model{Provider: custom, Model: strings.TrimSpace(id), BaseURL: strings.TrimSpace(base)}, strings.TrimSpace(key), strings.TrimSpace(id) + " at " + host, err
 	default:
 		p := e.p
+		if p.id == dari {
+			return askRouter(w, was)
+		}
 		id, name := "", ""
 		if len(p.models) > 0 {
 			names := make([]string, 0, len(p.models)+1)
@@ -123,6 +126,35 @@ func askModel(w extensions.Wizard, serverModel bool, was *Status) (model Model, 
 		key, err := w.Secret(p.name+" API Key", "The server tries it with this model, then keeps it sealed.", given("a key"))
 		return model, strings.TrimSpace(key), summary, err
 	}
+}
+
+// askRouter asks which Dari router an agent thinks with, by its endpoint, and for the key to it. A router
+// picks the model itself, so no model is asked for.
+func askRouter(w extensions.Wizard, was *Status) (Model, string, string, error) {
+	var i int
+	base, err := w.Ask("Which Router?", "Its endpoint, from the dashboard or `dari router get`. Leave it empty for your account's default router.", "", func(v string) error {
+		if v = strings.TrimSpace(v); v == "" {
+			return nil
+		}
+		if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("a URL that starts with https:// is needed, or nothing for the default router")
+		}
+		return nil
+	})
+	if err != nil {
+		return Model{}, "", "", err
+	}
+	model, summary := Model{Provider: dari, Model: dariRouter, BaseURL: strings.TrimSpace(base)}, "your default Dari router"
+	if model.BaseURL != "" {
+		summary = "the Dari router at " + model.BaseURL
+	}
+	if was != nil && was.OwnKey && was.Model.Provider == dari {
+		if i, err = w.Choose("Which Key?", "", []string{"The key it has", "A new key"}, 0); err != nil || i == 0 {
+			return model, "", summary, err
+		}
+	}
+	key, err := w.Secret("Dari API Key", "A Routing key, from API Keys in the dashboard. The server tries it, then keeps it sealed.", given("a key"))
+	return model, strings.TrimSpace(key), summary, err
 }
 
 // settled says in the checklist what some pages came to, in place of their own lines: a few words under a

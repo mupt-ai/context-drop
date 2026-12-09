@@ -146,6 +146,28 @@ test("check tries a model with one prompt", async (t) => {
 	assert.deepEqual(ok.body, { failed: "" });
 });
 
+test("a Dari router is asked for its own model with the key, and to keep a conversation on one provider", async (t) => {
+	const router = await scriptedModel([{ say: "OK" }]);
+	t.after(() => router.server.close());
+	const ok = await post("/v1/check", { model: { provider: "dari", model: "dari/routing", base_url: router.url }, key: "dari_k" });
+	assert.deepEqual(ok.body, { failed: "" });
+	assert.equal(router.seen[0].model, "dari/routing");
+	assert.equal(router.headers[0].authorization, "Bearer dari_k");
+	assert.ok(router.headers[0]["x-session-affinity"], "no session affinity header");
+});
+
+test("on Dari Link a message is served with the token it came with, and Dari's word that the computer is offline is why it got no answer", async (t) => {
+	const org = await orgServer({});
+	const offline = "Mac mini is offline; open Dari on it to serve this Dari Link grant's plans.";
+	const dari = await scriptedModel([{ refuse: [424, { error: { message: offline, type: "invalid_request_error", code: "link_device_offline" } }] }]);
+	t.after(() => (org.server.close(), dari.server.close()));
+	const res = await post("/v1/turn", request(org, dari, { org: "acme-link", model: { provider: "dari-link", model: "dari/routing", base_url: dari.url }, key: "dlk_at_x" }));
+	assert.equal(dari.seen[0].model, "dari/routing");
+	assert.equal(dari.headers[0].authorization, "Bearer dlk_at_x");
+	assert.match(res.body.failed, /Mac mini is offline; open Dari on it/);
+	forget("acme-link", "ops");
+});
+
 test("a call without the shared secret is refused, and a tool the server refuses is the model's to see", async (t) => {
 	assert.equal((await post("/v1/check", {}, "wrong")).status, 401);
 	const org = await orgServer({});

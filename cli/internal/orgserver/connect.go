@@ -54,7 +54,18 @@ const (
 func (s *Server) registerConnect(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/connections/{name}/connect", s.webAPI(person, s.handleWebConnect))
 	mux.HandleFunc("POST /api/connections/{name}/setup", s.webAPI(person, s.handleWebSetup))
+	mux.HandleFunc("POST /api/connections/{name}/items/{item}/connect", s.webAPI(person, s.handleWebConnectItem))
 	mux.HandleFunc("GET "+connectPath, s.console(s.handleConnectDone))
+}
+
+// itemConnecter is the extension named name, if one of the things it keeps can be connected from the dashboard.
+func (s *Server) itemConnecter(name string) (extensions.Extension, extensions.ItemConnecter) {
+	for _, e := range s.Extensions {
+		if x, ok := e.(extensions.ItemConnecter); ok && e.Name() == name {
+			return e, x
+		}
+	}
+	return nil, nil
 }
 
 // connecter is the extension named name, if an owner can connect it from the dashboard.
@@ -106,13 +117,15 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 // connectGrant is what a state says.
 type connectGrant struct {
 	ext, org, user string
+	// item is the one thing of the extension's being connected (ItemConnecter); empty for the org.
+	item string
 	// browser is a hash of the cookie's nonce, or on a tailnet the device's node ID.
 	browser string
 	expires time.Time
 }
 
 func (s *Server) sealConnect(g connectGrant) (string, error) {
-	sealed, err := s.store.Seal(strings.Join([]string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10)}, "\n"))
+	sealed, err := s.store.Seal(strings.Join([]string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10), g.item}, "\n"))
 	if err != nil {
 		return "", err
 	}
@@ -134,14 +147,14 @@ func (s *Server) openConnect(state string) (connectGrant, bool) {
 		return connectGrant{}, false
 	}
 	p := strings.Split(raw, "\n")
-	if len(p) != 6 || p[0] != connectKind {
+	if len(p) != 7 || p[0] != connectKind {
 		return connectGrant{}, false
 	}
 	exp, err := strconv.ParseInt(p[5], 10, 64)
 	if err != nil {
 		return connectGrant{}, false
 	}
-	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0)}, true
+	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0), item: p[6]}, true
 }
 
 func (s *Server) connectCookie(r *http.Request, value string, age int) *http.Cookie {
@@ -161,21 +174,8 @@ func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webC
 		return
 	}
 	g := connectGrant{ext: e.Name(), org: org, user: c.user.ID, expires: time.Now().Add(connectTTL)}
-	nonce := ""
-	if s.Tailnet {
-		t, err := s.fromTailnet(r)
-		if err != nil || t.user == nil || t.user.ID != c.user.ID {
-			unavailable(w)
-			return
-		}
-		g.browser = t.id.NodeID
-	} else {
-		nonce = secret()
-		g.browser = hash(nonce)
-	}
-	state, err := s.sealConnect(g)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+	nonce, state, ok := s.startConnect(w, r, c, &g)
+	if !ok {
 		return
 	}
 	link, ok := x.ConnectURL(org, state)
@@ -183,6 +183,65 @@ func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "unsupported", "this server cannot connect "+e.Name()+" from the console; use the command instead")
 		return
 	}
+	s.sendToProvider(w, r, nonce, link)
+}
+
+// handleWebConnectItem answers a click on Connect for one thing an extension keeps, such as a persistent
+// agent, with where to approve it at the provider. The extension says who may.
+func (s *Server) handleWebConnectItem(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, role, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	e, x := s.itemConnecter(r.PathValue("name"))
+	item := r.PathValue("item")
+	if x == nil || item == "" || strings.ContainsAny(item, "\n") {
+		writeError(w, http.StatusNotFound, "not_found", "this server cannot connect that from the console")
+		return
+	}
+	g := connectGrant{ext: e.Name(), org: org, user: c.user.ID, item: item, expires: time.Now().Add(connectTTL)}
+	nonce, state, ok := s.startConnect(w, r, c, &g)
+	if !ok {
+		return
+	}
+	link, err := x.ConnectItem(r.Context(), extensions.WebCaller{Org: org, UserID: c.user.ID, Name: c.user.Name, Owner: role == roleOwner}, item, state)
+	if err != nil {
+		var perr *pool.Error
+		if errors.As(err, &perr) {
+			writeError(w, extensions.StatusFor(perr), perr.Code, perr.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	s.sendToProvider(w, r, nonce, link)
+}
+
+// startConnect binds g to the browser that asked, or on a tailnet the device, and seals it into the state
+// for the provider. nonce is the cookie that binds it, empty on a tailnet; when not ok, it has answered.
+func (s *Server) startConnect(w http.ResponseWriter, r *http.Request, c webCaller, g *connectGrant) (nonce, state string, ok bool) {
+	if s.Tailnet {
+		t, err := s.fromTailnet(r)
+		if err != nil || t.user == nil || t.user.ID != c.user.ID {
+			unavailable(w)
+			return "", "", false
+		}
+		g.browser = t.id.NodeID
+	} else {
+		nonce = secret()
+		g.browser = hash(nonce)
+	}
+	state, err := s.sealConnect(*g)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		return "", "", false
+	}
+	return nonce, state, true
+}
+
+// sendToProvider answers a click on Connect with link, where the person approves, and the cookie that
+// says this browser started it.
+func (s *Server) sendToProvider(w http.ResponseWriter, r *http.Request, nonce, link string) {
 	if nonce != "" {
 		http.SetCookie(w, s.connectCookie(r, nonce, int(connectTTL.Seconds())))
 	}
@@ -214,6 +273,10 @@ func (s *Server) handleConnectDone(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, to, http.StatusFound)
 	}
+	if sealed && g.item != "" {
+		s.finishItem(w, r, g)
+		return
+	}
 	if !sealed || time.Now().After(g.expires) || !s.sameBrowser(r, g) {
 		back(connectExpired)
 		return
@@ -242,6 +305,39 @@ func (s *Server) handleConnectDone(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("connected from the console", "org", g.org, "extension", g.ext, "user", g.user)
 	back(connectOK)
+}
+
+// finishItem finishes connecting one thing an extension keeps, and goes back to its page in the dashboard
+// with how it went: ITEMPAGE=OUTCOME.
+func (s *Server) finishItem(w http.ResponseWriter, r *http.Request, g connectGrant) {
+	q := r.URL.Query()
+	e, x := s.itemConnecter(g.ext)
+	back := func(outcome string) {
+		to := "/?org=" + url.QueryEscape(g.org) + "#"
+		if x != nil {
+			to += x.ItemPage(g.item) + "=" + outcome
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+	}
+	role := s.store.Role(g.org, g.user)
+	switch {
+	case x == nil:
+		back(connectFailed)
+	case time.Now().After(g.expires) || !s.sameBrowser(r, g):
+		back(connectExpired)
+	case role == "":
+		back(extensions.ItemForbidden)
+	case q.Get("error") != "" || q.Get("code") == "":
+		back(connectCancelled)
+	default:
+		c := extensions.WebCaller{Org: g.org, UserID: g.user, Name: s.store.nameOf(g.user), Owner: role == roleOwner}
+		refused := x.FinishItem(r, c, g.item, q.Get("state"), q.Get("code"))
+		if refused == "" {
+			s.log.Info("connected from the console", "org", g.org, "extension", e.Name(), "item", g.item, "user", g.user)
+			refused = connectOK
+		}
+		back(refused)
+	}
 }
 
 // sameBrowser reports whether the callback came to the browser, or on a tailnet the device, that

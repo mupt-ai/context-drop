@@ -1,6 +1,6 @@
 // The org server's side of the worker's calls (the agent's log and tools), and an OpenAI-style model that
 // follows a script, both in memory.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 // A request body as the fakes read it: whatever JSON the worker sent.
@@ -66,19 +66,26 @@ export async function orgServer(tools: Record<string, (args: Body) => string | P
 	return { server, url, log, calls, failNextCommits: (n: number) => (failCommits = n), hideFromOpen: () => (hidden = true) };
 }
 
-// scriptedModel answers each request with the next of its steps: {call: [name, args]} or {say: text}. A
-// step may be a function of the messages the model was sent.
-type Reply = { call?: [string, object]; say?: string };
+// scriptedModel answers each request with the next of its steps: {call: [name, args]}, {say: text}, or
+// {refuse: [status, body]} for an error. A step may be a function of the messages the model was sent.
+type Reply = { call?: [string, object]; say?: string; refuse?: [number, object] };
 type Step = Reply | ((body: Body) => Reply);
 
 export async function scriptedModel(steps: Step[]) {
 	const seen: Body[] = [];
+	const headers: IncomingHttpHeaders[] = [];
 	let next = 0;
 	const { server, url } = await listen(async (req, res) => {
 		const body = await json(req);
 		seen.push(body);
+		headers.push(req.headers);
 		let step = steps[Math.min(next++, steps.length - 1)];
 		if (typeof step === "function") step = step(body);
+		if (step.refuse) {
+			res.writeHead(step.refuse[0], { "Content-Type": "application/json" });
+			res.end(JSON.stringify(step.refuse[1]));
+			return;
+		}
 		const message: Body = step.call
 			? { role: "assistant", content: null, tool_calls: [{ id: `call_${next}`, type: "function", function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] }
 			: { role: "assistant", content: step.say };
@@ -97,5 +104,5 @@ export async function scriptedModel(steps: Step[]) {
 		res.writeHead(200, { "Content-Type": "application/json" });
 		res.end(JSON.stringify({ id: "x", object: "chat.completion", model: body.model, choices: [{ index: 0, message, finish_reason: finish }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
 	});
-	return { server, url, seen };
+	return { server, url, seen, headers };
 }

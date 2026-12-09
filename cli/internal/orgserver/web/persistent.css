@@ -49,6 +49,11 @@
 .pa-count { font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
 /* What went wrong on a card, and the foot that saves it. */
 .pa-note { margin: 4px 16px 12px; }
+.pa-linked { display: inline-flex; align-items: center; gap: 8px; }
+.pa-ok { display: inline-flex; align-items: center; gap: 6px; color: hsl(var(--muted-foreground)); }
+.pa-ok .icon { width: 14px; height: 14px; color: hsl(var(--brand)); }
+.pa-linked .btn.ghost { margin-right: -12px; color: hsl(var(--muted-foreground)); }
+.pa-linked .btn.ghost:hover { color: hsl(var(--foreground)); }
 .pa-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); }
 .pa-card > .entries { border-top: 1px solid hsl(var(--border)); }
 .pa-card .entry::before { box-shadow: 0 0 0 3px hsl(var(--card)); }

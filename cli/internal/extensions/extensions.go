@@ -68,6 +68,27 @@ type Connecter interface {
 	FinishConnect(r *http.Request, org, by, code string) error
 }
 
+// ItemConnecter is an extension that connects one thing it keeps for the org, such as a persistent agent, to
+// a provider the same way: from the dashboard, by whoever may change the thing, who approves at the provider.
+type ItemConnecter interface {
+	// ConnectItem is where c approves connecting item, carrying state; it fails with a *pool.Error when c may
+	// not, or the item can't be connected just now.
+	ConnectItem(ctx context.Context, c WebCaller, item, state string) (link string, err error)
+	// FinishItem trades the code the provider sent back for item's connection, once it has checked c may
+	// still make it. It returns what the dashboard is told: "" when it worked, else a short reason, one of
+	// the Item reasons below or the extension's own.
+	FinishItem(r *http.Request, c WebCaller, item, state, code string) (refused string)
+	// ItemPage is the dashboard's address of item, such as "persistent/ops/model".
+	ItemPage(item string) string
+}
+
+// What FinishItem can refuse with, besides a reason of the extension's own.
+const (
+	ItemForbidden = "forbidden" // c may no longer change it
+	ItemExpired   = "expired"   // the connection was started again since, or the item is gone
+	ItemFailed    = "failed"
+)
+
 // Former is an extension an owner sets up from the dashboard by filling in a form, where a click is not
 // enough: what Summary.Form asks for comes back as values, by field name. by is the person.
 type Former interface {

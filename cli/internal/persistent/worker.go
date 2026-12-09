@@ -235,7 +235,7 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return "", err
 	}
-	model, key, err := r.e.config(st)
+	model, key, err := r.e.config(ctx, r.org, st)
 	if err != nil {
 		return err.Error(), nil
 	}
@@ -264,7 +264,7 @@ func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message
 	if err != nil {
 		return nil, err
 	}
-	model, _, err := r.e.config(st)
+	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, pool.Errorf("failed", "%v", err)
 	}
