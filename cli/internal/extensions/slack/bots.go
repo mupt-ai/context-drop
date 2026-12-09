@@ -362,25 +362,32 @@ func (e *Ext) Apps(_ context.Context, org, agent string) extensions.AgentSource 
 	}
 	in, _, werr := e.workspace(org)
 	out.Connected = werr == nil
-	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(in, out.Connected)
+	ownBot := false
 	for _, b := range st.Bots {
 		if b.Agent == agent && !b.Archived {
-			out.Apps = append(out.Apps, appOf(e.view(org, b, false)))
+			app := appOf(e.view(org, b, false))
+			out.Apps = append(out.Apps, app)
+			ownBot = ownBot || app.Installed
 		}
 	}
+	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(in, out.Connected, ownBot)
 	return out
 }
 
-// overhearing says whether persistent agents hear what nobody addressed to anyone in their channels, as
-// overhear decides it: in auto mode, with a model to tell what is an agent's business. When they don't,
-// it gives the command that turns it on, where one does, and why it is off in a few words.
-func (e *Ext) overhearing(in Workspace, connected bool) (on bool, setup, off string) {
+// overhearing says whether a persistent agent hears what nobody addressed to anyone in its channels, as
+// overhear decides it: with a model to tell what is an agent's business, and, for one with no installed
+// bot of its own (ownBot), through the org's app in auto mode. One with a bot hears wherever the bot was
+// invited, whatever the org's app and mode. When it doesn't hear, it gives the command that turns it on,
+// where one does, and why it is off in a few words.
+func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup, off string) {
 	switch {
+	case ownBot:
 	case !connected:
 		return false, "", "Slack Not Connected"
 	case modeOf(in) != ModeAuto:
 		return false, "cdrop slack mode auto", "Auto Mode Off"
-	case e.Relevant == nil:
+	}
+	if e.Relevant == nil {
 		return false, "", "Relevance Model Unavailable"
 	}
 	return true, "", ""
@@ -822,9 +829,12 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	// A persistent agent posts only where it was given, through its bot as through the app.
+	// A persistent agent posts only where it was given, through its bot as through the app, and in a thread
+	// under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
-		if err := e.host.MayReach(org, machine, e.reachOf(org, conv, false)); err != nil {
+		reach := e.reachOf(org, conv, false)
+		reach.Overheard = e.overheardThread(org, b.AppID, conv.channel, conv.thread, agent)
+		if err := e.host.MayReach(org, machine, reach); err != nil {
 			return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
 		}
 	}
@@ -872,6 +882,32 @@ func (e *Ext) botRoute(org, app, channel, ts, agent string) error {
 		}
 		st.Routes = append(st.Routes, Route{Org: org, App: app, Channel: channel, TS: ts, Agents: []string{agent}, At: now})
 		return nil
+	})
+}
+
+// overheardRoute puts a bot in the thread under a message its agent overheard, unless it is in it already.
+func (e *Ext) overheardRoute(org, app, channel, ts, agent string) error {
+	now := time.Now().UTC()
+	return e.update(org, func(st *state) error {
+		if slices.ContainsFunc(st.Routes, func(r Route) bool { return r.App == app && r.Channel == channel && r.TS == ts }) {
+			return nil
+		}
+		st.Routes = append(st.Routes, Route{Org: org, App: app, Channel: channel, TS: ts, Agents: []string{agent}, At: now, Overheard: true})
+		return nil
+	})
+}
+
+// overheardThread says a bot is in a thread for its agent because the agent overheard the message at its top.
+func (e *Ext) overheardThread(org, app, channel, ts, agent string) bool {
+	if ts == "" {
+		return false
+	}
+	st, err := e.get(org)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(st.Routes, func(r Route) bool {
+		return r.App == app && r.Channel == channel && r.TS == ts && r.Overheard && slices.Contains(r.Agents, agent) && time.Since(r.At) < routeTTL
 	})
 }
 
@@ -960,8 +996,11 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	cl := Client{Token: tok, Base: e.API}
 	if overheard {
-		if inst, _, err := e.workspace(org); err == nil && !b.Archived && b.Agent != "" {
-			e.overhear(ctx, org, cl, inst, ev, b.Agent)
+		// The bot was invited to the channel, or Slack would not have told it: that is all its agent needs to
+		// hear what is its business there, with no install of the org's app, auto mode, or channel given. Not
+		// in a channel shared with another organization, nor from a workspace other than the bot's own.
+		if !b.Archived && b.Agent != "" && !env.ExtShared && (b.TeamID == "" || env.TeamID == b.TeamID) {
+			e.overhear(ctx, org, cl, ev, &b)
 		}
 		return
 	}
@@ -1042,8 +1081,12 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
 	// A persistent agent may answer where it was asked. That is so before the message is handed over: it can
-	// be answering before the hand-over returns, and its answer must not be refused.
-	e.host.Reached(org, b.Agent, ev.Channel)
+	// be answering before the hand-over returns, and its answer must not be refused. A reply in a thread it
+	// is in only because it overheard the top asks it nothing: it may answer in that thread, as it could
+	// already, and is not given the channel.
+	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
+		e.host.Reached(org, b.Agent, ev.Channel)
+	}
 	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {

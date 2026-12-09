@@ -20,7 +20,13 @@ import (
 // botEvent sends an event as a bot's app: to its own events path, signed with its secret.
 func (o *org) botEvent(t *testing.T, app, secret, id string, ev map[string]any) int {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"type": "event_callback", "team_id": "T1", "api_app_id": app, "event_id": id, "event": ev})
+	return o.botEventFrom(t, app, secret, map[string]any{"type": "event_callback", "team_id": "T1", "api_app_id": app, "event_id": id, "event": ev})
+}
+
+// botEventFrom sends a whole envelope as a bot's app, as botEvent does.
+func (o *org) botEventFrom(t *testing.T, app, secret string, env map[string]any) int {
+	t.Helper()
+	body, _ := json.Marshal(env)
 	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/slack/bots/events/"+app, bytes.NewReader(body))
 	for k, v := range slack.Sign(secret, body, time.Now()) {
 		req.Header[k] = v

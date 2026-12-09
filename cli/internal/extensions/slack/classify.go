@@ -13,8 +13,9 @@ const (
 	// ModeSend queues the message as the agent's next prompt (the default).
 	ModeSend = "send"
 	// ModeAuto lets a small model decide, per message, whether it is only a question; a question is
-	// answered right away by a copy of the agent, which the agent itself never sees. The model also
-	// decides which persistent agents hear a message in their channels that nobody addressed to them.
+	// answered right away by a copy of the agent, which the agent itself never sees. Through the org's app,
+	// persistent agents also hear what is their business in the channels they were given; an agent's own
+	// bot hears that wherever it was invited, in either mode.
 	ModeAuto = "auto"
 )
 

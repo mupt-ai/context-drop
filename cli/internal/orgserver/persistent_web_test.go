@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -291,6 +292,37 @@ func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.
 	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
 	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
+	}
+}
+
+// An agent with an installed bot of its own hears what nobody tagged wherever the bot was invited, so its
+// Slack tab says so with the org's app not installed and not in auto mode: only a model is needed.
+func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T) {
+	l, ext, _, _, _ := staffedLab(t)
+	if code := l.ada.call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
+		t.Fatalf("setting Slack up: %d", code)
+	}
+	if code := l.ada.call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("making ops a bot: %d", code)
+	}
+	slackOf := func() extensions.AgentSource {
+		t.Helper()
+		return consoleAgents(t, l.ada)["ops"].Sources[0]
+	}
+	s := slackOf()
+	if s.Connected || s.Overhears || s.OverhearOff != "Slack Not Connected" {
+		t.Fatalf("with its bot not installed yet: %+v, want it heard by nothing", s)
+	}
+	u, _ := url.Parse(s.Apps[0].InstallURL)
+	if code, page := get(t, l.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
+		t.Fatalf("its bot installed, with no model: %+v, want only the model said to be missing", s)
+	}
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	if s := slackOf(); s.Connected || !s.Overhears || s.OverhearOff != "" {
+		t.Fatalf("its bot installed, with a model: %+v, want it heard without the org's app or auto mode", s)
 	}
 }
 

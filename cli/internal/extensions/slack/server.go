@@ -1033,7 +1033,9 @@ type envelope struct {
 	TeamID    string `json:"team_id"`
 	APIAppID  string `json:"api_app_id"`
 	EventID   string `json:"event_id"`
-	Event     event  `json:"event"`
+	// ExtShared is set for an event in a channel shared with another organization (Slack Connect).
+	ExtShared bool  `json:"is_ext_shared_channel"`
+	Event     event `json:"event"`
 }
 
 // verified checks a request from Slack's Events API against an app's signing secrets and answers it.
@@ -1136,9 +1138,9 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	}
 	if len(agents) == 0 && !dm && !mentioned {
 		// A channel message no agent is waiting on, and not said to the app: pull only, unless a persistent
-		// agent overhears it.
-		if !threaded {
-			e.overhear(ctx, org, cl, inst, ev, "")
+		// agent given the channel overhears it, which through the org's app is in auto mode.
+		if !threaded && modeOf(inst) == ModeAuto {
+			e.overhear(ctx, org, cl, ev, nil)
 		}
 		return
 	}
@@ -1605,8 +1607,15 @@ func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 			mode = "Queued (Auto Needs OPENAI_API_KEY)"
 		}
 		out.Facts = append(out.Facts, extensions.Fact{Label: "Messages to Agents", Value: mode})
+		// This is the org's app: persistent agents with installed bots of their own hear where their bots were
+		// invited, whatever the mode. Other agents' bots overhear nothing.
 		heard := "Heard by Persistent Agents When Relevant"
-		if on, _, off := e.overhearing(in, true); !on {
+		hearingBot := func(b Bot) bool {
+			return b.TokenSealed != "" && !b.Archived && b.Agent != "" && e.host.AsApp(org, b.Agent)
+		}
+		if on, _, off := e.overhearing(in, true, false); !on && e.Relevant != nil && slices.ContainsFunc(st.Bots, hearingBot) {
+			heard = "Heard Where Agents' Bots Are Invited; Not Through the Org's App (" + off + ")"
+		} else if !on {
 			heard = "Not Heard (" + off + ")"
 		}
 		out.Facts = append(out.Facts, extensions.Fact{Label: "Channel Messages Nobody Tagged", Value: heard})

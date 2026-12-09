@@ -186,6 +186,10 @@ type Sender struct {
 	Machine string
 	// Channel is the conversation they said it in.
 	Channel string
+	// Invited is set when an agent's own bot heard it, from Slack, which tells a bot only what is said in
+	// the conversations someone invited it to: the agent alone may hear it, the invitation standing for the
+	// channel it was not otherwise given.
+	Invited string
 }
 
 // Limiter is an extension that limits where some of the org's machines reach people.
@@ -204,6 +208,10 @@ type Reach struct {
 	Channel, User, UserMachine string
 	// Read is set for a read, rather than a post.
 	Read bool
+	// Overheard is set for a post in the thread under a message the machine's agent overheard through a bot
+	// of its own, in a channel someone invited the bot to: answering there is what overhearing it was for,
+	// though the channel itself was not given.
+	Overheard bool
 }
 
 // ToolCaller is who calls the org's tools (list_agents, read_agent, ask_agent, send_to_agent,
