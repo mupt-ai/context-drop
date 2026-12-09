@@ -692,7 +692,7 @@
     // channels to set here.
     return [part(a, s.kind + "/install", [s, a.can_edit], () => install(a, s)),
       ownBot(s) ? null : part(a, s.kind + "/channels", [s, a.channels, !!(a.prompt || "").trim(), a.tools.includes("read_" + s.kind), a.can_edit], () => channels(a, s)),
-      part(a, s.kind + "/bot", [s, a.front, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s))];
+      part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s))];
   }
 
   // ownsOrg is whether the person looking is a signed-in owner of the org.
@@ -811,13 +811,23 @@
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     // An owner of the org changes a bot's icon, as they do the org's app's on its connection page.
     const iconError = el("div", { class: "notice error pa-note icon-error", role: "alert", hidden: "" });
-    const lines = s.apps.map((app) => row("Bot", [el("span", { class: "pa-bot" }, app.name, app.installed ? status("online", "Installed") : status("offline", "Not Installed")),
-      el("span", { class: "pa-acts" },
-        ownsOrg() && app.id ? iconButton(s.kind, app.id, app.settings_url, s.title, iconError) : null,
-        app.settings_url ? el("a", { class: "btn outline sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Edit App", icon("out")) : null,
-        a.can_edit ? el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Remove the Bot " + app.name + "?",
-          "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
-          () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) }, "Remove") : null)]));
+    const lines = s.apps.map((app) => {
+      const state = app.installed ? status("online", "Installed") : status("offline", "Not Installed");
+      const name = el("span", { class: "pa-bot" }, app.name, state);
+      // Its name and state on the line, and what can be done with it in one menu.
+      const actions = [];
+      if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, () => {
+        state.replaceWith(status("online", "Icon Changed"));
+        setTimeout(load, 4000);
+      }) });
+      if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });
+      if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
+        "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
+        () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) });
+      const more = actions.length ? el("button", { type: "button", class: "icon-btn", "aria-label": "More for the bot " + app.name, "aria-haspopup": "menu", "aria-expanded": "false",
+        onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for the bot " + app.name) }, icon("more")) : null;
+      return row("Bot", [name, more]);
+    });
     if (!s.apps.length) {
       // With no bot of its own, the next step is the one the org can take now: a bot, which needs only the
       // org's own app to make bots with, or setting that up once the org is connected.
@@ -830,19 +840,7 @@
       lines.push(row("Bot", [el("span", { class: "pa-bot" }, "None", el("span", { class: "pa-faint" }, "Answers as the Org's App")), next],
         s.ready ? "A bot of its own is one people @mention, DM, and invite to channels by its name." : "A bot of its own takes the org having its own " + s.title + " app, which an owner sets up once."));
     }
-    const frontTip = "When someone messages the org's own " + s.title + " app and no agent is waiting on them, this agent answers. One agent in the org does.";
-    let front;
-    if (a.personal) {
-      front = row("DMs to the Org's App", "From " + person(a));
-    } else if (!a.can_edit) {
-      front = row("Answers the Org's App", a.front ? "Yes" : "No", frontTip);
-    } else {
-      const press = el("button", { type: "button", class: "pa-tool", "aria-pressed": String(!!a.front), "data-hold": "front", "aria-label": "Answers the org's app" },
-        el("span", { class: "pa-mark" }, icon("check")), a.front ? "On" : "Off");
-      press.addEventListener("click", () => edit(a, press, error, { front: !a.front }));
-      front = row("Answers the Org's App", press, frontTip);
-    }
-    return card("Mentions & DMs", { tip: "People @mention and DM its bot, and invite the bot to channels, by its name. Unlike messages that tag nobody, these don't need auto mode." }, ...lines, iconError, front, error);
+    return card("Mentions & DMs", { tip: "People @mention and DM its bot, and invite the bot to channels, by its name. Unlike messages that tag nobody, these don't need auto mode." }, ...lines, iconError, error);
   }
 
   // machines are the org's machines as an agent has them: whether it reaches each (Permissions says), and

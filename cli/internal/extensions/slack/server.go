@@ -891,7 +891,8 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extensions.
 	org := c.Org
 	conv, err := e.resolve(ctx, cl, org, in.Target)
 	member := false
-	if bot != nil && (err != nil || !conv.dm) {
+	// Only a channel: a person's DM is the org's app's, and resolving one with the bot would open the bot's.
+	if bot != nil && (err != nil || !conv.dm) && !strings.HasPrefix(strings.TrimSpace(in.Target), "@") {
 		if bc, berr := e.resolve(ctx, *bot, org, in.Target); berr == nil && !bc.dm && memberOf(ctx, *bot, bc.channel) {
 			conv, err, cl, member = bc, nil, *bot, true
 		}
