@@ -41,10 +41,10 @@ type Ext struct {
 	// Classify reports whether a person's message is only a question, for orgs in auto mode. Nil
 	// means auto mode queues every message.
 	Classify func(ctx context.Context, text string) (bool, error)
-	// Relevant reports whether a message nobody addressed to an agent is its business, for orgs in auto
-	// mode: a persistent agent hears such a message in its channels when it is. Nil means agents hear a
-	// channel only when someone addresses them.
-	Relevant func(ctx context.Context, l extensions.Listener, text string) (bool, error)
+	// Relevant reports whether a message nobody tagged is for an agent that may hear it, and if not, a
+	// reason why not, counted with the others (see hear.go). Nil means agents hear a channel only when
+	// someone addresses them.
+	Relevant func(ctx context.Context, l extensions.Listener, text string) (hear bool, why string, err error)
 	// ManagedInstall has new bots tried with apps.managedInstall (no OAuth click) before the install
 	// link. Only apps Slack's partner program enrolled may; see bots.go.
 	ManagedInstall bool

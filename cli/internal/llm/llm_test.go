@@ -62,3 +62,33 @@ func TestDecideFailsOnARefusal(t *testing.T) {
 		t.Fatal("a refusal read as an answer")
 	}
 }
+
+func TestDecideAllAsksEveryQuestionInOneCall(t *testing.T) {
+	calls := 0
+	var got struct {
+		Input     string `json:"input"`
+		Questions []struct {
+			Type, Name, Instructions string
+		} `json:"questions"`
+	}
+	answers := `{"answers":[{"type":"predicate","name":"a","probability":0.9},{"type":"predicate","name":"b","probability":0.1}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(answers))
+	}))
+	defer srv.Close()
+	c := New("k", "")
+	c.Base = srv.URL
+	p, err := c.DecideAll(context.Background(), "msg", []Question{{"a", "is a"}, {"b", "is b"}})
+	if err != nil || calls != 1 || p["a"] != 0.9 || p["b"] != 0.1 {
+		t.Fatalf("got %v, %v in %d calls", p, err, calls)
+	}
+	if got.Input != "msg" || len(got.Questions) != 2 || got.Questions[1].Name != "b" || got.Questions[1].Instructions != "is b" || got.Questions[1].Type != "predicate" {
+		t.Fatalf("asked %+v", got)
+	}
+	answers = `{"answers":[{"type":"predicate","name":"a","probability":0.9}]}`
+	if _, err := c.DecideAll(context.Background(), "msg", []Question{{"a", "is a"}, {"b", "is b"}}); err == nil {
+		t.Fatal("a question left unanswered read as answered")
+	}
+}

@@ -132,11 +132,11 @@ func TestAPersistentAgentOverhearsOnlyItsBusinessInItsChannels(t *testing.T) {
 	o := staffedOrg(t)
 	var mu sync.Mutex
 	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, error) {
+	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
 		mu.Lock()
 		weighed = append(weighed, l.Name+": "+l.Prompt)
 		mu.Unlock()
-		return strings.Contains(text, "deploy"), nil
+		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
@@ -194,11 +194,11 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	o := newStaffed(t, false)
 	var mu sync.Mutex
 	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, error) {
+	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
 		mu.Lock()
 		weighed = append(weighed, l.Name)
 		mu.Unlock()
-		return strings.Contains(text, "deploy"), nil
+		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
 	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
@@ -283,7 +283,7 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 // nothing.
 func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	app := o.ownBot(t, "ops")
@@ -323,7 +323,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 // hear channels when only such bots are in.
 func TestASessionsBotIsNotSaidToOverhear(t *testing.T) {
 	o, _, _, c, ext := slackOrgExt(t)
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -395,11 +395,14 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(was) })
 	o := newStaffed(t, true)
 	o.ext.HeardEvery = time.Nanosecond // every count logged as it comes
-	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, error) {
+	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, string, error) {
 		if strings.Contains(text, "boom") {
-			return false, fmt.Errorf("the model is down")
+			return false, "", fmt.Errorf("the model is down")
 		}
-		return strings.Contains(text, "deploy"), nil
+		if !strings.Contains(text, "deploy") {
+			return false, "social", nil
+		}
+		return true, "", nil
 	}
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
@@ -429,7 +432,9 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 		}
 	}
 	hear("E1", msg("U0000ALX", "lunch?", slackTS(1)), nil)
-	expect("below_threshold")
+	expect("social")
+	hear("E1b", msg("U0000ALX", "&gt; the deploy is failing", slackTS(13)), nil)
+	expect("quoted")
 	hear("E2", msg("U0000ALX", "<@U0000BOB> the deploy is failing", slackTS(2)), nil)
 	expect("mentions_someone")
 	hear("E3", msg("U0000ALX", "the deploy failed an hour ago", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix())), nil)
@@ -486,7 +491,7 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	slog.SetDefault(slog.New(log))
 	t.Cleanup(func() { slog.SetDefault(was) })
 	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return false, nil }
+	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return false, "", nil }
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
@@ -499,5 +504,51 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	defer log.mu.Unlock()
 	if len(log.lines) != 1 || !strings.HasSuffix(log.lines[0], "org=acme bot.below_threshold=1") {
 		t.Fatalf("logged %q, want one line, for the first message; the rest wait their minute", log.lines)
+	}
+}
+
+// The model is told what people call an agent where it heard: its bot's name, when that is not the
+// agent's own, so a message to the bot by name is not taken for one to someone else. Through the org's
+// app there is no other name.
+func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
+	o := newStaffed(t, true)
+	var mu sync.Mutex
+	weighed := map[string]extensions.Listener{}
+	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
+		mu.Lock()
+		weighed[text] = l
+		mu.Unlock()
+		return false, "", nil
+	}
+	heard := func(text string) (extensions.Listener, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		l, ok := weighed[text]
+		return l, ok
+	}
+	prompt := "You watch deploys."
+	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, persistent.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	slackMode(t, o.c, slack.ModeAuto)
+	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deploy Watcher", Persistent: "ops"}).Bots[0]
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "deploy watcher, is the rollout done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(1)})
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "is the deploy done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(2)})
+	waitFor(t, "both messages weighed", func() bool {
+		_, a := heard("deploy watcher, is the rollout done")
+		_, b := heard("is the deploy done")
+		return a && b
+	})
+	if l, _ := heard("deploy watcher, is the rollout done"); l.Name != "ops" || l.Handle != "Deploy Watcher" {
+		t.Fatalf("weighed for %+v, want ops, called Deploy Watcher by its bot", l)
+	}
+	if l, _ := heard("is the deploy done"); l.Name != "watch" || l.Handle != "" {
+		t.Fatalf("weighed for %+v through the org's app, want watch, with no other name", l)
 	}
 }
