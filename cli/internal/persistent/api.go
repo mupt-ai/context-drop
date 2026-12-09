@@ -537,19 +537,27 @@ func (e *Ext) answered(org, agent string, ref apiRef) bool {
 	return false
 }
 
-// apiDone tells the app a message of its is done, unless its key is gone.
-func (e *Ext) apiDone(org, agent string, j job, failed string) {
+// apiDone tells the app a message of its is done, unless its key is gone. An error is the store's: the
+// message stays on the queue, to be finished again.
+func (e *Ext) apiDone(org, agent string, j job, failed string) error {
 	c, err := e.get(org, agent)
-	if err != nil || c.key(j.API.Key) == nil {
-		return
+	if errors.Is(err, errNoAgent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if c.key(j.API.Key) == nil {
+		return nil
 	}
 	if err := e.event(org, agent, *j.API, apiEvent{Type: "done", Error: failed}); err != nil {
-		e.host.Log().Warn("persistent agent api", "org", org, "agent", agent, "err", err)
+		return err
 	}
 	// Revoked while it was written: its conversations are deleted already, and this one goes too.
 	if now, err := e.get(org, agent); err == nil && now.key(j.API.Key) == nil {
 		e.dropLogs(org, agent, []string{convKey(j.API.Key, j.API.Conversation)}, false)
 	}
+	return nil
 }
 
 // appReply is message_app: an answer to the app whose message the persistent agent is working on.
@@ -575,7 +583,8 @@ func (e *Ext) appReply(org string, c persistent, text string) (string, error) {
 		return "", err
 	}
 	// A key revoked while the answer was written has its conversations deleted already: this one goes too.
-	if now, err := e.get(org, c.Name); err != nil || now.key(j.API.Key) == nil {
+	// Not knowing is no reason to delete an app's conversation: a log a revoked key left is read by nobody.
+	if now, err := e.get(org, c.Name); err == nil && now.key(j.API.Key) == nil {
 		e.dropLogs(org, c.Name, []string{convKey(j.API.Key, j.API.Conversation)}, false)
 		return "", errors.New("the API key this app's message came with was revoked; nothing was sent")
 	}
@@ -617,7 +626,7 @@ func (e *Ext) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"conversation": conversation, "events": []apiEvent{}, "next": after}
 	// Events before the oldest kept were dropped: the app missed some.
-	if len(ents) > 0 && after > 0 && ents[0].Seq > after+1 {
+	if len(ents) > 0 && ents[0].Seq > after+1 {
 		out["trimmed"] = true
 	}
 	events := []apiEvent{}

@@ -161,6 +161,13 @@ func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c extensio
 	if !ok {
 		return
 	}
+	// Whether a personal agent has a key is its person's to know.
+	if cur.Personal {
+		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != cur.Owner {
+			extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's persistent agent; only they make and revoke its API keys, from a machine they added", cur.Name, firstOf(cur.OwnerName, "someone else")))
+			return
+		}
+	}
 	k := cur.key(in.ID)
 	if k == nil {
 		// A key may be named by its label too.

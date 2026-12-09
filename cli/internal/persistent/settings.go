@@ -443,10 +443,11 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	err := e.update(org, cur.Name, func(ch *persistent) error {
-		pending, convos, failed := ch.Pending, ch.Convos, ch.Failed
+		// What its work and its apps' keys came to meanwhile is the record's, not the draft's.
+		pending, convos, failed, turn, keys, done := ch.Pending, ch.Convos, ch.Failed, ch.Turn, ch.APIKeys, ch.APIDone
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		*ch = draft
-		ch.Pending, ch.Convos, ch.Failed = pending, convos, failed
+		ch.Pending, ch.Convos, ch.Failed, ch.Turn, ch.APIKeys, ch.APIDone = pending, convos, failed, turn, keys, done
 		ch.KeySealed = sealed
 		ch.Model = Model{}
 		if sealed != "" || model.Provider == dariLink {

@@ -151,6 +151,14 @@ func TestAnAppMessagesAPersistentAgentAndReadsItsAnswer(t *testing.T) {
 			t.Fatalf("an event without its request or place: %+v", e)
 		}
 	}
+	// Changing the agent keeps its keys, and what it is working on.
+	prompt := "Be brief."
+	if err := o.c.Post(context.Background(), "agents/edit", persistent.Settings{Name: "ops", Prompt: &prompt}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code, s := a.send("cust-42", "req-0", "after the edit"); code != http.StatusAccepted || replies(a.done("cust-42", s.Message), s.Message) == nil {
+		t.Fatalf("sending after the agent was changed: %d", code)
+	}
 	// Sent again, it is the same message, and is not queued again.
 	if code, again := a.send("cust-42", "req-1", "what is the deploy status?"); code != http.StatusAccepted || !again.Duplicate || again.Message != first.Message {
 		t.Fatalf("sending again: %d %+v", code, again)
@@ -311,6 +319,9 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	k := makeKey(t, desk.Client, "bob", "bobs-app")
 	if err := laptop.Post(ctx, "agents/keys/create", map[string]any{"name": "bob", "label": "ada-app"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Ada making a key for Bob's agent: %v", err)
+	}
+	if err := laptop.Post(ctx, "agents/keys/revoke", map[string]any{"name": "bob", "id": "no-such-key"}, nil); code(err) != "forbidden" {
+		t.Fatalf("Ada revoking a key Bob's agent has not: %v, want forbidden, which says nothing of its keys", err)
 	}
 	if err := laptop.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Ada listing Bob's agent's keys: %v", err)

@@ -244,7 +244,18 @@ func (r *runner) finish(ctx context.Context, j job, failed string) {
 	// The app hears that its message is done before the message is off the record: a server that stops in
 	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
 	if j.API != nil {
-		r.e.apiDone(r.org, r.name, j, failed)
+		var err error
+		for try := 1; try <= 3; try++ {
+			if err = r.e.apiDone(r.org, r.name, j, failed); err == nil || !pause(ctx, time.Duration(try)*time.Second) {
+				break
+			}
+		}
+		if err != nil {
+			// It stays queued, and is finished again: the worker finds it answered.
+			r.log().Warn("persistent agent: an app was not told its message is done", "err", err)
+			pause(ctx, 5*time.Second)
+			return
+		}
 	}
 	var err error
 	for try := 1; ; try++ {
