@@ -1296,7 +1296,7 @@ func unwatched(s string) (channel, ts, app string) {
 // once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
 // has done one or the other, when any took it in. What was said to an agent's own bot is marked and
 // answered by that bot, under its name. A message watched with no conversation, one an agent overheard,
-// gets its marks alone.
+// gets 👀 alone, beside the 📨 it keeps.
 func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt) {
 	// The org's app, or a bot by its app: nil where it has no token to speak with.
 	type speaker struct {
@@ -1363,7 +1363,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 			continue
 		case extensions.ReceiptEnded:
 			if r.Conversation == "" {
-				break // the same: no route to drop and no one to tell, only its marks
+				break // the same: no route to drop and no one to tell
 			}
 			if app != "" {
 				// A bot has the one agent, so there is no route to drop: the conversation is told once, in
@@ -1404,7 +1404,9 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 				_ = post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
 			}
 		}
-		if r.Waiting == 0 && r.Read > 0 {
+		// 📨 stays on an overheard message: it was added after the hand-over, so it may land after this,
+		// and taken off here it could stay on for good.
+		if r.Waiting == 0 && r.Read > 0 && r.Conversation != "" {
 			react("remove", reactDelivered)
 		}
 	}

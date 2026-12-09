@@ -53,8 +53,8 @@ func (o *staffed) notices() []string {
 }
 
 // Through the org's app, a message nobody tagged that the model finds is for the agents given the channel
-// is marked as one said to them: 📨 once, when the first is handed it, however many are, and 👀 when one
-// takes it in; 📨 comes off once every one has. What the model finds is not for them, could not weigh,
+// is marked: 📨 once, when the first is handed it, however many are, and 👀 beside it when one takes it
+// in. 📨 stays, so an agent quicker than the mark leaves no wrong one. What the model finds is not for them, could not weigh,
 // or is old gets no mark, nor does Slack sending an event again mark it twice. The channel hears nothing
 // of an agent slow to take it in: nobody asked it.
 func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *testing.T) {
@@ -116,21 +116,31 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 		}
 	}
 	// Were the app told an agent is slow on it, or ended first, it would have no conversation to say so
-	// in, nor a route to drop.
+	// in, nor a route to drop. Nor does it take 📨 off once every agent is done: 📨 went on after the
+	// hand-over, and may land later than this.
 	quiet := extensions.Watch{Message: "C0000DEP/" + ts}
 	o.ext.Receipts(context.Background(), "acme", []extensions.Receipt{
 		{Watch: quiet, Agent: ops, State: extensions.ReceiptSlow, Status: "working", Waiting: 1, Read: 1},
 		{Watch: quiet, Agent: ops, State: extensions.ReceiptEnded, Waiting: 1, Read: 1},
+		{Watch: quiet, Agent: ops, State: extensions.ReceiptRead, Waiting: 0, Read: 2},
 	})
 	if got := o.notices(); len(got) != 0 {
 		t.Fatalf("told the channel %q about an agent slow on, or ended before, what it overheard, want nothing", got)
 	}
+	if got := o.slack.reactions("remove", ts); len(got) != 0 {
+		t.Fatalf("took off %v from what an agent overheard, want 📨 left on", got)
+	}
 
-	// ops gets to it: only seen is left, and still nothing is said.
+	// ops gets to it: seen again, both marks stay, and still nothing is said.
+	marked := len(o.slack.reactions("add", ts))
 	resume()
-	waitFor(t, "delivered to come off once both took it in", func() bool { return len(o.slack.reactions("remove", ts)) == 1 })
-	if got := o.slack.reactions("remove", ts); got[0] != "incoming_envelope" {
-		t.Fatalf("took off %v, want delivered", got)
+	waitFor(t, "ops to take it in", func() bool { return len(o.slack.reactions("add", ts)) == marked+1 })
+	time.Sleep(3 * readSlow)
+	if got := o.slack.reactions("add", ts); got[len(got)-1] != "eyes" || slices.Index(got, "incoming_envelope") != 0 || slices.Index(got[1:], "incoming_envelope") >= 0 {
+		t.Fatalf("reactions %v, want delivered once and seen", got)
+	}
+	if got := o.slack.reactions("remove", ts); len(got) != 0 {
+		t.Fatalf("took off %v, want both marks left on", got)
 	}
 	for _, method := range []string{"reactions.add", "reactions.remove"} {
 		for _, auth := range o.slack.auths(method) {
@@ -190,8 +200,8 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	}
 }
 
-// What an agent's own bot overhears is marked by the bot, as what is said to it: 📨 when its agent has it,
-// 👀 in its place when the agent takes it in. An agent busy with something leaves 📨 alone, and the bot
+// What an agent's own bot overhears is marked by the bot: 📨 when its agent has it, 👀 beside it when the
+// agent takes it in. An agent busy with something leaves 📨 alone, and the bot
 // says nothing of it, nor of the agent ending before it saw the message.
 func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *testing.T) {
 	o, w, _ := stallingStaff(t, false)
@@ -209,9 +219,10 @@ func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *test
 	hear("E1", "lunch?", skipped)
 	first := slackTS(2)
 	hear("E2", "the deploy is failing", first)
-	waitFor(t, "delivered to give way to seen", func() bool { return len(o.slack.reactions("remove", first)) == 1 })
-	if add, remove := o.slack.reactions("add", first), o.slack.reactions("remove", first); !slices.Equal(add, []string{"incoming_envelope", "eyes"}) || remove[0] != "incoming_envelope" {
-		t.Fatalf("added %v and took off %v, want seen in place of delivered", add, remove)
+	waitFor(t, "seen", func() bool { return slices.Contains(o.slack.reactions("add", first), "eyes") })
+	time.Sleep(3 * readSlow)
+	if add, remove := o.slack.reactions("add", first), o.slack.reactions("remove", first); !slices.Equal(add, []string{"incoming_envelope", "eyes"}) || len(remove) != 0 {
+		t.Fatalf("added %v and took off %v, want seen beside delivered", add, remove)
 	}
 	if got := o.slack.reactions("add", skipped); len(got) != 0 {
 		t.Fatalf("reactions %v on a message not for it, want none", got)

@@ -116,10 +116,12 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 	if !ok {
 		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
 	}
-	// The app or bot that heard the message marks it, as one said to it: 📨 once an agent has it queued,
-	// and 👀 when one takes it in (see Receipts). A message no agent was handed gets no mark. Nobody asked
-	// the agents, so the watch names no conversation: the channel hears nothing of an agent slow to take
-	// it in, or ended first.
+	// The app or bot that heard the message marks it: 📨 once an agent has it queued, and 👀 beside it when
+	// one takes it in (see Receipts). A message no agent was handed gets no mark. 📨 goes on only after a
+	// hand-over succeeds, so the agent may take the message in first; 📨 is never taken off, so neither
+	// order leaves a wrong mark, however many agents are handed it and whenever. Nobody asked the agents,
+	// so the watch names no conversation: the channel hears nothing of an agent slow to take it in, or
+	// ended first.
 	app := ""
 	if bot != nil {
 		app = bot.AppID
