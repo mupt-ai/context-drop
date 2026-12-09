@@ -1,6 +1,7 @@
 package persistent
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,6 +14,10 @@ import (
 // changes it, which the worker sends here before it is committed anywhere else (see agents-worker). It is
 // kept in the server's database, so a worker instance that dies loses nothing, and any instance can open
 // the log and carry on. The worker reaches it as the persistent agent, with the credential of its hosted machine.
+
+// maxLogEntry is how large one entry may be: a message with its images is one, up to four at 1.5 MB of base64 each
+// (see the worker's session.ts), with room for the rest of the transaction.
+const maxLogEntry = 8 << 20
 
 // logEntry is one entry as the worker sends and reads it.
 type logEntry struct {
@@ -84,7 +89,8 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensio
 		return
 	}
 	var in logEntry
-	if !extensions.Decode(w, r, &in) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLogEntry)).Decode(&in); err != nil {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "invalid or too large an entry: "+err.Error())
 		return
 	}
 	if in.Seq < 1 || in.ID == "" {

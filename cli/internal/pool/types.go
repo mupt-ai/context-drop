@@ -261,6 +261,20 @@ type LocalSend struct {
 	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
 	// Origin is who sent it, which the daemon accepts or refuses; nil from a server that predates it.
 	Origin *Origin `json:"origin,omitempty"`
+	// Attachments are files a person's message came with, which a persistent agent's server fetches when the
+	// agent takes the message in. The server alone sets them, from the extension that took the message.
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// Attachment is a file a person's message came with, as the extension that took the message names it: Source
+// is the extension, and Ref says to it alone which file, in which message, through which install. It is
+// not where the file is kept. Name, Type and Size are what the event said of it, for notes.
+type Attachment struct {
+	Source string `json:"source"`
+	Ref    string `json:"ref"`
+	Name   string `json:"name,omitempty"`
+	Type   string `json:"type,omitempty"`
+	Size   int64  `json:"size,omitempty"`
 }
 
 // LocalSeen is the input of a "seen" call: whether an agent has taken in messages delivered to it, which

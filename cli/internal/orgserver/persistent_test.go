@@ -55,6 +55,14 @@ type fakeWorker struct {
 type workerTurn struct {
 	Agent, Text, Key string
 	Model            workerModel
+	Images           []workerImage
+}
+
+// workerImage is an image a message came with, as the server gave it to the worker.
+type workerImage struct {
+	Data     string
+	MimeType string `json:"mime_type"`
+	Name     string
 }
 
 type workerModel struct {
@@ -92,6 +100,8 @@ type entry struct {
 	Input  string `json:"input,omitempty"`
 	Result string `json:"result,omitempty"`
 	Failed bool   `json:"failed,omitempty"`
+	// Images are the images a message came with, kept with it in the conversation as pi-durable keeps them.
+	Images []workerImage `json:"images,omitempty"`
 }
 
 func newFakeWorker(t *testing.T) *fakeWorker {
@@ -175,6 +185,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		Model                                         workerModel
 		Tools                                         []struct{ Name string }
 		Computer                                      *computer
+		Images                                        []workerImage
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		send(http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -220,9 +231,9 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		f.turns = append(f.turns, workerTurn{Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model})
+		f.turns = append(f.turns, workerTurn{Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images})
 		f.mu.Unlock()
-		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer)
+		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		switch {
 		case code == http.StatusConflict:
 			send(http.StatusConflict, map[string]any{"error": "another server is writing this persistent agent's conversation", "written": true})
@@ -236,14 +247,14 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tools []struct{ Name string }, box *computer) (failed string, code int, err error) {
+func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tools []struct{ Name string }, box *computer, images []workerImage) (failed string, code int, err error) {
 	if err := log.load(); err != nil {
 		return "", 0, err
 	}
 	// Sending a message twice runs it once.
 	at := slices.IndexFunc(log.entries, func(e entry) bool { return e.Role == "user" && e.Job == id })
 	if at < 0 {
-		if code, err := log.add(entry{Role: "user", Job: id, Text: text}); err != nil {
+		if code, err := log.add(entry{Role: "user", Job: id, Text: text, Images: images}); err != nil {
 			return "", code, err
 		}
 		at = len(log.entries) - 1

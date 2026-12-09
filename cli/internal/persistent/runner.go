@@ -317,7 +317,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
 	now := time.Now()
-	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC()}
+	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()

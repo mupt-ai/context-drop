@@ -884,6 +884,8 @@ func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
 		{name: "with another name in Slack", args: []string{"slack", "ops", "--as", "Operations"}, calls: []string{"bot Operations for ops"}, says: "Approve @Operations"},
 		{name: "made and never approved", bot: its(false), args: []string{"slack", "ops"}, calls: []string{"bot install ops"}, says: "https://slack.example/bot"},
 		{name: "already on Slack", bot: its(true), args: []string{"slack", "ops"}, says: "ops is on Slack as @ops"},
+		{name: "on Slack, made before bots could open files", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: true, Outdated: true, InstallURL: "https://slack.example/bot"},
+			args: []string{"slack", "ops"}, calls: []string{"bot install ops"}, says: "Approve @ops again in Slack, so it can open the images people send ops"},
 		{name: "renamed", bot: its(true), args: []string{"slack", "ops", "--rename", "Ops2"}, calls: []string{"bot rename ops Ops2"}, says: "now @Ops2"},
 		{name: "removed", bot: its(true), args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "Deleted ops's Slack bot @ops"},
 		{name: "not removed", bot: its(true), kept: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "ops still has its Slack bot @ops"},

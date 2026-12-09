@@ -261,6 +261,9 @@ type bot struct {
 	Installed  bool   `json:"installed"`
 	Archived   bool   `json:"archived"`
 	InstallURL string `json:"install_url"`
+	// Outdated is set for an installed bot made before bots asked for what they do now (files:read, to open the
+	// images people send): it is approved again with InstallURL.
+	Outdated bool `json:"outdated"`
 }
 
 // makeBot gives a persistent agent its own Slack bot, named for it, and opens its install link, where the

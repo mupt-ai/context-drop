@@ -693,12 +693,13 @@
   // bots is the card for one place: whether the agent's bot is in, in its title bar, and the bot, with its
   // picture as people see it, its name, and what can be done with it; or the way to give it one, or to
   // connect the org first. An agent is given a channel by inviting its bot there, so there are no channels
-  // to set here.
+  // to set here. A bot made before bots could open files (outdated) is approved again in the place, so its
+  // agent sees the images people send it.
   function bots(a, s) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     // An owner of the org changes a bot's icon, as they do the org's app's on its connection page.
     const iconError = el("div", { class: "notice error pa-note icon-error", role: "alert", hidden: "" });
-    const stateOf = (app) => (app.installed ? status("online", "Installed") : status("offline", "Not Installed"));
+    const stateOf = (app) => (!app.installed ? status("offline", "Not Installed") : app.outdated ? status("offline", "Can't Open Images") : status("online", "Installed"));
     // An install link is good for half an hour, so a press opens the one from the latest load.
     const fresh = (app) => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === app.name) || {}).install_url || app.install_url;
     const glyph = () => el("span", { class: "pa-bot-icon" }, icon("bot"));
@@ -719,10 +720,10 @@
       if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
         "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
         () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) });
-      const install = !app.installed && a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
+      const install = (!app.installed || app.outdated) && a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
         const url = fresh(app);
         if (url) window.open(url, "_blank", "noopener");
-      } }, "Install in " + s.title, icon("out")) : null;
+      } }, (app.installed ? "Approve in " : "Install in ") + s.title, icon("out")) : null;
       const more = actions.length ? el("button", { type: "button", class: "icon-btn", "aria-label": "More for the bot " + app.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for the bot " + app.name) }, icon("more")) : null;
       return el("div", { class: "pa-row pa-bot-row" }, el("span", { class: "pa-bot" }, picture, app.name, s.apps.length > 1 ? stateOf(app) : null),
