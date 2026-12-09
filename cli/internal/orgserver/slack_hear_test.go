@@ -290,6 +290,12 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 		t.Helper()
 		o.botEvent(t, app, "own-signing", id, map[string]any{"type": "message", "user": user, "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": ts})
 	}
+	// The console says the org's app hears nothing in send mode, but agents' own bots hear where invited.
+	for _, f := range o.ext.Summary(context.Background(), "acme").Facts {
+		if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Only Where Agents' Bots Are Invited (Auto Mode Off)" {
+			t.Fatalf("console says channels are %q, want only agents' bots heard", f.Value)
+		}
+	}
 	restrict(t, o.c)
 	event("E1", "U0000EVE", "the deploy is failing, says someone not linked", slackTS(1))
 	slackMode(t, o.c, slack.ModeAuto)

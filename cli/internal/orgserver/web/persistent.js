@@ -590,12 +590,13 @@
   // setUp is the way to the org's connection page for a place, where it is connected and set up.
   const setUp = (s, words, kind = "outline") => el("a", { class: "btn " + kind + " sm", href: "#connections/" + encodeURIComponent(s.kind) }, words);
 
-  // install is the notice for what keeps people from reaching an agent in a place: the org not connected
-  // there, or a bot of the agent's own not in the workspace yet.
+  // install is the notice for what keeps people from reaching an agent in a place: a bot of the agent's own
+  // not in the workspace yet, or, for an agent with no bot and an org that can't make it one, the org not
+  // connected there. An installed bot is reached whether or not the org's app is.
   function install(a, s) {
     const notice = (words, act) => el("div", { class: "notice warning pa-install" }, el("span", { class: "pa-install-text" }, icon(s.kind, "conn-logo"), words), act);
-    if (!s.connected) return notice(s.title + " isn't connected to " + (state.org_name || state.org) + " yet.", setUp(s, "Connect " + s.title, "primary"));
     const app = s.apps.find((x) => !x.installed);
+    if (!app && !s.connected && !s.apps.length && !s.ready) return notice(s.title + " isn't connected to " + (state.org_name || state.org) + " yet.", setUp(s, "Connect " + s.title, "primary"));
     if (!app) return el("div", { hidden: "" });
     // The link is good for half an hour, so the press opens the one from the latest load.
     const fresh = () => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === app.name) || {}).install_url || app.install_url;
@@ -606,22 +607,23 @@
       } }, "Install in " + s.title, icon("out")) : null);
   }
 
-  // hearsThrough is what must be in a channel for an agent to hear it: its own bot once that is installed,
-  // and until then the org's app, which hears for every agent with no bot of its own.
-  const hearsThrough = (s) => (s.apps.find((x) => x.installed) || { name: "the Org's App" }).name;
+  // ownBot is an agent's installed bot in a place, if it has one: it hears wherever someone invited it.
+  const ownBot = (s) => s.apps.find((x) => x.installed);
 
   // untagged is whether an agent hears what people say in its channels without tagging anyone: as a status,
-  // and the next thing to do where something is missing. It takes the org's say (connected, in auto mode,
-  // with a model to tell what is the agent's business), a prompt to weigh messages against, its tool to
-  // read Slack, and channels. Slack sends a channel's messages only to what is in the channel, which is
-  // said beside it once it hears.
+  // and the next thing to do where something is missing. It takes the server's say (a model to tell what is
+  // the agent's business and, for an agent with no bot of its own, the org's app connected in auto mode), a
+  // prompt to weigh messages against, and its tool to read Slack. An agent with a bot hears wherever the
+  // bot was invited; one without, in the channels it was given that the org's app is in.
   function untagged(a, s, given) {
     const go = (tab, words) => (a.can_edit ? el("a", { class: "btn outline sm", href: href(a.name, tab) }, words) : null);
     if (!s.overhears) return [status("offline", s.overhear_off || "Off"), s.overhear_setup ? copyRow(s.overhear_setup) : null];
     if (!(a.prompt || "").trim()) return [status("offline", "Needs a Prompt"), go("prompt", "Prompt")];
     if (!a.tools.includes("read_" + s.kind)) return [status("offline", "Read " + s.title + " Tool Off"), go("permissions", "Permissions")];
+    const bot = ownBot(s);
+    if (bot) return [status("online", "Heard When Relevant"), el("span", { class: "pa-faint" }, "Where " + bot.name + " Is Invited")];
     if (!given.length) return [status("offline", "Needs a Channel")];
-    return [status("online", "Heard When Relevant"), el("span", { class: "pa-faint" }, "Where " + hearsThrough(s) + " Is a Member")];
+    return [status("online", "Heard When Relevant"), el("span", { class: "pa-faint" }, "Where the Org's App Is a Member")];
   }
 
   // channels are the places an agent posts in and reads beside wherever it is messaged: none, every one,
@@ -652,11 +654,12 @@
       return q.last;
     };
     const name = (c) => c.replace(/^#/, "");
-    const through = hearsThrough(s);
-    const heard = row("Untagged Messages", untagged(a, s, given),
-      "A message in one of its channels that tags nobody reaches it when the org's " + s.title + " is in auto mode and a model finds it is its business by its prompt. " +
-      s.title + " sends it only to apps in the channel: " + (through === "the Org's App" ? "the org's app, which hears for agents with no bot of their own" : "its bot, " + through) +
-      ", must be a member of each one. Its Read tool for " + s.title + " in Permissions must be on too. Mentions and DMs don't need any of this.");
+    const bot = ownBot(s);
+    const heard = row("Untagged Messages", untagged(a, s, given), (bot
+      ? "A message that tags nobody, in a channel someone invited its bot, " + bot.name + ", to, reaches it when a model finds it is its business by its prompt. " +
+        "Inviting the bot is all it takes: not auto mode, and not the channels here. It answers in the thread under the message, which doesn't give it the channel. "
+      : "A message in one of its channels that tags nobody reaches it when the org's " + s.title + " app is in auto mode and a member of the channel, and a model finds it is its business by its prompt. ") +
+      "Its Read tool for " + s.title + " in Permissions must be on too. Mentions and DMs don't need any of this.");
     heard.classList.add("pa-heard");
     const rows = every
       ? [el("div", { class: "pa-row pa-channel" }, el("span", { class: "pa-channel-name" }, icon("hash"), "Every Channel"))]
@@ -702,10 +705,10 @@
           "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
           () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) }, "Remove") : null)]));
     if (!s.apps.length) {
-      // With no bot of its own, the next step is the one the org can take now: a bot, or the org's own app
-      // to make bots with. Nothing is offered until the org is connected at all: the notice above says so.
+      // With no bot of its own, the next step is the one the org can take now: a bot, which needs only the
+      // org's own app to make bots with, or setting that up once the org is connected.
       let next = null;
-      if (s.connected && a.can_edit && s.ready) {
+      if (a.can_edit && s.ready) {
         next = el("button", { type: "button", class: "btn outline sm", onclick: () => change(next, error, () => api("POST", path(a, "/apps/" + encodeURIComponent(s.kind)))) }, icon("plus"), "Add a Bot");
       } else if (s.connected && a.can_edit) {
         next = setUp(s, "Set Up Bots");

@@ -1607,8 +1607,12 @@ func (e *Ext) Summary(ctx context.Context, org string) extensions.Summary {
 			mode = "Queued (Auto Needs OPENAI_API_KEY)"
 		}
 		out.Facts = append(out.Facts, extensions.Fact{Label: "Messages to Agents", Value: mode})
+		// This is the org's app: agents with installed bots of their own hear where their bots were invited,
+		// whatever the mode.
 		heard := "Heard by Persistent Agents When Relevant"
-		if on, _, off := e.overhearing(in, true); !on {
+		if on, _, off := e.overhearing(in, true, false); !on && e.Relevant != nil && slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.TokenSealed != "" && !b.Archived && b.Agent != "" }) {
+			heard = "Only Where Agents' Bots Are Invited (" + off + ")"
+		} else if !on {
 			heard = "Not Heard (" + off + ")"
 		}
 		out.Facts = append(out.Facts, extensions.Fact{Label: "Channel Messages Nobody Tagged", Value: heard})

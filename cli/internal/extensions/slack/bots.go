@@ -362,25 +362,32 @@ func (e *Ext) Apps(_ context.Context, org, agent string) extensions.AgentSource 
 	}
 	in, _, werr := e.workspace(org)
 	out.Connected = werr == nil
-	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(in, out.Connected)
+	ownBot := false
 	for _, b := range st.Bots {
 		if b.Agent == agent && !b.Archived {
-			out.Apps = append(out.Apps, appOf(e.view(org, b, false)))
+			app := appOf(e.view(org, b, false))
+			out.Apps = append(out.Apps, app)
+			ownBot = ownBot || app.Installed
 		}
 	}
+	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(in, out.Connected, ownBot)
 	return out
 }
 
-// overhearing says whether persistent agents hear what nobody addressed to anyone in their channels, as
-// overhear decides it: in auto mode, with a model to tell what is an agent's business. When they don't,
-// it gives the command that turns it on, where one does, and why it is off in a few words.
-func (e *Ext) overhearing(in Workspace, connected bool) (on bool, setup, off string) {
+// overhearing says whether a persistent agent hears what nobody addressed to anyone in its channels, as
+// overhear decides it: with a model to tell what is an agent's business, and, for one with no installed
+// bot of its own (ownBot), through the org's app in auto mode. One with a bot hears wherever the bot was
+// invited, whatever the org's app and mode. When it doesn't hear, it gives the command that turns it on,
+// where one does, and why it is off in a few words.
+func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup, off string) {
 	switch {
+	case ownBot:
 	case !connected:
 		return false, "", "Slack Not Connected"
 	case modeOf(in) != ModeAuto:
 		return false, "cdrop slack mode auto", "Auto Mode Off"
-	case e.Relevant == nil:
+	}
+	if e.Relevant == nil {
 		return false, "", "Relevance Model Unavailable"
 	}
 	return true, "", ""
