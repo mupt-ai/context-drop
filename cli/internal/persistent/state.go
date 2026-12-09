@@ -82,10 +82,6 @@ type persistent struct {
 	Pending []job `json:"pending,omitempty"`
 }
 
-// maxHops is the most messages one request sets going between persistent agents: two round trips. A
-// message from a person or a machine's agent starts the count again.
-const maxHops = 4
-
 // maxPeerText is the longest message one persistent agent sends another, in bytes.
 const maxPeerText = 16 << 10
 
@@ -99,9 +95,6 @@ type job struct {
 	At   time.Time `json:"at"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
-	// Hops is how many messages between persistent agents led to it, it included; none for any other
-	// message.
-	Hops int `json:"hops,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

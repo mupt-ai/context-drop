@@ -67,8 +67,6 @@ type Caller struct {
 	// persistent agent, which has a machine of its own for the machines it asks to know it by. The
 	// machine still decides, by its list of who may start agents on it.
 	Starts bool
-	// Chain is what a persistent agent's message to another persistent agent carries.
-	Chain *pool.AgentChain
 }
 
 // persistent returns the machine of the persistent agent a caller is, or "" for any other caller.
@@ -689,7 +687,7 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 		// One persistent agent's message to another: it hears the answer as a message of its own, and reads
 		// nothing of the other's transcript, not even where it ends.
 		_, perr := s.call(ctx, c.Org, machine, "send", pool.LocalSend{ID: session, Text: text, From: c.from(), ReplyTo: c.ReplyTo,
-			Origin: s.originOf(c, machine), Chain: c.Chain})
+			Origin: s.originOf(c, machine)})
 		s.logMessage(c, id, "send", perr)
 		if perr != nil {
 			return "", perr

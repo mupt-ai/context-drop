@@ -267,9 +267,6 @@ type ToolCaller struct {
 	ReplyTo string
 	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
 	Starts bool
-	// Chain is what its message to another persistent agent carries; only the persistent agents'
-	// extension sets it.
-	Chain *pool.AgentChain
 }
 
 // Hosting is a machine the server runs itself, for an agent that lives on the server.

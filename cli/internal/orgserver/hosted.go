@@ -220,7 +220,7 @@ func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org
 // toolCaller is an extension's caller of the org's tools as the server knows callers.
 func toolCaller(org string, c extensions.ToolCaller) Caller {
 	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
-		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts, Chain: c.Chain}
+		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts}
 }
 func (h host) CallTool(ctx context.Context, org string, c extensions.ToolCaller, name string, args json.RawMessage) (string, error) {
 	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)

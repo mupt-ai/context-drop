@@ -76,24 +76,38 @@ func TestAPersonalPersistentAgentMessagesTheOrgsPersistentAgent(t *testing.T) {
 	}
 }
 
-// Two of the org's persistent agents answer each other for two round trips, and then neither may send the
-// other more.
-func TestPersistentAgentsSendEachOtherFourMessagesAtMost(t *testing.T) {
+// Two of the org's persistent agents talk for as long as what they are doing calls for: here, a request each
+// passes on to the other six times, then an answer. Nothing in what they hear says they must answer.
+func TestPersistentAgentsTalkForAsLongAsTheyChoose(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	qa := o.create(t, o.c, persistent.Settings{Name: "qa"})
-	tell(t, o.c, qa, "tell ops: ping")
-	said(t, o.c, ops, "ping")
-	said(t, o.c, qa, "you said: ping")
-	said(t, o.c, ops, "you said: you said: ping")
-	if got := said(t, o.c, qa, "you said: you said: you said: ping"); !strings.Contains(got, "do not answer it with message_agent") {
-		t.Fatalf("the fourth message came as %q, want it to say it is the last", got)
+	tell(t, o.c, qa, "tell ops: tell qa: tell ops: tell qa: tell ops: tell qa: is the build green?")
+	// qa→ops, ops→qa, qa→ops, ops→qa, qa→ops, ops→qa, and qa's answer to ops: seven messages.
+	if got := said(t, o.c, ops, "you said: is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
+		t.Fatalf("ops was told %q, want qa's answer", got)
 	}
-	if got := said(t, o.c, qa, "tool message_agent: refused:"); !strings.Contains(got, "sent each other 4 messages") {
-		t.Fatalf("a fifth message: %q, want it refused", got)
-	}
-	if holds(t, o.c, ops, "you said: you said: you said: you said:") {
-		t.Fatal("ops got a fifth message")
+	for _, a := range []string{ops, qa} {
+		res, err := o.c.Read(context.Background(), a, pool.ReadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		heard := 0
+		for _, e := range res.Entries {
+			if !strings.Contains(e.Text, "From agent ") {
+				continue
+			}
+			heard++
+			if !strings.Contains(e.Text, "if this calls for an answer") || strings.Contains(e.Text, "To answer it") {
+				t.Fatalf("%s heard %q, want it told how to answer only if it calls for one", a, e.Text)
+			}
+		}
+		if heard < 3 {
+			t.Fatalf("%s heard %d messages from the other, want at least 3", a, heard)
+		}
+		if holds(t, o.c, a, "refused") {
+			t.Fatalf("one of %s's messages was refused", a)
+		}
 	}
 }
 
@@ -116,7 +130,11 @@ func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *te
 	for _, id := range []string{"bob", "ghost", elsewhere, "ada"} {
 		tell(t, o.c, ada, "tell "+id+": hi")
 	}
-	got := saidAll(t, o.c, ada, "tool message_agent:", 4)
+	tell(t, o.c, ada, "tell ops: "+strings.Repeat("x", 17<<10))
+	got := saidAll(t, o.c, ada, "tool message_agent:", 5)
+	if !strings.Contains(got[4], "16384 at most") {
+		t.Fatalf("a message too long for ops: %q", got[4])
+	}
 	strip := func(s, id string) string { return strings.ReplaceAll(s, id, "ID") }
 	refused := strip(got[0], bob)
 	if !strings.Contains(refused, "did not take the message") || strip(got[1], ghost) != refused || strip(got[2], elsewhere) != refused {

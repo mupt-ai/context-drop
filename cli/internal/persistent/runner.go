@@ -313,19 +313,11 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if err := r.admits(in.Origin); err != nil {
 		return pool.SendResult{}, err
 	}
-	// A persistent agent's message to another is known by the agent that sent it, which the server names.
-	chain := in.Chain
-	if machine, _, _ := pool.SplitID(in.ReplyTo); !pool.IsAgentMachine(machine) {
-		chain = nil
-	}
 	if strings.TrimSpace(in.Text) == "" {
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
 	now := time.Now()
-	j := job{ID: newID(), Text: heading(in, chain, now) + "\n\n" + in.Text, At: now.UTC()}
-	if chain != nil {
-		j.Hops = chain.Hops
-	}
+	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC()}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()
@@ -420,15 +412,12 @@ func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
 }
 
 // heading is the line a message to a persistent agent opens with: when it came, who from, and, for an
-// agent, where an answer goes.
-func heading(in pool.LocalSend, chain *pool.AgentChain, now time.Time) string {
+// agent, how to reach it, should the message call for an answer.
+func heading(in pool.LocalSend, now time.Time) string {
 	at := now.UTC().Format("2006-01-02 15:04 MST")
 	switch from := strings.TrimSpace(in.From); {
-	case chain != nil && chain.Hops >= maxHops:
-		return fmt.Sprintf("[%s] From agent %s. Persistent agents may send each other no more messages over this, so do not answer it with message_agent; "+
-			"tell whoever started it what came of it instead.", at, in.ReplyTo)
 	case strings.TrimSpace(in.ReplyTo) != "":
-		return fmt.Sprintf("[%s] From agent %s. To answer it, call message_agent with id %s.", at, in.ReplyTo, in.ReplyTo)
+		return fmt.Sprintf("[%s] From agent %s. message_agent with id %s reaches it, if this calls for an answer.", at, in.ReplyTo, in.ReplyTo)
 	case from != "":
 		return fmt.Sprintf("[%s] From %s.", at, from)
 	}
