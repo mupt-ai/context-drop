@@ -68,3 +68,28 @@ func TestSharedFoldersAreKeptBesideTheAddedAgents(t *testing.T) {
 		t.Fatalf("folders after clearing = %+v", folders)
 	}
 }
+
+// Whether a persistent agent may give the agents it starts arguments is kept per agent beside its
+// folders, which saying so leaves alone, and read again at every start.
+func TestAnAgentsLetToGiveArgumentsIsKeptBesideItsFolders(t *testing.T) {
+	home := t.TempDir()
+	if err := SetStartFolders(home, "agent-ops", []string{"/work"}); err != nil {
+		t.Fatal(err)
+	}
+	may := StartArgs(home)
+	if may("agent-ops") {
+		t.Fatal("an agent may give arguments before its owner said so")
+	}
+	if err := SetStartArgs(home, "agent-ops", true); err != nil {
+		t.Fatal(err)
+	}
+	if !may("agent-ops") || may("agent-sam") || !slices.Equal(StartFolders(home)("agent-ops"), []string{"/work"}) {
+		t.Fatalf("ops may: %v, sam may: %v, ops's folders: %v", may("agent-ops"), may("agent-sam"), StartFolders(home)("agent-ops"))
+	}
+	if err := SetStartArgs(home, "agent-ops", false); err != nil {
+		t.Fatal(err)
+	}
+	if may("agent-ops") {
+		t.Fatal("taken back, it still may")
+	}
+}

@@ -46,6 +46,10 @@
 .pa-machine .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
 .pa-bot { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-weight: 550; }
 .pa-bot .status { font-weight: 450; }
+.pa-bot-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; object-fit: cover; background: hsl(var(--muted)); color: hsl(var(--faint)); }
+.pa-bot-row { min-height: 56px; }
+.pa-bot-row .pa-bot { margin-right: auto; }
+.pa-bot-acts { display: inline-flex; align-items: center; gap: 8px; }
 .pa-none { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--muted-foreground)); }
 .pa-count { font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
 /* What went wrong on a card, and the foot that saves it. */
@@ -137,29 +141,14 @@
 .pa-tool:disabled { opacity: .45; cursor: default; }
 .pa-tool:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
 
-/* Slack: a bot not in the workspace yet, the channels an agent was given, and its bots. */
+/* A notice over a card, with the way to fix what it says. */
 .notice.pa-install { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 7px 12px; }
-.pa-install-text { display: inline-flex; align-items: center; gap: 10px; }
 .pa-install .conn-logo { width: 16px; height: 16px; }
-.pa-channel { flex-wrap: nowrap; }
-.pa-channel-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-.pa-channel-name .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
-.pa-channel-name .input { max-width: 320px; height: 32px; font-size: 13px; }
-.pa-channel .icon-btn.sm { margin: -4px -6px -4px 0; }
-/* A row's or a card head's buttons, together on the right; in a row they are as tall as its other controls. */
-.pa-acts { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.pa-row .btn.sm, .pa-acts .btn.sm { height: 28px; }
-.pa-acts .pa-seg button { height: 26px; }
-.pa-seg-set { display: inline-flex; min-width: 0; margin: 0; padding: 0; border: 0; }
+/* A row's buttons are as tall as its other controls. */
+.pa-row .btn.sm { height: 28px; }
 .pa-seg button:disabled { opacity: .5; cursor: default; }
-.pa-bot .pa-faint { font-weight: 450; }
-/* A bot's name keeps its width: its buttons go under it where the row is narrow. */
-.pa-value:has(> .pa-bot) { flex-wrap: wrap; }
-.pa-value > .pa-bot { flex-shrink: 0; }
-.pa-heard .pa-value { flex-wrap: wrap; }
 @media (max-width: 560px) {
-  /* Narrow, a card head's buttons go under its title, and an agent's facts under its name. */
-  .pa-card-head .pa-acts { width: 100%; justify-content: flex-start; padding-bottom: 4px; }
+  /* Narrow, an agent's facts go under its name. */
   #pa-detail .page-head { flex-wrap: nowrap; align-items: flex-start; }
   #pa-detail .page-head .heading { flex-wrap: wrap; }
   .pa-facts { margin-left: 0; }

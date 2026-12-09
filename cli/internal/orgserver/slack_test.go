@@ -39,6 +39,8 @@ type fakeSlack struct {
 	missing string
 	// iconError is what apps.icon.set answers, when it refuses.
 	iconError string
+	// avatar is what Slack's file host gives for a bot's picture; nil gives bytes that name it.
+	avatar []byte
 	// invited are the channels agents' own bots were invited to: conversations.info says a bot is a
 	// member of those, and the org's app of none.
 	invited []string
@@ -97,6 +99,18 @@ func (f *fakeSlack) called(method string) []map[string]any {
 }
 
 func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if pic, ok := strings.CutPrefix(r.URL.Path, "/avatars/"); ok {
+		// Slack's file host, for a bot's picture: its bytes name it.
+		w.Header().Set("Content-Type", "image/png")
+		f.mu.Lock()
+		avatar := f.avatar
+		f.mu.Unlock()
+		if avatar == nil {
+			avatar = []byte("png " + pic)
+		}
+		_, _ = w.Write(avatar)
+		return
+	}
 	method := strings.TrimPrefix(r.URL.Path, "/")
 	if strings.HasPrefix(method, "files-pri/") {
 		f.mu.Lock()
@@ -169,6 +183,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "users.list":
 		out = map[string]any{"members": []any{user, map[string]any{"id": "U0000BOB", "name": "bob"}}}
 	case "users.info":
+		if args["user"] == "U0000BOT" {
+			// A bot's picture changes with each icon Slack takes.
+			out = map[string]any{"user": map[string]any{"id": "U0000BOT", "is_bot": true,
+				"profile": map[string]any{"image_72": fmt.Sprintf("http://%s/avatars/bot-%d_72.png", r.Host, len(f.called("apps.icon.set")))}}}
+			break
+		}
 		out = map[string]any{"user": user}
 	case "openid.connect.token":
 		// A person signing in: the access token carries the code, so userInfo can tell whose it is.

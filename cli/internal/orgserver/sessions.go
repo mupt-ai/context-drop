@@ -3,6 +3,7 @@ package orgserver
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -57,4 +58,12 @@ func sessionsText(machine string, res pool.SessionsResult) string {
 			machine, res.Mux, word, agents.SessionNames(res.Sessions))
 	}
 	return text + " With no session named, the agent opens in " + agents.DefaultPlace(res.Mux) + "."
+}
+
+// launchedBy says how an agent was started through a launcher, like " through `dari pi --private`".
+func launchedBy(kind, launcher string, args []string) string {
+	if launcher == "" {
+		return ""
+	}
+	return " through `" + strings.Join(append([]string{launcher, kind}, args...), " ") + "`"
 }

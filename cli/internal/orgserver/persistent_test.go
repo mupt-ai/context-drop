@@ -303,6 +303,13 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		if m[4] != "" {
 			args["name"] = m[4]
 		}
+	case strings.HasPrefix(said, "call "):
+		// A tool called with its arguments as written: "call start_agent {...}".
+		var raw string
+		name, raw, _ = strings.Cut(strings.TrimPrefix(said, "call "), " ")
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			return done(entry{Role: "assistant", Text: "bad call: " + err.Error()})
+		}
 	case listRE.MatchString(said):
 		name, args = "list_sessions", map[string]any{"machine": listRE.FindStringSubmatch(said)[1]}
 	case said == "list agents":
@@ -1235,4 +1242,101 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	if desk.starts() != 2 || devbox.starts() != 0 {
 		t.Fatalf("desk started %d agents and devbox %d, want 2 and 0", desk.starts(), devbox.starts())
 	}
+}
+
+// A persistent agent may start an agent through a launcher it names, `dari pi --private` on the
+// machine's local model, and the machine holds the words it gives to its owner's say. A launcher's words
+// that cannot be read, or a launcher that is not one, start nothing, and neither does a machine too old
+// to start it as asked.
+func TestAPersistentAgentStartsAnAgentThroughALauncher(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	letArgs := false
+	join := func(name string, local pool.Local) {
+		o.joinAs(name, pool.Shared{Local: local, All: true, Machine: name, AllowStart: []string{pool.StartMachine(persistent.Machine("ops"))},
+			StartIn:   func(string) []string { return []string{"/work"} },
+			StartArgs: func(string) bool { mu.Lock(); defer mu.Unlock(); return letArgs }})
+	}
+	desk := &startingMachine{fakeMachine: &fakeMachine{name: "desk"}}
+	join("desk", desk)
+	// A machine that cannot start the agent the way it was asked answers unsupported, as a daemon from
+	// before start_launch answers that call.
+	join("old", &fakeMachine{name: "old"})
+	waitFor(t, "the machines to connect", func() bool {
+		list, err := o.c.Machines(ctx)
+		return err == nil && len(list) >= 3 && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
+	})
+	call := func(args string) {
+		t.Helper()
+		if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "call start_agent " + args}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const base = `"machine": "desk", "harness": "pi", "name": "Plan My Week", "prompt": "plan my week"`
+
+	call(`{` + base + `, "launcher": "dari", "launcher_args": ["--private"]}`)
+	waitFor(t, "the agent on desk", func() bool { return desk.starts() == 1 })
+	desk.mu.Lock()
+	got := desk.started[0]
+	desk.mu.Unlock()
+	if want := (pool.StartOptions{Launcher: "dari", LauncherArgs: []string{"--private"}}); !reflect.DeepEqual(got.StartOptions, want) || got.Kind != "pi" || got.Dir != "/work" || !got.Unattended {
+		t.Fatalf("desk was asked to start %+v, want pi through dari --private, in the folder it gave ops, asking nobody", got)
+	}
+	if reply := said(t, o.c, ops, "Started desk/cc-0000000a"); !strings.Contains(reply, "through `dari pi --private`") {
+		t.Fatalf("ops was told %q, want how it started", reply)
+	}
+
+	// toolSaid is what start_agent has answered so far, oldest first.
+	toolSaid := func() []string {
+		res, err := o.c.Read(ctx, ops, pool.ReadOptions{})
+		if err != nil {
+			return nil
+		}
+		var out []string
+		for _, e := range res.Entries {
+			if strings.HasPrefix(e.Text, "tool start_agent:") || strings.HasPrefix(e.Text, "Started ") {
+				out = append(out, e.Text)
+			}
+		}
+		return out
+	}
+	refused := func(args, want string) {
+		t.Helper()
+		before, n := desk.starts(), len(toolSaid())
+		call(args)
+		var got []string
+		waitFor(t, "start_agent's answer to "+args, func() bool { got = toolSaid(); return len(got) > n })
+		if last := got[len(got)-1]; !strings.HasPrefix(last, "tool start_agent:") || !strings.Contains(last, want) {
+			t.Fatalf("start_agent %s said %q, want it refused with %q", args, last, want)
+		}
+		if desk.starts() != before {
+			t.Fatalf("start_agent %s was refused, and desk started it all the same", args)
+		}
+	}
+	// Words that cannot be read start nothing: never plain Pi, on whatever model it would pick.
+	refused(`{`+base+`, "launcher": "dari", "launcher_args": "--local"}`, "cannot unmarshal")
+	refused(`{`+base+`, "launcher": "sh", "launcher_args": ["-c", "pi"]}`, `no launcher named "sh"`)
+	refused(`{`+base+`, "launcher_args": ["--local"]}`, "launcher arguments need a launcher")
+	// Arguments of its own are the owner's to let (pool.Shared.agentOptions has the rest of that say),
+	// and reach the machine each word as written.
+	mu.Lock()
+	letArgs = true
+	mu.Unlock()
+	call(`{` + base + `, "args": ["--name", "it's \"$HOME\"; rm -rf ~"]}`)
+	waitFor(t, "the agent started with arguments", func() bool { return desk.starts() == 2 })
+	desk.mu.Lock()
+	got = desk.started[1]
+	desk.mu.Unlock()
+	if want := []string{"--name", `it's "$HOME"; rm -rf ~`}; !slices.Equal(got.Args, want) || got.Launcher != "" {
+		t.Fatalf("desk was asked to start with %+v, want the words as written", got.StartOptions)
+	}
+	mu.Lock()
+	letArgs = false
+	mu.Unlock()
+	refused(`{`+base+`, "args": ["--add-dir", "/"]}`, "cdrop agent start-here ops --args")
+
+	// A machine that cannot start it as asked refuses before anything runs, and ops is told why.
+	refused(`{"machine": "old", "harness": "pi", "name": "Plan My Week", "prompt": "plan my week", "launcher": "dari", "launcher_args": ["--private"]}`, "too old to start an agent through a launcher")
 }

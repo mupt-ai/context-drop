@@ -42,6 +42,26 @@ func setStartFolders(who string, dirs []string) error {
 	return pool.SetStartFolders(home, who, dirs)
 }
 
+// startArgs reports whether who, a persistent agent, may give the agents it starts here arguments of
+// their own.
+func startArgs(who string) bool {
+	home, err := localhome.Ensure()
+	if err != nil {
+		return false
+	}
+	return pool.StartArgs(home)(who)
+}
+
+// setStartArgs lets who give the agents it starts here arguments of their own, or with on false stops it.
+// The daemon reads it at every start, so nothing is restarted.
+func setStartArgs(who string, on bool) error {
+	home, err := localhome.Ensure()
+	if err != nil {
+		return err
+	}
+	return pool.SetStartArgs(home, who, on)
+}
+
 // letStart adds who to those this machine lets start agents on it, or with on false takes it out, and
 // restarts the daemon with the list. It reports whether the list changed: one that already says so is left.
 func letStart(who string, on bool) (bool, error) {
