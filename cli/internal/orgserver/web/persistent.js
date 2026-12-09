@@ -42,7 +42,8 @@
   const keyOf = (data) => JSON.stringify(data, (k, v) => (k === "install_url" ? undefined : v));
   const named = (name) => list.agents.find((a) => a.name === name);
   const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
-  const tabsOf = (a) => [...FIRST, ...a.sources.map((s) => [s.kind, s.title]), ...LAST];
+  // Every place people message an agent (Slack, and later others) is a card on its one Messaging tab.
+  const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...LAST];
   const linked = (a) => a.provider === "dari-link" && a.own_key;
 
   // connectLink sends the browser to Dari to approve an agent thinking with the person's own plans, and says
@@ -143,8 +144,8 @@
       el("span", { class: "tip", role: "tooltip", id }, words));
   }
   // card is one square box of a page: its title, with something on the right of it, over its rows.
-  function card(title, { tip, side, form } = {}, ...body) {
-    const head = title ? el("div", { class: "pa-card-head" }, el("div", { class: "heading" }, el("h2", {}, title), tip ? help(title, tip) : null), side || null) : null;
+  function card(title, { tip, side, form, logo } = {}, ...body) {
+    const head = title ? el("div", { class: "pa-card-head" }, el("div", { class: "heading" }, logo ? icon(logo, "conn-logo") : null, el("h2", {}, title), tip ? help(title, tip) : null), side || null) : null;
     const node = el(form ? "form" : "section", { class: "pa-card", ...(title ? { "aria-label": title } : {}) }, head, ...body);
     if (form) node.addEventListener("submit", (e) => { e.preventDefault(); form(); });
     return node;
@@ -484,6 +485,7 @@
 
   function drawAgent(a, tab) {
     const tabs = tabsOf(a);
+    if (a.sources.some((s) => s.kind === tab)) tab = "messaging"; // a link to the tab each place had
     if (!tabs.some(([id]) => id === tab)) tab = "activity";
     const box = $("pa-detail");
     let head = box.querySelector(".page-head"), nav = box.querySelector(".pa-tabs"), body = box.querySelector(".pa-stack");
@@ -520,10 +522,9 @@
         return link;
       }));
     }
-    const source = a.sources.find((s) => s.kind === tab);
-    const draws = { activity, prompt, model, machines, permissions };
+    const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), machines, permissions };
     const note = tab === "activity" || tab === "machines" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
-    sync(body, [note, ...(source ? reachedOn(a, source) : draws[tab](a))].filter(Boolean));
+    sync(body, [note, ...draws[tab](a)].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
     body.dataset.tab = a.name + "/" + tab;
   }
@@ -683,16 +684,14 @@
     })];
   }
 
-  // reachedOn is the tab for one place an agent hears people and answers them: the channels it was given
-  // first, with whether it hears what nobody tagged there, then how people mention and DM it. What keeps
-  // it from being reached there, the org not being connected or its bot not being in yet, is a notice over
-  // them, with the way to fix it.
+  // reachedOn is one place an agent is messaged on its Messaging tab: a small card named for the place,
+  // with its bot. What keeps it from being reached there, the org not being connected or its bot not being
+  // in yet, is a notice over it, with the way to fix it. An agent with no bot of its own has the channels
+  // it was given under it; one with a bot is given a channel by inviting the bot there, in Slack.
   function reachedOn(a, s) {
-    // An agent with a bot of its own is given a channel by inviting the bot there, in Slack: it has no
-    // channels to set here.
     return [part(a, s.kind + "/install", [s, a.can_edit], () => install(a, s)),
-      ownBot(s) ? null : part(a, s.kind + "/channels", [s, a.channels, !!(a.prompt || "").trim(), a.tools.includes("read_" + s.kind), a.can_edit], () => channels(a, s)),
-      part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s))];
+      part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s)),
+      ownBot(s) ? null : part(a, s.kind + "/channels", [s, a.channels, !!(a.prompt || "").trim(), a.tools.includes("read_" + s.kind), a.can_edit], () => channels(a, s))];
   }
 
   // ownsOrg is whether the person looking is a signed-in owner of the org.
@@ -802,7 +801,7 @@
       side = el("span", { class: "pa-acts" }, set,
         every ? null : el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; box.focus(); } }, icon("plus"), "Add Channel"));
     }
-    return card("Channels", { tip, side }, heard, ...rows, adding, error);
+    return card(s.title + " Channels", { tip, side }, heard, ...rows, adding, error);
   }
 
   // bots are how people mention and DM an agent in a place: its bots, with what each is called and whether
@@ -840,7 +839,7 @@
       lines.push(row("Bot", [el("span", { class: "pa-bot" }, "None", el("span", { class: "pa-faint" }, "Answers as the Org's App")), next],
         s.ready ? "A bot of its own is one people @mention, DM, and invite to channels by its name." : "A bot of its own takes the org having its own " + s.title + " app, which an owner sets up once."));
     }
-    return card("Mentions & DMs", { tip: "People @mention and DM its bot, and invite the bot to channels, by its name. Unlike messages that tag nobody, these don't need auto mode." }, ...lines, iconError, error);
+    return card(s.title, { logo: s.kind, tip: "People @mention and DM its bot, and invite the bot to channels, by its name." }, ...lines, iconError, error);
   }
 
   // machines are the org's machines as an agent has them: whether it reaches each (Permissions says), and

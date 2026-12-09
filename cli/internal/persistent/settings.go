@@ -395,7 +395,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 
 // addApps gives a new agent an app of its own at each source where the org can make one, such as its Slack
 // bot: people give it a channel by inviting the bot there. One that fails leaves the agent made all the
-// same, and its Slack tab offers to make it. `agent create` makes the bot itself, unless --no-bot.
+// same, and its Messaging tab offers to make it. `agent create` makes the bot itself, unless --no-bot.
 func (e *Ext) addApps(ctx context.Context, org, by, name string) {
 	agent := AgentID(org, name)
 	for _, s := range e.host.Sources(ctx, org, agent) {
