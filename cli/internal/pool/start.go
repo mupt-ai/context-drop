@@ -506,8 +506,10 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		e.Mux, e.Pane = res.Mux, res.Pane
 		return out, e
 	}
-	// Some agents get the prompt on their command line, so it is sent once they launch.
-	atLaunch := agents.PromptAtLaunch(kind, in.Args)
+	// Some agents get the prompt on their command line, so it is sent once they launch. What the agent
+	// makes of its arguments counts those a launcher passes on to it as well.
+	agentArgs := agents.AgentArgs(in.Launcher, in.LauncherArgs, in.Args)
+	atLaunch := agents.PromptAtLaunch(kind, agentArgs)
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
@@ -526,7 +528,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		// The agent is up and shared; the caller gets its ID and sees Sent is false.
 		return out, nil
 	}
-	if in.Prompt != "" && atLaunch && len(in.Args) > 0 {
+	if in.Prompt != "" && atLaunch && len(agentArgs) > 0 {
 		// On its command line the prompt is in the transcript as soon as there is one, so it cannot be
 		// counted apart from an earlier copy. A new session holds none, but arguments can resume one, and
 		// what they mean is the agent's to say; the session itself shows it, by holding something from

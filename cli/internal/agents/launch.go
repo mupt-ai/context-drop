@@ -127,7 +127,7 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 		argv = words
 	}
 	argv = append(argv, opts.Args...)
-	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, opts.Args) {
+	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, AgentArgs(opts.Launcher, opts.LauncherArgs, opts.Args)) {
 		switch opts.Kind {
 		case OpenCode:
 			argv = append(argv, "--prompt")

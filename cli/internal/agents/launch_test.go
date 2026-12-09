@@ -166,6 +166,11 @@ func TestAgentArgv(t *testing.T) {
 			`dari|pi|--private|inkling-2-mini|--name|it's "$HOME"; rm -rf ~`},
 		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it"}, "dari|codex|--local|--|fix it"},
 		{LaunchOptions{Kind: Claude, Launcher: Dari}, "dari|claude"},
+		// The launcher passes its words past its own flags on to the agent, so they say whether the prompt
+		// goes on the command line as much as the agent's own arguments do.
+		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"resume", "--last"}, Prompt: "fix it"}, "dari|codex|resume|--last"},
+		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local", "inkling-2-mini", "resume"}, Prompt: "fix it"}, "dari|codex|--local|inkling-2-mini|resume"},
+		{LaunchOptions{Kind: Antigravity, Launcher: Dari, LauncherArgs: []string{"-p"}, Prompt: "fix it"}, "dari|agy|-p"},
 	}
 	for _, c := range cases {
 		argv, err := agentArgv(env, c.opts)

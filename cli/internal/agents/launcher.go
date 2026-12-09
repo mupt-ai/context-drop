@@ -47,6 +47,17 @@ func LocalInference(launcher string, args []string) (flag, model string, rest []
 	return flag, model, rest
 }
 
+// AgentArgs are the words the agent itself is started with: the launcher's arguments past its own flags,
+// which it passes on, and then args. What they ask of the agent (Codex's resume, Antigravity's one-shot
+// flags) is read from these, wherever they were given.
+func AgentArgs(launcher string, launcherArgs, args []string) []string {
+	if launcher == "" {
+		return args
+	}
+	_, _, rest := LocalInference(launcher, launcherArgs)
+	return append(slices.Clone(rest), args...)
+}
+
 // ValidLauncher says why launcher, with args, cannot start an agent; nil when it can.
 func ValidLauncher(launcher string, args []string) error {
 	switch {
