@@ -13,20 +13,21 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// A persistent agent comes with its own Slack bot where the org has its own Slack app, and goes with it.
-// On the shared app it has none, and is told how people reach it and how to get one.
+// A persistent agent comes with its own Slack bot where the org has its own Slack app, and goes with it: the
+// server deletes it, and says when it would not go. On the shared app it has none, and is told how people
+// reach it and how to get one.
 func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 	var mu sync.Mutex
 	var bots []map[string]string
-	ownApp := true
+	ownApp, left := true, ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.URL.Path {
 		case "/v1/acme/agents/create":
-			_ = json.NewEncoder(w).Encode(Status{Name: "ops", Agent: AgentID("acme", "ops")})
+			_ = json.NewEncoder(w).Encode(Status{Name: "ops", Agent: "agent-ops/pi-0a1b2c3d"})
 		case "/v1/acme/agents/remove":
-			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+			_ = json.NewEncoder(w).Encode(map[string]string{"removed": "ops", "apps": left})
 		case "/v1/acme/slack/status":
 			_ = json.NewEncoder(w).Encode(map[string]bool{"installed": true, "bots_ready": ownApp})
 		case "/v1/acme/slack/bots":
@@ -36,9 +37,9 @@ func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 			out := map[string]any{}
 			switch in["op"] {
 			case "create":
-				out["bots"] = []bot{{AppID: "A1", Name: "ops", Agent: AgentID("acme", "ops"), InstallURL: "https://slack.com/oauth/v2/authorize?x"}}
+				out["bots"] = []bot{{AppID: "A1", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", InstallURL: "https://slack.com/oauth/v2/authorize?x"}}
 			case "list":
-				out["bots"] = []bot{{AppID: "A1", Name: "ops", Agent: AgentID("acme", "ops")}, {AppID: "A2", Name: "maya", Agent: "laptop/cc-1"}}
+				out["bots"] = []bot{{AppID: "A1", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d"}, {AppID: "A2", Name: "maya", Agent: "laptop/cc-1"}}
 			}
 			_ = json.NewEncoder(w).Encode(out)
 		default:
@@ -66,9 +67,12 @@ func TestAPersistentAgentGetsItsOwnSlackBotAndTakesItAway(t *testing.T) {
 	if len(bots) != 1 || bots[0]["op"] != "create" || bots[0]["name"] != "ops" || bots[0]["persistent"] != "ops" {
 		t.Fatalf("bot requests %v, want one bot named for the agent and bound to it", bots)
 	}
-	run("remove", "ops")
-	if last := bots[len(bots)-1]; last["op"] != "delete" || last["name"] != "ops" || len(bots) != 3 {
-		t.Fatalf("bot requests %v, want only its own bot deleted", bots)
+	if out := run("remove", "ops"); strings.Contains(out, "still there") || len(bots) != 1 {
+		t.Fatalf("removing it, the CLI asked Slack for %v and said:\n%s", bots, out)
+	}
+	left = "Slack said no"
+	if out := run("remove", "ops"); !strings.Contains(out, "Its Slack bot is still there (Slack said no)") {
+		t.Fatalf("its bot would not go, and the CLI said:\n%s", out)
 	}
 
 	bots = nil

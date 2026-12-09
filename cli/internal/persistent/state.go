@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/internal/agents"
 )
 
 // Model is the model a persistent agent thinks with, and where it is served.
@@ -40,6 +42,10 @@ const All = "*"
 // persistent agent is one persistent agent and everything it was given.
 type persistent struct {
 	Name string `json:"name"`
+	// Session is its session on its machine, made with it: one made again under the same name is another
+	// agent, which hears nothing meant for this one. Empty for one made before sessions were, whose session
+	// is the one its name made.
+	Session string `json:"session,omitempty"`
 	// Personal is set for one that works for one person, Owner; one that is not works for the org.
 	// Owner is the person who made it either way, and OwnerName their name.
 	Personal  bool   `json:"personal,omitempty"`
@@ -152,13 +158,34 @@ func (e *Ext) change(org string, fn func(*orgState) error) error {
 	return err
 }
 
+// session is the persistent agent's session on its machine.
+func (c persistent) session(org string) string {
+	if c.Session != "" {
+		return c.Session
+	}
+	return agents.MakeID(agents.Pi, Name+"/"+org+"/"+c.Name)
+}
+
+// id is the persistent agent's full agent ID, which stays its own: an answer or a route to it reaches nothing
+// once it is gone, even when another is made under its name.
+func (c persistent) id(org string) string { return Machine(c.Name) + "/" + c.session(org) }
+
+// newSession makes a persistent agent's session.
+func newSession() string { return agents.MakeID(agents.Pi, newID()) }
+
 // logName is the log a persistent agent's conversation is kept in, apart from the org's state so that reading its
-// persistent agents does not read their conversations.
-func logName(name string) string { return Name + "-log/" + name }
+// persistent agents does not read their conversations. Each has a log of its own, which one made again under its
+// name never reads.
+func (c persistent) logName() string {
+	if c.Session == "" {
+		return Name + "-log/" + c.Name
+	}
+	return Name + "-log/" + c.Name + "/" + c.Session
+}
 
 // forgetSession deletes a persistent agent's conversation.
-func (e *Ext) forgetSession(org, name string) error {
-	return e.host.Trim(logName(name), org, math.MaxInt64)
+func (e *Ext) forgetSession(org string, c persistent) error {
+	return e.host.Trim(c.logName(), org, math.MaxInt64)
 }
 
 // Tools are what a persistent agent can do, by the names its model calls them. Each is one kind of reach,

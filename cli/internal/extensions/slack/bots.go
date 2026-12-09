@@ -472,22 +472,29 @@ func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, 
 	return tok, e.keep(org, cfg)
 }
 
-// agentID turns a request's agent into an org agent ID: machine/session, or a session on the caller's machine.
-func agentID(c extensions.Caller, a, persistentName string) (string, error) {
+// agentID turns a request's agent into an org agent's full ID: machine/session, a session on the caller's machine,
+// or a persistent agent, by its name, as the one that has the name now.
+func (e *Ext) agentID(c extensions.Caller, a, persistentName string) (string, error) {
 	if persistentName = strings.TrimSpace(persistentName); persistentName != "" {
-		return persistent.AgentID(c.Org, persistentName), nil
+		a = persistent.Machine(persistentName)
 	}
 	a = strings.TrimSpace(a)
 	if a == "" {
 		return "", nil
 	}
-	if !strings.Contains(a, "/") {
+	if !strings.Contains(a, "/") && !pool.IsAgentAddress(a) {
 		a = c.Machine + "/" + a
 	}
-	if _, _, ok := pool.SplitID(a); !ok {
-		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd", a)
+	id, perr := e.host.Address(c.Org, a)
+	if perr != nil {
+		return "", perr
 	}
-	return a, nil
+	if _, _, ok := pool.SplitID(id); !ok && persistentName != "" {
+		return "", fmt.Errorf("the org has no persistent agent named %s", persistentName)
+	} else if !ok {
+		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd or agent-ops", a)
+	}
+	return id, nil
 }
 
 func validBotName(name string) (string, error) {
@@ -506,16 +513,16 @@ func (e *Ext) createBot(ctx context.Context, c extensions.Caller, in BotsRequest
 	if err != nil {
 		return BotView{}, err
 	}
-	agent, err := agentID(c, in.Agent, in.Persistent)
-	if err != nil {
-		return BotView{}, err
-	}
 	if st, err := e.get(c.Org); err != nil {
 		return BotView{}, err
 	} else if slices.ContainsFunc(st.Bots, func(b Bot) bool { return strings.EqualFold(b.Name, name) }) {
 		return BotView{}, fmt.Errorf("the org already has a bot named %q", name)
 	}
 	tok, err := e.configToken(ctx, c.Org)
+	if err != nil {
+		return BotView{}, err
+	}
+	agent, err := e.agentID(c, in.Agent, in.Persistent)
 	if err != nil {
 		return BotView{}, err
 	}
@@ -674,7 +681,7 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 }
 
 func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
-	agent, err := agentID(c, in.Agent, in.Persistent)
+	agent, err := e.agentID(c, in.Agent, in.Persistent)
 	if err != nil {
 		return err
 	}

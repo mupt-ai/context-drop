@@ -284,7 +284,7 @@ const (
 // sendEvery is how often send_to_agent looks for the reply.
 var sendEvery = 2 * time.Second
 
-const agentID = "agent ID from list_agents, like laptop/cc-1a2b3c4d"
+const agentID = "agent ID from list_agents, like laptop/cc-1a2b3c4d or agent-ops"
 
 var orgTools = []map[string]any{
 	{"name": "list_agents", "title": "List Agents", "annotations": reads,
@@ -340,17 +340,19 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 	if c.Console != "" {
 		how = fmt.Sprintf(" %s can change that at %s (Connections, then Personal Agents).", firstOf(c.For, "Its owner"), c.Console)
 	}
-	readable := func(id string) (machine, session string, err error) {
-		if machine, session, err = splitAgent(id); err != nil {
-			return "", "", err
+	// readable resolves an agent the caller reads, once it is one: whether an agent is there is no answer to
+	// a caller that may not read it.
+	readable := func(id string) (full, machine, session string, err error) {
+		if machine, _, err = splitAgent(id); err != nil {
+			return "", "", "", err
 		}
 		if !reads(machine) {
 			if !given(machine) {
-				return "", "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
+				return "", "", "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
 			}
-			return "", "", fmt.Errorf("%s reads only the agents on %s, and %s is not one of them.%s", c.Name, c.own(), machine, how)
+			return "", "", "", fmt.Errorf("%s reads only the agents on %s, and %s is not one of them.%s", c.Name, c.own(), machine, how)
 		}
-		return machine, session, nil
+		return s.resolveAgent(c.Org, id)
 	}
 	switch name {
 	case "list_agents":
@@ -366,14 +368,15 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			After string  `json:"after"`
 		}
 		_ = json.Unmarshal(args, &in)
-		if _, _, err := readable(in.ID); err != nil {
+		id, _, _, err := readable(in.ID)
+		if err != nil {
 			return "", nil, err
 		}
 		opts := pool.ReadOptions{Last: int(in.Last), After: in.After, All: in.After != "", Tools: pool.ToolsShown}
 		if opts.Last <= 0 && opts.After == "" {
 			opts.Last = readDefault
 		}
-		res, err := s.readAgent(ctx, c.Org, in.ID, opts)
+		res, err := s.readAgent(ctx, c.Org, id, opts)
 		if err != nil {
 			return "", nil, err
 		}
@@ -382,7 +385,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		// The answer is made from the agent's transcript on its own machine, so asking is a read.
 		var in struct{ ID, Question string }
 		_ = json.Unmarshal(args, &in)
-		machine, session, err := readable(in.ID)
+		id, machine, session, err := readable(in.ID)
 		if err != nil {
 			return "", nil, err
 		}
@@ -391,7 +394,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		}
 		out, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(),
 			Origin: s.originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
-		s.logMessage(c, in.ID, "ask", perr)
+		s.logMessage(c, id, "ask", perr)
 		if perr != nil && perr.Code == "timeout" {
 			// Out of time, on the machine or on the way to it; an ask that went wrong says why itself.
 			return "", nil, fmt.Errorf("%s; read_agent shows its latest messages at once", perr.Message)
@@ -490,7 +493,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			Force bool   `json:"force"`
 		}
 		_ = json.Unmarshal(args, &in)
-		machine, session, err := splitAgent(in.ID)
+		machine, _, err := splitAgent(in.ID)
 		if err != nil {
 			return "", nil, err
 		}
@@ -498,8 +501,12 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if err != nil {
 			return "", nil, err
 		}
+		id, machine, session, err := s.resolveAgent(c.Org, in.ID)
+		if err != nil {
+			return "", nil, err
+		}
 		raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.CallStop, pool.LocalStop{ID: session, Force: in.Force, Origin: s.startOrigin(c, asker, machine)})
-		s.logMessage(c, in.ID, "stop", perr)
+		s.logMessage(c, id, "stop", perr)
 		if perr != nil {
 			return "", nil, startRefused(perr, asker, machine)
 		}
@@ -526,12 +533,34 @@ func (s *Server) ToolWait() time.Duration {
 	return max(askToolWait+askToolGrace, sendWaitMax+s.callTimeout()) + time.Minute
 }
 
+// splitAgent splits an agent's full ID, or takes the machine of a persistent agent's name (agent-ops), with no
+// session: resolveAgent finds the agent that has the name now.
 func splitAgent(id string) (machine, session string, err error) {
+	if pool.IsAgentAddress(id) {
+		return id, "", nil
+	}
 	machine, session, ok := pool.SplitID(id)
 	if !ok {
-		return "", "", fmt.Errorf("%q is not an agent ID like laptop/cc-1a2b3c4d; list_agents gives them", id)
+		return "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; list_agents gives them", id)
 	}
 	return machine, session, nil
+}
+
+// resolveAgent returns the full ID of the agent id names, and its machine and session. It fails with not_found
+// for a persistent agent that is gone, even when another has its name now.
+func (s *Server) resolveAgent(org, id string) (full, machine, session string, err error) {
+	if _, _, err := splitAgent(id); err != nil {
+		return "", "", "", err
+	}
+	full, perr := s.address(org, id)
+	if perr != nil {
+		return "", "", "", perr
+	}
+	machine, session, ok := pool.SplitID(full)
+	if !ok {
+		return "", "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; list_agents gives them", id)
+	}
+	return full, machine, session, nil
 }
 
 func (s *Server) callTimeout() time.Duration {
@@ -585,7 +614,7 @@ func (s *Server) listAgents(org string, sel pool.Selector, reads func(machine st
 				blocked++
 			}
 		}
-		parts := []string{a.ID, a.Kind, a.Status}
+		parts := []string{a.Address(), a.Kind, a.Status}
 		for _, part := range []string{since(a.LastActive), a.Cwd, strings.Join(strings.Fields(firstOf(a.AgentType, a.Name)), " ")} {
 			if part != "" {
 				parts = append(parts, part)
@@ -623,7 +652,7 @@ func firstOf(values ...string) string {
 // readAgent reads an agent's transcript from the machine that runs it.
 func (s *Server) readAgent(ctx context.Context, org, id string, opts pool.ReadOptions) (pool.ReadResult, error) {
 	var res pool.ReadResult
-	machine, session, err := splitAgent(id)
+	_, machine, session, err := s.resolveAgent(org, id)
 	if err != nil {
 		return res, err
 	}
@@ -658,7 +687,7 @@ func transcript(res pool.ReadResult, entries []pool.Entry) string {
 
 // sendToAgent hands an agent a message as its next prompt, then waits for what it says back.
 func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wait time.Duration) (string, error) {
-	machine, session, err := splitAgent(id)
+	id, machine, session, err := s.resolveAgent(c.Org, id)
 	if err != nil {
 		return "", err
 	}

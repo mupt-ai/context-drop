@@ -195,6 +195,15 @@ type Fronter interface {
 	Reached(org, agent, channel string)
 }
 
+// Addresser is an extension that keeps agents of its own, which go by a name as well as by their full ID,
+// as a persistent agent goes by agent-ops.
+type Addresser interface {
+	// Address returns the full ID of the agent at address, a name or a full ID, when the address is one of
+	// the extension's (ok). It fails with not_found when no agent is there now: one that is gone is gone,
+	// even when another has its name since.
+	Address(org, address string) (id string, ok bool, err *pool.Error)
+}
+
 // Overhearer is an extension whose agents may hear what people say in a channel without addressing
 // them, when it looks relevant to what they were told to do.
 type Overhearer interface {
@@ -420,6 +429,9 @@ type Host interface {
 	// request that asked for it: the same action and the same what, which says which of the ways to
 	// make the change this is, and may be a secret, since only a hash of it is kept.
 	Approved(w http.ResponseWriter, r *http.Request, c Caller, action, what string) bool
+	// Address returns the full ID of the agent an address names: a full ID, or the name of an agent an
+	// extension keeps (an Addresser's), such as agent-ops. It fails with not_found when that agent is gone.
+	Address(org, address string) (string, *pool.Error)
 	// Deliver pushes text into one agent's session, as its next prompt.
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
 	// DeliverWatched is Deliver, then watches for the agent to take the message in and tells the

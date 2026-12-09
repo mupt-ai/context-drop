@@ -160,6 +160,21 @@ func (s *Server) hostedCaller(tok string) (key, bool) {
 	return k, true
 }
 
+// address returns the full ID of the agent an address names, which an extension that keeps agents of its own
+// finds (an extensions.Addresser); any other address is returned as it is.
+func (s *Server) address(org, address string) (string, *pool.Error) {
+	for _, e := range s.Extensions {
+		if a, ok := e.(extensions.Addresser); ok {
+			if id, mine, perr := a.Address(org, address); mine {
+				return id, perr
+			}
+		}
+	}
+	return address, nil
+}
+
+func (h host) Address(org, address string) (string, *pool.Error) { return h.s.address(org, address) }
+
 // front returns the front agent for what a person said to the org's app, from the extension that
 // gives the org one.
 func (s *Server) front(org string, from extensions.Sender) (string, bool) {

@@ -340,13 +340,13 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	if cur, err := e.get(org, in.Name); err == nil {
-		extensions.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a persistent agent named %s already (%s); change it with `cdrop agent edit %s`", in.Name, AgentID(org, cur.Name), in.Name))
+		extensions.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a persistent agent named %s already (%s); change it with `cdrop agent edit %s`", in.Name, Machine(cur.Name), in.Name))
 		return false
 	} else if !errors.Is(err, errNoAgent) {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
-	draft := &persistent{Name: in.Name, Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
+	draft := &persistent{Name: in.Name, Session: newSession(), Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
 	if err := e.apply(org, draft, in, true); err != nil {
 		refused(w, err)
 		return false
@@ -364,6 +364,10 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	draft.KeySealed = sealed
 	if sealed != "" || model.Provider == dariLink {
 		draft.Model = model
+	}
+	if draft.Sandbox {
+		// A computer left over from one that had the name before, which the worker would find by it, is not this one's.
+		e.throwAway(org, *draft)
 	}
 	err := e.change(org, func(st *orgState) error {
 		if st.Agents[in.Name] != nil {
@@ -396,8 +400,8 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 // addApps gives a new agent an app of its own at each source where the org can make one, such as its Slack
 // bot: people give it a channel by inviting the bot there. One that fails leaves the agent made all the
 // same, and its Messaging tab offers to make it. `agent create` makes the bot itself, unless --no-bot.
-func (e *Ext) addApps(ctx context.Context, org, by, name string) {
-	agent := AgentID(org, name)
+func (e *Ext) addApps(ctx context.Context, org, by string, c persistent) {
+	agent, name := c.id(org), c.Name
 	for _, s := range e.host.Sources(ctx, org, agent) {
 		if !s.Ready || len(s.Apps) > 0 {
 			continue
@@ -498,8 +502,7 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensions.
 		return
 	}
 	var in struct {
-		Name   string `json:"name"`
-		Forget bool   `json:"forget"`
+		Name string `json:"name"`
 	}
 	if !extensions.Decode(w, r, &in) {
 		return
@@ -512,19 +515,26 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensions.
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	what := Settings{Name: in.Name}
-	if in.Forget {
-		what.People = "forget"
-	}
-	if !e.mayChange(w, r, c, cur, "remove", what) {
+	if !e.mayChange(w, r, c, cur, "remove", Settings{Name: in.Name}) {
 		return
 	}
-	if _, err := e.remove(c.Org, in.Name, in.Forget); err != nil {
+	_, apps, err := e.remove(r.Context(), c.Org, in.Name)
+	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.host.Connection(r, c.Org, c.Machine, "Persistent agent "+in.Name, "", false)
-	extensions.WriteJSON(w, http.StatusOK, map[string]string{"removed": in.Name})
+	extensions.WriteJSON(w, http.StatusOK, removedAnswer(in.Name, apps))
+}
+
+// removedAnswer says a persistent agent was removed and, when an app of its would not go, which is left: it
+// is removed all the same.
+func removedAnswer(name string, apps error) map[string]string {
+	out := map[string]string{"removed": name}
+	if apps != nil {
+		out["apps"] = oneLine(apps.Error(), 200)
+	}
+	return out
 }
 
 // answer writes a persistent agent's status.

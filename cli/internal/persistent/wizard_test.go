@@ -230,7 +230,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			if m.Model == "" {
 				m.Model = "server-model"
 			}
-			st := Status{Name: in.Name, Agent: AgentID("acme", in.Name), Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
+			st := Status{Name: in.Name, Agent: Machine(in.Name) + "/pi-0a1b2c3d", Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
 			if strings.HasSuffix(r.URL.Path, "/create") {
 				a.list.Agents = append(a.list.Agents, st)
 			}
@@ -781,7 +781,7 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 // agent is let in only on its person's machines, and a removed agent the list could not drop is said to
 // be still on it.
 func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
-	ops := Status{Name: "ops", Tools: Tools, Machines: []string{All}}
+	ops := Status{Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Tools: Tools, Machines: []string{All}}
 	sam := Status{Name: "sam", Personal: true, Owner: "Ada", Tools: Tools, Machines: []string{"mine"}}
 	here, err := os.Getwd()
 	if err != nil {
@@ -843,9 +843,9 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 // the agent unless told otherwise, finishes one that was made and never approved, and renames or removes
 // the one it has. Nobody says the agent's name twice.
 func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
-	ops := Status{Name: "ops", Tools: Tools, Machines: []string{All}}
+	ops := Status{Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Tools: Tools, Machines: []string{All}}
 	its := func(installed bool) *bot {
-		return &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: installed, InstallURL: "https://slack.example/bot"}
+		return &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: installed, InstallURL: "https://slack.example/bot"}
 	}
 	for _, tc := range []struct {
 		name  string
@@ -864,7 +864,7 @@ func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
 		{name: "removed", bot: its(true), args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "Deleted ops's Slack bot @ops"},
 		{name: "not removed", bot: its(true), kept: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "ops still has its Slack bot @ops"},
 		{name: "another name for a bot it has", bot: its(true), args: []string{"slack", "ops", "--as", "Operations"}, says: "--rename"},
-		{name: "archived", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: true, Archived: true}, args: []string{"slack", "ops"},
+		{name: "archived", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: true, Archived: true}, args: []string{"slack", "ops"},
 			calls: []string{"bot restart ops"}, says: "delivers to ops again"},
 		{name: "removed, with a second bot", bot: its(true), more: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops", "bot delete Ops2"},
 			says: "Deleted ops's Slack bot @Ops2"},
@@ -876,7 +876,7 @@ func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
 			srv := newAgentsServer(t, List{Agents: []Status{ops}})
 			srv.slack, srv.bot, srv.botStuck, srv.botKept = &slackStatus{Configured: true, Installed: true, BotsReady: true, AppID: "A0ORG"}, tc.bot, true, tc.kept
 			if tc.more {
-				srv.moreBots = []bot{{AppID: "A0BOT2", Name: "Ops2", Agent: AgentID("acme", "ops"), Installed: true}}
+				srv.moreBots = []bot{{AppID: "A0BOT2", Name: "Ops2", Agent: "agent-ops/pi-0a1b2c3d", Installed: true}}
 			}
 			out, err := srv.run(t, &script{}, append(tc.args, "--no-open")...)
 			if err != nil {

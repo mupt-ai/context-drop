@@ -421,7 +421,7 @@ func (o *staffed) create(t *testing.T, c pool.Client, in persistent.Settings) st
 	if err := c.Post(context.Background(), "agents/create", in, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Agent != persistent.AgentID("acme", in.Name) {
+	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != persistent.Machine(in.Name) {
 		t.Fatalf("made, the status is %+v", st)
 	}
 	waitFor(t, "the persistent agent among the org's agents", func() bool {
@@ -751,13 +751,17 @@ func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t 
 		defer worker.mu.Unlock()
 		return slices.Clone(worker.killed)
 	}
-	// Made with none of the org's own, it is in the server's account.
+	// Made with none of the org's own, it is in the server's account, where none left by one that had its name
+	// before is still there for it.
+	if got := killed(); !slices.Equal(got, []string{"ops in e2b-server-key"}) {
+		t.Fatalf("made, it threw away %v, want any left in the server's account under its name", got)
+	}
 	ran("run: echo one", "tool bash: ran echo one in e2b-server-key")
 	// Moved to the org's own account, the one in the server's is thrown away.
 	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := killed(); !slices.Equal(got, []string{"ops in e2b-server-key"}) {
+	if got := killed(); !slices.Equal(got, []string{"ops in e2b-server-key", "ops in e2b-server-key"}) {
 		t.Fatalf("moving its computer threw away %v, want the one in the server's account", got)
 	}
 	ran("run: echo two", "tool bash: ran echo two in e2b-org-key")
@@ -770,7 +774,7 @@ func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t 
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := killed(); len(got) != 2 || got[1] != "ops in e2b-org-key" {
+	if got := killed(); len(got) != 3 || got[2] != "ops in e2b-org-key" {
 		t.Fatalf("removing the persistent agent threw away %v, want its computer too", got)
 	}
 	// It is not listed afterwards, not even as an offline agent.

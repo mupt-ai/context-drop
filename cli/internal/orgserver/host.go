@@ -119,9 +119,10 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 }
 
 func (h host) deliver(ctx context.Context, org, agent, text, from string) (pool.SendResult, *pool.Error) {
-	machine, session, ok := pool.SplitID(agent)
-	if !ok {
-		return pool.SendResult{}, pool.Errorf("bad_request", "%q is not an agent ID", agent)
+	// One that is gone is not_found, which ends what was routed to it.
+	agent, machine, session, err := h.s.resolveAgent(org, agent)
+	if err != nil {
+		return pool.SendResult{}, pool.AsError(err)
 	}
 	// A person, not a machine, sent it: only a machine that accepts the whole org takes it.
 	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{}})
@@ -134,9 +135,9 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string) (pool.
 }
 
 func (h host) Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error) {
-	machine, session, ok := pool.SplitID(agent)
-	if !ok {
-		return "", pool.Errorf("bad_request", "%q is not an agent ID", agent)
+	agent, machine, session, err := h.s.resolveAgent(org, agent)
+	if err != nil {
+		return "", pool.AsError(err)
 	}
 	// As with Deliver, a person asked: only a machine that accepts the whole org answers.
 	out, perr := h.s.callFor(ctx, pool.AskWait, org, machine, "ask", pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{}})

@@ -26,7 +26,7 @@ func Command(env extensions.CLI) *cobra.Command {
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
 			"what it is given: its machines, who it messages, its Slack channels, and its tools.\n\n" +
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
-			"`cdrop send agent-NAME/pi-… \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
+			"`cdrop send agent-NAME \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
 	}
 	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), slackCommand(env), startHereCommand(env), removeCommand(env))
 	return cmd
@@ -306,24 +306,6 @@ func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
 	extensions.ShowLink(cmd, b.InstallURL, open)
 }
 
-// removeBots deletes the Slack bots that speak for a persistent agent.
-func removeBots(cmd *cobra.Command, c pool.Client, agent string) {
-	var out struct{ Bots []bot }
-	if err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "list"}, &out); err != nil {
-		return // no Slack, so no bots
-	}
-	for _, b := range out.Bots {
-		if b.Agent != agent {
-			continue
-		}
-		if err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "delete", "name": b.Name}, nil); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Its Slack bot %q is still there (%v); `cdrop slack bots delete %q` removes it.\n", b.Name, err, b.Name)
-			continue
-		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "Deleted its Slack bot %q.\n", b.Name)
-	}
-}
-
 func editCommand(env extensions.CLI) *cobra.Command {
 	var f flags
 	cmd := &cobra.Command{
@@ -409,31 +391,32 @@ func listCommand(env extensions.CLI) *cobra.Command {
 }
 
 func removeCommand(env extensions.CLI) *cobra.Command {
-	var forget bool
 	cmd := &cobra.Command{
 		Use:     "remove NAME",
 		Aliases: []string{"rm"},
 		Short:   "Remove a persistent agent, and throw its computer away",
-		Long:    "Removes a persistent agent, deletes its Slack bot, and throws its computer away. Its conversation is kept, for a persistent agent made again under the same name, unless --forget.",
+		Long:    "Removes a persistent agent, deletes its Slack bot, and throws its computer and conversation away. One made again under the same name is a new agent: nothing meant for this one reaches it.",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, m, err := env.Client(cmd)
+			c, _, err := env.Client(cmd)
 			if err != nil {
 				return err
 			}
-			if err := c.Post(cmd.Context(), "agents/remove", map[string]any{"name": args[0], "forget": forget}, nil); err != nil {
+			var out struct{ Apps string }
+			if err := c.Post(cmd.Context(), "agents/remove", map[string]any{"name": args[0]}, &out); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Removed persistent agent %s.\n", args[0])
+			if out.Apps != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Its Slack bot is still there (%s); `cdrop slack bots` deletes it.\n", out.Apps)
+			}
 			// This machine stops letting it start agents: another made under the name is not the one it let in.
 			if said := hereOf(cmd.Context(), env, c).forget(args[0]); said != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), said)
 			}
-			removeBots(cmd, c, AgentID(m.Org, args[0]))
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&forget, "forget", false, "also delete its conversation")
 	return cmd
 }
 

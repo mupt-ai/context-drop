@@ -407,9 +407,9 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 	if code := say(l.bob, "ops", "what is deploying?"); code != http.StatusAccepted {
 		t.Fatalf("Bob messaging the org's agent: %d", code)
 	}
-	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "ops"), "what is deploying?") })
-	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "bob"), "summarize my day") })
-	res, err := laptop.Read(context.Background(), persistent.AgentID("lab", "bob"), pool.ReadOptions{})
+	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.Machine("ops"), "what is deploying?") })
+	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.Machine("bob"), "summarize my day") })
+	res, err := laptop.Read(context.Background(), persistent.Machine("bob"), pool.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

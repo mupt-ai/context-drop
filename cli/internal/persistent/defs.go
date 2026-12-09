@@ -18,7 +18,7 @@ func text(desc string) map[string]any   { return map[string]any{"type": "string"
 func number(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
 
 var (
-	agentID = text("The agent's ID, like laptop/cc-1234abcd")
+	agentID = text("The agent's ID, like laptop/cc-1234abcd or agent-ops")
 	slackTo = text("A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person")
 	thread  = text("The ts of the thread; needs a channel ID")
 	issue   = text("The issue, like ENG-123")

@@ -322,6 +322,19 @@ const AgentPrefix = "agent-"
 // IsAgentMachine reports whether a machine name is one the server keeps for a persistent agent.
 func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPrefix) }
 
+// Address is what an agent is listed as, for people and agents to reach it by: a persistent agent's name
+// (agent-ops), which stands for the one that has the name now, or else its ID.
+func (a Agent) Address() string {
+	if IsAgentAddress(a.Machine) && a.Role == RoleMain {
+		return a.Machine
+	}
+	return a.ID
+}
+
+// IsAgentAddress reports whether an address is a persistent agent's name, agent-<name>, which stands for the one
+// persistent agent that has the name now.
+func IsAgentAddress(address string) bool { return IsAgentMachine(address) && ValidMachineName(address) }
+
 // ValidMachineName reports whether name can name a machine.
 func ValidMachineName(name string) bool { return machineName.MatchString(name) }
 

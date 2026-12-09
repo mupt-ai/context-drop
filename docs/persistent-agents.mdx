@@ -141,11 +141,12 @@ cdrop agent edit NAME [flags]
 cdrop agent list
 cdrop agent slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
 cdrop agent start-here NAME [DIR...] [--anywhere | --off]  # let it start and stop agents on this machine
-cdrop agent remove NAME            # keeps its conversation for a persistent agent made again under the name
-cdrop agent remove NAME --forget   # deletes it
+cdrop agent remove NAME            # deletes it, its Slack bot, its computer and its conversation
 ```
 
-Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `cdrop list`. `read` shows what it did, and `send` messages it.
+Each persistent agent is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-NAME` shows what it did, and `send agent-NAME` messages it.
+
+`agent-NAME` reaches whichever persistent agent has the name now. Its full ID, `agent-NAME/pi-…`, reaches only that one: what it sends carries the full ID, so an answer goes back to the agent that asked. A removed agent is gone: its full ID, its Slack threads and its bot reach nothing, and one made again under the name starts new, with none of them and none of its conversation.
 
 ## In the console
 
@@ -168,7 +169,7 @@ One thing is said at a terminal only: which machines an agent starts agents on. 
 
 A persistent agent runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the persistent agent, each request to its model, and each tool call and result. Nothing a persistent agent needs lives anywhere else.
 
-- **Its conversation.** One log per persistent agent, for as long as the persistent agent is kept. `agent remove` keeps it for a persistent agent made again under the name; `--forget` deletes it.
+- **Its conversation.** One log per persistent agent, for as long as the persistent agent is kept. `agent remove` deletes it.
 - **A message in progress.** If the worker or the server stops in the middle of one, the next one to take the persistent agent carries on from the last commit in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides. A message sent twice runs once.
 - **Any worker, any server.** The files pi-durable works from are only a copy of the log, rebuilt on whichever worker takes the persistent agent's next message. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a persistent agent to each other.
 

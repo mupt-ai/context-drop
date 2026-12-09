@@ -928,9 +928,9 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	if !decode(w, r, &in) {
 		return
 	}
-	machine, session, ok := pool.SplitID(in.ID)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "not an agent ID")
+	_, machine, session, err := s.resolveAgent(org, in.ID)
+	if err != nil {
+		writeAgentError(w, err)
 		return
 	}
 	if in.Last <= 0 || in.Last > 100 {

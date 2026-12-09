@@ -5,7 +5,7 @@
 // machines whose agents it reads and messages, whether it messages anyone in the org or only its person,
 // the Slack channels it posts in and reads, and its tools. Each has a computer of its own (an E2B
 // sandbox), and thinks on pi-durable, in the agents' worker (see worker.go), as one more agent in the
-// org, `agent-<name>/pi-…`, listed, read, and messaged like any other. What people say to the org's
+// org, `agent-<name>`, listed, read, and messaged like any other. What people say to the org's
 // Slack app goes to one: a DM to the person's own persistent agent when they have one, and anything else to the
 // org's front persistent agent. It reaches the org only through its tools, each checked here against what it was
 // given, and people hear from it only when it calls one that messages them.
@@ -27,7 +27,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -35,15 +34,9 @@ import (
 // Name is the extension's name and the start of its routes.
 const Name = "agents"
 
-// Machine is the machine a persistent agent runs on, which the server hosts.
+// Machine is the machine a persistent agent runs on, which the server hosts, and the name people and agents
+// address it by: agent-<name>. Its full ID, the machine and its session, is that one agent's alone.
 func Machine(name string) string { return pool.AgentPrefix + name }
-
-// Session is the ID of a persistent agent on its machine. It stays the same for as long as the persistent agent exists,
-// whatever happens to the host underneath.
-func Session(org, name string) string { return agents.MakeID(agents.Pi, Name+"/"+org+"/"+name) }
-
-// AgentID is a persistent agent as the org's agents and people name it.
-func AgentID(org, name string) string { return Machine(name) + "/" + Session(org, name) }
 
 // Ext runs the persistent agents of every org.
 type Ext struct {
@@ -204,7 +197,7 @@ func (e *Ext) Front(org string, from extensions.Sender) (string, bool) {
 	if pick == "" {
 		return "", false
 	}
-	return AgentID(org, pick), true
+	return st.Agents[pick].id(org), true
 }
 
 // Reached implements extensions.Fronter: a persistent agent may answer where it was asked, whatever channels it was
@@ -215,7 +208,7 @@ func (e *Ext) Reached(org, agent, channel string) {
 		return
 	}
 	name := strings.TrimPrefix(machine, pool.AgentPrefix)
-	if c := e.recent(org).Agents[name]; c == nil || slices.Contains(c.Convos, channel) {
+	if c := e.recent(org).Agents[name]; c == nil || c.id(org) != agent || slices.Contains(c.Convos, channel) {
 		return
 	}
 	err := e.update(org, name, func(c *persistent) error {
@@ -242,7 +235,7 @@ func (e *Ext) Listeners(org string, from extensions.Sender) []extensions.Listene
 	st := e.recent(org)
 	names := make([]string, 0, len(st.Agents))
 	for n := range st.Agents {
-		if from.Invited == "" || from.Invited == AgentID(org, n) {
+		if from.Invited == "" || from.Invited == st.Agents[n].id(org) {
 			names = append(names, n)
 		}
 	}
@@ -255,7 +248,7 @@ func (e *Ext) Listeners(org string, from extensions.Sender) []extensions.Listene
 		case from.Invited == "" && !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
 		case c.People == PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
 		default:
-			out = append(out, extensions.Listener{Agent: AgentID(org, n), Name: n, Prompt: c.Prompt})
+			out = append(out, extensions.Listener{Agent: c.id(org), Name: n, Prompt: c.Prompt})
 		}
 	}
 	return out
@@ -270,8 +263,31 @@ func (e *Ext) AsApp(org, agent string) bool {
 	if !ok || !pool.IsAgentMachine(machine) {
 		return false
 	}
-	name := strings.TrimPrefix(machine, pool.AgentPrefix)
-	return e.recent(org).Agents[name] != nil && agent == AgentID(org, name)
+	c := e.recent(org).Agents[strings.TrimPrefix(machine, pool.AgentPrefix)]
+	return c != nil && agent == c.id(org)
+}
+
+// Address implements extensions.Addresser: agent-<name> is the persistent agent that has the name now, and a
+// full ID only the one it was made for. Neither reaches one that is gone, nor another made under its name since.
+func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
+	machine, session, full := pool.SplitID(address)
+	if !full {
+		machine = address
+	}
+	if !e.ready || !pool.IsAgentAddress(machine) {
+		return "", false, nil
+	}
+	gone := pool.Errorf("not_found", "no agent %s in the org", address)
+	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	switch {
+	case errors.Is(err, errNoAgent):
+		return "", true, gone
+	case err != nil:
+		return "", true, pool.Errorf("internal", "%v", err)
+	case full && session != c.session(org):
+		return "", true, gone
+	}
+	return c.id(org), true, nil
 }
 
 // MayReach implements extensions.Limiter: a persistent agent posts in and reads only the channels it was given
@@ -337,12 +353,12 @@ func (e *Ext) Run(ctx context.Context) {
 
 // sync starts a runner for each persistent agent, and stops the runners of persistent agents that are gone.
 func (e *Ext) sync(ctx context.Context) {
-	live := map[string][2]string{}
+	live := map[string][3]string{}
 	err := e.host.Each(Name, func(org string, data json.RawMessage) error {
 		var st orgState
 		if json.Unmarshal(data, &st) == nil && e.host.HasOrg(org) {
-			for name := range st.Agents {
-				live[runnerKey(org, name)] = [2]string{org, name}
+			for name, c := range st.Agents {
+				live[runnerKey(org, name)] = [3]string{org, name, c.session(org)}
 			}
 		}
 		return nil
@@ -354,14 +370,15 @@ func (e *Ext) sync(ctx context.Context) {
 	var stopped []*runner
 	e.mu.Lock()
 	for k, r := range e.runners {
-		if _, ok := live[k]; !ok {
+		// One made again under the name is another persistent agent, with a runner of its own.
+		if on, ok := live[k]; !ok || on[2] != r.session {
 			stopped = append(stopped, r)
 			delete(e.runners, k)
 		}
 	}
 	for k, on := range live {
 		if e.runners[k] == nil && ctx.Err() == nil {
-			e.runners[k] = e.newRunner(ctx, on[0], on[1])
+			e.runners[k] = e.newRunner(ctx, on[0], on[1], on[2])
 		}
 	}
 	e.mu.Unlock()
@@ -470,7 +487,7 @@ type List struct {
 }
 
 func (e *Ext) status(org string, c persistent) Status {
-	out := Status{Name: c.Name, Agent: AgentID(org, c.Name), Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
+	out := Status{Name: c.Name, Agent: c.id(org), Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Tools: c.tools(),
 		Denied: c.Denied, Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
@@ -536,11 +553,12 @@ func (e *Ext) waitRunning(ctx context.Context, org, name string, d time.Duration
 	}
 }
 
-// remove deletes a persistent agent: its runner stops, its computer is thrown away, and with forget its
-// conversation too. It reports whether there was one.
-func (e *Ext) remove(org, name string, forget bool) (bool, error) {
+// remove deletes a persistent agent and all that was its: its runner stops, its apps (its Slack bot) are
+// deleted, and its computer and conversation are thrown away. One made again under its name is a new agent.
+// It reports whether there was one, and, apart, why an app it had is still there.
+func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps, err error) {
 	var gone *persistent
-	err := e.change(org, func(st *orgState) error {
+	err = e.change(org, func(st *orgState) error {
 		if gone = st.Agents[name]; gone == nil {
 			return errNoChange
 		}
@@ -548,7 +566,7 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 		return nil
 	})
 	if err != nil || gone == nil {
-		return false, err
+		return false, nil, err
 	}
 	e.forget(org)
 	e.mu.Lock()
@@ -564,13 +582,12 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 		e.throwAway(org, *gone)
 	}
 	e.revokeSealed(*gone)
-	if forget {
-		if err := e.forgetSession(org, name); err != nil {
-			return true, err
-		}
+	if apps = e.host.RemoveApps(ctx, org, gone.id(org)); apps != nil {
+		e.host.Log().Warn("persistent agent: its apps were not removed", "org", org, "agent", name, "err", apps)
 	}
+	err = e.forgetSession(org, *gone)
 	e.wake()
-	return true, nil
+	return true, apps, err
 }
 
 // unhost takes a persistent agent that is gone off the org's agent list, unless it has been made again meanwhile.
@@ -606,7 +623,7 @@ func (e *Ext) throwAway(org string, c persistent) {
 
 // Disconnect implements extensions.Disconnecter: an owner removes the org's persistent agents in the console, and
 // an org that is deleted takes its persistent agents with it.
-func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
+func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
 	if !e.ready {
 		return false, nil
 	}
@@ -616,7 +633,7 @@ func (e *Ext) Disconnect(_ context.Context, org string) (bool, error) {
 	}
 	removed := false
 	for name := range st.Agents {
-		was, err := e.remove(org, name, true)
+		was, _, err := e.remove(ctx, org, name)
 		if err != nil {
 			return removed, err
 		}
