@@ -62,6 +62,22 @@ func TestLaunchTitlesTheTabItOpens(t *testing.T) {
 			never: []string{"rex window rename -s work window:w Fix login"},
 		},
 		{
+			name: "nor the rex window a split by window goes into", mux: MuxRex, given: "Fix login", at: Placement{Session: "work", Window: "editor"},
+			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
+			want:  []string{"rex run -s work -w editor --split right --cwd DIR --label Fix login --json -- claude"},
+			never: []string{"rex window rename -s work window:w Fix login"},
+		},
+		{
+			name: "a rex session made for it labels its window and block", mux: MuxRex, given: "Fix login",
+			reply: func(cmd string) string {
+				if strings.Contains(cmd, " ls --json") {
+					return `{"sessions":[]}`
+				}
+				return `{"session_id":"session:s","initial_windows":[{"window_id":"window:w","block_ids":["block:b"]}]}`
+			},
+			want: []string{"rex new context-drop --cwd DIR --window Fix login --json -- claude", "rex block rename -s session:s block:b Fix login"},
+		},
+		{
 			name: "a herdr tab", mux: MuxHerdr, given: "-x Fix\u202elogin",
 			reply: func(cmd string) string {
 				if strings.HasPrefix(cmd, "herdr workspace list") {

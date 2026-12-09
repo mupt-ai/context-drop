@@ -11,10 +11,11 @@ import (
 const maxTitle = 40
 
 // Title is what the tab, window, or block a new agent opens in is called, so that a person coming back to
-// a row of them can tell which is which: the name it was started with, or with none its harness and the
-// folder it starts in, like "claude-fix-login" (a worktree's folder, which is named for its work). It is
-// never made from the prompt, which may hold anything, nor from more of the path than the folder's own
-// name.
+// a row of them can tell which is which: the name it was started with. `cdrop start` and the start tools
+// require one for a multiplexer (see Named); with none, as from a cdrop too old to require it or for an
+// app thread, it is the harness and the folder it starts in, like "claude-fix-login" (a worktree's folder,
+// which is named for its work). It is never made from the prompt, which may hold anything, nor from more
+// of the path than the folder's own name.
 func Title(kind, dir, name string) string {
 	if t := cleanTitle(name); t != "" {
 		return t
@@ -28,6 +29,10 @@ func Title(kind, dir, name string) string {
 	}
 	return cleanTitle(kind + "-" + folder)
 }
+
+// Named reports whether name is one a title can be made of: a name of blanks, dashes, or invisible
+// characters is none.
+func Named(name string) bool { return cleanTitle(name) != "" }
 
 // cleanTitle makes a name safe to show as a title: on one line, without control or invisible formatting
 // characters (such as those that reverse the text after them), without a leading "-" that a multiplexer's
