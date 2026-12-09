@@ -170,6 +170,8 @@ func (e *Ext) FinishItem(r *http.Request, c extensions.WebCaller, name, state, c
 	err = e.update(c.Org, name, func(p *persistent) error {
 		was = *p
 		p.Model, p.KeySealed = Model{Provider: dariLink, Model: dariRouter}, sealed
+		// Why its last message failed was before this connection.
+		p.Failed = ""
 		return nil
 	})
 	if err != nil {
@@ -314,17 +316,8 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (string,
 	case err != nil:
 		return "", err
 	}
-	switch g.refused() {
-	case linkKeys:
-		return "", errors.New("Dari: this agent's connection now shares an API key, and a persistent agent uses only the plans you share. Stop sharing the key at link.dari.dev")
-	case linkNoPlans:
-		return "", errors.New("Dari: this agent's connection shares no plans now. Share one at link.dari.dev")
-	}
-	if why := g.unavailable(); why != "" {
-		return "", errors.New(why)
-	}
 	if g.RefreshToken != "" && g.RefreshToken != refresh {
-		// A token that turns over is kept, so the next message has it.
+		// A token that turns over is kept, so the next message has it, even when this one is refused.
 		if sealed, err := e.host.Seal(g.RefreshToken); err == nil {
 			_ = e.update(org, c.Name, func(p *persistent) error {
 				if p.KeySealed == c.KeySealed {
@@ -333,6 +326,15 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (string,
 				return nil
 			})
 		}
+	}
+	switch g.refused() {
+	case linkKeys:
+		return "", errors.New("Dari: this agent's connection now shares an API key, and a persistent agent uses only the plans you share. Stop sharing the key at link.dari.dev")
+	case linkNoPlans:
+		return "", errors.New("Dari: this agent's connection shares no plans now. Share one at link.dari.dev")
+	}
+	if why := g.unavailable(); why != "" {
+		return "", errors.New(why)
 	}
 	return g.AccessToken, nil
 }

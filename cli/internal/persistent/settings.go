@@ -222,13 +222,18 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 	if model.Provider == dariLink || (!named && key == "" && was.Provider == dariLink) {
 		return e.linkModel(w, model, key, was)
 	}
+	// What Dari Link keeps sealed is its grant's refresh token, never a key for another provider.
+	wasKey := was.KeySealed
+	if was.Provider == dariLink {
+		wasKey = ""
+	}
 	var err error
 	switch {
-	case key == "" && !named && (was.KeySealed != "" || e.Key != ""):
+	case key == "" && !named && (wasKey != "" || e.Key != ""):
 		// Nothing about the model changes.
-		return was.Model, was.KeySealed, true
-	case key == "" && was.KeySealed != "":
-		if key, err = e.host.Unseal(was.KeySealed); err != nil {
+		return was.Model, wasKey, true
+	case key == "" && wasKey != "":
+		if key, err = e.host.Unseal(wasKey); err != nil {
 			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return Model{}, "", false
 		}

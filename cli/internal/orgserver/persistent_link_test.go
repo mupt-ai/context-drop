@@ -211,6 +211,10 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 		t.Fatalf("the worker was given %d messages, want only the first", n)
 	}
 
+	// Another provider's model takes that provider's key: the grant's refresh token is never sent as one.
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}, nil); code != http.StatusBadRequest {
+		t.Fatalf("Ada choosing an Anthropic model for ops without a key: %d, want 400", code)
+	}
 	// Given a key of the org's instead, ops is done with the grant, and Dari is told.
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusOK {
 		t.Fatalf("Ada giving ops a key: %d", code)
@@ -264,5 +268,14 @@ func TestAPersistentAgentDisconnectedAtDariIsNoLongerConnected(t *testing.T) {
 	}
 	if n := len(w.given()); n != 0 {
 		t.Fatalf("the worker was given %d messages", n)
+	}
+	// Connected again, what went wrong before is no longer shown.
+	_, at = connectDariLink(t, l.ada, "ops")
+	d.approve("c2", at.Query().Get("code_challenge"))
+	if end := providerReturns(t, l.ada, l.srv.URL+"/v1/agents/dari-link", url.Values{"code": {"c2"}, "state": {at.Query().Get("state")}}); end.Fragment != "persistent/ops/model=connected" {
+		t.Fatalf("Ada back from Dari again: %s", end)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; !ops.OwnKey || ops.Failed != "" {
+		t.Fatalf("ops connected again: connected=%v failed=%q", ops.OwnKey, ops.Failed)
 	}
 }

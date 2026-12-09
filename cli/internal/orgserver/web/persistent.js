@@ -304,7 +304,8 @@
         if (p && !p.custom) out.provider = p.id;
         if (p && (p.custom || p.router) && endpoint().value.trim()) out.base_url = endpoint().value.trim();
         if (model()) out.model = model();
-        if (key.value.trim()) out.key = key.value.trim();
+        // Dari Link takes no key: one typed before choosing it stays out.
+        if (key.value.trim() && !(p && p.link)) out.key = key.value.trim();
         return out;
       },
       chosen: () => who.value,
@@ -416,7 +417,8 @@
         if (who.value && !p.custom) out.provider = p.id;
         if ((p.custom || p.router) && base.value.trim()) out.base_url = base.value.trim();
         if (model()) out.model = model();
-        if (key.value.trim()) out.key = key.value.trim();
+        // Dari Link takes no key: one typed before choosing it stays out.
+        if (key.value.trim() && !(p && p.link)) out.key = key.value.trim();
         return out;
       },
       chosen: () => chosen().id,
@@ -644,7 +646,7 @@
   }
 
   function model(a) {
-    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.can_edit, list.providers], () => {
+    return [part(a, "model", [a.provider, a.model, a.base_url, a.own_key, a.can_edit, list.providers, a.provider === "dari-link" ? a.failed : ""], () => {
       const whose = a.own_key ? "The Org's Own" : "The Server's";
       if (!a.can_edit) {
         const m = provider(a.provider).models.find((x) => x.id === a.model);
