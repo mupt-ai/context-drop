@@ -106,9 +106,6 @@ func newStartCommand() *cobra.Command {
 			}
 			in = firstNonEmptyString(in, cfg.LaunchIn)
 			command = firstNonEmptyString(command, cfg.LaunchCommandFor(kind))
-			if name == "" {
-				name = kind + "-" + filepath.Base(abs)
-			}
 			app := agents.LaunchApp(in)
 			if app != "" && !named && !agents.AppStarts(kind) {
 				// The apps start Claude Code and Codex only; any other agent opens in a multiplexer.
@@ -116,7 +113,7 @@ func newStartCommand() *cobra.Command {
 			}
 			if app != "" {
 				return startInApp(cmd, agents.LaunchOptions{
-					Kind: kind, Dir: abs, Mux: app, At: at, Command: cmd.Flag("command").Value.String(), Args: agentArgs,
+					Kind: kind, Dir: abs, Name: name, Mux: app, At: at, Command: cmd.Flag("command").Value.String(), Args: agentArgs,
 					Prompt: prompt, Timeout: timeout,
 				}, cmd.Flags().Changed("timeout"), wait, waitTimeout, asJSON, share)
 			}
@@ -213,7 +210,7 @@ func newStartCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&machine, "machine", "", "start it on this machine in the org, if that machine lets this one (setup --allow-start)")
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
-	cmd.Flags().StringVar(&name, "name", "", "label for the window, tab, or block (default: AGENT-DIRNAME)")
+	cmd.Flags().StringVar(&name, "name", "", "name for the agent: titles its window, tab, or block, or its T3 Code or Codex desktop thread, and names a claude or pi session (default title: AGENT-DIRNAME)")
 	cmd.Flags().StringVar(&in, "in", "", "multiplexer (tmux, herdr, rex) or app (desktop, t3, conductor) to start the agent in")
 	cmd.Flags().StringVar(&at.Session, "session", "", "open a new window in this session (herdr: a tab in this workspace); `cdrop machines sessions` lists them")
 	cmd.Flags().StringVar(&at.Window, "window", "", "open a new pane split in this window (herdr: tab)")

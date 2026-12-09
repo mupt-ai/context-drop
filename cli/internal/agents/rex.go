@@ -90,6 +90,11 @@ func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label strin
 			loc.Session, loc.Window, loc.scope = found.Session, found.Window, found.scope
 		}
 	}
+	if at.Window == "" && at.Pane == "" && loc.Window != "" {
+		// `rex run` labels the block but not the new window, which would be "Window 1a2b3c4d" in the tab
+		// bar. A split goes into a window someone else has, whose label stays theirs.
+		_, _ = env.Run(ctx, nil, env.rexBin(), append(rexScope([]string{"window", "rename"}, loc.scope), loc.Window, label)...)
+	}
 	return loc, nil
 }
 

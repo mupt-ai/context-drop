@@ -22,7 +22,8 @@ type t3Host struct {
 	dir      string
 	projects map[string]bool
 	models   map[string]bool
-	deleted  bool // the thread was deleted in T3 Code
+	deleted  bool   // the thread was deleted in T3 Code
+	name     string // the name the agent is started with
 }
 
 func newT3Host(t *testing.T) *t3Host {
@@ -83,7 +84,7 @@ func (h *t3Host) sleep() {
 func (h *t3Host) start(t *testing.T, args ...string) LaunchResult {
 	t.Helper()
 	res, err := LaunchInApp(context.Background(), newEnvFor(h.fakeHost), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: Claude, Dir: h.dir, Mux: AppT3Code, Prompt: "fix the build", Args: args, Timeout: 5 * time.Second, Interval: time.Millisecond,
+		Kind: Claude, Dir: h.dir, Name: h.name, Mux: AppT3Code, Prompt: "fix the build", Args: args, Timeout: 5 * time.Second, Interval: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +143,7 @@ func TestStartInT3Code(t *testing.T) {
 	cases := []struct {
 		name    string
 		project bool     // T3 Code already has the folder as a project
+		title   string   // the name the agent is started with
 		models  []string // the models T3 Code offers
 		args    []string // after --
 		want    []string
@@ -169,11 +171,21 @@ func TestStartInT3Code(t *testing.T) {
 			name: "a model and other arguments after -- go to t3", project: true, models: []string{"claude-haiku-5-5"},
 			args: []string{"--model=claude-haiku-5-5", "--worktree", "main"},
 			want: []string{"t3 thread start --json --provider claudeAgent --model claude-haiku-5-5 --worktree main DIR -"},
+		}, {
+			// A name titles the thread; with none, T3 Code titles it itself.
+			name: "a name titles the thread", project: true, models: []string{"claude-opus-5-5"}, title: "Fix login\tredirect",
+			want: []string{"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 --title Fix login redirect DIR -"},
+		},
+		{
+			name: "but not over a title after --", project: true, models: []string{"claude-opus-5-5"}, title: "Fix login",
+			args: []string{"--title=Mine"},
+			want: []string{"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 --title=Mine DIR -"},
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := newT3Host(t)
+			h.name = c.title
 			h.projects[h.dir] = c.project
 			h.models = map[string]bool{}
 			for _, m := range c.models {

@@ -111,7 +111,7 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	if err != nil || res.Status != agents.LaunchNotRegistered {
 		t.Fatalf("start = %+v, %v", res, err)
 	}
-	want := "tmux new-window -t work: -n fix -c " + dir + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --model opus"
+	want := "tmux new-window -t work: -n fix -c " + dir + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --model opus --name fix"
 	if !slices.Contains(ran(), want) {
 		t.Fatalf("ran %q, want %q", ran(), want)
 	}
@@ -135,7 +135,7 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	own.LaunchIn = "tmux"
 	m, ran = tmuxMachine(t, own)
 	res, err = m.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Name: "fix"})
-	if err != nil || len(res.Applied) != 0 || !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, "-- own claude") }) {
+	if err != nil || len(res.Applied) != 0 || !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, "-- own claude --name fix") }) {
 		t.Fatalf("start = %+v, %v; ran %q", res, err, ran())
 	}
 

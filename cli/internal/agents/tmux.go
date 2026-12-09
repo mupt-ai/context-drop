@@ -24,7 +24,7 @@ func (tmuxMux) open(ctx context.Context, env *Env, at Placement, dir, label stri
 		out, err = env.Run(ctx, nil, tmux, append(append([]string{"split-window", "-h", "-t", tmuxTarget(at)}, report...), argv...)...)
 	} else {
 		session := firstNonEmpty(at.Session, tmuxDefaultSession)
-		window := append([]string{"-n", label}, report...)
+		window := append([]string{"-n", tmuxLiteral(label)}, report...)
 		out, err = env.Run(ctx, nil, tmux, append(append([]string{"new-window", "-t", session + ":"}, window...), argv...)...)
 		if err != nil && at.Session == "" {
 			// No context-drop session yet: create it with the agent as its first window.
@@ -44,6 +44,10 @@ func (tmuxMux) open(ctx context.Context, env *Env, at Placement, dir, label stri
 	}
 	return loc, nil
 }
+
+// tmuxLiteral keeps tmux from reading a window name as a format: it expands "#{...}" in one, and "##"
+// is a "#".
+func tmuxLiteral(s string) string { return strings.ReplaceAll(s, "#", "##") }
 
 // sessions lists tmux's sessions. With no server running there are none.
 func (tmuxMux) sessions(ctx context.Context, env *Env) ([]MuxSession, error) {
