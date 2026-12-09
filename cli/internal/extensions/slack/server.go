@@ -59,6 +59,9 @@ type Ext struct {
 
 	cacheMu sync.Mutex
 	names   map[string]string // org|kind|key → value: channel names → IDs, user IDs → names
+
+	iconMu sync.Mutex
+	icons  map[string]shownIcon // org|app ID → the picture a bot shows, as Slack said it lately
 }
 
 // Name implements extensions.Extension.
