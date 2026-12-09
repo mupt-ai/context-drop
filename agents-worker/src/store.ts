@@ -8,6 +8,7 @@ import { rmSync } from "node:fs";
 import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { Server } from "./types.ts";
+import { messageOf } from "./util.ts";
 
 const LOG = "context_drop_log";
 
@@ -88,16 +89,26 @@ export async function openStore(path: string, log: Log): Promise<{ db: SqliteDat
 				if (!again) throw new Error("the log did not start from the beginning");
 				continue;
 			}
-			for (const entry of opened.entries ?? []) {
-				await db.transaction(async (tx) => {
-					for (const [sql, params] of JSON.parse(entry.data) as Write[]) {
-						if (params === undefined) await tx.exec(sql);
-						else await tx.run(sql, ...params.map(decode));
-					}
-					await mark(tx, entry);
-				});
-				at.seq = entry.seq;
-				at.id = entry.id;
+			try {
+				for (const entry of opened.entries ?? []) {
+					await db.transaction(async (tx) => {
+						for (const [sql, params] of JSON.parse(entry.data) as Write[]) {
+							if (params === undefined) await tx.exec(sql);
+							else await tx.run(sql, ...params.map(decode));
+						}
+						await mark(tx, entry);
+					});
+					at.seq = entry.seq;
+					at.id = entry.id;
+				}
+			} catch (error) {
+				// The file has something the log does not, so the log's commits do not apply to it. The log is the
+				// conversation and the file only a copy of it: the copy is made again from the log's beginning, once.
+				if (!again) throw error;
+				process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `the log does not apply to ${path}, made again from the log: ${messageOf(error)}`, seq: at.seq })}\n`);
+				await db.close();
+				removeFiles(path);
+				continue;
 			}
 			return { db, at };
 		} catch (error) {
@@ -106,6 +117,33 @@ export async function openStore(path: string, log: Log): Promise<{ db: SqliteDat
 			throw error;
 		}
 	}
+}
+
+// unlogged is the database as a read gives it to pi-durable, which writes to it as it opens it: the tables of a
+// conversation that has not begun, or what a newer pi-durable adds. A read sends nothing to the log, so those writes
+// are in the file alone, and the log's next commits, which make the same tables, would not apply to it. changed says,
+// once the database is closed, that it was written to: the file is then dropped, and the next read makes it again.
+export async function unlogged(db: SqliteDatabase) {
+	// Rows written, and the schema's version, which every change to a table or an index moves.
+	const writes = () => db.get<{ rows: number; schema: number }>("SELECT total_changes() AS rows, schema_version AS schema FROM pragma_schema_version");
+	const before = await writes();
+	const state = { changed: false, closed: false };
+	const storage: SqliteDatabase = {
+		transaction: (callback) => db.transaction(callback),
+		exec: (sql) => db.exec(sql),
+		run: (sql, ...params) => db.run(sql, ...params),
+		runCounted: (sql, ...params) => db.runCounted(sql, ...params),
+		get: (sql, ...params) => db.get(sql, ...params),
+		all: (sql, ...params) => db.all(sql, ...params),
+		close: async () => {
+			if (state.closed) return;
+			state.closed = true;
+			const after = await writes().catch(() => undefined);
+			state.changed = after?.rows !== before?.rows || after?.schema !== before?.schema;
+			await db.close();
+		},
+	};
+	return { state, storage };
 }
 
 // logged is the database as pi-durable's storage gets it: one whose every writing transaction is in the

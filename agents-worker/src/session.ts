@@ -14,7 +14,7 @@ import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
-import { logClient, logged, openStore, removeFiles, serverUrl } from "./store.ts";
+import { logClient, logged, openStore, removeFiles, serverUrl, unlogged } from "./store.ts";
 
 export const DATA_DIR = process.env.AGENTS_WORKER_DIR ?? "/tmp/agents-worker";
 
@@ -194,10 +194,17 @@ async function transcript(root: Root, limit?: number): Promise<Line[]> {
 }
 
 // read returns an agent's latest entries, in the middle of a message too. It reads a copy of the log kept apart from
-// the one messages run on, and opens it read-only, so reading changes nothing.
+// the one messages run on, and opens it read-only, so reading changes nothing. A copy pi-durable wrote to as it opened
+// it is no longer the log's, and is dropped.
 export function read(req: ReadRequest): Promise<Line[]> {
 	return exclusive(`read\0${req.org}\0${req.agent}`, async () => {
-		const { db } = await openStore(join(dirOf(req.org, req.agent), "read.sqlite"), logClient(req));
+		const file = join(dirOf(req.org, req.agent), "read.sqlite");
+		const store = await openStore(file, logClient(req));
+		const copy = await unlogged(store.db).catch(async (error) => {
+			await store.db.close().catch(() => {});
+			throw error;
+		});
+		const db = copy.storage;
 		let harness: durable.Harness | undefined;
 		try {
 			const models = openModels(req.model, "unused");
@@ -210,6 +217,7 @@ export function read(req: ReadRequest): Promise<Line[]> {
 		} finally {
 			if (harness) await harness.close(ctx).catch(() => {});
 			else await db.close().catch(() => {});
+			if (copy.state.changed) removeFiles(file);
 		}
 	});
 }
