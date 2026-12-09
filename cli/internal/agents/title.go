@@ -53,8 +53,11 @@ func cleanTitle(s string) string {
 // `cdrop list` then shows: Claude Code and Pi do.
 func namesSession(kind string) bool { return kind == Claude || kind == Pi }
 
-// hasFlag reports whether args hold one of flags, alone or as flag=value.
+// hasFlag reports whether args hold one of flags, alone or as flag=value, before any "--" ends them.
 func hasFlag(args []string, flags ...string) bool {
+	if end := slices.Index(args, "--"); end >= 0 {
+		args = args[:end]
+	}
 	return slices.ContainsFunc(args, func(a string) bool {
 		return slices.ContainsFunc(flags, func(f string) bool { return a == f || strings.HasPrefix(a, f+"=") })
 	})

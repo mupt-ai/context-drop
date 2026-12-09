@@ -113,11 +113,12 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 		}
 		argv = words
 	}
-	argv = append(argv, opts.Args...)
 	if name := cleanTitle(opts.Name); name != "" && namesSession(opts.Kind) && !hasFlag(opts.Args, "-n", "--name") {
-		// The session goes by the name its tab shows, in `cdrop list` too.
+		// The session goes by the name its tab shows, in `cdrop list` too. It goes before the agent's own
+		// arguments, which may end its options with "--".
 		argv = append(argv, "--name", name)
 	}
+	argv = append(argv, opts.Args...)
 	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, opts.Args) {
 		switch opts.Kind {
 		case OpenCode:

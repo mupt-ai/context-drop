@@ -111,7 +111,7 @@ func TestStartUsesTheCallersOptionsOverTheMachinesOwn(t *testing.T) {
 	if err != nil || res.Status != agents.LaunchNotRegistered {
 		t.Fatalf("start = %+v, %v", res, err)
 	}
-	want := "tmux new-window -t work: -n fix -c " + dir + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --model opus --name fix"
+	want := "tmux new-window -t work: -n fix -c " + dir + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --name fix --model opus"
 	if !slices.Contains(ran(), want) {
 		t.Fatalf("ran %q, want %q", ran(), want)
 	}
