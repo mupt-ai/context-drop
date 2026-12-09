@@ -43,7 +43,7 @@ func TestLaunchTitlesTheTabItOpens(t *testing.T) {
 		{
 			name: "tmux reads no format in the name", mux: MuxTmux, given: "#{session_name} fix", at: Placement{Session: "work"},
 			reply: func(string) string { return "%9\twork\t3\n" },
-			want:  []string{"tmux new-window -t work: -n ##{session_name} fix -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude --name #{session_name} fix"},
+			want:  []string{"tmux new-window -t work: -n ##{session_name} fix -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 		},
 		{
 			name: "with no name, the harness and folder", mux: MuxTmux, at: Placement{Session: "work"},
@@ -53,12 +53,12 @@ func TestLaunchTitlesTheTabItOpens(t *testing.T) {
 		{
 			name: "a rex window rex made", mux: MuxRex, given: "Fix login", at: Placement{Session: "work"},
 			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
-			want:  []string{"rex run -s work --cwd DIR --label Fix login --json -- claude --name Fix login", "rex window rename -s work window:w Fix login"},
+			want:  []string{"rex run -s work --cwd DIR --label Fix login --json -- claude", "rex window rename -s work window:w Fix login"},
 		},
 		{
 			name: "but not the rex window a split goes into", mux: MuxRex, given: "Fix login", at: Placement{Session: "work", Pane: "editor"},
 			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
-			want:  []string{"rex run -s work -b editor --split right --cwd DIR --label Fix login --json -- claude --name Fix login"},
+			want:  []string{"rex run -s work -b editor --split right --cwd DIR --label Fix login --json -- claude"},
 			never: []string{"rex window rename -s work window:w Fix login"},
 		},
 		{
@@ -69,7 +69,7 @@ func TestLaunchTitlesTheTabItOpens(t *testing.T) {
 				}
 				return `{"result":{"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t3","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr tab create --cwd DIR --label x Fixlogin", "herdr pane run w1:p3 claude --name 'x Fixlogin'"},
+			want: []string{"herdr tab create --cwd DIR --label x Fixlogin", "herdr pane run w1:p3 claude"},
 		},
 	}
 	for _, c := range cases {

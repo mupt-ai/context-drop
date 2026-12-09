@@ -28,7 +28,11 @@ type t3Host struct {
 
 func newT3Host(t *testing.T) *t3Host {
 	t.Helper()
-	h := &t3Host{fakeHost: newFakeHost(t), dir: t.TempDir(), projects: map[string]bool{}, models: map[string]bool{"claude-opus-5-5": true}}
+	// The project folder's name is what titles a thread started with no name.
+	h := &t3Host{fakeHost: newFakeHost(t), dir: filepath.Join(t.TempDir(), "billing"), projects: map[string]bool{}, models: map[string]bool{"claude-opus-5-5": true}}
+	if err := os.Mkdir(h.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	h.vars = map[string]string{"CONTEXT_DROP_T3_BIN": "t3"}
 	h.write(".t3/userdata/model-manifest.json", `{"manifest":{"providers":{"claudeAgent":{"defaults":{"chat":"claude-opus-5-5"}}}}}`)
 	h.procs[800] = Process{PID: 800, PPID: 1, Command: "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"}
@@ -150,29 +154,29 @@ func TestStartInT3Code(t *testing.T) {
 	}{
 		{
 			name: "a known project and T3 Code's default model", project: true, models: []string{"claude-opus-5-5"},
-			want: []string{"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 DIR -"},
+			want: []string{"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 --title claude-billing DIR -"},
 		},
 		{
 			name: "a folder T3 Code does not know is added as a project", models: []string{"claude-opus-5-5"},
 			want: []string{
-				"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 DIR -",
+				"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 --title claude-billing DIR -",
 				"t3 project add DIR",
-				"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 DIR -",
+				"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 --title claude-billing DIR -",
 			},
 		},
 		{
 			name: "the model T3 Code suggests replaces a default it refuses", project: true, models: []string{"router/claude-opus-5-5"},
 			want: []string{
-				"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 DIR -",
-				"t3 thread start --json --provider claudeAgent --model router/claude-opus-5-5 DIR -",
+				"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 --title claude-billing DIR -",
+				"t3 thread start --json --provider claudeAgent --model router/claude-opus-5-5 --title claude-billing DIR -",
 			},
 		},
 		{
 			name: "a model and other arguments after -- go to t3", project: true, models: []string{"claude-haiku-5-5"},
 			args: []string{"--model=claude-haiku-5-5", "--worktree", "main"},
-			want: []string{"t3 thread start --json --provider claudeAgent --model claude-haiku-5-5 --worktree main DIR -"},
+			want: []string{"t3 thread start --json --provider claudeAgent --model claude-haiku-5-5 --title claude-billing --worktree main DIR -"},
 		}, {
-			// A name titles the thread; with none, T3 Code titles it itself.
+			// A name titles the thread; with none (above) the harness and folder do, not the prompt.
 			name: "a name titles the thread", project: true, models: []string{"claude-opus-5-5"}, title: "Fix login\tredirect",
 			want: []string{"t3 thread start --json --provider claudeAgent --model claude-opus-5-5 --title Fix login redirect DIR -"},
 		},

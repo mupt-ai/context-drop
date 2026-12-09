@@ -49,10 +49,6 @@ func cleanTitle(s string) string {
 	return s
 }
 
-// namesSession reports whether a harness takes a name for its session on its command line (--name), which
-// `cdrop list` then shows: Claude Code and Pi do.
-func namesSession(kind string) bool { return kind == Claude || kind == Pi }
-
 // hasFlag reports whether args hold one of flags, alone or as flag=value, before any "--" ends them.
 func hasFlag(args []string, flags ...string) bool {
 	if end := slices.Index(args, "--"); end >= 0 {

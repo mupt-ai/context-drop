@@ -14,8 +14,8 @@ import (
 type LaunchOptions struct {
 	Kind string
 	Dir  string
-	// Name is the name the agent was given, if any. It titles the tab, window, or block (see Title), and
-	// names the session of a harness that takes a name (namesSession).
+	// Name is the name the agent was given, if any. It titles the tab, window, or block (see Title). It is
+	// not passed to the agent: Context Drop starts versions of each that may not take a name.
 	Name string
 	// Mux is tmux, herdr, or rex; empty picks one with DefaultMux.
 	Mux string
@@ -112,11 +112,6 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 			return nil, fmt.Errorf("launch command is empty")
 		}
 		argv = words
-	}
-	if name := cleanTitle(opts.Name); name != "" && namesSession(opts.Kind) && !hasFlag(opts.Args, "-n", "--name") {
-		// The session goes by the name its tab shows, in `cdrop list` too. It goes before the agent's own
-		// arguments, which may end its options with "--".
-		argv = append(argv, "--name", name)
 	}
 	argv = append(argv, opts.Args...)
 	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, opts.Args) {

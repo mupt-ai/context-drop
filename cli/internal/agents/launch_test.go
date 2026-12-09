@@ -43,7 +43,7 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 			mux:      MuxTmux,
 			create:   func(a []string) []byte { return when(a[0] == "tmux" && a[1] == "new-session", "%7\n") },
 			wantPane: "%7",
-			wantCmd:  "tmux new-session -d -s context-drop -n claude-x -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --name claude-x --model opus",
+			wantCmd:  "tmux new-session -d -s context-drop -n claude-x -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- dari claude --model opus",
 		},
 		{
 			mux: MuxHerdr,
@@ -51,7 +51,7 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 				return when(a[0] == "herdr" && a[1] == "tab", `{"result":{"root_pane":{"pane_id":"w1:p9"}}}`)
 			},
 			wantPane:  "w1:p9",
-			wantCmd:   "herdr pane run w1:p9 dari claude --name claude-x --model opus",
+			wantCmd:   "herdr pane run w1:p9 dari claude --model opus",
 			wantShell: true,
 		},
 		{
@@ -83,7 +83,7 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 				return when(a[1] == "new", `{"session_id":"session:s","initial_windows":[{"window_id":"window:w","block_ids":["block:abc"]}]}`)
 			},
 			wantPane: "block:abc",
-			wantCmd:  "rex new context-drop --cwd DIR --window claude-x --json -- dari claude --name claude-x --model opus",
+			wantCmd:  "rex new context-drop --cwd DIR --window claude-x --json -- dari claude --model opus",
 		},
 	}
 	for _, c := range cases {
@@ -158,14 +158,6 @@ func TestAgentArgv(t *testing.T) {
 		// Muse Code makes its session as it starts, so the prompt is sent to it.
 		{LaunchOptions{Kind: Muse, Prompt: "fix it"}, "muse"},
 		{LaunchOptions{Kind: Claude, Prompt: "fix it"}, "claude"},
-		// A name the agent is given names a Claude Code or Pi session too, unless its arguments name it.
-		{LaunchOptions{Kind: Claude, Name: " Fix\nlogin ", Command: "dari {agent}"}, "dari|claude|--name|Fix login"},
-		{LaunchOptions{Kind: Pi, Name: "Fix login"}, "pi|--name|Fix login"},
-		{LaunchOptions{Kind: Claude, Name: "Fix login", Args: []string{"-n", "mine"}}, "claude|-n|mine"},
-		{LaunchOptions{Kind: Pi, Name: "Fix login", Args: []string{"--name=mine"}}, "pi|--name=mine"},
-		// Before arguments that end the agent's options, where it would be read as a prompt or a path.
-		{LaunchOptions{Kind: Claude, Name: "Fix login", Args: []string{"--model", "x", "--", "-n"}}, "claude|--name|Fix login|--model|x|--|-n"},
-		{LaunchOptions{Kind: Codex, Name: "Fix login", Prompt: "fix it"}, "codex|--|fix it"},
 	}
 	for _, c := range cases {
 		argv, err := agentArgv(env, c.opts)

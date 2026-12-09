@@ -25,42 +25,42 @@ func TestLaunchAtPlacement(t *testing.T) {
 			mux:   MuxRex,
 			at:    Placement{Session: "calm-prairie"},
 			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
-			want:  []string{"rex run -s calm-prairie --cwd DIR --label claude-x --json -- claude --name claude-x", "rex window rename -s calm-prairie window:w claude-x"},
+			want:  []string{"rex run -s calm-prairie --cwd DIR --label claude-x --json -- claude", "rex window rename -s calm-prairie window:w claude-x"},
 		},
 		{
 			name:  "rex block opens a split beside it",
 			mux:   MuxRex,
 			at:    Placement{Session: "calm-prairie", Pane: "reviewer"},
 			reply: func(string) string { return `{"block_ids":["block:new"]}` },
-			want:  []string{"rex run -s calm-prairie -b reviewer --split right --cwd DIR --label claude-x --json -- claude --name claude-x"},
+			want:  []string{"rex run -s calm-prairie -b reviewer --split right --cwd DIR --label claude-x --json -- claude"},
 		},
 		{
 			name:  "rex window needs a split",
 			mux:   MuxRex,
 			at:    Placement{Window: "window:w"},
 			reply: func(string) string { return `{"block_ids":["block:new"]}` },
-			want:  []string{"rex run -w window:w --split right --cwd DIR --label claude-x --json -- claude --name claude-x"},
+			want:  []string{"rex run -w window:w --split right --cwd DIR --label claude-x --json -- claude"},
 		},
 		{
 			name:  "tmux session opens a window there",
 			mux:   MuxTmux,
 			at:    Placement{Session: "work"},
 			reply: func(string) string { return "%9\twork\t3\n" },
-			want:  []string{"tmux new-window -t work: -n claude-x -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude --name claude-x"},
+			want:  []string{"tmux new-window -t work: -n claude-x -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 		},
 		{
 			name:  "tmux window opens a split",
 			mux:   MuxTmux,
 			at:    Placement{Session: "work", Window: "2"},
 			reply: func(string) string { return "%9\twork\t2\n" },
-			want:  []string{"tmux split-window -h -t work:2 -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude --name claude-x"},
+			want:  []string{"tmux split-window -h -t work:2 -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 		},
 		{
 			name:  "tmux pane ID is used as the target",
 			mux:   MuxTmux,
 			at:    Placement{Session: "work", Pane: "%5"},
 			reply: func(string) string { return "%9\twork\t2\n" },
-			want:  []string{"tmux split-window -h -t %5 -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude --name claude-x"},
+			want:  []string{"tmux split-window -h -t %5 -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 		},
 		{
 			name: "herdr workspace label resolves to its ID",
@@ -72,7 +72,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 				}
 				return `{"result":{"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t3","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr tab create --cwd DIR --label claude-x --workspace w1", "herdr pane run w1:p3 claude --name claude-x"},
+			want: []string{"herdr tab create --cwd DIR --label claude-x --workspace w1", "herdr pane run w1:p3 claude"},
 		},
 		{
 			name: "herdr tab splits its focused pane",
@@ -87,7 +87,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 				}
 				return `{"result":{"pane":{"pane_id":"w1:p6","tab_id":"w1:t2","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr pane split w1:p5 --direction right --cwd DIR", "herdr pane rename w1:p6 claude-x", "herdr pane run w1:p6 claude --name claude-x"},
+			want: []string{"herdr pane split w1:p5 --direction right --cwd DIR", "herdr pane rename w1:p6 claude-x", "herdr pane run w1:p6 claude"},
 		},
 	}
 	for _, c := range cases {
@@ -224,19 +224,19 @@ func TestRexPicksTheSessionWhenNoneIsNamed(t *testing.T) {
 		session  string
 	}{
 		{name: "the session labelled like the folder", dir: "code/tingus-pingus", sessions: []string{"context-drop", "Tingus-Pingus", "evals"},
-			want: "rex run -s session:Tingus-Pingus --cwd DIR --label claude-x --json -- claude --name claude-x", session: "Tingus-Pingus"},
+			want: "rex run -s session:Tingus-Pingus --cwd DIR --label claude-x --json -- claude", session: "Tingus-Pingus"},
 		{name: "or like a folder above it", dir: "code/evals/runs/today", sessions: []string{"context-drop", "evals"},
-			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude --name claude-x", session: "evals"},
+			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude", session: "evals"},
 		{name: "or like the repository a worktree belongs to", dir: "worktrees/fix-login", worktree: "code/dari-mono", sessions: []string{"context-drop", "dari-mono"},
-			want: "rex run -s session:dari-mono --cwd DIR --label claude-x --json -- claude --name claude-x", session: "dari-mono"},
+			want: "rex run -s session:dari-mono --cwd DIR --label claude-x --json -- claude", session: "dari-mono"},
 		{name: "else the one called context-drop", dir: "notes", sessions: []string{"evals", "context-drop"},
-			want: "rex run -s session:context-drop --cwd DIR --label claude-x --json -- claude --name claude-x", session: "context-drop"},
+			want: "rex run -s session:context-drop --cwd DIR --label claude-x --json -- claude", session: "context-drop"},
 		{name: "which is made when there is none", dir: "notes", sessions: []string{"evals", "personal"},
-			want: "rex new context-drop --cwd DIR --window claude-x --json -- claude --name claude-x", session: "context-drop"},
+			want: "rex new context-drop --cwd DIR --window claude-x --json -- claude", session: "context-drop"},
 		{name: "a caller in a block keeps its own session", dir: "notes", inBlock: true, sessions: []string{"mine", "context-drop"},
-			want: "rex run --cwd DIR --label claude-x --json -- claude --name claude-x", session: "mine"},
+			want: "rex run --cwd DIR --label claude-x --json -- claude", session: "mine"},
 		{name: "unless another is labelled like the folder", dir: "code/evals", inBlock: true, sessions: []string{"mine", "evals"},
-			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude --name claude-x", session: "evals"},
+			want: "rex run -s session:evals --cwd DIR --label claude-x --json -- claude", session: "evals"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
