@@ -964,10 +964,15 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		_ = e.withBot(org, appID, func(b *Bot) error { b.TokenSealed, b.BotUserID = "", ""; return nil })
 		return
 	}
-	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID || b.TokenSealed == "" {
+	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID {
+		return
+	}
+	if b.TokenSealed == "" {
+		e.count(org, viaBot, notBotInstalled)
 		return
 	}
 	if ev.Subtype != "" && ev.Subtype != "file_share" && ev.Subtype != "thread_broadcast" {
+		e.count(org, viaBot, notSubtype)
 		return
 	}
 	dm := ev.ChannelType == "im"
@@ -984,6 +989,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		case !threaded:
 			overheard = true
 		case !e.botRouted(org, appID, ev.Channel, ev.ThreadTS):
+			e.count(org, viaBot, notThreadFollowed)
 			return
 		}
 	}
@@ -999,7 +1005,16 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		// The bot was invited to the channel, or Slack would not have told it: that is all its agent needs to
 		// hear what is its business there, with no install of the org's app, auto mode, or channel given. Not
 		// in a channel shared with another organization, nor from a workspace other than the bot's own.
-		if !b.Archived && b.Agent != "" && !env.ExtShared && (b.TeamID == "" || env.TeamID == b.TeamID) {
+		switch {
+		case b.Archived:
+			e.count(org, viaBot, notArchived)
+		case b.Agent == "":
+			e.count(org, viaBot, notNoAgent)
+		case env.ExtShared:
+			e.count(org, viaBot, notSlackConnect)
+		case b.TeamID != "" && env.TeamID != b.TeamID:
+			e.count(org, viaBot, notOtherWorkspace)
+		default:
 			e.overhear(ctx, org, cl, ev, &b)
 		}
 		return
