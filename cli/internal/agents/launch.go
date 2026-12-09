@@ -25,7 +25,12 @@ type LaunchOptions struct {
 	// executable, e.g. "dari claude". "{agent}" is replaced with Kind, so one
 	// template ("dari {agent}") serves every agent. Args follow it.
 	Command string
-	Args    []string
+	// Launcher is a launcher the agent starts through (Launchers), instead of Command: its program, the
+	// agent's kind, then LauncherArgs, each one word as written. `dari pi --local` is Launcher "dari" and
+	// LauncherArgs ["--local"].
+	Launcher     string
+	LauncherArgs []string
+	Args         []string
 	// Prompt is passed on the command line for agents that only create a
 	// session once they receive one (PromptAtLaunch). Other agents get it with Send.
 	Prompt string
@@ -103,7 +108,15 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 		return nil, fmt.Errorf("unsupported agent %q (want %s)", opts.Kind, strings.Join(Kinds, ", "))
 	}
 	argv := []string{env.Bin(opts.Kind)}
-	if strings.TrimSpace(opts.Command) != "" {
+	if err := ValidLauncher(opts.Launcher, opts.LauncherArgs); err != nil {
+		return nil, err
+	}
+	switch {
+	case opts.Launcher != "" && strings.TrimSpace(opts.Command) != "":
+		return nil, fmt.Errorf("start it with a launcher or a launch command, not both")
+	case opts.Launcher != "":
+		argv = append([]string{env.Bin(opts.Launcher), opts.Kind}, opts.LauncherArgs...)
+	case strings.TrimSpace(opts.Command) != "":
 		words, err := shellSplit(strings.ReplaceAll(opts.Command, "{agent}", opts.Kind))
 		if err != nil {
 			return nil, fmt.Errorf("launch command: %w", err)
@@ -114,7 +127,7 @@ func agentArgv(env *Env, opts LaunchOptions) ([]string, error) {
 		argv = words
 	}
 	argv = append(argv, opts.Args...)
-	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, opts.Args) {
+	if opts.Prompt != "" && PromptAtLaunch(opts.Kind, AgentArgs(opts.Launcher, opts.LauncherArgs, opts.Args)) {
 		switch opts.Kind {
 		case OpenCode:
 			argv = append(argv, "--prompt")

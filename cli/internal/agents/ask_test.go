@@ -308,3 +308,43 @@ func TestDiscoverLeavesOutTheRunsThatAnswerQuestions(t *testing.T) {
 		t.Fatalf("listed %s", got)
 	}
 }
+
+// An agent a launcher started on this machine's local model is not asked about: every way of answering
+// runs another model on its transcript. One started through the launcher without it is asked as any other.
+func TestAskRefusesAnAgentOnLocalInference(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	for _, tc := range []struct {
+		parent string
+		local  bool
+	}{
+		{"/Users/me/.local/bin/dari pi --private", true},
+		{"dari pi --local inkling-2-mini", true},
+		{"node /opt/dari/bin/dari pi --local", true},
+		{"dari pi", false},
+		{"dari pi --model openai/gpt-5 --local", false}, // Dari reads --local only straight after the agent
+		{"/bin/zsh", false},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			env := fakeCLIs(t, map[string]string{Pi: printsItsRun})
+			env.Processes = func(context.Context) (map[int]Process, error) {
+				return map[int]Process{
+					1:   {PID: 1, Command: "launchd"},
+					50:  {PID: 50, PPID: 1, Command: "tmux new-session -d"},
+					60:  {PID: 60, PPID: 50, Command: tc.parent},
+					700: {PID: 700, PPID: 60, Command: "pi"},
+				}, nil
+			}
+			s := Session{ID: "pi-1a2b3c4d", Agent: Pi, Cwd: dir, PID: 700, Transcript: "/sessions/one.jsonl"}
+			got, err := Ask(context.Background(), env, said(Pi), s, "what changed?", SendOptions{})
+			if tc.local {
+				if err == nil || !strings.Contains(err.Error(), "local model") || got != "" {
+					t.Fatalf("Ask = %q, %v; want it refused", got, err)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(got, "--fork\n/sessions/one.jsonl") {
+				t.Fatalf("Ask = %q, %v; want the copy's answer", got, err)
+			}
+		})
+	}
+}

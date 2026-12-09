@@ -37,7 +37,25 @@ func StartWaitFor(timeout time.Duration) time.Duration {
 const (
 	CallStart     = "start"
 	CallStartWith = "start_with"
+	// CallStartLaunch is CallStartWith for a start that names a launcher (StartOptions.Launcher), or that
+	// a persistent agent asks for with arguments: a daemon from before it answers unsupported, so it never
+	// starts the agent without the launcher it was asked for (on a hosted model where a local one was
+	// asked for), or with arguments it does not hold to its owner's say.
+	CallStartLaunch = "start_launch"
 )
+
+// StartCall is the call that starts an agent with these options for asker: CallStart with none,
+// CallStartLaunch where a machine from before launchers would drop or not police one of them, and
+// CallStartWith otherwise.
+func StartCall(asker string, o StartOptions) string {
+	switch {
+	case o.Launcher != "" || len(o.LauncherArgs) > 0 || IsAgentMachine(asker) && len(o.Args) > 0:
+		return CallStartLaunch
+	case len(o.Names()) > 0:
+		return CallStartWith
+	}
+	return CallStart
+}
 
 // CallStartsIn asks a machine where a persistent agent starts agents on it. A daemon from before it
 // answers unsupported.
@@ -75,22 +93,28 @@ type StartOptions struct {
 	Session string `json:"session,omitempty"`
 	Window  string `json:"window,omitempty"`
 	Pane    string `json:"pane,omitempty"`
-	// Args go to the agent after its command.
+	// Launcher is a launcher the agent starts through, one of agents.Launchers, and LauncherArgs the
+	// words that go to it straight after the agent's kind: Launcher "dari" with LauncherArgs ["--local"]
+	// runs `dari pi --local`. Each word is one argument as written; nothing in them is expanded or split.
+	Launcher     string   `json:"launcher,omitempty"`
+	LauncherArgs []string `json:"launcher_args,omitempty"`
+	// Args go to the agent after its command, each one argument as written.
 	Args []string `json:"args,omitempty"`
 	// Timeout bounds the wait for the agent to appear, up to MaxStartTimeout; nil is the machine's own.
 	// Zero, as a local `start --timeout 0`, does not wait.
 	Timeout *time.Duration `json:"timeout,omitempty"`
 }
 
-// Names are the options set, by the words StartResult.Applied uses: in, command, session, window, pane,
-// args, and timeout.
+// Names are the options set, by the words StartResult.Applied uses: in, command, launcher,
+// launcher_args, session, window, pane, args, and timeout.
 func (o StartOptions) Names() []string {
 	var names []string
 	for _, f := range []struct {
 		name string
 		set  bool
 	}{
-		{"in", o.In != ""}, {"command", o.Command != ""}, {"session", o.Session != ""}, {"window", o.Window != ""},
+		{"in", o.In != ""}, {"command", o.Command != ""}, {"launcher", o.Launcher != ""}, {"launcher_args", len(o.LauncherArgs) > 0},
+		{"session", o.Session != ""}, {"window", o.Window != ""},
 		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout != nil},
 	} {
 		if f.set {
@@ -181,8 +205,8 @@ var unattendedFlags = map[string][]string{
 }
 
 // unattended adds to args the flag that starts kind without permission prompts, where the command line
-// does not already choose how it asks.
-func unattended(kind, command string, args []string) []string {
+// (its command, or its launcher's arguments, which go on to the agent) does not already choose how it asks.
+func unattended(kind, command string, launcherArgs, args []string) []string {
 	flags := unattendedFlags[kind]
 	if len(flags) == 0 {
 		return args
@@ -190,7 +214,7 @@ func unattended(kind, command string, args []string) []string {
 	has := func(word string) bool {
 		return slices.ContainsFunc(flags, func(f string) bool { return word == f || strings.HasPrefix(word, f+"=") })
 	}
-	if slices.ContainsFunc(strings.Fields(command), has) || slices.ContainsFunc(args, has) {
+	if slices.ContainsFunc(strings.Fields(command), has) || slices.ContainsFunc(launcherArgs, has) || slices.ContainsFunc(args, has) {
 		return args
 	}
 	return append(slices.Clone(args), flags[0])
@@ -306,8 +330,44 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 			return StartResult{}, err
 		}
 		in.Dir = dir
+		if err := s.agentOptions(in.Origin.Machine, in.StartOptions); err != nil {
+			return StartResult{}, err
+		}
 	}
 	return starter.Start(ctx, in)
+}
+
+// agentOptions refuses the options a persistent agent may not start an agent with here. It picks
+// where in the multiplexer the agent opens, how long it waits, and a launcher by name, never a command
+// line: that runs whatever it says. Arguments of its own, which can take an agent outside the folders it
+// was given (another directory, another sandbox) or to another model, it gives only where the machine's
+// owner let it (`cdrop agent start-here NAME --args`). A start on local inference is held to that alone:
+// the launcher's flag and model, and nothing that could choose another model or provider.
+func (s Shared) agentOptions(who string, o StartOptions) error {
+	name := strings.TrimPrefix(who, AgentPrefix)
+	if o.Command != "" {
+		return Errorf("forbidden", "a persistent agent does not choose the command line an agent starts with on %s; it names a launcher (%s)", s.Machine, strings.Join(agents.Launchers, ", "))
+	}
+	if err := agents.ValidLauncher(o.Launcher, o.LauncherArgs); err != nil {
+		return Errorf("bad_request", "%v", err)
+	}
+	if flag, model, rest := agents.LocalInference(o.Launcher, o.LauncherArgs); flag != "" {
+		if len(rest) > 0 || len(o.Args) > 0 {
+			return Errorf("bad_request", "an agent started on local inference (%s %s%s) takes no other arguments from a persistent agent: one could choose a hosted model or provider", o.Launcher, flag, prefixed(" ", model))
+		}
+		return nil
+	}
+	if (len(o.LauncherArgs) > 0 || len(o.Args) > 0) && (s.StartArgs == nil || !s.StartArgs(who)) {
+		return Errorf("forbidden", "%s lets %s start agents, but not with arguments of its own: its owner lets it with `cdrop agent start-here %s --args`", s.Machine, name, name)
+	}
+	return nil
+}
+
+func prefixed(prefix, s string) string {
+	if s == "" {
+		return ""
+	}
+	return prefix + s
 }
 
 // startDir is the folder a persistent agent's agent starts in: the one it named, which has to be one of
@@ -394,13 +454,33 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		return StartResult{}, Errorf("bad_request", "--in %s: an agent started from another machine opens in %s", in.In, strings.Join(agents.Multiplexers, ", "))
 	}
 	mux = firstNonEmpty(mux, m.LaunchIn)
+	if err := agents.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
+		return StartResult{}, Errorf("bad_request", "%v", err)
+	}
+	if in.Launcher != "" && in.Command != "" {
+		return StartResult{}, Errorf("bad_request", "start it with a launcher or a launch command, not both")
+	}
+	// A launcher named is the one used, or nothing starts: this machine's own command for the kind is
+	// not a stand-in for it.
 	command := firstNonEmpty(in.Command, m.LaunchCommands[kind], m.LaunchCommand)
+	if in.Launcher != "" {
+		command = ""
+	}
 	newEnv, providers := m.NewEnv, m.Providers
 	if newEnv == nil {
 		newEnv = agents.NewEnv
 	}
 	if providers == nil {
 		providers = agents.Providers
+	}
+	if in.Launcher != "" {
+		env, err := newEnv()
+		if err != nil {
+			return StartResult{}, err
+		}
+		if _, err := agents.LauncherPath(env, in.Launcher); err != nil {
+			return StartResult{}, Errorf("launcher_missing", "%s cannot start %s through %s: %v", m.Name, kind, in.Launcher, err)
+		}
 	}
 	timeout := m.StartTimeout
 	if timeout <= 0 {
@@ -411,11 +491,12 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	}
 	args := in.Args
 	if in.Unattended {
-		args = unattended(kind, command, args)
+		args = unattended(kind, command, in.LauncherArgs, args)
 	}
 	began := time.Now()
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
-		Kind: kind, Dir: dir, Name: in.Name, Mux: mux, At: in.At(), Command: command, Args: args,
+		Kind: kind, Dir: dir, Name: in.Name, Mux: mux, At: in.At(), Command: command,
+		Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
 	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
@@ -425,8 +506,10 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		e.Mux, e.Pane = res.Mux, res.Pane
 		return out, e
 	}
-	// Some agents get the prompt on their command line, so it is sent once they launch.
-	atLaunch := agents.PromptAtLaunch(kind, in.Args)
+	// Some agents get the prompt on their command line, so it is sent once they launch. What the agent
+	// makes of its arguments counts those a launcher passes on to it as well.
+	agentArgs := agents.AgentArgs(in.Launcher, in.LauncherArgs, in.Args)
+	atLaunch := agents.PromptAtLaunch(kind, agentArgs)
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
 		if in.Prompt != "" && !atLaunch {
@@ -445,7 +528,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		// The agent is up and shared; the caller gets its ID and sees Sent is false.
 		return out, nil
 	}
-	if in.Prompt != "" && atLaunch && len(in.Args) > 0 {
+	if in.Prompt != "" && atLaunch && len(agentArgs) > 0 {
 		// On its command line the prompt is in the transcript as soon as there is one, so it cannot be
 		// counted apart from an earlier copy. A new session holds none, but arguments can resume one, and
 		// what they mean is the agent's to say; the session itself shows it, by holding something from

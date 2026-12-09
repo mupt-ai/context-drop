@@ -96,6 +96,9 @@ type addedFile struct {
 	// Starts are the folders each persistent agent may start agents in, by the name the machine's list
 	// of who may start agents knows it by (agent-NAME): absolute paths, "/" for anywhere.
 	Starts map[string][]string `json:"starts,omitempty"`
+	// StartArgs are the persistent agents, by the same names, that may give the agents they start here
+	// arguments of their own (`cdrop agent start-here NAME --args`).
+	StartArgs []string `json:"start_args,omitempty"`
 }
 
 // updateAdded changes shared.json under its lock, so the daemon (which adds the sessions shared
@@ -280,6 +283,31 @@ func SetStartFolders(home, who string, paths []string) error {
 			f.Starts = map[string][]string{}
 		}
 		f.Starts[who] = slices.Clone(paths)
+		return true
+	})
+}
+
+// StartArgs is the StartArgs of a Shared: whether a persistent agent may give the agents it starts on
+// this machine arguments of their own. It is read every time, like StartFolders.
+func StartArgs(home string) func(who string) bool {
+	return func(who string) bool {
+		f, _ := loadAddedFile(home)
+		return slices.Contains(f.StartArgs, who)
+	}
+}
+
+// SetStartArgs lets a persistent agent give the agents it starts here arguments of their own, or with on
+// false stops it.
+func SetStartArgs(home, who string, on bool) error {
+	return updateAdded(home, func(f *addedFile) bool {
+		if slices.Contains(f.StartArgs, who) == on {
+			return false
+		}
+		if on {
+			f.StartArgs = append(f.StartArgs, who)
+		} else {
+			f.StartArgs = slices.DeleteFunc(f.StartArgs, func(w string) bool { return w == who })
+		}
 		return true
 	})
 }

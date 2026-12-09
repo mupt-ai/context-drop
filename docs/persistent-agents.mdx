@@ -101,7 +101,7 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
-| `start_agent(machine, harness, name, prompt, cwd, session)`, `stop_agent(id, force)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
+| `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args)`, `stop_agent(id, force)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
 | `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
 | `list_mods`, `call_mod` | Runs the org's [mods](/mods) |
@@ -119,6 +119,7 @@ A persistent agent can start a new coding agent when the work needs one and no r
 cdrop agent start-here ops                      # on a machine: let ops start and stop agents here, in this folder
 cdrop agent start-here ops ~/code/app ~/code/api  # in these folders, and below them
 cdrop agent start-here ops --anywhere           # in any folder
+cdrop agent start-here ops --args               # and let it give the agents it starts arguments of their own
 cdrop agent start-here ops --off                # take it back
 cdrop agent create ops --start-here             # make it, and let it start agents in this folder
 ```
@@ -129,7 +130,23 @@ cdrop agent create ops --start-here             # make it, and let it start agen
 
 **Where.** The machine's daemon starts an agent for it only in a folder named for it, or below one; a folder that leads out of them through a symlink is refused. `start_agent` with no folder starts in the first. An agent let in with no folders of its own (by `org`, or on setup's page) starts agents in the folders the machine shares (`cdrop share DIR`), and nowhere on a machine that shares none.
 
-**How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The persistent agent chooses the harness, the folder, and the prompt, never the multiplexer or the command line. Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
+**How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The persistent agent chooses the harness, the folder, and the prompt, never the multiplexer or the command line, except that it may name a launcher (below). Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
+
+**Through a launcher.** `start_agent` may name a launcher, `dari`, instead of the machine's own command, and `launcher_args`, the words that go to it straight after the harness: `{"harness": "pi", "launcher": "dari", "launcher_args": ["--private"]}` runs `dari pi --private`. `args` are words for the harness itself. Each word in either list is one argument as written: nothing is split, quoted, or expanded, and nothing is a command line. The machine looks for `dari` on its `PATH` and refuses the start if it has none; a machine whose Context Drop is too old to know launchers refuses it too (the call is new, `start_launch`). Neither ever starts the agent another way.
+
+What the persistent agent may pass is the machine owner's to say:
+
+| Asked for | Without `--args` | With `--args` |
+| --- | --- | --- |
+| `launcher: dari` alone (`dari pi`, on Dari's router) | Started | Started |
+| `launcher: dari` with `["--local"]` or `["--private"]`, and optionally a local model's name after it | Started | Started |
+| The same, with any other word in `launcher_args` or `args` | Refused, either way: one could pick a hosted model or provider | Refused |
+| Any other `launcher_args`, or `args` | Refused | Started |
+| A command line (`command`) | Refused | Refused |
+
+`--args` means what it says: arguments run as the machine's owner, so they can take the agent past the folders it was given (another directory, a looser sandbox) or to another model.
+
+**On a local model.** `dari pi --private` runs Pi on the machine's local model alone, through Dari's gateway, and its requests leave the machine only once private mode is left. Dari asks a person in Pi's own dialog, and nobody is at a started agent's terminal to agree; but the session holds the token that leaves it (`DARI_PRIVATE_SESSION`), so an agent with a shell can leave by itself (`dari private-session --leave`). That is Dari's to close; until it does, `--private` keeps a well-behaved agent local, not one told to leave. `dari pi --local` only starts it on the local model: Dari's hosted models stay in its menu, so prefer `--private` for work that has to stay on the machine. Dari decides which harnesses take which flag, and the first local launch on a machine sets the model up with a person there: a start that Dari refuses, or that waits on that setup, never shows up, and its prompt reaches no model. What stays local is the started agent's inference. Context Drop still carries, and the persistent agent's own model still reads: the prompt it writes, the messages it sends, what `read_agent` returns, and what the agent sends back. `ask_agent`, and `cdrop ask`, refuse an agent running under `dari --local` or `--private`, since every way of answering runs another model on its transcript.
 
 **In which session.** The agent opens in a new window (a tab in herdr) of one of the multiplexer's sessions, and types into nothing that is already there. The persistent agent may name the session, by its label or ID: `list_sessions` gives a machine's, to an agent that machine lets start agents and to nobody else, and a session that does not exist is refused with the names of the ones that do, never made. Sessions that share a label are listed with their IDs, which tell them apart. With none named the machine picks, as [`cdrop start`](/cli#cdrop-start-agent---name-name---cwd-dir---in-tmuxherdrrexdesktopt3conductor---session-s---window-w---pane-p---command-cmd---prompt-text---wait---trust---share----agent_args) does: in Rex, the session labelled like the folder the agent starts in (or a folder above it, or its git worktree's repository), else the session `context-drop`; in tmux, `context-drop`; both made when missing. Either way `start_agent` answers with the session the agent opened in.
 
@@ -142,7 +159,7 @@ cdrop agent create [NAME] [--personal] [flags]
 cdrop agent edit NAME [flags]
 cdrop agent list
 cdrop agent slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
-cdrop agent start-here NAME [DIR...] [--anywhere | --off]  # let it start and stop agents on this machine
+cdrop agent start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
 cdrop agent remove NAME            # keeps its conversation for a persistent agent made again under the name
 cdrop agent remove NAME --forget   # deletes it
 ```

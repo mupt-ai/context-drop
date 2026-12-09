@@ -31,6 +31,8 @@ func extensionCLI() extensions.CLI {
 		Starters:        starters,
 		StartFolders:    startFolders,
 		SetStartFolders: setStartFolders,
+		StartArgs:       startArgs,
+		SetStartArgs:    setStartArgs,
 	}
 }
 

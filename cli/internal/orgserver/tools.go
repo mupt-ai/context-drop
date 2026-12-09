@@ -452,8 +452,15 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			Name    string `json:"name"`
 			Prompt  string `json:"prompt"`
 			Session string `json:"session"`
+			// Launcher, LauncherArgs, and Args are as pool.StartOptions has them: a launcher by name and
+			// words for it and for the agent, each passed as written.
+			Launcher     string   `json:"launcher"`
+			LauncherArgs []string `json:"launcher_args"`
+			Args         []string `json:"args"`
 		}
-		_ = json.Unmarshal(args, &in)
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", nil, fmt.Errorf("start_agent: %v", err)
+		}
 		asker, err := s.starter(c, in.Machine, given)
 		switch {
 		case err != nil:
@@ -465,21 +472,35 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		case strings.TrimSpace(in.Prompt) == "":
 			return "", nil, fmt.Errorf("the prompt is empty: it is all the new agent knows")
 		}
-		// The machine starts it its own way: its multiplexer and its command. A caller here chooses neither,
-		// only which of the multiplexer's sessions gets the new window, and that only if it names one.
+		if err := agents.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
+			return "", nil, err
+		}
+		kind := strings.ToLower(strings.TrimSpace(in.Harness))
+		// The machine starts it its own way: its multiplexer, and its command unless a launcher is named. A
+		// caller here never writes a command line, only which of the multiplexer's sessions gets the new
+		// window, a launcher by name, and words for it and the agent, which the machine holds to its
+		// owner's say (pool.Shared.Start).
+		opts := pool.StartOptions{Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}
 		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, s.startOrigin(c, asker, in.Machine), pool.StartRequest{
-			Machine: in.Machine, Kind: strings.TrimSpace(in.Harness), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
-			StartOptions: pool.StartOptions{Session: strings.TrimSpace(in.Session)}})
+			Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
+			StartOptions: opts})
 		s.logMessage(c, in.Machine, "start", perr)
 		if perr != nil {
+			if perr.Code == "unsupported" && pool.StartCall(asker, opts) == pool.CallStartLaunch {
+				return "", nil, fmt.Errorf("%s runs a Context Drop too old to start an agent through a launcher or with arguments, so nothing was started: its owner updates it with `cdrop update`", in.Machine)
+			}
 			return "", nil, startRefused(perr, asker, in.Machine)
 		}
 		var out pool.StartResult
 		_ = json.Unmarshal(res, &out)
+		if in.Launcher != "" && out.Applied != nil && !slices.Contains(out.Applied, "launcher") {
+			// A machine that started it without the launcher asked for: say so loudly, and do not count it started.
+			return "", nil, fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", in.Machine, in.Harness, in.Launcher, firstOf(out.ID, "it had not shown up yet"))
+		}
 		if out.ID == "" {
 			return fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out), firstOf(out.Status, "starting")), nil, nil
 		}
-		text := "Started " + out.ID + inPlace(out) + "."
+		text := "Started " + out.ID + inPlace(out) + launchedBy(kind, in.Launcher, in.LauncherArgs) + "."
 		if out.Sent {
 			text += " It has the prompt, and what it sends back comes to you as a message."
 		} else {
