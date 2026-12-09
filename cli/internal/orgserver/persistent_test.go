@@ -79,6 +79,7 @@ var (
 	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
 	startRE   = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?: (.*)$`)
 	listRE    = regexp.MustCompile(`^sessions on (\S+)$`)
+	fromApp   = regexp.MustCompile(`From the app "[^"]*" over the API`)
 )
 
 // entry is what the stand-in keeps in the persistent agent's log, and what the worker reads out of it.
@@ -273,8 +274,13 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 			}
 		}
 	}
+	// "force …" calls the tool whether or not the turn was given it, as a worker that ignored the list
+	// would: the server refuses it.
+	said, force := strings.CutPrefix(said, "force ")
 	name, args := "", map[string]any{}
 	switch m := postInRE.FindStringSubmatch(said); {
+	case strings.HasPrefix(said, "app: "):
+		name, args = "message_app", map[string]any{"text": strings.TrimPrefix(said, "app: ")}
 	case strings.HasPrefix(said, "run: "):
 		name, args = "bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")}
 	case m != nil:
@@ -296,10 +302,12 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		}
 	case fromAgent.MatchString(text):
 		name, args = "message_agent", map[string]any{"id": fromAgent.FindStringSubmatch(text)[1], "text": "you said: " + said}
+	case fromApp.MatchString(text):
+		name, args = "message_app", map[string]any{"text": "you said: " + said}
 	default:
 		return done(entry{Role: "assistant", Text: "handled: " + said})
 	}
-	if !given[name] {
+	if !given[name] && !force {
 		return done(entry{Role: "assistant", Text: "tool " + name + ": no such tool"})
 	}
 	// A call the log already has the result of is not made again.

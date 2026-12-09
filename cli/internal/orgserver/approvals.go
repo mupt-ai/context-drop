@@ -50,6 +50,7 @@ const (
 	actAgentCreate = "agents.create"
 	actAgentEdit   = "agents.edit"
 	actAgentRemove = "agents.remove"
+	actAgentKey    = "agents.key"
 )
 
 // change is what a machine asks to do to its org. An approval is for one change: the same action on
@@ -77,6 +78,8 @@ func (c change) phrase() string {
 		return "changing a persistent agent"
 	case actAgentRemove:
 		return "removing a persistent agent"
+	case actAgentKey:
+		return "making or revoking a persistent agent's API key"
 	}
 	return "this change"
 }

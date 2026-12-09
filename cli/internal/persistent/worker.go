@@ -235,12 +235,16 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return "", err
 	}
+	tools, refused := turnTools(st, j)
+	if refused != "" {
+		return refused, nil
+	}
 	model, key, err := r.e.config(ctx, r.org, st)
 	if err != nil {
 		return err.Error(), nil
 	}
 	req := turnRequest{Org: r.org, Agent: r.name, ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
-		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
+		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(tools)}
 	if st.Sandbox {
 		// Without the key its computer's tools fail, and tell the model why.
 		e2b, err := r.e.e2bKey(st)

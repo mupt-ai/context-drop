@@ -1,0 +1,592 @@
+package persistent
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"contextdrop.dev/context-drop/internal/extensions"
+)
+
+// An app messages a persistent agent over the API with a key made for that agent alone (see keys.go), and
+// reads what the agent answered from the conversation it named.
+//
+// What an app sends joins the persistent agent's queue like any other message, as a job that says where its
+// answers go. While the persistent agent works on it, and only then, message_app answers that app in that
+// conversation: the server knows the job from the persistent agent's record (its Turn), not from anything
+// the model writes, so no message can steer an answer to another app or conversation. The agent has only
+// the tools the app's key was given while it does.
+//
+// The answers are kept as events in a log of their own for each conversation, which the app reads by
+// place: "reply" for what the agent said, and "done" once it finished with a message. A message sent again
+// under its request ID is the same message, and is queued once.
+
+// appTool answers the app whose message a persistent agent is working on.
+const appTool = "message_app"
+
+// keyPrefix starts every API key, so one that leaked is told apart.
+const keyPrefix = "cdak_"
+
+const (
+	// maxKeys is how many API keys a persistent agent may have.
+	maxKeys = 20
+	// maxAPIText is the most an app's message, or an answer to one, may hold, in bytes.
+	maxAPIText = 16_000
+	// maxAPIBody bounds what an app sends in one request.
+	maxAPIBody = 64 << 10
+	// maxAPIDone is how many finished app messages a persistent agent remembers, so one sent again is not
+	// queued again.
+	maxAPIDone = 200
+	// maxConvs is how many conversations a persistent agent keeps for its apps; maxRequests how many request
+	// IDs each conversation remembers, for requestTTL; convIdle how long a conversation is kept unused.
+	maxConvs    = 1000
+	maxRequests = 50
+	requestTTL  = 24 * time.Hour
+	convIdle    = 30 * 24 * time.Hour
+	// maxEvents is how many events a conversation keeps: older ones are dropped, newest kept.
+	maxEvents = 500
+	// apiRate is how many messages one key may send a minute, on each server.
+	apiRate = 60
+	// maxRead is the most events one read returns.
+	maxRead = 100
+)
+
+// apiKey is a key an app messages one persistent agent with. Only a hash of its secret is kept.
+type apiKey struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Hash  string `json:"hash"`
+	// Tools are the persistent agent's tools it may use while it answers this app's messages, beside
+	// message_app; none unless the key was given them.
+	Tools []string  `json:"tools,omitempty"`
+	By    string    `json:"by,omitempty"`
+	At    time.Time `json:"at"`
+}
+
+// apiRef is where answers to an app's message go: the key it came with, the app's conversation, the message,
+// and the app's request ID for it.
+type apiRef struct {
+	Key          string `json:"key"`
+	Conversation string `json:"conversation"`
+	Message      string `json:"message"`
+	Request      string `json:"request"`
+}
+
+// apiState is what the API keeps of one persistent agent's apps: their conversations, by key and conversation.
+type apiState struct {
+	Convs map[string]*apiConv `json:"convs,omitempty"`
+}
+
+type apiConv struct {
+	Key          string       `json:"key"`
+	Conversation string       `json:"conversation"`
+	Last         time.Time    `json:"last"`
+	Requests     []apiRequest `json:"requests,omitempty"`
+}
+
+// apiRequest is one message an app sent, by its request ID. Digest tells the same message sent again from
+// another one under the same ID, and Queued is set once it is on the persistent agent's record.
+type apiRequest struct {
+	ID      string    `json:"id"`
+	Message string    `json:"message"`
+	Digest  string    `json:"digest"`
+	At      time.Time `json:"at"`
+	Queued  bool      `json:"queued,omitempty"`
+}
+
+// apiEvent is one event in a conversation, as an app reads it.
+type apiEvent struct {
+	Seq     int64     `json:"seq"`
+	Type    string    `json:"type"`
+	Message string    `json:"message_id"`
+	Request string    `json:"request_id,omitempty"`
+	Text    string    `json:"text,omitempty"`
+	Error   string    `json:"error,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+// apiID is what a conversation and a request ID may be.
+var apiID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+func apiStateName(agent string) string { return Name + "-api/" + agent }
+
+func convKey(key, conversation string) string { return key + "/" + conversation }
+
+func convLog(agent, key, conversation string) string {
+	return Name + "-api/" + agent + "/" + key + "/" + conversation
+}
+
+func keyHash(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+func newSecret() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// key returns the persistent agent's API key with this ID, or nil.
+func (c persistent) key(id string) *apiKey {
+	for i := range c.APIKeys {
+		if c.APIKeys[i].ID == id {
+			return &c.APIKeys[i]
+		}
+	}
+	return nil
+}
+
+// turnJob is the message the persistent agent is working on now, or nil.
+func (c persistent) turnJob() *job {
+	if c.Turn == "" {
+		return nil
+	}
+	for i := range c.Pending {
+		if c.Pending[i].ID == c.Turn {
+			return &c.Pending[i]
+		}
+	}
+	return nil
+}
+
+// turnTools are the tools a persistent agent has for one message: for an app's, message_app and the tools its
+// key was given; for any other, all it was given but message_app. refused says why an app's message is not
+// answered at all.
+func turnTools(c persistent, j job) (names []string, refused string) {
+	all := c.tools()
+	if j.API == nil {
+		return slices.DeleteFunc(all, func(t string) bool { return t == appTool }), ""
+	}
+	k := c.key(j.API.Key)
+	if k == nil {
+		return nil, "the API key this message came with was revoked"
+	}
+	return slices.DeleteFunc(all, func(t string) bool { return t != appTool && !slices.Contains(k.Tools, t) }), ""
+}
+
+// mayCallNow refuses a tool the message the persistent agent is working on does not give it: while it answers
+// an app, any but message_app and its key's tools; else message_app, which answers only an app.
+func (c persistent) mayCallNow(tool string) string {
+	j := c.turnJob()
+	if j == nil || j.API == nil {
+		if tool == appTool {
+			return "message_app answers only the app whose message you are working on, and this message is not from an app"
+		}
+		return ""
+	}
+	k := c.key(j.API.Key)
+	switch {
+	case k == nil:
+		return "the API key this app's message came with was revoked"
+	case tool != appTool && !slices.Contains(k.Tools, tool):
+		return fmt.Sprintf("while you answer an app, you have only the tools its key was given, and %s is not one", tool)
+	}
+	return ""
+}
+
+// apiHeading is the line an app's message opens with.
+func apiHeading(k apiKey, ref apiRef, now time.Time) string {
+	return fmt.Sprintf("[%s] From the app %q over the API, in its conversation %s. Answer it with message_app, which reaches this app and conversation only; nothing else you write reaches it.",
+		now.UTC().Format("2006-01-02 15:04 MST"), k.Label, ref.Conversation)
+}
+
+// appCaller is the persistent agent and key an app's request names in its path and carries; when they do not
+// match, it has answered. Every way a key can fail gets the same answer, so it tells nothing of the org's
+// agents or keys.
+func (e *Ext) appCaller(w http.ResponseWriter, r *http.Request) (persistent, apiKey, bool) {
+	deny := func() (persistent, apiKey, bool) {
+		unauthorized(w)
+		return persistent{}, apiKey{}, false
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return deny()
+	}
+	id, secret, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(token), keyPrefix), "_")
+	if !ok || !strings.HasPrefix(strings.TrimSpace(token), keyPrefix) || id == "" || secret == "" {
+		return deny()
+	}
+	org, name := r.PathValue("org"), r.PathValue("name")
+	if !e.host.HasOrg(org) {
+		return deny()
+	}
+	cur, err := e.get(org, name)
+	if err != nil {
+		return deny()
+	}
+	k := cur.key(id)
+	if k == nil || subtle.ConstantTimeCompare([]byte(keyHash(secret)), []byte(k.Hash)) != 1 {
+		return deny()
+	}
+	return cur, *k, true
+}
+
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="context-drop"`)
+	extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid API key")
+}
+
+// allow counts one message from a key, and reports whether it is within the key's rate on this server.
+func (e *Ext) allow(key string, now time.Time) bool {
+	e.rateMu.Lock()
+	defer e.rateMu.Unlock()
+	if e.rates == nil {
+		e.rates = map[string]rate{}
+	}
+	cur := e.rates[key]
+	if now.Sub(cur.start) >= time.Minute {
+		cur = rate{start: now}
+	}
+	if cur.n >= apiRate {
+		return false
+	}
+	cur.n++
+	e.rates[key] = cur
+	if len(e.rates) > 10_000 {
+		for k, v := range e.rates {
+			if now.Sub(v.start) >= time.Minute {
+				delete(e.rates, k)
+			}
+		}
+	}
+	return true
+}
+
+type rate struct {
+	start time.Time
+	n     int
+}
+
+// handleAPIMessage takes an app's message for a persistent agent.
+func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAPIBody)
+	cur, k, ok := e.appCaller(w, r)
+	if !ok {
+		return
+	}
+	org := r.PathValue("org")
+	if e.off() {
+		noWorker(w)
+		return
+	}
+	var in struct {
+		Conversation string `json:"conversation"`
+		RequestID    string `json:"request_id"`
+		Text         string `json:"text"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	switch {
+	case !apiID.MatchString(in.Conversation):
+		bad(w, "conversation is 1 to 128 letters, digits, and . _ : -")
+		return
+	case !apiID.MatchString(in.RequestID):
+		bad(w, "request_id is 1 to 128 letters, digits, and . _ : -; send the same one again to retry a message")
+		return
+	case strings.TrimSpace(in.Text) == "":
+		bad(w, "the message is empty")
+		return
+	case len(in.Text) > maxAPIText || !utf8.ValidString(in.Text):
+		bad(w, "the message is at most %d bytes of UTF-8", maxAPIText)
+		return
+	}
+	now := time.Now().UTC()
+	if !e.allow(k.ID, now) {
+		w.Header().Set("Retry-After", "60")
+		extensions.WriteError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("a key sends at most %d messages a minute; try again later with the same request_id", apiRate))
+		return
+	}
+	sum := sha256.Sum256([]byte(in.Text))
+	digest := hex.EncodeToString(sum[:16])
+	ref, dup, queued, why, err := e.claim(org, cur.Name, k.ID, in.Conversation, in.RequestID, digest, now)
+	switch {
+	case err != nil:
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	case why == "conflict":
+		extensions.WriteError(w, http.StatusConflict, "conflict", "this request_id was sent with another message; use a new request_id for a new message")
+		return
+	case why != "":
+		extensions.WriteError(w, http.StatusTooManyRequests, "busy", why)
+		return
+	}
+	if !queued {
+		j := job{ID: ref.Message, Text: apiHeading(k, ref, now) + "\n\n" + in.Text, At: now, API: &ref}
+		full := false
+		err := e.update(org, cur.Name, func(c *persistent) error {
+			switch {
+			case c.key(k.ID) == nil:
+				return errNoAgent
+			case slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID }), slices.Contains(c.APIDone, j.ID):
+				return errNoChange
+			case len(c.Pending) >= maxPending:
+				full = true
+				return errNoChange
+			}
+			c.Pending = append(c.Pending, j)
+			return nil
+		})
+		switch {
+		case errors.Is(err, errNoAgent):
+			unauthorized(w) // the key was revoked meanwhile
+			return
+		case err != nil:
+			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			return
+		case full:
+			w.Header().Set("Retry-After", "30")
+			extensions.WriteError(w, http.StatusTooManyRequests, "busy", fmt.Sprintf("the persistent agent has %d messages waiting; try again later with the same request_id", maxPending))
+			return
+		}
+		e.queued(org, cur.Name, k.ID, in.Conversation, in.RequestID)
+		e.forget(org)
+		if run := e.runner(org, cur.Name); run != nil {
+			run.poke()
+		}
+	}
+	extensions.WriteJSON(w, http.StatusAccepted, map[string]any{"message_id": ref.Message, "conversation": in.Conversation,
+		"request_id": in.RequestID, "duplicate": dup})
+}
+
+// claim records an app's message under its request ID, or finds the one sent before under it. why is set when
+// it was not taken: "conflict" for another message under the ID, else why not.
+func (e *Ext) claim(org, agent, key, conversation, request, digest string, now time.Time) (ref apiRef, dup, queued bool, why string, err error) {
+	var st apiState
+	var dropped []string
+	err = e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
+		dropped = st.prune(now)
+		if st.Convs == nil {
+			st.Convs = map[string]*apiConv{}
+		}
+		id := convKey(key, conversation)
+		c := st.Convs[id]
+		if c == nil {
+			if len(st.Convs) >= maxConvs {
+				why = fmt.Sprintf("the persistent agent has %d conversations with apps; one is let go after %d days unused", maxConvs, int(convIdle.Hours()/24))
+				return nil
+			}
+			c = &apiConv{Key: key, Conversation: conversation}
+			st.Convs[id] = c
+		}
+		if i := slices.IndexFunc(c.Requests, func(q apiRequest) bool { return q.ID == request }); i >= 0 {
+			q := c.Requests[i]
+			if q.Digest != digest {
+				why = "conflict"
+				return nil
+			}
+			ref, dup, queued = apiRef{Key: key, Conversation: conversation, Message: q.Message, Request: request}, true, q.Queued
+			return nil
+		}
+		ref = apiRef{Key: key, Conversation: conversation, Message: "msg_" + newID() + newID(), Request: request}
+		c.Requests = append(c.Requests, apiRequest{ID: request, Message: ref.Message, Digest: digest, At: now})
+		if len(c.Requests) > maxRequests {
+			c.Requests = c.Requests[len(c.Requests)-maxRequests:]
+		}
+		c.Last = now
+		return nil
+	})
+	if err == nil {
+		e.dropLogs(org, agent, dropped, true)
+	}
+	return ref, dup, queued, why, err
+}
+
+// queued notes that a message is on the persistent agent's record. Not noting it does no harm: sent again,
+// the message is found there or among those finished, and is not queued twice.
+func (e *Ext) queued(org, agent, key, conversation, request string) {
+	var st apiState
+	err := e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
+		if c := st.Convs[convKey(key, conversation)]; c != nil {
+			for i := range c.Requests {
+				if c.Requests[i].ID == request {
+					c.Requests[i].Queued = true
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		e.host.Log().Warn("persistent agent api", "org", org, "agent", agent, "err", err)
+	}
+}
+
+// prune forgets the request IDs older than requestTTL, and the conversations unused for convIdle, whose logs
+// it returns.
+func (st *apiState) prune(now time.Time) (dropped []string) {
+	for id, c := range st.Convs {
+		c.Requests = slices.DeleteFunc(c.Requests, func(q apiRequest) bool { return now.Sub(q.At) > requestTTL })
+		if now.Sub(c.Last) > convIdle {
+			dropped = append(dropped, id)
+			delete(st.Convs, id)
+		}
+	}
+	return dropped
+}
+
+// dropLogs deletes the events of conversations, by key and conversation. A conversation that may come back,
+// one let go for being unused, keeps its last event, so its places carry on from there.
+func (e *Ext) dropLogs(org, agent string, convs []string, keepLast bool) {
+	for _, id := range convs {
+		key, conversation, _ := strings.Cut(id, "/")
+		name := convLog(agent, key, conversation)
+		before := int64(math.MaxInt64)
+		if keepLast {
+			ents, err := e.host.Entries(name, org, 0)
+			if err != nil || len(ents) == 0 {
+				continue
+			}
+			before = ents[len(ents)-1].Seq
+		}
+		if err := e.host.Trim(name, org, before); err != nil {
+			e.host.Log().Warn("persistent agent api", "org", org, "agent", agent, "err", err)
+		}
+	}
+}
+
+// dropAPI forgets every conversation of a persistent agent's apps, or of one key's.
+func (e *Ext) dropAPI(org, agent, key string) {
+	var st apiState
+	var dropped []string
+	err := e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
+		for id, c := range st.Convs {
+			if key == "" || c.Key == key {
+				dropped = append(dropped, id)
+				delete(st.Convs, id)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		e.host.Log().Warn("persistent agent api", "org", org, "agent", agent, "err", err)
+		return
+	}
+	e.dropLogs(org, agent, dropped, false)
+}
+
+// event adds an event to a conversation's log, at the place after its last.
+func (e *Ext) event(org, agent string, ref apiRef, ev apiEvent) error {
+	name := convLog(agent, ref.Key, ref.Conversation)
+	ev.Message, ev.Request, ev.At = ref.Message, ref.Request, time.Now().UTC()
+	for range 10 {
+		ents, err := e.host.Entries(name, org, 0)
+		if err != nil {
+			return err
+		}
+		ev.Seq = 1
+		if len(ents) > 0 {
+			ev.Seq = ents[len(ents)-1].Seq + 1
+		}
+		data, _ := json.Marshal(ev)
+		err = e.host.Append(name, org, extensions.Entry{Seq: ev.Seq, ID: ev.Message, Data: string(data)})
+		if errors.Is(err, extensions.ErrWritten) {
+			continue
+		}
+		if err == nil && ev.Seq > maxEvents {
+			err = e.host.Trim(name, org, ev.Seq-maxEvents+1)
+		}
+		return err
+	}
+	return errors.New("the conversation is being written too fast; try again")
+}
+
+// apiDone tells the app a message of its is done, unless its key is gone.
+func (e *Ext) apiDone(org, agent string, j job, failed string) {
+	c, err := e.get(org, agent)
+	if err != nil || c.key(j.API.Key) == nil {
+		return
+	}
+	if err := e.event(org, agent, *j.API, apiEvent{Type: "done", Error: failed}); err != nil {
+		e.host.Log().Warn("persistent agent api", "org", org, "agent", agent, "err", err)
+	}
+}
+
+// appReply is message_app: an answer to the app whose message the persistent agent is working on.
+func (e *Ext) appReply(org string, c persistent, text string) (string, error) {
+	j := c.turnJob()
+	switch {
+	case j == nil || j.API == nil:
+		return "", errors.New("message_app answers only the app whose message you are working on, and this message is not from an app")
+	case c.key(j.API.Key) == nil:
+		return "", errors.New("the API key this app's message came with was revoked; nothing was sent")
+	case strings.TrimSpace(text) == "":
+		return "", errors.New("the answer is empty")
+	case len(text) > maxAPIText || !utf8.ValidString(text):
+		return "", fmt.Errorf("an answer is at most %d bytes of UTF-8; send a long one in parts", maxAPIText)
+	}
+	if err := e.event(org, c.Name, *j.API, apiEvent{Type: "reply", Text: text}); err != nil {
+		return "", err
+	}
+	return "Sent to the app, in its conversation " + j.API.Conversation + ".", nil
+}
+
+// handleAPIEvents is what a persistent agent said in one of an app's conversations, after a place.
+func (e *Ext) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
+	cur, k, ok := e.appCaller(w, r)
+	if !ok {
+		return
+	}
+	conversation := r.PathValue("conversation")
+	if !apiID.MatchString(conversation) {
+		bad(w, "conversation is 1 to 128 letters, digits, and . _ : -")
+		return
+	}
+	after, limit := int64(0), 50
+	if v := r.URL.Query().Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			bad(w, "after is the seq of the last event read, or 0")
+			return
+		}
+		after = n
+	}
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxRead {
+			bad(w, "limit is 1 to %d", maxRead)
+			return
+		}
+		limit = n
+	}
+	ents, err := e.host.Entries(convLog(cur.Name, k.ID, conversation), r.PathValue("org"), after+1)
+	if err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	out := map[string]any{"conversation": conversation, "events": []apiEvent{}, "next": after}
+	// Events before the oldest kept were dropped: the app missed some.
+	if len(ents) > 0 && after > 0 && ents[0].Seq > after+1 {
+		out["trimmed"] = true
+	}
+	events := []apiEvent{}
+	for _, en := range ents {
+		if len(events) == limit {
+			break
+		}
+		var ev apiEvent
+		if json.Unmarshal([]byte(en.Data), &ev) == nil {
+			ev.Seq = en.Seq
+			events = append(events, ev)
+		}
+	}
+	if len(events) > 0 {
+		out["events"], out["next"] = events, events[len(events)-1].Seq
+	}
+	out["more"] = len(ents) > len(events)
+	extensions.WriteJSON(w, http.StatusOK, out)
+}

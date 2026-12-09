@@ -103,7 +103,12 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 		r.mu.Unlock()
 		log.Info("persistent agent down")
 	}()
+	tick := time.NewTicker(r.e.every())
+	defer tick.Stop()
 	for {
+		// Some messages are queued in the persistent agent's record alone, by whichever server took them (an
+		// app's, see api.go): they join this queue here, between messages, never in the middle of one.
+		r.refill()
 		r.mu.Lock()
 		var next job
 		waiting := len(r.queue) > 0
@@ -119,6 +124,7 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 				log.Info("another server took the persistent agent")
 				return
 			case <-r.wake:
+			case <-tick.C:
 			}
 			continue
 		}
@@ -186,8 +192,24 @@ func (r *runner) work(ctx context.Context, j job) {
 	}
 }
 
+// refill adds to the queue the messages in the persistent agent's record that are not on it. Only serve
+// calls it, between messages, so a message finish took off the record is never put back.
+func (r *runner) refill() {
+	st, err := r.e.get(r.org, r.name)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, j := range st.Pending {
+		if !slices.ContainsFunc(r.queue, func(q job) bool { return q.ID == j.ID }) {
+			r.queue = append(r.queue, j)
+		}
+	}
+}
+
 // started counts one more start of a message, and returns how many it has had: none when the message
-// is no longer the persistent agent's to answer.
+// is no longer the persistent agent's to answer. The message is the persistent agent's turn from then on.
 func (r *runner) started(j job) (int, error) {
 	tries := 0
 	err := r.e.update(r.org, r.name, func(c *persistent) error {
@@ -195,6 +217,7 @@ func (r *runner) started(j job) (int, error) {
 			if c.Pending[i].ID == j.ID {
 				c.Pending[i].Tries++
 				tries = c.Pending[i].Tries
+				c.Turn = j.ID
 				return nil
 			}
 		}
@@ -218,11 +241,25 @@ func (r *runner) unqueue(j job) {
 // off the persistent agent's stored queue stays on this one too, so it is given to the session again, which finds
 // the same submission answered, and finish is tried again.
 func (r *runner) finish(ctx context.Context, j job, failed string) {
+	// The app hears that its message is done before the message is off the record: a server that stops in
+	// between leaves it there, to be finished again, and the app may hear it twice but never not at all.
+	if j.API != nil {
+		r.e.apiDone(r.org, r.name, j, failed)
+	}
 	var err error
 	for try := 1; ; try++ {
 		err = r.e.update(r.org, r.name, func(c *persistent) error {
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
 			c.Failed = failed
+			if c.Turn == j.ID {
+				c.Turn = ""
+			}
+			if j.API != nil && !slices.Contains(c.APIDone, j.ID) {
+				c.APIDone = append(c.APIDone, j.ID)
+				if len(c.APIDone) > maxAPIDone {
+					c.APIDone = c.APIDone[len(c.APIDone)-maxAPIDone:]
+				}
+			}
 			return nil
 		})
 		if err == nil || errors.Is(err, errNoAgent) || try == 3 || !pause(ctx, time.Duration(try)*time.Second) {
@@ -341,7 +378,10 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		return pool.SendResult{}, pool.Errorf("busy", "the persistent agent has %d messages waiting; try again later", maxPending)
 	}
 	r.mu.Lock()
-	r.queue = append(r.queue, j)
+	// serve may have put it on the queue already, from the record.
+	if !slices.ContainsFunc(r.queue, func(q job) bool { return q.ID == j.ID }) {
+		r.queue = append(r.queue, j)
+	}
 	r.mu.Unlock()
 	r.poke()
 	return pool.SendResult{ID: AgentID(r.org, r.name), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil

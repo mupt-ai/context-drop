@@ -28,7 +28,7 @@ func Command(env extensions.CLI) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME/pi-… \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
 	}
-	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), slackCommand(env), startHereCommand(env), removeCommand(env))
+	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), slackCommand(env), startHereCommand(env), keyCommand(env), removeCommand(env))
 	return cmd
 }
 
