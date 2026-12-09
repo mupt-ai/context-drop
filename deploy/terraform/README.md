@@ -47,6 +47,7 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-agents-worker-token` | persistent agents: the secret the server and the worker call each other with. Any long random string; with it, and the worker image, the worker is deployed |
 | `context-drop-agents-key` | a model for persistent agents of orgs that bring none |
 | `context-drop-e2b-key` | persistent agents' computers, for orgs that bring no E2B key |
+| `context-drop-dari-link-client-id`, `-client-secret` | [Dari Link](../../docs/persistent-agents.mdx) for persistent agents: the server's confidential client there, registered with the redirect URI `<base_url>/v1/agents/dari-link` |
 
 ```sh
 printf %s "$VALUE" | gcloud secrets create context-drop-e2b-key --project PROJECT --data-file=-

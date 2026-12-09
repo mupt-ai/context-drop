@@ -4,7 +4,7 @@
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
-# Google, the persistent agents' model and E2B keys, and the persistent agents' worker are on only when their secrets exist.
+# Google, the persistent agents' model and E2B keys, Dari Link, and the persistent agents' worker are on only when their secrets exist.
 
 locals {
   worker_token_secret = "context-drop-agents-worker-token"
@@ -43,6 +43,11 @@ locals {
     google = {
       CONTEXT_DROP_GOOGLE_CLIENT_ID     = "context-drop-google-client-id"
       CONTEXT_DROP_GOOGLE_CLIENT_SECRET = "context-drop-google-client-secret"
+    }
+    # The server's app at Dari Link, for persistent agents that think with a person's own plans.
+    dari_link = {
+      CONTEXT_DROP_DARI_LINK_CLIENT_ID     = "context-drop-dari-link-client-id"
+      CONTEXT_DROP_DARI_LINK_CLIENT_SECRET = "context-drop-dari-link-client-secret"
     }
   }
 
