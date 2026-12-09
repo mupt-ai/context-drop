@@ -27,7 +27,7 @@ import (
 // pi-durable and a model. The stand-in has no intelligence. Like the worker, it keeps nothing of its own: a
 // persistent agent's conversation is the log it reads and writes on the server. It does what a model would be told
 // to: it answers a Slack message with message_slack and an agent with message_agent, and does what a
-// message spells out ("run: CMD", "post in TO: TEXT", "start HARNESS on MACHINE: PROMPT", "list agents"), by calling the tool as the persistent agent, and
+// message spells out ("run: CMD", "post in TO: TEXT", "start HARNESS on MACHINE as NAME: PROMPT", "list agents"), by calling the tool as the persistent agent, and
 // says what the tool said back as "tool NAME: RESULT". Every other message is answered "handled: TEXT".
 // The server checks and runs each tool call, as it does for the real worker's.
 
@@ -77,7 +77,7 @@ var (
 	threadRE  = regexp.MustCompile(`(?m)^thread: (\S+)$`)
 	fromAgent = regexp.MustCompile(`From agent (\S+)\.`)
 	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
-	startRE   = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?: (.*)$`)
+	startRE   = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?(?: as ([^:]+))?: (.*)$`)
 	listRE    = regexp.MustCompile(`^sessions on (\S+)$`)
 )
 
@@ -281,9 +281,12 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		name, args = "message_slack", map[string]any{"to": m[1], "text": m[2]}
 	case startRE.MatchString(said):
 		m := startRE.FindStringSubmatch(said)
-		name, args = "start_agent", map[string]any{"harness": m[1], "machine": m[2], "prompt": m[4]}
+		name, args = "start_agent", map[string]any{"harness": m[1], "machine": m[2], "prompt": m[5]}
 		if m[3] != "" {
 			args["session"] = m[3]
+		}
+		if m[4] != "" {
+			args["name"] = m[4]
 		}
 	case listRE.MatchString(said):
 		name, args = "list_sessions", map[string]any{"machine": listRE.FindStringSubmatch(said)[1]}
@@ -1159,16 +1162,20 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	send("start claude on devbox: fix the build")
-	if got := said(t, o.c, ops, "tool start_agent:"); !strings.Contains(got, "devbox does not let agent-ops start agents on it") || !strings.Contains(got, "cdrop agent start-here ops") {
+	send("start claude on desk: fix the build")
+	if got := said(t, o.c, ops, "name the agent"); !strings.Contains(got, "a short Title Case name for the task, shown as the tab's label") || desk.starts() != 0 {
+		t.Fatalf("a start with no name said %q and desk started %d, want it refused before any machine is asked", got, desk.starts())
+	}
+	send("start claude on devbox as Fix The Build: fix the build")
+	if got := said(t, o.c, ops, "devbox does not let"); !strings.HasPrefix(got, "tool start_agent:") || !strings.Contains(got, "devbox does not let agent-ops start agents on it") || !strings.Contains(got, "cdrop agent start-here ops") {
 		t.Fatalf("a machine that lets only its owner's machines said %q, want it refused with how to let ops in", got)
 	}
-	send("start claude on desk: fix the login bug")
+	send("start claude on desk as Fix Login Bug: fix the login bug")
 	waitFor(t, "the agent on desk", func() bool { return desk.starts() == 1 })
 	desk.mu.Lock()
 	got := desk.started[0]
 	desk.mu.Unlock()
-	if got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || len(got.StartOptions.Names()) != 0 ||
+	if got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || got.Name != "Fix Login Bug" || len(got.StartOptions.Names()) != 0 ||
 		got.Dir != "/work" || !got.Unattended {
 		t.Fatalf("desk was asked to start %+v, want it from agent-ops, answering to %s, started the machine's own way in the folder it gave ops, asking nobody", got, ops)
 	}
@@ -1186,7 +1193,7 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 			return strings.HasPrefix(e.Text, "tool list_sessions:") && strings.Contains(e.Text, "devbox does not let agent-ops start agents on it")
 		})
 	})
-	send("start claude on desk in evals: triage the flaky test")
+	send("start claude on desk in evals as Triage Flaky Test: triage the flaky test")
 	waitFor(t, "the agent on desk in the session ops named", func() bool { return desk.starts() == 2 })
 	desk.mu.Lock()
 	got = desk.started[1]
@@ -1201,7 +1208,7 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Machines: []string{"laptop"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	send("start codex on desk: one more")
+	send("start codex on desk as One More: one more")
 	waitFor(t, "the start it was not given the machine for", func() bool {
 		res, err := o.c.Read(ctx, ops, pool.ReadOptions{})
 		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "ops was not given machine desk") })
