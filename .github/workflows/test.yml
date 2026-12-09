@@ -37,7 +37,7 @@ jobs:
         working-directory: cli
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./internal/orgserver ./internal/mods
+        run: go test -race -count=1 ./internal/orgserver ./internal/mods ./internal/managed
         working-directory: cli
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
