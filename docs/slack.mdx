@@ -66,6 +66,8 @@ A [persistent agent](/persistent-agents) can hear a message at the top of a chan
 
 Overhearing a message through its bot lets the agent answer in the thread under it, and replies there reach it as they would in any thread it is in. It does not give the agent the channel: to post elsewhere in it or read its history, the agent still needs the channel given, or someone to mention or DM it there.
 
+Whoever heard the message, the agent's bot or the org's app, marks it as it marks one said to it: 📨 once an agent has it queued, and 👀 when one takes it in. 📨 comes off once one has taken it in and none is still waiting to. Nothing else is said: a message no agent was handed gets no mark, and the channel is never told that an agent is busy or ended before it saw the message.
+
 An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
 How it writes is yours to say. `cdrop style '...'`, or **Settings** in the console, tells every agent in the org how to write to people: how long, what tone, what format. See [`style`](/cli#cdrop-style-text----reset).

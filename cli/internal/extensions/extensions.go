@@ -340,7 +340,9 @@ type Watch struct {
 	// Message names the message in the extension's own terms, such as a Slack channel and timestamp.
 	Message string
 	// Conversation is where it was said. An agent slow to take messages in is reported once in a
-	// conversation, not for each message there.
+	// conversation, not for each message there. It is empty for a message said to no agent, such as one
+	// an agent overheard: no one waits on an answer, so the extension hears only that an agent took it
+	// in, or ended first, and never that one is slow.
 	Conversation string
 }
 

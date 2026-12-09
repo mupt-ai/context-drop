@@ -116,6 +116,16 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 	if !ok {
 		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
 	}
+	// The app or bot that heard the message marks it, as one said to it: 📨 once an agent has it queued,
+	// and 👀 when one takes it in (see Receipts). A message no agent was handed gets no mark. Nobody asked
+	// the agents, so the watch names no conversation: the channel hears nothing of an agent slow to take
+	// it in, or ended first.
+	app := ""
+	if bot != nil {
+		app = bot.AppID
+	}
+	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, app)}
+	var queued sync.Once
 	var wg sync.WaitGroup
 	for _, l := range listeners {
 		wg.Add(1)
@@ -142,11 +152,14 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.host.Deliver(ctx, org, l.Agent, overheardText(member, ev), member.Name+" on Slack"); perr != nil {
+			if perr := e.host.DeliverWatched(ctx, org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
 			}
+			queued.Do(func() {
+				_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+			})
 			e.count(org, via, heardIt)
 		}()
 	}
