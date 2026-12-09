@@ -103,6 +103,29 @@ test("reading an agent that was never messaged shows nothing", async (t) => {
 	forget("acme-new", "ops");
 });
 
+test("an agent read before its first message can be read after it", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ say: "first answer" }, { say: "second answer" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const readReq = { org: "acme-early", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } };
+	const readAgent = async () => {
+		const res = await post("/v1/read", readReq);
+		assert.equal(res.status, 200, JSON.stringify(res.body));
+		return res.body.entries as Body[];
+	};
+	// Read twice: the second time is on this instance's copy, as the first left it.
+	assert.deepEqual(await readAgent(), []);
+	assert.deepEqual(await readAgent(), []);
+	assert.equal(org.log.length, 0, "reading wrote to the log");
+	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-early" }))).body.failed, "");
+	assert.ok((await readAgent()).some((e) => e.role === "assistant" && e.text === "first answer"));
+	assert.equal((await post("/v1/turn", request(org, model, { org: "acme-early", id: "job-2", text: "and now?" }))).body.failed, "");
+	const entries = await readAgent();
+	assert.ok(entries.some((e) => e.role === "user" && e.text === "who is working?"), JSON.stringify(entries));
+	assert.ok(entries.some((e) => e.role === "assistant" && e.text === "second answer"), JSON.stringify(entries));
+	forget("acme-early", "ops");
+});
+
 test("an agent that keeps calling tools is stopped at its turn limit", async (t) => {
 	const org = await orgServer({ list_agents: () => "laptop/cc-1 working" });
 	const model = await scriptedModel([{ call: ["list_agents", {}] }]);
