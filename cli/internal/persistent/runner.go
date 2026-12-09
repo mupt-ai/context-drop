@@ -316,7 +316,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if strings.TrimSpace(in.Text) == "" {
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
-	j := job{ID: newID(), Text: heading(in, time.Now()) + "\n\n" + in.Text, At: time.Now().UTC()}
+	j := job{ID: newID(), Text: heading(in, time.Now()) + "\n\n" + in.Text, At: time.Now().UTC(), Files: attachments(in)}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()

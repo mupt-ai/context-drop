@@ -6,6 +6,7 @@ package slack
 // app ID.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1069,9 +1070,14 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		note = e.elsewhere(ctx, cl, org, ev.Text, b.BotUserID)
 	}
 	var msg string
+	var files []pool.Attachment
 	if e.host.AsApp(org, b.Agent) {
 		// A persistent agent answers with its own tools, not a command: it is given what they take, as
-		// through the org's app, so a DM at the top comes with no thread to answer in.
+		// through the org's app, so a DM at the top comes with no thread to answer in. One said to it is
+		// given its images, as the bot, from the bot's own workspace.
+		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
+			files = give(&shown, team, appID, env.ExtShared || env.TeamID != team)
+		}
 		msg = frontText(member, "", note, shown)
 	} else {
 		text := content(shown)
@@ -1102,7 +1108,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch); perr != nil {
+	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

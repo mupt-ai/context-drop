@@ -37,6 +37,18 @@ type fakeSlack struct {
 	missing string
 	// iconError is what apps.icon.set answers, when it refuses.
 	iconError string
+	// files are what files.info says of each file, by ID; downloads are what each path under /files-pri/
+	// answers. A token in noFiles may not read files (it lacks files:read).
+	files     map[string]map[string]any
+	downloads map[string]fakeDownload
+	noFiles   string
+}
+
+// fakeDownload is what Slack's file host answers for one file: its bytes, or a status and where it redirects.
+type fakeDownload struct {
+	Status   int
+	Location string
+	Body     []byte
 }
 
 // fakeFile is a file uploaded to the fake Slack.
@@ -78,6 +90,21 @@ func (f *fakeSlack) called(method string) []map[string]any {
 
 func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method := strings.TrimPrefix(r.URL.Path, "/")
+	if strings.HasPrefix(method, "files-pri/") {
+		f.mu.Lock()
+		f.calls = append(f.calls, fakeCall{Method: method, Auth: r.Header.Get("Authorization")})
+		d, ok := f.downloads[method]
+		f.mu.Unlock()
+		switch {
+		case !ok:
+			http.NotFound(w, r)
+		case d.Location != "":
+			http.Redirect(w, r, d.Location, d.Status)
+		default:
+			_, _ = w.Write(d.Body)
+		}
+		return
+	}
 	args := map[string]any{}
 	form := r.Method == http.MethodPost && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
 	if form {
@@ -181,6 +208,20 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "oauth.v2.access":
 		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000ALX"},
 			"team": map[string]any{"id": "T1", "name": "Acme"}}
+	case "files.info":
+		f.mu.Lock()
+		info, ok := f.files[fmt.Sprint(args["file"])]
+		noFiles := f.noFiles != "" && r.Header.Get("Authorization") == "Bearer "+f.noFiles
+		f.mu.Unlock()
+		switch {
+		case noFiles:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "missing_scope", "needed": "files:read"})
+			return
+		case !ok:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "file_not_found"})
+			return
+		}
+		out = map[string]any{"file": info}
 	case "conversations.list":
 		out = map[string]any{"channels": []any{map[string]any{"id": "C0000DEP", "name": "deploys"}}}
 	case "conversations.open":

@@ -44,6 +44,30 @@ With a [persistent agent](/persistent-agents), the app has someone to answer for
 
 Anyone in the connected workspace can reach agents: nobody has to link themselves first. To limit it to chosen people, run `cdrop slack access restricted`; then only people linked with `slack access allow @person` (or who ran `slack connect`) reach agents, and anyone else who DMs the app is told they are not linked. `slack access open` opens it again. Each pushed message names the person and ends with the `cdrop reply` command to answer with: at the top of a DM for a message at the top of one (with the thread under it offered too), in the thread for a reply in a thread, and in a thread under a channel message, and the app reacts with 👀 once it is delivered. If the agent is offline, the person is told in the thread.
 
+### Files people attach
+
+An agent is told of every file a message comes with: its name, type and size, never where Slack keeps it. A file sent with no text is a message too.
+
+A [persistent agent](/persistent-agents) is also given the PNG and JPEG images of a message said to it: a DM, or a mention of it or of its bot. At most four images are given per message. Each must be 5 MB or less, 40 megapixels or less, and 10 MB or less in all.
+
+When the agent takes the message in, its server checks again that it may have them:
+- the install that took the message is still installed, and is still the agent's;
+- the person may still reach the agent;
+- Slack says the file is theirs, in that conversation.
+
+Then the server fetches each image with that install's token, over HTTPS, from Slack's file host only. It never follows a redirect. It keeps the bytes only if they are the image Slack said they are.
+
+The worker shrinks each image to 2000 pixels a side and 1.5 MB, or less where the model's limits are lower. A model that takes no images is shown a placeholder instead. An image that can't be fetched or read is named, with why, and the agent can ask for what it needs as text. Other files and other agents get the note alone.
+
+Nothing is fetched in these cases:
+- a channel message the agent only overheard, or a reply in a thread it was not asked in;
+- a conversation shared with another organization;
+- a message from another workspace.
+
+An image a persistent agent is given becomes part of its conversation, which its server keeps ([What it keeps](/persistent-agents#what-it-keeps)). It is sent to the agent's model provider with that message and later ones, as the conversation's text is.
+
+The org's app asks for `files:read`. Agents' own bots made so far don't. A bot needs `files:read` added to its scopes and to be installed again before its agent can be given images. Until then the agent is told the bot may not read files.
+
 ### Questions or tasks
 
 Often a person on Slack is only asking an agent something: how far along it is, which region it picked. `cdrop slack mode` chooses what their DMs and thread replies become, for the whole org:

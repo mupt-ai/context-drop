@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
-import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
+import { fitImages } from "@earendil-works/pi-durable/images/fit";
+import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
+import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import type { CheckRequest, Line, ReadRequest, TurnRequest } from "./types.ts";
@@ -129,7 +132,8 @@ export function turn(req: TurnRequest, signal?: AbortSignal): Promise<string> {
 			const stop = () => root.abort(ctx).catch(() => {});
 			signal?.addEventListener("abort", stop, { once: true });
 			// A message from an agent or a person cannot be taken back, so a stopped run keeps it queued.
-			const submission = await root.submit({ type: "input", content: req.text, requestId: req.id, onAbort: "keep" }, ctx);
+			const content = await inputOf(req, models);
+			const submission = await root.submit({ type: "input", content, requestId: req.id, onAbort: "keep" }, ctx);
 			const settled = await submission.wait(ctx);
 			if (signal?.aborted) throw new Error("stopped");
 			return settled.status === "done" ? "" : await failure(harness, root, settled);
@@ -141,6 +145,40 @@ export function turn(req: TurnRequest, signal?: AbortSignal): Promise<string> {
 			if (wrapped.state.broken) removeFiles(file);
 		}
 	});
+}
+
+// IMAGE_CAP bounds each image a message gives the model, whatever more the model would take: it is kept in the
+// conversation, and its log, and is sent again with later requests as the rest of the conversation is.
+const IMAGE_CAP = { maxWidth: 2000, maxHeight: 2000, maxBytes: 1.5 * 1024 * 1024 };
+
+let processor: Promise<ImageProcessor> | undefined;
+
+// inputOf is a message as the model is given it: its text, and the images it came with, each decoded and fitted to
+// the model's limits and IMAGE_CAP. One that can't be is left out, and the model is told. A model without image input
+// is shown a placeholder for each, by pi-durable, so a vision model the agent changes to sees them.
+async function inputOf(req: TurnRequest, models: Models): Promise<string | (TextContent | ImageContent)[]> {
+	if (!req.images?.length) return req.text;
+	const model = models.getModel(req.model.provider, req.model.model);
+	const limits = imageLimits(model);
+	const capped = {
+		maxWidth: Math.min(limits.maxWidth, IMAGE_CAP.maxWidth),
+		maxHeight: Math.min(limits.maxHeight, IMAGE_CAP.maxHeight),
+		maxBytes: Math.min(limits.maxBytes, IMAGE_CAP.maxBytes),
+	};
+	const given: (TextContent | ImageContent)[] = [
+		{ type: "text", text: req.text },
+		...req.images.map((i): ImageContent => ({ type: "image", data: i.data, mimeType: i.mime_type })),
+	];
+	let images: ImageProcessor;
+	try {
+		images = await (processor ??= createNodePhotonImages());
+	} catch (err) {
+		processor = undefined;
+		return `${req.text}\n\n[The images it came with could not be prepared: ${messageOf(err)}]`;
+	}
+	const fitted = await fitImages(given, capped, images);
+	if (fitted.kind === "unchanged") return given;
+	return fitted.notes.length ? [...fitted.content, { type: "text", text: fitted.notes.join("\n") }] : fitted.content;
 }
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: unknown };

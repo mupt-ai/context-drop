@@ -993,6 +993,10 @@ type event struct {
 	ThreadTS    string `json:"thread_ts"`
 	// Files are the files the message came with (see content).
 	Files []file `json:"files"`
+	// UserTeam is the workspace of the person who said it, when Slack says.
+	UserTeam string `json:"user_team"`
+	// given are the files its agent is given with it (see give).
+	given []string
 }
 
 // handleEvents takes events from the server's shared app, for every org that installed it.
@@ -1088,7 +1092,7 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 		// An ask can take as long as a copy of the agent takes to answer.
 		ctx, cancel := context.WithTimeout(context.Background(), pool.AskWait+time.Minute)
 		defer cancel()
-		e.deliver(ctx, org, env.TeamID, env.Event)
+		e.deliver(ctx, org, env.TeamID, env.ExtShared, env.Event)
 	}()
 }
 
@@ -1099,7 +1103,7 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 //
 // An org with a front agent (a persistent agent) has someone to take what people say to the app itself:
 // a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
-func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
+func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev event) {
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
 		return
 	}
@@ -1225,12 +1229,18 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// The org's front agent answers with its own tools, so it gets the message itself, as it was said.
+			// The org's front agent answers with its own tools, so it gets the message itself, as it was said,
+			// and the images of one said to it.
 			said, asked := text, ask
+			var files []pool.Attachment
 			if e.host.AsApp(org, id) {
-				said, asked = frontText(member, opened, note, ev), false
+				given := ev
+				if dm || mentioned {
+					files = give(&given, team, "", shared)
+				}
+				said, asked = frontText(member, opened, note, given), false
 			}
-			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, asked, question, said, who, watch, handOff)
+			queued, perr := e.reach(ctx, cl, ev, threaded, org, id, asked, question, said, who, watch, handOff, files)
 			results[i] = reached{queued, perr}
 		}()
 	}
@@ -1451,7 +1461,7 @@ func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string)
 // reach asks one agent's copy, when ask is set, and posts its answer; otherwise, or when the copy
 // can't answer or the answer can't be posted, it queues the message for the agent itself, after
 // handOff marks the message as handed over. It reports whether it queued it.
-func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch extensions.Watch, handOff func(context.Context)) (bool, *pool.Error) {
+func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch extensions.Watch, handOff func(context.Context), files []pool.Attachment) (bool, *pool.Error) {
 	if ask {
 		actx, cancel := context.WithTimeout(ctx, pool.AskWait)
 		answer, perr := e.host.Ask(actx, org, id, question, who)
@@ -1477,7 +1487,7 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 	// It may answer where it was asked. That is so before the message is handed over: a persistent agent
 	// can be answering before the hand-over returns, and its answer must not be refused.
 	e.host.Reached(org, id, ev.Channel)
-	return true, e.host.DeliverWatched(dctx, org, id, text, who, watch)
+	return true, e.host.DeliverWatched(dctx, org, id, text, who, watch, files...)
 }
 
 // postAnswer posts what a copy of an agent answered, under the agent's name, where the person asked.
