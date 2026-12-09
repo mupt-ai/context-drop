@@ -145,6 +145,8 @@ type App struct {
 	// approves it; the link works for half an hour.
 	Installed  bool   `json:"installed"`
 	InstallURL string `json:"install_url,omitempty"`
+	// Outdated is set for an installed app that lacks permissions it now asks for; InstallURL approves it again.
+	Outdated bool `json:"outdated,omitempty"`
 	// SettingsURL is the app's page at its provider.
 	SettingsURL string `json:"settings_url,omitempty"`
 	// ID is the app's ID at its provider, which an owner gives a new icon by (see Iconer).

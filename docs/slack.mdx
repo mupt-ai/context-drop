@@ -66,7 +66,14 @@ Nothing is fetched in these cases:
 
 An image a persistent agent is given becomes part of its conversation, which its server keeps ([What it keeps](/persistent-agents#what-it-keeps)). It is sent to the agent's model provider with that message and later ones, as the conversation's text is.
 
-The org's app asks for `files:read`. Agents' own bots made so far don't. A bot needs `files:read` added to its scopes and to be installed again before its agent can be given images. Until then the agent is told the bot may not read files.
+Opening files takes `files:read`. The org's app asks for it, and so does every bot made now, when it is installed.
+
+A bot made before bots asked for it keeps working, but needs approving again in Slack before its agent can be given images. Any of these gives the link, and opening it once is enough:
+- `cdrop agent slack NAME`;
+- **Approve in Slack** on the agent's Slack tab;
+- `cdrop slack bots install NAME`. `slack bots list` shows such a bot as one to approve again.
+
+Until then, the agent is told the bot needs approving again, and how.
 
 ### Questions or tasks
 

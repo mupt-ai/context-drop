@@ -486,14 +486,18 @@ func TestAPersistentAgentsBotGivesItTheScreenshotsADMCameWith(t *testing.T) {
 		t.Fatalf("in Slack Connect it was given %q with %d images, want the file named and not given", got.Text, len(got.Images))
 	}
 
-	// A bot made before it asked for files:read may not read them: the agent is told how that is put right.
+	// A bot Slack says may not read files (files:read was taken from it) is shown as needing approving again,
+	// and the agent is told how that is done.
 	o.slack.mu.Lock()
 	o.slack.noFiles = "xoxb-own"
 	o.slack.mu.Unlock()
 	dm("E4", "and this", "1700000083.000000", shot("F0000SHO", "shot.png", "image/png", len(shotPNG)))
 	got = turnOf(t, w, "ts: 1700000083.000000")
-	if len(got.Images) != 0 || !strings.Contains(got.Text, "[A file it came with could not be opened: shot.png (the Slack app may not read files: it needs the files:read scope, and to be installed again).") {
-		t.Fatalf("without files:read it was given %q with %d images, want it told the bot needs files:read", got.Text, len(got.Images))
+	if len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: shot.png (your Slack bot may not open files until it is approved again in Slack: `cdrop agent slack ops` gives the link).") {
+		t.Fatalf("without files:read it was given %q with %d images, want it told how its bot is approved again", got.Text, len(got.Images))
+	}
+	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || !b.Outdated || b.InstallURL == "" {
+		t.Fatalf("the bot is listed as %+v, want it installed, needing approving again, with the link that does it", b)
 	}
 	if n := len(o.fetched()); n != 2 {
 		t.Fatalf("the file was fetched %d times, want twice: for the two messages that gave it", n)
@@ -619,5 +623,62 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	}
 	if len(o.slack.auths("files.info"))+len(o.fetched()) != 0 {
 		t.Fatal("Slack was asked for the file through an uninstalled bot")
+	}
+}
+
+// Bots made before bots asked for files:read work as they did, and are approved again in Slack to open the images
+// people send their agents. Bots made now ask for it when they are installed.
+func TestABotMadeBeforeBotsCouldReadFilesIsApprovedAgainOnceAndThenGivesItsAgentImages(t *testing.T) {
+	agents := newAgents(t, "")
+	o := staffedOrg(t, agents)
+	o.ops(t)
+	w := fakeWorkerOf(t, agents)
+	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	approve := func(link string) {
+		t.Helper()
+		u, _ := url.Parse(link)
+		if !slices.Contains(strings.Split(u.Query().Get("scope"), ","), "files:read") {
+			t.Fatalf("the link asks for %q, want files:read among them", u.Query().Get("scope"))
+		}
+		if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+			t.Fatalf("install %d: %s", code, page)
+		}
+	}
+	// Slack grants what a bot made before files:read asked for.
+	o.slack.mu.Lock()
+	o.slack.granted, o.slack.noFiles = "app_mentions:read,im:history,chat:write", "xoxb-own"
+	o.slack.mu.Unlock()
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	approve(made.InstallURL)
+	if m := o.slack.called("apps.manifest.update"); !strings.Contains(fmt.Sprint(m[len(m)-1]["manifest"]), "files:read") {
+		t.Fatal("a new bot's app does not ask for files:read")
+	}
+	b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]
+	if !b.Installed || !b.Outdated {
+		t.Fatalf("a bot granted no files:read is listed as %+v, want it installed and needing approving again", b)
+	}
+
+	// Approving it again: its app is given files:read, and the link Slack approves grants it.
+	updates := len(o.slack.called("apps.manifest.update"))
+	again := bots(t, o.c, slack.BotsRequest{Op: "install", Name: "Ops"}).Bots[0]
+	if len(o.slack.called("apps.manifest.update")) != updates+1 {
+		t.Fatal("its app was not given what bots ask for now before it was approved again")
+	}
+	o.slack.mu.Lock()
+	o.slack.granted, o.slack.noFiles = "", ""
+	o.slack.mu.Unlock()
+	approve(again.InstallURL)
+	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || b.Outdated || b.InstallURL != "" {
+		t.Fatalf("approved again, the bot is listed as %+v, want it installed with nothing left to approve", b)
+	}
+
+	shotPNG := pngBytes(t)
+	o.upload("F0000SHO", "D0000ALX", "image/png", len(shotPNG), fakeDownload{Body: shotPNG})
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "this", "channel": "D0000ALX", "channel_type": "im",
+		"ts": "1700000110.000000", "files": []any{shot("F0000SHO", "shot.png", "image/png", len(shotPNG))}})
+	if got := turnOf(t, w, "ts: 1700000110.000000"); len(got.Images) != 1 || got.Images[0].Data != base64.StdEncoding.EncodeToString(shotPNG) {
+		t.Fatalf("approved again, its agent was given %d images, want the screenshot", len(got.Images))
 	}
 }

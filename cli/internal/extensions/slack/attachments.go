@@ -128,7 +128,7 @@ var (
 	errNotThisFile  = errors.New("it is not a file this message came with")
 	errNotInstalled = errors.New("the Slack app that took the message is no longer installed")
 	errNotAllowed   = errors.New("the person may no longer reach you there")
-	errNoFilesScope = errors.New("the Slack app may not read files: it needs the files:read scope, and to be installed again")
+	errNoFilesScope = errors.New("the org's Slack app may not read files: an owner installs it again with `cdrop slack install`")
 	errRefused      = errors.New("Slack would not give it")
 	errNoAddress    = errors.New("Slack gave no address it may be fetched from")
 	errTooLarge     = fmt.Errorf("it is larger than %d MB", maxImageBytes>>20)
@@ -152,6 +152,14 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 	raw, err := Client{Token: tok, Base: e.API}.Form(ctx, "files.info", url.Values{"file": {ref.File}})
 	var se *Error
 	switch {
+	case errors.As(err, &se) && se.Code == "missing_scope" && ref.App != "":
+		// The bot was installed before bots asked for files:read, or without it: it is shown as needing approving
+		// again, and the agent is told how.
+		_ = e.withBot(org, ref.App, func(b *Bot) error {
+			b.Scopes = slices.DeleteFunc(slices.Clone(b.Scopes), func(s string) bool { return s == "files:read" })
+			return nil
+		})
+		return extensions.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop agent slack %s` gives the link", persistentName(agent))
 	case errors.As(err, &se) && se.Code == "missing_scope":
 		return extensions.File{}, errNoFilesScope
 	case err != nil:
@@ -188,6 +196,12 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 		return extensions.File{}, errTooLarge
 	}
 	return e.download(ctx, tok, f.Download, f.Mimetype)
+}
+
+// persistentName is a persistent agent's name, from its agent ID.
+func persistentName(agent string) string {
+	machine, _, _ := pool.SplitID(agent)
+	return strings.TrimPrefix(machine, pool.AgentPrefix)
 }
 
 // attachmentToken is the token of the install that took the message a file came with, while it is still the

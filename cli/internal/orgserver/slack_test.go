@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -42,6 +43,9 @@ type fakeSlack struct {
 	files     map[string]map[string]any
 	downloads map[string]fakeDownload
 	noFiles   string
+	// granted is the scope an install grants, as oauth.v2.access lists it: by default with files:read, as bots
+	// now ask for it; set, the grant of a bot made before they did.
+	granted string
 }
 
 // fakeDownload is what Slack's file host answers for one file: its bytes, or a status and where it redirects.
@@ -206,8 +210,11 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out = map[string]any{}
 	case "oauth.v2.access":
+		f.mu.Lock()
+		granted := cmp.Or(f.granted, "app_mentions:read,im:history,chat:write,files:read")
+		f.mu.Unlock()
 		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000ALX"},
-			"team": map[string]any{"id": "T1", "name": "Acme"}}
+			"team": map[string]any{"id": "T1", "name": "Acme"}, "scope": granted}
 	case "files.info":
 		f.mu.Lock()
 		info, ok := f.files[fmt.Sprint(args["file"])]

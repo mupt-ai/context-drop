@@ -701,19 +701,20 @@
 
   // install is the notice for what keeps people from reaching an agent in a place: a bot of the agent's own
   // not in the workspace yet, or, for an agent with no bot and an org that can't make it one, the org not
-  // connected there. An installed bot is reached whether or not the org's app is.
+  // connected there. An installed bot is reached whether or not the org's app is; one made before bots could
+  // open files (outdated) is approved again, so the agent sees the images people send it.
   function install(a, s) {
     const notice = (words, act) => el("div", { class: "notice warning pa-install" }, el("span", { class: "pa-install-text" }, icon(s.kind, "conn-logo"), words), act);
-    const app = s.apps.find((x) => !x.installed);
+    const app = s.apps.find((x) => !x.installed) || s.apps.find((x) => x.outdated);
     if (!app && !s.connected && !s.apps.length && !s.ready) return notice(s.title + " isn't connected to " + (state.org_name || state.org) + " yet.", setUp(s, "Connect " + s.title, "primary"));
     if (!app) return el("div", { hidden: "" });
     // The link is good for half an hour, so the press opens the one from the latest load.
     const fresh = () => ((((named(a.name) || a).sources.find((x) => x.kind === s.kind) || {}).apps || []).find((x) => x.name === app.name) || {}).install_url || app.install_url;
-    return notice("Its bot, " + app.name + ", isn't in " + s.title + " yet.",
+    return notice(app.installed ? app.name + " can't open images people send until it's approved again in " + s.title + "." : "Its bot, " + app.name + ", isn't in " + s.title + " yet.",
       a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
         const url = fresh();
         if (url) window.open(url, "_blank", "noopener");
-      } }, "Install in " + s.title, icon("out")) : null);
+      } }, (app.installed ? "Approve in " : "Install in ") + s.title, icon("out")) : null);
   }
 
   // ownBot is an agent's installed bot in a place, if it has one: it hears wherever someone invited it.
