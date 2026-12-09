@@ -117,6 +117,9 @@ const maxTries = 5
 // maxPending is how many unfinished messages a persistent agent holds; more are refused.
 const maxPending = 200
 
+// errRemade is a change made to a persistent agent that was removed, and made again under its name, meanwhile.
+var errRemade = errors.New("made again")
+
 // errNoChange makes an update write nothing.
 var errNoChange = errors.New("no change")
 

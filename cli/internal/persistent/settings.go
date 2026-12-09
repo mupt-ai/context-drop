@@ -459,10 +459,14 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	err := e.update(org, cur.Name, func(ch *persistent) error {
-		pending, convos, failed := ch.Pending, ch.Convos, ch.Failed
+		if ch.Session != cur.Session {
+			return errRemade // what was changed is gone
+		}
+		// What its server keeps as it runs is the row's now, not the copy's from before the checks above.
+		pending, convos, failed, host := ch.Pending, ch.Convos, ch.Failed, ch.Host
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		*ch = draft
-		ch.Pending, ch.Convos, ch.Failed = pending, convos, failed
+		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.KeySealed = sealed
 		ch.Model = Model{}
 		if sealed != "" || model.Provider == dariLink {
@@ -484,6 +488,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 			}
 			return nil
 		})
+	}
+	if errors.Is(err, errRemade) {
+		extensions.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was removed and made again while it was being changed; change the new one")
+		return false
 	}
 	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())

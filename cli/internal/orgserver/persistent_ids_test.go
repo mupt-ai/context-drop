@@ -110,6 +110,13 @@ func TestAWorkerActsOnlyAsThePersistentAgentItRunsFor(t *testing.T) {
 	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
 		t.Fatalf("the worker's call as the persistent agent: %v", err)
 	}
+	// Changing it keeps the worker its own.
+	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
+		t.Fatalf("the worker's call as the persistent agent, once it was changed: %v", err)
+	}
 	// Another hosting is the agent's now; or none yet, as for one just made under the name of one removed.
 	for _, host := range []any{"another hosting's", nil} {
 		var st map[string]map[string]map[string]any
