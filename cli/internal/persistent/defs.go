@@ -48,7 +48,7 @@ var toolDefs = map[string]toolSpec{
 	"message_agent": {Name: "message_agent", Description: "Send a message to an agent. It arrives as the agent's next prompt (queued if it is working), naming you " +
 		"as the sender, and what the agent sends back arrives as a message to you later. The agent sees nothing " +
 		"of your conversations, so say what you need, why, and what done looks like.",
-		Schema: object([]string{"id", "text"}, map[string]any{"id": agentID, "text": text("The message")})},
+		Schema: object([]string{"id", "text"}, map[string]any{"id": text("The agent's ID, like laptop/cc-1234abcd, or the name of one of the org's persistent agents"), "text": text("The message")})},
 	"ask_agent": {Name: "ask_agent", Description: "Ask a question about one agent and get the answer from its transcript: what it is working on, what it " +
 		"decided, whether it is stuck. The agent is not interrupted and never sees the question. Use " +
 		"message_agent for anything it must act on. An answer takes from seconds to over a minute, so ask about the one or two " +

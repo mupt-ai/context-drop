@@ -71,6 +71,9 @@ type Ext struct {
 	// Every is how often the orgs' persistent agents are read again, to pick up what another server changed
 	// (default 10 seconds).
 	Every time.Duration
+	// ReplyWithin is how long another persistent agent may answer a persistent agent's message to it, when
+	// the sender hears only its person (default a day).
+	ReplyWithin time.Duration
 
 	host  extensions.Host
 	ready bool
@@ -137,6 +140,13 @@ func (e *Ext) retry() time.Duration {
 		return e.Retry
 	}
 	return 10 * time.Second
+}
+
+func (e *Ext) replyWithin() time.Duration {
+	if e.ReplyWithin > 0 {
+		return e.ReplyWithin
+	}
+	return 24 * time.Hour
 }
 
 func (e *Ext) every() time.Duration {

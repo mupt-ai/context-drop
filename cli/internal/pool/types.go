@@ -261,6 +261,20 @@ type LocalSend struct {
 	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
 	// Origin is who sent it, which the daemon accepts or refuses; nil from a server that predates it.
 	Origin *Origin `json:"origin,omitempty"`
+	// Chain is set, by the server alone, on a persistent agent's message to another persistent agent.
+	Chain *AgentChain `json:"chain,omitempty"`
+}
+
+// AgentChain is a message between two of an org's persistent agents: what names it, the message it
+// answers, and how many such messages led to it. The server works all of it out from the message the
+// sender is working on; nothing the sender writes sets it.
+type AgentChain struct {
+	// Ref names this message, so that its answer can name it.
+	Ref string `json:"ref"`
+	// Answers is the Ref of the message from the recipient that this one answers, if it answers one.
+	Answers string `json:"answers,omitempty"`
+	// Hops counts the messages between persistent agents that led to this one, this one included.
+	Hops int `json:"hops"`
 }
 
 // LocalSeen is the input of a "seen" call: whether an agent has taken in messages delivered to it, which

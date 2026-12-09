@@ -310,13 +310,25 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if err := r.mine(in.ID); err != nil {
 		return pool.SendResult{}, err
 	}
-	if err := r.admits(in.Origin); err != nil {
-		return pool.SendResult{}, err
+	// A persistent agent's message to another is known by the agent that sent it, which the server names.
+	chain := in.Chain
+	if machine, _, _ := pool.SplitID(in.ReplyTo); !pool.IsAgentMachine(machine) {
+		chain = nil
+	}
+	// One it does not take otherwise it may take as the answer to a message it sent, which the update
+	// below checks and crosses off as it queues it.
+	refused := r.admits(in.Origin)
+	if refused != nil && (chain == nil || chain.Answers == "") {
+		return pool.SendResult{}, refused
 	}
 	if strings.TrimSpace(in.Text) == "" {
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
-	j := job{ID: newID(), Text: heading(in, time.Now()) + "\n\n" + in.Text, At: time.Now().UTC()}
+	now := time.Now()
+	j := job{ID: newID(), Text: heading(in, chain, now) + "\n\n" + in.Text, At: now.UTC()}
+	if chain != nil {
+		j.From, j.Ref, j.Hops = in.ReplyTo, chain.Ref, chain.Hops
+	}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()
@@ -327,6 +339,9 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	err := r.e.update(r.org, r.name, func(c *persistent) error {
 		if full = len(c.Pending) >= maxPending; full {
 			return errNoChange
+		}
+		if chain != nil && chain.Answers != "" && !c.answered(chain.Answers, in.ReplyTo, now, r.e.replyWithin()) && refused != nil {
+			return refused
 		}
 		c.Pending = append(c.Pending, j)
 		return nil
@@ -391,6 +406,11 @@ func (r *runner) admits(o *pool.Origin) error {
 	switch {
 	case o.Machine != "" && c.Owner != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
 		return nil
+	case o.Owner != "":
+		// A personal agent speaking for someone is told by who they are, not by their name.
+		if o.Owner == c.Owner {
+			return nil
+		}
 	case o.Person != "" && o.Person == c.OwnerName:
 		return nil
 	case o.Machine == "" && o.Person == "":
@@ -407,9 +427,12 @@ func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
 
 // heading is the line a message to a persistent agent opens with: when it came, who from, and, for an
 // agent, where an answer goes.
-func heading(in pool.LocalSend, now time.Time) string {
+func heading(in pool.LocalSend, chain *pool.AgentChain, now time.Time) string {
 	at := now.UTC().Format("2006-01-02 15:04 MST")
 	switch from := strings.TrimSpace(in.From); {
+	case chain != nil && chain.Hops >= maxHops:
+		return fmt.Sprintf("[%s] From agent %s. Persistent agents may send each other no more messages over this, so do not answer it with message_agent; "+
+			"tell whoever started it what came of it instead.", at, in.ReplyTo)
 	case strings.TrimSpace(in.ReplyTo) != "":
 		return fmt.Sprintf("[%s] From agent %s. To answer it, call message_agent with id %s.", at, in.ReplyTo, in.ReplyTo)
 	case from != "":
