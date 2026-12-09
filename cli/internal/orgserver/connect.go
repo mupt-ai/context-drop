@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -55,6 +56,7 @@ func (s *Server) registerConnect(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/connections/{name}/connect", s.webAPI(person, s.handleWebConnect))
 	mux.HandleFunc("POST /api/connections/{name}/setup", s.webAPI(person, s.handleWebSetup))
 	mux.HandleFunc("POST /api/connections/{name}/items/{item}/connect", s.webAPI(person, s.handleWebConnectItem))
+	mux.HandleFunc("PUT /api/connections/{name}/apps/{app}/icon", s.webAPI(person, s.handleWebAppIcon))
 	mux.HandleFunc("GET "+connectPath, s.console(s.handleConnectDone))
 }
 
@@ -112,6 +114,49 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// appIconMax is the largest icon an owner uploads, in bytes.
+const appIconMax = 4 << 20
+
+// handleWebAppIcon gives one of the org's apps at a connection a new icon, from an owner on the dashboard
+// (extensions.Iconer): on Slack, the org's own app or an agent's bot. Nobody else gets as far as the
+// provider, and the picture is sent on to it, not kept.
+func (s *Server) handleWebAppIcon(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, ok := s.owner(w, r, c, "changes an app's icon")
+	if !ok {
+		return
+	}
+	var iconer extensions.Iconer
+	for _, e := range s.Extensions {
+		if x, ok := e.(extensions.Iconer); ok && e.Name() == r.PathValue("name") {
+			iconer = x
+		}
+	}
+	if iconer == nil {
+		writeError(w, http.StatusNotFound, "not_found", "this server cannot change an app's icon on "+r.PathValue("name"))
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, appIconMax))
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("an icon is at most %d MB", appIconMax>>20))
+		return
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "bad_request", "the icon did not arrive whole")
+		return
+	}
+	if err := iconer.SetIcon(r.Context(), org, r.PathValue("app"), raw); err != nil {
+		var perr *pool.Error
+		if errors.As(err, &perr) {
+			writeError(w, extensions.StatusFor(perr), perr.Code, perr.Message)
+			return
+		}
+		writeError(w, http.StatusBadGateway, "failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // connectGrant is what a state says.

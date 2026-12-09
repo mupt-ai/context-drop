@@ -181,6 +181,8 @@ a { color: inherit; }
 .notice.error { border-color: hsl(var(--destructive) / 0.5); background: hsl(var(--destructive) / 0.1); }
 .notice.warning { border-color: hsl(var(--warning) / 0.4); background: hsl(var(--warning) / 0.1); color: hsl(var(--warning)); }
 .notice.quiet { border-color: hsl(var(--border)); color: hsl(var(--muted-foreground)); }
+/* An icon the provider would not take, with the way to change it there. */
+.notice.icon-error:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .note { font-size: 12px; line-height: 18px; color: hsl(var(--faint)); }
 
 /* A command or link you click to copy. */

@@ -394,7 +394,7 @@ func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup,
 }
 
 func appOf(v BotView) extensions.App {
-	return extensions.App{Name: v.Name, Installed: v.Installed, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL}
+	return extensions.App{Name: v.Name, Installed: v.Installed, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
 }
 
 // AddApp implements extensions.Source: it makes the agent a bot, as `slack bots create` does.
@@ -596,7 +596,7 @@ func (e *Ext) managedInstall(ctx context.Context, org, tok, appID string) error 
 
 func (e *Ext) view(org string, b Bot, link bool) BotView {
 	v := BotView{AppID: b.AppID, Name: b.Name, Agent: b.Agent, Installed: b.TokenSealed != "", Archived: b.Archived, BotUserID: b.BotUserID,
-		SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(b.AppID) + "/general"}
+		SettingsURL: SettingsURL(b.AppID)}
 	if link || !v.Installed {
 		if state, err := extensions.SealState(e.host, time.Now().Add(30*time.Minute), "bot", org, b.AppID); err == nil {
 			v.InstallURL = botAuthorizeURL(b.ClientID, e.redirect(), state)

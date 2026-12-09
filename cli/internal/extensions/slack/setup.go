@@ -218,7 +218,7 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 	}
 	if !p.making {
 		return SetupResult{AppID: kept.AppID, Name: kept.Name, Kept: true, Team: team,
-			SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(kept.AppID) + "/general"}, nil
+			SettingsURL: SettingsURL(kept.AppID)}, nil
 	}
 	name, bring := p.name, p.bring
 	events := base + "/v1/slack/events/" + url.PathEscape(org)
@@ -263,7 +263,7 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 	}
 	e.host.Log().Info("slack app set up", "org", org, "app", app.ID, "brought", bring != "", "by", by)
 	return SetupResult{AppID: app.ID, Name: name, Team: team, InstallURL: link,
-		SettingsURL: "https://api.slack.com/apps/" + url.PathEscape(app.ID) + "/general"}, nil
+		SettingsURL: SettingsURL(app.ID)}, nil
 }
 
 // SetupForm implements extensions.Former: an owner gives the org its own app from the dashboard, with the
@@ -392,7 +392,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 			}
 			fmt.Fprintf(out, "Connected org %s to the Slack workspace %s as %q. Anyone there can now answer agents.\n", m.Org, st.Team, made.Name)
 			if req.App == "" {
-				fmt.Fprintf(out, "Give the app a picture (Slack takes it only by hand): %s → Display Information → App icon\n", made.SettingsURL)
+				fmt.Fprintf(out, "Give the app a picture with Change Icon on the console's Slack page, or at %s → Display Information → App icon\n", made.SettingsURL)
 			}
 			return nil
 		},

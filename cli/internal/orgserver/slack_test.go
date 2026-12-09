@@ -35,6 +35,14 @@ type fakeSlack struct {
 	spent   bool
 	// missing is an app Slack no longer has (deleted on its page): asking for it is refused.
 	missing string
+	// iconError is what apps.icon.set answers, when it refuses.
+	iconError string
+}
+
+// fakeFile is a file uploaded to the fake Slack.
+type fakeFile struct {
+	Name, Type string
+	Data       []byte
 }
 
 type fakeCall struct {
@@ -77,6 +85,18 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range r.PostForm {
 			args[k] = v[0]
 		}
+	} else if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		// An upload: its fields, and each file as its name, type and bytes.
+		_ = r.ParseMultipartForm(8 << 20)
+		for k, v := range r.MultipartForm.Value {
+			args[k] = v[0]
+		}
+		for k, fh := range r.MultipartForm.File {
+			f, _ := fh[0].Open()
+			data, _ := io.ReadAll(f)
+			f.Close()
+			args[k] = fakeFile{Name: fh[0].Filename, Type: fh[0].Header.Get("Content-Type"), Data: data}
+		}
 	} else if r.Method == http.MethodPost {
 		_ = json.NewDecoder(r.Body).Decode(&args)
 	}
@@ -87,8 +107,13 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, fakeCall{method, args, r.Header.Get("Authorization")})
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
-	revoked, spent, missing := f.revoked, f.spent, f.missing
-	if strings.HasPrefix(method, "apps.manifest.") && revoked != "" && r.Header.Get("Authorization") == "Bearer "+revoked {
+	revoked, spent, missing, iconError := f.revoked, f.spent, f.missing, f.iconError
+	if method == "apps.icon.set" && iconError != "" {
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": iconError})
+		return
+	}
+	if (strings.HasPrefix(method, "apps.manifest.") || method == "apps.icon.set") && revoked != "" && r.Header.Get("Authorization") == "Bearer "+revoked {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "token_revoked"})
 		return
