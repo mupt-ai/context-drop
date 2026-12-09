@@ -552,7 +552,7 @@ func TestAnAgentsBotAskedByNameWithoutATagIsHeard(t *testing.T) {
 		"context-dropper can you see this",
 		"&gt; context-drop can you see this",
 		"did context-drop can you see this",
-		"\u0441ontext-drop can you see this", // a Cyrillic с
+		"\u0441ontext-drop can you see this", // a Cyrillic es, U+0441
 		"lunch?",
 	}
 	for i, text := range only {
@@ -601,7 +601,7 @@ func TestAnAgentsBotAskedByNameWithoutATagIsHeard(t *testing.T) {
 			}
 		}
 	}
-	if want := map[string]int{"bot.heard": 1, "bot.below_threshold": len(only) + 1}; !maps.Equal(counted, want) {
+	if want := map[string]int{"bot.heard_by_name": 1, "bot.below_threshold": len(only) + 1}; !maps.Equal(counted, want) {
 		t.Fatalf("counted %v, want %v", counted, want)
 	}
 }

@@ -33,10 +33,10 @@ func TestAMessageAsksABotByNameOnlyWhenItOpensByAskingIt(t *testing.T) {
 		{"context-drop", "\"context-drop can you see this\"", false},
 		{"context-drop", "I asked context-drop can you see this", false},
 		{"context-drop", "hey there context-drop can you see this", false},
-		{"context-drop", "сontext-drop can you see this", false}, // a Cyrillic с
-		{"context-drop", "Kontext-drop can you see this", false}, // no Kelvin sign for k either
-		{"Kit", "Kit can you see this", false},
-		{"Al", "al can you see this", false}, // too short to tell from a sentence
+		{"context-drop", "\u0441ontext-drop can you see this", false}, // a Cyrillic es, U+0441
+		{"context-drop", "\u212aontext-drop can you see this", false}, // nor the Kelvin sign, U+212A, for K
+		{"Kit", "\u212ait can you see this", false},                   // nor for a name that opens with k
+		{"Al", "al can you see this", false},                          // too short to tell from a sentence
 		{"", "can you see this", false},
 	} {
 		if got := asksByName(tc.text, tc.name); got != tc.asks {

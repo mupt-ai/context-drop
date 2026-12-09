@@ -146,6 +146,10 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 				e.count(org, via, notDelivered)
 				return
 			}
+			if byName {
+				e.count(org, via, heardByName)
+				return
+			}
 			e.count(org, via, heardIt)
 		}()
 	}
@@ -168,6 +172,7 @@ const (
 // What came of a channel message, for one agent that might have heard it.
 const (
 	heardIt           = "heard"
+	heardByName       = "heard_by_name" // asked by name, so the model was not asked
 	notBotInstalled   = "bot_not_installed"
 	notSubtype        = "subtype"
 	notThreadFollowed = "thread_not_followed"
