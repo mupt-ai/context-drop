@@ -27,6 +27,14 @@ const (
 
 func (m Meter) valid() bool { return m == Model || m == Sandbox }
 
+// most is the most one call may cost on the meter: a month's most. A cost past it is a wrong report.
+func (m Meter) most() int64 {
+	if m == Model {
+		return MaxMicros
+	}
+	return MaxSeconds
+}
+
 // Policy is what the server's operator lets one org spend each calendar month (UTC).
 type Policy struct {
 	// Enabled lets the org's persistent agents use what the server pays for. Off, every hold is refused.
@@ -50,8 +58,15 @@ const MaxSeconds = 365 * 24 * 3600
 // MaxOpen is the most calls or computers a policy may allow open at once.
 const MaxOpen = 1000
 
-// check reports what is wrong with a policy, if anything.
+// check reports what is wrong with a policy, if anything, as an ErrBadPolicy.
 func (p Policy) check() error {
+	if err := p.problem(); err != nil {
+		return fmt.Errorf("%w: %v", ErrBadPolicy, err)
+	}
+	return nil
+}
+
+func (p Policy) problem() error {
 	switch {
 	case p.ModelMicros < 0 || p.SandboxSeconds < 0 || p.MaxCalls < 0 || p.MaxSandboxes < 0:
 		return errors.New("a policy's limits are not negative")
@@ -75,6 +90,8 @@ func (p Policy) limits(m Meter) (capacity int64, open int) {
 
 // Why a hold or a change is refused. Each is wrapped with the numbers behind it.
 var (
+	// ErrBadPolicy is a policy whose limits can't be.
+	ErrBadPolicy = errors.New("not a policy")
 	// ErrNotEnabled is an org the operator has not let spend, or has stopped.
 	ErrNotEnabled = errors.New("this org has no managed model or computers")
 	// ErrOverCap is a hold that would put the org over its cap for the month.

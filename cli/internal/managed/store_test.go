@@ -208,6 +208,11 @@ func TestSettlingTwiceCountsOnce(t *testing.T) {
 		if err := s.Settle(ctx, "acme", Model, "b", 1<<62, "rb"); err == nil {
 			t.Fatal("settled a call at an impossible cost")
 		}
+		must(t, s.Hold(ctx, "acme", Sandbox, "box", 10))
+		if err := s.Settle(ctx, "acme", Sandbox, "box", MaxSeconds+1, "rbox"); err == nil {
+			t.Fatal("settled a computer at more time than a month's most")
+		}
+		must(t, s.Cancel(ctx, "acme", "box"))
 		must(t, s.Cancel(ctx, "acme", "b")) // and it is still open
 		if err := s.Settle(ctx, "acme", Sandbox, "a", 7, "ra"); !errors.Is(err, ErrConflict) {
 			t.Fatalf("settled on another meter: %v", err)
@@ -391,7 +396,7 @@ func TestALedgerItCannotReadRefusesEveryHold(t *testing.T) {
 func TestAPolicyMayNotGoPastItsBounds(t *testing.T) {
 	stores(t, func(t *testing.T, s *Store, _ *clock) {
 		for _, p := range []Policy{{ModelMicros: -1}, {MaxCalls: -1}, {ModelMicros: MaxMicros + 1}, {SandboxSeconds: MaxSeconds + 1}, {MaxSandboxes: MaxOpen + 1}} {
-			if err := s.SetPolicy(ctx, "acme", p, "operator"); err == nil {
+			if err := s.SetPolicy(ctx, "acme", p, "operator"); !errors.Is(err, ErrBadPolicy) {
 				t.Errorf("set %+v", p)
 			}
 		}

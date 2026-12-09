@@ -3,6 +3,7 @@ package managed
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -50,8 +51,11 @@ func Admin(s *Store, token string, hasOrg func(org string) bool) http.Handler {
 			fail(w, http.StatusBadRequest, "bad_request", "say who is setting the policy, in by")
 			return
 		}
-		if err := s.SetPolicy(r.Context(), r.PathValue("org"), *in.Policy, by); err != nil {
+		if err := s.SetPolicy(r.Context(), r.PathValue("org"), *in.Policy, by); errors.Is(err, ErrBadPolicy) {
 			fail(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		} else if err != nil {
+			fail(w, http.StatusInternalServerError, "failed", err.Error())
 			return
 		}
 		s.report(w, r, r.PathValue("org"))

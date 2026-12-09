@@ -231,9 +231,12 @@ func setState(tx *db.Tx, org, id, state string, cost int64, ref string) error {
 // when the cost is the same, and refused with ErrConflict when not. Settling is recorded whatever the
 // org's policy now says: what was spent was spent.
 func (s *Store) Settle(ctx context.Context, org string, m Meter, id string, cost int64, ref string) error {
-	if cost < 0 || cost > MaxMicros {
+	if !m.valid() {
+		return fmt.Errorf("no meter named %q", m)
+	}
+	if cost < 0 || cost > m.most() {
 		// One call costing more than a month's most is a wrong report; refused, the hold stays as it was.
-		return fmt.Errorf("a call costs between 0 and %d", int64(MaxMicros))
+		return fmt.Errorf("a %s call costs between 0 and %d", m, m.most())
 	}
 	return s.change(ctx, org, id, func(tx *db.Tx, h hold) error {
 		if h.meter != m {

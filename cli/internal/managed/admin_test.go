@@ -39,7 +39,7 @@ func call(t *testing.T, srv *httptest.Server, method, org, token, body string) (
 	return res.StatusCode, out
 }
 
-const pilotBody = `{"policy": {"enabled": true, "model_micros": 100, "sandbox_seconds": 60, "max_calls": 2, "max_sandboxes": 1}, "by": "avyay"}`
+const pilotBody = `{"policy": {"enabled": true, "model_micros": 100, "sandbox_seconds": 60, "max_calls": 2, "max_sandboxes": 1}, "by": "alex"}`
 
 func TestOnlyTheOperatorSetsAPolicy(t *testing.T) {
 	s, srv := adminServer(t, "admin-secret")
@@ -66,7 +66,7 @@ func TestThePolicyIsForAnOrgTheServerHas(t *testing.T) {
 	if _, found, _ := s.Policy(ctx, "initech"); found {
 		t.Fatal("a policy is waiting for an org made later under the name")
 	}
-	for _, body := range []string{`{"by": "avyay"}`, `{"policy": {"enabled": true}}`, `{"policy": {"enabled": true, "max_agents": 3}, "by": "avyay"}`, `{"policy": {"model_micros": -5}, "by": "avyay"}`} {
+	for _, body := range []string{`{"by": "alex"}`, `{"policy": {"enabled": true}}`, `{"policy": {"enabled": true, "max_agents": 3}, "by": "alex"}`, `{"policy": {"model_micros": -5}, "by": "alex"}`} {
 		if status, _ := call(t, srv, http.MethodPut, "acme", "admin-secret", body); status != http.StatusBadRequest {
 			t.Errorf("%s: %d", body, status)
 		}
@@ -96,5 +96,13 @@ func TestTheOperatorSeesWhatAnOrgHasSpent(t *testing.T) {
 	// Another org sees none of it.
 	if status, _ := call(t, srv, http.MethodGet, "globex", "admin-secret", ""); status != http.StatusNotFound {
 		t.Fatalf("globex: %d", status)
+	}
+}
+
+func TestAPolicyTheStoreCouldNotKeepIsTheServersFailure(t *testing.T) {
+	s, srv := adminServer(t, "admin-secret")
+	s.db.Close()
+	if status, _ := call(t, srv, http.MethodPut, "acme", "admin-secret", pilotBody); status != http.StatusInternalServerError {
+		t.Fatalf("a policy the database did not take: %d", status)
 	}
 }
