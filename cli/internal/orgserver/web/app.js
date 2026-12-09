@@ -392,7 +392,7 @@ function agentRow(a, depth) {
   const harness = el("span", { class: "agent-harness", "aria-hidden": "true" }, agentLogo(a.kind));
   const name = a.agent_type || a.name || "";
   const cells = {
-    id: copyCell(a.id + " id", a.id, a.id, "id"),
+    id: copyCell(a.id + " id", a.id, shownID(a), "id"),
     folder: a.cwd ? copyCell(a.id + " folder", a.cwd, shortPath(a.cwd)) : null,
     name: name ? copyCell(a.id + " name", name) : null,
   };
@@ -412,6 +412,26 @@ function agentRow(a, depth) {
     el("td", { class: "path", title: a.cwd }, cells.folder || shortPath(a.cwd)),
     el("td", { class: "agent-name", title: a.name || "" }, cells.name),
   );
+}
+
+// shownID is an agent's ID with its machine apart, which a phone leaves out: the group's heading names it.
+function shownID(a) {
+  const prefix = a.machine + "/";
+  if (!a.machine || !a.id.startsWith(prefix)) return a.id;
+  return [el("span", { class: "id-machine" }, prefix), a.id.slice(prefix.length)];
+}
+
+// agentBrief heads an open agent's messages on a phone, where the row has room for little: its whole ID
+// with a button to copy it, and its folder.
+function agentBrief(id) {
+  const a = state.agents.find((x) => x.id === id);
+  const shown = el("span", { class: "id" }, id);
+  const copy = el("button", { type: "button", class: "btn ghost sm", onclick: (e) => {
+    e.stopPropagation();
+    copyText(id, shown, (on) => { copy.textContent = on ? "Copied" : "Copy ID"; });
+  } }, "Copy ID");
+  return el("div", { class: "agent-brief" },
+    el("div", { class: "agent-brief-text" }, shown, a?.cwd ? el("span", { class: "path" }, shortPath(a.cwd)) : null), copy);
 }
 
 // fromMark marks an agent started from another machine; its details say from where.
@@ -1314,7 +1334,7 @@ function toggleAgent(id) {
     entriesGlide(box, box.offsetHeight, 0).finished.catch(() => {}).then(done);
     return;
   }
-  const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "agent-details" },
+  const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "agent-details" }, agentBrief(id),
     el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
   open.set(id, fresh);
   renderAgents();

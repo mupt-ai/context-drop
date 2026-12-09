@@ -713,3 +713,34 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 #mod-detail .actions { display: flex; gap: 8px; margin-top: 12px; }
 #mod-detail .page-head .actions { margin-top: 0; }
 .form-error { margin-top: 8px; font-size: 13px; color: hsl(var(--destructive)); }
+
+/* ———— Phones: the Agents page and the controls a thumb presses. ———— */
+/* An open agent's ID, folder and a button to copy the ID, which a phone's row has no room for. */
+.agent-brief { display: none; }
+/* A narrow window hides some of the Agents columns. An open agent's messages span all six, so a hidden
+   column stays in the table at no width, rather than leaving it, where it would take a share of the row. */
+@media (max-width: 860px) {
+  .agents thead th:is(:nth-child(3), :nth-child(6)), .agents tr.agent td:is(:nth-child(3), :nth-child(6)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
+  .agent-brief { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 12px 14px; border-bottom: 1px solid hsl(var(--border)); }
+  .agent-brief-text { display: grid; gap: 2px; min-width: 0; }
+  .agent-brief .id, .agent-brief .path { overflow-wrap: anywhere; }
+  .agent-brief .btn { flex: none; height: 32px; margin: 0; }
+  .agent-filter .input, .side-head .input { font-size: 16px; }
+}
+@media (max-width: 560px) {
+  .agents thead th:is(:nth-child(n+3)), .agents tr.agent td:is(:nth-child(n+3)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
+  /* A row under its machine's heading needs only what tells it from the others there. */
+  .id-machine { display: none; }
+  .person-line { flex-wrap: wrap; column-gap: 6px; row-gap: 2px; }
+}
+/* Where nothing hovers, pressing an agent's ID opens it like the rest of its row; the ID is copied from
+   the open agent's own button. */
+@media (hover: none) {
+  .agent-id .copy-cell { pointer-events: none; }
+}
+/* Small buttons keep their look and take a 44px press around it. */
+@media (pointer: coarse) {
+  .icon-btn.sm:not(.code-copy), .help button, .back, .link-btn { position: relative; }
+  .agent-brief .btn { height: 44px; }
+  .icon-btn.sm::before, .help button::before, .back::before, .link-btn::before { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+}
