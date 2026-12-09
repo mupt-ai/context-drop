@@ -196,9 +196,14 @@ func hostOf(credential string) string {
 }
 
 // hosts reports whether a call made with auth, its Authorization header, is the persistent agent's own: made with
-// the credential its server gave the worker. One saved before Host was has none to check.
+// the credential its server gave the worker. One not yet served has no worker, and takes no call: what calls is a
+// worker of another, such as a removed agent of its name. Only one made before agents had sessions of their own,
+// still served by a server from then, has none to check.
 func (c persistent) hosts(auth string) bool {
-	return c.Host == "" || subtle.ConstantTimeCompare([]byte(c.Host), []byte(hostOf(auth))) == 1
+	if c.Host == "" {
+		return c.Session == ""
+	}
+	return subtle.ConstantTimeCompare([]byte(c.Host), []byte(hostOf(auth))) == 1
 }
 
 // newSession makes a persistent agent's session.

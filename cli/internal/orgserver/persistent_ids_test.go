@@ -110,20 +110,26 @@ func TestAWorkerActsOnlyAsThePersistentAgentItRunsFor(t *testing.T) {
 	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
 		t.Fatalf("the worker's call as the persistent agent: %v", err)
 	}
-	// Another hosting is the agent's now.
-	var st map[string]map[string]map[string]any
-	err := o.server.store.UpdateExtension(ctx, "agents", "acme", &st, func() error {
-		st["agents"]["ops"]["host"] = "another hosting's"
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := as.Post(ctx, "agents/tool", tool, nil); code(err) != "not_found" {
-		t.Fatalf("a tool call with an earlier hosting's credential: %v, want not_found", err)
-	}
-	if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0}, nil); code(err) != "not_found" {
-		t.Fatalf("opening the log with an earlier hosting's credential: %v, want not_found", err)
+	// Another hosting is the agent's now; or none yet, as for one just made under the name of one removed.
+	for _, host := range []any{"another hosting's", nil} {
+		var st map[string]map[string]map[string]any
+		err := o.server.store.UpdateExtension(ctx, "agents", "acme", &st, func() error {
+			if host == nil {
+				delete(st["agents"]["ops"], "host")
+			} else {
+				st["agents"]["ops"]["host"] = host
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := as.Post(ctx, "agents/tool", tool, nil); code(err) != "not_found" {
+			t.Fatalf("a tool call with an earlier hosting's credential, the agent's host %v: %v, want not_found", host, err)
+		}
+		if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0}, nil); code(err) != "not_found" {
+			t.Fatalf("opening the log with an earlier hosting's credential, the agent's host %v: %v, want not_found", host, err)
+		}
 	}
 }
 
