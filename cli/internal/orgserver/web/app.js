@@ -2085,20 +2085,23 @@ function iconButton(kind, app, link, where, error) {
   const words = "Change Icon";
   const button = el("button", { type: "button", class: "btn outline sm" }, words);
   const path = inOrg("connections/" + encodeURIComponent(kind) + "/apps/" + encodeURIComponent(app) + "/icon");
+  let changed = 0; // the timer that puts the words back after "Icon Changed"
   button.addEventListener("click", () => pickPhoto(button, (picture) => working(button, async () => {
+    clearTimeout(changed);
+    button.replaceChildren(words);
     error.hidden = true;
     try {
       await sendPhoto(path, await picture());
     } catch (e) {
       const why = e.message.replace(/\.?$/, ".");
       const byHand = e.code === "refused" && link;
-      error.replaceChildren(el("span", {}, byHand ? why + " Change it on the app's page in " + where + " instead." : why),
-        byHand ? el("a", { class: "btn outline sm", href: link, target: "_blank", rel: "noopener noreferrer" }, "Change Icon in " + where, icon("out")) : null);
+      error.replaceChildren(el("span", {}, byHand ? why + " Change it on the app's page in " + where + " instead." : why));
+      if (byHand) error.append(el("a", { class: "btn outline sm", href: link, target: "_blank", rel: "noopener noreferrer" }, "Change Icon in " + where, icon("out")));
       error.hidden = false;
       return;
     }
     button.replaceChildren(icon("check"), "Icon Changed");
-    setTimeout(() => button.replaceChildren(words), 4000);
+    changed = setTimeout(() => button.replaceChildren(words), 4000);
   }), false, ICON_SIDES));
   return button;
 }
