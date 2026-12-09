@@ -265,14 +265,9 @@ type LocalSend struct {
 	Chain *AgentChain `json:"chain,omitempty"`
 }
 
-// AgentChain is a message between two of an org's persistent agents: what names it, the message it
-// answers, and how many such messages led to it. The server works all of it out from the message the
-// sender is working on; nothing the sender writes sets it.
+// AgentChain is a message between two of an org's persistent agents. The server works it out from the
+// message the sender is working on; nothing the sender writes sets it.
 type AgentChain struct {
-	// Ref names this message, so that its answer can name it.
-	Ref string `json:"ref"`
-	// Answers is the Ref of the message from the recipient that this one answers, if it answers one.
-	Answers string `json:"answers,omitempty"`
 	// Hops counts the messages between persistent agents that led to this one, this one included.
 	Hops int `json:"hops"`
 }

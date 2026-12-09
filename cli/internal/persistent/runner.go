@@ -310,16 +310,13 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if err := r.mine(in.ID); err != nil {
 		return pool.SendResult{}, err
 	}
+	if err := r.admits(in.Origin); err != nil {
+		return pool.SendResult{}, err
+	}
 	// A persistent agent's message to another is known by the agent that sent it, which the server names.
 	chain := in.Chain
 	if machine, _, _ := pool.SplitID(in.ReplyTo); !pool.IsAgentMachine(machine) {
 		chain = nil
-	}
-	// One it does not take otherwise it may take as the answer to a message it sent, which the update
-	// below checks and crosses off as it queues it.
-	refused := r.admits(in.Origin)
-	if refused != nil && (chain == nil || chain.Answers == "") {
-		return pool.SendResult{}, refused
 	}
 	if strings.TrimSpace(in.Text) == "" {
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
@@ -327,7 +324,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	now := time.Now()
 	j := job{ID: newID(), Text: heading(in, chain, now) + "\n\n" + in.Text, At: now.UTC()}
 	if chain != nil {
-		j.From, j.Ref, j.Hops = in.ReplyTo, chain.Ref, chain.Hops
+		j.Hops = chain.Hops
 	}
 	r.mu.Lock()
 	if !r.hosting {
@@ -339,9 +336,6 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	err := r.e.update(r.org, r.name, func(c *persistent) error {
 		if full = len(c.Pending) >= maxPending; full {
 			return errNoChange
-		}
-		if chain != nil && chain.Answers != "" && !c.answered(chain.Answers, in.ReplyTo, now, r.e.replyWithin()) && refused != nil {
-			return refused
 		}
 		c.Pending = append(c.Pending, j)
 		return nil

@@ -109,7 +109,7 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 
 A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
 
-`message_agent` reaches the org's other persistent agents too, by ID or by name (`message_agent("ops", …)`), whichever machines the sender was given, unless it was named the machines it messages. One that hears only its person takes from another persistent agent only the answer to a message it sent: that agent's first answer, within a day. Persistent agents send each other at most four messages over one request, two round trips, and the fourth tells its recipient not to answer; a message from a person or a machine's agent starts the count again. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
+`message_agent` reaches the org's other persistent agents too, by ID or by name (`message_agent("ops", …)`), whichever machines the sender was given, unless it was named the machines it messages. Each takes or refuses the message as it would anyone's: one that hears only its person takes none, not even an answer to a message it sent. Persistent agents send each other at most four messages over one request, two round trips, and the fourth tells its recipient not to answer; a message from a person or a machine's agent starts the count again. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
 
 ## Starting agents
 

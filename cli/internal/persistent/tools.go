@@ -159,11 +159,13 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	return "", fmt.Errorf("no tool named %s", in.Tool)
 }
 
-// messagePeer sends another of the org's persistent agents a message. Everything about it but the text
-// comes from the message the sender is working on: how many messages between persistent agents led to
-// it, which ends the exchange at maxHops, and whether it answers the one the recipient sent, which a
-// recipient that hears only its person takes once (runner.admits). The sender learns nothing of a
-// recipient that does not take its messages, not even that it is there.
+// messagePeer sends another of the org's persistent agents a message, which it takes or refuses by its
+// own rules (runner.admits). How many messages between persistent agents led to it comes from the message
+// the sender is working on, and ends the exchange at maxHops. The sender learns nothing of a recipient
+// that does not take its messages, not even that it is there.
+//
+// A recipient that hears only its person does not take another persistent agent's answer either: that
+// needs the answer bound to the message it answers, by the turn the worker names for each tool call.
 func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, text string) (string, error) {
 	if id == AgentID(org, ch.Name) {
 		return "", errors.New("that is you")
@@ -171,48 +173,28 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, te
 	if len(text) > maxPeerText {
 		return "", fmt.Errorf("the message is %d bytes, and one to a persistent agent may be %d at most", len(text), maxPeerText)
 	}
-	chain := &pool.AgentChain{Ref: newID(), Hops: 1}
+	chain := &pool.AgentChain{Hops: 1}
 	if len(ch.Pending) > 0 {
-		cur := ch.Pending[0]
-		chain.Hops = cur.Hops + 1
-		if cur.From == id {
-			chain.Answers = cur.Ref
-		}
+		chain.Hops = ch.Pending[0].Hops + 1
 	}
 	if chain.Hops > maxHops {
 		return "", fmt.Errorf("persistent agents have sent each other %d messages over this already, which is the most they may: "+
 			"tell whoever started it what came of it instead", maxHops)
 	}
-	// Noted before it is sent, so an answer that comes at once finds it.
-	await := chain.Hops < maxHops
-	if await {
-		if err := e.update(org, ch.Name, func(c *persistent) error {
-			c.await(chain.Ref, id, time.Now(), e.replyWithin())
-			return nil
-		}); err != nil {
-			return "", err
-		}
-	}
 	tc := e.toolCaller(org, ch)
 	tc.Chain = chain
 	args, _ := json.Marshal(map[string]any{"id": id, "text": text})
 	if _, err := e.host.CallTool(ctx, org, tc, "send_to_agent", args); err != nil {
-		if await {
-			_ = e.update(org, ch.Name, func(c *persistent) error {
-				c.answered(chain.Ref, id, time.Now(), 0)
-				return nil
-			})
-		}
 		var perr *pool.Error
 		if errors.As(err, &perr) && (perr.Code == "forbidden" || perr.Code == "not_found" || perr.Code == "offline") {
 			return "", fmt.Errorf("%s did not take the message: no persistent agent by that name takes messages from you, or it is not running right now", id)
 		}
 		return "", err
 	}
-	if !await {
+	if chain.Hops == maxHops {
 		return "Delivered to " + id + ". That was the last message persistent agents may send each other over this, so no answer will come.", nil
 	}
-	return "Delivered to " + id + ". What it sends back comes to you as a message.", nil
+	return "Delivered to " + id + ". What it sends back comes to you as a message, if it takes messages from it.", nil
 }
 
 // toolCaller is a persistent agent as the org's tools know it: the machines it was given, whom it speaks for, and

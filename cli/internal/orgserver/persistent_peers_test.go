@@ -10,8 +10,8 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// One persistent agent messages another with message_agent, and hears its answer as a message. These run on the
-// stand-in worker, which answers every message from an agent with message_agent.
+// One persistent agent messages another with message_agent. These run on the stand-in worker, which answers
+// every message from an agent with message_agent.
 
 // tell hands a persistent agent a message from c's machine.
 func tell(t *testing.T, c pool.Client, agent, text string) {
@@ -57,24 +57,39 @@ func holds(t *testing.T, c pool.Client, agent, text string) bool {
 	return false
 }
 
-// Ada's own agent hears only Ada. Asked to, it messages the org's agent by name, and that agent's answer
-// reaches it as the answer to its message. Two round trips later neither may send the other more.
-func TestPersistentAgentsAnswerEachOtherForTwoRoundTripsAtMost(t *testing.T) {
+// Ada's own agent, kept to her machines, messages the org's agent by name. Its answer does not reach Ada's
+// agent, which hears only Ada: nothing yet binds an answer to the message it answers.
+func TestAPersonalPersistentAgentMessagesTheOrgsPersistentAgent(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	ops := o.ops(t)
 	ada := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
 	tell(t, o.c, ada, "tell ops: is the deploy done?")
-
 	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+ada+".") {
 		t.Fatalf("ops was told %q, want it from Ada's agent", got)
 	}
-	said(t, o.c, ada, "you said: is the deploy done?")
-	said(t, o.c, ops, "you said: you said: is the deploy done?")
-	if got := said(t, o.c, ada, "you said: you said: you said: is the deploy done?"); !strings.Contains(got, "do not answer it with message_agent") {
+	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
+		t.Fatalf("ops answering Ada's agent: %q, want it refused", got)
+	}
+	if holds(t, o.c, ada, "you said:") {
+		t.Fatal("Ada's agent took ops's answer")
+	}
+}
+
+// Two of the org's persistent agents answer each other for two round trips, and then neither may send the
+// other more.
+func TestPersistentAgentsSendEachOtherFourMessagesAtMost(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	qa := o.create(t, o.c, persistent.Settings{Name: "qa"})
+	tell(t, o.c, qa, "tell ops: ping")
+	said(t, o.c, ops, "ping")
+	said(t, o.c, qa, "you said: ping")
+	said(t, o.c, ops, "you said: you said: ping")
+	if got := said(t, o.c, qa, "you said: you said: you said: ping"); !strings.Contains(got, "do not answer it with message_agent") {
 		t.Fatalf("the fourth message came as %q, want it to say it is the last", got)
 	}
-	if got := said(t, o.c, ada, "tool message_agent: refused:"); !strings.Contains(got, "sent each other 4 messages") {
+	if got := said(t, o.c, qa, "tool message_agent: refused:"); !strings.Contains(got, "sent each other 4 messages") {
 		t.Fatalf("a fifth message: %q, want it refused", got)
 	}
 	if holds(t, o.c, ops, "you said: you said: you said: you said:") {
@@ -82,9 +97,8 @@ func TestPersistentAgentsAnswerEachOtherForTwoRoundTripsAtMost(t *testing.T) {
 	}
 }
 
-// A persistent agent that hears only its person takes from another persistent agent only the answer to a
-// message it sent. The sender is told the same whether the other refused it, is not there, or is in
-// another org.
+// A persistent agent that hears only its person takes no message from another persistent agent. The sender
+// is told the same whether the other refused it, is not there, or is in another org.
 func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
@@ -92,7 +106,6 @@ func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *te
 	ada := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
 	bob := o.create(t, desk, persistent.Settings{Name: "bob", Personal: true})
 
-	// The org's agent writing to Ada's out of the blue answers nothing it sent.
 	tell(t, o.c, ops, "tell ada: are you free?")
 	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
 		t.Fatalf("ops messaging Ada's agent: %q, want it refused", got)
@@ -114,22 +127,5 @@ func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *te
 	}
 	if holds(t, o.c, ada, "are you free?") || holds(t, desk, bob, "From agent "+ada) {
 		t.Fatal("a refused message was delivered")
-	}
-}
-
-// An answer that comes after the time for it is refused.
-func TestALateAnswerFromAPersistentAgentIsRefused(t *testing.T) {
-	ext := newAgents(t, "")
-	ext.ReplyWithin = time.Nanosecond
-	o := staffedOrg(t, ext)
-	o.people(t)
-	ops := o.ops(t)
-	ada := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
-	tell(t, o.c, ada, "tell ops: status?")
-	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
-		t.Fatalf("ops answering late: %q, want it refused", got)
-	}
-	if holds(t, o.c, ada, "you said: status?") {
-		t.Fatal("the late answer was delivered")
 	}
 }

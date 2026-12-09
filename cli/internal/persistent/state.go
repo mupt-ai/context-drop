@@ -80,42 +80,6 @@ type persistent struct {
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
 	// middle of one leaves it for the next to pick up. The first is the one it is working on.
 	Pending []job `json:"pending,omitempty"`
-	// Awaiting are the messages it sent other persistent agents that each may still answer once, though
-	// it hears only its person (see runner.admits).
-	Awaiting []awaited `json:"awaiting,omitempty"`
-}
-
-// awaited is a message a persistent agent sent another, which that one may answer once.
-type awaited struct {
-	// Ref is the message's pool.AgentChain.Ref, and Agent the persistent agent it went to.
-	Ref   string    `json:"ref"`
-	Agent string    `json:"agent"`
-	At    time.Time `json:"at"`
-}
-
-// maxAwaiting is how many unanswered messages to other persistent agents one keeps; the oldest go first.
-const maxAwaiting = 50
-
-// await notes a message sent to another persistent agent, which it may answer within ttl, and forgets
-// the ones whose time is up.
-func (c *persistent) await(ref, agent string, now time.Time, ttl time.Duration) {
-	c.Awaiting = slices.DeleteFunc(c.Awaiting, func(a awaited) bool { return now.Sub(a.At) > ttl })
-	c.Awaiting = append(c.Awaiting, awaited{Ref: ref, Agent: agent, At: now})
-	if len(c.Awaiting) > maxAwaiting {
-		c.Awaiting = c.Awaiting[len(c.Awaiting)-maxAwaiting:]
-	}
-}
-
-// answered takes the message an answer from agent names, if it is one this persistent agent sent that
-// agent and the answer is within ttl of it. It reports whether it was: each is answered once.
-func (c *persistent) answered(ref, agent string, now time.Time, ttl time.Duration) bool {
-	i := slices.IndexFunc(c.Awaiting, func(a awaited) bool { return ref != "" && a.Ref == ref && a.Agent == agent })
-	if i < 0 {
-		return false
-	}
-	fresh := now.Sub(c.Awaiting[i].At) <= ttl
-	c.Awaiting = slices.Delete(c.Awaiting, i, i+1)
-	return fresh
 }
 
 // maxHops is the most messages one request sets going between persistent agents: two round trips. A
@@ -135,11 +99,9 @@ type job struct {
 	At   time.Time `json:"at"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
-	// From is the persistent agent that sent it, Ref its pool.AgentChain.Ref, and Hops how many messages
-	// between persistent agents led to it, it included; none of them for any other message.
-	From string `json:"from,omitempty"`
-	Ref  string `json:"ref,omitempty"`
-	Hops int    `json:"hops,omitempty"`
+	// Hops is how many messages between persistent agents led to it, it included; none for any other
+	// message.
+	Hops int `json:"hops,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server
