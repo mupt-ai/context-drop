@@ -36,9 +36,17 @@ export interface Server {
 	token: string;
 }
 
+/** An image a message came with: base64 bytes, and their type as the server read it from them. */
+export interface Image {
+	data: string;
+	mime_type: string;
+	name?: string;
+}
+
 export interface TurnRequest extends Agent, Server {
 	id: string;
 	text: string;
+	images?: Image[];
 	model: Model;
 	key: string;
 	system?: string;

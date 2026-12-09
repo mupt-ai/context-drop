@@ -106,7 +106,7 @@ func TestABotCanUseAnAppTheOrgAlreadyHasAndLeavesItOnDelete(t *testing.T) {
 	}
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Maya", Agent: "cc-00000001", App: "A0BROUGHT",
 		ClientID: "their-cid", ClientSecret: "their-csecret", SigningSecret: "their-signing"}).Bots[0]
-	if made.AppID != "A0BROUGHT" || !strings.Contains(made.InstallURL, "client_id=their-cid") {
+	if made.AppID != "A0BROUGHT" || approvalOf(t, made.InstallURL).Query().Get("client_id") != "their-cid" {
 		t.Fatalf("made %+v", made)
 	}
 	if n := len(fs.called("apps.manifest.create")); n != 1 { // the org's app, not the bot's

@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -38,9 +39,26 @@ type fakeSlack struct {
 	missing string
 	// iconError is what apps.icon.set answers, when it refuses.
 	iconError string
+	// avatar is what Slack's file host gives for a bot's picture; nil gives bytes that name it.
+	avatar []byte
 	// invited are the channels agents' own bots were invited to: conversations.info says a bot is a
 	// member of those, and the org's app of none.
 	invited []string
+	// files are what files.info says of each file, by ID; downloads are what each path under /files-pri/
+	// answers. A token in noFiles may not read files (it lacks files:read).
+	files     map[string]map[string]any
+	downloads map[string]fakeDownload
+	noFiles   string
+	// granted is the scope an install grants, as oauth.v2.access lists it: by default with files:read, as bots
+	// now ask for it; set, the grant of a bot made before they did.
+	granted string
+}
+
+// fakeDownload is what Slack's file host answers for one file: its bytes, or a status and where it redirects.
+type fakeDownload struct {
+	Status   int
+	Location string
+	Body     []byte
 }
 
 // fakeFile is a file uploaded to the fake Slack.
@@ -81,7 +99,34 @@ func (f *fakeSlack) called(method string) []map[string]any {
 }
 
 func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if pic, ok := strings.CutPrefix(r.URL.Path, "/avatars/"); ok {
+		// Slack's file host, for a bot's picture: its bytes name it.
+		w.Header().Set("Content-Type", "image/png")
+		f.mu.Lock()
+		avatar := f.avatar
+		f.mu.Unlock()
+		if avatar == nil {
+			avatar = []byte("png " + pic)
+		}
+		_, _ = w.Write(avatar)
+		return
+	}
 	method := strings.TrimPrefix(r.URL.Path, "/")
+	if strings.HasPrefix(method, "files-pri/") {
+		f.mu.Lock()
+		f.calls = append(f.calls, fakeCall{Method: method, Auth: r.Header.Get("Authorization")})
+		d, ok := f.downloads[method]
+		f.mu.Unlock()
+		switch {
+		case !ok:
+			http.NotFound(w, r)
+		case d.Location != "":
+			http.Redirect(w, r, d.Location, d.Status)
+		default:
+			_, _ = w.Write(d.Body)
+		}
+		return
+	}
 	args := map[string]any{}
 	form := r.Method == http.MethodPost && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
 	if form {
@@ -138,6 +183,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "users.list":
 		out = map[string]any{"members": []any{user, map[string]any{"id": "U0000BOB", "name": "bob"}}}
 	case "users.info":
+		if args["user"] == "U0000BOT" {
+			// A bot's picture changes with each icon Slack takes.
+			out = map[string]any{"user": map[string]any{"id": "U0000BOT", "is_bot": true,
+				"profile": map[string]any{"image_72": fmt.Sprintf("http://%s/avatars/bot-%d_72.png", r.Host, len(f.called("apps.icon.set")))}}}
+			break
+		}
 		out = map[string]any{"user": user}
 	case "openid.connect.token":
 		// A person signing in: the access token carries the code, so userInfo can tell whose it is.
@@ -183,8 +234,25 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out = map[string]any{}
 	case "oauth.v2.access":
+		f.mu.Lock()
+		granted := cmp.Or(f.granted, "app_mentions:read,im:history,chat:write,files:read")
+		f.mu.Unlock()
 		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000ALX"},
-			"team": map[string]any{"id": "T1", "name": "Acme"}}
+			"team": map[string]any{"id": "T1", "name": "Acme"}, "scope": granted}
+	case "files.info":
+		f.mu.Lock()
+		info, ok := f.files[fmt.Sprint(args["file"])]
+		noFiles := f.noFiles != "" && r.Header.Get("Authorization") == "Bearer "+f.noFiles
+		f.mu.Unlock()
+		switch {
+		case noFiles:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "missing_scope", "needed": "files:read"})
+			return
+		case !ok:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "file_not_found"})
+			return
+		}
+		out = map[string]any{"file": info}
 	case "conversations.list":
 		channels := []any{map[string]any{"id": "C0000DEP", "name": "deploys"}}
 		if r.Header.Get("Authorization") != "Bearer xoxb-secret" && slices.Contains(invited, "G0000WAR") {

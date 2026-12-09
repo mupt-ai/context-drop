@@ -2,6 +2,7 @@ package persistent
 
 import (
 	"context"
+	"contextdrop.dev/context-drop/internal/pool"
 	"errors"
 	"fmt"
 	"math"
@@ -104,6 +105,9 @@ type job struct {
 	Tries int `json:"tries,omitempty"`
 	// API is set for a message an app sent over the API: where its answers go.
 	API *apiRef `json:"api,omitempty"`
+	// Files are the files it came with, which its server fetches when it starts on it (see attachments.go):
+	// which files they are, never their bytes.
+	Files []pool.Attachment `json:"files,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

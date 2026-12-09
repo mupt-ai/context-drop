@@ -6,6 +6,7 @@ package slack
 // app ID.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,7 +49,13 @@ type Bot struct {
 	TokenSealed         string `json:"token_sealed,omitempty"`
 	BotUserID           string `json:"bot_user_id,omitempty"`
 	TeamID              string `json:"team_id,omitempty"`
-	Archived            bool   `json:"archived,omitempty"`
+	// Scopes are the scopes its install granted. A bot installed before they were kept has none here, and is
+	// approved again for the ones bots were given later (see outdated).
+	Scopes []string `json:"scopes,omitempty"`
+	// Asks are the scopes its app's manifest lists, as Context Drop last wrote it. Slack grants only those, so a
+	// bot whose manifest predates a scope bots ask for now is given it before it is approved again.
+	Asks     []string `json:"asks,omitempty"`
+	Archived bool     `json:"archived,omitempty"`
 	// Brought is set for an app the org already had: deleting the bot disconnects it, and deletes the
 	// app only when asked to.
 	Brought   bool      `json:"brought,omitempty"`
@@ -68,6 +75,8 @@ type BotView struct {
 	Archived   bool   `json:"archived,omitempty"`
 	BotUserID  string `json:"bot_user_id,omitempty"`
 	InstallURL string `json:"install_url,omitempty"`
+	// Outdated is set for an installed bot that lacks scopes bots now ask for: InstallURL approves it again.
+	Outdated bool `json:"outdated,omitempty"`
 	// Managed is what came of a managed (zero-click) install, when the server tried one.
 	Managed     string `json:"managed,omitempty"`
 	SettingsURL string `json:"settings_url"`
@@ -98,7 +107,8 @@ type BotsResult struct {
 	Team    string    `json:"team,omitempty"`
 }
 
-// botScopes are what a bot asks for: enough to be mentioned, DMed, read its threads, and post.
+// botScopes are what a bot asks for: enough to be mentioned, DMed, read its threads, and post, and to open the
+// images people send its persistent agent (files:read).
 var botScopes = []string{
 	"app_mentions:read",
 	"channels:history", "channels:read", "channels:join",
@@ -107,6 +117,7 @@ var botScopes = []string{
 	"chat:write", "chat:write.public",
 	"users:read", "users:read.email",
 	"reactions:write",
+	"files:read",
 }
 
 // BotManifest is a bot's app manifest. Slack sends its events to events; with events empty it gets
@@ -300,7 +311,7 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		views = []BotView{v}
 	case "install":
 		var v BotView
-		v, err = e.botView(c.Org, in.Name, true)
+		v, err = e.botView(c.Org, in.Name)
 		views = []BotView{v}
 	case "rename":
 		err = renewing(func() error { return e.renameBot(ctx, c.Org, in.Name, in.NewName) })
@@ -351,7 +362,7 @@ func (e *Ext) renewing(ctx context.Context, org string, do func() error) error {
 
 // Apps implements extensions.Source: an agent's apps on Slack are its bots, which the org makes once it
 // has an app of its own.
-func (e *Ext) Apps(_ context.Context, org, agent string) extensions.AgentSource {
+func (e *Ext) Apps(ctx context.Context, org, agent string) extensions.AgentSource {
 	out := extensions.AgentSource{Title: "Slack", Setup: "cdrop slack setup"}
 	st, err := e.get(org)
 	if err != nil {
@@ -366,6 +377,7 @@ func (e *Ext) Apps(_ context.Context, org, agent string) extensions.AgentSource 
 	for _, b := range st.Bots {
 		if b.Agent == agent && !b.Archived {
 			app := appOf(e.view(org, b, false))
+			app.Icon = e.botIcon(ctx, org, b)
 			out.Apps = append(out.Apps, app)
 			ownBot = ownBot || app.Installed
 		}
@@ -394,7 +406,7 @@ func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup,
 }
 
 func appOf(v BotView) extensions.App {
-	return extensions.App{Name: v.Name, Installed: v.Installed, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
+	return extensions.App{Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
 }
 
 // AddApp implements extensions.Source: it makes the agent a bot, as `slack bots create` does.
@@ -534,7 +546,8 @@ func (e *Ext) createBot(ctx context.Context, c extensions.Caller, in BotsRequest
 	} else if app, err = CreateApp(ctx, e.API, tok, BotManifest(name, base, "")); err != nil {
 		return BotView{}, err
 	}
-	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring != "", CreatedBy: c.Machine, CreatedAt: time.Now().UTC()}
+	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring != "", CreatedBy: c.Machine, CreatedAt: time.Now().UTC(),
+		Asks: botScopes}
 	if b.ClientSecretSealed, err = e.host.Seal(app.ClientSecret); err == nil {
 		b.SigningSecretSealed, err = e.host.Seal(app.SigningSecret)
 	}
@@ -591,26 +604,59 @@ func (e *Ext) managedInstall(ctx context.Context, org, tok, appID string) error 
 	if err := json.Unmarshal(raw, &out); err != nil || out.Tokens.Bot == "" {
 		return errors.New("apps.managedInstall returned no bot token")
 	}
-	return e.saveBotInstall(org, appID, Install{Token: out.Tokens.Bot, TeamID: out.Team.ID, BotUserID: out.BotUserID})
+	// A managed install grants the scopes of the manifest the bot was just made with.
+	return e.saveBotInstall(org, appID, Install{Token: out.Tokens.Bot, TeamID: out.Team.ID, BotUserID: out.BotUserID, Scopes: botScopes})
 }
 
 func (e *Ext) view(org string, b Bot, link bool) BotView {
 	v := BotView{AppID: b.AppID, Name: b.Name, Agent: b.Agent, Installed: b.TokenSealed != "", Archived: b.Archived, BotUserID: b.BotUserID,
 		SettingsURL: SettingsURL(b.AppID)}
-	if link || !v.Installed {
+	v.Outdated = v.Installed && b.outdated()
+	if link || !v.Installed || v.Outdated {
 		if state, err := extensions.SealState(e.host, time.Now().Add(30*time.Minute), "bot", org, b.AppID); err == nil {
-			v.InstallURL = botAuthorizeURL(b.ClientID, e.redirect(), state)
+			v.InstallURL = strings.TrimRight(e.host.PublicURL(), "/") + "/v1/slack/bots/approve?" + url.Values{"state": {state}}.Encode()
 		}
 	}
 	return v
 }
 
-func (e *Ext) botView(org, name string, link bool) (BotView, error) {
-	b, err := e.botNamed(org, name)
-	if err != nil {
-		return BotView{}, err
+// handleBotApprove is a bot's install link. It gives the bot's app the manifest bots have now, then sends the
+// person on to approve it in Slack, which grants only the scopes an app's manifest lists: a bot made before bots
+// asked for files:read gets it that way. The link's state is what Slack hands back to finish the install.
+func (e *Ext) handleBotApprove(w http.ResponseWriter, r *http.Request) {
+	state := r.URL.Query().Get("state")
+	kind, org, appID, ok := e.checkState(state)
+	if !ok || kind != "bot" {
+		extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Run the command again for a fresh link.</p>")
+		return
 	}
-	return e.view(org, b, link), nil
+	b, err := e.botNamed(org, appID)
+	if err != nil || b.AppID != appID {
+		extensions.Page(w, http.StatusNotFound, "No such bot", "<p>The bot is gone.</p>")
+		return
+	}
+	if lacks(b.Asks) {
+		if err := e.renewing(r.Context(), org, func() error { return e.writeManifest(r.Context(), org, b, b.Name) }); err != nil {
+			// Slack's page then asks for what the manifest has: the bot stays outdated, and the link is offered again.
+			e.host.Log().Warn("slack bot manifest not updated before approving", "org", org, "app", appID, "err", err)
+		}
+	}
+	http.Redirect(w, r, botAuthorizeURL(b.ClientID, e.redirect(), state), http.StatusFound)
+}
+
+// addedBotScopes are the scopes bots ask for that bots made earlier were not given: files:read, to open the images
+// people send a persistent agent.
+var addedBotScopes = []string{"files:read"}
+
+// lacks says the scopes s leave out one bots were later given (addedBotScopes).
+func lacks(s []string) bool {
+	return slices.ContainsFunc(addedBotScopes, func(a string) bool { return !slices.Contains(s, a) })
+}
+
+// outdated says an installed bot lacks a scope bots were later given (addedBotScopes): it keeps working, and is
+// approved again in Slack to get it. A bot installed before granted scopes were kept has none on record.
+func (b Bot) outdated() bool {
+	return lacks(b.Scopes)
 }
 
 func (e *Ext) botNamed(org, name string) (Bot, error) {
@@ -653,6 +699,15 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 	if err != nil {
 		return err
 	}
+	if err := e.writeManifest(ctx, org, b, to); err != nil {
+		return err
+	}
+	return e.withBot(org, b.AppID, func(b *Bot) error { b.Name = to; return nil })
+}
+
+// writeManifest gives a bot's app the manifest bots have now, named to. An app the org brought keeps its own
+// manifest, with what bots need added.
+func (e *Ext) writeManifest(ctx context.Context, org string, b Bot, to string) error {
 	tok, err := e.configToken(ctx, org)
 	if err != nil {
 		return err
@@ -660,7 +715,6 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 	base := strings.TrimRight(e.host.PublicURL(), "/")
 	manifest := BotManifest(to, base, base+"/v1/slack/bots/events/"+url.PathEscape(b.AppID))
 	if b.Brought {
-		// An app the org brought keeps its own manifest: only its names change.
 		theirs, err := ExportApp(ctx, e.API, tok, b.AppID)
 		if err != nil {
 			return err
@@ -670,7 +724,16 @@ func (e *Ext) renameBot(ctx context.Context, org, name, to string) error {
 	if err := UpdateApp(ctx, e.API, tok, b.AppID, manifest); err != nil {
 		return err
 	}
-	return e.withBot(org, b.AppID, func(b *Bot) error { b.Name = to; return nil })
+	return e.withBot(org, b.AppID, func(b *Bot) error { b.Asks = botScopes; return nil })
+}
+
+// botView is a bot with the link that installs it, or approves it again (see handleBotApprove).
+func (e *Ext) botView(org, name string) (BotView, error) {
+	b, err := e.botNamed(org, name)
+	if err != nil {
+		return BotView{}, err
+	}
+	return e.view(org, b, true), nil
 }
 
 func (e *Ext) restartBot(c extensions.Caller, in BotsRequest) error {
@@ -746,7 +809,7 @@ func (e *Ext) saveBotInstall(org, appID string, got Install) error {
 		return err
 	}
 	return e.withBot(org, appID, func(b *Bot) error {
-		b.TokenSealed, b.BotUserID, b.TeamID = sealed, got.BotUserID, got.TeamID
+		b.TokenSealed, b.BotUserID, b.TeamID, b.Scopes = sealed, got.BotUserID, got.TeamID, got.Scopes
 		return nil
 	})
 }
@@ -1110,9 +1173,14 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		note = e.elsewhere(ctx, cl, org, ev.Text, b.BotUserID)
 	}
 	var msg string
+	var files []pool.Attachment
 	if e.host.AsApp(org, b.Agent) {
 		// A persistent agent answers with its own tools, not a command: it is given what they take, as
-		// through the org's app, so a DM at the top comes with no thread to answer in.
+		// through the org's app, so a DM at the top comes with no thread to answer in. One said to it is
+		// given its images, as the bot, from the bot's own workspace.
+		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
+			files = give(&shown, team, appID, env.ExtShared || env.TeamID != team)
+		}
 		msg = frontText(member, "", note, shown)
 	} else {
 		text := content(shown)
@@ -1143,7 +1211,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch); perr != nil {
+	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

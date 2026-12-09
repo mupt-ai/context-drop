@@ -351,7 +351,7 @@ func newDaemonCommand() *cobra.Command {
 					machine.LaunchCommands = cfg.LaunchCommands
 				}
 			}
-			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters(), StartIn: pool.StartFolders(root)}
+			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters(), StartIn: pool.StartFolders(root), StartArgs: pool.StartArgs(root)}
 			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
 			naming, stopNaming := context.WithCancel(ctx)
 			go nameAgents(naming, log, m)
