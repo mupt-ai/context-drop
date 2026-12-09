@@ -317,3 +317,27 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 		t.Fatalf("it answered %v, want nothing through an archived bot", o.posts())
 	}
 }
+
+// A bot of an agent that is not a persistent one overhears nothing, so the org's Slack facts don't say bots
+// hear channels when only such bots are in.
+func TestASessionsBotIsNotSaidToOverhear(t *testing.T) {
+	o, _, _, c, ext := slackOrgExt(t)
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	var got string
+	for _, f := range ext.Summary(context.Background(), "acme").Facts {
+		if f.Label == "Channel Messages Nobody Tagged" {
+			got = f.Value
+		}
+	}
+	if got != "Not Heard (Auto Mode Off)" {
+		t.Fatalf("console says channels are %q, want nothing heard: a session's bot overhears nothing", got)
+	}
+}
