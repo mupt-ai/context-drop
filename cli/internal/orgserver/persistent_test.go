@@ -26,8 +26,8 @@ import (
 // A persistent agent's tests run it against a stand-in for the persistent agents' worker (agents-worker), which runs
 // pi-durable and a model. The stand-in has no intelligence. Like the worker, it keeps nothing of its own: a
 // persistent agent's conversation is the log it reads and writes on the server. It does what a model would be told
-// to: it answers a Slack message with message_slack and an agent with message_agent, and does what a
-// message spells out ("run: CMD", "post in TO: TEXT", "read CHANNEL", "start HARNESS on MACHINE as NAME: PROMPT", "list agents"), by calling the tool as the persistent agent, and
+// to: it answers a Slack message with message_slack and an agent with message_agent (but not an answer), and does what a
+// message spells out ("run: CMD", "post in TO: TEXT", "read CHANNEL", "tell AGENT: TEXT", "start HARNESS on MACHINE as NAME: PROMPT", "list agents"), by calling the tool as the persistent agent, and
 // says what the tool said back as "tool NAME: RESULT". Every other message is answered "handled: TEXT".
 // The server checks and runs each tool call, as it does for the real worker's.
 
@@ -81,6 +81,7 @@ var (
 	readRE     = regexp.MustCompile(`^read (\S+)$`)
 	startRE    = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?(?: as ([^:]+))?: (.*)$`)
 	listRE     = regexp.MustCompile(`^sessions on (\S+)$`)
+	tellRE     = regexp.MustCompile(`^tell (\S+): (.*)$`)
 )
 
 // entry is what the stand-in keeps in the persistent agent's log, and what the worker reads out of it.
@@ -296,6 +297,9 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		name, args = "list_sessions", map[string]any{"machine": listRE.FindStringSubmatch(said)[1]}
 	case said == "list agents":
 		name = "list_agents"
+	case tellRE.MatchString(said):
+		m := tellRE.FindStringSubmatch(said)
+		name, args = "message_agent", map[string]any{"id": m[1], "text": m[2]}
 	case imessageRE.MatchString(text):
 		name, args = "message_imessage", map[string]any{"to": imessageRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
 	case channelRE.MatchString(text):
@@ -303,7 +307,8 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		if m := threadRE.FindStringSubmatch(text); m != nil {
 			args["thread"] = m[1]
 		}
-	case fromAgent.MatchString(text):
+	case fromAgent.MatchString(text) && !strings.HasPrefix(said, "you said: "):
+		// An answer is the end of it: like a model, the stand-in does not answer an answer.
 		name, args = "message_agent", map[string]any{"id": fromAgent.FindStringSubmatch(text)[1], "text": "you said: " + said}
 	default:
 		return done(entry{Role: "assistant", Text: "handled: " + said})
