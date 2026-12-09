@@ -618,19 +618,26 @@ func (e *Ext) allowContact(ctx context.Context, org, by, agent, handle, name str
 	})
 }
 
-// allowGroup binds the group chat to agent, for by, as allowContact does a person.
+// allowGroup binds the group chat to agent, for by, as allowContact does a person. A group allowed for
+// the same agent again keeps its conversation, and its name unless given another.
 func (e *Ext) allowGroup(ctx context.Context, org, by, agent, chat, name string, move bool) error {
 	return e.update(ctx, org, func(st *state) error {
 		if st.Install == nil {
 			return ErrNotConnected
 		}
-		if g, ok := st.group(chat); ok && g.Agent != agent && !move {
-			return errBound
+		g, ok := st.group(chat)
+		if ok && g.Agent != agent {
+			if !move {
+				return errBound
+			}
+			st.forget(func(v conv) bool { return v.Chat == chat })
+		}
+		if ok && g.Agent == agent {
+			name = cmp.Or(name, g.Name)
 		}
 		st.Groups = slices.DeleteFunc(st.Groups, func(g Group) bool { return g.Chat == chat })
 		st.Groups = append(st.Groups, Group{Chat: chat, Name: name, Agent: agent, By: by, At: e.now().UTC()})
 		st.Pending = slices.DeleteFunc(st.Pending, func(p Pending) bool { return p.Chat == chat })
-		st.forget(func(v conv) bool { return v.Chat == chat })
 		return nil
 	})
 }

@@ -412,6 +412,13 @@ func TestIMessageGroupsHearOnlyWhatIsAddressedWhereEveryoneOptedIn(t *testing.T)
 	sent := l.linq.sent()
 	l.say(t, linqMsg{chat: linqGroup, from: linqBo, text: "thanks!", group: true, replyTo: "sent-" + fmt.Sprint(len(sent))})
 	l.heard(t, 4)
+	// Allowing the group again for the same agent keeps its conversation: the agent still answers there.
+	if err := l.c.Post(context.Background(), "imessage/groups", imessage.BindRequest{Op: "allow", Chat: linqGroup, Agent: "cc-00000001"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.reply(linqGroup, "Still here."); err != nil {
+		t.Fatalf("answering a group allowed again: %v", err)
+	}
 	// A stranger joins: nothing more is heard, and the agent can't answer there.
 	l.linq.set(func(f *fakeLinq) {
 		f.members[linqGroup] = []imessage.Handle{me, ada, bo, {Handle: linqEve, Status: "active"}}
