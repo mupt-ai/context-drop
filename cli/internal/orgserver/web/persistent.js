@@ -14,6 +14,7 @@
     ["Slack", { message_slack: "Post", read_slack: "Read" }],
     ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", list_sessions: "List Machines' Sessions" }],
     ["Linear", { message_linear: "Comment", read_linear: "Read" }],
+    ["iMessage", { message_imessage: "Answer" }],
     ["Mods", { list_mods: "List", call_mod: "Run" }],
     ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
   ];

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -441,6 +442,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			return "", nil, err
 		case strings.TrimSpace(in.Harness) == "":
 			return "", nil, fmt.Errorf("name the agent to start, such as claude or codex")
+		case !agents.Named(in.Name):
+			return "", nil, fmt.Errorf("name the agent: a short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\"")
 		case strings.TrimSpace(in.Prompt) == "":
 			return "", nil, fmt.Errorf("the prompt is empty: it is all the new agent knows")
 		}

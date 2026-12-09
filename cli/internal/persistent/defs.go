@@ -60,12 +60,12 @@ var toolDefs = map[string]toolSpec{
 		"It runs with that machine's permissions, in a new window of that machine's terminal multiplexer (Rex, tmux, or herdr). Which of the multiplexer's sessions gets the window is yours to pick: " +
 		"name it as session when the work belongs with one (list_sessions shows them), or leave session out and the machine picks, as the reply says. " +
 		"Start one when someone asked for work that needs it, and say who asked in the prompt.",
-		Schema: object([]string{"machine", "harness", "prompt"}, map[string]any{"machine": text("The machine to start it on, as list_agents names it"),
+		Schema: object([]string{"machine", "harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, as list_agents names it"),
 			"harness": text("claude, codex, pi, opencode, muse, or agy"), "prompt": text("Its first message: the whole briefing"),
 			"cwd": text("An absolute folder on that machine to start it in, one you were given there or below one (default: the first you were given)"),
 			"session": text("The session to open it in, by its label or ID as list_sessions gives them: a Rex or tmux session, or a herdr workspace. It has to exist. " +
 				"Left out, Rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), and with no such session in the one called context-drop; tmux always uses context-drop"),
-			"name": text("A name for the agent, to tell it by: it labels its window")})},
+			"name": text("A short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\"")})},
 	"list_sessions": {Name: "list_sessions", Description: "List the sessions of a machine's terminal multiplexer (Rex or tmux sessions, herdr workspaces): the places start_agent can open a new agent in, to name one as its session. " +
 		"These are not agents; list_agents lists those. It answers only on a machine that lets you start agents there.",
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as list_agents names it")})},
@@ -76,6 +76,9 @@ var toolDefs = map[string]toolSpec{
 		Schema: object(nil, map[string]any{"query": text("Only messages that say this, or that this agent sent or got"), "limit": number("At most this many (default 20, up to 50)")})},
 	"message_linear": {Name: "message_linear", Description: "Comment on a Linear issue, if the org connected Linear. Later comments on it come back to you.",
 		Schema: object([]string{"issue", "text"}, map[string]any{"issue": issue, "text": text("The comment")})},
+	"message_imessage": {Name: "message_imessage", Description: "Answer a person who messaged you on iMessage, through the org's line. You can only answer, " +
+		"in the conversation they wrote to you in, for a day after their last message: pass the conversation their message came with.",
+		Schema: object([]string{"to", "text"}, map[string]any{"to": text("The conversation, like imessage:CHAT_ID"), "text": text("The message, in plain text")})},
 	"read_linear": {Name: "read_linear", Description: "Read a Linear issue and its latest comments, oldest first, if the org connected Linear.",
 		Schema: object([]string{"issue"}, map[string]any{"issue": issue, "limit": number("How many comments (default 20)")})},
 	"list_mods": {Name: "list_mods", Description: "List the commands the org added to Context Drop (its mods), with what each takes.", Schema: object(nil, map[string]any{})},

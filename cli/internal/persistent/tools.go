@@ -122,6 +122,12 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 			return "", err
 		}
 		return sent(res)
+	case "message_imessage":
+		var res pool.SendResponse
+		if err := server("send", map[string]any{"to": "imessage:" + strings.TrimPrefix(strings.TrimSpace(a.To), "imessage:"), "text": a.Text, "agent": me}, &res); err != nil {
+			return "", err
+		}
+		return sent(res)
 	case "read_linear":
 		var res json.RawMessage
 		if err := server("linear/read", map[string]any{"target": "linear:" + strings.TrimPrefix(strings.TrimSpace(a.Issue), "linear:"), "limit": a.Limit}, &res); err != nil {
