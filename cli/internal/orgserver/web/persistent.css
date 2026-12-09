@@ -142,6 +142,9 @@
 .pa-install-text { display: inline-flex; align-items: center; gap: 10px; }
 .pa-install .conn-logo { width: 16px; height: 16px; }
 .pa-channel { flex-wrap: nowrap; }
+.pa-allow { justify-content: flex-start; padding: 8px 16px; }
+.pa-allow .input { flex: 1 1 140px; min-width: 0; height: 32px; font-size: 13px; }
+.pa-allow .pa-acts { margin-left: auto; }
 .pa-channel-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .pa-channel-name .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
 .pa-channel-name .input { max-width: 320px; height: 32px; font-size: 13px; }

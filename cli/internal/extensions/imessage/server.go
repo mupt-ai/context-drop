@@ -81,6 +81,8 @@ type Install struct {
 // Contact is a person an owner allowed to reach one agent. OptedIn is set when they message the line
 // directly, and cleared when they send STOP.
 type Contact struct {
+	// Ref names the contact to the console, which is shown no more than the end of Handle.
+	Ref     string    `json:"ref,omitempty"`
 	Handle  string    `json:"handle"`
 	Name    string    `json:"name"`
 	Agent   string    `json:"agent"`
@@ -92,6 +94,7 @@ type Contact struct {
 // Group is a group chat an owner bound to one agent.
 type Group struct {
 	Chat  string    `json:"chat"`
+	Name  string    `json:"name,omitempty"`
 	Agent string    `json:"agent"`
 	By    string    `json:"by"`
 	At    time.Time `json:"at"`
@@ -524,32 +527,18 @@ func (e *Ext) handleContacts(w http.ResponseWriter, r *http.Request, c extension
 			extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		name := strings.Join(strings.Fields(in.Name), " ")
-		if name == "" || len(name) > 40 {
-			extensions.WriteError(w, http.StatusBadRequest, "bad_request", "give the contact a name of up to 40 characters, which the agent sees instead of their number")
+		name, err := contactName(in.Name)
+		if err != nil {
+			extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
 		if !e.host.Approved(w, r, c, Name+".allow", handle+"\n"+agent) {
 			return
 		}
-		err = e.update(r.Context(), c.Org, func(st *state) error {
-			if st.Install == nil {
-				return ErrNotConnected
-			}
-			if cur, ok := st.contact(handle); ok {
-				if cur.Agent != agent { // a new agent starts with no conversation of the old one's
-					st.forget(func(v conv) bool { return v.Handle == handle })
-				}
-				cur.Name, cur.Agent, cur.By, cur.At = name, agent, c.Machine, e.now().UTC()
-				return nil
-			}
-			st.Contacts = append(st.Contacts, Contact{Handle: handle, Name: name, Agent: agent, By: c.Machine, At: e.now().UTC()})
-			return nil
-		})
+		err = e.allowContact(r.Context(), c.Org, c.Machine, agent, handle, name, true)
 	case "revoke":
 		err = e.update(r.Context(), c.Org, func(st *state) error {
-			st.Contacts = slices.DeleteFunc(st.Contacts, func(k Contact) bool { return k.Handle == handle })
-			st.forget(func(v conv) bool { return v.Handle == handle })
+			st.revoke(func(k Contact) bool { return k.Handle == handle }, nil)
 			return nil
 		})
 	default:
@@ -582,26 +571,189 @@ func (e *Ext) handleGroups(w http.ResponseWriter, r *http.Request, c extensions.
 		if !e.host.Approved(w, r, c, Name+".group", chat+"\n"+agent) {
 			return
 		}
-		err = e.update(r.Context(), c.Org, func(st *state) error {
-			if st.Install == nil {
-				return ErrNotConnected
-			}
-			st.Groups = slices.DeleteFunc(st.Groups, func(g Group) bool { return g.Chat == chat })
-			st.Groups = append(st.Groups, Group{Chat: chat, Agent: agent, By: c.Machine, At: e.now().UTC()})
-			st.Pending = slices.DeleteFunc(st.Pending, func(p Pending) bool { return p.Chat == chat })
-			st.forget(func(v conv) bool { return v.Chat == chat })
-			return nil
-		})
+		err = e.allowGroup(r.Context(), c.Org, c.Machine, agent, chat, "", true)
 	case "revoke":
 		err = e.update(r.Context(), c.Org, func(st *state) error {
-			st.Groups = slices.DeleteFunc(st.Groups, func(g Group) bool { return g.Chat == chat })
-			st.forget(func(v conv) bool { return v.Chat == chat })
+			st.revoke(nil, func(g Group) bool { return g.Chat == chat })
 			return nil
 		})
 	default:
 		err = fmt.Errorf("unknown op %q", in.Op)
 	}
 	e.answer(w, r, c, err)
+}
+
+// errBound is a contact or a group the console would take from another agent.
+var errBound = errors.New("that one reaches another agent: revoke it there first")
+
+// contactName is the name an agent sees for a contact instead of their number.
+func contactName(n string) (string, error) {
+	n = strings.Join(strings.Fields(n), " ")
+	if n == "" || len(n) > 40 {
+		return "", errors.New("give the contact a name of up to 40 characters, which the agent sees instead of their number")
+	}
+	return n, nil
+}
+
+// allowContact lets handle reach agent, called name, for by. One that reaches another agent moves to this
+// one only when move is set, and starts with none of its conversations there.
+func (e *Ext) allowContact(ctx context.Context, org, by, agent, handle, name string, move bool) error {
+	return e.update(ctx, org, func(st *state) error {
+		if st.Install == nil {
+			return ErrNotConnected
+		}
+		cur, ok := st.contact(handle)
+		if !ok {
+			st.Contacts = append(st.Contacts, Contact{Handle: handle})
+			cur = &st.Contacts[len(st.Contacts)-1]
+		} else if cur.Agent != agent {
+			if !move {
+				return errBound
+			}
+			st.forget(func(v conv) bool { return v.Handle == handle })
+		}
+		cur.Name, cur.Agent, cur.By, cur.At = name, agent, by, e.now().UTC()
+		cur.Ref = cmp.Or(cur.Ref, "c"+randomID()[:15])
+		return nil
+	})
+}
+
+// allowGroup binds the group chat to agent, for by, as allowContact does a person.
+func (e *Ext) allowGroup(ctx context.Context, org, by, agent, chat, name string, move bool) error {
+	return e.update(ctx, org, func(st *state) error {
+		if st.Install == nil {
+			return ErrNotConnected
+		}
+		if g, ok := st.group(chat); ok && g.Agent != agent && !move {
+			return errBound
+		}
+		st.Groups = slices.DeleteFunc(st.Groups, func(g Group) bool { return g.Chat == chat })
+		st.Groups = append(st.Groups, Group{Chat: chat, Name: name, Agent: agent, By: by, At: e.now().UTC()})
+		st.Pending = slices.DeleteFunc(st.Pending, func(p Pending) bool { return p.Chat == chat })
+		st.forget(func(v conv) bool { return v.Chat == chat })
+		return nil
+	})
+}
+
+// revoke takes back the contacts and the groups matching, with their conversations, and reports whether
+// there were any. A nil func matches none.
+func (st *state) revoke(contact func(Contact) bool, group func(Group) bool) bool {
+	n := len(st.Contacts) + len(st.Groups)
+	var handles, chats []string
+	if contact != nil {
+		st.Contacts = slices.DeleteFunc(st.Contacts, func(k Contact) bool {
+			if contact(k) {
+				handles = append(handles, k.Handle)
+				return true
+			}
+			return false
+		})
+	}
+	if group != nil {
+		st.Groups = slices.DeleteFunc(st.Groups, func(g Group) bool {
+			if group(g) {
+				chats = append(chats, g.Chat)
+				return true
+			}
+			return false
+		})
+	}
+	st.forget(func(v conv) bool {
+		return (v.Handle != "" && slices.Contains(handles, v.Handle)) || slices.Contains(chats, v.Chat)
+	})
+	return len(st.Contacts)+len(st.Groups) < n
+}
+
+// Apps implements extensions.Source. An agent has no app of its own on iMessage: people text the org's
+// line, and reach the agent once an owner allows them for it.
+func (e *Ext) Apps(_ context.Context, org, agent string) extensions.AgentSource {
+	out := extensions.AgentSource{Title: "iMessage", Contacts: []extensions.Contact{}}
+	st, err := e.get(org)
+	if err != nil || st.Install == nil {
+		return out
+	}
+	out.Connected, out.AnswersAs = true, Mask(st.Install.Line)
+	for _, k := range st.Contacts {
+		if k.Agent == agent && k.Ref != "" {
+			out.Contacts = append(out.Contacts, extensions.Contact{Ref: k.Ref, Name: k.Name, Shown: Mask(k.Handle)})
+		}
+	}
+	for _, g := range st.Groups {
+		if g.Agent == agent {
+			out.Contacts = append(out.Contacts, extensions.Contact{Ref: g.Chat, Name: cmp.Or(g.Name, "Group "+Mask(g.Chat)), Group: true})
+		}
+	}
+	return out
+}
+
+// AddApp implements extensions.Source: there is no app to add.
+func (e *Ext) AddApp(context.Context, string, string, string, string) (extensions.App, error) {
+	return extensions.App{}, errors.New("on iMessage an agent answers from the org's line, with no app of its own")
+}
+
+// RemoveApp implements extensions.Source: there is no app to remove.
+func (e *Ext) RemoveApp(_ context.Context, _, _, name string) error {
+	return &pool.Error{Code: "not_found", Message: "on iMessage an agent has no app called " + name}
+}
+
+// RemoveApps implements extensions.Source: an agent that is removed is reached by nobody, so the contacts
+// and groups it had are taken back, and an agent made later by the same name starts with none.
+func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
+	st, err := e.get(org)
+	if err != nil {
+		return err
+	}
+	mine := func(k Contact) bool { return k.Agent == agent }
+	ours := func(g Group) bool { return g.Agent == agent }
+	if !slices.ContainsFunc(st.Contacts, mine) && !slices.ContainsFunc(st.Groups, ours) {
+		return nil
+	}
+	return e.update(ctx, org, func(st *state) error {
+		st.revoke(mine, ours)
+		return nil
+	})
+}
+
+// Places implements extensions.Source: an agent is given no places on iMessage.
+func (e *Ext) Places(context.Context, string, []string) ([]string, error) {
+	return nil, errors.New("an agent is given no places on iMessage, only people and groups")
+}
+
+// Allow implements extensions.Allower, for a person in the console.
+func (e *Ext) Allow(ctx context.Context, org, by, agent string, c extensions.NewContact) error {
+	name := strings.Join(strings.Fields(c.Name), " ")
+	if c.Group {
+		chat := strings.TrimSpace(c.Address)
+		if !chatID.MatchString(chat) {
+			return errors.New("give the group's chat ID, as `cdrop imessage status` lists it")
+		}
+		if len(name) > 40 {
+			return errors.New("give the group a name of up to 40 characters")
+		}
+		return e.allowGroup(ctx, org, by, agent, chat, name, false)
+	}
+	handle, err := Normalize(c.Address)
+	if err != nil {
+		return err
+	}
+	if name, err = contactName(name); err != nil {
+		return err
+	}
+	return e.allowContact(ctx, org, by, agent, handle, name, false)
+}
+
+// Revoke implements extensions.Allower.
+func (e *Ext) Revoke(ctx context.Context, org, agent, ref string) error {
+	var found bool
+	err := e.update(ctx, org, func(st *state) error {
+		found = st.revoke(func(k Contact) bool { return k.Agent == agent && k.Ref == ref },
+			func(g Group) bool { return g.Agent == agent && g.Chat == ref })
+		return nil
+	})
+	if err == nil && !found {
+		err = &pool.Error{Code: "not_found", Message: "nobody by that reaches it on iMessage"}
+	}
+	return err
 }
 
 // answer writes the org's setup after a change, or the change's error.

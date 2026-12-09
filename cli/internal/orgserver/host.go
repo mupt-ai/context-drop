@@ -175,6 +175,7 @@ func (h host) Sources(ctx context.Context, org, agent string) []extensions.Agent
 		if src, ok := e.(extensions.Source); ok {
 			at := src.Apps(ctx, org, agent)
 			at.Kind = e.Name()
+			_, at.Allows = e.(extensions.Allower)
 			if at.Apps == nil {
 				at.Apps = []extensions.App{}
 			}
@@ -226,6 +227,34 @@ func (h host) Places(ctx context.Context, kind, org string, names []string) ([]s
 		return nil, err
 	}
 	return src.Places(ctx, org, names)
+}
+
+// allower is the source named kind that reaches agents only from the people the org allows.
+func (h host) allower(kind string) (extensions.Allower, error) {
+	src, err := h.source(kind)
+	if err != nil {
+		return nil, err
+	}
+	if a, ok := src.(extensions.Allower); ok {
+		return a, nil
+	}
+	return nil, fmt.Errorf("on %s, people reach an agent without being allowed one by one", kind)
+}
+
+func (h host) Allow(ctx context.Context, kind, org, by, agent string, c extensions.NewContact) error {
+	a, err := h.allower(kind)
+	if err != nil {
+		return err
+	}
+	return a.Allow(ctx, org, by, agent, c)
+}
+
+func (h host) Revoke(ctx context.Context, kind, org, agent, ref string) error {
+	a, err := h.allower(kind)
+	if err != nil {
+		return err
+	}
+	return a.Revoke(ctx, org, agent, ref)
 }
 
 func (h host) HasOrg(org string) bool  { return h.s.store.HasOrg(org) }

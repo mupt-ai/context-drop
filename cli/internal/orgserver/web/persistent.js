@@ -128,7 +128,7 @@
   // modelLabel is a model by the name people know it by, where the catalog has it.
   const modelLabel = (a) => (a.provider === "dari-link" ? "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
-  const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
+  const answersAs = (s) => (s.apps.length ? s.apps[0].name : s.answers_as || (s.allows ? s.title : "The Org's App"));
   const text = (label, hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, "aria-label": label,
     autocomplete: secret ? "new-password" : "off", autocapitalize: "none", spellcheck: "false" });
   // picker is a <select> drawn as the page draws them.
@@ -690,6 +690,8 @@
   // in yet, is a notice over it, with the way to fix it. An agent with no bot of its own has the channels
   // it was given under it; one with a bot is given a channel by inviting the bot there, in Slack.
   function reachedOn(a, s) {
+    if (s.allows) return [part(a, s.kind + "/install", [s, a.can_edit], () => install(a, s)),
+      part(a, s.kind + "/contacts", [s, a.can_edit, ownsOrg()], () => contacts(a, s))];
     return [part(a, s.kind + "/install", [s, a.can_edit], () => install(a, s)),
       part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s)),
       ownBot(s) ? null : part(a, s.kind + "/channels", [s, a.channels, !!(a.prompt || "").trim(), a.tools.includes("read_" + s.kind), a.can_edit], () => channels(a, s))];
@@ -803,6 +805,42 @@
         every ? null : el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; box.focus(); } }, icon("plus"), "Add Channel"));
     }
     return card(s.title + " Channels", { tip, side }, heard, ...rows, adding, error);
+  }
+
+  // contacts are who reaches an agent in a place that hears only the people and groups allowed there, as
+  // iMessage: each taken back by its ×, and for an owner, one more allowed from a row that opens under them.
+  // Only whoever may change the agent is shown them.
+  function contacts(a, s) {
+    if (!a.can_edit || !s.connected) return el("div", { hidden: "" });
+    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    const list = s.contacts || [];
+    const at = path(a, "/contacts/" + encodeURIComponent(s.kind));
+    const rows = list.map((c) => el("div", { class: "pa-row pa-channel" },
+      el("span", { class: "pa-channel-name" }, icon(c.group ? "users" : "user"), el("span", { class: "clip" }, c.name), c.shown ? el("span", { class: "pa-faint" }, c.shown) : null),
+      el("button", { type: "button", class: "icon-btn sm", "aria-label": "Revoke " + c.name, title: "Revoke",
+        onclick: (e) => change(e.currentTarget, error, () => api("DELETE", at + "/" + encodeURIComponent(c.ref))) }, icon("x"))));
+    const line = s.answers_as ? el("span", { class: "pa-faint" }, s.answers_as) : null;
+    if (!ownsOrg()) return list.length ? card(s.title, { logo: s.kind, side: line }, ...rows, error) : el("div", { hidden: "" });
+    // Allowing one: a person by their number or email, or a group by its chat ID, with the name the agent
+    // sees. Enter allows it, Escape closes the row.
+    const kind = choice("Allow", [["person", "Person"], ["group", "Group"]], "person");
+    const name = text("Name", "Name");
+    const address = text("Number or Email", "+15551234567");
+    kind.onchange(() => {
+      const group = kind.value === "group";
+      address.placeholder = group ? "Chat ID" : "+15551234567";
+      address.setAttribute("aria-label", group ? "Chat ID" : "Number or Email");
+    });
+    const close = () => { adding.hidden = true; name.value = address.value = ""; };
+    const allow = el("button", { type: "submit", class: "btn primary sm" }, "Allow");
+    const adding = el("form", { class: "pa-row pa-allow", hidden: "", onsubmit: (e) => {
+      e.preventDefault();
+      change(allow, error, () => api("POST", at, { address: address.value.trim(), name: name.value.trim(), group: kind.value === "group" }));
+    } }, kind.node, name, address, el("span", { class: "pa-acts" }, el("button", { type: "button", class: "btn ghost sm", onclick: close }, "Cancel"), allow));
+    adding.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+    const side = el("span", { class: "pa-acts" }, line,
+      el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; name.focus(); } }, icon("plus"), "Allow"));
+    return card(s.title, { logo: s.kind, side }, ...rows, adding, error);
   }
 
   // bots are how people mention and DM an agent in a place: its bots, with what each is called and whether

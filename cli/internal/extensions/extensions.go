@@ -136,6 +136,40 @@ type AgentSource struct {
 	Overhears     bool   `json:"overhears"`
 	OverhearSetup string `json:"overhear_setup,omitempty"`
 	OverhearOff   string `json:"overhear_off,omitempty"`
+	// AnswersAs is whom people reach the agent at here when it has no app of its own, such as the org's
+	// number, masked; empty for the org's app.
+	AnswersAs string `json:"answers_as,omitempty"`
+	// Allows is whether this source reaches only the people and groups the org allows (see Allower), and
+	// Contacts are the ones that reach the agent.
+	Allows   bool      `json:"allows,omitempty"`
+	Contacts []Contact `json:"contacts,omitempty"`
+}
+
+// Allower is a Source that reaches an agent only from the people and groups the org allows for it, one
+// at a time, such as iMessage.
+type Allower interface {
+	// Allow lets a person, or a group, reach agent, for by, a person. It refuses one that reaches
+	// another agent: that one is revoked there first.
+	Allow(ctx context.Context, org, by, agent string, c NewContact) error
+	// Revoke takes back the contact whose Ref is ref, if it reaches agent: it reaches nobody after.
+	Revoke(ctx context.Context, org, agent, ref string) error
+}
+
+// NewContact is a person or a group to allow: a person by their address (a number or an email), a group
+// by its ID at the source, and either by the name the agent sees.
+type NewContact struct {
+	Address string `json:"address"`
+	Name    string `json:"name"`
+	Group   bool   `json:"group,omitempty"`
+}
+
+// Contact is a person or a group allowed to reach an agent. Ref names it to the server and Shown to
+// people, with no more of a number or an address than its end.
+type Contact struct {
+	Ref   string `json:"ref"`
+	Name  string `json:"name"`
+	Shown string `json:"shown,omitempty"`
+	Group bool   `json:"group,omitempty"`
 }
 
 // App is one app of an agent's own.
@@ -485,6 +519,9 @@ type Host interface {
 	RemoveApp(ctx context.Context, kind, org, agent, name string) error
 	RemoveApps(ctx context.Context, org, agent string) error
 	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
+	// Allow and Revoke change who reaches agent at the source named kind, an Allower.
+	Allow(ctx context.Context, kind, org, by, agent string, c NewContact) error
+	Revoke(ctx context.Context, kind, org, agent, ref string) error
 	// Style is how the org's owners said agents write to people; empty when they haven't (see
 	// pool.WithStyle).
 	Style(org string) string

@@ -491,3 +491,127 @@ func TestIMessageAPersistentAgentAnswersWithItsTool(t *testing.T) {
 	l.say(t, linqMsg{chat: "8f392755-6865-4b18-880a-227f9d8b4503", from: linqAda, text: "hi"})
 	l.heard(t, 1)
 }
+
+// An agent's Messaging tab lists who reaches it on iMessage, to whoever may change the agent: each by a
+// name and no more of their number than its end. An owner allows a person or a group there, never one
+// that reaches another agent; whoever may change the agent takes one back. An agent that is removed takes
+// its contacts with it.
+func TestIMessageContactsAreAllowedAndRevokedOnAnAgentsMessagingTab(t *testing.T) {
+	linq := &fakeLinq{members: map[string][]imessage.Handle{}}
+	api := httptest.NewServer(linq)
+	t.Cleanup(api.Close)
+	l := newLab(t, &imessage.Ext{API: api.URL}, newAgents(t, ""))
+	ctx := context.Background()
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	for _, name := range []string{"ops", "triage"} {
+		if code := l.ada.call("POST", "agents?org=lab", true, map[string]any{"name": name, "key": "sk-ant-right"}, nil); code != http.StatusCreated {
+			t.Fatalf("making %s: %d", name, code)
+		}
+	}
+	if err := desk.Post(ctx, "agents/create", persistent.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	imessageOf := func(b *browser, name string) extensions.AgentSource {
+		t.Helper()
+		a := consoleAgents(t, b)[name]
+		i := slices.IndexFunc(a.Sources, func(s extensions.AgentSource) bool { return s.Kind == imessage.Name })
+		if i < 0 {
+			t.Fatalf("%s's sources: %+v, want iMessage", name, a.Sources)
+		}
+		return a.Sources[i]
+	}
+	allow := func(b *browser, agent string, c extensions.NewContact) int {
+		return b.call("POST", "agents/"+agent+"/contacts/imessage?org=lab", true, c, nil)
+	}
+	ada := extensions.NewContact{Address: "+1 (415) 555-0101", Name: "Ada"}
+	if s := imessageOf(l.ada, "ops"); !s.Allows || s.Connected || len(s.Contacts) != 0 {
+		t.Fatalf("before the org has a line: %+v", s)
+	}
+	if code := allow(l.ada, "ops", ada); code != http.StatusBadRequest {
+		t.Fatalf("allowing someone with no line: %d, want it refused", code)
+	}
+	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
+		return c.Post(ctx, "imessage/connect", imessage.ConnectRequest{Token: "linq-token", Line: linqLine}, nil)
+	})
+	if code := decide(l.ada, ask, true); code != http.StatusNoContent {
+		t.Fatalf("Ada approving the line: %d", code)
+	}
+	if err := finished(t, "connecting the line", done); err != nil {
+		t.Fatal(err)
+	}
+
+	// Only an owner allows anyone, even to a member's own agent.
+	if code := allow(l.bob, "ops", ada); code != http.StatusForbidden {
+		t.Fatalf("a member allowing someone for the org's agent: %d, want it refused", code)
+	}
+	if code := allow(l.bob, "bob", ada); code != http.StatusForbidden {
+		t.Fatalf("a member allowing someone for his own agent: %d, want it refused", code)
+	}
+	for _, bad := range []extensions.NewContact{{Address: "555", Name: "Ada"}, {Address: linqAda}, {Address: "not a chat", Group: true}} {
+		if code := allow(l.ada, "ops", bad); code != http.StatusBadRequest {
+			t.Fatalf("allowing %+v: %d, want it refused", bad, code)
+		}
+	}
+	if code := allow(l.ada, "ops", ada); code != http.StatusOK {
+		t.Fatalf("allowing Ada for ops: %d", code)
+	}
+	if code := allow(l.ada, "ops", extensions.NewContact{Address: linqGroup, Name: "On Call", Group: true}); code != http.StatusOK {
+		t.Fatalf("allowing a group for ops: %d", code)
+	}
+	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqAda, Name: "Ada"}); code != http.StatusBadRequest {
+		t.Fatalf("allowing ops's contact for triage: %d, want it refused", code)
+	}
+	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqGroup, Group: true}); code != http.StatusBadRequest {
+		t.Fatalf("allowing ops's group for triage: %d, want it refused", code)
+	}
+	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqBo, Name: "Bo"}); code != http.StatusOK {
+		t.Fatalf("allowing Bo for triage: %d", code)
+	}
+
+	s := imessageOf(l.ada, "ops")
+	if !s.Connected || s.AnswersAs != "…0100" || len(s.Contacts) != 2 ||
+		s.Contacts[0].Name != "Ada" || s.Contacts[0].Shown != "…0101" || s.Contacts[0].Group || s.Contacts[0].Ref == "" ||
+		s.Contacts[1].Name != "On Call" || !s.Contacts[1].Group {
+		t.Fatalf("ops on iMessage: %+v", s)
+	}
+	var page json.RawMessage
+	if code := l.ada.call("GET", "agents?org=lab", true, nil, &page); code != http.StatusOK || strings.Contains(string(page), "5550101") || strings.Contains(string(page), "5550100") {
+		t.Fatalf("the page gives a number away: %d %s", code, page)
+	}
+	if s := imessageOf(l.bob, "ops"); len(s.Contacts) != 0 {
+		t.Fatalf("Bob, who can't change ops, sees its contacts: %+v", s.Contacts)
+	}
+
+	// A contact is taken back by its ref, on its own agent's tab only.
+	revoke := func(b *browser, agent, ref string) int {
+		return b.call("DELETE", "agents/"+agent+"/contacts/imessage/"+url.PathEscape(ref)+"?org=lab", true, nil, nil)
+	}
+	ref := s.Contacts[0].Ref
+	if code := revoke(l.bob, "ops", ref); code != http.StatusForbidden {
+		t.Fatalf("a member taking back ops's contact: %d, want it refused", code)
+	}
+	if code := revoke(l.ada, "triage", ref); code != http.StatusNotFound {
+		t.Fatalf("taking back ops's contact from triage: %d, want it refused", code)
+	}
+	for _, r := range []string{ref, linqGroup} {
+		if code := revoke(l.ada, "ops", r); code != http.StatusOK {
+			t.Fatalf("taking back %s from ops: %d", r, code)
+		}
+	}
+	if s := imessageOf(l.ada, "ops"); len(s.Contacts) != 0 {
+		t.Fatalf("after taking both back, ops has %+v", s.Contacts)
+	}
+	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqAda, Name: "Ada"}); code != http.StatusOK {
+		t.Fatalf("allowing Ada for triage once ops let her go: %d", code)
+	}
+
+	// Removing triage takes back everyone it had, so an agent made by its name again starts with nobody.
+	if code := l.ada.call("DELETE", "agents/triage?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("removing triage: %d", code)
+	}
+	var st imessage.Status
+	if err := laptop.Post(ctx, "imessage/status", struct{}{}, &st); err != nil || len(st.Contacts) != 0 || len(st.Groups) != 0 {
+		t.Fatalf("after triage is removed: %+v %v", st, err)
+	}
+}
