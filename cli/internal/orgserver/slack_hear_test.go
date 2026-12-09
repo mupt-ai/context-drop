@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -177,7 +179,14 @@ func (o *staffed) ownBot(t *testing.T, agent string) string {
 	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: agent}).Bots[0]
+	return o.namedBot(t, agent, "Ops")
+}
+
+// namedBot gives a persistent agent a bot of its own named name, installed in the workspace, once the org
+// has set up Slack, and returns its app ID.
+func (o *staffed) namedBot(t *testing.T, agent, name string) string {
+	t.Helper()
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: name, Persistent: agent}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
 	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
@@ -499,5 +508,100 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	defer log.mu.Unlock()
 	if len(log.lines) != 1 || !strings.HasSuffix(log.lines[0], "org=acme bot.below_threshold=1") {
 		t.Fatalf("logged %q, want one line, for the first message; the rest wait their minute", log.lines)
+	}
+}
+
+// A person who asks an agent's bot by name without tagging it, "context-drop can you see this", is asking
+// the agent, as much as with an @mention: its agent hears it, once, though the model would not have it,
+// and answers in a thread under it. What only names the bot, a quote, or a look-alike name stays for the
+// model to weigh, as does a name another bot that may hear it answers to. The org's own app having the
+// same name does not stand in the way: it does not hear for an agent with a bot of its own.
+func TestAnAgentsBotAskedByNameWithoutATagIsHeard(t *testing.T) {
+	log := &heardLog{}
+	was := slog.Default()
+	slog.SetDefault(slog.New(log))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	o := newStaffed(t, false)
+	o.ext.HeardEvery = time.Nanosecond
+	var mu sync.Mutex
+	var weighed []string
+	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, error) {
+		mu.Lock()
+		weighed = append(weighed, text)
+		mu.Unlock()
+		return false, nil
+	}
+	isWeighed := func(text string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(weighed, text)
+	}
+	prompt := "You watch deploys."
+	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
+	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Context Drop"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	app := o.namedBot(t, "ops", "context-drop")
+	hear := func(id, text, ts string) {
+		t.Helper()
+		o.botEvent(t, app, "own-signing", id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": ts})
+	}
+	only := []string{
+		"Context Drop is down",
+		"context-drop: down again",
+		"context-dropper can you see this",
+		"&gt; context-drop can you see this",
+		"did context-drop can you see this",
+		"\u0441ontext-drop can you see this", // a Cyrillic с
+		"lunch?",
+	}
+	for i, text := range only {
+		hear(fmt.Sprintf("E%d", i+1), text, slackTS(i+1))
+	}
+	ts := slackTS(20)
+	hear("E20", "context-drop can you see this", ts)
+	waitFor(t, "the answer to what was asked of it", func() bool { return len(o.posts()) == 1 })
+	waitFor(t, "the model to weigh the rest", func() bool { return !slices.ContainsFunc(only, func(s string) bool { return !isWeighed(s) }) })
+	time.Sleep(300 * time.Millisecond)
+	posts := o.posts()
+	if len(posts) != 1 || posts[0]["channel"] != "C0000DEP" || posts[0]["thread_ts"] != ts || posts[0]["text"] != "you said: context-drop can you see this" {
+		t.Fatalf("it posted %v, want one answer, in a thread under what was asked of it", posts)
+	}
+	if isWeighed("context-drop can you see this") {
+		t.Fatal("the model weighed what was asked of the bot by name, want it heard as said to it")
+	}
+	if got := said(t, o.c, ops, "Slack message from"); !strings.Contains(got, "asking your bot by name") {
+		t.Fatalf("the agent was handed %q, want it told it was asked by name", got)
+	}
+
+	// Another bot that may hear the channel answers to the same name: whom it asks is no longer clear.
+	relay := "You relay deploys."
+	o.create(t, o.c, persistent.Settings{Name: "relay", Prompt: &relay})
+	o.namedBot(t, "relay", "Context_Drop")
+	hear("E21", "context-drop can you see this now", slackTS(21))
+	waitFor(t, "the model to weigh what two bots answer to", func() bool { return isWeighed("context-drop can you see this now") })
+	time.Sleep(300 * time.Millisecond)
+	if len(o.posts()) != 1 {
+		t.Fatalf("it posted %v, want nothing more once the name is not its alone", o.posts())
+	}
+
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	counted := map[string]int{}
+	for _, l := range log.lines {
+		for _, f := range strings.Fields(l) {
+			if k, v, ok := strings.Cut(f, "="); ok && k != "org" {
+				n, _ := strconv.Atoi(v)
+				counted[k] += n
+			}
+		}
+		for _, leak := range []string{"context", "Context", "lunch", "U0000", "C0000", app, ts, "ops", "agent="} {
+			if strings.Contains(l, leak) {
+				t.Fatalf("logged %q, which holds %q: want reasons and counts alone", l, leak)
+			}
+		}
+	}
+	if want := map[string]int{"bot.heard": 1, "bot.below_threshold": len(only) + 1}; !maps.Equal(counted, want) {
+		t.Fatalf("counted %v, want %v", counted, want)
 	}
 }
