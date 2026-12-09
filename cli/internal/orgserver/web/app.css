@@ -548,6 +548,7 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-does .icon { margin-top: 2px; color: hsl(var(--brand)); }
 .conn-block { display: grid; gap: 10px; min-width: 0; }
 .conn-block .copy + .copy { margin-top: 0; }
+.conn-answers { max-width: 320px; }
 .conn-label { font-size: 12px; line-height: 18px; font-weight: 550; letter-spacing: 0; color: hsl(var(--sage)); }
 .conn-open .row { min-height: 44px; }
 .conn-open .row > strong { font-size: 13px; }

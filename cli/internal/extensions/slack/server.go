@@ -863,11 +863,20 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		return
 	}
 	cl, inst, perr := e.client(c.Org)
+	// An agent with a bot of its own also reads where the bot was invited, and through the bot alone when
+	// the org has no app installed.
+	var bot *Client
+	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
+		bot = &Client{Token: tok, Base: e.API}
+		if perr != nil {
+			cl, inst, perr = *bot, Workspace{BotUserID: b.BotUserID}, nil
+		}
+	}
 	if perr != nil {
 		extensions.Fail(w, perr)
 		return
 	}
-	out, err := e.read(r.Context(), cl, inst, c, in)
+	out, err := e.read(r.Context(), cl, inst, c, in, bot)
 	if err != nil {
 		extensions.Fail(w, asPoolError(err))
 		return
@@ -875,13 +884,25 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	extensions.WriteJSON(w, http.StatusOK, out)
 }
 
-func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extensions.Caller, in pool.SlackReadRequest) (pool.SlackReadResult, error) {
+// read reads a conversation with cl, or, for a channel the caller's agent's own bot is in, with bot: the
+// bot finds the private channels it was invited to, reads where the org's app is not, and its being there
+// lets the agent read the channel.
+func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extensions.Caller, in pool.SlackReadRequest, bot *Client) (pool.SlackReadResult, error) {
 	org := c.Org
 	conv, err := e.resolve(ctx, cl, org, in.Target)
+	member := false
+	// Only a channel: a person's DM is the org's app's, and resolving one with the bot would open the bot's.
+	if bot != nil && (err != nil || !conv.dm) && !strings.HasPrefix(strings.TrimSpace(in.Target), "@") {
+		if bc, berr := e.resolve(ctx, *bot, org, in.Target); berr == nil && !bc.dm && memberOf(ctx, *bot, bc.channel) {
+			conv, err, cl, member = bc, nil, *bot, true
+		}
+	}
 	if err != nil {
 		return pool.SlackReadResult{}, err
 	}
-	if err := e.host.MayReach(org, c.Machine, e.reachOf(org, conv, true)); err != nil {
+	reach := e.reachOf(org, conv, true)
+	reach.Member = member
+	if err := e.host.MayReach(org, c.Machine, reach); err != nil {
 		return pool.SlackReadResult{}, pool.Errorf("forbidden", "%v", err)
 	}
 	limit := in.Limit
@@ -1295,7 +1316,8 @@ func unwatched(s string) (channel, ts, app string) {
 // Receipts tells people what came of their messages: 👀 on a message when an agent takes it in, and,
 // once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
 // has done one or the other, when any took it in. What was said to an agent's own bot is marked and
-// answered by that bot, under its name.
+// answered by that bot, under its name. A message watched with no conversation, one an agent overheard,
+// gets 👀 alone, beside the 📨 it keeps.
 func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt) {
 	// The org's app, or a bot by its app: nil where it has no token to speak with.
 	type speaker struct {
@@ -1352,12 +1374,18 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 		case extensions.ReceiptRead:
 			react("add", reactRead)
 		case extensions.ReceiptSlow:
+			if r.Conversation == "" {
+				continue // said to nobody, as a message an agent overheard: there is no one to tell
+			}
 			if slow[r.Conversation] == nil {
 				convs = append(convs, r.Conversation)
 			}
 			slow[r.Conversation] = append(slow[r.Conversation], r)
 			continue
 		case extensions.ReceiptEnded:
+			if r.Conversation == "" {
+				break // the same: no route to drop and no one to tell
+			}
 			if app != "" {
 				// A bot has the one agent, so there is no route to drop: the conversation is told once, in
 				// the words deliverToBot answers the next message there with.
@@ -1397,7 +1425,9 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []extensions.Receipt)
 				_ = post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
 			}
 		}
-		if r.Waiting == 0 && r.Read > 0 {
+		// 📨 stays on an overheard message: it was added after the hand-over, so it may land after this,
+		// and taken off here it could stay on for good.
+		if r.Waiting == 0 && r.Read > 0 && r.Conversation != "" {
 			react("remove", reactDelivered)
 		}
 	}

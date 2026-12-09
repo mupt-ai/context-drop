@@ -274,9 +274,9 @@ func (e *Ext) AsApp(org, agent string) bool {
 	return e.recent(org).Agents[name] != nil && agent == AgentID(org, name)
 }
 
-// MayReach implements extensions.Limiter: a persistent agent posts in and reads only the channels it was given,
-// the conversations people reached it in, and DMs with the people it may message, and posts in the thread
-// under a message its own bot overheard.
+// MayReach implements extensions.Limiter: a persistent agent posts in and reads only the channels it was given
+// or someone invited its own bot to, the conversations people reached it in, and DMs with the people it may
+// message, and posts in the thread under a message its own bot overheard.
 func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 	if !e.ready || !pool.IsAgentMachine(machine) || r.Kind != "slack" {
 		return nil
@@ -295,6 +295,8 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 		return fmt.Errorf("%s was not given %s", name, tool)
 	case slices.Contains(c.Channels, All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
 		return nil
+	case r.Member:
+		return nil
 	case r.Overheard && !r.Read:
 		return nil
 	case r.User != "" && c.People == PeopleOrg:
@@ -304,7 +306,7 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 	case r.User != "":
 		return fmt.Errorf("%s messages only %s directly, and Slack user %s is not them", name, firstOf(c.OwnerName, "the person it works for"), r.User)
 	}
-	return fmt.Errorf("%s was not given Slack channel %s: it posts and reads only in the channels it was given and where people messaged it", name, r.Channel)
+	return fmt.Errorf("%s was not given Slack channel %s: it posts and reads only in the channels it was given or its bot was invited to, and where people messaged it", name, r.Channel)
 }
 
 // Run implements extensions.Background: it runs every persistent agent of every org, on whichever server gets to
