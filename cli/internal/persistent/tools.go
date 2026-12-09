@@ -94,7 +94,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 		return e.host.CallTool(ctx, org, e.toolCaller(org, ch), in.Tool, in.Args)
 	case "message_agent":
 		id := strings.TrimSpace(a.ID)
-		if machine, _, ok := pool.SplitID(id); ok && pool.IsAgentMachine(machine) {
+		if machine, _, ok := pool.SplitID(id); pool.IsAgentAddress(id) || ok && pool.IsAgentMachine(machine) {
 			return e.messagePeer(ctx, org, ch, id, a.Text)
 		}
 		args, _ := json.Marshal(map[string]any{"id": id, "text": a.Text, "wait_seconds": 0})
@@ -161,7 +161,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 // own rules (runner.admits). The sender learns nothing of a recipient that does not take its messages,
 // not even that it is there. A recipient that hears only its person takes none, answers included.
 func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, text string) (string, error) {
-	if id == AgentID(org, ch.Name) {
+	if id == ch.id(org) || id == Machine(ch.Name) {
 		return "", errors.New("that is you")
 	}
 	if len(text) > maxPeerText {
