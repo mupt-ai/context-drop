@@ -17,12 +17,29 @@ import (
 
 // A persistent agent starts an agent on a machine only where that machine lets it: a started agent runs a
 // prompt with the machine's permissions, so its owner says who may, as for any other machine that asks.
-// A persistent agent asks as the machine the server hosts it on (Machine), and that is the name a
-// machine's list holds. `cdrop agent start-here NAME`, and the page `create` asks on, put it there, with
-// the folders it starts agents in: the machine's daemon starts one for it nowhere else.
+// A machine's list names a persistent agent by its full ID, which is that one agent's alone: one made again
+// under its name is not let in. `cdrop agent start-here NAME`, and the page `create` asks on, put it there,
+// with the folders it starts agents in: the machine's daemon starts one for it nowhere else. A list may also
+// name an agent's machine alone (agent-NAME), as lists did before each agent had a session of its own; that
+// lets in only the agent its name made (Status.ByName).
 
 // starter is a persistent agent as a machine's list of who may start agents on it names it.
-func starter(name string) string { return pool.StartMachine(Machine(name)) }
+func starter(st Status) string { return st.Agent }
+
+// origin is a persistent agent as it asks a machine to start an agent (pool.Origin).
+func origin(st Status) *pool.Origin {
+	return &pool.Origin{Machine: Machine(st.Name), Agent: st.Agent, ByName: st.ByName}
+}
+
+// names reports whether an entry of a machine's list names an agent called name: by its machine, or by
+// the full ID of any agent made under the name.
+func names(who, name string) bool {
+	m, ok := pool.StarterMachine(who)
+	if !ok {
+		m, _, ok = pool.SplitID(who)
+	}
+	return ok && m == Machine(name)
+}
 
 // here is the machine a command runs on, as far as letting an agent start agents on it goes.
 type here struct {
@@ -71,9 +88,9 @@ func (h here) list() (who []string, installed bool) {
 
 // lets reports whether this machine's list lets the agent in: by name, as anyone in the org, or, for a
 // personal agent, as its owner's, where the machine lets its owner's machines and is that person's.
-func (h here) lets(name, person string) bool {
+func (h here) lets(st Status, person string) bool {
 	who, _ := h.list()
-	return pool.MayStart(who, "", &pool.Origin{Machine: Machine(name)}) || h.letsOwners(person)
+	return pool.MayStart(who, "", origin(st)) || h.letsOwners(person)
 }
 
 // letsOwners reports whether the machine lets its owner's machines start agents and belongs to person,
@@ -85,11 +102,15 @@ func (h here) letsOwners(person string) bool {
 
 // folders are the folders the agent starts agents in here: the ones named for it, or with none named the
 // ones the machine shares.
-func (h here) folders(name string) (named, shared []string) {
+func (h here) folders(st Status) (named, shared []string) {
 	if h.env.StartFolders == nil {
 		return nil, nil
 	}
-	return h.env.StartFolders(starter(name))
+	named, shared = h.env.StartFolders(starter(st))
+	if len(named) == 0 && st.ByName {
+		named, _ = h.env.StartFolders(pool.StartMachine(Machine(st.Name)))
+	}
+	return named, shared
 }
 
 // asks reports whether there is anything to ask about a new agent starting agents on this machine: it
@@ -97,7 +118,8 @@ func (h here) folders(name string) (named, shared []string) {
 func (h here) asks(in Settings) bool {
 	_, installed := h.list()
 	maker := h.maker(in.Personal)
-	return installed && !h.lets(in.Name, maker) && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, maker)
+	// A new agent has no ID yet: only the machine's own words for who may start agents let it in.
+	return installed && !h.lets(Status{Name: in.Name}, maker) && !slices.Contains(in.Deny, "start_agent") && h.reaches(in.Machines, maker)
 }
 
 // maker is the person a new agent made from this machine works for, if it is personal: whoever added
@@ -164,10 +186,10 @@ func (h here) row(st Status) string {
 	if _, installed := h.list(); !installed || !slices.Contains(st.Tools, "start_agent") || !h.reaches(st.Machines, person(st)) {
 		return ""
 	}
-	if !h.lets(st.Name, person(st)) {
+	if !h.lets(st, person(st)) {
 		return fmt.Sprintf("no agents on %s; let it with `cdrop agent start-here %s`", h.machine, st.Name)
 	}
-	switch named, shared := h.folders(st.Name); {
+	switch named, shared := h.folders(st); {
 	case len(named) > 0:
 		return "agents on " + h.machine + ", " + within(named)
 	case len(shared) > 0:
@@ -178,11 +200,12 @@ func (h here) row(st Status) string {
 
 // let puts the agent on this machine's list, with the folders it starts agents in, and says what came of
 // it. dirs nil keeps the folders it has, and with none of those, or shared by the machine, is refused.
-func (h here) let(name string, dirs []string) (string, error) {
+func (h here) let(st Status, dirs []string) (string, error) {
+	name := st.Name
 	if h.env.LetStart == nil || h.env.SetStartFolders == nil {
 		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")
 	}
-	named, shared := h.folders(name)
+	named, shared := h.folders(st)
 	switch {
 	case dirs != nil:
 		named = dirs
@@ -190,12 +213,15 @@ func (h here) let(name string, dirs []string) (string, error) {
 		return "", fmt.Errorf("name the folders it starts agents in: `cdrop agent start-here %s DIR`, or --anywhere", name)
 	}
 	// The folders first: an agent on the list with none named falls back to the folders the machine shares.
+	if dirs == nil {
+		dirs = named // carried over from its machine's name, for the agent its name made
+	}
 	if dirs != nil {
-		if err := h.env.SetStartFolders(starter(name), dirs); err != nil {
+		if err := h.env.SetStartFolders(starter(st), dirs); err != nil {
 			return "", err
 		}
 	}
-	if _, err := h.env.LetStart(starter(name), true); err != nil {
+	if _, err := h.env.LetStart(starter(st), true); err != nil {
 		return "", err
 	}
 	where := within(named)
@@ -205,18 +231,24 @@ func (h here) let(name string, dirs []string) (string, error) {
 	return fmt.Sprintf("%s may start and stop agents on %s, %s.", name, h.machine, where), nil
 }
 
-// drop takes the agent off this machine's list, with its folders, and says what came of it: what else
-// the list says may still let it in. person is whom a personal agent works for.
+// drop takes every agent called name off this machine's list, by its machine or by the full ID of any made
+// under the name, with their folders, and says what came of it: what else the list says may still let it in.
+// person is whom a personal agent works for.
 func (h here) drop(name, person string) (string, error) {
 	if h.env.LetStart == nil || h.env.SetStartFolders == nil {
 		return "", fmt.Errorf("this build cannot change who starts agents here; run `cdrop setup`")
 	}
-	changed, err := h.env.LetStart(starter(name), false)
-	if err != nil {
-		return "", err
-	}
-	if err := h.env.SetStartFolders(starter(name), nil); err != nil {
-		return "", err
+	listed, _ := h.list()
+	changed := false
+	for _, w := range append(slices.DeleteFunc(slices.Clone(listed), func(w string) bool { return !names(w, name) }), pool.StartMachine(Machine(name))) {
+		did, err := h.env.LetStart(w, false)
+		if err != nil {
+			return "", err
+		}
+		if err := h.env.SetStartFolders(w, nil); err != nil {
+			return "", err
+		}
+		changed = changed || did
 	}
 	who, _ := h.list()
 	still := ""
@@ -242,7 +274,7 @@ func (h here) drop(name, person string) (string, error) {
 // anything.
 func (h here) forget(name string) string {
 	who, installed := h.list()
-	if !installed || !slices.Contains(who, starter(name)) {
+	if !installed || !slices.ContainsFunc(who, func(w string) bool { return names(w, name) }) {
 		return ""
 	}
 	if _, err := h.drop(name, ""); err != nil {
@@ -306,7 +338,7 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 				return fmt.Errorf("%s was not given %s: give it the machine first with `cdrop agent edit %s --machines …`", name, m.Machine, name)
 			}
 			var dirs []string
-			switch named, _ := h.folders(name); {
+			switch named, _ := h.folders(l.Agents[i]); {
 			case everywhere:
 				dirs = []string{anywhere}
 			case len(typed) > 0:
@@ -319,7 +351,7 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 					return err
 				}
 			}
-			said, err := h.let(name, dirs)
+			said, err := h.let(l.Agents[i], dirs)
 			if err != nil {
 				return err
 			}
@@ -379,11 +411,11 @@ func askStarts(w extensions.Wizard, name, machine string) ([]string, error) {
 
 // startHereNow lets a new agent start agents on this machine in the folder the command is run in, as
 // `create --start-here` says.
-func startHereNow(h here, name string) error {
+func startHereNow(h here, st Status) error {
 	dirs, err := folders([]string{"."})
 	if err != nil {
 		return err
 	}
-	_, err = h.let(name, dirs)
+	_, err = h.let(st, dirs)
 	return err
 }

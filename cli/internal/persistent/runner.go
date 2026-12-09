@@ -111,6 +111,15 @@ func (r *runner) run(ctx context.Context) {
 // serve works through the persistent agent's messages while this server hosts it.
 func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	log := r.log()
+	// Its worker acts as this persistent agent with this hosting's credential, and no earlier one.
+	err := r.update(func(c *persistent) error {
+		c.Host = hostOf(h.Credential)
+		return nil
+	})
+	if err != nil {
+		log.Warn("persistent agent", "err", err)
+		return
+	}
 	st, err := r.get()
 	if err != nil {
 		log.Warn("persistent agent", "err", err)
@@ -300,10 +309,18 @@ func (r *runner) Agents(context.Context) ([]pool.Agent, error) {
 }
 
 func (r *runner) mine(id string) error {
-	if id != r.session {
-		return pool.Errorf("not_found", "no agent %s on %s; the persistent agent is %s", id, Machine(r.name), r.id())
+	if id == r.session {
+		return nil
 	}
-	return nil
+	if _, err := r.get(); errors.Is(err, errNoAgent) {
+		// This runner's agent is gone. One made under the name since is starting, on this server once sync
+		// replaces the runner: it is not gone, and what is routed to it stays.
+		if c, err := r.e.get(r.org, r.name); err == nil && c.session(r.org) == id {
+			r.e.wake()
+			return pool.Errorf("offline", "the persistent agent is starting; try again in a moment")
+		}
+	}
+	return pool.Errorf("not_found", "no agent %s on %s", id, Machine(r.name))
 }
 
 // Read implements pool.Local: the persistent agent's conversation, read from the log, also in the middle of a message.
@@ -356,7 +373,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		return nil
 	})
 	if errors.Is(err, errNoAgent) {
-		return pool.SendResult{}, pool.Errorf("offline", "the persistent agent was removed")
+		return pool.SendResult{}, pool.Errorf("not_found", "the persistent agent was removed")
 	}
 	if err != nil {
 		return pool.SendResult{}, err

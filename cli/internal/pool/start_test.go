@@ -31,11 +31,14 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 	mine := &Origin{Machine: "desk", SameOwner: true, Owner: "u_me"}
 	ada := &Origin{Machine: "ada-mbp", Owner: "u_ada"}
 	bob := &Origin{Machine: "bob-mbp", Owner: "u_bob"}
+	// A persistent agent made since agents had sessions of their own, and one its name made before.
+	ops := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}
+	named := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0f0f0f0f", ByName: true}
 	for _, tc := range []struct {
 		name   string
 		allow  []string
 		origin *Origin
-		want   string // error code, or "" for started
+		want   string // error code, or "" for started; "folder" is a persistent agent let in, and given no folder
 	}{
 		{"nobody by default", nil, mine, "forbidden"},
 		{"the org", []string{StartOrg}, bob, ""},
@@ -51,6 +54,10 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 		{"my machines, a machine named mine", []string{StartMine}, &Origin{Machine: "mine"}, "forbidden"},
 		{"a mod or Slack", []string{StartOrg}, &Origin{}, "forbidden"},
 		{"an old server", []string{StartOrg}, nil, "forbidden"},
+		{"a persistent agent, by its ID", []string{ops.Agent}, ops, "folder"},
+		{"a persistent agent, by the ID of another made under its name", []string{"agent-ops/pi-99999999"}, ops, "forbidden"},
+		{"a persistent agent, by its machine alone", []string{"agent-ops"}, ops, "forbidden"},
+		{"the persistent agent its name made, by its machine alone", []string{"agent-ops"}, named, "folder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local := &starterStub{}
@@ -270,7 +277,7 @@ func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *tes
 	if err := os.Symlink(other, filepath.Join(app, "out")); err != nil {
 		t.Fatal(err)
 	}
-	ops := &Origin{Machine: "agent-ops"}
+	ops := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}
 	for _, tc := range []struct {
 		name    string
 		named   []string
@@ -295,7 +302,7 @@ func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *tes
 		{name: "another machine, anywhere and as the machine starts agents", named: []string{app}, origin: &Origin{Machine: "desk"}, dir: other, ran: "-c " + other + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := SetStartFolders(home, "agent-ops", tc.named); err != nil {
+			if err := SetStartFolders(home, ops.Agent, tc.named); err != nil {
 				t.Fatal(err)
 			}
 			m, ran := tmuxMachine(t, Machine{Name: "laptop", LaunchIn: "tmux", LaunchCommand: tc.command, StartTimeout: 20 * time.Millisecond})

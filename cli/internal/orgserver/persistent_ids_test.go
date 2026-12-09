@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -87,5 +88,95 @@ func TestAPersistentAgentMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
 	if holdsText(t, o.c, fresh, "and the signup one?") {
 		t.Fatal("the new persistent agent took a reply in the old one's thread")
+	}
+}
+
+// A worker acts as a persistent agent only with the credential of the hosting the agent has now. One still finishing
+// a turn for an agent removed since, while another made under the name is hosted on another server, reads no log and
+// calls no tool, though its own credential still works for a moment.
+func TestAWorkerActsOnlyAsThePersistentAgentItRunsFor(t *testing.T) {
+	ext := newAgents(t, t.TempDir())
+	worker := fakeWorkerOf(t, ext)
+	o := staffedOrg(t, ext)
+	ctx := context.Background()
+	ops := o.ops(t)
+	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	said(t, o.c, ops, "hello")
+	turns := worker.given()
+	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: persistent.Machine("ops"), Credential: turns[len(turns)-1].Token}}
+	tool := map[string]any{"tool": "list_agents", "args": map[string]any{}}
+	if err := as.Post(ctx, "agents/tool", tool, nil); err != nil {
+		t.Fatalf("the worker's call as the persistent agent: %v", err)
+	}
+	// Another hosting is the agent's now.
+	var st map[string]map[string]map[string]any
+	err := o.server.store.UpdateExtension(ctx, "agents", "acme", &st, func() error {
+		st["agents"]["ops"]["host"] = "another hosting's"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := as.Post(ctx, "agents/tool", tool, nil); code(err) != "not_found" {
+		t.Fatalf("a tool call with an earlier hosting's credential: %v, want not_found", err)
+	}
+	if err := as.Post(ctx, "agents/log/open", map[string]any{"seq": 0}, nil); code(err) != "not_found" {
+		t.Fatalf("opening the log with an earlier hosting's credential: %v, want not_found", err)
+	}
+}
+
+// A persistent agent made before each had a session of its own keeps the ID its name made, which old clients,
+// threads and bots hold. One made again under its name does not answer to it.
+func TestAPersistentAgentFromBeforeSessionsKeepsItsIDAndPassesItToNoOther(t *testing.T) {
+	o := staffedOrg(t)
+	ctx := context.Background()
+	o.ops(t)
+	// As it was saved before: no session of its own.
+	var st map[string]map[string]map[string]any
+	err := o.server.store.UpdateExtension(ctx, "agents", "acme", &st, func() error {
+		delete(st["agents"]["ops"], "session")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := persistent.Machine("ops") + "/" + agents.MakeID(agents.Pi, "agents/acme/ops")
+	waitFor(t, "the persistent agent under the ID its name made", func() bool {
+		res, err := o.c.Read(ctx, persistent.Machine("ops"), pool.ReadOptions{})
+		return err == nil && res.Agent.ID == legacy
+	})
+	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: legacy}, Text: "still you?"}); err != nil {
+		t.Fatalf("messaging it by the ID its name made: %v", err)
+	}
+	said(t, o.c, legacy, "still you?")
+	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := o.ops(t); fresh == legacy {
+		t.Fatalf("made again under its name, it is %s again", legacy)
+	}
+	if _, err := o.c.Read(ctx, legacy, pool.ReadOptions{}); code(err) != "not_found" {
+		t.Fatalf("reading the removed one by the ID its name made: %v, want not_found", err)
+	}
+}
+
+// Its name reaches a persistent agent as its full ID does, and no further: a person's own persistent agent is
+// read by name from another person's machine exactly as by its ID, and a name is never a machine's.
+func TestAPersistentAgentsNameReachesNoMoreThanItsID(t *testing.T) {
+	o := staffedOrg(t)
+	ctx := context.Background()
+	_, desk := o.people(t)
+	ada := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
+	_, byID := desk.Read(ctx, ada, pool.ReadOptions{})
+	_, byName := desk.Read(ctx, persistent.Machine("ada"), pool.ReadOptions{})
+	if code(byID) != code(byName) {
+		t.Fatalf("Bob's machine reading Ada's persistent agent: by ID %v, by name %v", byID, byName)
+	}
+	for _, id := range []string{"laptop", "desk", "agent-laptop"} {
+		if _, err := o.c.Read(ctx, id, pool.ReadOptions{}); err == nil {
+			t.Fatalf("reading %s found an agent", id)
+		}
 	}
 }

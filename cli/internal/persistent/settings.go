@@ -365,10 +365,6 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	if sealed != "" || model.Provider == dariLink {
 		draft.Model = model
 	}
-	if draft.Sandbox {
-		// A computer left over from one that had the name before, which the worker would find by it, is not this one's.
-		e.throwAway(org, *draft)
-	}
 	err := e.change(org, func(st *orgState) error {
 		if st.Agents[in.Name] != nil {
 			return fmt.Errorf("the org has a persistent agent named %s already", in.Name)

@@ -33,8 +33,10 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
 		return
 	}
-	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
-	ch, err := e.get(c.Org, name)
+	ch, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
+	if err == nil && !ch.hosts(r.Header.Get("Authorization")) {
+		err = errNoAgent
+	}
 	if err != nil {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
@@ -155,7 +157,8 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 // whether it messages agents.
 func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
 	send := ch.has("message_agent")
-	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", Starts: ch.has("start_agent") || ch.has("stop_agent")}
+	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", Starts: ch.has("start_agent") || ch.has("stop_agent"),
+		ByName: ch.Session == ""}
 	if send {
 		tc.Access = "send"
 	}

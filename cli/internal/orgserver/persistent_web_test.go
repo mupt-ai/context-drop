@@ -331,8 +331,13 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 // the folders it starts agents in there, which the machine says when asked. A machine that lets its
 // owner's machines lets its owner's own agent, and nobody else's; persistent agents' own are not listed.
 func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
-	l, _, _, _, _ := staffedLab(t)
+	l, _, _, laptop, _ := staffedLab(t)
 	ctx, cancel := context.WithCancel(context.Background())
+	var list persistent.List
+	if err := laptop.Post(ctx, "agents/list", struct{}{}, &list); err != nil {
+		t.Fatal(err)
+	}
+	opsID := list.Agents[slices.IndexFunc(list.Agents, func(a persistent.Status) bool { return a.Name == "ops" })].Agent
 	t.Cleanup(cancel)
 	lets := func(b *browser, name string, shared []string, named map[string][]string, who ...string) {
 		t.Helper()
@@ -344,7 +349,7 @@ func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
 			Folders: func() []string { return shared }, StartIn: func(who string) []string { return named[who] }}
 		go pool.Daemon{Membership: m, Local: local, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
-	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{persistent.Machine("ops"): {"/src/app"}}, pool.StartMachine(persistent.Machine("ops")))
+	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{opsID: {"/src/app"}}, opsID)
 	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartMine)
 	machines := func(name string) map[string]extensions.AgentMachine {
 		t.Helper()

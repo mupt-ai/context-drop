@@ -2,6 +2,9 @@ package persistent
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -46,6 +49,10 @@ type persistent struct {
 	// agent, which hears nothing meant for this one. Empty for one made before sessions were, whose session
 	// is the one its name made.
 	Session string `json:"session,omitempty"`
+	// Host is a hash of the credential the server running it now gave its worker: the worker's calls act as this
+	// persistent agent only with that credential, so a worker still finishing a turn for one removed since never
+	// acts as one made again under the name.
+	Host string `json:"host,omitempty"`
 	// Personal is set for one that works for one person, Owner; one that is not works for the org.
 	// Owner is the person who made it either way, and OwnerName their name.
 	Personal  bool   `json:"personal,omitempty"`
@@ -169,6 +176,27 @@ func (c persistent) session(org string) string {
 // id is the persistent agent's full agent ID, which stays its own: an answer or a route to it reaches nothing
 // once it is gone, even when another is made under its name.
 func (c persistent) id(org string) string { return Machine(c.Name) + "/" + c.session(org) }
+
+// workerKey is what the worker keeps the persistent agent's files and finds its computer by: its own, so one made
+// again under the name never finds this one's. One made before sessions were keeps its name.
+func (c persistent) workerKey() string {
+	if c.Session == "" {
+		return c.Name
+	}
+	return c.Name + "/" + c.Session
+}
+
+// hostOf is what Host holds for a credential.
+func hostOf(credential string) string {
+	sum := sha256.Sum256([]byte(strings.TrimPrefix(credential, "Bearer ")))
+	return hex.EncodeToString(sum[:])
+}
+
+// hosts reports whether a call made with auth, its Authorization header, is the persistent agent's own: made with
+// the credential its server gave the worker. One saved before Host was has none to check.
+func (c persistent) hosts(auth string) bool {
+	return c.Host == "" || subtle.ConstantTimeCompare([]byte(c.Host), []byte(hostOf(auth))) == 1
+}
 
 // newSession makes a persistent agent's session.
 func newSession() string { return agents.MakeID(agents.Pi, newID()) }

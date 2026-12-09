@@ -233,7 +233,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 				// Its row below then says this machine lets it.
 				if !h.reaches(st.Machines, person(st)) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was not given %s, so --start-here changed nothing: it starts agents only on its machines.\n\n", m.Machine)
-				} else if err := startHereNow(h, st.Name); err != nil {
+				} else if err := startHereNow(h, st); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "It was made, but %s does not let it start agents yet: %v\n\n", m.Machine, err)
 				}
 			}

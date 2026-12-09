@@ -680,7 +680,8 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 			}
 			add(it, pool.StartMachine(m.Name))
 		}
-		// The org's persistent agents ask as the machines the server hosts them on.
+		// A persistent agent is let in by its full ID, which is that one agent's alone; one its name made, from
+		// before agents had sessions of their own, stays as the list names it.
 		for i, a := range s.orgAgents() {
 			it := &checkItem{label: a.Name, note: "the org's persistent agent, in the folders you share or name with `cdrop agent start-here`"}
 			if a.Personal {
@@ -689,7 +690,10 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 			if i == 0 {
 				it.heading = "Persistent Agents"
 			}
-			id := pool.StartMachine(persistent.Machine(a.Name))
+			id := a.Agent
+			if named := pool.StartMachine(persistent.Machine(a.Name)); a.ByName && slices.Contains(p.share.allowStart, named) {
+				id = named
+			}
 			s.people[id] = a.Name
 			add(it, id)
 		}

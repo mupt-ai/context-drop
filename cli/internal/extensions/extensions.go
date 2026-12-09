@@ -276,6 +276,9 @@ type ToolCaller struct {
 	ReplyTo string
 	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
 	Starts bool
+	// ByName is set for a persistent agent made before each had a session of its own, which a machine that
+	// lets its machine by name start agents lets in (pool.Origin.ByName).
+	ByName bool
 }
 
 // Hosting is a machine the server runs itself, for an agent that lives on the server.

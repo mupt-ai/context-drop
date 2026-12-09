@@ -67,6 +67,9 @@ type Caller struct {
 	// persistent agent, which has a machine of its own for the machines it asks to know it by. The
 	// machine still decides, by its list of who may start agents on it.
 	Starts bool
+	// ByName is set for a persistent agent made before each had a session of its own: a machine that lets its
+	// machine by name start agents lets it (pool.Origin.ByName).
+	ByName bool
 }
 
 // from is the name the caller's messages arrive under, and its name in the activity log.
@@ -189,6 +192,18 @@ func (s *Server) starter(c Caller, machine string, given func(string) bool) (str
 	case !given(machine):
 		return "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
 	}
+	// A machine's daemon decides, by its list. A daemon from before persistent agents had sessions of their own
+	// reads a list entry agent-NAME as any agent of the name, so a persistent agent made since is not asked of a
+	// machine whose list, as its daemon last gave it, does not let it in by its own ID.
+	if pool.IsPersistentID(c.ReplyTo) && !c.ByName {
+		if list, err := s.store.Machines(c.Org); err == nil {
+			for _, m := range list {
+				if m.Name == machine && len(m.AllowStart) > 0 && !pool.MayStart(m.AllowStart, machine, s.startOrigin(c, asker, machine)) {
+					return "", startRefused(pool.Errorf("forbidden", "%s does not let %s start agents on it", machine, asker), asker, machine)
+				}
+			}
+		}
+	}
 	return asker, nil
 }
 
@@ -196,10 +211,16 @@ func (s *Server) starter(c Caller, machine string, given func(string) bool) (str
 // and for one that speaks for a person, that person, so a machine that lets its owner's machines start
 // agents lets its owner's own agent.
 func (s *Server) startOrigin(c Caller, asker, machine string) *pool.Origin {
+	o := &pool.Origin{Machine: asker, Owner: c.UserID}
 	if c.UserID != "" {
-		return &pool.Origin{Machine: asker, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
+		o.SameOwner = s.store.Owns(c.Org, c.UserID, machine)
+	} else {
+		o.Owner, o.SameOwner = s.store.Owner(c.Org, asker), s.store.SameOwner(c.Org, asker, machine)
 	}
-	return &pool.Origin{Machine: asker, Owner: s.store.Owner(c.Org, asker), SameOwner: s.store.SameOwner(c.Org, asker, machine)}
+	if pool.IsPersistentID(c.ReplyTo) {
+		o.Agent, o.ByName = c.ReplyTo, c.ByName
+	}
+	return o
 }
 
 // startRefused adds to a machine's refusal how its owner lets the caller in, which the caller can pass on.

@@ -212,6 +212,9 @@ func (e *Ext) Reached(org, agent, channel string) {
 		return
 	}
 	err := e.update(org, name, func(c *persistent) error {
+		if c.id(org) != agent {
+			return errNoChange // another, made under the name since
+		}
 		c.Convos = append(slices.DeleteFunc(c.Convos, func(ch string) bool { return ch == channel }), channel)
 		if len(c.Convos) > maxConvos {
 			c.Convos = c.Convos[len(c.Convos)-maxConvos:]
@@ -447,8 +450,10 @@ func (e *Ext) e2bKey(c persistent) (string, error) {
 // Status is a persistent agent as `persistent agent list` shows it.
 type Status struct {
 	Name string `json:"name"`
-	// Agent is its ID in the org, and Running whether a server has it up now.
+	// Agent is its full ID in the org, and Running whether a server has it up now. ByName is set for one made
+	// before each had a session of its own: a machine that lets its machine (agent-NAME) start agents lets it in.
 	Agent   string `json:"agent"`
+	ByName  bool   `json:"by_name,omitempty"`
 	Running bool   `json:"running"`
 	// Personal is set when it works for one person, Owner; Owner made it either way.
 	Personal bool   `json:"personal"`
@@ -487,7 +492,7 @@ type List struct {
 }
 
 func (e *Ext) status(org string, c persistent) Status {
-	out := Status{Name: c.Name, Agent: c.id(org), Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
+	out := Status{Name: c.Name, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Tools: c.tools(),
 		Denied: c.Denied, Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
@@ -577,7 +582,7 @@ func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps,
 		run.stop()
 	}
 	e.unhost(org, name)
-	e.forgetWorker(org, name)
+	e.forgetWorker(org, *gone)
 	if gone.Sandbox {
 		e.throwAway(org, *gone)
 	}
@@ -613,7 +618,7 @@ func (e *Ext) throwAway(org string, c persistent) {
 	key, err := e.e2bKey(c)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err = e.worker(ctx, "computer/kill", map[string]string{"org": org, "agent": c.Name, "key": key}, nil)
+		err = e.worker(ctx, "computer/kill", map[string]string{"org": org, "agent": c.workerKey(), "key": key}, nil)
 		cancel()
 	}
 	if err != nil {

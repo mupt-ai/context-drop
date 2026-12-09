@@ -22,12 +22,15 @@ type logEntry struct {
 }
 
 // agentOf names the persistent agent a call is made as, or answers the call with why it is not one.
-func (e *Ext) agentOf(w http.ResponseWriter, c extensions.Caller) (persistent, bool) {
+func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c extensions.Caller) (persistent, bool) {
 	if !pool.IsAgentMachine(c.Machine) {
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent reads its own log")
 		return persistent{}, false
 	}
 	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
+	if err == nil && !a.hosts(r.Header.Get("Authorization")) {
+		err = errNoAgent
+	}
 	if err != nil {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return persistent{}, false
@@ -39,7 +42,7 @@ func (e *Ext) agentOf(w http.ResponseWriter, c extensions.Caller) (persistent, b
 // is 0): with the commits after it, or, when its copy is not a beginning of this log, with the whole log
 // and reset, which tells it to start again from nothing.
 func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	a, ok := e.agentOf(w, c)
+	a, ok := e.agentOf(w, r, c)
 	if !ok {
 		return
 	}
@@ -79,7 +82,7 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions
 // handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, which
 // means another server or worker is writing this persistent agent's conversation and has it now.
 func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	a, ok := e.agentOf(w, c)
+	a, ok := e.agentOf(w, r, c)
 	if !ok {
 		return
 	}
