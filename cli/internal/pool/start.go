@@ -388,10 +388,6 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		return StartResult{}, Errorf("bad_request", "%s is not a directory on %s", dir, m.Name)
 	}
 	kind := strings.ToLower(in.Kind)
-	name := in.Name
-	if name == "" {
-		name = kind + "-" + filepath.Base(dir)
-	}
 	// What the caller names wins over this machine's launch_in and launch_command.
 	mux := strings.ToLower(in.In)
 	if mux != "" && !slices.Contains(agents.Multiplexers, mux) {
@@ -419,7 +415,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	}
 	began := time.Now()
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
-		Kind: kind, Dir: dir, Name: name, Mux: mux, At: in.At(), Command: command, Args: args,
+		Kind: kind, Dir: dir, Name: in.Name, Mux: mux, At: in.At(), Command: command, Args: args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
 	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}

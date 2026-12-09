@@ -25,7 +25,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 			mux:   MuxRex,
 			at:    Placement{Session: "calm-prairie"},
 			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
-			want:  []string{"rex run -s calm-prairie --cwd DIR --label claude-x --json -- claude"},
+			want:  []string{"rex run -s calm-prairie --cwd DIR --label claude-x --json -- claude", "rex window rename -s calm-prairie window:w claude-x"},
 		},
 		{
 			name:  "rex block opens a split beside it",

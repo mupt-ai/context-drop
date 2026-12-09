@@ -208,6 +208,8 @@ type Listener struct {
 	Agent  string
 	Name   string
 	Prompt string
+	// Handle is another name people where it heard call it by: its own Slack bot's, when that is not Name.
+	Handle string
 }
 
 // Sender is a person who said something to the org's app.

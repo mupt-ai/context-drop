@@ -123,7 +123,7 @@ func TestReadScreenPrintsThePane(t *testing.T) {
 
 func TestStartReportsTrustPromptInsteadOfSendingPrompt(t *testing.T) {
 	commands := fakeMuxHost(t, trustScreen)
-	_, stderr, err := executeRoot(t, "start", "claude", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+	_, stderr, err := executeRoot(t, "start", "claude", "--name", "Trust Me", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
 		"--prompt", "hi", "--timeout", "50ms")
 	if err == nil || !strings.Contains(err.Error(), "waiting at a folder-trust prompt") || !strings.Contains(err.Error(), "the prompt was not sent") {
 		t.Fatalf("err = %v", err)
@@ -147,14 +147,14 @@ func TestStartReportsTrustPromptInsteadOfSendingPrompt(t *testing.T) {
 // does not lose it. With --wait there is nothing to wait for until someone answers the screen.
 func TestStartCodexAtATrustPromptKeepsItsPrompt(t *testing.T) {
 	fakeMuxHost(t, trustScreen)
-	_, stderr, err := executeRoot(t, "start", "codex", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+	_, stderr, err := executeRoot(t, "start", "codex", "--name", "Trust Me", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
 		"--prompt", "hi", "--timeout", "50ms")
 	if err != nil || !strings.Contains(stderr, "the prompt is sent once that is answered") || strings.Contains(stderr, "not sent") {
 		t.Fatalf("without --wait: err = %v, stderr = %q", err, stderr)
 	}
 
 	fakeMuxHost(t, trustScreen)
-	_, _, err = executeRoot(t, "start", "codex", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
+	_, _, err = executeRoot(t, "start", "codex", "--name", "Trust Me", "--cwd", t.TempDir(), "--in", "rex", "--session", "calm-prairie",
 		"--prompt", "hi", "--wait", "--timeout", "50ms")
 	if err == nil || !strings.Contains(err.Error(), "no reply to wait for yet") {
 		t.Fatalf("with --wait: err = %v", err)

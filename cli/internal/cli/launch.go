@@ -22,10 +22,14 @@ func newStartCommand() *cobra.Command {
 	var wait, asJSON, trust, share bool
 	var timeout, waitTimeout time.Duration
 	cmd := &cobra.Command{
-		Use:   "start AGENT [-- AGENT_ARGS...]",
+		Use:   "start AGENT --name NAME [-- AGENT_ARGS...]",
 		Short: "Start an agent in a tmux window, herdr tab, or rex block, or in an app",
 		Long: "Start claude, codex, pi, opencode, muse, or agy in a new tmux window, herdr tab, or rex block, wait until it\n" +
 			"appears in `cdrop list`, and print its ID.\n\n" +
+			"--name is required in a multiplexer: " + nameHelp + ".\n" +
+			"It labels the tmux window, the herdr tab, or the rex window start opens and the agent's block in it;\n" +
+			"a split into a window already there (--window or --pane) labels only the block, and the window keeps\n" +
+			"its label. In an app it is optional, and titles a T3 Code or Codex desktop thread.\n\n" +
 			"--in picks the multiplexer; the default is launch_in in ~/.context-drop/config.toml, then the one you are\n" +
 			"running inside, then whichever is installed. Arguments after -- go to the agent.\n\n" +
 			"--session, --window, and --pane name where to open it, in the multiplexer's own terms (rex session, window,\n" +
@@ -53,7 +57,7 @@ func newStartCommand() *cobra.Command {
 			"--session, --window, --pane, --command, --timeout (up to 10m), and agent arguments work as they do here,\n" +
 			"and that machine's launch_in and launch_command fill in the ones you leave out. That machine shares the\n" +
 			"agent, so it prints an ID you can read and message from here, --wait reads the reply through the org,\n" +
-			"and --share has nothing to add.\n\n" +
+			"--name labels its tab there, and --share has nothing to add.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
 			"             the Claude desktop app: a new session in --cwd with --prompt filled into its composer\n" +
@@ -106,19 +110,21 @@ func newStartCommand() *cobra.Command {
 			}
 			in = firstNonEmptyString(in, cfg.LaunchIn)
 			command = firstNonEmptyString(command, cfg.LaunchCommandFor(kind))
-			if name == "" {
-				name = kind + "-" + filepath.Base(abs)
-			}
 			app := agents.LaunchApp(in)
 			if app != "" && !named && !agents.AppStarts(kind) {
 				// The apps start Claude Code and Codex only; any other agent opens in a multiplexer.
 				app, in = "", ""
 			}
 			if app != "" {
+				// An app has no tab to label: T3 Code and the Codex desktop app title the thread with a name
+				// given, and the Claude desktop app and Conductor have nowhere to show one.
 				return startInApp(cmd, agents.LaunchOptions{
-					Kind: kind, Dir: abs, Mux: app, At: at, Command: cmd.Flag("command").Value.String(), Args: agentArgs,
+					Kind: kind, Dir: abs, Name: name, Mux: app, At: at, Command: cmd.Flag("command").Value.String(), Args: agentArgs,
 					Prompt: prompt, Timeout: timeout,
 				}, cmd.Flags().Changed("timeout"), wait, waitTimeout, asJSON, share)
+			}
+			if !agents.Named(name) {
+				return errNoName(kind)
 			}
 			// atLaunch: the prompt goes on the agent's command line, not to its session once it is up.
 			atLaunch := agents.PromptAtLaunch(kind, agentArgs)
@@ -213,7 +219,7 @@ func newStartCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&machine, "machine", "", "start it on this machine in the org, if that machine lets this one (setup --allow-start)")
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
-	cmd.Flags().StringVar(&name, "name", "", "label for the window, tab, or block (default: AGENT-DIRNAME)")
+	cmd.Flags().StringVar(&name, "name", "", "required in a multiplexer: "+nameHelp+"; in an app, the T3 Code or Codex desktop thread's title")
 	cmd.Flags().StringVar(&in, "in", "", "multiplexer (tmux, herdr, rex) or app (desktop, t3, conductor) to start the agent in")
 	cmd.Flags().StringVar(&at.Session, "session", "", "open a new window in this session (herdr: a tab in this workspace); `cdrop machines sessions` lists them")
 	cmd.Flags().StringVar(&at.Window, "window", "", "open a new pane split in this window (herdr: tab)")
@@ -229,12 +235,24 @@ func newStartCommand() *cobra.Command {
 	return cmd
 }
 
+// nameHelp says what a start's name is, in `cdrop start`'s help and its tool's.
+const nameHelp = "a short Title Case name for the task, shown as the tab's label"
+
+// errNoName refuses a start into a multiplexer that names no task: its tab would say nothing of what the
+// agent does.
+func errNoName(kind string) error {
+	return fmt.Errorf("--name is required: %s, like `cdrop start %s --name \"Fix Login Redirect\"`", nameHelp, kind)
+}
+
 // startRemote starts an agent on another machine in the org. The options this command takes for a local
 // start go with it, and that machine's own launch_in and launch_command fill in the ones not given. That
 // machine shares the agent, so --share has nothing left to do, and --wait reads it through the org.
 func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, wait bool, waitTimeout time.Duration, asJSON bool) error {
 	if agents.LaunchApp(req.In) != "" {
 		return fmt.Errorf("--in %s opens an app, which needs someone at %s; start it there, or in %s", req.In, req.Machine, strings.Join(agents.Multiplexers, ", "))
+	}
+	if !agents.Named(req.Name) {
+		return errNoName(req.Kind)
 	}
 	if t := req.AppearWithin(); t < 0 || t > pool.MaxStartTimeout {
 		return fmt.Errorf("--timeout with --machine is from 0 to at most %s", pool.MaxStartTimeout)

@@ -3,10 +3,12 @@ package slack
 // Who hears what is said on Slack works like Slack's own notifications. An agent hears a DM to it, a
 // mention of it, and every reply in a thread it is in, from people and from the other agents there.
 // What nobody addressed to anyone in a channel stays there to be read, except that a persistent agent
-// hears it when a small model finds it relevant to what the agent was told to do: in a channel someone
-// invited the agent's own bot to, or, through the org's app in auto mode, in a channel it was given.
+// hears it when a small model finds it is for the agent, a question or request it could take or its
+// business by what it was told to do: in a channel someone invited the agent's own bot to, or, through the
+// org's app in auto mode, in a channel it was given.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -57,18 +59,37 @@ func (e *Ext) elsewhere(ctx context.Context, cl Client, org, text, self string) 
 // the server was away, is no longer news to interrupt an agent with.
 const maxOverheard = 10 * time.Minute
 
-// overhear hands a channel message nobody addressed to anyone to the persistent agents that may hear it,
-// when the model finds it relevant to what each was told to do. bot, when set, is the agent's own bot
+// overhear hands a channel message nobody tagged anyone in to the persistent agents that may hear it, when
+// the model finds it is for each (see classify.go). bot, when set, is the agent's own bot
 // whose event this is: the agent alone may hear it, the bot having been invited to the channel, and it
 // may answer in a thread under the message and nowhere else it was not given. The org's app hears for the
 // agents that were given the channel and have no bot of their own, since one with a bot hears what its
 // bot is in.
 func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot *Bot) {
-	if e.Relevant == nil || strings.TrimSpace(ev.Text) == "" || len(mentions(ev.Text)) > 0 || stale(ev.TS, maxOverheard) {
+	via := viaApp
+	if bot != nil {
+		via = viaBot
+	}
+	switch {
+	case e.Relevant == nil:
+		e.count(org, via, notNoModel)
+		return
+	case strings.TrimSpace(ev.Text) == "":
+		e.count(org, via, notNoText)
+		return
+	case len(mentions(ev.Text)) > 0:
+		e.count(org, via, notMentions)
+		return
+	case quotedOnly(ev.Text):
+		e.count(org, via, notQuoted)
+		return
+	case stale(ev.TS, maxOverheard):
+		e.count(org, via, notStale)
 		return
 	}
 	member, ok := e.Member(org, ev.User)
 	if !ok && e.restricted(org) {
+		e.count(org, via, notSender)
 		return
 	}
 	from := extensions.Sender{Machine: member.AddedBy, Channel: ev.Channel}
@@ -80,12 +101,16 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		if bot != nil && l.Agent != bot.Agent {
 			continue
 		}
+		if bot != nil && !strings.EqualFold(bot.Name, l.Name) {
+			l.Handle = bot.Name
+		}
 		if _, _, hasBot := e.botFor(org, l.Agent); bot == nil && hasBot {
 			continue
 		}
 		listeners = append(listeners, l)
 	}
 	if len(listeners) == 0 {
+		e.count(org, via, notListener)
 		return
 	}
 	if !ok {
@@ -97,13 +122,15 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		go func() {
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			hear, err := e.Relevant(cctx, l, ev.Text)
+			hear, why, err := e.Relevant(cctx, l, ev.Text)
 			cancel()
 			if err != nil {
 				e.host.Log().Info("slack relevance failed, not heard", "org", org, "agent", l.Agent, "err", err)
+				e.count(org, via, notRelevanceError)
 				return
 			}
 			if !hear {
+				e.count(org, via, cmp.Or(why, notBelowThreshold))
 				return
 			}
 			if bot != nil {
@@ -111,15 +138,120 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 				// may answer there, though the channel itself stays as given.
 				if err := e.overheardRoute(org, bot.AppID, ev.Channel, ev.TS, l.Agent); err != nil {
 					e.host.Log().Warn("slack bot route", "err", err)
+					e.count(org, via, notDelivered)
 					return
 				}
 			}
 			if perr := e.host.Deliver(ctx, org, l.Agent, overheardText(member, ev), member.Name+" on Slack"); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
+				e.count(org, via, notDelivered)
+				return
 			}
+			e.count(org, via, heardIt)
 		}()
 	}
 	wg.Wait()
+}
+
+// ── why a channel message was heard or not, counted ────────────────────────
+
+// Most of the gates between a person's channel message and an agent drop it without a word, as they
+// should: an agent hears only what is its business. So that "it didn't answer" can be told apart from
+// "it never heard", each org counts what came of its channel messages by reason alone, and logs the counts
+// at most once every HeardEvery. The counts carry no text, IDs, names, prompts or scores.
+
+// The ways in: an agent's own bot, or the org's app.
+const (
+	viaBot = "bot"
+	viaApp = "app"
+)
+
+// What came of a channel message, for one agent that might have heard it.
+const (
+	heardIt           = "heard"
+	notBotInstalled   = "bot_not_installed"
+	notSubtype        = "subtype"
+	notThreadFollowed = "thread_not_followed"
+	notArchived       = "bot_archived"
+	notNoAgent        = "bot_without_agent"
+	notSlackConnect   = "slack_connect"
+	notOtherWorkspace = "other_workspace"
+	notNoModel        = "no_relevance_model"
+	notNoText         = "no_text"
+	notMentions       = "mentions_someone"
+	notStale          = "stale"
+	notSender         = "sender_not_linked"
+	notListener       = "no_listener"
+	notRelevanceError = "relevance_error"
+	notBelowThreshold = "below_threshold"
+	notQuoted         = "quoted"
+	notDelivered      = "not_delivered"
+	// What the model made of a message it was asked about (see classify.go).
+	notElsewhere = "addressed_elsewhere"
+	notRetold    = "retells_someone"
+	notSocial    = "social"
+	notAsked     = "asks_nothing"
+	notItsJob    = "outside_its_job"
+)
+
+// tally is each org's counts since they were last logged.
+type tally struct {
+	mu     sync.Mutex
+	counts map[string]map[string]int // org → "bot.below_threshold" → n
+	logged map[string]time.Time
+}
+
+// count adds one to what came of a channel message in an org, and logs the org's counts when HeardEvery
+// has gone by since they last were: the first message after a quiet spell is logged at once.
+func (e *Ext) count(org, via, reason string) {
+	every := e.HeardEvery
+	if every <= 0 {
+		every = time.Minute
+	}
+	t := &e.heard
+	t.mu.Lock()
+	if t.counts == nil {
+		t.counts, t.logged = map[string]map[string]int{}, map[string]time.Time{}
+	}
+	if t.counts[org] == nil {
+		t.counts[org] = map[string]int{}
+	}
+	t.counts[org][via+"."+reason]++
+	var out map[string]int
+	if now := time.Now(); now.Sub(t.logged[org]) >= every {
+		out = t.counts[org]
+		delete(t.counts, org)
+		t.logged[org] = now
+	}
+	t.mu.Unlock()
+	if out == nil {
+		return
+	}
+	keys := make([]string, 0, len(out))
+	for k := range out {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	args := []any{"org", org}
+	for _, k := range keys {
+		args = append(args, k, out[k])
+	}
+	e.host.Log().Info("slack channel messages heard and not", args...)
+}
+
+// quotedOnly says every line of a message is a quote of someone (Slack's "> "): it says nothing itself.
+func quotedOnly(text string) bool {
+	quoted := false
+	for _, line := range strings.Split(text, "\n") {
+		switch line = strings.TrimSpace(line); {
+		case line == "":
+		case strings.HasPrefix(line, "&gt;"):
+			quoted = true
+		default:
+			return false
+		}
+	}
+	return quoted
 }
 
 // stale says a Slack timestamp is older than d, or not one.
@@ -132,9 +264,10 @@ func stale(ts string, d time.Duration) bool {
 // overheardText is a channel message as a persistent agent that overheard it gets it: with what its
 // tools take to answer in a thread under it, and why it reached the agent at all.
 func overheardText(m Member, ev event) string {
-	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, overheard: nobody addressed it to you. It reached you because it looks like "+
-		"your business by what you were told to do. Answer, in a thread under it, only if you can help; otherwise do nothing.\n"+
-		"channel: %s\nthread: %s\nts: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, ev.Text)
+	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
+		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer, in a thread "+
+		"under it, only if it is for you and you can help; otherwise do nothing.\n"+
+		"channel: %s\nthread: %s\nts: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, content(ev))
 }
 
 // ── threads: agents hear each other ────────────────────────────────────────

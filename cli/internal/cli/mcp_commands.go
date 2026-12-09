@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
@@ -22,14 +23,18 @@ import (
 func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	switch name {
 	case "start":
-		var in struct{ Harness, Cwd, Prompt, Machine, Command, Session string }
+		var in struct{ Harness, Cwd, Prompt, Machine, Command, Session, Name string }
 		_ = json.Unmarshal(args, &in)
 		kind := strings.ToLower(strings.TrimSpace(in.Harness))
 		if _, ok := harnessNames[kind]; !ok {
 			return "", fmt.Errorf("harness %q: use %s", in.Harness, series(harnessKinds, "or"))
 		}
+		if !agents.Named(in.Name) {
+			// The command asks for it only in a multiplexer; an agent says what its start is for wherever it opens.
+			return "", fmt.Errorf("start needs a name: %s, like \"Fix Login Redirect\"", nameHelp)
+		}
 		argv := []string{kind}
-		for _, f := range []struct{ flag, value string }{{"cwd", in.Cwd}, {"prompt", in.Prompt}, {"machine", in.Machine}, {"command", in.Command}, {"session", in.Session}} {
+		for _, f := range []struct{ flag, value string }{{"cwd", in.Cwd}, {"prompt", in.Prompt}, {"machine", in.Machine}, {"command", in.Command}, {"session", in.Session}, {"name", in.Name}} {
 			if f.value != "" {
 				argv = append(argv, "--"+f.flag+"="+f.value)
 			}

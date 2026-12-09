@@ -44,41 +44,81 @@ func NewClassifier(m *llm.Client) func(ctx context.Context, text string) (bool, 
 	}
 }
 
-// hearAbove is how sure the model must be that a message nobody addressed to an agent is its business
-// before the agent hears it: it interrupts an agent nobody asked, so the bar is higher than an ask's.
-const hearAbove = 0.8
-
 // promptShown is how much of an agent's prompt the model weighs a message against: enough to say what
 // the agent is for, at a small model's price.
 const promptShown = 4000
 
-// isRelevant is the condition the decision model weighs for a message and one agent that may hear it.
-func isRelevant(l extensions.Listener) string {
+// A message nobody tagged, in a channel an agent is in, may still be for it: people ask whoever is there
+// ("can you see this", "is the deploy done?") as they would a teammate, without its name. One question to
+// the model, whether the message was the agent's business, missed those, and could not tell a message
+// for the agent from one for someone else. So the model answers six small questions about the message in
+// one call, and what it says decides: the agent hears a question or request it could take, or a report in
+// its area, unless the message is for someone else, retells someone, or is only social.
+
+// The questions the model answers, by name.
+const (
+	qAsk    = "ask"
+	qOther  = "other"
+	qQuote  = "quote"
+	qSocial = "social"
+	qDomain = "domain"
+	qHelp   = "help"
+)
+
+// relevanceQuestions are what the model is asked about a message for an agent that may hear it.
+func relevanceQuestions(l extensions.Listener) []llm.Question {
 	prompt := []rune(l.Prompt)
 	if len(prompt) > promptShown {
 		prompt = prompt[:promptShown]
 	}
-	return fmt.Sprintf(`The input is a message a person posted in a Slack channel without addressing anyone. %q is an agent that reads the channel, and this is what it was told to do:
-
-<prompt>
-%s
-</prompt>
-
-True when the message is that agent's business by what it was told: a request, question, report, or problem it is there to handle, or one it would clearly want to know about at once. False for chatter, greetings, and thanks, for messages meant for particular people, and for anything outside what it was told to do.`, l.Name, string(prompt))
+	name := fmt.Sprintf("%q", l.Name)
+	if l.Handle != "" {
+		name += fmt.Sprintf(" (also called %q)", l.Handle)
+	}
+	return []llm.Question{
+		{Name: qAsk, Instructions: "The message asks a question or makes a request of whoever reads it."},
+		{Name: qOther, Instructions: "The message is addressed to a specific named person or bot other than " + name + "."},
+		{Name: qQuote, Instructions: "The message quotes or retells what someone else said, instead of saying something itself."},
+		{Name: qSocial, Instructions: "The message is purely social or personal, with no question or request about work: small talk, food, plans, feelings, thanks, greetings, or someone's own whereabouts. Asking whether someone is there, or can see or hear the message, is not social."},
+		{Name: qDomain, Instructions: "The message is about this area of work:\n\n" + string(prompt)},
+		{Name: qHelp, Instructions: "A software agent in a team's Slack, with this job, could reasonably answer or help with what the message asks:\n\n" + string(prompt) + "\n\nAny agent can answer whether it is there or can see the message."},
+	}
 }
 
-// NewRelevance returns a function that reports whether a message nobody addressed to an agent is
-// relevant enough for the agent to hear it, using OpenAI's Decisions API. With no model it returns nil:
-// agents then hear a channel only when someone addresses them.
-func NewRelevance(m *llm.Client) func(ctx context.Context, l extensions.Listener, text string) (bool, error) {
+// heardFrom decides from the model's answers whether an agent hears a message, and if not, why not: for
+// someone else, retelling someone, only social, asking nothing in the agent's area, or asking what an
+// agent with its job could not help with.
+func heardFrom(p map[string]float64) (bool, string) {
+	switch {
+	case p[qOther] >= 0.5:
+		return false, notElsewhere
+	case p[qQuote] >= 0.5:
+		return false, notRetold
+	case p[qSocial] >= 0.5:
+		return false, notSocial
+	case p[qDomain] >= 0.5:
+		return true, ""
+	case p[qAsk] < 0.5:
+		return false, notAsked
+	case p[qHelp] >= 0.3:
+		return true, ""
+	}
+	return false, notItsJob
+}
+
+// NewRelevance returns a function that reports whether a message nobody tagged is for an agent that may
+// hear it, and if not, why not, using OpenAI's Decisions API. With no model it returns nil: agents then
+// hear a channel only when someone addresses them.
+func NewRelevance(m *llm.Client) func(ctx context.Context, l extensions.Listener, text string) (bool, string, error) {
 	if m == nil {
 		return nil
 	}
-	return func(ctx context.Context, l extensions.Listener, text string) (bool, error) {
-		p, err := m.Decide(ctx, text, isRelevant(l))
+	return func(ctx context.Context, l extensions.Listener, text string) (bool, string, error) {
+		p, err := m.DecideAll(ctx, text, relevanceQuestions(l))
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
-		return p >= hearAbove, nil
+		hear, why := heardFrom(p)
+		return hear, why, nil
 	}
 }

@@ -41,15 +41,19 @@ type Ext struct {
 	// Classify reports whether a person's message is only a question, for orgs in auto mode. Nil
 	// means auto mode queues every message.
 	Classify func(ctx context.Context, text string) (bool, error)
-	// Relevant reports whether a message nobody addressed to an agent is its business, for orgs in auto
-	// mode: a persistent agent hears such a message in its channels when it is. Nil means agents hear a
-	// channel only when someone addresses them.
-	Relevant func(ctx context.Context, l extensions.Listener, text string) (bool, error)
+	// Relevant reports whether a message nobody tagged is for an agent that may hear it, and if not, a
+	// reason why not, counted with the others (see hear.go). Nil means agents hear a channel only when
+	// someone addresses them.
+	Relevant func(ctx context.Context, l extensions.Listener, text string) (hear bool, why string, err error)
 	// ManagedInstall has new bots tried with apps.managedInstall (no OAuth click) before the install
 	// link. Only apps Slack's partner program enrolled may; see bots.go.
 	ManagedInstall bool
+	// HeardEvery is how often each org's count of the channel messages agents heard and did not, by
+	// reason, is logged; zero means once a minute.
+	HeardEvery time.Duration
 
-	host extensions.Host
+	host  extensions.Host
+	heard tally
 	// ready is set once Register has loaded the extension's state.
 	ready bool
 
@@ -987,6 +991,8 @@ type event struct {
 	ChannelType string `json:"channel_type"`
 	TS          string `json:"ts"`
 	ThreadTS    string `json:"thread_ts"`
+	// Files are the files the message came with (see content).
+	Files []file `json:"files"`
 }
 
 // handleEvents takes events from the server's shared app, for every org that installed it.
@@ -1176,7 +1182,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if !dm {
 		note = e.elsewhere(ctx, cl, org, ev.Text, inst.BotUserID)
 	}
-	said := ev.Text
+	said := content(ev)
 	if note != "" {
 		said += "\n\n" + note
 	}
@@ -1205,7 +1211,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		handOff(ctx)
 	}
 	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
-		member.Name, where, ev.Text)
+		member.Name, where, content(ev))
 	question = pool.WithStyle(question, style) // a copy answers in the org's style too
 	who := member.Name + " on Slack"
 	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
@@ -1528,7 +1534,7 @@ func frontText(m Member, opened, note string, ev event) string {
 	if note != "" {
 		b.WriteString(note + "\n")
 	}
-	return b.String() + "\n" + ev.Text
+	return b.String() + "\n" + content(ev)
 }
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.

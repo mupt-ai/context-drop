@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,18 @@ func ranAll(h *fakeHost) []string {
 	return out
 }
 
+func TestACodexDesktopThreadIsTitledWithTheNameItWasGiven(t *testing.T) {
+	_, server, newEnv := codexDesktopHost(t)
+	if _, err := LaunchInApp(context.Background(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
+		Kind: Codex, Dir: "/work/app", Name: "Fix login\nredirect", Mux: MuxDesktop, Prompt: "token=s3cret fix it",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `thread/name/set {"name":"Fix login redirect","threadId":"new-thread"}`; !slices.Contains(server.requests, want) {
+		t.Fatalf("asked the app-server %q, want %q", server.requests, want)
+	}
+}
+
 func TestStartInTheCodexDesktopAppRunsThePromptWithNobodyAtTheApp(t *testing.T) {
 	h, server, newEnv := codexDesktopHost(t)
 	res, err := LaunchInApp(context.Background(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
@@ -110,9 +123,10 @@ func TestStartInTheCodexDesktopAppRunsThePromptWithNobodyAtTheApp(t *testing.T) 
 		t.Fatalf("result = %+v", res)
 	}
 	// The thread is made and named before anything is queued for it, and the app is woken last, in the background.
+	// With no name given it is titled by its harness and folder, never by the prompt.
 	wantAsked := []string{
 		`thread/start {"cwd":"/work/app"}`,
-		`thread/name/set {"name":"fix the build and push","threadId":"new-thread"}`,
+		`thread/name/set {"name":"codex-app","threadId":"new-thread"}`,
 	}
 	if got := server.requests[2:]; strings.Join(got, "\n") != strings.Join(wantAsked, "\n") {
 		t.Fatalf("asked the app-server\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(wantAsked, "\n"))

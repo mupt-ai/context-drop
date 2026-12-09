@@ -163,15 +163,16 @@ var builtinTools = []map[string]any{
 	{"name": "start", "description": "Start a new agent session in a terminal multiplexer, here or on another machine in the org, and get its ID to read, ask, send to, and stop. " +
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and how to report back (your ID, for send). " +
 		"Ask your user before starting an agent they did not ask for. A machine other than this one works only if it accepts starts from here; machines says which do. " +
-		"It opens in a new window of a session of the multiplexer, typing into nothing that is there: name the session when the work belongs with one, or leave it out and one is picked. The reply says which it opened in.",
-		"inputSchema": map[string]any{"type": "object", "required": []string{"harness"}, "properties": map[string]any{
+		"It opens in a new window of a session of the multiplexer, typing into nothing that is there, labelled with name: name the session when the work belongs with one, or leave it out and one is picked. The reply says which it opened in.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"harness", "name"}, "properties": map[string]any{
 			"harness": map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"},
 			"cwd":     map[string]any{"type": "string", "description": "absolute directory to start it in (default: this session's; on another machine, its home folder)"},
 			"prompt":  map[string]any{"type": "string", "description": "its first message: the whole briefing"},
 			"machine": map[string]any{"type": "string", "description": "start it on this machine of the org instead of here"},
 			"session": map[string]any{"type": "string", "description": "the session to open it in, by its label or ID: a rex or tmux session, or a herdr workspace, which has to exist (machines with machine= lists them). " +
 				"Left out, rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), else in your own session here, or in the one called context-drop on another machine; tmux always uses context-drop"},
-			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"}}}},
+			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"},
+			"name":    map[string]any{"type": "string", "description": nameHelp + ", like \"Fix Login Redirect\""}}}},
 	{"name": "stop", "description": "Stop an agent, on this machine or by its org ID on another that lets this one start agents there. Stop the agents you started once their work is done; leave anyone else's alone unless your user asks. " +
 		"One that is working or blocked, and your own session, are refused unless force is set.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{

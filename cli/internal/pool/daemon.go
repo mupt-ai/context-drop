@@ -36,19 +36,35 @@ type Daemon struct {
 // The error Run returns for it is a *RemovedError.
 var ErrRevoked = errors.New("the org no longer accepts this machine")
 
-// Run connects and reconnects until ctx ends or the machine is no longer in the org.
+// refusedRetry caps the wait between tries while the server refuses the credential.
+const refusedRetry = 5 * time.Minute
+
+// Run connects and reconnects until ctx ends or the server says it took the machine out of the org.
+// A credential the server only refuses is tried again, less often: a server that cannot reach its
+// store for a while refuses credentials it would take.
 func (d Daemon) Run(ctx context.Context) error {
 	backoff := time.Second
+	refused := false
 	for {
 		connected, err := d.session(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, ErrRevoked) {
+		var removed *RemovedError
+		if errors.As(err, &removed) && removed.Reason != "" {
 			return err
 		}
 		if connected {
-			backoff = time.Second
+			backoff, refused = time.Second, false
+		}
+		limit := 30 * time.Second
+		if removed != nil {
+			limit = refusedRetry
+			if !refused {
+				d.log().Error(err.Error())
+				d.log().Warn("trying again, in case the server only failed to check the credential", "max_wait", refusedRetry)
+				refused = true
+			}
 		}
 		d.log().Warn("disconnected from org; retrying", "err", err, "in", backoff)
 		select {
@@ -56,7 +72,7 @@ func (d Daemon) Run(ctx context.Context) error {
 			return nil
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, 30*time.Second)
+		backoff = min(backoff*2, limit)
 	}
 }
 

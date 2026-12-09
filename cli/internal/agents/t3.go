@@ -137,7 +137,13 @@ func launchT3(ctx context.Context, newEnv func() (*Env, error), providers []Prov
 	var argv []string
 	added, suggested := false, false
 	for {
-		argv = append([]string{bin, "thread", "start", "--json", "--provider", instance, "--model", model}, rest...)
+		argv = []string{bin, "thread", "start", "--json", "--provider", instance, "--model", model}
+		if !hasFlag(rest, "--title") {
+			// Without it T3 Code titles the thread with the prompt's first line. --generate-title shows this
+			// one until its own is ready.
+			argv = append(argv, "--title", Title(opts.Kind, opts.Dir, opts.Name))
+		}
+		argv = append(argv, rest...)
 		argv = append(argv, opts.Dir, "-")
 		out, err = env.Run(ctx, []byte(opts.Prompt), argv[0], argv[1:]...)
 		if err == nil {

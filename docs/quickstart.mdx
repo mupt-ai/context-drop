@@ -40,7 +40,7 @@ It shows the busy agents, blocked ones first, and the idle ones active in the la
 cdrop read cc-6a79295a                                   # recent transcript
 cdrop send cc-6a79295a 'Also update the docs' --wait     # its next prompt; prints the reply
 cdrop ask cc-6a79295a 'Which file has the retry logic?'
-cdrop start claude --in tmux --prompt 'Fix the failing tests'
+cdrop start claude --name 'Fix Failing Tests' --in tmux --prompt 'Fix the failing tests'
 ```
 
 `send` arrives as the agent's next prompt. `ask` has a copy of the agent answer, without interrupting it.
