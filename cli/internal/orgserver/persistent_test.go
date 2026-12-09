@@ -27,7 +27,7 @@ import (
 // pi-durable and a model. The stand-in has no intelligence. Like the worker, it keeps nothing of its own: a
 // persistent agent's conversation is the log it reads and writes on the server. It does what a model would be told
 // to: it answers a Slack message with message_slack and an agent with message_agent, and does what a
-// message spells out ("run: CMD", "post in TO: TEXT", "start HARNESS on MACHINE: PROMPT", "list agents"), by calling the tool as the persistent agent, and
+// message spells out ("run: CMD", "post in TO: TEXT", "read CHANNEL", "start HARNESS on MACHINE: PROMPT", "list agents"), by calling the tool as the persistent agent, and
 // says what the tool said back as "tool NAME: RESULT". Every other message is answered "handled: TEXT".
 // The server checks and runs each tool call, as it does for the real worker's.
 
@@ -77,6 +77,7 @@ var (
 	threadRE  = regexp.MustCompile(`(?m)^thread: (\S+)$`)
 	fromAgent = regexp.MustCompile(`From agent (\S+)\.`)
 	postInRE  = regexp.MustCompile(`^post in (\S+): (.*)$`)
+	readRE    = regexp.MustCompile(`^read (\S+)$`)
 	startRE   = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?: (.*)$`)
 	listRE    = regexp.MustCompile(`^sessions on (\S+)$`)
 )
@@ -279,6 +280,8 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		name, args = "bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")}
 	case m != nil:
 		name, args = "message_slack", map[string]any{"to": m[1], "text": m[2]}
+	case readRE.MatchString(said):
+		name, args = "read_slack", map[string]any{"channel": readRE.FindStringSubmatch(said)[1]}
 	case startRE.MatchString(said):
 		m := startRE.FindStringSubmatch(said)
 		name, args = "start_agent", map[string]any{"harness": m[1], "machine": m[2], "prompt": m[4]}

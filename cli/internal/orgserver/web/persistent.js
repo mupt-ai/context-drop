@@ -688,8 +688,10 @@
   // it from being reached there, the org not being connected or its bot not being in yet, is a notice over
   // them, with the way to fix it.
   function reachedOn(a, s) {
+    // An agent with a bot of its own is given a channel by inviting the bot there, in Slack: it has no
+    // channels to set here.
     return [part(a, s.kind + "/install", [s, a.can_edit], () => install(a, s)),
-      part(a, s.kind + "/channels", [s, a.channels, !!(a.prompt || "").trim(), a.tools.includes("read_" + s.kind), a.can_edit], () => channels(a, s)),
+      ownBot(s) ? null : part(a, s.kind + "/channels", [s, a.channels, !!(a.prompt || "").trim(), a.tools.includes("read_" + s.kind), a.can_edit], () => channels(a, s)),
       part(a, s.kind + "/bot", [s, a.front, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s))];
   }
 

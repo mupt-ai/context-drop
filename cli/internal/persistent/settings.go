@@ -1,6 +1,7 @@
 package persistent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -390,6 +391,21 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	e.wake()
 	e.waitRunning(r.Context(), org, in.Name, 5*time.Second)
 	return true
+}
+
+// addApps gives a new agent an app of its own at each source where the org can make one, such as its Slack
+// bot: people give it a channel by inviting the bot there. One that fails leaves the agent made all the
+// same, and its Slack tab offers to make it. `agent create` makes the bot itself, unless --no-bot.
+func (e *Ext) addApps(ctx context.Context, org, by, name string) {
+	agent := AgentID(org, name)
+	for _, s := range e.host.Sources(ctx, org, agent) {
+		if !s.Ready || len(s.Apps) > 0 {
+			continue
+		}
+		if _, err := e.host.AddApp(ctx, s.Kind, org, by, agent, name); err != nil {
+			e.host.Log().Warn("persistent agent: its app was not made", "org", org, "agent", name, "source", s.Kind, "err", err)
+		}
+	}
 }
 
 func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {

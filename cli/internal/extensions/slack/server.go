@@ -863,11 +863,20 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		return
 	}
 	cl, inst, perr := e.client(c.Org)
+	// An agent with a bot of its own also reads where the bot was invited, and through the bot alone when
+	// the org has no app installed.
+	var bot *Client
+	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
+		bot = &Client{Token: tok, Base: e.API}
+		if perr != nil {
+			cl, inst, perr = *bot, Workspace{BotUserID: b.BotUserID}, nil
+		}
+	}
 	if perr != nil {
 		extensions.Fail(w, perr)
 		return
 	}
-	out, err := e.read(r.Context(), cl, inst, c, in)
+	out, err := e.read(r.Context(), cl, inst, c, in, bot)
 	if err != nil {
 		extensions.Fail(w, asPoolError(err))
 		return
@@ -875,13 +884,23 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	extensions.WriteJSON(w, http.StatusOK, out)
 }
 
-func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extensions.Caller, in pool.SlackReadRequest) (pool.SlackReadResult, error) {
+// read reads a conversation with cl, or with bot, the caller's agent's own bot, where only the bot's
+// being in the channel lets it.
+func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extensions.Caller, in pool.SlackReadRequest, bot *Client) (pool.SlackReadResult, error) {
 	org := c.Org
 	conv, err := e.resolve(ctx, cl, org, in.Target)
 	if err != nil {
 		return pool.SlackReadResult{}, err
 	}
-	if err := e.host.MayReach(org, c.Machine, e.reachOf(org, conv, true)); err != nil {
+	reach := e.reachOf(org, conv, true)
+	err = e.host.MayReach(org, c.Machine, reach)
+	if err != nil && bot != nil && !conv.dm && memberOf(ctx, *bot, conv.channel) {
+		reach.Member = true
+		if err = e.host.MayReach(org, c.Machine, reach); err == nil {
+			cl = *bot
+		}
+	}
+	if err != nil {
 		return pool.SlackReadResult{}, pool.Errorf("forbidden", "%v", err)
 	}
 	limit := in.Limit

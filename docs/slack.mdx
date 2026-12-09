@@ -64,7 +64,7 @@ A [persistent agent](/persistent-agents) can hear a message at the top of a chan
 | With a [bot of its own](#agents-own-bots) | The channels someone invited its bot to: inviting the bot is the opt-in, whatever the mode, and without the org's app installed or the channel given to the agent. Only that agent hears what its bot hears. Not in channels shared with another organization |
 | Without one | The channels it was given (`--channels`) that the org's app is in, only in auto mode |
 
-Overhearing a message through its bot lets the agent answer in the thread under it, and replies there reach it as they would in any thread it is in. It does not give the agent the channel: to post elsewhere in it or read its history, the agent still needs the channel given, or someone to mention or DM it there.
+Overhearing a message through its bot lets the agent answer in the thread under it, and replies there reach it as they would in any thread it is in. Inviting the bot also gives the agent the channel: it posts at the top of it and reads its history through the bot, as it does a channel it was given (`--channels`). A channel its bot is not in, and was not given, stays closed to it. Removing the bot from the channel takes it back.
 
 An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
