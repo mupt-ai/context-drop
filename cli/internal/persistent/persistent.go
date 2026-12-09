@@ -61,6 +61,8 @@ type Ext struct {
 	API string
 	// HTTP is the client for calls to the worker (default http.DefaultClient).
 	HTTP *http.Client
+	// Link is the server's app at Dari Link, for persistent agents that think with people's own plans.
+	Link DariLink
 	// TurnTimeout bounds the work one message sets off (default 20 minutes).
 	TurnTimeout time.Duration
 	// Retry is how long a message waits to be tried again after the worker failed it, times the tries so
@@ -117,6 +119,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
 	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))
 	mux.HandleFunc("POST /v1/{org}/agents/log/commit", h.Authed(e.handleLogCommit))
+	mux.HandleFunc("GET "+linkCallback, e.handleLinkCallback)
 	e.registerWeb(mux, h)
 	e.ready = true
 	return nil
@@ -380,16 +383,35 @@ func (e *Ext) runner(org, name string) *runner {
 	return e.runners[runnerKey(org, name)]
 }
 
-// config is the model and key a persistent agent runs with: the org's own, or else the server's.
-func (e *Ext) config(c persistent) (Model, string, error) {
-	if c.KeySealed != "" {
+// modelOf is the model a persistent agent runs with: the org's own, or else the server's.
+func (e *Ext) modelOf(c persistent) (Model, error) {
+	switch {
+	case c.Provider == dariLink:
+		// Dari Link's tokens are served on Dari's default router, and nowhere else.
+		return Model{Provider: dariLink, Model: dariRouter, BaseURL: e.linkURL() + "/v1"}, nil
+	case c.KeySealed != "":
+		return c.Model, nil
+	case e.Key == "":
+		return Model{}, errors.New("this server has no model of its own for persistent agents; give a key with `cdrop agent edit NAME --key`")
+	}
+	return e.Default, nil
+}
+
+// config is the model and key one message of a persistent agent's runs with. On Dari Link, the key is an
+// access token made for the message.
+func (e *Ext) config(ctx context.Context, org string, c persistent) (Model, string, error) {
+	m, err := e.modelOf(c)
+	switch {
+	case err != nil:
+		return Model{}, "", err
+	case c.Provider == dariLink:
+		key, err := e.linkAccess(ctx, org, c)
+		return m, key, err
+	case c.KeySealed != "":
 		key, err := e.host.Unseal(c.KeySealed)
-		return c.Model, key, err
+		return m, key, err
 	}
-	if e.Key == "" {
-		return Model{}, "", errors.New("this server has no model of its own for persistent agents; give a key with `cdrop agent edit NAME --key`")
-	}
-	return e.Default, e.Key, nil
+	return m, e.Key, nil
 }
 
 // e2bKey is the key of the E2B account a persistent agent's computer is in: the org's own, or else the server's.
@@ -462,7 +484,7 @@ func (e *Ext) status(org string, c persistent) Status {
 	if out.Denied == nil {
 		out.Denied = []string{}
 	}
-	if !out.OwnKey && e.Key != "" {
+	if !out.OwnKey && e.Key != "" && c.Provider != dariLink {
 		out.Model = e.Default
 	}
 	out.Failed = c.Failed
@@ -539,6 +561,7 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 	if gone.Sandbox {
 		e.throwAway(org, *gone)
 	}
+	e.revokeSealed(*gone)
 	if forget {
 		if err := e.forgetSession(org, name); err != nil {
 			return true, err

@@ -70,5 +70,6 @@ func loadProviderChoices() []providerChoice {
 		}
 		out = append(out, choice)
 	}
-	return append(out, providerChoice{name: "OpenRouter", id: "openrouter"})
+	return append(out, providerChoice{name: "OpenRouter", id: "openrouter"},
+		providerChoice{name: "Dari", id: dari, models: []modelChoice{{name: "Dari Router", id: dariRouter}}})
 }

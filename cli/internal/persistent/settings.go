@@ -219,13 +219,21 @@ func refused(w http.ResponseWriter, err error) {
 func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in Settings, was persistent) (Model, string, bool) {
 	key, model := strings.TrimSpace(in.Key), in.Model
 	named := model != Model{}
+	if model.Provider == dariLink || (!named && key == "" && was.Provider == dariLink) {
+		return e.linkModel(w, model, key, was)
+	}
+	// What Dari Link keeps sealed is its grant's refresh token, never a key for another provider.
+	wasKey := was.KeySealed
+	if was.Provider == dariLink {
+		wasKey = ""
+	}
 	var err error
 	switch {
-	case key == "" && !named && (was.KeySealed != "" || e.Key != ""):
+	case key == "" && !named && (wasKey != "" || e.Key != ""):
 		// Nothing about the model changes.
-		return was.Model, was.KeySealed, true
-	case key == "" && was.KeySealed != "":
-		if key, err = e.host.Unseal(was.KeySealed); err != nil {
+		return was.Model, wasKey, true
+	case key == "" && wasKey != "":
+		if key, err = e.host.Unseal(wasKey); err != nil {
 			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return Model{}, "", false
 		}
@@ -233,10 +241,11 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		bad(w, "choosing a model takes a key of your own for it: add --key")
 		return Model{}, "", false
 	case key == "":
-		extensions.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter with --key")
+		extensions.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key")
 		return Model{}, "", false
 	}
-	if !named {
+	if !named && was.Provider != dariLink {
+		// A key alone on one that was on Dari Link is a key for its own provider.
 		model = was.Model
 	}
 	if model, err = model.complete(key); err != nil {
@@ -258,6 +267,24 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		return Model{}, "", false
 	}
 	return model, sealed, true
+}
+
+// linkModel is a persistent agent's model when it is to think with Dari Link. A person connects the grant
+// at Dari from the console; until then it has none, and its messages say so.
+func (e *Ext) linkModel(w http.ResponseWriter, model Model, key string, was persistent) (Model, string, bool) {
+	switch {
+	case !e.linkOn():
+		bad(w, "this server has no Dari Link app, so its persistent agents can't use Dari Link")
+	case key != "":
+		bad(w, "Dari Link connects at Dari, not with a key: choose Dari Link on the persistent agent's Model tab in the console")
+	case model.BaseURL != "" || (model.Model != "" && model.Model != dariRouter):
+		bad(w, "Dari Link is served on Dari's own router, and picks the model itself: leave out --model and --base-url")
+	case was.Provider == dariLink:
+		return was.Model, was.KeySealed, true
+	default:
+		return Model{Provider: dariLink, Model: dariRouter}, "", true
+	}
+	return Model{}, "", false
 }
 
 // mayChange reports whether the caller may make a change to a persistent agent, and when not, has answered: a
@@ -334,7 +361,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	draft.KeySealed = sealed
-	if sealed != "" {
+	if sealed != "" || model.Provider == dariLink {
 		draft.Model = model
 	}
 	err := e.change(org, func(st *orgState) error {
@@ -422,11 +449,15 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		ch.Pending, ch.Convos, ch.Failed = pending, convos, failed
 		ch.KeySealed = sealed
 		ch.Model = Model{}
-		if sealed != "" {
+		if sealed != "" || model.Provider == dariLink {
 			ch.Model = model
 		}
 		return nil
 	})
+	if err == nil && sealed != cur.KeySealed {
+		// Given another model, it is done with the Dari Link grant it had.
+		e.revokeSealed(cur)
+	}
 	if err == nil && drop {
 		e.throwAway(org, cur)
 	}

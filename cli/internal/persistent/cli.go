@@ -43,9 +43,9 @@ type flags struct {
 func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs := cmd.Flags()
 	fs.StringVar(&f.key, "key", "", "an API key for the model (default: the server's model, or asks)")
-	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, or openrouter (default: told from the key)")
+	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
-	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider; needs --model and --key")
+	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
 	fs.StringVar(&f.people, "people", "", "who it messages directly and hears from: owner (only you) or org (anyone) (default: owner for --personal, else org)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "Slack channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
@@ -152,7 +152,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 				return st, errors.New("no key given")
 			}
 		case perr != nil && perr.Code == "key_required":
-			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari.")
 			if in.Key, err = extensions.ReadSecret(cmd, stdin, "API key: "); err != nil {
 				return st, err
 			}
@@ -182,8 +182,9 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
 			"On a server with a model of its own for persistent agents, that is all. Otherwise you bring the model: an API key from\n" +
-			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), or any OpenAI-compatible endpoint\n" +
-			"(--base-url, --model, --key). The server tries the model first, and keeps the key sealed.\n\n" +
+			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), a Dari router (a Routing --key, and\n" +
+			"--base-url for a router other than the account's default), or any OpenAI-compatible endpoint (--base-url, --model,\n" +
+			"--key). The server tries the model first, and keeps the key sealed.\n\n" +
 			"On Slack it answers as the org's app: people DM the app or @mention it. Where the org has its own Slack app\n" +
 			"(`cdrop slack setup`), it also gets a bot of its own named NAME, which people @mention, DM, and invite to\n" +
 			"channels: approve its install in Slack with one click (--no-bot for none).",
@@ -454,6 +455,15 @@ func describe(w io.Writer, st Status, starts string) {
 	model := st.Model.Model
 	switch {
 	case st.Model.Provider == "":
+	case st.Model.Provider == dariLink && st.OwnKey:
+		model = "a person's own plans, through Dari Link"
+	case st.Model.Provider == dariLink:
+		model = "Dari Link, not connected yet: connect it on its Model tab in the console"
+	case st.Model.Provider == dari:
+		model = "the account's default Dari router"
+		if u, err := url.Parse(st.Model.BaseURL); err == nil && u.Host != "" {
+			model = "the Dari router at " + strings.TrimRight(u.Host+u.Path, "/")
+		}
 	case st.Model.Provider == custom:
 		// An endpoint of the org's own: where it is says more than "custom".
 		at := st.Model.BaseURL

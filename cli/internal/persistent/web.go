@@ -53,11 +53,15 @@ type webList struct {
 }
 
 // webProvider is a provider as the console offers it. One with no models is asked for a model's ID; Custom
-// is an endpoint of the org's own, which is asked for its address too.
+// is an endpoint of the org's own, which is asked for its address too; Router is Dari's, whose one model is
+// a router, which is asked for the router's endpoint, if not the account's default; Link is Dari Link, which
+// takes no key: a person connects it at Dari.
 type webProvider struct {
 	ID     string     `json:"id"`
 	Name   string     `json:"name"`
 	Custom bool       `json:"custom,omitempty"`
+	Router bool       `json:"router,omitempty"`
+	Link   bool       `json:"link,omitempty"`
 	Models []webModel `json:"models"`
 }
 
@@ -69,15 +73,19 @@ type webModel struct {
 	Out  string `json:"out,omitempty"`
 }
 
-// webProviders are the providers `agent create` offers, from the same catalog.
-func webProviders() []webProvider {
-	out := make([]webProvider, 0, len(providerChoices)+1)
+// webProviders are the providers `agent create` offers, from the same catalog, and Dari Link on a server with
+// an app there.
+func webProviders(link bool) []webProvider {
+	out := make([]webProvider, 0, len(providerChoices)+2)
+	if link {
+		out = append(out, webProvider{ID: dariLink, Name: "Dari Link", Link: true, Models: []webModel{}})
+	}
 	for _, p := range providerChoices {
 		models := make([]webModel, 0, len(p.models))
 		for _, m := range p.models {
 			models = append(models, webModel{ID: m.id, Name: m.short(), In: m.in, Out: m.out})
 		}
-		out = append(out, webProvider{ID: p.id, Name: p.name, Models: models})
+		out = append(out, webProvider{ID: p.id, Name: p.name, Router: p.id == dari, Models: models})
 	}
 	return append(out, webProvider{ID: custom, Name: "An OpenAI-Compatible Endpoint", Custom: true, Models: []webModel{}})
 }
@@ -129,7 +137,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions
 		return
 	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: Tools, SandboxTools: sandboxTools, Providers: webProviders(), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: Tools, SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a))
 	}

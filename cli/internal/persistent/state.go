@@ -3,7 +3,9 @@ package persistent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -11,8 +13,9 @@ import (
 
 // Model is the model a persistent agent thinks with, and where it is served.
 type Model struct {
-	// Provider is anthropic, openai, google, xai, meta, openrouter, or custom for an OpenAI-compatible endpoint
-	// at BaseURL.
+	// Provider is anthropic, openai, google, xai, meta, openrouter, dari for a Dari router (BaseURL is one of the
+	// account's routers, empty for its default), dari-link for a person's plans through Dari Link (see link.go),
+	// or custom for an OpenAI-compatible endpoint at BaseURL.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	BaseURL  string `json:"base_url,omitempty"`
@@ -44,10 +47,12 @@ type persistent struct {
 	OwnerName string `json:"owner_name,omitempty"`
 	Model
 	// KeySealed is the org's own key for the model's provider. Without one, it uses the server's model
-	// and key.
-	KeySealed string    `json:"key_sealed,omitempty"`
-	By        string    `json:"by,omitempty"`
-	At        time.Time `json:"at,omitzero"`
+	// and key; one on Dari Link has none until it is connected, and then this is the grant's refresh token.
+	KeySealed string `json:"key_sealed,omitempty"`
+	// LinkStart is a connection to Dari Link someone started and has not finished.
+	LinkStart *linkStart `json:"link_start,omitempty"`
+	By        string     `json:"by,omitempty"`
+	At        time.Time  `json:"at,omitzero"`
 	// Machines are the machines whose agents it reads and messages: nil for its default (the owner's
 	// for a personal one, every one for the org's), or a list, in which All is every machine.
 	Machines []string `json:"machines,omitempty"`
@@ -198,8 +203,16 @@ var defaultModels = map[string]string{
 	"xai":        "grok-4.7",
 	"meta":       "muse-spark-1.3",
 	"openrouter": "",
+	dari:         dariRouter,
 	custom:       "",
 }
+
+// dari is the provider of a Dari router: the account's default one, or one at its own endpoint. A router
+// picks the model for each request, so the model it is asked for is always dariRouter.
+const (
+	dari       = "dari"
+	dariRouter = "dari/routing"
+)
 
 // custom is the provider of an OpenAI-compatible endpoint the org or the server names by URL.
 const custom = "custom"
@@ -207,6 +220,8 @@ const custom = "custom"
 // providerOf guesses a key's provider from how it starts.
 func providerOf(key string) string {
 	switch {
+	case strings.HasPrefix(key, "dari_"):
+		return dari
 	case strings.HasPrefix(key, "sk-ant-"):
 		return "anthropic"
 	case strings.HasPrefix(key, "sk-or-"):
@@ -225,6 +240,10 @@ func providerOf(key string) string {
 // be used with.
 func (m Model) complete(key string) (Model, error) {
 	m.Provider, m.Model, m.BaseURL = strings.TrimSpace(m.Provider), strings.TrimSpace(m.Model), strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
+	if m.Provider == "" && providerOf(key) == dari {
+		// A Dari key, with a router's endpoint or for the default one.
+		m.Provider = dari
+	}
 	if m.BaseURL != "" && m.Provider == "" {
 		m.Provider = custom
 	}
@@ -233,14 +252,23 @@ func (m Model) complete(key string) (Model, error) {
 	}
 	def, ok := defaultModels[m.Provider]
 	switch {
+	case m.Provider == dariLink:
+		return m, errors.New("Dari Link connects at Dari, not with a key: choose Dari Link on the persistent agent's Model tab in the console")
 	case m.Provider == "":
-		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("say whose key that is with --provider: anthropic, openai, google, xai, meta, openrouter, or dari; or give an OpenAI-compatible endpoint with --base-url")
 	case !ok:
-		return m, errors.New("provider is anthropic, openai, google, xai, meta, or openrouter; or give an OpenAI-compatible endpoint with --base-url")
+		return m, errors.New("provider is anthropic, openai, google, xai, meta, openrouter, or dari; or give an OpenAI-compatible endpoint with --base-url")
 	case m.Provider == custom && m.BaseURL == "":
 		return m, errors.New("a custom provider needs --base-url")
-	case m.Provider != custom && m.BaseURL != "":
-		return m, errors.New("--base-url is for an endpoint of your own; leave out --provider with it")
+	case m.Provider != custom && m.Provider != dari && m.BaseURL != "":
+		return m, errors.New("--base-url is for an endpoint of your own, or a Dari router's; leave out --provider with it")
+	case m.Provider == dari && m.Model != "" && m.Model != dariRouter:
+		return m, fmt.Errorf("a Dari router picks the model itself: leave out --model (it is asked for %s)", dariRouter)
+	}
+	if m.BaseURL != "" {
+		if u, err := url.Parse(m.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return m, fmt.Errorf("%s is not an endpoint: give one that starts with https://", m.BaseURL)
+		}
 	}
 	if m.Model == "" {
 		m.Model = def

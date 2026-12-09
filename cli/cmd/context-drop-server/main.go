@@ -313,7 +313,8 @@ func newAgents(cfg config.ServerConfig) *persistent.Ext {
 		agentsAPI = cfg.BaseURL
 	}
 	return &persistent.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: agentsAPI, Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
-		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
+		Default: persistent.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL},
+		Link:    persistent.DariLink{ClientID: cfg.DariLinkClientID, ClientSecret: cfg.DariLinkClientSecret}}
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

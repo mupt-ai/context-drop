@@ -23,39 +23,63 @@ const PROVIDERS = {
 // selection is the model as pi-durable's agent choices name it.
 export const selection = ({ provider, model }: Model) => ({ provider, modelId: model });
 
+// DARI_ROUTER is the endpoint of a Dari account's default router; a router of its own has its own endpoint.
+export const DARI_ROUTER = "https://routing.dari.dev/v1";
+
 export function openModels({ provider, model, base_url }: Model, key: string): Models {
 	if (provider === "custom") {
 		// Any OpenAI-compatible endpoint the org or the server named.
 		if (!base_url) throw new Error("a custom model needs a base URL");
-		const models = createModels();
-		models.setProvider(
-			createProvider({
-				id: provider,
-				name: "Custom",
-				baseUrl: base_url,
-				auth: { apiKey: { name: "Model key", resolve: async () => ({ auth: { apiKey: key }, source: "request" }) } },
-				models: [
-					{
-						id: model,
-						name: model,
-						api: "openai-completions",
-						provider,
-						baseUrl: base_url,
-						reasoning: false,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 200000,
-						maxTokens: 16384,
-					},
-				],
-				api: openAICompletionsApi(),
-			}),
-		);
-		return models;
+		return openAICompatible(provider, "Custom", base_url, model, key, { contextWindow: 200000, maxTokens: 16384 });
+	}
+	if (provider === "dari" || provider === "dari-link") {
+		// A Dari router speaks OpenAI's API and picks the model for each request. Each request carries its
+		// conversation's session ID, as Dari's setup for coding agents sends it. On Dari Link the key is an
+		// access token the server made for this message, and Dari serves it from the person's own computer.
+		return openAICompatible(provider, provider === "dari" ? "Dari" : "Dari Link", base_url || DARI_ROUTER, model, key, {
+			contextWindow: 1000000,
+			maxTokens: 32000,
+			compat: { sendSessionAffinityHeaders: true },
+		});
 	}
 	if (!(provider in PROVIDERS)) throw new Error(`no such provider: ${provider}`);
 	const [make, env] = PROVIDERS[provider as keyof typeof PROVIDERS];
 	const models = createModels({ authContext: { env: async (name) => (name === env ? key : undefined), fileExists: async () => false } });
 	models.setProvider(make());
+	return models;
+}
+
+// openAICompatible is a provider of one model at an OpenAI-compatible endpoint, with the key of the request.
+function openAICompatible(
+	provider: string,
+	name: string,
+	baseUrl: string,
+	model: string,
+	key: string,
+	limits: { contextWindow: number; maxTokens: number; compat?: { sendSessionAffinityHeaders: boolean } },
+): Models {
+	const models = createModels();
+	models.setProvider(
+		createProvider({
+			id: provider,
+			name,
+			baseUrl,
+			auth: { apiKey: { name: "Model key", resolve: async () => ({ auth: { apiKey: key }, source: "request" }) } },
+			models: [
+				{
+					id: model,
+					name: model,
+					api: "openai-completions",
+					provider,
+					baseUrl,
+					reasoning: false,
+					input: ["text"],
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					...limits,
+				},
+			],
+			api: openAICompletionsApi(),
+		}),
+	);
 	return models;
 }

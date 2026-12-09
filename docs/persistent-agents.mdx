@@ -12,7 +12,7 @@ cdrop agent create ops              # the org's, with the usual settings
 cdrop agent create sam --personal   # yours
 ```
 
-With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
+With no name, at a terminal, `create` asks on full-screen pages, each a list to pick from: a name, whether it is for the org or for you, which model (Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, a [Dari router](#a-dari-router), or any OpenAI-compatible endpoint, and then which of the provider's models), the machines whose agents it reaches, whether it may [start agents](#starting-agents) on this machine, an E2B key for its computer where the server has no E2B account, and how people reach it on Slack. That last page sets Slack up there and then: it gives the agent a bot of its own, first making the org's Slack app where it has none, which takes the one token Slack wants, and opens each approval in your browser. The models listed are each provider's current ones, with their prices, and any other is typed in by its ID. `cdrop agent edit NAME` with no flags asks the same way what to change. Flags say all of it for a script, and a command given flags asks nothing.
 
 On a server with a model of its own for persistent agents, a name is all it needs. Otherwise it asks which model and for its API key. The server tries the model first, so a wrong key fails here, where another can be picked, and keeps the key sealed.
 
@@ -53,9 +53,32 @@ cdrop agent edit ops --channels all        # it posts in and reads every channel
 | `--prompt`, `--prompt-file` | What it is told to do and be, added to its system prompt (up to 20,000 characters). `--prompt-file -` reads standard input; `edit --prompt ''` takes it away. It takes effect on the next message, and says what in its channels is its business |
 | `--front` | Makes it the org's persistent agent that takes mentions and DMs from people with no persistent agent of their own. The org's first persistent agent is |
 | `--e2b-key` | An E2B key of your own for its computer |
-| `--key`, `--model`, `--provider`, `--base-url` | Its model |
+| `--key`, `--model`, `--provider`, `--base-url` | Its model. A [Dari router](#a-dari-router) takes a Dari key, and `--base-url` for a router other than the account's default |
 
 The server checks every tool call against these, not the model: a persistent agent told to post somewhere it was not given is refused.
+
+## A Dari router
+
+A persistent agent can think with a [Dari](https://dari.dev) router, which picks the model for each request. Give it a **Routing** key from **API Keys** in the Dari dashboard; a key that starts `dari_` is told apart, so `--provider` can be left out.
+
+```bash
+cdrop agent create ops --key dari_...                                            # the account's default router
+cdrop agent edit ops --key dari_... --base-url https://routing.dari.dev/rtr_.../v1  # another router, by its endpoint
+```
+
+A router's endpoint is on its page in the dashboard, and `dari router get` prints it. The agent asks the router for `dari/routing`, and sends its conversation's session ID with each request, as Dari's setup for coding agents does. In the console it is **Dari**, then **A Dari API Key**, on the **Model & Computer** tab, with the router's endpoint, empty for the default.
+
+## Dari Link
+
+A persistent agent can think with a person's own subscriptions, such as a Claude or ChatGPT plan, shared through [Dari Link](https://docs.dari.dev/link/overview): they connect with Dari and allow Context Drop, and Context Drop never sees their sign-in. On hosted Dari a subscription stays on the person's computer and serves from there while [Dari runs on it](https://docs.dari.dev/link/how-users-connect).
+
+In the console, choose **Dari** on the **Model & Computer** tab (or in **New Agent**), then **Your Subscriptions**, and click **Connect With Dari**. Dari asks which plans to share with Context Drop, and sends you back to the agent. Once it is connected, **Manage** opens [link.dari.dev](https://link.dari.dev), where you change which plans it shares or disconnect it; a connection ended there shows **Connect With Dari** again. **A Dari API Key** is the other way to use Dari: Dari's hosted router with [a Routing key](#a-dari-router), and no subscription of yours. Whoever may change the agent connects it: its person for one of their own, an owner for the org's. Giving the agent another model, or removing it, ends the connection at Dari.
+
+- **Only plans.** A connection that shares an API key you added at Dari is refused when you connect it, and again before every message, since Dari's servers would call a provider with that key. Nothing falls back to the org's key or the server's.
+- **It waits while the computer with the plans is offline.** The message gets no answer, and the agent's page says which computer to open Dari on. A plan at its usage limit, or at the limit you set at Dari, says so the same way.
+- **It always uses Dari's default router**, which picks the model for each request, with a token the server makes for each message. The server keeps only the connection's refresh token, sealed, and it is no use without the server's app secret.
+
+Dari Link is on a server that has an app there (`CONTEXT_DROP_DARI_LINK_CLIENT_ID` and `_CLIENT_SECRET`, see [the server](/server)). One limit: a key you share with the connection while a message is being answered can serve the rest of that message, since Dari decides what serves each request.
 
 ## Its computer
 
