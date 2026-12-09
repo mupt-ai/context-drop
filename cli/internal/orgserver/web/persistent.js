@@ -855,8 +855,10 @@
       // Its name and state on the line, and what can be done with it in one menu.
       const actions = [];
       if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, () => {
-        state.replaceWith(status("online", "Icon Changed"));
-        setTimeout(load, 4000);
+        // Said for a few seconds where its state is, which then comes back.
+        const said = status("online", "Icon Changed");
+        state.replaceWith(said);
+        setTimeout(() => said.replaceWith(state), 4000);
       }) });
       if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });
       if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
