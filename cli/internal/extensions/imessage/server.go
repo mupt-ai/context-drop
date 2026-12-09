@@ -314,12 +314,13 @@ func (e *Ext) handleConnect(w http.ResponseWriter, r *http.Request, c extensions
 	if !e.host.Approved(w, r, c, Name+".connect", in.Token+"\n"+line) {
 		return
 	}
-	owner, held, _ := e.host.Owner(Name, lineKey(line))
-	if held && owner != c.Org {
+	if owner, held, err := e.host.Owner(Name, lineKey(line)); err != nil {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	} else if held && owner != c.Org {
 		extensions.WriteError(w, http.StatusConflict, "exists", errTaken.Error())
 		return
 	}
-	held = held && owner == c.Org // the org's already: a failure below leaves it so
 	cl := Client{Token: in.Token, Base: e.API, HTTP: e.HTTP}
 	nums, err := cl.PhoneNumbers(r.Context())
 	if err != nil {
@@ -363,7 +364,8 @@ func (e *Ext) handleConnect(w http.ResponseWriter, r *http.Request, c extensions
 	if err != nil {
 		undo()
 		_ = e.host.Release(Name, hookKey(hook), c.Org)
-		if !held {
+		// The line stays claimed only while the org's install, as it is now, is on it.
+		if st, gerr := e.get(c.Org); gerr == nil && (st.Install == nil || st.Install.Line != line) {
 			_ = e.host.Release(Name, lineKey(line), c.Org)
 		}
 		if errors.Is(err, extensions.ErrTaken) {
@@ -657,7 +659,11 @@ func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if err == nil && ok {
 		st, err = e.get(org)
 	}
-	if err != nil || !ok || st.Install == nil || st.Install.Hook != hook {
+	if err != nil { // Linq retries a 5xx
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", "could not read the webhook's org")
+		return
+	}
+	if !ok || st.Install == nil || st.Install.Hook != hook {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", "no such webhook")
 		return
 	}
@@ -879,8 +885,8 @@ func (e *Ext) members(ctx context.Context, in *Install, chat, agent string, st s
 		if h.Status == "left" || h.Status == "removed" {
 			continue // gone; any other status, even one Linq adds later, is someone still to check
 		}
-		if h.IsMe {
-			me = me || h.Handle == in.Line
+		if h.IsMe && h.Handle == in.Line {
+			me = true
 			continue
 		}
 		handle, err := Normalize(h.Handle)
