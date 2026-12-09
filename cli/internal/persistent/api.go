@@ -553,6 +553,12 @@ func (e *Ext) apiDone(org, agent string, j job, failed string) {
 }
 
 // appReply is message_app: an answer to the app whose message the persistent agent is working on.
+//
+// Revoking a key takes it off the record, then deletes its conversations. An answer that raced it is
+// deleted either way: written before the deletion, the deletion takes it; written after, the record read
+// here after writing it has no key, as the revocation was written before the deletion began. Only the key
+// itself reads its conversation, and every read checks the key first, so no request made after the
+// revocation sees the answer; one that checked the key just before may see what was written until then.
 func (e *Ext) appReply(org string, c persistent, text string) (string, error) {
 	j := c.turnJob()
 	switch {

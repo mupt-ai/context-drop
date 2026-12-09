@@ -94,3 +94,5 @@ Any `429` or `503` is safe to send again with the same `request_id`, as below.
 ## Where it is reached
 
 The API is on the org's server, at the same address machines use. On a server only a tailnet reaches (see [the server](/server)), your app reaches it from the tailnet too.
+
+A server you run yourself needs [its worker](/persistent-agents#the-worker) from the same release. A worker from before the Agent API does not name the message each tool call is for, and the server refuses every call it makes while the agent answers an app, `message_app` included: apps get `done` and no reply until the worker is updated. Outside apps' messages its calls work as before.

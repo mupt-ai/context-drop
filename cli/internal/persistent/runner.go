@@ -251,6 +251,8 @@ func (r *runner) finish(ctx context.Context, j job, failed string) {
 		err = r.e.update(r.org, r.name, func(c *persistent) error {
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
 			c.Failed = failed
+			// Only its own message's: a server that finished one late, after another server started the
+			// next, leaves the next its turn. Workers' calls never change it.
 			if c.Turn == j.ID {
 				c.Turn = ""
 			}

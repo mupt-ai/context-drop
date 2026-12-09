@@ -43,7 +43,8 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 		t.Fatal("message_app refused while answering its app")
 	case c.mayCallNow(appTool, "") == "":
 		t.Fatal("message_app let through from a worker that names no message")
-	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_slack", "") == "":
+	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_slack", "") == "", c.mayCallNow("list_agents", "") == "":
+		// "" is a worker from before calls named their message: none of its calls run during an app's message.
 		t.Fatal("another tool let through while answering an app")
 	}
 	// Revoked in the middle of the message: nothing more reaches the app.
