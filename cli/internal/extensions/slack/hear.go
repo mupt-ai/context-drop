@@ -3,10 +3,12 @@ package slack
 // Who hears what is said on Slack works like Slack's own notifications. An agent hears a DM to it, a
 // mention of it, and every reply in a thread it is in, from people and from the other agents there.
 // What nobody addressed to anyone in a channel stays there to be read, except that a persistent agent
-// hears it when a small model finds it relevant to what the agent was told to do: in a channel someone
-// invited the agent's own bot to, or, through the org's app in auto mode, in a channel it was given.
+// hears it when a small model finds it is for the agent, a question or request it could take or its
+// business by what it was told to do: in a channel someone invited the agent's own bot to, or, through the
+// org's app in auto mode, in a channel it was given.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -15,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -58,13 +59,12 @@ func (e *Ext) elsewhere(ctx context.Context, cl Client, org, text, self string) 
 // the server was away, is no longer news to interrupt an agent with.
 const maxOverheard = 10 * time.Minute
 
-// overhear hands a channel message nobody addressed to anyone to the persistent agents that may hear it,
-// when the model finds it relevant to what each was told to do. bot, when set, is the agent's own bot
+// overhear hands a channel message nobody tagged anyone in to the persistent agents that may hear it, when
+// the model finds it is for each (see classify.go). bot, when set, is the agent's own bot
 // whose event this is: the agent alone may hear it, the bot having been invited to the channel, and it
-// may answer in a thread under the message and nowhere else it was not given. A message that opens by
-// asking that bot by name, as a person would without tagging it, it hears without the model. The org's
-// app hears for the agents that were given the channel and have no bot of their own, since one with a bot
-// hears what its bot is in.
+// may answer in a thread under the message and nowhere else it was not given. The org's app hears for the
+// agents that were given the channel and have no bot of their own, since one with a bot hears what its
+// bot is in.
 func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot *Bot) {
 	via := viaApp
 	if bot != nil {
@@ -79,6 +79,9 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		return
 	case len(mentions(ev.Text)) > 0:
 		e.count(org, via, notMentions)
+		return
+	case quotedOnly(ev.Text):
+		e.count(org, via, notQuoted)
 		return
 	case stale(ev.TS, maxOverheard):
 		e.count(org, via, notStale)
@@ -98,6 +101,9 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		if bot != nil && l.Agent != bot.Agent {
 			continue
 		}
+		if bot != nil && !strings.EqualFold(bot.Name, l.Name) {
+			l.Handle = bot.Name
+		}
 		if _, _, hasBot := e.botFor(org, l.Agent); bot == nil && hasBot {
 			continue
 		}
@@ -110,26 +116,33 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 	if !ok {
 		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
 	}
-	byName := bot != nil && e.askedByName(org, ev.Text, bot)
+	// The app or bot that heard the message marks it: 📨 once an agent has it queued, and 👀 beside it when
+	// one takes it in (see Receipts). A message no agent was handed gets no mark. 📨 goes on only after a
+	// hand-over succeeds, so the agent may take the message in first; 📨 is never taken off, so neither
+	// order leaves a wrong mark, however many agents are handed it and whenever. Nobody asked the agents,
+	// so the watch names no conversation: the channel hears nothing of an agent slow to take it in, or
+	// ended first.
+	app := ""
+	if bot != nil {
+		app = bot.AppID
+	}
+	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, app)}
+	var queued sync.Once
 	var wg sync.WaitGroup
 	for _, l := range listeners {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			hear := byName
-			if !hear {
-				cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				var err error
-				hear, err = e.Relevant(cctx, l, ev.Text)
-				cancel()
-				if err != nil {
-					e.host.Log().Info("slack relevance failed, not heard", "org", org, "agent", l.Agent, "err", err)
-					e.count(org, via, notRelevanceError)
-					return
-				}
+			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			hear, why, err := e.Relevant(cctx, l, ev.Text)
+			cancel()
+			if err != nil {
+				e.host.Log().Info("slack relevance failed, not heard", "org", org, "agent", l.Agent, "err", err)
+				e.count(org, via, notRelevanceError)
+				return
 			}
 			if !hear {
-				e.count(org, via, notBelowThreshold)
+				e.count(org, via, cmp.Or(why, notBelowThreshold))
 				return
 			}
 			if bot != nil {
@@ -141,15 +154,14 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.host.Deliver(ctx, org, l.Agent, overheardText(member, ev, byName), member.Name+" on Slack"); perr != nil {
+			if perr := e.host.DeliverWatched(ctx, org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
 			}
-			if byName {
-				e.count(org, via, heardByName)
-				return
-			}
+			queued.Do(func() {
+				_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+			})
 			e.count(org, via, heardIt)
 		}()
 	}
@@ -172,7 +184,6 @@ const (
 // What came of a channel message, for one agent that might have heard it.
 const (
 	heardIt           = "heard"
-	heardByName       = "heard_by_name" // asked by name, so the model was not asked
 	notBotInstalled   = "bot_not_installed"
 	notSubtype        = "subtype"
 	notThreadFollowed = "thread_not_followed"
@@ -188,7 +199,14 @@ const (
 	notListener       = "no_listener"
 	notRelevanceError = "relevance_error"
 	notBelowThreshold = "below_threshold"
+	notQuoted         = "quoted"
 	notDelivered      = "not_delivered"
+	// What the model made of a message it was asked about (see classify.go).
+	notElsewhere = "addressed_elsewhere"
+	notRetold    = "retells_someone"
+	notSocial    = "social"
+	notAsked     = "asks_nothing"
+	notItsJob    = "outside_its_job"
 )
 
 // tally is each org's counts since they were last logged.
@@ -236,6 +254,21 @@ func (e *Ext) count(org, via, reason string) {
 	e.host.Log().Info("slack channel messages heard and not", args...)
 }
 
+// quotedOnly says every line of a message is a quote of someone (Slack's "> "): it says nothing itself.
+func quotedOnly(text string) bool {
+	quoted := false
+	for _, line := range strings.Split(text, "\n") {
+		switch line = strings.TrimSpace(line); {
+		case line == "":
+		case strings.HasPrefix(line, "&gt;"):
+			quoted = true
+		default:
+			return false
+		}
+	}
+	return quoted
+}
+
 // stale says a Slack timestamp is older than d, or not one.
 func stale(ts string, d time.Duration) bool {
 	sec, _, _ := strings.Cut(ts, ".")
@@ -245,123 +278,11 @@ func stale(ts string, d time.Duration) bool {
 
 // overheardText is a channel message as a persistent agent that overheard it gets it: with what its
 // tools take to answer in a thread under it, and why it reached the agent at all.
-func overheardText(m Member, ev event, byName bool) string {
-	why := "overheard: nobody addressed it to you. It reached you because it looks like your business by what you were told to do. " +
-		"Answer, in a thread under it, only if you can help; otherwise do nothing."
-	if byName {
-		why = "asking your bot by name, without tagging it. Answer in a thread under it."
-	}
-	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, %s\nchannel: %s\nthread: %s\nts: %s\n\n%s",
-		m.Name, m.UserID, ev.Channel, why, ev.Channel, ev.TS, ev.TS, ev.Text)
-}
-
-// ── a channel message that asks a bot by name ──────────────────────────────
-
-// People who don't tag a bot still ask it by name: "ops can you look at this". A message the bot overhears
-// that opens that way is said to the bot, and its agent hears it without the model weighing it. Only the
-// opening counts, and only when what follows the name asks something of it, so that "ops is down", "ops:
-// down again", a quote, or a name in the middle of a sentence is still only overheard.
-
-// greetings may come before the name: "hey ops, can you ...".
-var greetings = []string{"hey", "hi", "hello", "yo"}
-
-// askers, followed by "you", make what follows the name a request of it: "ops can you ...". "please"
-// alone does too.
-var askers = []string{"can", "could", "would", "will", "do", "did", "are", "have", "should"}
-
-// minName is how many letters and digits a bot's name needs for a message to ask it by name: a shorter one
-// opens ordinary sentences.
-const minName = 3
-
-// askedByName says text opens by asking bot by name, and no other bot of the org that might hear it
-// shares that reading. The org's app is not one of them: it does not hear what is said to an agent's bot.
-func (e *Ext) askedByName(org, text string, bot *Bot) bool {
-	if !asksByName(text, bot.Name) {
-		return false
-	}
-	st, err := e.get(org)
-	if err != nil {
-		return false
-	}
-	return !slices.ContainsFunc(st.Bots, func(b Bot) bool {
-		return b.AppID != bot.AppID && !b.Archived && b.TokenSealed != "" && asksByName(text, b.Name)
-	})
-}
-
-// asksByName says text opens by asking name something: an optional "@" and greeting, the name's words
-// (spaces, hyphens and underscores alike, and only A to Z folded, so a look-alike letter is not the name),
-// then, after a space, a comma or a colon, "please" or an asker and "you".
-func asksByName(text, name string) bool {
-	words := strings.FieldsFunc(asciiLower(name), isNameSpace)
-	n := 0
-	for _, w := range words {
-		for _, r := range w {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				n++
-			}
-		}
-	}
-	if n < minName {
-		return false
-	}
-	s := strings.TrimPrefix(strings.TrimLeftFunc(text, unicode.IsSpace), "@")
-	if rest, ok := afterName(s, words); ok {
-		return asks(rest)
-	}
-	g, rest, _ := strings.Cut(s, " ")
-	if !slices.Contains(greetings, asciiLower(strings.TrimRight(g, ","))) {
-		return false
-	}
-	rest, ok := afterName(strings.TrimPrefix(strings.TrimLeftFunc(rest, unicode.IsSpace), "@"), words)
-	return ok && asks(rest)
-}
-
-// afterName returns what follows name's words at the start of s, when they are there and end at a space,
-// a comma or a colon.
-func afterName(s string, words []string) (string, bool) {
-	for i, w := range words {
-		if len(s) < len(w) || asciiLower(s[:len(w)]) != w {
-			return "", false
-		}
-		s = s[len(w):]
-		if i < len(words)-1 {
-			t := strings.TrimLeftFunc(s, isNameSpace)
-			if t == s {
-				return "", false
-			}
-			s = t
-		}
-	}
-	s = strings.TrimPrefix(strings.TrimPrefix(s, ","), ":")
-	t := strings.TrimLeftFunc(s, unicode.IsSpace)
-	return t, t != s
-}
-
-// asks says what follows a name asks something of it: "please ...", or "can you ...".
-func asks(rest string) bool {
-	f := strings.Fields(asciiLower(rest))
-	for i := range f {
-		f[i] = strings.TrimRight(f[i], ",.!?")
-	}
-	switch {
-	case len(f) >= 2 && (f[0] == "please" || f[0] == "pls"):
-		return true
-	case len(f) >= 2 && slices.Contains(askers, f[0]) && (f[1] == "you" || f[1] == "u"):
-		return true
-	}
-	return false
-}
-
-func isNameSpace(r rune) bool { return unicode.IsSpace(r) || r == '-' || r == '_' }
-
-// asciiLower lowers A to Z alone, so that no other letter folds into one a name has.
-func asciiLower(s string) string {
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + 'a' - 'A'
-		}
-		return r
-	}, s)
+func overheardText(m Member, ev event) string {
+	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
+		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer, in a thread "+
+		"under it, only if it is for you and you can help; otherwise do nothing.\n"+
+		"channel: %s\nthread: %s\nts: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, content(ev))
 }
 
 // ── threads: agents hear each other ────────────────────────────────────────

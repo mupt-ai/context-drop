@@ -392,7 +392,7 @@ function agentRow(a, depth) {
   const harness = el("span", { class: "agent-harness", "aria-hidden": "true" }, agentLogo(a.kind));
   const name = a.agent_type || a.name || "";
   const cells = {
-    id: copyCell(a.id + " id", a.id, a.id, "id"),
+    id: copyCell(a.id + " id", a.id, shownID(a), "id"),
     folder: a.cwd ? copyCell(a.id + " folder", a.cwd, shortPath(a.cwd)) : null,
     name: name ? copyCell(a.id + " name", name) : null,
   };
@@ -412,6 +412,26 @@ function agentRow(a, depth) {
     el("td", { class: "path", title: a.cwd }, cells.folder || shortPath(a.cwd)),
     el("td", { class: "agent-name", title: a.name || "" }, cells.name),
   );
+}
+
+// shownID is an agent's ID with its machine apart, which a phone leaves out: the group's heading names it.
+function shownID(a) {
+  const prefix = a.machine + "/";
+  if (!a.machine || !a.id.startsWith(prefix)) return a.id;
+  return [el("span", { class: "id-machine" }, prefix), a.id.slice(prefix.length)];
+}
+
+// agentBrief heads an open agent's messages on a phone, where the row has room for little: its whole ID
+// with a button to copy it, and its folder.
+function agentBrief(id) {
+  const a = state.agents.find((x) => x.id === id);
+  const shown = el("span", { class: "id" }, id);
+  const copy = el("button", { type: "button", class: "btn ghost sm", onclick: (e) => {
+    e.stopPropagation();
+    copyText(id, shown, (on) => { copy.textContent = on ? "Copied" : "Copy ID"; });
+  } }, "Copy ID");
+  return el("div", { class: "agent-brief" },
+    el("div", { class: "agent-brief-text" }, shown, a?.cwd ? el("span", { class: "path" }, shortPath(a.cwd)) : null), copy);
 }
 
 // fromMark marks an agent started from another machine; its details say from where.
@@ -458,7 +478,7 @@ function withLineage(row, a) {
   row.lineage = html;
   const details = row.querySelector(".agent-details");
   details.querySelector(".agent-lineage")?.remove();
-  if (now) details.prepend(now);
+  if (now) details.querySelector(".entries").before(now);
   return row;
 }
 
@@ -1314,7 +1334,7 @@ function toggleAgent(id) {
     entriesGlide(box, box.offsetHeight, 0).finished.catch(() => {}).then(done);
     return;
   }
-  const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "agent-details" },
+  const fresh = el("tr", { class: "transcript", id: "transcript-" + encodeURIComponent(id) }, el("td", { colspan: "6" }, el("div", { class: "agent-details" }, agentBrief(id),
     el("div", { class: "entries" }, el("p", { class: "muted", role: "status" }, "Loading…")))));
   open.set(id, fresh);
   renderAgents();
@@ -2028,6 +2048,46 @@ function connMark(i) {
 
 const connState = (i) => (i.connected ? "Connected" : "Not Connected");
 
+// answersPicker is where an owner picks which of the org's agents answers what people say to the org's own
+// Slack app, when no other agent is waiting on them: one agent, or nobody.
+function answersPicker(i) {
+  const app = ((i.facts || []).find((f) => f.label === "App") || {}).value || i.title;
+  const select = el("select", { "aria-label": "Who answers @" + app });
+  const box = el("div", { class: "select conn-answers" }, select, icon("down"));
+  pageSelect(select);
+  const error = el("div", { class: "notice error", role: "alert", hidden: "" });
+  let now = "";
+  const agentPath = (name) => inOrg("agents/" + encodeURIComponent(name));
+  const fail = (e) => {
+    error.textContent = sentence(e.message) + ".";
+    error.hidden = false;
+  };
+  (async () => {
+    try {
+      const org = ((await api("GET", inOrg("agents"))).agents || []).filter((a) => !a.personal);
+      now = (org.find((a) => a.front) || {}).name || "";
+      select.replaceChildren(el("option", { value: "" }, "Nobody"), ...org.map((a) => el("option", { value: a.name }, a.name)));
+      select.value = now;
+    } catch {
+      block.remove(); // a server without persistent agents has none to pick
+    }
+  })();
+  select.addEventListener("change", () => working(select, async () => {
+    error.hidden = true;
+    const want = select.value;
+    try {
+      if (want) await api("PUT", agentPath(want), { front: true });
+      else if (now) await api("PUT", agentPath(now), { front: false });
+      now = want;
+    } catch (e) {
+      select.value = now;
+      fail(e);
+    }
+  }));
+  const block = el("div", { class: "conn-block" }, el("h3", { class: "conn-label" }, "Who Answers @" + app), box, error);
+  return block;
+}
+
 // connection is everything about one connection: what it is, its state, and what to do next.
 function connection(i, owner) {
   const known = CONNECTIONS[i.title] || {};
@@ -2067,6 +2127,7 @@ function connection(i, owner) {
     el("p", {}, i.setup_note || "One step is left."),
     connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
   return el("div", { class: "conn-open" }, top, iconError, about, next,
+    i.name === "slack" && owner && i.connected ? answersPicker(i) : null,
     form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null, facts,
     known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
     owner ? el("div", { class: "conn-off" },
@@ -2084,11 +2145,20 @@ const ICON_SIDES = { min: 512, max: 1024 };
 function iconButton(kind, app, link, where, error) {
   const words = "Change Icon";
   const button = el("button", { type: "button", class: "btn outline sm" }, words);
-  const path = inOrg("connections/" + encodeURIComponent(kind) + "/apps/" + encodeURIComponent(app) + "/icon");
   let changed = 0; // the timer that puts the words back after "Icon Changed"
-  button.addEventListener("click", () => pickPhoto(button, (picture) => working(button, async () => {
+  button.addEventListener("click", () => changeIcon(button, kind, app, link, where, error, () => {
     clearTimeout(changed);
-    button.replaceChildren(words);
+    button.replaceChildren(icon("check"), "Icon Changed");
+    changed = setTimeout(() => button.replaceChildren(words), 4000);
+  }));
+  return button;
+}
+
+// changeIcon has the person pick and crop a picture from button, and sends it as the app's icon; done is
+// called once it is. Slack refusing shows in error, with a link to change it on the app's page instead.
+function changeIcon(button, kind, app, link, where, error, done) {
+  const path = inOrg("connections/" + encodeURIComponent(kind) + "/apps/" + encodeURIComponent(app) + "/icon");
+  pickPhoto(button, (picture) => working(button, async () => {
     error.hidden = true;
     try {
       await sendPhoto(path, await picture());
@@ -2100,10 +2170,8 @@ function iconButton(kind, app, link, where, error) {
       error.hidden = false;
       return;
     }
-    button.replaceChildren(icon("check"), "Icon Changed");
-    changed = setTimeout(() => button.replaceChildren(words), 4000);
-  }), false, ICON_SIDES));
-  return button;
+    done();
+  }), false, ICON_SIDES);
 }
 
 // canSetUp is whether the person looking sets i up with the server's form: an owner who is signed in.

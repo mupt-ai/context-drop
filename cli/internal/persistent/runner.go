@@ -366,7 +366,8 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if strings.TrimSpace(in.Text) == "" {
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
-	j := job{ID: newID(), Text: heading(in, time.Now()) + "\n\n" + in.Text, At: time.Now().UTC()}
+	now := time.Now()
+	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC()}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()
@@ -444,6 +445,11 @@ func (r *runner) admits(o *pool.Origin) error {
 	switch {
 	case o.Machine != "" && c.Owner != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
 		return nil
+	case o.Owner != "":
+		// A personal agent speaking for someone is told by who they are, not by their name.
+		if o.Owner == c.Owner {
+			return nil
+		}
 	case o.Person != "" && o.Person == c.OwnerName:
 		return nil
 	case o.Machine == "" && o.Person == "":
@@ -459,12 +465,12 @@ func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
 }
 
 // heading is the line a message to a persistent agent opens with: when it came, who from, and, for an
-// agent, where an answer goes.
+// agent, how to reach it, should the message call for an answer.
 func heading(in pool.LocalSend, now time.Time) string {
 	at := now.UTC().Format("2006-01-02 15:04 MST")
 	switch from := strings.TrimSpace(in.From); {
 	case strings.TrimSpace(in.ReplyTo) != "":
-		return fmt.Sprintf("[%s] From agent %s. To answer it, call message_agent with id %s.", at, in.ReplyTo, in.ReplyTo)
+		return fmt.Sprintf("[%s] From agent %s. message_agent with id %s reaches it, if this calls for an answer.", at, in.ReplyTo, in.ReplyTo)
 	case from != "":
 		return fmt.Sprintf("[%s] From %s.", at, from)
 	}

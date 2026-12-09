@@ -205,7 +205,7 @@ func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due
 	var msgs []msg
 	for _, d := range found {
 		k := msg{d.org, d.ext, d.message}
-		if d.slow || d.ext == "" || d.message == "" || now.Sub(time.UnixMilli(d.sent)) <= readSlow {
+		if d.slow || d.ext == "" || d.message == "" || d.conv == "" || now.Sub(time.UnixMilli(d.sent)) <= readSlow {
 			continue
 		}
 		until := d.sent + sameDelivery().Milliseconds()
@@ -284,7 +284,8 @@ func (s *Server) checkAgent(ctx context.Context, now time.Time, org, agent strin
 			out = append(out, s.settle(r, receiptEnded, 0)...)
 		case perr != nil && perr.Code == "unsupported", waited > receiptWatched:
 			s.settle(r, receiptUnknown, 0)
-		case !r.slow && r.ext != "" && (waited > readSlow || r.withSlow):
+		// A message said to no conversation (see Watch) has no one to tell an agent is slow.
+		case !r.slow && r.ext != "" && r.conv != "" && (waited > readSlow || r.withSlow):
 			if status == "" {
 				status = s.agentStatus(org, agent)
 			}

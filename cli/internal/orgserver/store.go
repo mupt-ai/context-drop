@@ -605,19 +605,23 @@ func (s *Store) Join(token, machine string) (org, credential, invitedBy string, 
 	return org, credential, invitedBy, nil
 }
 
-// Authenticate returns the machine a credential belongs to.
-func (s *Store) Authenticate(credential string) (Machine, bool) {
+// Authenticate returns the machine a credential belongs to. An error is the store failing to tell,
+// not a refusal.
+func (s *Store) Authenticate(credential string) (Machine, bool, error) {
 	if !strings.HasPrefix(credential, "cdm_") {
-		return Machine{}, false
+		return Machine{}, false, nil
 	}
 	var m Machine
 	var at string
 	err := s.db.QueryRow(`SELECT org, name, cred_hash, joined_at, node FROM machines WHERE cred_hash = ?`, hash(credential)).Scan(&m.Org, &m.Name, &m.CredHash, &at, &m.Node)
+	if db.NoRows(err) {
+		return Machine{}, false, nil
+	}
 	if err != nil {
-		return Machine{}, false
+		return Machine{}, false, err
 	}
 	m.JoinedAt, _ = time.Parse(time.RFC3339Nano, at)
-	return m, true
+	return m, true, nil
 }
 
 // Orgs returns every org's ID.

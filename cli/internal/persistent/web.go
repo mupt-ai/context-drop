@@ -221,6 +221,7 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	if !e.create(w, r, c.Org, in, maker{user: c.UserID, name: c.Name, by: c.Name}, func(persistent) bool { return true }) {
 		return
 	}
+	e.addApps(r.Context(), c.Org, c.Name, strings.TrimSpace(in.Name))
 	cur, err := e.get(c.Org, strings.TrimSpace(in.Name))
 	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())

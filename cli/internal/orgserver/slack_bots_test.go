@@ -336,3 +336,75 @@ func TestAPersistentAgentsBotAnswersADMAtTheTopAndAThreadInTheThread(t *testing.
 		t.Fatalf("it answered a mention with %v, want it in a thread under the mention", got)
 	}
 }
+
+// shot is a screenshot as Slack's events give it, with the private addresses agents must never be given.
+func shot(name, mimetype string, size int) map[string]any {
+	return map[string]any{"id": "F" + strings.ToUpper(name[:3]), "name": name, "mimetype": mimetype, "size": size,
+		"url_private": "https://files.slack.com/files-pri/T1-F1/" + name, "url_private_download": "https://files.slack.com/files-pri/T1-F1/download/" + name}
+}
+
+// toldNoSecrets fails when what an agent was given names where Slack keeps a file or a token, or when the
+// server asked Slack for a file: agents are told files were there, not given them.
+func (o *staffed) toldNoSecrets(t *testing.T, given string) {
+	t.Helper()
+	for _, leak := range []string{"files.slack.com", "url_private", "xoxb-", "Bearer"} {
+		if strings.Contains(given, leak) {
+			t.Fatalf("the agent was given %q, which names %s", given, leak)
+		}
+	}
+	o.slack.mu.Lock()
+	defer o.slack.mu.Unlock()
+	for _, c := range o.slack.calls {
+		if strings.HasPrefix(c.Method, "files.") {
+			t.Fatalf("the server called %s, want no file fetched", c.Method)
+		}
+	}
+}
+
+func TestAPersistentAgentsBotIsToldOfTheFilesADMCameWith(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	ctx := context.Background()
+	if err := o.c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "subtype": "file_share", "user": "U0000ALX", "text": "this",
+		"channel": "D0000ALX", "channel_type": "im", "ts": "1700000080.000000", "files": []any{shot("screen\nshot.png", "image/png", 245760)}})
+	got := said(t, o.c, ops, "this\n\n[Attached on Slack:")
+	if !strings.Contains(got, "screen shot.png (image/png, 240 KB). Agents can't open Slack attachments yet") {
+		t.Fatalf("it was given %q, want the screenshot named, with its type and size, and said to be out of its reach", got)
+	}
+	o.toldNoSecrets(t, got)
+
+	// A screenshot alone, which Slack gives no more than the ID of to an app that may not read files, is a
+	// message all the same.
+	o.botEvent(t, made.AppID, "own-signing", "E2", map[string]any{"type": "message", "subtype": "file_share", "user": "U0000ALX", "text": "",
+		"channel": "D0000ALX", "channel_type": "im", "ts": "1700000081.000000", "files": []any{map[string]any{"id": "F0000HID", "file_access": "check_file_info"}}})
+	got = said(t, o.c, ops, "ts: 1700000081.000000")
+	if !strings.HasSuffix(got, "\n\n[Attached on Slack: a file. Agents can't open Slack attachments yet: ask them for what you need from it as text.]") {
+		t.Fatalf("it was given %q, want the file it can't see said to be there", got)
+	}
+	o.toldNoSecrets(t, got)
+}
+
+func TestTheAppsFrontAgentIsToldOfTheFilesADMCameWithAndNoMoreThanTenByName(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	var files []any
+	for i := range 12 {
+		files = append(files, shot(fmt.Sprintf("shot%02d.jpg", i), "image/jpeg", 2<<20))
+	}
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "subtype": "file_share", "user": "U0000ALX", "text": "what's wrong here?",
+		"channel": "D0000ALX", "channel_type": "im", "ts": "1700000090.000000", "files": files})
+	got := said(t, o.c, ops, "what's wrong here?")
+	if !strings.Contains(got, "shot09.jpg (image/jpeg, 2.0 MB); and 2 more. Agents can't open") || strings.Contains(got, "shot10.jpg") {
+		t.Fatalf("it was given %q, want ten files named and the rest counted", got)
+	}
+	o.toldNoSecrets(t, got)
+}

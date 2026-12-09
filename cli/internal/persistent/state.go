@@ -78,7 +78,7 @@ type persistent struct {
 	// Failed is why its model could not answer the last message it had, if it could not.
 	Failed string `json:"failed,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
-	// middle of one leaves it for the next to pick up.
+	// middle of one leaves it for the next to pick up. The first is the one it is working on.
 	Pending []job `json:"pending,omitempty"`
 	// Turn is the message it is working on now, by its ID: an app's message (see api.go) is answered only
 	// while it is.
@@ -88,6 +88,9 @@ type persistent struct {
 	APIKeys []apiKey `json:"api_keys,omitempty"`
 	APIDone []string `json:"api_done,omitempty"`
 }
+
+// maxPeerText is the longest message one persistent agent sends another, in bytes.
+const maxPeerText = 16 << 10
 
 // maxConvos is how many conversations a persistent agent remembers being reached in.
 const maxConvos = 200
