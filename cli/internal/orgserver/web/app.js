@@ -2155,13 +2155,16 @@ function iconButton(kind, app, link, where, error) {
 }
 
 // changeIcon has the person pick and crop a picture from button, and sends it as the app's icon; done is
-// called once it is. Slack refusing shows in error, with a link to change it on the app's page instead.
+// given the picture once it is. Slack refusing shows in error, with a link to change it on the app's page
+// instead.
 function changeIcon(button, kind, app, link, where, error, done) {
   const path = inOrg("connections/" + encodeURIComponent(kind) + "/apps/" + encodeURIComponent(app) + "/icon");
   pickPhoto(button, (picture) => working(button, async () => {
     error.hidden = true;
+    let sent;
     try {
-      await sendPhoto(path, await picture());
+      sent = await picture();
+      await sendPhoto(path, sent);
     } catch (e) {
       const why = e.message.replace(/\.?$/, ".");
       const byHand = e.code === "refused" && link;
@@ -2170,7 +2173,7 @@ function changeIcon(button, kind, app, link, where, error, done) {
       error.hidden = false;
       return;
     }
-    done();
+    done(sent);
   }), false, ICON_SIDES);
 }
 

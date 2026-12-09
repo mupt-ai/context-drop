@@ -258,6 +258,28 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			if ready[2] != work {
 				t.Errorf("the agent runs in %s, want %s", ready[2], work)
 			}
+
+			// Through a launcher, every word reaches it as one argument, as written, whatever the
+			// multiplexer does to get the command into its pane.
+			said := filepath.Join(dir, "launcher-args")
+			vars["CONTEXT_DROP_DARI_BIN"] = filepath.Join(dir, "dari")
+			if err := os.WriteFile(vars["CONTEXT_DROP_DARI_BIN"], []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > "+shellJoin([]string{said})+"\nexec sleep 60\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			words := []string{"--private", "inkling-2-mini", "--name", `it's "$HOME"; echo pwned`, "two  spaces", "*"}
+			if _, err := Launch(ctx, newEnv, []Provider{claudeProvider{}}, LaunchOptions{Kind: Claude, Dir: work, Name: "launcher", Mux: m.name,
+				Launcher: Dari, LauncherArgs: words[:2], Args: words[2:]}); err != nil {
+				t.Fatalf("start through a launcher: %v", err)
+			}
+			want := strings.Join(append([]string{Claude}, words...), "\n") + "\n"
+			var got []byte
+			eventually(t, "the launcher to say what it was given", func() bool {
+				got, _ = os.ReadFile(said)
+				return len(got) > 0
+			})
+			if string(got) != want {
+				t.Errorf("the launcher was given %q, want %q", got, want)
+			}
 			pid, _ := strconv.Atoi(ready[1])
 			// The agent has set its terminal's title by now, and the tab keeps the one it was started with.
 			if got := title(first); got != firstTitle {

@@ -317,3 +317,117 @@ func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *tes
 		})
 	}
 }
+
+// A launcher is run by the machine from its own PATH, straight before the agent's kind and its flags, and
+// one the machine does not have refuses the start before any pane opens: the agent is never started
+// another way. A persistent agent's start through it still gets the flag that asks nobody.
+func TestAMachineStartsAnAgentThroughTheLauncherNamedOrNotAtAll(t *testing.T) {
+	ctx, dir, bin := context.Background(), t.TempDir(), t.TempDir()
+	dari := filepath.Join(bin, "dari")
+	if err := os.WriteFile(dari, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	withDari := func(m Machine, path string) Machine {
+		newEnv := m.NewEnv
+		m.NewEnv = func() (*agents.Env, error) {
+			env, err := newEnv()
+			if err == nil {
+				env.Getenv = func(k string) string {
+					if k == "CONTEXT_DROP_DARI_BIN" {
+						return path
+					}
+					return ""
+				}
+			}
+			return env, err
+		}
+		return m
+	}
+	// The machine's own launch command is no stand-in for the launcher named.
+	own := Machine{Name: "laptop", LaunchIn: "tmux", LaunchCommand: "own {agent}", StartTimeout: 20 * time.Millisecond}
+
+	m, ran := tmuxMachine(t, own)
+	m = withDari(m, dari)
+	s := Shared{Local: m, Machine: "laptop", AllowStart: []string{StartOrg}, StartIn: func(string) []string { return []string{dir} }}
+	res, err := s.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Origin: &Origin{Machine: "agent-ops"},
+		StartOptions: StartOptions{Launcher: agents.Dari, LauncherArgs: []string{"--private"}}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if want := "-- " + dari + " claude --private --dangerously-skip-permissions"; !slices.ContainsFunc(ran(), func(c string) bool { return strings.HasSuffix(c, want) }) {
+		t.Fatalf("ran %q, want one ending %q", ran(), want)
+	}
+	if !slices.Equal(res.Applied, []string{"launcher", "launcher_args"}) {
+		t.Fatalf("applied = %q, want the launcher reported", res.Applied)
+	}
+
+	m, ran = tmuxMachine(t, own)
+	m = withDari(m, filepath.Join(bin, "missing"))
+	_, err = m.Start(ctx, LocalStart{Kind: "pi", Dir: dir, StartOptions: StartOptions{Launcher: agents.Dari, LauncherArgs: []string{"--local"}}})
+	if errCode(err) != "launcher_missing" || len(ran()) != 0 {
+		t.Fatalf("Start with no dari: %v; ran %q", err, ran())
+	}
+}
+
+// What a persistent agent may give the agents it starts is the machine owner's say: a launcher and its
+// local-model flag always, other words only where the owner let it, a command line never, and nothing
+// beside a local-model flag whatever the owner said. Another machine's start is as it was.
+func TestAPersistentAgentsLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	ops, desk := &Origin{Machine: "agent-ops"}, &Origin{Machine: "desk"}
+	for _, tc := range []struct {
+		name   string
+		opts   StartOptions
+		origin *Origin
+		args   bool   // the owner let ops give arguments
+		code   string // an error's code, or "" for started
+	}{
+		{name: "the launcher alone", opts: StartOptions{Launcher: "dari"}, origin: ops},
+		{name: "a local model", opts: StartOptions{Launcher: "dari", LauncherArgs: []string{"--local"}}, origin: ops},
+		{name: "private, on a model named", opts: StartOptions{Launcher: "dari", LauncherArgs: []string{"--private", "inkling-2-mini"}}, origin: ops},
+		{name: "a local model and arguments", opts: StartOptions{Launcher: "dari", LauncherArgs: []string{"--local"}, Args: []string{"--model", "gpt-5"}}, origin: ops, args: true, code: "bad_request"},
+		{name: "a local model and more launcher words", opts: StartOptions{Launcher: "dari", LauncherArgs: []string{"--private", "--provider", "anthropic"}}, origin: ops, args: true, code: "bad_request"},
+		{name: "arguments, not let", opts: StartOptions{Args: []string{"--add-dir", "/"}}, origin: ops, code: "forbidden"},
+		{name: "arguments, let", opts: StartOptions{Args: []string{"--add-dir", "/"}}, origin: ops, args: true},
+		{name: "launcher words, not let", opts: StartOptions{Launcher: "dari", LauncherArgs: []string{"--yolo"}}, origin: ops, code: "forbidden"},
+		{name: "launcher words, let", opts: StartOptions{Launcher: "dari", LauncherArgs: []string{"--yolo"}}, origin: ops, args: true},
+		{name: "a command line", opts: StartOptions{Command: "sh -c pi"}, origin: ops, args: true, code: "forbidden"},
+		{name: "a launcher that is not one", opts: StartOptions{Launcher: "sh", LauncherArgs: []string{"-c", "pi"}}, origin: ops, args: true, code: "bad_request"},
+		{name: "another machine's arguments", opts: StartOptions{Args: []string{"--add-dir", "/"}, Command: "own {agent}"}, origin: desk},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local := &starterStub{}
+			s := Shared{Local: local, Machine: "laptop", AllowStart: []string{StartOrg}, StartIn: func(string) []string { return []string{dir} },
+				StartArgs: func(who string) bool { return tc.args && who == "agent-ops" }}
+			_, err := s.Start(ctx, LocalStart{Kind: "pi", Dir: dir, Origin: tc.origin, StartOptions: tc.opts})
+			if errCode(err) != tc.code {
+				t.Fatalf("Start: %v, want code %q", err, tc.code)
+			}
+			if started := len(local.started) == 1; started != (tc.code == "") {
+				t.Fatalf("started %d", len(local.started))
+			}
+		})
+	}
+}
+
+// A start that names a launcher, or that a persistent agent gives arguments, goes in a call a machine
+// from before launchers does not know, so it refuses it rather than start the agent its own way.
+func TestAStartAMachineCouldNotHoldToGoesInANewCall(t *testing.T) {
+	for _, tc := range []struct {
+		asker string
+		opts  StartOptions
+		want  string
+	}{
+		{"desk", StartOptions{}, CallStart},
+		{"desk", StartOptions{Session: "work"}, CallStartWith},
+		{"desk", StartOptions{Args: []string{"--x"}}, CallStartWith},
+		{"agent-ops", StartOptions{Session: "work"}, CallStartWith},
+		{"agent-ops", StartOptions{Args: []string{"--x"}}, CallStartLaunch},
+		{"desk", StartOptions{Launcher: "dari"}, CallStartLaunch},
+		{"desk", StartOptions{LauncherArgs: []string{"--local"}}, CallStartLaunch},
+	} {
+		if got := StartCall(tc.asker, tc.opts); got != tc.want {
+			t.Errorf("StartCall(%s, %+v) = %s, want %s", tc.asker, tc.opts, got, tc.want)
+		}
+	}
+}

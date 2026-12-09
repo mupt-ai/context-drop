@@ -2,11 +2,14 @@ package orgserver
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image/color"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 )
 
@@ -95,5 +98,56 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 	fs.mu.Unlock()
 	if code, body := upload(l.ada, bot.ID, icon); code != http.StatusBadRequest || !strings.Contains(body, "512 to 2000 pixels") {
 		t.Fatalf("an icon Slack says is the wrong size: %d %s", code, body)
+	}
+}
+
+// An agent's installed bot shows on its Messaging tab with the picture people see in Slack, as Slack says
+// with the bot's own token, fetched by the server. Slack is asked again once the owner gives the bot a new icon, and not on every
+// load in between; a bot not installed yet has none.
+func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
+	l, _, fs, _, _ := staffedLab(t)
+	if code := l.ada.call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
+		t.Fatalf("setting Slack up: %d", code)
+	}
+	if code := l.ada.call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("making ops a bot: %d", code)
+	}
+	// The console is given the picture itself, which its pages may show: they load pictures from the
+	// server alone.
+	shown := func(name string) string {
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png "+name))
+	}
+	bot := func() extensions.App {
+		t.Helper()
+		return consoleAgents(t, l.ada)["ops"].Sources[0].Apps[0]
+	}
+	if b := bot(); b.Installed || b.Icon != "" {
+		t.Fatalf("a bot not installed yet: %+v, want no picture", b)
+	}
+	u, _ := url.Parse(bot().InstallURL)
+	if code, page := get(t, l.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	if b := bot(); !b.Installed || b.Icon != shown("bot-0_72.png") {
+		t.Fatalf("the installed bot: %+v, want the picture Slack shows", b)
+	}
+	bot()
+	asked := func() []string {
+		var by []string
+		for i, c := range fs.called("users.info") {
+			if c["user"] == "U0000BOT" {
+				by = append(by, fs.auths("users.info")[i])
+			}
+		}
+		return by
+	}
+	if by := asked(); len(by) != 1 || by[0] != "Bearer xoxb-own" {
+		t.Fatalf("Slack was asked for the bot's picture %v, want once, with the bot's own token", by)
+	}
+	if code, body := l.ada.send("PUT", "connections/slack/apps/"+bot().ID+"/icon?org=lab", picture(t, "png", 600, 600, color.White)); code != http.StatusNoContent {
+		t.Fatalf("a new icon: %d %s", code, body)
+	}
+	if b := bot(); b.Icon != shown("bot-1_72.png") || len(asked()) != 2 {
+		t.Fatalf("after a new icon: %+v, asked %d times, want the new picture, asked again", b, len(asked()))
 	}
 }

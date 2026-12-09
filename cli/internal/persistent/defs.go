@@ -14,7 +14,10 @@ func object(required []string, props map[string]any) map[string]any {
 	return s
 }
 
-func text(desc string) map[string]any   { return map[string]any{"type": "string", "description": desc} }
+func text(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func words(desc string) map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
+}
 func number(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
 
 var (
@@ -59,13 +62,20 @@ var toolDefs = map[string]toolSpec{
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and to message you when it is done. " +
 		"It runs with that machine's permissions, in a new window of that machine's terminal multiplexer (Rex, tmux, or herdr). Which of the multiplexer's sessions gets the window is yours to pick: " +
 		"name it as session when the work belongs with one (list_sessions shows them), or leave session out and the machine picks, as the reply says. " +
-		"Start one when someone asked for work that needs it, and say who asked in the prompt.",
+		"Start one when someone asked for work that needs it, and say who asked in the prompt. " +
+		"To keep its model on that machine, start it through dari with launcher_args [\"--private\"]: `dari pi --private` runs it on the machine's local model alone until private mode is left, which Dari asks a person at its terminal to agree to (an agent with a shell can still leave by itself, so never tell it to). " +
+		"[\"--local\"] starts it on the local model but leaves Dari's hosted models a switch away. Either way its prompt, the messages you send it, and what read_agent shows pass through Context Drop and reach you, so they are not kept on the machine; ask_agent refuses such an agent. " +
+		"A machine without dari, or whose Context Drop is too old, refuses the start before anything runs: it never starts the agent another way.",
 		Schema: object([]string{"machine", "harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, as list_agents names it"),
 			"harness": text("claude, codex, pi, opencode, muse, or agy"), "prompt": text("Its first message: the whole briefing"),
 			"cwd": text("An absolute folder on that machine to start it in, one you were given there or below one (default: the first you were given)"),
 			"session": text("The session to open it in, by its label or ID as list_sessions gives them: a Rex or tmux session, or a herdr workspace. It has to exist. " +
 				"Left out, Rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), and with no such session in the one called context-drop; tmux always uses context-drop"),
-			"name": text("A short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\"")})},
+			"name":     text("A short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\""),
+			"launcher": map[string]any{"type": "string", "enum": []string{"dari"}, "description": "A launcher to start it through, in place of the machine's own way: dari runs `dari <harness> <launcher_args...> <args...>`"},
+			"launcher_args": words("The launcher's flags, straight after the harness, each one word as written: [\"--private\"] or [\"--local\"], optionally followed by a local model's name. " +
+				"A start on a local model takes no other arguments. Any other words need the machine's owner to have run `cdrop agent start-here <you> --args` there"),
+			"args": words("Arguments for the harness itself, each one word as written (nothing is split or expanded). The machine refuses them unless its owner ran `cdrop agent start-here <you> --args` there")})},
 	"list_sessions": {Name: "list_sessions", Description: "List the sessions of a machine's terminal multiplexer (Rex or tmux sessions, herdr workspaces): the places start_agent can open a new agent in, to name one as its session. " +
 		"These are not agents; list_agents lists those. It answers only on a machine that lets you start agents there.",
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as list_agents names it")})},
