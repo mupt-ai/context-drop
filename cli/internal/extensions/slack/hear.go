@@ -236,7 +236,7 @@ func stale(ts string, d time.Duration) bool {
 func overheardText(m Member, ev event) string {
 	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, overheard: nobody addressed it to you. It reached you because it looks like "+
 		"your business by what you were told to do. Answer, in a thread under it, only if you can help; otherwise do nothing.\n"+
-		"channel: %s\nthread: %s\nts: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, ev.Text)
+		"channel: %s\nthread: %s\nts: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, content(ev))
 }
 
 // ── threads: agents hear each other ────────────────────────────────────────
