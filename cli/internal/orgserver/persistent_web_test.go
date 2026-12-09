@@ -289,7 +289,7 @@ func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.
 	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
 	}
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
 	}
@@ -320,7 +320,7 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("its bot installed, with no model: %+v, want only the model said to be missing", s)
 	}
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); s.Connected || !s.Overhears || s.OverhearOff != "" {
 		t.Fatalf("its bot installed, with a model: %+v, want it heard without the org's app or auto mode", s)
 	}
