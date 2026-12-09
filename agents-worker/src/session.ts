@@ -54,12 +54,13 @@ const COMPUTER_TOOLS = { bash: createBashTool(), read: createReadTool(), write: 
 const onComputer = (name: string): name is keyof typeof COMPUTER_TOOLS => name in COMPUTER_TOOLS;
 
 // callTool is one call of one of the org's tools, made to the org server as this agent, which checks it against what
-// the agent was given and runs it.
+// the agent was given and runs it. It names the message it is made for, so a call that outlives that message's turn
+// (one still in flight when the server gave up on it) is refused rather than taken for the next message's.
 async function callTool(req: TurnRequest, tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
 	const res = await fetch(`${serverUrl(req)}/tool`, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${req.token}`, "Content-Type": "application/json" },
-		body: JSON.stringify({ tool, args: args ?? {} }),
+		body: JSON.stringify({ tool, args: args ?? {}, turn: req.id }),
 		signal,
 	});
 	const raw = await res.text();

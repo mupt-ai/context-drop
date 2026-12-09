@@ -118,10 +118,10 @@ func replies(evs []apiEvent, message string) []string {
 	return out
 }
 
-func makeKey(t *testing.T, c pool.Client, agent, label string, tools ...string) persistent.KeyInfo {
+func makeKey(t *testing.T, c pool.Client, agent, label string) persistent.KeyInfo {
 	t.Helper()
 	var k persistent.KeyInfo
-	if err := c.Post(context.Background(), "agents/keys/create", map[string]any{"name": agent, "label": label, "tools": tools}, &k); err != nil {
+	if err := c.Post(context.Background(), "agents/keys/create", map[string]any{"name": agent, "label": label}, &k); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(k.Key, "cdak_"+k.ID+"_") {
@@ -230,13 +230,13 @@ func TestAnAppMessagesAPersistentAgentAndReadsItsAnswer(t *testing.T) {
 }
 
 // A key is one app's: it reads only its own conversations, and the agent's answer to it reaches no other
-// app or conversation, whatever the message asks. While the agent answers an app it has only the tools the
-// key gave it, whatever the worker calls.
+// app or conversation, whatever the message asks. While the agent answers an app, message_app is its only
+// tool, whatever the worker calls.
 func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 	o := staffedOrg(t)
 	agent := o.ops(t)
 	a := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-a").Key)
-	b := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-b", "list_agents").Key)
+	b := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-b").Key)
 
 	_, sa := a.send("shared", "r1", "secret for a")
 	a.done("shared", sa.Message)
@@ -256,7 +256,7 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 		t.Fatalf("a's message reached b: %+v", ev)
 	}
 
-	// a's key gave no tools: the worker is not given them, and the server refuses them if it calls them.
+	// The worker is given no other tool, and the server refuses one if it calls it.
 	_, s := a.send("tools", "r3", "list agents")
 	a.done("tools", s.Message)
 	_, s = a.send("tools", "r4", "force list agents")
@@ -265,15 +265,9 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 	a.done("tools", s.Message)
 	tr := agentSaid(t, o.c, agent)
 	if !strings.Contains(tr, "tool list_agents: no such tool") ||
-		!strings.Contains(tr, "refused: while you answer an app, you have only the tools its key was given, and list_agents is not one") ||
-		!strings.Contains(tr, "and message_slack is not one") || len(o.posts()) != 0 {
-		t.Fatalf("app a used tools it was not given:\n%s", tr)
-	}
-	// b's key gave list_agents.
-	_, s = b.send("tools", "r3", "list agents")
-	b.done("tools", s.Message)
-	if !strings.Contains(agentSaid(t, o.c, agent), "laptop/cc-00000001 · claude") {
-		t.Fatalf("app b's key gave list_agents, but:\n%s", agentSaid(t, o.c, agent))
+		!strings.Contains(tr, "refused: while you answer an app, message_app is your only tool, and list_agents is not it") ||
+		!strings.Contains(tr, "and message_slack is not it") || len(o.posts()) != 0 {
+		t.Fatalf("an app's message used other tools:\n%s", tr)
 	}
 
 	// Outside an app's message, message_app answers nobody.
@@ -324,10 +318,6 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	var list struct{ Keys []persistent.KeyInfo }
 	if err := desk.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, &list); err != nil || len(list.Keys) != 1 || list.Keys[0].Key != "" || list.Keys[0].ID != k.ID {
 		t.Fatalf("Bob's keys: %+v %v", list, err)
-	}
-	// A key can give only tools the agent has, and never more than it was asked for.
-	if err := desk.Post(ctx, "agents/keys/create", map[string]any{"name": "bob", "label": "x", "tools": []string{"no_such"}}, nil); code(err) != "bad_request" {
-		t.Fatalf("a key with a tool that is none: %v", err)
 	}
 	// The org's agent's keys wait for an owner.
 	ask, done := asking(t, desk.Client, func(c pool.Client) error {

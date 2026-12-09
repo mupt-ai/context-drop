@@ -27,9 +27,10 @@ import (
 //
 // What an app sends joins the persistent agent's queue like any other message, as a job that says where its
 // answers go. While the persistent agent works on it, and only then, message_app answers that app in that
-// conversation: the server knows the job from the persistent agent's record (its Turn), not from anything
-// the model writes, so no message can steer an answer to another app or conversation. The agent has only
-// the tools the app's key was given while it does.
+// conversation: the server knows the job from the persistent agent's record (its Turn), and the worker names
+// the job each tool call is made for, which must be that one; nothing the model writes names it, so no
+// message can steer an answer to another app or conversation. While it answers an app, message_app is the
+// only tool the agent has.
 //
 // The answers are kept as events in a log of their own for each conversation, which the app reads by
 // place: "reply" for what the agent said, and "done" once it finished with a message. A message sent again
@@ -67,12 +68,9 @@ const (
 
 // apiKey is a key an app messages one persistent agent with. Only a hash of its secret is kept.
 type apiKey struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Hash  string `json:"hash"`
-	// Tools are the persistent agent's tools it may use while it answers this app's messages, beside
-	// message_app; none unless the key was given them.
-	Tools []string  `json:"tools,omitempty"`
+	ID    string    `json:"id"`
+	Label string    `json:"label"`
+	Hash  string    `json:"hash"`
 	By    string    `json:"by,omitempty"`
 	At    time.Time `json:"at"`
 }
@@ -164,37 +162,42 @@ func (c persistent) turnJob() *job {
 	return nil
 }
 
-// turnTools are the tools a persistent agent has for one message: for an app's, message_app and the tools its
-// key was given; for any other, all it was given but message_app. refused says why an app's message is not
-// answered at all.
+// turnTools are the tools a persistent agent has for one message: for an app's, message_app alone, when it
+// was not taken away; for any other, all it was given but message_app. refused says why an app's message is
+// not answered at all.
 func turnTools(c persistent, j job) (names []string, refused string) {
 	all := c.tools()
 	if j.API == nil {
 		return slices.DeleteFunc(all, func(t string) bool { return t == appTool }), ""
 	}
-	k := c.key(j.API.Key)
-	if k == nil {
+	if c.key(j.API.Key) == nil {
 		return nil, "the API key this message came with was revoked"
 	}
-	return slices.DeleteFunc(all, func(t string) bool { return t != appTool && !slices.Contains(k.Tools, t) }), ""
+	return slices.DeleteFunc(all, func(t string) bool { return t != appTool }), ""
 }
 
-// mayCallNow refuses a tool the message the persistent agent is working on does not give it: while it answers
-// an app, any but message_app and its key's tools; else message_app, which answers only an app.
-func (c persistent) mayCallNow(tool string) string {
+// mayCallNow refuses a tool call the message the persistent agent is working on does not allow. turn is the
+// message the worker made the call for: a call made for another than the one the agent is on now outlived its
+// message, and is refused whatever the tool. While the agent answers an app it has message_app alone, and
+// message_app answers only an app, for a call that names its message.
+func (c persistent) mayCallNow(tool, turn string) string {
 	j := c.turnJob()
+	if turn != "" && turn != c.Turn {
+		return "the message this call was made for is no longer the one you are working on; nothing was done"
+	}
 	if j == nil || j.API == nil {
 		if tool == appTool {
 			return "message_app answers only the app whose message you are working on, and this message is not from an app"
 		}
 		return ""
 	}
-	k := c.key(j.API.Key)
 	switch {
-	case k == nil:
+	case c.key(j.API.Key) == nil:
 		return "the API key this app's message came with was revoked"
-	case tool != appTool && !slices.Contains(k.Tools, tool):
-		return fmt.Sprintf("while you answer an app, you have only the tools its key was given, and %s is not one", tool)
+	case tool != appTool:
+		return fmt.Sprintf("while you answer an app, message_app is your only tool, and %s is not it", tool)
+	case turn == "":
+		return "message_app needs a worker that names the message each call is for; nothing was sent"
 	}
 	return ""
 }
@@ -325,6 +328,12 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	case why != "":
 		extensions.WriteError(w, http.StatusTooManyRequests, "busy", why)
 		return
+	}
+	// A message taken before but not noted as queued may have been queued and finished long ago: its
+	// events say so.
+	if dup && !queued && e.answered(org, cur.Name, ref) {
+		queued = true
+		e.queued(org, cur.Name, k.ID, in.Conversation, in.RequestID)
 	}
 	if !queued {
 		j := job{ID: ref.Message, Text: apiHeading(k, ref, now) + "\n\n" + in.Text, At: now, API: &ref}
@@ -488,6 +497,14 @@ func (e *Ext) event(org, agent string, ref apiRef, ev apiEvent) error {
 		if err != nil {
 			return err
 		}
+		// The same answer, or the same message done, is written once: a tool call cut off by a restart may
+		// be made again, and a message finished again after one.
+		for _, en := range ents {
+			var was apiEvent
+			if json.Unmarshal([]byte(en.Data), &was) == nil && was.Message == ev.Message && was.Type == ev.Type && was.Text == ev.Text {
+				return nil
+			}
+		}
 		ev.Seq = 1
 		if len(ents) > 0 {
 			ev.Seq = ents[len(ents)-1].Seq + 1
@@ -505,6 +522,21 @@ func (e *Ext) event(org, agent string, ref apiRef, ev apiEvent) error {
 	return errors.New("the conversation is being written too fast; try again")
 }
 
+// answered reports whether a conversation's log has an event of a message.
+func (e *Ext) answered(org, agent string, ref apiRef) bool {
+	ents, err := e.host.Entries(convLog(agent, ref.Key, ref.Conversation), org, 0)
+	if err != nil {
+		return false
+	}
+	for _, en := range ents {
+		var ev apiEvent
+		if json.Unmarshal([]byte(en.Data), &ev) == nil && ev.Message == ref.Message {
+			return true
+		}
+	}
+	return false
+}
+
 // apiDone tells the app a message of its is done, unless its key is gone.
 func (e *Ext) apiDone(org, agent string, j job, failed string) {
 	c, err := e.get(org, agent)
@@ -513,6 +545,10 @@ func (e *Ext) apiDone(org, agent string, j job, failed string) {
 	}
 	if err := e.event(org, agent, *j.API, apiEvent{Type: "done", Error: failed}); err != nil {
 		e.host.Log().Warn("persistent agent api", "org", org, "agent", agent, "err", err)
+	}
+	// Revoked while it was written: its conversations are deleted already, and this one goes too.
+	if now, err := e.get(org, agent); err == nil && now.key(j.API.Key) == nil {
+		e.dropLogs(org, agent, []string{convKey(j.API.Key, j.API.Conversation)}, false)
 	}
 }
 
@@ -531,6 +567,11 @@ func (e *Ext) appReply(org string, c persistent, text string) (string, error) {
 	}
 	if err := e.event(org, c.Name, *j.API, apiEvent{Type: "reply", Text: text}); err != nil {
 		return "", err
+	}
+	// A key revoked while the answer was written has its conversations deleted already: this one goes too.
+	if now, err := e.get(org, c.Name); err != nil || now.key(j.API.Key) == nil {
+		e.dropLogs(org, c.Name, []string{convKey(j.API.Key, j.API.Conversation)}, false)
+		return "", errors.New("the API key this app's message came with was revoked; nothing was sent")
 	}
 	return "Sent to the app, in its conversation " + j.API.Conversation + ".", nil
 }

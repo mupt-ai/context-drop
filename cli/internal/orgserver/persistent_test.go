@@ -326,7 +326,7 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	} else {
 		raw, _ := json.Marshal(args)
 		result = entry{Role: "tool", Name: name, Input: string(raw)}
-		body, _ := json.Marshal(map[string]any{"tool": name, "args": args})
+		body, _ := json.Marshal(map[string]any{"tool": name, "args": args, "turn": id})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, log.api+"/v1/"+log.org+"/agents/tool", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+log.token)
 		req.Header.Set("Content-Type", "application/json")

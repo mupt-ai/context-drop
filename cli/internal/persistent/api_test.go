@@ -7,39 +7,65 @@ import (
 )
 
 // An agent no app has a key to is told nothing of apps, and has no message_app. One that has keys answers an
-// app's message with message_app and the tools its key gave, and any other message with neither.
-func TestAnAppsMessageGivesOnlyMessageAppAndItsKeysTools(t *testing.T) {
+// app's message with message_app alone, and any other message without it.
+func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 	plain := persistent{Name: "ops", Sandbox: true}
 	if slices.Contains(plain.tools(), appTool) || strings.Contains(systemPrompt("acme", plain), "# Apps") {
 		t.Fatal("an agent with no API keys was given message_app or told of apps")
 	}
 	keyed := plain
-	keyed.APIKeys = []apiKey{{ID: "k1", Label: "a", Tools: []string{"list_agents", "bash"}}, {ID: "k2", Label: "b"}}
+	keyed.APIKeys = []apiKey{{ID: "k1", Label: "a"}}
 	if !strings.Contains(systemPrompt("acme", keyed), "# Apps") {
 		t.Fatal("an agent with API keys is not told of apps")
 	}
 	other, _ := turnTools(keyed, job{ID: "j0"})
-	if slices.Contains(other, appTool) || !slices.Contains(other, "message_slack") {
+	if slices.Contains(other, appTool) || !slices.Contains(other, "message_slack") || !slices.Contains(other, "bash") {
 		t.Fatalf("a message from no app: %v", other)
 	}
-	got, refused := turnTools(keyed, job{ID: "j1", API: &apiRef{Key: "k1"}})
-	if refused != "" || !slices.Equal(got, []string{"list_agents", appTool, "bash"}) {
-		t.Fatalf("an app's message, key k1: %v %q", got, refused)
+	if got, refused := turnTools(keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Equal(got, []string{appTool}) {
+		t.Fatalf("an app's message: %v %q", got, refused)
 	}
-	if got, _ := turnTools(keyed, job{ID: "j2", API: &apiRef{Key: "k2"}}); !slices.Equal(got, []string{appTool}) {
-		t.Fatalf("an app's message, key k2: %v", got)
+	denied := keyed
+	denied.Denied = []string{appTool}
+	if got, _ := turnTools(denied, job{ID: "j1", API: &apiRef{Key: "k1"}}); len(got) != 0 {
+		t.Fatalf("an app's message, message_app taken away: %v", got)
 	}
 	if _, refused := turnTools(keyed, job{ID: "j3", API: &apiRef{Key: "gone"}}); refused == "" {
 		t.Fatal("a revoked key's message was answered")
 	}
-	// The server checks each call against the message the agent is on.
-	keyed.Pending = []job{{ID: "j2", API: &apiRef{Key: "k2"}}}
-	keyed.Turn = "j2"
-	if keyed.mayCallNow(appTool) != "" || keyed.mayCallNow("list_agents") == "" || keyed.mayCallNow("message_slack") == "" {
-		t.Fatal("while answering k2's app, a tool beside message_app was let through, or message_app was not")
+}
+
+// The server checks each call against the message the agent is on now, and the one the worker made it for.
+func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
+	c := persistent{Name: "ops", APIKeys: []apiKey{{ID: "k1"}}, Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "slack1"}}, Turn: "app1"}
+	switch {
+	case c.mayCallNow(appTool, "app1") != "":
+		t.Fatal("message_app refused while answering its app")
+	case c.mayCallNow(appTool, "") == "":
+		t.Fatal("message_app let through from a worker that names no message")
+	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_slack", "") == "":
+		t.Fatal("another tool let through while answering an app")
 	}
-	keyed.Pending, keyed.Turn = []job{{ID: "j0"}}, "j0"
-	if keyed.mayCallNow(appTool) == "" || keyed.mayCallNow("message_slack") != "" {
-		t.Fatal("outside an app's message, message_app was let through, or another tool was not")
+	// Revoked in the middle of the message: nothing more reaches the app.
+	revoked := c
+	revoked.APIKeys = nil
+	if revoked.mayCallNow(appTool, "app1") == "" {
+		t.Fatal("message_app let through after its key was revoked")
+	}
+	// The agent has moved on: a call made for the app's message, still in flight, does nothing, whatever the
+	// tool, and message_app answers no app while the agent is on another message.
+	c.Turn = "slack1"
+	switch {
+	case c.mayCallNow(appTool, "app1") == "", c.mayCallNow("message_slack", "app1") == "":
+		t.Fatal("a call made for a message the agent finished was let through")
+	case c.mayCallNow(appTool, "slack1") == "":
+		t.Fatal("message_app let through outside an app's message")
+	case c.mayCallNow("message_slack", "slack1") != "", c.mayCallNow("message_slack", "") != "":
+		t.Fatal("a call for the message the agent is on was refused")
+	}
+	// A message the agent gave up on is off the record: a late call for it does nothing.
+	c.Pending, c.Turn = c.Pending[1:], ""
+	if c.mayCallNow(appTool, "app1") == "" {
+		t.Fatal("a call for a message off the record was let through")
 	}
 }

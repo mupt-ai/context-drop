@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -24,7 +23,6 @@ import (
 type KeyInfo struct {
 	ID    string    `json:"id"`
 	Label string    `json:"label"`
-	Tools []string  `json:"tools"`
 	By    string    `json:"by,omitempty"`
 	At    time.Time `json:"at"`
 	// Key is the key itself, only in the answer to making it.
@@ -34,7 +32,7 @@ type KeyInfo struct {
 var keyLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$`)
 
 func keyInfo(k apiKey) KeyInfo {
-	return KeyInfo{ID: k.ID, Label: k.Label, Tools: append([]string{}, k.Tools...), By: k.By, At: k.At}
+	return KeyInfo{ID: k.ID, Label: k.Label, By: k.By, At: k.At}
 }
 
 // keyTarget is the persistent agent a key call names; when there is none, it has answered.
@@ -67,9 +65,8 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 		return
 	}
 	var in struct {
-		Name  string   `json:"name"`
-		Label string   `json:"label"`
-		Tools []string `json:"tools"`
+		Name  string `json:"name"`
+		Label string `json:"label"`
 	}
 	if !extensions.Decode(w, r, &in) {
 		return
@@ -83,30 +80,13 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 	if !ok {
 		return
 	}
-	tools := []string{}
-	for _, t := range in.Tools {
-		t = strings.TrimSpace(t)
-		switch {
-		case t == "" || slices.Contains(tools, t):
-		case t == appTool:
-		case !slices.Contains(Tools, t):
-			bad(w, "%s is not a tool; the tools are %s", t, strings.Join(Tools, ", "))
-			return
-		case !cur.has(t):
-			bad(w, "%s was not given %s, so no key of its can give it", cur.Name, t)
-			return
-		default:
-			tools = append(tools, t)
-		}
-	}
-	sort.Strings(tools)
-	what, _ := json.Marshal(map[string]any{"create": cur.Name, "label": in.Label, "tools": tools})
+	what, _ := json.Marshal(map[string]any{"create": cur.Name, "label": in.Label})
 	if !e.mayKey(w, r, c, cur, string(what)) {
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
 	secret := newSecret()
-	k := apiKey{ID: newID(), Label: in.Label, Hash: keyHash(secret), Tools: tools, By: firstOf(person, c.Machine), At: time.Now().UTC()}
+	k := apiKey{ID: newID(), Label: in.Label, Hash: keyHash(secret), By: firstOf(person, c.Machine), At: time.Now().UTC()}
 	full, taken := false, false
 	err := e.update(c.Org, cur.Name, func(p *persistent) error {
 		if full = len(p.APIKeys) >= maxKeys; full {
@@ -221,12 +201,11 @@ func keyCommand(env extensions.CLI) *cobra.Command {
 		Use:   "key",
 		Short: "Make, list, and revoke the API keys apps message a persistent agent with",
 		Long: "An API key lets one app message one persistent agent over the API and read its answers (see the docs' Agent API page).\n" +
-			"While the agent answers an app it has only message_app and the tools the key was given (--tools; none by default).\n" +
+			"While the agent answers an app, message_app, which answers that app, is its only tool.\n" +
 			"Its conversation is one memory, shared by everyone who messages it: give a key only to an app you would trust with what\n" +
 			"the agent knows. A key is shown once; keep it on a server, never in a browser or an app people download.",
 	}
 	var label string
-	var tools []string
 	create := &cobra.Command{
 		Use:   "create NAME --label LABEL",
 		Short: "Make an API key for a persistent agent, and print it once",
@@ -237,7 +216,7 @@ func keyCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			var k KeyInfo
-			if err := c.Post(cmd.Context(), "agents/keys/create", map[string]any{"name": args[0], "label": label, "tools": tools}, &k); err != nil {
+			if err := c.Post(cmd.Context(), "agents/keys/create", map[string]any{"name": args[0], "label": label}, &k); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Made API key %s (%s) for persistent agent %s. It is shown this once; keep it on a server.\n", k.Label, k.ID, args[0])
@@ -247,7 +226,6 @@ func keyCommand(env extensions.CLI) *cobra.Command {
 		},
 	}
 	create.Flags().StringVar(&label, "label", "", "what the app is called, like billing-app (required)")
-	create.Flags().StringSliceVar(&tools, "tools", nil, "tools of the agent's it may use while it answers this app, beside message_app (default: none)")
 	_ = create.MarkFlagRequired("label")
 	var asJSON bool
 	list := &cobra.Command{
@@ -275,11 +253,7 @@ func keyCommand(env extensions.CLI) *cobra.Command {
 				return nil
 			}
 			for _, k := range res.Keys {
-				tools := "message_app only"
-				if len(k.Tools) > 0 {
-					tools = "message_app, " + strings.Join(k.Tools, ", ")
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s  by %s, %s\n", k.ID, k.Label, tools, firstOf(k.By, "?"), k.At.Local().Format("2006-01-02"))
+				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  by %s, %s\n", k.ID, k.Label, firstOf(k.By, "?"), k.At.Local().Format("2006-01-02"))
 			}
 			return nil
 		},

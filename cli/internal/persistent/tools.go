@@ -26,6 +26,8 @@ import (
 type tool struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args"`
+	// Turn is the message the call was made for; a worker from before it sends none.
+	Turn string `json:"turn,omitempty"`
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -51,7 +53,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		return
 	}
 	// An app's message gives the persistent agent only what its key was given (see api.go).
-	if why := ch.mayCallNow(in.Tool); why != "" {
+	if why := ch.mayCallNow(in.Tool, in.Turn); why != "" {
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", why)
 		return
 	}
