@@ -991,6 +991,8 @@ type event struct {
 	ChannelType string `json:"channel_type"`
 	TS          string `json:"ts"`
 	ThreadTS    string `json:"thread_ts"`
+	// Files are the files the message came with (see content).
+	Files []file `json:"files"`
 }
 
 // handleEvents takes events from the server's shared app, for every org that installed it.
@@ -1180,7 +1182,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 	if !dm {
 		note = e.elsewhere(ctx, cl, org, ev.Text, inst.BotUserID)
 	}
-	said := ev.Text
+	said := content(ev)
 	if note != "" {
 		said += "\n\n" + note
 	}
@@ -1209,7 +1211,7 @@ func (e *Ext) deliver(ctx context.Context, from, team string, ev event) {
 		handOff(ctx)
 	}
 	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
-		member.Name, where, ev.Text)
+		member.Name, where, content(ev))
 	question = pool.WithStyle(question, style) // a copy answers in the org's style too
 	who := member.Name + " on Slack"
 	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
@@ -1532,7 +1534,7 @@ func frontText(m Member, opened, note string, ev event) string {
 	if note != "" {
 		b.WriteString(note + "\n")
 	}
-	return b.String() + "\n" + ev.Text
+	return b.String() + "\n" + content(ev)
 }
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.

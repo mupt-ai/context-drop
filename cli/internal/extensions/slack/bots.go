@@ -1074,7 +1074,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		// through the org's app, so a DM at the top comes with no thread to answer in.
 		msg = frontText(member, "", note, shown)
 	} else {
-		text := shown.Text
+		text := content(shown)
 		if note != "" {
 			text += "\n\n" + note
 		}
