@@ -206,7 +206,7 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		t.Fatalf("making ops a bot: %d", code)
 	}
 	s := slackOf(consoleAgents(t, l.ada)["ops"])
-	if !s.Ready || len(s.Apps) != 1 || s.Apps[0].Name != "ops" || s.Apps[0].Installed || !strings.Contains(s.Apps[0].InstallURL, "client_id=own-cid") {
+	if !s.Ready || len(s.Apps) != 1 || s.Apps[0].Name != "ops" || s.Apps[0].Installed || approvalOf(t, s.Apps[0].InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("ops's bot: %+v, want one named for it, waiting to be approved in Slack", s)
 	}
 	if got := len(fs.called("apps.manifest.create")); got != made+1 {

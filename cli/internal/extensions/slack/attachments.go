@@ -156,7 +156,9 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 		// The bot was installed before bots asked for files:read, or without it: it is shown as needing approving
 		// again, and the agent is told how.
 		_ = e.withBot(org, ref.App, func(b *Bot) error {
+			// Its manifest is written again too before it is approved, in case it was changed in Slack since.
 			b.Scopes = slices.DeleteFunc(slices.Clone(b.Scopes), func(s string) bool { return s == "files:read" })
+			b.Asks = nil
 			return nil
 		})
 		return extensions.File{}, fmt.Errorf("your Slack bot may not open files until it is approved again in Slack: `cdrop agent slack %s` gives the link", persistentName(agent))

@@ -110,6 +110,7 @@ func (e *Ext) Public(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/slack/events", e.handleEvents)
 	mux.HandleFunc("POST /v1/slack/events/{org}", e.handleOrgEvents)
 	mux.HandleFunc("POST /v1/slack/bots/events/{app}", e.handleBotEvents)
+	mux.HandleFunc("GET /v1/slack/bots/approve", e.handleBotApprove)
 	mux.HandleFunc("GET /v1/slack/icons/{name}", handleIcon)
 }
 

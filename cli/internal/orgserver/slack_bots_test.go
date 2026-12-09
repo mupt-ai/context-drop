@@ -70,7 +70,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 
 	// Create: an app from a manifest with no events, then pointed at its own events path.
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
-	if made.AppID != "A0000002" || made.Agent != "laptop/cc-00000001" || made.Installed || !strings.Contains(made.InstallURL, "client_id=own-cid") {
+	if made.AppID != "A0000002" || made.Agent != "laptop/cc-00000001" || made.Installed || approvalOf(t, made.InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("made %+v", made)
 	}
 	if a := fs.auths("apps.manifest.create"); len(a) != 2 || a[1] != "Bearer xoxe.xoxp-rotated" {
@@ -342,6 +342,23 @@ func TestAPersistentAgentsBotAnswersADMAtTheTopAndAThreadInTheThread(t *testing.
 	if got := answer("@Ops status?"); got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000072.000000" {
 		t.Fatalf("it answered a mention with %v, want it in a thread under the mention", got)
 	}
+}
+
+// approvalOf is where a bot's install link sends the person: Slack's page approving the bot, once the server has
+// given its app the manifest bots have now.
+func approvalOf(t *testing.T, link string) *url.URL {
+	t.Helper()
+	cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := cl.Get(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	u, err := url.Parse(res.Header.Get("Location"))
+	if res.StatusCode != http.StatusFound || err != nil || u.Host != "slack.com" {
+		t.Fatalf("the install link answered %d, sending the person to %q, want Slack's page approving the bot", res.StatusCode, res.Header.Get("Location"))
+	}
+	return u
 }
 
 // pngBytes is a small PNG image.
@@ -638,7 +655,7 @@ func TestABotMadeBeforeBotsCouldReadFilesIsApprovedAgainOnceAndThenGivesItsAgent
 	}
 	approve := func(link string) {
 		t.Helper()
-		u, _ := url.Parse(link)
+		u := approvalOf(t, link)
 		if !slices.Contains(strings.Split(u.Query().Get("scope"), ","), "files:read") {
 			t.Fatalf("the link asks for %q, want files:read among them", u.Query().Get("scope"))
 		}
@@ -646,32 +663,50 @@ func TestABotMadeBeforeBotsCouldReadFilesIsApprovedAgainOnceAndThenGivesItsAgent
 			t.Fatalf("install %d: %s", code, page)
 		}
 	}
-	// Slack grants what a bot made before files:read asked for.
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	if m := o.slack.called("apps.manifest.create"); !strings.Contains(fmt.Sprint(m[len(m)-1]["manifest"]), "files:read") {
+		t.Fatal("a new bot's app is made without files:read")
+	}
+	approve(made.InstallURL)
+	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || b.Outdated {
+		t.Fatalf("a bot made now is listed as %+v, want it installed with nothing left to approve", b)
+	}
+
+	// The bot as one made before bots asked for files:read was kept: its app's manifest and its grant lack it.
+	var st map[string]any
+	if err := o.server.store.UpdateExtension(context.Background(), "slack", "acme", &st, func() error {
+		for _, b := range st["bots"].([]any) {
+			delete(b.(map[string]any), "scopes")
+			delete(b.(map[string]any), "asks")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	o.slack.mu.Lock()
 	o.slack.granted, o.slack.noFiles = "app_mentions:read,im:history,chat:write", "xoxb-own"
 	o.slack.mu.Unlock()
-	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
-	approve(made.InstallURL)
-	if m := o.slack.called("apps.manifest.update"); !strings.Contains(fmt.Sprint(m[len(m)-1]["manifest"]), "files:read") {
-		t.Fatal("a new bot's app does not ask for files:read")
-	}
-	b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]
-	if !b.Installed || !b.Outdated {
-		t.Fatalf("a bot granted no files:read is listed as %+v, want it installed and needing approving again", b)
+	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || !b.Outdated || b.InstallURL == "" {
+		t.Fatalf("a bot made before files:read is listed as %+v, want it installed, needing approving again, with the link", b)
 	}
 
-	// Approving it again: its app is given files:read, and the link Slack approves grants it.
-	updates := len(o.slack.called("apps.manifest.update"))
+	// Approving it again: opening the link gives its app files:read, and Slack's page approving it grants it.
 	again := bots(t, o.c, slack.BotsRequest{Op: "install", Name: "Ops"}).Bots[0]
-	if len(o.slack.called("apps.manifest.update")) != updates+1 {
-		t.Fatal("its app was not given what bots ask for now before it was approved again")
-	}
 	o.slack.mu.Lock()
 	o.slack.granted, o.slack.noFiles = "", ""
 	o.slack.mu.Unlock()
+	updates := len(o.slack.called("apps.manifest.update"))
 	approve(again.InstallURL)
+	if m := o.slack.called("apps.manifest.update"); len(m) != updates+1 || !strings.Contains(fmt.Sprint(m[len(m)-1]["manifest"]), "files:read") {
+		t.Fatal("its app was not given files:read before it was approved again")
+	}
 	if b := bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0]; !b.Installed || b.Outdated || b.InstallURL != "" {
 		t.Fatalf("approved again, the bot is listed as %+v, want it installed with nothing left to approve", b)
+	}
+	// Its manifest has files:read now: opening a link again leaves it be.
+	approve(bots(t, o.c, slack.BotsRequest{Op: "install", Name: "Ops"}).Bots[0].InstallURL)
+	if len(o.slack.called("apps.manifest.update")) != updates+1 {
+		t.Fatal("an app with files:read was given its manifest again")
 	}
 
 	shotPNG := pngBytes(t)

@@ -51,7 +51,10 @@ type Bot struct {
 	TeamID              string `json:"team_id,omitempty"`
 	// Scopes are the scopes its install granted. A bot installed before they were kept has none here, and is
 	// approved again for the ones bots were given later (see outdated).
-	Scopes   []string `json:"scopes,omitempty"`
+	Scopes []string `json:"scopes,omitempty"`
+	// Asks are the scopes its app's manifest lists, as Context Drop last wrote it. Slack grants only those, so a
+	// bot whose manifest predates a scope bots ask for now is given it before it is approved again.
+	Asks     []string `json:"asks,omitempty"`
 	Archived bool     `json:"archived,omitempty"`
 	// Brought is set for an app the org already had: deleting the bot disconnects it, and deletes the
 	// app only when asked to.
@@ -308,7 +311,7 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		views = []BotView{v}
 	case "install":
 		var v BotView
-		err = renewing(func() (err error) { v, err = e.installBot(ctx, c.Org, in.Name); return err })
+		v, err = e.botView(c.Org, in.Name)
 		views = []BotView{v}
 	case "rename":
 		err = renewing(func() error { return e.renameBot(ctx, c.Org, in.Name, in.NewName) })
@@ -542,7 +545,8 @@ func (e *Ext) createBot(ctx context.Context, c extensions.Caller, in BotsRequest
 	} else if app, err = CreateApp(ctx, e.API, tok, BotManifest(name, base, "")); err != nil {
 		return BotView{}, err
 	}
-	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring != "", CreatedBy: c.Machine, CreatedAt: time.Now().UTC()}
+	b := Bot{AppID: app.ID, Name: name, Agent: agent, ClientID: app.ClientID, Brought: bring != "", CreatedBy: c.Machine, CreatedAt: time.Now().UTC(),
+		Asks: botScopes}
 	if b.ClientSecretSealed, err = e.host.Seal(app.ClientSecret); err == nil {
 		b.SigningSecretSealed, err = e.host.Seal(app.SigningSecret)
 	}
@@ -609,20 +613,49 @@ func (e *Ext) view(org string, b Bot, link bool) BotView {
 	v.Outdated = v.Installed && b.outdated()
 	if link || !v.Installed || v.Outdated {
 		if state, err := extensions.SealState(e.host, time.Now().Add(30*time.Minute), "bot", org, b.AppID); err == nil {
-			v.InstallURL = botAuthorizeURL(b.ClientID, e.redirect(), state)
+			v.InstallURL = strings.TrimRight(e.host.PublicURL(), "/") + "/v1/slack/bots/approve?" + url.Values{"state": {state}}.Encode()
 		}
 	}
 	return v
+}
+
+// handleBotApprove is a bot's install link. It gives the bot's app the manifest bots have now, then sends the
+// person on to approve it in Slack, which grants only the scopes an app's manifest lists: a bot made before bots
+// asked for files:read gets it that way. The link's state is what Slack hands back to finish the install.
+func (e *Ext) handleBotApprove(w http.ResponseWriter, r *http.Request) {
+	state := r.URL.Query().Get("state")
+	kind, org, appID, ok := e.checkState(state)
+	if !ok || kind != "bot" {
+		extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Run the command again for a fresh link.</p>")
+		return
+	}
+	b, err := e.botNamed(org, appID)
+	if err != nil || b.AppID != appID {
+		extensions.Page(w, http.StatusNotFound, "No such bot", "<p>The bot is gone.</p>")
+		return
+	}
+	if lacks(b.Asks) {
+		if err := e.renewing(r.Context(), org, func() error { return e.writeManifest(r.Context(), org, b, b.Name) }); err != nil {
+			// Slack's page then asks for what the manifest has: the bot stays outdated, and the link is offered again.
+			e.host.Log().Warn("slack bot manifest not updated before approving", "org", org, "app", appID, "err", err)
+		}
+	}
+	http.Redirect(w, r, botAuthorizeURL(b.ClientID, e.redirect(), state), http.StatusFound)
 }
 
 // addedBotScopes are the scopes bots ask for that bots made earlier were not given: files:read, to open the images
 // people send a persistent agent.
 var addedBotScopes = []string{"files:read"}
 
+// lacks says the scopes s leave out one bots were later given (addedBotScopes).
+func lacks(s []string) bool {
+	return slices.ContainsFunc(addedBotScopes, func(a string) bool { return !slices.Contains(s, a) })
+}
+
 // outdated says an installed bot lacks a scope bots were later given (addedBotScopes): it keeps working, and is
 // approved again in Slack to get it. A bot installed before granted scopes were kept has none on record.
 func (b Bot) outdated() bool {
-	return slices.ContainsFunc(addedBotScopes, func(s string) bool { return !slices.Contains(b.Scopes, s) })
+	return lacks(b.Scopes)
 }
 
 func (e *Ext) botNamed(org, name string) (Bot, error) {
@@ -687,20 +720,17 @@ func (e *Ext) writeManifest(ctx context.Context, org string, b Bot, to string) e
 		}
 		manifest = Rename(Adopt(theirs, manifest), to)
 	}
-	return UpdateApp(ctx, e.API, tok, b.AppID, manifest)
+	if err := UpdateApp(ctx, e.API, tok, b.AppID, manifest); err != nil {
+		return err
+	}
+	return e.withBot(org, b.AppID, func(b *Bot) error { b.Asks = botScopes; return nil })
 }
 
-// installBot is the link that installs a bot, or approves one again that lacks scopes bots ask for now. Its app
-// is given those scopes first, so Slack's page for it lists what was approved.
-func (e *Ext) installBot(ctx context.Context, org, name string) (BotView, error) {
+// botView is a bot with the link that installs it, or approves it again (see handleBotApprove).
+func (e *Ext) botView(org, name string) (BotView, error) {
 	b, err := e.botNamed(org, name)
 	if err != nil {
 		return BotView{}, err
-	}
-	if b.TokenSealed != "" && b.outdated() {
-		if err := e.writeManifest(ctx, org, b, b.Name); err != nil {
-			return BotView{}, err
-		}
 	}
 	return e.view(org, b, true), nil
 }
