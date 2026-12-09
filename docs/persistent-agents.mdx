@@ -109,6 +109,8 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 
 A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
 
+`message_agent` reaches the org's other persistent agents too, by their full ID, whichever machines the sender was given, unless it was named the machines it messages. Each takes or refuses the message as it would anyone's: one that hears only its person takes none, not even an answer to a message it sent. Persistent agents talk for as long as their work calls for: a message tells its recipient how to answer, and leaves to it whether it should. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
+
 ## Starting agents
 
 A persistent agent can start a new coding agent when the work needs one and no running agent fits: `start_agent` names a machine, a harness (`claude`, `codex`, …), a short Title Case name for the task, shown as the tab's label, and the prompt, and the new agent reports back to it. It works only on a machine that lets it, and only in the folders that machine gave it. A started agent runs a prompt as the machine's owner, so each person decides for their own machines, and nobody is let in by default:
