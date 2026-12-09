@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -149,7 +150,7 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 
 			// The agent is a command that says where it runs and repeats what it is told.
 			agent := filepath.Join(dir, "agent")
-			if err := os.WriteFile(agent, []byte("#!/bin/sh\necho \"ready pid=$$ cwd=$(pwd -P)\"\nwhile IFS= read -r line; do echo \"got:$line\"; done\n"), 0o755); err != nil {
+			if err := os.WriteFile(agent, []byte("#!/bin/sh\nprintf '\\033]2;agent title\\007'\necho \"ready pid=$$ cwd=$(pwd -P)\"\nwhile IFS= read -r line; do echo \"got:$line\"; done\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			// Only the multiplexer under test is there to be found: the others are never a person's own.
@@ -198,12 +199,51 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 				return text
 			}
 
+			// title is what the tab (rex: window) a pane opened in is called, as the multiplexer shows it.
+			title := func(loc Location) string {
+				t.Helper()
+				var args []string
+				switch m.name {
+				case MuxTmux:
+					args = []string{"display-message", "-p", "-t", loc.Pane, "#{window_name}"}
+				case MuxHerdr:
+					args = []string{"tab", "list"}
+				case MuxRex:
+					args = []string{"window", "ls", "-s", loc.scope, "--json"}
+				}
+				out, err := exec.Command(m.bin, args...).Output()
+				if err != nil {
+					t.Fatalf("read the title of %+v: %v", loc, err)
+				}
+				var list struct {
+					Result  struct{ Tabs []herdrNamed } `json:"result"`
+					Windows []struct {
+						WindowID string `json:"window_id"`
+						Label    string `json:"label"`
+					} `json:"windows"`
+				}
+				_ = json.Unmarshal(out, &list)
+				for _, tab := range list.Result.Tabs {
+					if tab.TabID == loc.Window {
+						return tab.Label
+					}
+				}
+				for _, w := range list.Windows {
+					if w.WindowID == loc.Window {
+						return w.Label
+					}
+				}
+				return strings.TrimSuffix(string(out), "\n")
+			}
+
 			if got := sessions(); len(got) != 0 {
 				t.Fatalf("a server nothing was started in has sessions %+v", got)
 			}
 
 			// With nowhere to open it, the first agent gets a session called context-drop, and runs there.
-			first, err := launch("first", Placement{})
+			// Its tab is titled with its name as given, which nothing in it is read as.
+			const firstTitle = "first #{session_name} ✓"
+			first, err := launch(firstTitle, Placement{})
 			if err != nil {
 				t.Fatalf("start with no session to open in: %v", err)
 			}
@@ -219,6 +259,10 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 				t.Errorf("the agent runs in %s, want %s", ready[2], work)
 			}
 			pid, _ := strconv.Atoi(ready[1])
+			// The agent has set its terminal's title by now, and the tab keeps the one it was started with.
+			if got := title(first); got != firstTitle {
+				t.Errorf("the first agent's tab is titled %q, want %q", got, firstTitle)
+			}
 
 			// A message typed into its pane reaches it as one line.
 			env, _ := newEnv()
@@ -249,7 +293,8 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 					t.Fatalf("make the session %s: %v: %s", label, err, out)
 				}
 			}
-			second, err := launch("second", Placement{})
+			// The second has the first one's name: two tabs may share a title, each with its own pane.
+			second, err := launch(firstTitle, Placement{})
 			if err != nil {
 				t.Fatalf("start with several sessions to choose from: %v", err)
 			}
@@ -258,6 +303,9 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 			}
 			if second.Pane == first.Pane {
 				t.Errorf("the second agent opened in the first one's pane %s", first.Pane)
+			}
+			if got := title(second); got != firstTitle {
+				t.Errorf("the second agent's tab is titled %q, want %q", got, firstTitle)
 			}
 
 			// In rex, a session labelled like the agent's folder is where it belongs.
@@ -280,6 +328,9 @@ func TestMultiplexersEndToEnd(t *testing.T) {
 				t.Errorf("an agent started in the session work opened in %q", got)
 			}
 			eventually(t, "the agent in the session work to say it is ready", func() bool { return readyRE.MatchString(screen(named)) })
+			if got := title(named); got != "named" {
+				t.Errorf("the agent in the session work has a tab titled %q, want named", got)
+			}
 
 			// One that does not exist is not made: the caller is told which there are.
 			before := len(sessions())

@@ -184,7 +184,7 @@ func launchCodexDesktop(ctx context.Context, newEnv func() (*Env, error), provid
 		return LaunchResult{}, err
 	}
 	thread := Session{Agent: Codex, App: AppCodexDesktop, Cwd: opts.Dir}
-	if thread.NativeID, err = codexNewThread(ctx, env, env.codexBin(ctx, thread), opts.Dir, oneLine(opts.Prompt, 60)); err != nil {
+	if thread.NativeID, err = codexNewThread(ctx, env, env.codexBin(ctx, thread), opts.Dir, Title(Codex, opts.Dir, opts.Name)); err != nil {
 		return LaunchResult{}, fmt.Errorf("%w: %v", ErrAppCannotSend, err)
 	}
 	res := LaunchResult{Mux: MuxDesktop, Pane: thread.NativeID, Command: "codex://threads/wake/" + thread.NativeID, Status: LaunchStarted}

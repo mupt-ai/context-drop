@@ -171,7 +171,8 @@ var builtinTools = []map[string]any{
 			"machine": map[string]any{"type": "string", "description": "start it on this machine of the org instead of here"},
 			"session": map[string]any{"type": "string", "description": "the session to open it in, by its label or ID: a rex or tmux session, or a herdr workspace, which has to exist (machines with machine= lists them). " +
 				"Left out, rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), else in your own session here, or in the one called context-drop on another machine; tmux always uses context-drop"},
-			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"}}}},
+			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"},
+			"name":    map[string]any{"type": "string", "description": "a few words naming its task, like \"Fix login redirect\": its window's title, so a person can tell it from the others (default: the harness and folder)"}}}},
 	{"name": "stop", "description": "Stop an agent, on this machine or by its org ID on another that lets this one start agents there. Stop the agents you started once their work is done; leave anyone else's alone unless your user asks. " +
 		"One that is working or blocked, and your own session, are refused unless force is set.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{

@@ -14,7 +14,8 @@ import (
 type LaunchOptions struct {
 	Kind string
 	Dir  string
-	// Name labels the tab, window, or block.
+	// Name is the name the agent was given, if any. It titles the tab, window, or block (see Title). It is
+	// not passed to the agent: Context Drop starts versions of each that may not take a name.
 	Name string
 	// Mux is tmux, herdr, or rex; empty picks one with DefaultMux.
 	Mux string
@@ -204,7 +205,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	launchedAt := time.Now()
 
 	res := LaunchResult{Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
-	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, opts.Name, argv)
+	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, Title(opts.Kind, opts.Dir, opts.Name), argv)
 	res.Pane = res.Location.Pane
 	if err != nil && opts.At.Session != "" && res.Pane == "" {
 		err = noSuchSession(ctx, env, mux, opts.Mux, opts.At.Session, err)
