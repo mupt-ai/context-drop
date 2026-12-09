@@ -48,8 +48,12 @@ type Ext struct {
 	// ManagedInstall has new bots tried with apps.managedInstall (no OAuth click) before the install
 	// link. Only apps Slack's partner program enrolled may; see bots.go.
 	ManagedInstall bool
+	// HeardEvery is how often each org's count of the channel messages agents heard and did not, by
+	// reason, is logged; zero means once a minute.
+	HeardEvery time.Duration
 
-	host extensions.Host
+	host  extensions.Host
+	heard tally
 	// ready is set once Register has loaded the extension's state.
 	ready bool
 
