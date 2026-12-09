@@ -29,12 +29,13 @@ var toolDefs = map[string]toolSpec{
 	"message_slack": {Name: "message_slack", Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
 		"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
 		"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
-		"post only where you were let: the channels you were given, conversations people messaged you in, and " +
-		"DMs with the people you may message.",
+		"post only where you were let: the channels you were given or your own bot was invited to, conversations " +
+		"people messaged you in, and DMs with the people you may message.",
 		Schema: object([]string{"to", "text"}, map[string]any{"to": slackTo, "text": text("The message, in Slack's mrkdwn"), "thread": thread})},
 	"read_slack": {Name: "read_slack", Description: "Read messages from the org's Slack, oldest first: a channel, a DM, or one thread. A channel " +
-		"message nobody addressed to you reaches you only when the org lets agents overhear (Slack's auto mode) and it looked like " +
-		"your business; read the rest here when it matters.",
+		"message nobody addressed to you reaches you only where your own bot was invited (with none, where the org lets agents " +
+		"overhear: Slack's auto mode) and when it looked like your business; read the rest here when it matters. You read " +
+		"the channels you were given or your bot was invited to.",
 		Schema: object([]string{"channel"}, map[string]any{"channel": text("A channel ID, #channel, or @person for the app's DM with them"), "thread": thread,
 			"limit": number("How many messages, newest kept (default 30)")})},
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +

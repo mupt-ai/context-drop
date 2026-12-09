@@ -419,3 +419,37 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 		}
 	}
 }
+
+// A persistent agent made in the console, where the org can make bots, gets one of its own named for it,
+// as `agent create` gives one: people give it a channel by inviting the bot there. Slack refusing to make
+// the bot leaves the agent made all the same, with none.
+func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
+	l, _, fs, _, _ := staffedLab(t)
+	if code := l.ada.call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
+		t.Fatalf("setting Slack up: %d", code)
+	}
+	apps := func(name string) []extensions.App {
+		t.Helper()
+		a := consoleAgents(t, l.ada)[name]
+		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
+			t.Fatalf("%s's sources: %+v, want Slack", name, a.Sources)
+		}
+		return a.Sources[0].Apps
+	}
+	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+		t.Fatalf("making triage: %d", code)
+	}
+	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || !strings.Contains(got[0].InstallURL, "client_id=own-cid") {
+		t.Fatalf("triage's bots: %+v, want one named for it, waiting to be approved in Slack", got)
+	}
+
+	fs.mu.Lock()
+	fs.revoked, fs.spent = "xoxe.xoxp-rotated", true
+	fs.mu.Unlock()
+	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "scout", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+		t.Fatalf("making scout with Slack refusing apps: %d, want it made", code)
+	}
+	if got := apps("scout"); len(got) != 0 {
+		t.Fatalf("scout's bots: %+v, want none: Slack made it none", got)
+	}
+}

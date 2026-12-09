@@ -245,6 +245,9 @@ type Reach struct {
 	// of its own, in a channel someone invited the bot to: answering there is what overhearing it was for,
 	// though the channel itself was not given.
 	Overheard bool
+	// Member is set when the machine's agent's own bot is a member of the channel: someone invited it
+	// there, which gives the agent the channel as giving it would.
+	Member bool
 }
 
 // ToolCaller is who calls the org's tools (list_agents, read_agent, ask_agent, send_to_agent,
