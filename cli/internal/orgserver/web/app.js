@@ -478,7 +478,7 @@ function withLineage(row, a) {
   row.lineage = html;
   const details = row.querySelector(".agent-details");
   details.querySelector(".agent-lineage")?.remove();
-  if (now) details.prepend(now);
+  if (now) details.querySelector(".entries").before(now);
   return row;
 }
 

@@ -724,8 +724,8 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
   .agent-brief { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 12px 14px; border-bottom: 1px solid hsl(var(--border)); }
   .agent-brief-text { display: grid; gap: 2px; min-width: 0; }
   .agent-brief .id, .agent-brief .path { overflow-wrap: anywhere; }
-  .agent-brief .btn { flex: none; height: 32px; margin: 0; }
-  .agent-filter .input, .side-head .input { font-size: 16px; }
+  td .agent-brief .btn.sm { flex: none; height: 32px; margin: 0; }
+  .agent-filter .input, .chat .side-head .input { font-size: 16px; }
 }
 @media (max-width: 560px) {
   .agents thead th:is(:nth-child(n+3)), .agents tr.agent td:is(:nth-child(n+3)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
@@ -733,14 +733,16 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
   .id-machine { display: none; }
   .person-line { flex-wrap: wrap; column-gap: 6px; row-gap: 2px; }
 }
-/* Where nothing hovers, pressing an agent's ID opens it like the rest of its row; the ID is copied from
-   the open agent's own button. */
-@media (hover: none) {
+/* On a phone or a tablet held upright, where nothing hovers, pressing an agent's ID opens it like the
+   rest of its row; the ID is copied from the open agent's own button. */
+@media (hover: none) and (max-width: 860px) {
   .agent-id .copy-cell { pointer-events: none; }
 }
 /* Small buttons keep their look and take a 44px press around it. */
 @media (pointer: coarse) {
   .icon-btn.sm:not(.code-copy), .help button, .back, .link-btn { position: relative; }
-  .agent-brief .btn { height: 44px; }
+  td .agent-brief .btn.sm { height: 44px; }
   .icon-btn.sm::before, .help button::before, .back::before, .link-btn::before { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+  /* A heading's pin and menu sit side by side: each keeps its own width to press. */
+  .item-tools .icon-btn.sm::before { width: 100%; }
 }
