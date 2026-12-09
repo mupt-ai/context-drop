@@ -70,3 +70,17 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 		t.Fatal("a call for a message off the record was let through")
 	}
 }
+
+// Messages are answered in the order they came in, whichever server took them: an app's message another
+// server queued is not passed by one sent here after it.
+func TestAMessageAnotherServerQueuedIsNotPassed(t *testing.T) {
+	app, slack, late := job{ID: "app1", API: &apiRef{Key: "k1"}}, job{ID: "slack1"}, job{ID: "slack2"}
+	got := inOrder([]job{app, slack}, []job{slack, late})
+	ids := []string{}
+	for _, j := range got {
+		ids = append(ids, j.ID)
+	}
+	if !slices.Equal(ids, []string{"app1", "slack1", "slack2"}) {
+		t.Fatalf("the queue is %v, want the app's message first, then those sent here", ids)
+	}
+}

@@ -229,8 +229,13 @@ func (e *Ext) appCaller(w http.ResponseWriter, r *http.Request) (persistent, api
 		return deny()
 	}
 	cur, err := e.get(org, name)
-	if err != nil {
+	if errors.Is(err, errNoAgent) {
 		return deny()
+	}
+	if err != nil {
+		// Not knowing is not a refusal: the app sends it again.
+		extensions.WriteError(w, http.StatusServiceUnavailable, "unavailable", "the server can't check API keys right now; send it again")
+		return persistent{}, apiKey{}, false
 	}
 	k := cur.key(id)
 	if k == nil || subtle.ConstantTimeCompare([]byte(keyHash(secret)), []byte(k.Hash)) != 1 {

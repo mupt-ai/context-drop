@@ -201,11 +201,20 @@ func (r *runner) refill() {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, j := range st.Pending {
-		if !slices.ContainsFunc(r.queue, func(q job) bool { return q.ID == j.ID }) {
-			r.queue = append(r.queue, j)
+	r.queue = inOrder(st.Pending, r.queue)
+}
+
+// inOrder is the queue in the record's order, which is the order its messages came in, whichever server
+// took them: an app's message waiting there is answered before one sent here after it. One queued here
+// since the record was read goes last.
+func inOrder(record, queue []job) []job {
+	out := slices.Clone(record)
+	for _, j := range queue {
+		if !slices.ContainsFunc(out, func(q job) bool { return q.ID == j.ID }) {
+			out = append(out, j)
 		}
 	}
+	return out
 }
 
 // started counts one more start of a message, and returns how many it has had: none when the message

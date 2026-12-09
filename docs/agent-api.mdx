@@ -79,7 +79,7 @@ curl "https://drop.example.com/v1/acme/agents/ops/api/conversations/customer-482
 | `401` | `unauthorized` | The key is wrong, revoked, for another agent, or the agent was removed. Every one of these gets the same answer. |
 | `409` | `conflict` | A `request_id` was sent with other text. Use a new one for a new message. |
 | `429` | `rate_limited`, `busy` | Wait (`Retry-After`) and send the same request again. A key sends at most 60 messages a minute on each server; an agent holds at most 200 waiting messages. |
-| `503` | | The server runs no persistent agents, or is restarting. Send the same request again. |
+| `503` | `unavailable` | The server runs no persistent agents, is restarting, or can't check keys right now. Send the same request again. |
 
 Any `429` or `503` is safe to send again with the same `request_id`, as below.
 
