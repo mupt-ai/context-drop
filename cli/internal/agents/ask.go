@@ -86,6 +86,7 @@ var askers = map[string]asker{
 var askReaders = []string{Claude, Codex, Pi}
 
 // Ask answers a question about a session without interrupting it: the session never sees the question.
+// It refuses a session started on local inference (OnLocalInference).
 //
 // The agent's own command-line program answers. Where it can, it answers as a copy of the session (a
 // fork that is not saved), so the answer comes from everything the session knows. A session that
@@ -99,6 +100,11 @@ var askReaders = []string{Claude, Codex, Pi}
 func Ask(ctx context.Context, env *Env, providers []Provider, s Session, question string, opts SendOptions) (string, error) {
 	if strings.TrimSpace(question) == "" {
 		return "", errors.New("question is empty")
+	}
+	// Every way of answering runs a model on the transcript, and none is this machine's local one: an
+	// agent started on local inference keeps its transcript from them.
+	if OnLocalInference(ctx, env, s.PID) {
+		return "", fmt.Errorf("%s runs on this machine's local model, so asking about it would send its transcript to another model; read it instead", s.ID)
 	}
 	p, err := ProviderFor(providers, s.Agent)
 	if err != nil {

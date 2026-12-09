@@ -158,6 +158,14 @@ func TestAgentArgv(t *testing.T) {
 		// Muse Code makes its session as it starts, so the prompt is sent to it.
 		{LaunchOptions{Kind: Muse, Prompt: "fix it"}, "muse"},
 		{LaunchOptions{Kind: Claude, Prompt: "fix it"}, "claude"},
+		// A launcher comes first, then the kind, then its own flags (Dari reads --local only straight after
+		// the kind), then the agent's arguments. Every word stays one argument, as written: a space, a quote,
+		// a $, or a ; in one is never split, expanded, or run.
+		{LaunchOptions{Kind: Pi, Launcher: Dari, LauncherArgs: []string{"--local"}}, "dari|pi|--local"},
+		{LaunchOptions{Kind: Pi, Launcher: Dari, LauncherArgs: []string{"--private", "inkling-2-mini"}, Args: []string{"--name", `it's "$HOME"; rm -rf ~`}},
+			`dari|pi|--private|inkling-2-mini|--name|it's "$HOME"; rm -rf ~`},
+		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it"}, "dari|codex|--local|--|fix it"},
+		{LaunchOptions{Kind: Claude, Launcher: Dari}, "dari|claude"},
 	}
 	for _, c := range cases {
 		argv, err := agentArgv(env, c.opts)
@@ -170,6 +178,15 @@ func TestAgentArgv(t *testing.T) {
 	}
 	if _, err := agentArgv(env, LaunchOptions{Kind: Claude, Command: `claude "open`}); err == nil {
 		t.Error("unterminated quote accepted")
+	}
+	for _, bad := range []LaunchOptions{
+		{Kind: Pi, Launcher: Dari, Command: "dari {agent}"},
+		{Kind: Pi, Launcher: "sh", LauncherArgs: []string{"-c", "pi"}},
+		{Kind: Pi, LauncherArgs: []string{"--local"}},
+	} {
+		if argv, err := agentArgv(env, bad); err == nil {
+			t.Errorf("agentArgv(%+v) = %q, want it refused", bad, argv)
+		}
 	}
 	if got := shellJoin([]string{"dari", "claude", "--name", "it's here"}); got != `dari claude --name 'it'\''s here'` {
 		t.Errorf("shellJoin = %s", got)

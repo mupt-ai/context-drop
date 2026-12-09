@@ -926,10 +926,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
-	method := pool.CallStart
-	if len(in.StartOptions.Names()) > 0 {
-		method = pool.CallStartWith
-	}
+	method := pool.StartCall(asker, in.StartOptions)
 	began := time.Now()
 	out, perr := s.callFor(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
