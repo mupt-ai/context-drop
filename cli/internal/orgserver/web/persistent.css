@@ -24,6 +24,7 @@
 /* A card: a title with something beside it, over rows that each draw the rule above them. */
 .pa-card { min-width: 0; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
 .pa-card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 8px 16px; }
+.pa-card-head .conn-logo { width: 16px; height: 16px; }
 .pa-card-head h2 { font-size: 14px; font-weight: 550; letter-spacing: -0.01em; }
 .pa-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 44px; padding: 6px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
 .pa-card > .pa-row:first-child { border-top: 0; }

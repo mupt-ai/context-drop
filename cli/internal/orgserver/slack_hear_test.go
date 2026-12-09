@@ -132,11 +132,11 @@ func TestAPersistentAgentOverhearsOnlyItsBusinessInItsChannels(t *testing.T) {
 	o := staffedOrg(t)
 	var mu sync.Mutex
 	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, error) {
+	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
 		mu.Lock()
 		weighed = append(weighed, l.Name+": "+l.Prompt)
 		mu.Unlock()
-		return strings.Contains(text, "deploy"), nil
+		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
@@ -188,17 +188,18 @@ func (o *staffed) ownBot(t *testing.T, agent string) string {
 // Inviting an agent's own bot to a channel is all it takes for the agent to hear what is its business there:
 // not the org's app installed, not auto mode, not the channel given. Slack tells a bot only what is said
 // where it was invited, so that is where it hears, and only its agent hears it, though another agent was
-// given every channel. It answers in the thread under what it overheard, and replies there reach it; that
-// does not give it the channel, to post at the top of or read.
+// given every channel. It answers in the thread under what it overheard, and replies there reach it. The
+// invitation gives it the channel too, to post at the top of and read, through its bot; a channel the bot
+// is not in stays closed to it.
 func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	o := newStaffed(t, false)
 	var mu sync.Mutex
 	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, error) {
+	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
 		mu.Lock()
 		weighed = append(weighed, l.Name)
 		mu.Unlock()
-		return strings.Contains(text, "deploy"), nil
+		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."
 	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
@@ -248,31 +249,58 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	if p := o.posts()[1]; p["thread_ts"] != ts || p["text"] != "you said: is it the migration?" {
 		t.Fatalf("it posted %v, want its answer in the thread", p)
 	}
-	// It was not given the channel: asked there to post at the top of it, it is refused.
-	hear("E8", "post in C0000DEP: all clear", slackTS(8), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": "post in C0000DEP: all clear",
-		"channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(8), "thread_ts": ts}})
-	waitFor(t, "posting at the top of the channel refused", func() bool {
-		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{})
-		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool {
-			return strings.HasPrefix(e.Text, "tool message_slack: ") && strings.Contains(e.Text, "was not given Slack channel C0000DEP")
+	// The bot is in the channel, so the agent posts at the top of it and reads it, though it was not given
+	// it and the org's app is not installed: both through its bot.
+	o.slack.mu.Lock()
+	o.slack.invited = []string{"C0000DEP"}
+	o.slack.mu.Unlock()
+	ask := func(id, text string, n int) {
+		t.Helper()
+		hear(id, text, slackTS(n), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": text,
+			"channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(n), "thread_ts": ts}})
+	}
+	toolSaid := func(what, tool, text string) {
+		t.Helper()
+		waitFor(t, what, func() bool {
+			res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{})
+			return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool {
+				return strings.HasPrefix(e.Text, "tool "+tool+": ") && strings.Contains(e.Text, text)
+			})
 		})
-	})
-	if len(o.posts()) != 2 {
-		t.Fatalf("it posted %v, want nothing at the top of the channel", o.posts())
+	}
+	ask("E8", "post in C0000DEP: all clear", 8)
+	waitFor(t, "the post at the top of the channel", func() bool { return len(o.posts()) == 3 })
+	if p := o.posts()[2]; p["channel"] != "C0000DEP" || p["thread_ts"] != nil || p["text"] != "all clear" {
+		t.Fatalf("it posted %v, want all clear at the top of the channel", p)
+	}
+	if a := o.slack.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-own" {
+		t.Fatalf("posted as %s, want its own bot", a[len(a)-1])
+	}
+	ask("E9", "read C0000DEP", 9)
+	toolSaid("the channel read", "read_slack", "ship it")
+	if a := o.slack.auths("conversations.history"); len(a) != 1 || a[0] != "Bearer xoxb-own" {
+		t.Fatalf("read with %v, want its own bot", a)
+	}
+	// A channel its bot is not in, it was not given: posting there and reading it are refused.
+	ask("E10", "post in C0000OTH: hello", 10)
+	toolSaid("posting where the bot is not refused", "message_slack", "was not given Slack channel C0000OTH")
+	ask("E11", "read C0000OTH", 11)
+	toolSaid("reading where the bot is not refused", "read_slack", "was not given Slack channel C0000OTH")
+	if len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
+		t.Fatalf("it posted %v and read %d times, want nothing in C0000OTH", o.posts(), len(o.slack.called("conversations.history")))
 	}
 	// Nor does the thread get round a tool taken away.
 	if err := o.c.Post(context.Background(), "agents/edit", persistent.Settings{Name: "ops", Deny: []string{"message_slack"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	hear("E9", "still failing?", slackTS(9), map[string]any{"event": map[string]any{"type": "message", "user": "U0000ALX", "text": "still failing?",
-		"channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(9), "thread_ts": ts}})
+	ask("E12", "still failing?", 12)
 	waitFor(t, "the thread refused once message_slack is taken away", func() bool {
 		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{})
 		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool {
 			return strings.HasPrefix(e.Text, "tool message_slack: ") && (strings.Contains(e.Text, "was not given message_slack") || strings.Contains(e.Text, "no such tool"))
 		})
 	})
-	if len(o.posts()) != 2 {
+	if len(o.posts()) != 3 {
 		t.Fatalf("it posted %v, want nothing once message_slack is taken away", o.posts())
 	}
 }
@@ -283,7 +311,7 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 // nothing.
 func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	app := o.ownBot(t, "ops")
@@ -323,7 +351,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 // hear channels when only such bots are in.
 func TestASessionsBotIsNotSaidToOverhear(t *testing.T) {
 	o, _, _, c, ext := slackOrgExt(t)
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -395,11 +423,14 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(was) })
 	o := newStaffed(t, true)
 	o.ext.HeardEvery = time.Nanosecond // every count logged as it comes
-	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, error) {
+	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, string, error) {
 		if strings.Contains(text, "boom") {
-			return false, fmt.Errorf("the model is down")
+			return false, "", fmt.Errorf("the model is down")
 		}
-		return strings.Contains(text, "deploy"), nil
+		if !strings.Contains(text, "deploy") {
+			return false, "social", nil
+		}
+		return true, "", nil
 	}
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
@@ -429,7 +460,9 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 		}
 	}
 	hear("E1", msg("U0000ALX", "lunch?", slackTS(1)), nil)
-	expect("below_threshold")
+	expect("social")
+	hear("E1b", msg("U0000ALX", "&gt; the deploy is failing", slackTS(13)), nil)
+	expect("quoted")
 	hear("E2", msg("U0000ALX", "<@U0000BOB> the deploy is failing", slackTS(2)), nil)
 	expect("mentions_someone")
 	hear("E3", msg("U0000ALX", "the deploy failed an hour ago", fmt.Sprintf("%d.000000", time.Now().Add(-time.Hour).Unix())), nil)
@@ -486,7 +519,7 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	slog.SetDefault(slog.New(log))
 	t.Cleanup(func() { slog.SetDefault(was) })
 	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return false, nil }
+	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return false, "", nil }
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
@@ -499,5 +532,88 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	defer log.mu.Unlock()
 	if len(log.lines) != 1 || !strings.HasSuffix(log.lines[0], "org=acme bot.below_threshold=1") {
 		t.Fatalf("logged %q, want one line, for the first message; the rest wait their minute", log.lines)
+	}
+}
+
+// The model is told what people call an agent where it heard: its bot's name, when that is not the
+// agent's own, so a message to the bot by name is not taken for one to someone else. Through the org's
+// app there is no other name.
+func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
+	o := newStaffed(t, true)
+	var mu sync.Mutex
+	weighed := map[string]extensions.Listener{}
+	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
+		mu.Lock()
+		weighed[text] = l
+		mu.Unlock()
+		return false, "", nil
+	}
+	heard := func(text string) (extensions.Listener, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		l, ok := weighed[text]
+		return l, ok
+	}
+	prompt := "You watch deploys."
+	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
+	o.create(t, o.c, persistent.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
+	slackMode(t, o.c, slack.ModeAuto)
+	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deploy Watcher", Persistent: "ops"}).Bots[0]
+	u, _ := url.Parse(made.InstallURL)
+	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		t.Fatalf("install %d: %s", code, page)
+	}
+	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "deploy watcher, is the rollout done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(1)})
+	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "is the deploy done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(2)})
+	waitFor(t, "both messages weighed", func() bool {
+		_, a := heard("deploy watcher, is the rollout done")
+		_, b := heard("is the deploy done")
+		return a && b
+	})
+	if l, _ := heard("deploy watcher, is the rollout done"); l.Name != "ops" || l.Handle != "Deploy Watcher" {
+		t.Fatalf("weighed for %+v, want ops, called Deploy Watcher by its bot", l)
+	}
+	if l, _ := heard("is the deploy done"); l.Name != "watch" || l.Handle != "" {
+		t.Fatalf("weighed for %+v through the org's app, want watch, with no other name", l)
+	}
+}
+
+// Beside the org's app, an agent reads a channel its bot is in through the bot, which is the one in it:
+// one it was given as well as one it was not, and a private one only the bot can find by name.
+func TestAnAgentReadsWhereItsBotWasInvitedThroughTheBot(t *testing.T) {
+	o := newStaffed(t, true)
+	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{persistent.All}})
+	o.ownBot(t, "ops")
+	o.slack.mu.Lock()
+	o.slack.invited = []string{"C0000DEP", "G0000WAR"}
+	o.slack.mu.Unlock()
+	read := func(target string, n int) {
+		t.Helper()
+		if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "read " + target}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "reading "+target, func() bool { return len(o.slack.called("conversations.history")) == n })
+		if a := o.slack.auths("conversations.history"); a[n-1] != "Bearer xoxb-own" {
+			t.Fatalf("read %s with %s, want its own bot", target, a[n-1])
+		}
+	}
+	read("C0000DEP", 1)
+	read("#war-room", 2)
+	if c := o.slack.called("conversations.history"); c[1]["channel"] != "G0000WAR" {
+		t.Fatalf("read %v, want the private channel", c[1])
+	}
+	// A channel the bot is not in, it reads through the org's app, as it was given every channel.
+	o.slack.mu.Lock()
+	o.slack.invited = nil
+	o.slack.mu.Unlock()
+	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "read C0000DEP"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "reading C0000DEP again", func() bool { return len(o.slack.called("conversations.history")) == 3 })
+	if a := o.slack.auths("conversations.history"); a[2] != "Bearer xoxb-secret" {
+		t.Fatalf("read with %s, want the org's app", a[2])
 	}
 }

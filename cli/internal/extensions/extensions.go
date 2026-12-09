@@ -210,6 +210,8 @@ type Listener struct {
 	Agent  string
 	Name   string
 	Prompt string
+	// Handle is another name people where it heard call it by: its own Slack bot's, when that is not Name.
+	Handle string
 }
 
 // Sender is a person who said something to the org's app.
@@ -245,6 +247,9 @@ type Reach struct {
 	// of its own, in a channel someone invited the bot to: answering there is what overhearing it was for,
 	// though the channel itself was not given.
 	Overheard bool
+	// Member is set when the machine's agent's own bot is a member of the channel: someone invited it
+	// there, which gives the agent the channel as giving it would.
+	Member bool
 }
 
 // ToolCaller is who calls the org's tools (list_agents, read_agent, ask_agent, send_to_agent,
@@ -340,7 +345,9 @@ type Watch struct {
 	// Message names the message in the extension's own terms, such as a Slack channel and timestamp.
 	Message string
 	// Conversation is where it was said. An agent slow to take messages in is reported once in a
-	// conversation, not for each message there.
+	// conversation, not for each message there. It is empty for a message said to no agent, such as one
+	// an agent overheard: no one waits on an answer, so the extension hears only that an agent took it
+	// in, or ended first, and never that one is slow.
 	Conversation string
 }
 

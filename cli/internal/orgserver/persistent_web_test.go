@@ -289,7 +289,7 @@ func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.
 	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
 	}
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
 	}
@@ -320,7 +320,7 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("its bot installed, with no model: %+v, want only the model said to be missing", s)
 	}
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, error) { return true, nil }
+	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
 	if s := slackOf(); s.Connected || !s.Overhears || s.OverhearOff != "" {
 		t.Fatalf("its bot installed, with a model: %+v, want it heard without the org's app or auto mode", s)
 	}
@@ -417,5 +417,39 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 		if strings.Contains(e.Text, "what is Bob doing?") {
 			t.Fatalf("Bob's own agent was given Ada's message: %q", e.Text)
 		}
+	}
+}
+
+// A persistent agent made in the console, where the org can make bots, gets one of its own named for it,
+// as `agent create` gives one: people give it a channel by inviting the bot there. Slack refusing to make
+// the bot leaves the agent made all the same, with none.
+func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
+	l, _, fs, _, _ := staffedLab(t)
+	if code := l.ada.call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
+		t.Fatalf("setting Slack up: %d", code)
+	}
+	apps := func(name string) []extensions.App {
+		t.Helper()
+		a := consoleAgents(t, l.ada)[name]
+		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
+			t.Fatalf("%s's sources: %+v, want Slack", name, a.Sources)
+		}
+		return a.Sources[0].Apps
+	}
+	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+		t.Fatalf("making triage: %d", code)
+	}
+	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || approvalOf(t, got[0].InstallURL).Query().Get("client_id") != "own-cid" {
+		t.Fatalf("triage's bots: %+v, want one named for it, waiting to be approved in Slack", got)
+	}
+
+	fs.mu.Lock()
+	fs.revoked, fs.spent = "xoxe.xoxp-rotated", true
+	fs.mu.Unlock()
+	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "scout", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+		t.Fatalf("making scout with Slack refusing apps: %d, want it made", code)
+	}
+	if got := apps("scout"); len(got) != 0 {
+		t.Fatalf("scout's bots: %+v, want none: Slack made it none", got)
 	}
 }

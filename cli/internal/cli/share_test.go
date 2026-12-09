@@ -270,7 +270,7 @@ func TestStartWithShareStartsAnAgentAlreadyOnTheNetwork(t *testing.T) {
 	if _, _, err := executeRoot(t, "setup", "--server", server, "--name", "laptop", "--invite", token, "--no-daemon", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	id, said, err := executeRoot(t, "start", "pi", "--in", "tmux", "--cwd", t.TempDir(), "--share")
+	id, said, err := executeRoot(t, "start", "pi", "--name", "Shared Pi", "--in", "tmux", "--cwd", t.TempDir(), "--share")
 	id = strings.TrimSpace(id)
 	if err != nil || !strings.Contains(said, "shared "+id+" with acme as laptop/"+id) {
 		t.Fatalf("start --share: %q %q, %v\n%s", id, said, err, f.commands())

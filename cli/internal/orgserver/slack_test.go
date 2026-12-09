@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +39,9 @@ type fakeSlack struct {
 	missing string
 	// iconError is what apps.icon.set answers, when it refuses.
 	iconError string
+	// invited are the channels agents' own bots were invited to: conversations.info says a bot is a
+	// member of those, and the org's app of none.
+	invited []string
 	// files are what files.info says of each file, by ID; downloads are what each path under /files-pri/
 	// answers. A token in noFiles may not read files (it lacks files:read).
 	files     map[string]map[string]any
@@ -138,7 +142,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, fakeCall{method, args, r.Header.Get("Authorization")})
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
-	revoked, spent, missing, iconError := f.revoked, f.spent, f.missing, f.iconError
+	revoked, spent, missing, iconError, invited := f.revoked, f.spent, f.missing, f.iconError, slices.Clone(f.invited)
 	if method == "apps.icon.set" && iconError != "" {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": iconError})
@@ -230,9 +234,17 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out = map[string]any{"file": info}
 	case "conversations.list":
-		out = map[string]any{"channels": []any{map[string]any{"id": "C0000DEP", "name": "deploys"}}}
+		channels := []any{map[string]any{"id": "C0000DEP", "name": "deploys"}}
+		if r.Header.Get("Authorization") != "Bearer xoxb-secret" && slices.Contains(invited, "G0000WAR") {
+			// A private channel shows only to those in it.
+			channels = append(channels, map[string]any{"id": "G0000WAR", "name": "war-room"})
+		}
+		out = map[string]any{"channels": channels}
 	case "conversations.open":
 		out = map[string]any{"channel": map[string]any{"id": "D0000ALX"}}
+	case "conversations.info":
+		member := r.Header.Get("Authorization") != "Bearer xoxb-secret" && slices.Contains(invited, fmt.Sprint(args["channel"]))
+		out = map[string]any{"channel": map[string]any{"id": args["channel"], "is_member": member}}
 	case "chat.postMessage":
 		out = map[string]any{"channel": args["channel"], "ts": ts}
 	case "conversations.replies", "conversations.history":

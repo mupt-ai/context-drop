@@ -393,6 +393,17 @@ func TestCredentialOnlyWorksForItsOwnOrg(t *testing.T) {
 	}
 }
 
+func TestACredentialTheServerCannotCheckIsNotRefused(t *testing.T) {
+	o := newOrg(t)
+	c := o.join(&fakeMachine{name: "laptop"})
+	// The store goes away, as Cloud SQL does for a while: a daemon told "unauthorized" would think its
+	// machine was removed.
+	o.server.store.Close()
+	if _, err := c.List(context.Background(), pool.Selector{}); code(err) != "unavailable" {
+		t.Fatalf("a credential checked against a store that is down: %v", err)
+	}
+}
+
 func ids(list []pool.Agent) []string {
 	var out []string
 	for _, a := range list {

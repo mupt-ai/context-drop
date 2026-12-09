@@ -865,6 +865,42 @@ func (e *Ext) botFor(org, agent string) (Bot, string, bool) {
 	return Bot{}, "", false
 }
 
+// botOfMachine is the installed bot of the persistent agent that machine is, with its token.
+func (e *Ext) botOfMachine(org, machine string) (Bot, string, bool) {
+	if machine == "" {
+		return Bot{}, "", false
+	}
+	st, err := e.get(org)
+	if err != nil {
+		return Bot{}, "", false
+	}
+	for _, b := range st.Bots {
+		if m, _, ok := pool.SplitID(b.Agent); ok && m == machine && !b.Archived && b.TokenSealed != "" {
+			tok, err := e.host.Unseal(b.TokenSealed)
+			return b, tok, err == nil
+		}
+	}
+	return Bot{}, "", false
+}
+
+// memberOf reports whether the bot cl speaks as is a member of channel, as Slack says: someone invited
+// it there. A DM or a name that is no channel's is not one.
+func memberOf(ctx context.Context, cl Client, channel string) bool {
+	if !strings.HasPrefix(channel, "C") && !strings.HasPrefix(channel, "G") {
+		return false
+	}
+	raw, err := cl.Get(ctx, "conversations.info", url.Values{"channel": {channel}})
+	if err != nil {
+		return false
+	}
+	var out struct {
+		Channel struct {
+			IsMember bool `json:"is_member"`
+		} `json:"channel"`
+	}
+	return json.Unmarshal(raw, &out) == nil && out.Channel.IsMember
+}
+
 // sendAsBot posts as the agent's own bot: its own name and picture, its own DMs and threads.
 func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, text, agent string) (pool.SendResult, *pool.Error) {
 	cl := Client{Token: tok, Base: e.API}
@@ -891,12 +927,17 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	// A persistent agent posts only where it was given, through its bot as through the app, and in a thread
-	// under a message it overheard where its bot was invited.
+	// A persistent agent posts only where it was given or its bot was invited, through its bot as through
+	// the app, and in a thread under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
 		reach := e.reachOf(org, conv, false)
 		reach.Overheard = e.overheardThread(org, b.AppID, conv.channel, conv.thread, agent)
-		if err := e.host.MayReach(org, machine, reach); err != nil {
+		err := e.host.MayReach(org, machine, reach)
+		if err != nil && !conv.dm && memberOf(ctx, cl, conv.channel) {
+			reach.Member = true
+			err = e.host.MayReach(org, machine, reach)
+		}
+		if err != nil {
 			return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
 		}
 	}

@@ -69,32 +69,49 @@ func (c *Client) Complete(ctx context.Context, system, prompt string) (string, e
 // Decide asks OpenAI's Decisions API how likely it is that instructions, a yes-or-no condition,
 // hold for input, and returns that probability, from 0 to 1.
 func (c *Client) Decide(ctx context.Context, input, instructions string) (float64, error) {
-	raw, err := c.post(ctx, "decisions", map[string]any{
-		"model": DecisionModel,
-		"input": input,
-		"questions": []map[string]any{
-			{"type": "predicate", "name": "q", "instructions": instructions},
-		},
-	})
+	p, err := c.DecideAll(ctx, input, []Question{{Name: "q", Instructions: instructions}})
+	return p["q"], err
+}
+
+// Question is one yes-or-no condition DecideAll weighs, under a name its answer comes back by.
+type Question struct {
+	Name, Instructions string
+}
+
+// DecideAll asks OpenAI's Decisions API, in one call, how likely each question is to hold for input,
+// and returns the probabilities by name. It fails unless every question is answered.
+func (c *Client) DecideAll(ctx context.Context, input string, questions []Question) (map[string]float64, error) {
+	qs := make([]map[string]any, len(questions))
+	for i, q := range questions {
+		qs[i] = map[string]any{"type": "predicate", "name": q.Name, "instructions": q.Instructions}
+	}
+	raw, err := c.post(ctx, "decisions", map[string]any{"model": DecisionModel, "input": input, "questions": qs})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var out struct {
 		Answers []struct {
 			Type        string  `json:"type"`
+			Name        string  `json:"name"`
 			Probability float64 `json:"probability"`
 		} `json:"answers"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return 0, err
+		return nil, err
 	}
-	if len(out.Answers) == 0 {
-		return 0, fmt.Errorf("openai: no answer")
+	p := make(map[string]float64, len(questions))
+	for _, a := range out.Answers {
+		if a.Type != "predicate" {
+			return nil, fmt.Errorf("openai: %s is answered by a %s", a.Name, a.Type)
+		}
+		p[a.Name] = a.Probability
 	}
-	if a := out.Answers[0]; a.Type != "predicate" {
-		return 0, fmt.Errorf("openai: answer is a %s", a.Type)
+	for _, q := range questions {
+		if _, ok := p[q.Name]; !ok {
+			return nil, fmt.Errorf("openai: no answer to %s", q.Name)
+		}
 	}
-	return out.Answers[0].Probability, nil
+	return p, nil
 }
 
 func (c *Client) post(ctx context.Context, path string, body any) ([]byte, error) {
