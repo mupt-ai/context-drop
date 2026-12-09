@@ -113,6 +113,11 @@ const CONNECTIONS = {
     does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
     runs: [["Post in a channel", "cdrop reply '#deploys' 'v2 is ready. Ship to prod?'"], ["DM a person", "cdrop reply @sam 'Which region for the bucket?'"]],
   },
+  iMessage: {
+    about: "People text the org's Linq line, and reach the agent an owner allowed them for.", logo: "imessage", docs: DOCS + "imessage",
+    does: ["Only people and groups an owner allowed reach an agent.", "An agent answers only where someone wrote to it, for a day after.", "STOP takes a person out until they write again."],
+    runs: [["Allow a person", "cdrop imessage allow +15551234567 --name Sam --persistent ops"], ["See who is allowed", "cdrop imessage status"]],
+  },
   Linear: {
     about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
     does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],

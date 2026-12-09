@@ -146,6 +146,14 @@
 .pa-install .conn-logo { width: 16px; height: 16px; }
 /* A row's buttons are as tall as its other controls. */
 .pa-row .btn.sm { height: 28px; }
+/* iMessage: the people and groups allowed to reach an agent, and the row that allows one more. */
+.pa-contact { flex-wrap: nowrap; }
+.pa-contact-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.pa-contact-name .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
+.pa-contact .icon-btn.sm { margin: -4px -6px -4px 0; }
+.pa-allow { justify-content: flex-start; padding: 8px 16px; }
+.pa-allow .input { flex: 1 1 140px; min-width: 0; height: 32px; font-size: 13px; }
+.pa-allow .pa-bot-acts { margin-left: auto; }
 .pa-seg button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 560px) {
   /* Narrow, an agent's facts go under its name. */

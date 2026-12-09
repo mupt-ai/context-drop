@@ -123,7 +123,7 @@
   // modelLabel is a model by the name people know it by, where the catalog has it.
   const modelLabel = (a) => (a.provider === "dari-link" ? "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
-  const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
+  const answersAs = (s) => (s.apps.length ? s.apps[0].name : s.answers_as || (s.allows ? s.title : "The Org's App"));
   const text = (label, hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, "aria-label": label,
     autocomplete: secret ? "new-password" : "off", autocapitalize: "none", spellcheck: "false" });
   // picker is a <select> drawn as the page draws them.
@@ -682,6 +682,7 @@
 
   // reachedOn is one place an agent is messaged: a card of its own on the Messaging tab.
   function reachedOn(a, s) {
+    if (s.allows) return [part(a, s.kind + "/contacts", [s, a.can_edit, ownsOrg()], () => contacts(a, s))];
     return [part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s))];
   }
 
@@ -690,6 +691,46 @@
 
   // setUp is the way to the org's connection page for a place, where it is connected and set up.
   const setUp = (s, words, kind = "outline") => el("a", { class: "btn " + kind + " sm", href: "#connections/" + encodeURIComponent(s.kind) }, words);
+
+  // contacts is the card for a place that hears only the people and groups allowed there, as iMessage:
+  // the line the agent answers from in its title bar, or that the org isn't connected yet; and, for whoever
+  // may change the agent, who is allowed, each taken back by its ×. An owner of the org allows one more from
+  // a row that opens under them.
+  function contacts(a, s) {
+    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    if (!s.connected) {
+      const next = ownsOrg() ? el("div", { class: "pa-row pa-bot-row" }, el("span", { class: "pa-bot" }), setUp(s, "Connect " + s.title, "primary")) : null;
+      return card(s.title, { logo: s.kind, side: status("offline", "Not Connected") }, next);
+    }
+    const line = s.answers_as ? el("span", { class: "pa-faint" }, s.answers_as) : null;
+    if (!a.can_edit) return card(s.title, { logo: s.kind, side: line });
+    const at = path(a, "/contacts/" + encodeURIComponent(s.kind));
+    const rows = (s.contacts || []).map((c) => el("div", { class: "pa-row pa-contact" },
+      el("span", { class: "pa-contact-name" }, icon(c.group ? "users" : "user"), el("span", { class: "clip" }, c.name), c.shown ? el("span", { class: "pa-faint" }, c.shown) : null),
+      el("button", { type: "button", class: "icon-btn sm", "aria-label": "Revoke " + c.name, title: "Revoke",
+        onclick: (e) => change(e.currentTarget, error, () => api("DELETE", at + "/" + encodeURIComponent(c.ref))) }, icon("x"))));
+    if (!ownsOrg()) return card(s.title, { logo: s.kind, side: line }, ...rows, error);
+    // Allowing one: a person by their number or email, or a group by its chat ID, with the name the agent
+    // sees. Enter allows it, Escape closes the row.
+    const kind = choice("Allow", [["person", "Person"], ["group", "Group"]], "person");
+    const name = text("Name", "Name");
+    const address = text("Number or Email", "+15551234567");
+    kind.onchange(() => {
+      const group = kind.value === "group";
+      address.placeholder = group ? "Chat ID" : "+15551234567";
+      address.setAttribute("aria-label", group ? "Chat ID" : "Number or Email");
+    });
+    const close = () => { adding.hidden = true; name.value = address.value = ""; };
+    const allow = el("button", { type: "submit", class: "btn primary sm" }, "Allow");
+    const adding = el("form", { class: "pa-row pa-allow", hidden: "", onsubmit: (e) => {
+      e.preventDefault();
+      change(allow, error, () => api("POST", at, { address: address.value.trim(), name: name.value.trim(), group: kind.value === "group" }));
+    } }, kind.node, name, address, el("span", { class: "pa-bot-acts" }, el("button", { type: "button", class: "btn ghost sm", onclick: close }, "Cancel"), allow));
+    adding.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+    const side = el("span", { class: "pa-bot-acts" }, line,
+      el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; name.focus(); } }, icon("plus"), "Allow"));
+    return card(s.title, { logo: s.kind, side }, ...rows, adding, error);
+  }
 
   // bots is the card for one place: whether the agent's bot is in, in its title bar, and the bot, with its
   // picture as people see it, its name, and what can be done with it; or the way to give it one, or to

@@ -97,6 +97,8 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
 	mux.HandleFunc("DELETE /api/agents/{name}", h.Web(e.handleWebRemove))
 	mux.HandleFunc("POST /api/agents/{name}/apps/{kind}", h.Web(e.handleWebAddApp))
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
+	mux.HandleFunc("POST /api/agents/{name}/contacts/{kind}", h.Web(e.handleWebAllow))
+	mux.HandleFunc("DELETE /api/agents/{name}/contacts/{kind}/{ref}", h.Web(e.handleWebRevoke))
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
 }
@@ -126,8 +128,15 @@ func mayMessage(c extensions.WebCaller, a persistent) bool {
 }
 
 func (e *Ext) webAgent(r *http.Request, c extensions.WebCaller, a persistent) webAgent {
-	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
+	out := webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
 		Sources: e.host.Sources(r.Context(), c.Org, AgentID(c.Org, a.Name))}
+	// Who reaches an agent is for whoever may change it.
+	if !out.CanEdit {
+		for i := range out.Sources {
+			out.Sources[i].Contacts = nil
+		}
+	}
+	return out
 }
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
@@ -297,6 +306,47 @@ func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c exten
 	}
 	if err := e.host.RemoveApp(r.Context(), r.PathValue("kind"), c.Org, AgentID(c.Org, cur.Name), r.PathValue("app")); err != nil {
 		status := http.StatusBadGateway
+		var perr *pool.Error
+		if errors.As(err, &perr) && perr.Code == "not_found" {
+			status = http.StatusNotFound
+		}
+		extensions.WriteError(w, status, "failed", strings.TrimSpace(err.Error()))
+		return
+	}
+	e.webAnswer(w, r, c, cur.Name)
+}
+
+// handleWebAllow lets a person or a group reach a persistent agent at a source that reaches only the ones
+// allowed, such as iMessage. Whoever may change the agent takes one back, but only an owner of the org
+// allows one.
+func (e *Ext) handleWebAllow(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	if !c.Owner {
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" allows people to reach an agent")
+		return
+	}
+	var in extensions.NewContact
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	if err := e.host.Allow(r.Context(), r.PathValue("kind"), c.Org, c.Name, AgentID(c.Org, cur.Name), in); err != nil {
+		extensions.WriteError(w, http.StatusBadRequest, "bad_request", strings.TrimSpace(err.Error()))
+		return
+	}
+	e.webAnswer(w, r, c, cur.Name)
+}
+
+// handleWebRevoke takes back a person or a group a persistent agent was reached by.
+func (e *Ext) handleWebRevoke(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	if err := e.host.Revoke(r.Context(), r.PathValue("kind"), c.Org, AgentID(c.Org, cur.Name), r.PathValue("ref")); err != nil {
+		status := http.StatusBadRequest
 		var perr *pool.Error
 		if errors.As(err, &perr) && perr.Code == "not_found" {
 			status = http.StatusNotFound
