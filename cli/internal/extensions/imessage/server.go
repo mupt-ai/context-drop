@@ -314,10 +314,12 @@ func (e *Ext) handleConnect(w http.ResponseWriter, r *http.Request, c extensions
 	if !e.host.Approved(w, r, c, Name+".connect", in.Token+"\n"+line) {
 		return
 	}
-	if org, ok, _ := e.host.Owner(Name, lineKey(line)); ok && org != c.Org {
+	owner, held, _ := e.host.Owner(Name, lineKey(line))
+	if held && owner != c.Org {
 		extensions.WriteError(w, http.StatusConflict, "exists", errTaken.Error())
 		return
 	}
+	held = held && owner == c.Org // the org's already: a failure below leaves it so
 	cl := Client{Token: in.Token, Base: e.API, HTTP: e.HTTP}
 	nums, err := cl.PhoneNumbers(r.Context())
 	if err != nil {
@@ -361,6 +363,9 @@ func (e *Ext) handleConnect(w http.ResponseWriter, r *http.Request, c extensions
 	if err != nil {
 		undo()
 		_ = e.host.Release(Name, hookKey(hook), c.Org)
+		if !held {
+			_ = e.host.Release(Name, lineKey(line), c.Org)
+		}
 		if errors.Is(err, extensions.ErrTaken) {
 			extensions.WriteError(w, http.StatusConflict, "exists", errTaken.Error())
 			return
@@ -871,8 +876,8 @@ func (e *Ext) members(ctx context.Context, in *Install, chat, agent string, st s
 	}
 	me := false
 	for _, h := range ch.Handles {
-		if h.Status != "" && h.Status != "active" {
-			continue
+		if h.Status == "left" || h.Status == "removed" {
+			continue // gone; any other status, even one Linq adds later, is someone still to check
 		}
 		if h.IsMe {
 			me = me || h.Handle == in.Line

@@ -421,6 +421,12 @@ func TestIMessageGroupsHearOnlyWhatIsAddressedWhereEveryoneOptedIn(t *testing.T)
 	if err := l.reply(linqGroup, "x"); err == nil {
 		t.Fatal("answered a group with a stranger in it")
 	}
+	// A status Linq has not documented counts the stranger in, not out.
+	l.linq.set(func(f *fakeLinq) {
+		f.members[linqGroup] = []imessage.Handle{me, ada, bo, {Handle: linqEve, Status: "invited"}}
+	})
+	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line again", group: true, mention: true})
+	l.heard(t, 4)
 	// Once the stranger has left, it is heard again; when Linq can't say who is in it, it is not.
 	l.linq.set(func(f *fakeLinq) {
 		f.members[linqGroup] = []imessage.Handle{me, ada, bo, {Handle: linqEve, Status: "left"}}
