@@ -57,14 +57,14 @@ func holds(t *testing.T, c pool.Client, agent, text string) bool {
 	return false
 }
 
-// Ada's own agent, kept to her machines, messages the org's agent by name. Its answer does not reach Ada's
+// Ada's own agent, kept to her machines, messages the org's agent by its ID. Its answer does not reach Ada's
 // agent, which hears only Ada: nothing yet binds an answer to the message it answers.
 func TestAPersonalPersistentAgentMessagesTheOrgsPersistentAgent(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
 	ops := o.ops(t)
 	ada := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
-	tell(t, o.c, ada, "tell ops: is the deploy done?")
+	tell(t, o.c, ada, "tell "+ops+": is the deploy done?")
 	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+ada+".") {
 		t.Fatalf("ops was told %q, want it from Ada's agent", got)
 	}
@@ -82,7 +82,7 @@ func TestPersistentAgentsTalkForAsLongAsTheyChoose(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
 	qa := o.create(t, o.c, persistent.Settings{Name: "qa"})
-	tell(t, o.c, qa, "tell ops: tell qa: tell ops: tell qa: tell ops: tell qa: is the build green?")
+	tell(t, o.c, qa, "tell "+ops+": tell "+qa+": tell "+ops+": tell "+qa+": tell "+ops+": tell "+qa+": is the build green?")
 	// qa→ops, ops→qa, qa→ops, ops→qa, qa→ops, ops→qa, and qa's answer to ops: seven messages.
 	if got := said(t, o.c, ops, "you said: is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
 		t.Fatalf("ops was told %q, want qa's answer", got)
@@ -120,20 +120,31 @@ func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *te
 	ada := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
 	bob := o.create(t, desk, persistent.Settings{Name: "bob", Personal: true})
 
-	tell(t, o.c, ops, "tell ada: are you free?")
+	tell(t, o.c, ops, "tell "+ada+": are you free?")
 	if got := said(t, o.c, ops, "tool message_agent:"); !strings.Contains(got, "did not take the message") {
 		t.Fatalf("ops messaging Ada's agent: %q, want it refused", got)
 	}
 
 	ghost := persistent.AgentID("acme", "ghost")
 	elsewhere := persistent.AgentID("other", "ops")
-	for _, id := range []string{"bob", "ghost", elsewhere, "ada"} {
+	for _, id := range []string{bob, ghost, elsewhere, ada} {
 		tell(t, o.c, ada, "tell "+id+": hi")
 	}
-	tell(t, o.c, ada, "tell ops: "+strings.Repeat("x", 17<<10))
-	got := saidAll(t, o.c, ada, "tool message_agent:", 5)
+	tell(t, o.c, ada, "tell "+ops+": "+strings.Repeat("x", 17<<10))
+	// An agent is reached by its ID alone: its name, with or without the agent- prefix, reaches nothing.
+	tell(t, o.c, ada, "tell ops: are you there?")
+	tell(t, o.c, ada, "tell "+pool.AgentPrefix+"ops: are you there?")
+	got := saidAll(t, o.c, ada, "tool message_agent:", 7)
 	if !strings.Contains(got[4], "16384 at most") {
 		t.Fatalf("a message too long for ops: %q", got[4])
+	}
+	for _, g := range got[5:] {
+		if !strings.Contains(g, "is not an agent ID") {
+			t.Fatalf("Ada's agent messaging ops by name: %q, want it refused as no agent ID", g)
+		}
+	}
+	if holds(t, o.c, ops, "are you there?") {
+		t.Fatal("a message to a bare name reached ops")
 	}
 	strip := func(s, id string) string { return strings.ReplaceAll(s, id, "ID") }
 	refused := strip(got[0], bob)

@@ -92,10 +92,6 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 		return e.host.CallTool(ctx, org, e.toolCaller(org, ch), in.Tool, in.Args)
 	case "message_agent":
 		id := strings.TrimSpace(a.ID)
-		if !strings.Contains(id, "/") && id != "" {
-			// A persistent agent goes by its name too.
-			id = AgentID(org, strings.TrimPrefix(id, pool.AgentPrefix))
-		}
 		if machine, _, ok := pool.SplitID(id); ok && pool.IsAgentMachine(machine) {
 			return e.messagePeer(ctx, org, ch, id, a.Text)
 		}
@@ -173,7 +169,7 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, te
 	if _, err := e.host.CallTool(ctx, org, e.toolCaller(org, ch), "send_to_agent", args); err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) && (perr.Code == "forbidden" || perr.Code == "not_found" || perr.Code == "offline") {
-			return "", fmt.Errorf("%s did not take the message: no persistent agent by that name takes messages from you, or it is not running right now", id)
+			return "", fmt.Errorf("%s did not take the message: no persistent agent with that ID takes messages from you, or it is not running right now", id)
 		}
 		return "", err
 	}
