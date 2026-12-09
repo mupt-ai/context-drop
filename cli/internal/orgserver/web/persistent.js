@@ -810,16 +810,21 @@
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     // An owner of the org changes a bot's icon, as they do the org's app's on its connection page.
     const iconError = el("div", { class: "notice error pa-note icon-error", role: "alert", hidden: "" });
+    // Each bot is its picture, as people see it in Slack, and its name, with what can be done with it in one
+    // menu. Whether it is installed shows in the card's title bar, or on its line where it has several.
+    const stateOf = (app) => (app.installed ? status("online", "Installed") : status("offline", "Not Installed"));
     const lines = s.apps.map((app) => {
-      const state = app.installed ? status("online", "Installed") : status("offline", "Not Installed");
-      const name = el("span", { class: "pa-bot" }, app.name, state);
-      // Its name and state on the line, and what can be done with it in one menu.
+      let picture = app.icon ? el("img", { class: "pa-bot-icon", src: app.icon, alt: "" }) : el("span", { class: "pa-bot-icon" }, icon("bot"));
       const actions = [];
-      if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, () => {
-        // Said for a few seconds where its state is, which then comes back.
-        const said = status("online", "Icon Changed");
-        state.replaceWith(said);
-        setTimeout(() => said.replaceWith(state), 4000);
+      if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, (sent) => {
+        // The picture just sent shows at once (as data: the page loads no other kind), until Slack's comes.
+        const read = new FileReader();
+        read.onload = () => {
+          const shown = el("img", { class: "pa-bot-icon", src: read.result, alt: "" });
+          picture.replaceWith(shown);
+          picture = shown;
+        };
+        read.readAsDataURL(sent);
       }) });
       if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });
       if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
@@ -827,7 +832,7 @@
         () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) });
       const more = actions.length ? el("button", { type: "button", class: "icon-btn", "aria-label": "More for the bot " + app.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for the bot " + app.name) }, icon("more")) : null;
-      return row("Bot", [name, more]);
+      return el("div", { class: "pa-row pa-bot-row" }, el("span", { class: "pa-bot" }, picture, app.name, s.apps.length > 1 ? stateOf(app) : null), more);
     });
     if (!s.apps.length) {
       // With no bot of its own, the next step is the one the org can take now: a bot, which needs only the
@@ -841,7 +846,8 @@
       lines.push(row("Bot", [el("span", { class: "pa-bot" }, "None", el("span", { class: "pa-faint" }, "Answers as the Org's App")), next],
         s.ready ? "A bot of its own is one people @mention, DM, and invite to channels by its name." : "A bot of its own takes the org having its own " + s.title + " app, which an owner sets up once."));
     }
-    return card(s.title, { logo: s.kind, tip: "People @mention and DM its bot, and invite the bot to channels, by its name." }, ...lines, iconError, error);
+    return card(s.title, { logo: s.kind, tip: "People @mention and DM its bot, and invite the bot to channels, by its name.", side: s.apps.length === 1 ? stateOf(s.apps[0]) : null },
+      ...lines, iconError, error);
   }
 
   // machines are the org's machines as an agent has them: whether it reaches each (Permissions says), and

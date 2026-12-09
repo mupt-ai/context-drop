@@ -46,6 +46,9 @@
 .pa-machine .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
 .pa-bot { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-weight: 550; }
 .pa-bot .status { font-weight: 450; }
+.pa-bot-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; object-fit: cover; background: hsl(var(--muted)); color: hsl(var(--faint)); }
+.pa-bot-row { min-height: 56px; }
+.pa-bot-row .pa-bot { margin-right: auto; }
 .pa-none { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--muted-foreground)); }
 .pa-count { font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
 /* What went wrong on a card, and the foot that saves it. */
