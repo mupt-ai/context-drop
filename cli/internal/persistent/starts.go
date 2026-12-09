@@ -221,6 +221,12 @@ func (h here) let(st Status, dirs []string) (string, error) {
 			return "", err
 		}
 	}
+	// So are the arguments its machine's name was let give, for the agent its name made.
+	if st.ByName && h.env.StartArgs != nil && h.env.SetStartArgs != nil && h.env.StartArgs(pool.StartMachine(Machine(name))) {
+		if err := h.env.SetStartArgs(starter(st), true); err != nil {
+			return "", err
+		}
+	}
 	if _, err := h.env.LetStart(starter(st), true); err != nil {
 		return "", err
 	}
@@ -247,6 +253,11 @@ func (h here) drop(name, person string) (string, error) {
 		}
 		if err := h.env.SetStartFolders(w, nil); err != nil {
 			return "", err
+		}
+		if h.env.SetStartArgs != nil {
+			if err := h.env.SetStartArgs(w, false); err != nil {
+				return "", err
+			}
 		}
 		changed = changed || did
 	}
@@ -283,8 +294,24 @@ func (h here) forget(name string) string {
 	return fmt.Sprintf("%s no longer lets %s start agents on it.", h.machine, name)
 }
 
+// args lets the agent give the agents it starts here arguments of their own, or with on false stops it,
+// and says so.
+func (h here) args(st Status, on bool) (string, error) {
+	name := st.Name
+	if h.env.SetStartArgs == nil {
+		return "", fmt.Errorf("this build cannot change what agents started here are given; update cdrop")
+	}
+	if err := h.env.SetStartArgs(starter(st), on); err != nil {
+		return "", err
+	}
+	if on {
+		return fmt.Sprintf("%s may give the agents it starts on %s arguments of their own, and launcher flags beyond a local model's.", name, h.machine), nil
+	}
+	return fmt.Sprintf("%s starts agents on %s with no arguments of its own: a launcher, and its local-model flag, at most.", name, h.machine), nil
+}
+
 func startHereCommand(env extensions.CLI) *cobra.Command {
-	var off, everywhere bool
+	var off, everywhere, allowArgs, noArgs bool
 	cmd := &cobra.Command{
 		Use:   "start-here NAME [DIR...]",
 		Short: "Let a persistent agent start and stop agents on this machine, in the folders you name",
@@ -296,12 +323,17 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 			"An agent NAME starts here runs as you, in a new tmux, herdr, or rex pane, started the way this machine starts\n" +
 			"agents (`cdrop start`'s defaults), and without asking for permission: nobody is at that terminal, so Claude\n" +
 			"Code and Codex are started with their flag for it unless your launch command already chooses. Whoever may\n" +
-			"message NAME can have it start one.\n" +
+			"message NAME can have it start one.\n\n" +
+			"NAME may start one through a launcher (`dari pi --local` or `dari pi --private`, on this machine's local\n" +
+			"model), but never with a command line of its own. Arguments for the agent, or launcher flags past the local\n" +
+			"model's, it gives only with --args: they run as you, and can reach past the folders named here (another\n" +
+			"directory, sandbox, or model). An agent started on a local model takes no other arguments even then.\n" +
 			"One let in another way, by a machine that lets anyone in the org, starts agents in the folders the machine\n" +
 			"shares (`cdrop share DIR`) until it is given folders of its own.",
 		Example: "  cdrop agent start-here ops                    # in this folder\n" +
 			"  cdrop agent start-here ops ~/code/app ~/code/api\n" +
 			"  cdrop agent start-here ops --anywhere\n" +
+			"  cdrop agent start-here ops --args              # and let it pass arguments\n" +
 			"  cdrop agent start-here ops --off",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -312,6 +344,9 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 			name, typed := args[0], args[1:]
 			if off && (everywhere || len(typed) > 0) || everywhere && len(typed) > 0 {
 				return fmt.Errorf("use one of folders, --anywhere, and --off")
+			}
+			if allowArgs && noArgs || off && (allowArgs || noArgs) {
+				return fmt.Errorf("use one of --args, --no-args, and --off")
 			}
 			var l List
 			if err := c.Post(cmd.Context(), "agents/list", struct{}{}, &l); err != nil {
@@ -356,6 +391,13 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), said)
+			if allowArgs || noArgs {
+				said, err := h.args(l.Agents[i], allowArgs)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), said)
+			}
 			if !slices.Contains(l.Agents[i].Tools, "start_agent") {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Its start_agent tool was taken away: give it back with `cdrop agent edit %s --allow start_agent,stop_agent`.\n", name)
 			}
@@ -364,6 +406,8 @@ func startHereCommand(env extensions.CLI) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&everywhere, "anywhere", false, "let it start agents in any folder on this machine")
 	cmd.Flags().BoolVar(&off, "off", false, "stop letting it start agents here")
+	cmd.Flags().BoolVar(&allowArgs, "args", false, "let it give the agents it starts here arguments of their own")
+	cmd.Flags().BoolVar(&noArgs, "no-args", false, "stop it giving the agents it starts here arguments of their own")
 	return cmd
 }
 

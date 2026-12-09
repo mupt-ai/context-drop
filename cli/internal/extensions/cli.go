@@ -43,6 +43,10 @@ type CLI struct {
 	// SetStartFolders names them; none forgets them.
 	StartFolders    func(who string) (named, shared []string)
 	SetStartFolders func(who string, dirs []string) error
+	// StartArgs reports whether who, a persistent agent, may give the agents it starts on this machine
+	// arguments of their own; SetStartArgs says so, or with on false takes it back.
+	StartArgs    func(who string) bool
+	SetStartArgs func(who string, on bool) error
 }
 
 // Wizard is the full-screen pages `cdrop setup` asks its questions with, for a command of an extension:

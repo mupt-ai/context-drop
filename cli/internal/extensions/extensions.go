@@ -149,6 +149,8 @@ type App struct {
 	SettingsURL string `json:"settings_url,omitempty"`
 	// ID is the app's ID at its provider, which an owner gives a new icon by (see Iconer).
 	ID string `json:"id,omitempty"`
+	// Icon is the address of the picture it shows people now, where its provider says.
+	Icon string `json:"icon,omitempty"`
 }
 
 // AgentMachine is one of the org's machines as a persistent agent has it.

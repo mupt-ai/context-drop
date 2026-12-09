@@ -9,17 +9,21 @@ package slack
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg" // icons are PNG or JPEG
 	_ "image/png"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -125,8 +129,70 @@ func (e *Ext) SetIcon(ctx context.Context, org, app string, raw []byte) error {
 	})
 	if err == nil {
 		e.host.Log().Info("slack app icon changed", "org", org, "app", app)
+		e.iconMu.Lock()
+		delete(e.icons, org+"|"+app)
+		if e.iconsSet == nil {
+			e.iconsSet = map[string]int{}
+		}
+		e.iconsSet[org+"|"+app]++
+		e.iconMu.Unlock()
 	}
 	return iconError(err)
+}
+
+// shownIcon is the picture a bot shows in Slack, as Slack said it at a time.
+type shownIcon struct {
+	url string
+	at  time.Time
+}
+
+// iconFresh is how long what Slack says a bot's picture is holds before it is asked again.
+const iconFresh = 10 * time.Minute
+
+// botIcon is the picture b shows people in Slack, its bot user's, as Slack says with b's own token, as a
+// data: address: the console loads pictures from the server alone. Slack is asked at most every few
+// minutes; a bot not installed yet has no picture, and one Slack could not be asked about keeps the one it
+// had.
+func (e *Ext) botIcon(ctx context.Context, org string, b Bot) string {
+	if b.TokenSealed == "" || b.BotUserID == "" {
+		return ""
+	}
+	key := org + "|" + b.AppID
+	e.iconMu.Lock()
+	had, ok := e.icons[key]
+	set := e.iconsSet[key]
+	e.iconMu.Unlock()
+	if ok && time.Since(had.at) < iconFresh {
+		return had.url
+	}
+	now := had.url
+	if tok, err := e.host.Unseal(b.TokenSealed); err == nil {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		raw, err := Client{Token: tok, Base: e.API}.Get(ctx, "users.info", url.Values{"user": {b.BotUserID}})
+		var out struct {
+			User struct {
+				Profile struct {
+					Image72 string `json:"image_72"`
+				} `json:"profile"`
+			} `json:"user"`
+		}
+		if err == nil && json.Unmarshal(raw, &out) == nil && out.User.Profile.Image72 != "" {
+			if data := e.pictureData(ctx, out.User.Profile.Image72); data != "" {
+				now = data
+			}
+		}
+	}
+	e.iconMu.Lock()
+	// A new icon given while Slack was asked makes what it said old: the next load asks again.
+	if e.iconsSet[key] == set {
+		if e.icons == nil {
+			e.icons = map[string]shownIcon{}
+		}
+		e.icons[key] = shownIcon{url: now, at: time.Now()}
+	}
+	e.iconMu.Unlock()
+	return now
 }
 
 // iconError says what came of asking Slack to change an icon in the words the console shows.
@@ -148,4 +214,42 @@ func iconError(err error) error {
 		return pool.Errorf("refused", "Slack would not let Context Drop change this app's icon (%s)", se.Code)
 	}
 	return pool.Errorf("failed", "Slack could not change the icon: %s", se.Code)
+}
+
+// pictureMax is the most a bot's picture is fetched up to: Slack's 72-pixel one is a few kilobytes.
+const pictureMax = 256 << 10
+
+// pictureData fetches the picture at addr, one Slack gave, and gives it as a data: address. Only Slack's
+// own hosts over HTTPS, and the Web API's host (a stand-in's, in tests), are asked, with no redirect
+// followed; anything but a PNG, JPEG or GIF under pictureMax is no picture.
+func (e *Ext) pictureData(ctx context.Context, addr string) string {
+	u, err := url.Parse(addr)
+	if err != nil {
+		return ""
+	}
+	api, _ := url.Parse(Client{Base: e.API}.base())
+	slackHost := u.Scheme == "https" && (strings.HasSuffix(u.Hostname(), ".slack-edge.com") || strings.HasSuffix(u.Hostname(), ".slack.com"))
+	if !slackHost && (api == nil || u.Scheme != api.Scheme || u.Host != api.Host) {
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+	if err != nil {
+		return ""
+	}
+	cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := cl.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	kind, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+	kind = strings.TrimSpace(kind)
+	if resp.StatusCode != http.StatusOK || (kind != "image/png" && kind != "image/jpeg" && kind != "image/gif") {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, pictureMax+1))
+	if err != nil || len(raw) == 0 || len(raw) > pictureMax {
+		return ""
+	}
+	return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(raw)
 }
