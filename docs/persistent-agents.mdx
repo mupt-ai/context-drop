@@ -103,6 +103,8 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `list_machines()` | Which of its machines are online, how many shared agents are running, and where it can start agents, with folder repos when known |
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
 | `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
+| `peek_pane(id, lines?)` | Reads the live terminal of a shared coding agent on a machine the persistent agent may read |
+| `send_keys(id, key)` | Presses one control key in a shared coding agent's terminal on a machine that lets the persistent agent start agents |
 | `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |
 | `message_linear`, `read_linear` | Comments on and reads a Linear issue |
 | `message_app(text)` | Answers the app whose message it is working on, over the [Agent API](/agent-api); it has this tool only once it has an API key |
@@ -133,6 +135,10 @@ cdrop agent create ops --start-here             # make it, and let it start agen
 
 **Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`) by its full ID, `agent-NAME/pi-…`, which is that one agent's alone: one made again under the name is not let in until the machine's owner lets it. A list from before agents had full IDs of their own names `agent-NAME` alone; that lets in only the agent the name had then, and `start-here` adds its full ID, keeping its folders. A machine that lets anyone in the org (`org`) lets every persistent agent; one that lets its owner's machines (`mine`) lets that person's personal agent, and not the org's, which anyone in the org may message.
 
+**Terminal prompts.** Use `peek_pane` with the exact machine/session ID from `list_agents` to see a modal or error on a Rex, tmux, or herdr terminal. It returns the last 50 lines by default (`lines` accepts 1 to 200), up to 16 KiB. On a machine that grants start access, `send_keys` presses one of `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, or `ctrl+]`. Older daemons can report either operation as unsupported.
+
+When a start ends with `not_registered` or `waiting_for_setup` before the agent has an ID, `start_agent` includes the last 15 screen lines if available, up to 4 KiB. Both kinds of screen output strip terminal escapes and redact recognizable credentials.
+
 **Where.** The machine's daemon starts an agent for it only in a folder named for it, or below one; a folder that leads out of them through a symlink is refused. `start_agent` with no folder starts in the first. An agent let in with no folders of its own (by `org`, or on setup's page) starts agents in the folders the machine shares (`cdrop share DIR`), and nowhere on a machine that shares none.
 
 **How.** The machine starts the agent its own way: in its multiplexer (tmux, herdr, or rex), with the command it starts agents with (`launch_command`). The persistent agent chooses the harness, the folder, and the prompt, never the multiplexer or the command line, except that it may name a launcher (below). Nobody is at that terminal, so the agent is started to ask nobody: a harness's folder-trust prompt is accepted for it, and Claude Code and Codex get the flag that runs tools without asking (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`), unless the machine's launch command already says how they ask (`--permission-mode …`, `--yolo`). That is why the folders matter: they are where such an agent starts, not a sandbox around what it then does.
@@ -157,7 +163,7 @@ What the persistent agent may pass is the machine owner's to say:
 
 **In which session.** The agent opens in a new window (a tab in herdr) of one of the multiplexer's sessions, and types into nothing that is already there. The persistent agent may name the session, by its label or ID: `list_sessions` gives a machine's, to an agent that machine lets start agents and to nobody else, and a session that does not exist is refused with the names of the ones that do, never made. Sessions that share a label are listed with their IDs, which tell them apart. With none named the machine picks, as [`cdrop start`](/cli#cdrop-start-agent---name-name---cwd-dir---in-tmuxherdrrexdesktopt3conductor---session-s---window-w---pane-p---command-cmd---prompt-text---wait---trust---share----agent_args) does: in Rex, the session labelled like the folder the agent starts in (or a folder above it, or its git worktree's repository), else the session `context-drop`; in tmux, `context-drop`; both made when missing. Either way `start_agent` answers with the session the agent opened in.
 
-It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent,list_sessions` takes the tools away.
+It asks only the machines it was given (`--machines`), and `--deny start_agent,stop_agent,send_keys,list_sessions` takes the tools away.
 
 ## Commands
 

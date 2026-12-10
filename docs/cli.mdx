@@ -259,6 +259,14 @@ Print the agent's status and directory, then its last `N` messages (default 20, 
 
 `--screen` prints the last `N` lines (default 40) of the tmux, herdr, or Rex pane the session runs in instead. Use it to see prompts and dialogs that never reach the transcript.
 
+### `cdrop peek <id> [--lines N]` and `cdrop keys <id> <key>`
+
+`cdrop peek cc-1a2b3c4d` prints the last 50 lines of that agent's live terminal. Pass `--lines` with an integer from 1 to 200. The output preserves indentation, strips terminal escapes, redacts recognizable credentials, and keeps up to 16 KiB.
+
+`cdrop keys laptop/cc-1a2b3c4d escape` presses Escape once. The accepted keys are `enter`, `escape`, `up`, `down`, `tab`, `ctrl+c`, `shift+left`, `shift+right`, and `ctrl+]`. Quote a key such as `'ctrl+]'` if your shell interprets it.
+
+Use the exact ID from `cdrop list` for a coding agent with its own Rex, tmux, or herdr terminal. A bare ID uses your local permissions and works outside an org. A machine-qualified ID uses the org even for this machine. The target machine must share the agent, and for `keys` it must also allow the caller to start agents there. An older server or daemon can report the operation as unsupported.
+
 ### `cdrop reply TARGET MESSAGE... [--wait] [--timeout D]`
 
 `send` for people only: TARGET is `#channel`, `@person`, `slack:CHANNEL/TS`, or `linear:ENG-123`, and any agent target is refused. Because it can only reach people, harnesses can let agents run it without asking (`setup agents`), and the messages people send agents name it as the way to answer. `--wait` prints the first replies on Slack.

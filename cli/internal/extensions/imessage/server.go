@@ -882,9 +882,40 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 		_, err = cl.Send(ctx, chat, text, key) // the same key: Linq sends it once
 	}
 	if err != nil {
+		e.refused(ctx, c.Org, chat, now, err)
 		return pool.SendResult{}, sendError(err)
 	}
 	return pool.SendResult{ID: target, Delivered: true, Via: Name}, nil
+}
+
+// refused gives back what a send Linq refused had taken, as nothing was sent: its place in the conversation's
+// limits, so a refusal or a rate limit costs no real reply; and when Linq says they opted out, their opt-in and
+// conversations, as STOP does, so nothing more is tried until they write again. A send that may have gone (a
+// 5xx or no answer) keeps its place.
+func (e *Ext) refused(ctx context.Context, org, chat string, at time.Time, err error) {
+	var le *Error
+	if !errors.As(err, &le) || le.Status >= 500 {
+		return
+	}
+	if uerr := e.update(ctx, org, func(st *state) error {
+		v, ok := st.conv(chat)
+		if !ok {
+			return nil
+		}
+		if i := slices.IndexFunc(v.Sends, at.Equal); i >= 0 {
+			v.Sends = slices.Delete(v.Sends, i, i+1)
+		}
+		if le.Status == http.StatusForbidden && le.Code == 2024 {
+			handle := v.Handle
+			if k, ok := st.contact(handle); ok {
+				k.OptedIn = false
+			}
+			st.forget(func(x conv) bool { return x.Handle == handle })
+		}
+		return nil
+	}); uerr != nil {
+		e.note("state")
+	}
 }
 
 func sendError(err error) *pool.Error {

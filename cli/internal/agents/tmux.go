@@ -123,7 +123,7 @@ func (tmuxMux) capture(ctx context.Context, env *Env, at Location, lines int) (s
 		args = append(args, "-S", "-"+strconv.Itoa(lines))
 	}
 	out, err := env.Run(ctx, nil, env.Bin("tmux"), args...)
-	return lastLines(string(out), lines), err
+	return string(out), err
 }
 
 // submit types text as a literal paste and presses Enter.
@@ -146,7 +146,10 @@ func (m tmuxMux) submit(ctx context.Context, env *Env, at Location, text string)
 }
 
 func (tmuxMux) press(ctx context.Context, env *Env, at Location, key string) error {
-	name := map[string]string{"enter": "Enter", "down": "Down", "alt+m": "M-m"}[key]
+	name := map[string]string{
+		"enter": "Enter", "escape": "Escape", "up": "Up", "down": "Down", "tab": "Tab",
+		"ctrl+c": "C-c", "shift+left": "S-Left", "shift+right": "S-Right", "ctrl+]": "C-]", "alt+m": "M-m",
+	}[key]
 	if name == "" {
 		return fmt.Errorf("unsupported key %q", key)
 	}

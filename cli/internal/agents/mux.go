@@ -266,11 +266,11 @@ type multiplexer interface {
 	sessions(ctx context.Context, env *Env) ([]MuxSession, error)
 	// locate finds the pane that runs pid (or owns tty).
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
-	// capture returns about the last lines of the pane's screen.
+	// capture requests recent screen text. Some multiplexers return additional history.
 	capture(ctx context.Context, env *Env, at Location, lines int) (string, error)
 	// submit types text into the pane as one line and presses Enter.
 	submit(ctx context.Context, env *Env, at Location, text string) error
-	// press presses a key: "enter", "down", or "alt+m".
+	// press sends one named key, including the internal delivery key alt+m.
 	press(ctx context.Context, env *Env, at Location, key string) error
 	// close closes the pane and ends what runs in it.
 	close(ctx context.Context, env *Env, at Location) error
@@ -338,7 +338,8 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 	if err != nil {
 		return "", err
 	}
-	return m.capture(ctx, env, *s.Location, lines)
+	screen, err := m.capture(ctx, env, *s.Location, lines)
+	return lastLines(screen, lines), err
 }
 
 // typeMessage types text into the pane s runs in, presses Enter, then presses

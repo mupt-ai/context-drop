@@ -408,6 +408,51 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			return "", nil, fmt.Errorf("only a persistent agent can list its machines")
 		}
 		return s.listMachines(ctx, c, reads), nil, nil
+	case "peek_pane":
+		var in pool.PeekRequest
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", nil, err
+		}
+		if c.persistent() == "" {
+			return "", nil, fmt.Errorf("only a persistent agent may use peek_pane")
+		}
+		machine, session, err := paneAgent(in.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		if _, _, _, err := readable(in.ID); err != nil {
+			return "", nil, err
+		}
+		out, perr := s.peek(ctx, c.Org, machine, session, in.Lines)
+		if perr != nil {
+			return "", nil, perr
+		}
+		return out.Screen, nil, nil
+	case "send_keys":
+		var in pool.KeysRequest
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", nil, err
+		}
+		if c.persistent() == "" {
+			return "", nil, fmt.Errorf("only a persistent agent may use send_keys")
+		}
+		if err := agents.ValidatePaneKey(in.Key); err != nil {
+			return "", nil, err
+		}
+		machine, session, err := paneAgent(in.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		asker, err := s.starter(c, machine, given)
+		if err != nil {
+			return "", nil, err
+		}
+		perr := s.press(ctx, c.Org, machine, session, in.Key, s.startOrigin(c, asker, machine))
+		s.logMessage(c, in.ID, "keys", perr)
+		if perr != nil {
+			return "", nil, startRefused(perr, asker, machine)
+		}
+		return "Sent " + in.Key + " to " + in.ID + ".", nil, nil
 	case "read_agent":
 		var in struct {
 			ID    string  `json:"id"`
@@ -534,6 +579,10 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			if perr.Code == "unsupported" && pool.StartCall(asker, opts) == pool.CallStartLaunch {
 				return "", nil, fmt.Errorf("%s runs a Context Drop too old to start an agent through a launcher or with arguments, so nothing was started: its owner updates it with `cdrop update`", in.Machine)
 			}
+			if perr.Pane != "" {
+				// Older daemons put the pane identifier in their failure message.
+				perr.Message = strings.ReplaceAll(perr.Message, perr.Pane, "[pane]")
+			}
 			return "", nil, startRefused(perr, asker, in.Machine)
 		}
 		var out pool.StartResult
@@ -543,7 +592,16 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			return "", nil, fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", in.Machine, in.Harness, in.Launcher, firstOf(out.ID, "it had not shown up yet"))
 		}
 		if out.ID == "" {
-			return fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting")), nil, nil
+			text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting"))
+			if out.Status == agents.LaunchNotRegistered || out.Status == agents.LaunchWaitingForSetup {
+				if !out.Sent {
+					text += " Prompt delivery was not confirmed."
+				}
+				if out.Screen != "" {
+					text += "\n\nLast screen lines:\n" + out.Screen
+				}
+			}
+			return text, nil, nil
 		}
 		text := "Started " + out.ID + inPlace(out) + launchedBy(kind, in.Launcher, in.LauncherArgs) + out.Description() + "."
 		if out.Sent {

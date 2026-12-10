@@ -228,6 +228,26 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, Errorf("unsupported", "this machine's Context Drop cannot say where agents start")
 		}
 		return placer.StartsIn(ctx, in)
+	case CallPeek:
+		var in PeekRequest
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, Errorf("bad_request", "%v", err)
+		}
+		p, ok := local.(PaneControl)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine cannot read agent screens")
+		}
+		return p.Peek(ctx, in)
+	case CallKeys:
+		var in LocalKeys
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, Errorf("bad_request", "%v", err)
+		}
+		p, ok := local.(PaneControl)
+		if !ok {
+			return nil, Errorf("unsupported", "this machine cannot send keys to agents")
+		}
+		return struct{}{}, p.Keys(ctx, in)
 	case CallStop, CallStopWorktree:
 		var in LocalStop
 		if err := json.Unmarshal(input, &in); err != nil {

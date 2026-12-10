@@ -379,11 +379,14 @@ func MachineName(host string) string {
 
 var sessionID = regexp.MustCompile(`^[a-z]{2}-[0-9a-f]{8}$`)
 
+// ValidSessionID reports whether id is a canonical local agent ID.
+func ValidSessionID(id string) bool { return sessionID.MatchString(id) }
+
 // SplitID splits "<machine>/<session>". ok is false for anything else, so a
 // local ID or native ID is never mistaken for an org one.
 func SplitID(id string) (machine, session string, ok bool) {
 	machine, session, found := strings.Cut(id, "/")
-	if !found || !ValidMachineName(machine) || !sessionID.MatchString(session) {
+	if !found || !ValidMachineName(machine) || !ValidSessionID(session) {
 		return "", "", false
 	}
 	return machine, session, true

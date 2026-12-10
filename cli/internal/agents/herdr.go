@@ -230,7 +230,7 @@ func (herdrMux) capture(ctx context.Context, env *Env, at Location, lines int) (
 		args = append(args, "--lines", strconv.Itoa(lines))
 	}
 	out, err := env.Run(ctx, nil, env.Bin("herdr"), args...)
-	return lastLines(string(out), lines), err
+	return string(out), err
 }
 
 func (m herdrMux) submit(ctx context.Context, env *Env, at Location, text string) error {

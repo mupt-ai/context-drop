@@ -507,3 +507,43 @@ func TestStopForAnotherMachineKeepsTheGuards(t *testing.T) {
 		t.Fatalf("stop a session that is not there: %q", got)
 	}
 }
+
+func TestQualifiedPaneCLIAlwaysUsesOrg(t *testing.T) {
+	fakeMuxHost(t, "local screen")
+	const id = "cc-12345678"
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Header.Get("Authorization") != "Bearer credential" {
+			t.Error("missing machine credential")
+		}
+		switch r.URL.Path {
+		case "/v1/acme/peek":
+			fmt.Fprint(w, `{"screen":"remote screen"}`)
+		case "/v1/acme/keys":
+			fmt.Fprint(w, `{}`)
+		default:
+			t.Error(r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if err := pool.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), pool.Membership{Server: srv.URL, Machine: "self", Org: "acme", Credential: "credential"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, machine := range []string{"self", "remote"} {
+		out, _, err := executeRoot(t, "peek", machine+"/"+id)
+		if err != nil || out != "remote screen\n" {
+			t.Fatal(out, err)
+		}
+		if _, _, err := executeRoot(t, "keys", machine+"/"+id, "escape"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := executeRoot(t, "keys", machine+"/"+id, "Escape"); err == nil {
+			t.Fatal("accepted Escape")
+		}
+	}
+	if requests != 4 {
+		t.Fatalf("%d requests", requests)
+	}
+}

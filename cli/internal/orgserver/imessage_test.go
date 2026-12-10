@@ -361,13 +361,31 @@ func TestIMessageSendRetriesOnceWithTheSameKeyAndExplainsRefusals(t *testing.T) 
 	if s := l.linq.sent(); len(s) != 2 || s[0].Key != s[1].Key {
 		t.Fatalf("Linq got %+v", s)
 	}
+	// Sends Linq refuses were not sent, and cost none of the conversation's 5 a minute.
+	l.linq.set(func(f *fakeLinq) { f.sendErr = http.StatusTooManyRequests })
+	for range 5 {
+		if err := l.reply(linqDM, "x"); err == nil || !strings.Contains(err.Error(), "7s") {
+			t.Fatalf("rate-limited send: %v", err)
+		}
+	}
+	l.linq.set(func(f *fakeLinq) { f.sendErr = 0 })
+	if err := l.reply(linqDM, "after the limit"); err != nil {
+		t.Fatalf("a reply after sends Linq rate limited: %v", err)
+	}
+	// Linq saying they opted out is a STOP: nothing more is tried until they write again.
 	l.linq.set(func(f *fakeLinq) { f.sendErr = http.StatusForbidden })
 	if err := l.reply(linqDM, "x"); err == nil || !strings.Contains(err.Error(), "opted out") {
 		t.Fatalf("opted-out send: %v", err)
 	}
-	l.linq.set(func(f *fakeLinq) { f.sendErr = http.StatusTooManyRequests })
-	if err := l.reply(linqDM, "x"); err == nil || !strings.Contains(err.Error(), "7s") {
-		t.Fatalf("rate-limited send: %v", err)
+	l.linq.set(func(f *fakeLinq) { f.sendErr = 0 })
+	tried := len(l.linq.sent())
+	if err := l.reply(linqDM, "still there?"); err == nil || len(l.linq.sent()) != tried {
+		t.Fatalf("a reply after Linq said they opted out: %v, Linq got %+v", err, l.linq.sent()[tried:])
+	}
+	l.say(t, linqMsg{chat: linqDM, from: linqAda, text: "back"})
+	l.heard(t, 2)
+	if err := l.reply(linqDM, "welcome back"); err != nil {
+		t.Fatalf("a reply once they wrote again: %v", err)
 	}
 }
 

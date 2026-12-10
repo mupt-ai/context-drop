@@ -76,6 +76,7 @@ type LaunchResult struct {
 	Command    string   `json:"command"`
 	Status     string   `json:"status"`
 	Registered bool     `json:"registered"`
+	Screen     string   `json:"screen,omitempty"`
 	Session    Session  `json:"session,omitempty"`
 }
 
@@ -233,6 +234,13 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
 	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, Title(opts.Kind, opts.Dir, opts.Name), argv)
 	res.Pane = res.Location.Pane
+	// A startup error may disappear with the pane before the first registration poll.
+	var lastScreen string
+	if err == nil && opts.Timeout > 0 {
+		if screen, captureErr := mux.capture(ctx, env, res.Location, firstRunLines); captureErr == nil {
+			lastScreen = screen
+		}
+	}
 	if err != nil && opts.At.Session != "" && res.Pane == "" {
 		err = noSuchSession(ctx, env, mux, opts.Mux, opts.At.Session, err)
 	}
@@ -293,6 +301,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			}
 		}
 		screen, captureErr := mux.capture(ctx, env, res.Location, firstRunLines)
+		if !res.Registered && captureErr == nil && strings.TrimSpace(screen) != "" {
+			lastScreen = screen
+		}
 		waiting := firstRunScreen(screen)
 		if waiting == ScreenTrust && opts.Trust && keys < maxTrustKeys {
 			if key := trustKey(screen); key != "" {
@@ -321,6 +332,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			res.Status = LaunchNotRegistered
 		}
 		if time.Now().After(deadline) {
+			if !res.Registered && (res.Status == LaunchNotRegistered || res.Status == LaunchWaitingForSetup) {
+				res.Screen = paneText(lastScreen, res.Pane, startScreenLines, startScreenBytes)
+			}
 			return res, nil
 		}
 	}

@@ -1,6 +1,10 @@
 package persistent
 
-import "slices"
+import (
+	"slices"
+
+	"contextdrop.dev/context-drop/internal/agents"
+)
 
 // What the model is told of each tool, which the worker is sent with every message. Reading changes
 // nothing, so a read cut off by a restart runs again; anything else is never run twice, and one cut off
@@ -21,6 +25,7 @@ func words(desc string) map[string]any {
 func number(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
 
 var (
+	paneID  = text("The exact machine/session ID of a live terminal agent from list_agents")
 	agentID = text("The agent's ID, like laptop/cc-1234abcd or agent-ops")
 	slackTo = text("A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person")
 	thread  = text("The ts of the thread; needs a channel ID")
@@ -46,6 +51,10 @@ var toolDefs = map[string]toolSpec{
 		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it")})},
 	"list_machines": {Name: "list_machines", Description: "List the machines you were given: whether they are online, how many shared agents are running, " +
 		"and whether and where you can use start_agent, with each start folder's origin repo when known.", Schema: object(nil, map[string]any{})},
+	"peek_pane": {Name: "peek_pane", Description: "Read the last lines of a coding agent's terminal to see a startup error or an interactive prompt.",
+		Schema: object([]string{"id"}, map[string]any{"id": paneID, "lines": map[string]any{"type": "integer", "minimum": 1, "maximum": agents.MaxPeekLines, "default": agents.DefaultPeekLines}})},
+	"send_keys": {Name: "send_keys", Description: "Press one control key in a coding agent's terminal, on a machine that lets you start agents. Read its screen first to see what the key will do.",
+		Schema: object([]string{"id", "key"}, map[string]any{"id": paneID, "key": map[string]any{"type": "string", "enum": agents.PaneKeys()}})},
 	"read_agent": {Name: "read_agent", Description: "Read an agent's latest messages as written: its prompts and replies in full, and the tool calls between " +
 		"them. Reading never interrupts the agent.",
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "last": number("How many of its latest messages (default 10)"),
@@ -104,7 +113,7 @@ var toolDefs = map[string]toolSpec{
 }
 
 // safeToRepeat are the tools that change nothing, so a call cut off by a restart is made again.
-var safeToRepeat = []string{"read_slack", "list_agents", "list_machines", "read_agent", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
+var safeToRepeat = []string{"read_slack", "list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 
