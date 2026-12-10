@@ -21,6 +21,7 @@ import (
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
@@ -84,6 +85,9 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_MODS_IAM_AUTH         true/false to force or disable Cloud Run IAM ID tokens to CONTEXT_DROP_MODS_URL (default: auto for *.run.app)
   CONTEXT_DROP_MODS_DIR              legacy on-disk mods directory imported once on startup (default <data dir>/mods)
   CONTEXT_DROP_TOKEN_KEY             seals stored Slack and Linear tokens (default: made once, in token.key beside the SQLite database)
+  CONTEXT_DROP_LINEAR_URL            optional URL of a standalone context-drop-linear extension service (unset runs Linear in-process)
+  CONTEXT_DROP_LINEAR_SECRET         HMAC shared secret for calling CONTEXT_DROP_LINEAR_URL
+  CONTEXT_DROP_HOST_SECRET           optional signing secret for remote extensions' cde_ Host API tokens
   CONTEXT_DROP_GITHUB_CLIENT_ID      GitHub OAuth app people sign in to the dashboard with, and its
   CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <console URL>/auth/github/callback)
   CONTEXT_DROP_GOOGLE_CLIENT_ID      Google OAuth client for the same, and its
@@ -280,6 +284,18 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 			return nil, nil, err
 		}
 	}
+	if cfg.HostSecret != "" {
+		s.ExtSecret = cfg.HostSecret
+	}
+	if cfg.LinearURL != "" {
+		m, err := extensions.FetchManifest(ctx, nil, cfg.LinearURL, cfg.LinearSecret)
+		if err != nil {
+			return nil, nil, fmt.Errorf("connect standalone linear extension at %s: %w", cfg.LinearURL, err)
+		}
+		if err := s.RegisterRemoteExtension(cfg.LinearURL, cfg.LinearSecret, m, m.Needs); err != nil {
+			return nil, nil, fmt.Errorf("register standalone linear extension: %w", err)
+		}
+	}
 	var stopMods func(context.Context) error
 	if cfg.ModsURL != "" {
 		if cfg.ModsSecret == "" {
@@ -380,17 +396,19 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		if app.Slug != "" {
 			return nil, stopMods, fmt.Errorf("the GitHub App needs CONTEXT_DROP_TOKEN_KEY")
 		}
-		if cfg.SlackClientID != "" || cfg.LinearClientID != "" {
+		if cfg.SlackClientID != "" || (cfg.LinearClientID != "" && cfg.LinearURL == "") {
 			return nil, stopMods, fmt.Errorf("the Slack and Linear apps need CONTEXT_DROP_TOKEN_KEY to store tokens")
 		}
 		slog.Info("slack and linear are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
 		return s, stopMods, nil
 	}
 	st.SetSealKey(key)
-	if cfg.LinearClientID != "" && (cfg.LinearClientSecret == "" || cfg.LinearWebhookSecret == "") {
-		return nil, stopMods, fmt.Errorf("a Linear app needs CONTEXT_DROP_LINEAR_CLIENT_SECRET and CONTEXT_DROP_LINEAR_WEBHOOK_SECRET with CONTEXT_DROP_LINEAR_CLIENT_ID")
+	if cfg.LinearURL == "" {
+		if cfg.LinearClientID != "" && (cfg.LinearClientSecret == "" || cfg.LinearWebhookSecret == "") {
+			return nil, stopMods, fmt.Errorf("a Linear app needs CONTEXT_DROP_LINEAR_CLIENT_SECRET and CONTEXT_DROP_LINEAR_WEBHOOK_SECRET with CONTEXT_DROP_LINEAR_CLIENT_ID")
+		}
+		s.Extensions = append(s.Extensions, &linear.Ext{ClientID: cfg.LinearClientID, ClientSecret: cfg.LinearClientSecret, WebhookSecret: cfg.LinearWebhookSecret})
 	}
-	s.Extensions = append(s.Extensions, &linear.Ext{ClientID: cfg.LinearClientID, ClientSecret: cfg.LinearClientSecret, WebhookSecret: cfg.LinearWebhookSecret})
 	if cfg.SlackClientID != "" && (cfg.SlackClientSecret == "" || cfg.SlackSigningSecret == "") {
 		return nil, stopMods, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
 	}

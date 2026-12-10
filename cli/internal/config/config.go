@@ -272,9 +272,14 @@ type ServerConfig struct {
 	GitHubSlug, GitHubAppClientID, GitHubAppClientSecret, GitHubPrivateKey string
 
 	// Linear OAuth app credentials; without a client ID, orgs connect Linear with an API key instead.
+	// When LinearURL is set, Linear runs as a standalone remote extension service (context-drop-linear).
 	LinearClientID      string
 	LinearClientSecret  string
 	LinearWebhookSecret string
+	LinearURL           string
+	LinearSecret        string
+	// HostSecret signs stateless cde_ Host API tokens for remote extensions (optional; derived from ModsSecret if unset).
+	HostSecret string
 	// Slack app credentials; without a client ID, Slack is off.
 	SlackClientID      string
 	SlackClientSecret  string
@@ -390,6 +395,9 @@ func LoadServerConfig() (ServerConfig, error) {
 		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
 		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),
 		LinearWebhookSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_WEBHOOK_SECRET")),
+		LinearURL:           strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_URL")), "/"),
+		LinearSecret:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_SECRET")),
+		HostSecret:          strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET")),
 		SlackClientID:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_ID")),
 		SlackClientSecret:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_SECRET")),
 		SlackSigningSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SIGNING_SECRET")),

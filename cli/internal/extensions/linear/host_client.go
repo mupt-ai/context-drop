@@ -49,7 +49,10 @@ func hostURLFromContext(ctx context.Context) string {
 }
 
 func approvalHeaderFromContext(ctx context.Context) string {
-	return hostMetaFromContext(ctx).ApprovalHeader
+	if h := hostMetaFromContext(ctx).ApprovalHeader; h != "" {
+		return h
+	}
+	return extensions.ApprovalHeader(ctx)
 }
 
 // WithApprovalHeader attaches an X-ContextDrop-Approval header value to ctx for declarative commands.

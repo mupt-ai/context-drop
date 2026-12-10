@@ -471,8 +471,13 @@ func (e *Ext) CallTool(ctx context.Context, c extensions.Caller, toolName string
 		if issue == "" {
 			return "", pool.Errorf("bad_request", "give an issue like ENG-123")
 		}
-		replyTo := firstNonEmpty(in.ReplyTo, in.Agent, c.Machine)
+		replyTo := firstNonEmpty(in.ReplyTo, in.Agent, c.ReplyTo, c.Machine)
 		from := firstNonEmpty(in.From, replyTo, c.Machine, c.Mod)
+		if in.From == "" && e.host != nil && replyTo != "" {
+			if name := e.host.AgentName(c.Org, replyTo); name != "" {
+				from = name
+			}
+		}
 		res, perr := e.Send(ctx, c, Prefix+issue, in.Text, from, replyTo)
 		if perr != nil {
 			return "", perr

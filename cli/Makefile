@@ -1,16 +1,18 @@
 CLI_BINARY := cdrop
 SERVER_BINARY := context-drop-server
 MODS_BINARY := context-drop-mods
+LINEAR_BINARY := context-drop-linear
 CLI_CMD := ./cmd/cdrop
 SERVER_CMD := ./cmd/context-drop-server
 MODS_CMD := ./cmd/context-drop-mods
+LINEAR_CMD := ./cmd/context-drop-linear
 PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
 
-.PHONY: build build-cli build-server build-mods install run run-server run-mods test e2e race validate coverage fmt tidy clean
+.PHONY: build build-cli build-server build-mods build-linear install run run-server run-mods test e2e race validate coverage fmt tidy clean
 
-build: build-cli build-server build-mods
+build: build-cli build-server build-mods build-linear
 
 build-cli:
 	go build -o bin/$(CLI_BINARY) $(CLI_CMD)
@@ -20,6 +22,9 @@ build-server:
 
 build-mods:
 	go build -o bin/$(MODS_BINARY) $(MODS_CMD)
+
+build-linear:
+	go build -o bin/$(LINEAR_BINARY) $(LINEAR_CMD)
 
 install: build-cli
 	mkdir -p $(INSTALL_DIR)
