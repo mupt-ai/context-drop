@@ -87,6 +87,8 @@ The GCS backend uses normal Google Cloud authentication. Put production deployme
 
 ## Docker
 
+`cli/Dockerfile` builds the org server image without Deno so the server stays small and isolated from mod execution:
+
 ```sh
 docker build -t context-drop-server cli
 docker run --rm -p 8080:8080 \
@@ -97,6 +99,27 @@ docker run --rm -p 8080:8080 \
   -v "$PWD/.data:/data" \
   context-drop-server
 ```
+
+To run [mods](/mods) in Docker, build and run the separate mods image (`cli/Dockerfile.mods`, which ships Deno) alongside the server, sharing `CONTEXT_DROP_MODS_SECRET` and pointing the server at it with `CONTEXT_DROP_MODS_URL`:
+
+```sh
+docker network create context-drop
+docker build -f cli/Dockerfile.mods -t context-drop-mods cli
+docker run --rm --network context-drop --name mods \
+  -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
+  -e CONTEXT_DROP_MODS_DB=/data/mods.db \
+  -v "$PWD/.data-mods:/data" \
+  context-drop-mods
+
+docker run --rm --network context-drop -p 8080:8080 \
+  -e CONTEXT_DROP_ADMIN_TOKEN='replace-with-a-long-random-secret' \
+  -e CONTEXT_DROP_MODS_URL=http://mods:8081 \
+  -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
+  -v "$PWD/.data:/data" \
+  context-drop-server
+```
+
+For single-binary self-hosting outside Docker, `context-drop-server` still works on its own: when `CONTEXT_DROP_MODS_URL` is unset and `deno` is present on the host (or via `CONTEXT_DROP_DENO`), it starts the mods service in-process on loopback automatically.
 
 ## Server environment
 
@@ -292,4 +315,9 @@ Moving a server that already has orgs into a tailnet changes its address, so its
 
 ## Deploying on Google Cloud
 
-The repository includes a Terraform configuration in [`deploy/terraform`](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) that runs the server on Cloud Run backed by Cloud SQL (Postgres) and a GCS bucket for drops and console photos, with an optional internal Cloud Run service for the [persistent agents worker](/persistent-agents#the-worker). Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup and variables.
+The repository includes a Terraform configuration in [`deploy/terraform`](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) that runs the org server on Cloud Run backed by Cloud SQL (Postgres) and a GCS bucket for drops and console photos, with optional internal Cloud Run services for:
+
+- the [persistent agents worker](/persistent-agents#the-worker) (`context-drop-agents-worker`)
+- the [mods service](/mods) (`context-drop-mods`), which runs Deno in its own container with a separate database and role on the Cloud SQL instance, its own service account with no access to the core database or the server's secrets, and Cloud Run invoker IAM restricted to the org server's service account
+
+Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B, mods) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup, database role hardening, and variables.

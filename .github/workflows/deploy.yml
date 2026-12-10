@@ -47,10 +47,13 @@ jobs:
           repo="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}"
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
           docker build -t "$repo/server:${GITHUB_SHA::7}" cli
+          docker build -f cli/Dockerfile.mods -t "$repo/mods:${GITHUB_SHA::7}" cli
           docker build -t "$repo/agents-worker:${GITHUB_SHA::7}" agents-worker
           docker push "$repo/server:${GITHUB_SHA::7}"
+          docker push "$repo/mods:${GITHUB_SHA::7}"
           docker push "$repo/agents-worker:${GITHUB_SHA::7}"
           echo "IMAGE=$repo/server:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "MODS_IMAGE=$repo/mods:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
           echo "WORKER_IMAGE=$repo/agents-worker:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Plan
@@ -64,6 +67,7 @@ jobs:
             -var "base_url=${{ vars.BASE_URL || 'https://contextdrop.dev' }}" \
             -var "console_url=${{ vars.CONSOLE_URL || 'https://console.contextdrop.dev' }}" \
             -var "image=$IMAGE" \
+            -var "mods_image=$MODS_IMAGE" \
             -var "worker_image=$WORKER_IMAGE" \
             -out plan
 
@@ -75,7 +79,7 @@ jobs:
           terraform show -json plan > plan.json
           extra=$(jq -r '.resource_changes[]
             | select(.change.actions != ["no-op"] and .change.actions != ["read"])
-            | select(.address | test("^module\\.(public|worker\\[0\\])\\.google_cloud_run_v2_service\\.this$") | not)
+            | select(.address | test("^module\\.(public|worker\\[0\\]|mods\\[0\\])\\.google_cloud_run_v2_service\\.this$") | not)
             | .address' plan.json)
           imports=$(jq -r '.resource_changes[] | select(.change.importing != null) | .address' plan.json)
           if [ -n "$extra$imports" ]; then
