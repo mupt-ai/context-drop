@@ -22,7 +22,7 @@ func newDevinCommand() *cobra.Command {
 		Use:   "devin",
 		Short: "Reach sessions on Devin's cloud (prototype)",
 		Long: "Context Drop starts sessions on Devin's cloud through Devin's API, and lists, reads, messages, and\n" +
-			"stops them like any agent: `cdrop start devin --prompt \"...\"` prints its ID (dv-...), and\n" +
+			"stops them like any agent: `cdrop start devin --name NAME --prompt \"...\"` prints its ID (dv-...), and\n" +
 			"`cdrop send dv-... \"...\"` messages it. Each session uses ACUs on the Devin org.\n\n" +
 			"With the Devin CLI installed and signed in (`devin auth login`) that is all it needs: it talks to Devin's cloud\n" +
 			"through `devin acp --cloud`, as you, and no key reaches Context Drop. `cdrop devin login` keeps an API key\n" +
@@ -65,7 +65,7 @@ func newDevinLoginCommand() *cobra.Command {
 			if err := devin.SaveCredentials(home, creds); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Devin org %s is set up. Start a session with: cdrop start devin --prompt \"...\"\n", org)
+			fmt.Fprintf(cmd.OutOrStdout(), "Devin org %s is set up. Start a session with: cdrop start devin --name NAME --prompt \"...\"\n", org)
 			return nil
 		},
 	}

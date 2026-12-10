@@ -5,7 +5,7 @@ Status: prototype on branch `devin-cloud-sessions`. Not released, not documented
 ## Goal
 
 Context Drop can start a session on Devin's cloud and talk to it the way it talks to any other agent.
-`cdrop start devin --prompt "..."` creates the session, and `list`, `read`, `send`, `send --wait`, and
+`cdrop start devin --name "..." --prompt "..."` creates the session, and `list`, `read`, `send`, `send --wait`, and
 `stop` work on it. Because it is one more provider behind `agents.Session`, the paths that work
 through sessions should reach it too: the org's pool, other machines, and Slack routing. Those paths
 have not been tried yet (see Not built yet).
@@ -157,7 +157,7 @@ Against real Devin, from `cli/`, with the Devin CLI signed in (`devin auth login
 go build -o /tmp/cdrop ./cmd/cdrop
 /tmp/cdrop devin login --org org-...          # only for the REST transport; asks for the cog_ key without echo
 /tmp/cdrop devin status
-/tmp/cdrop start devin --name hello --prompt "Reply with hello world. Do not open a PR." --wait
+/tmp/cdrop start devin --name "Hello World" --prompt "Reply with hello world. Do not open a PR." --wait
 /tmp/cdrop list --local                        # dv-... devin, WHERE "devin cloud"
 /tmp/cdrop send hello --wait "Now say goodbye."
 /tmp/cdrop stop hello                          # REST: terminates the session; CLI: cancels its turn
