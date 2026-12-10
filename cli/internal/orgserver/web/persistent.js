@@ -795,8 +795,8 @@
 
   // contacts is the card for a place that hears only the people allowed there, as iMessage: the line people
   // text to reach the agent in its title bar, to copy, or that the org isn't connected yet; and, for whoever
-  // may change the agent, who is allowed, each taken back by its ×. An owner allows one more from a row
-  // that opens under them.
+  // may change the agent, who is allowed, each taken back by its ×. An owner allows one more from the row
+  // under them.
   function contacts(a, s) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     if (!s.connected) {
@@ -811,21 +811,16 @@
       el("button", { type: "button", class: "icon-btn sm", "aria-label": "Revoke " + c.name, title: "Revoke",
         onclick: (e) => change(e.currentTarget, error, () => api("DELETE", at + "/" + encodeURIComponent(c.ref))) }, icon("x"))));
     if (!ownsOrg()) return card(s.title, { logo: s.kind, side: line }, ...rows, error);
-    // Allowing one: a person by their phone number, with the name the agent sees. Enter allows it, Escape
-    // closes the row.
+    // Allowing one: a person by their phone number, with the name the agent sees, from the card's last row.
     const name = text("Name", "Name");
     const address = text("Phone Number", "+15551234567");
     address.type = "tel";
-    const close = () => { adding.hidden = true; name.value = address.value = ""; };
     const allow = el("button", { type: "submit", class: "btn primary sm" }, "Allow");
-    const adding = el("form", { class: "pa-row pa-allow", hidden: "", onsubmit: (e) => {
+    const adding = el("form", { class: "pa-row pa-allow", onsubmit: (e) => {
       e.preventDefault();
       change(allow, error, () => api("POST", at, { address: address.value.trim(), name: name.value.trim() }));
-    } }, name, address, el("span", { class: "pa-bot-acts" }, el("button", { type: "button", class: "btn ghost sm", onclick: close }, "Cancel"), allow));
-    adding.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
-    const side = el("span", { class: "pa-bot-acts" }, line,
-      el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; name.focus(); } }, icon("plus"), "Allow"));
-    return card(s.title, { logo: s.kind, side }, ...rows, adding, error);
+    } }, name, address, allow);
+    return card(s.title, { logo: s.kind, side: line }, ...rows, adding, error);
   }
 
   // bots is the card for one place: whether the agent's bot is in, in its title bar, and the bot, with its
