@@ -208,10 +208,19 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 			return nil, err
 		}
 		return local.Seen(ctx, in)
-	case CallStart, CallStartWith, CallStartLaunch, CallStartWorktree:
+	case CallStart, CallStartWith, CallStartLaunch, CallStartWorktree, CallStartWorktreeScoped:
 		var in LocalStart
 		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
+		}
+		if name == CallStartWorktreeScoped {
+			checked, ok := local.(interface {
+				startScoped(context.Context, LocalStart) (StartResult, error)
+			})
+			if !ok {
+				return nil, Errorf("unsupported", "this daemon cannot verify a worktree repository")
+			}
+			return checked.startScoped(ctx, in)
 		}
 		starter, ok := local.(Starter)
 		if !ok {

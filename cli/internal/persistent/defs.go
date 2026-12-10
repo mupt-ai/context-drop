@@ -34,6 +34,49 @@ var (
 
 // toolDefs are the tools a persistent agent may have, by name.
 var toolDefs = map[string]toolSpec{
+	"github_list": {Name: "github_list", Description: "List PRs, issues, commits or branches in an attached repository.",
+		Schema: object([]string{"repo", "kind"}, map[string]any{
+			"repo":   text("owner/repo"),
+			"kind":   map[string]any{"type": "string", "enum": []string{"prs", "issues", "commits", "branches"}},
+			"state":  text("PR or issue state"),
+			"head":   text("PR head"),
+			"base":   text("PR base"),
+			"label":  text("Issue or PR label"),
+			"ref":    text("Commit ref"),
+			"prefix": text("Branch prefix"),
+			"limit":  number("1 to 100"),
+		})},
+	"github_read_pr": {Name: "github_read_pr", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
+		Schema: object([]string{"repo", "pr"}, map[string]any{
+			"repo":   text("owner/repo"),
+			"pr":     number("PR number"),
+			"view":   text("summary, metadata, commits, diff, comments, review_comments, reviews, threads or checks"),
+			"cursor": text("Cursor from the previous page of this view"),
+		})},
+	"github_read_issue": {Name: "github_read_issue", Description: "Read an issue and its comments.",
+		Schema: object([]string{"repo", "issue"}, map[string]any{
+			"repo":  text("owner/repo"),
+			"issue": number("Issue number"),
+		})},
+	"github_read_file": {Name: "github_read_file", Description: "Read a file or list a directory.",
+		Schema: object([]string{"repo", "path"}, map[string]any{
+			"repo": text("owner/repo"),
+			"path": text("Repository-relative path, empty for root"),
+			"ref":  text("Branch, tag or commit"),
+		})},
+	"github_list_runs": {Name: "github_list_runs", Description: "List Actions runs and optionally their jobs.",
+		Schema: object([]string{"repo"}, map[string]any{
+			"repo":         text("owner/repo"),
+			"ref":          text("Branch or commit SHA"),
+			"run_id":       number("One run ID"),
+			"include_jobs": map[string]any{"type": "boolean"},
+		})},
+	"github_read_job_log": {Name: "github_read_job_log", Description: "Read the end of an Actions job log.",
+		Schema: object([]string{"repo", "job_id"}, map[string]any{
+			"repo":   text("owner/repo"),
+			"job_id": number("Actions job ID"),
+			"tail":   number("Last 1 to 2000 lines (default 100)"),
+		})},
 	"message_slack": {Name: "message_slack", Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
 		"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
 		"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
@@ -111,7 +154,7 @@ var toolDefs = map[string]toolSpec{
 }
 
 // safeToRepeat are the tools that change nothing, so a call cut off by a restart is made again.
-var safeToRepeat = []string{"read_slack", "list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
+var safeToRepeat = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "read_slack", "list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 

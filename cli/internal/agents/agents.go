@@ -277,7 +277,7 @@ func isCLI(command string) bool {
 // to start an agent through. The CLI's tests hold this to the commands it has.
 var CLICommands = []string{
 	"setup", "list", "ls", "read", "peek", "keys", "ask", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
-	"machines", "join", "init", "daemon", "leave", "linear", "slack", "deploy", "mods", "call", "update",
+	"machines", "join", "init", "daemon", "leave", "github", "linear", "slack", "deploy", "mods", "call", "update",
 	"style", "agent", "uninstall", "version", "mcp", "briefing", "help", "completion",
 }
 

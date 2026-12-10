@@ -1,0 +1,57 @@
+---
+title: "GitHub"
+description: "Give a persistent agent read access to selected GitHub repositories."
+icon: "github"
+---
+
+An org owner connects GitHub once. In **Connections → GitHub**, choose **Install GitHub App** or expand **Use a Fine-Grained Token Instead**. From a terminal run `cdrop github install`. Use `cdrop github install --token` to choose a fine-grained PAT on any server. The CLI reads it from a hidden prompt, standard input, or `CDROP_GITHUB_PAT`. The server seals the PAT before saving it.
+
+### Attach repositories
+
+```sh
+cdrop agent create reviewer --repos octo/docs,octo/site
+cdrop agent edit reviewer --repos all
+cdrop agent edit reviewer --repos none
+```
+
+In the Console, open **Persistent Agents → Permissions → GitHub Repositories**. Choose **Picked** for individual repositories. **Every Repository** follows the connected catalog, including repositories added later. Org owners manage org agents. Members manage their own personal agents.
+
+| Tool | What it reads |
+| --- | --- |
+| `github_list` | Pull requests, issues, commits or branches with filters |
+| `github_read_pr` | PR metadata, commits, changed files and patches, comments, reviews, review threads and checks |
+| `github_read_issue` | Issue details and comments |
+| `github_read_file` | File contents or directory entries at a ref |
+| `github_list_runs` | Actions runs for a branch, commit or run ID, with optional jobs |
+| `github_read_job_log` | The last 1–2000 log lines, up to 256 KiB |
+
+For PR details, request a `view` and pass the returned `cursor` to continue that view. Start again if the head changes. A PAT may lack permission to read private-repository checks. Actions run and job IDs can also be found through `github_list_runs` with `include_jobs`.
+
+Mods declare `can: ["github"]` and call `cd.github.list`, `readPr`, `readIssue`, `readFile`, `listRuns`, or `readJobLog` with the same input object as the corresponding tool. A call from a persistent agent uses its current repository grant, including when another Mod handles the call. A machine-initiated Mod can read the connected catalog.
+
+### Copies on an E2B computer
+
+With an App installation, first use of the computer in a turn prepares copies at `~/repos/<owner>/<repo>`. Git fetches branches into local remote-tracking refs and preserves working changes. After a fetch, merge the desired ref locally to update a working branch. Only the worker's Git download receives the temporary installation credential. The server requests read-only contents access, caches the credential for up to 45 minutes and refreshes it across turns. A PAT connection supports server-side tools only.
+
+GitHub accepts up to 500 named repositories per installation token. The server splits larger grants into batches of up to 500 repositories.
+
+Removing a grant stops future authenticated fetches. Files already copied into the sandbox remain there. The worker bounds checkout preparation so a slow or unavailable repository can be retried next turn.
+
+When a persistent agent with **Picked** repositories starts a local worktree, the target machine verifies the granted folder's live `github.com` origin. Update an older daemon with `cdrop update` to support this check. Selecting **None** clears the GitHub grant and returns local worktree starts to the machine's existing folder grants.
+
+### Self-host a GitHub App
+
+Register an App with read access to repository **Contents**, **Issues**, **Pull requests**, **Checks** and **Actions**, and organization **Members** read access to verify an installing org owner. Enable **Request user authorization (OAuth) during installation**. Set the callback URL to `https://YOUR-SERVER/v1/github/oauth`. Webhook delivery is unnecessary.
+
+Provide the server's token-sealing key and these server environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `CONTEXT_DROP_GITHUB_APP_SLUG` | The slug in the GitHub App installation URL |
+| `CONTEXT_DROP_GITHUB_APP_CLIENT_ID` | App client ID |
+| `CONTEXT_DROP_GITHUB_APP_CLIENT_SECRET` | App client secret |
+| `CONTEXT_DROP_GITHUB_APP_PRIVATE_KEY` | RSA private key, including PEM headers and newlines |
+
+The App credentials are separate from the server's GitHub sign-in settings. An installation for a personal account requires that account's owner. An organization installation requires an active GitHub organization owner. The callback verifies the installation and discards the temporary user authorization token.
+
+For a PAT connection, select the resource owner and repositories when creating the token on GitHub. Grant read access to contents, issues, pull requests and Actions. `cdrop github status` reports the connection. Disconnect from the Connections card or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub to revoke issued credentials.

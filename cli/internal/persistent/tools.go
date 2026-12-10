@@ -96,6 +96,13 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	server := func(path string, body, out any) error { return e.server(ctx, auth, org, path, body, out) }
 	// What it sends names it by its session; the server puts its machine in front.
 	me := ch.session(org)
+	if strings.HasPrefix(in.Tool, "github_") {
+		var res json.RawMessage
+		if err := server("github/"+strings.TrimPrefix(in.Tool, "github_"), in.Args, &res); err != nil {
+			return "", err
+		}
+		return pretty(res), nil
+	}
 	switch in.Tool {
 	case "list_agents", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
 		caller := e.toolCaller(org, ch)

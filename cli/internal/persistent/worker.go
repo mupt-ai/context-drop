@@ -9,12 +9,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -68,9 +70,10 @@ type turnRequest struct {
 // computerSpec is the E2B account a persistent agent's computer is in, and the template it is made from (empty for
 // E2B's base image), or why the server has no key for it.
 type computerSpec struct {
-	Key      string `json:"key,omitempty"`
-	Template string `json:"template,omitempty"`
-	Error    string `json:"error,omitempty"`
+	GitHub   []github.Clone `json:"github,omitempty"`
+	Key      string         `json:"key,omitempty"`
+	Template string         `json:"template,omitempty"`
+	Error    string         `json:"error,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.
@@ -245,6 +248,10 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return err.Error(), nil
 	}
+	connected, _ := r.e.GitHub.Connected(r.org)
+	if !connected {
+		tools = stripGitHub(tools)
+	}
 	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(tools)}
 	// An app's message never fetches files from Slack.
@@ -261,6 +268,16 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 		req.Computer = &computerSpec{Key: e2b, Template: r.e.E2BTemplate}
 		if err != nil {
 			req.Computer = &computerSpec{Error: err.Error()}
+		} else if connected && j.API == nil && len(st.Repos) > 0 && slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) }) {
+			timed, cancel := context.WithTimeout(ctx, 15*time.Second)
+			clone, err := r.e.GitHub.Clone(timed, r.org, st.workerKey(), st.Repos)
+			cancel()
+			if err == nil && clone != nil {
+				req.Computer.GitHub = clone
+				req.System = systemPrompt(r.org, st, true)
+			} else if err != nil {
+				r.e.host.Log().Warn("GitHub clone unavailable", "org", r.org, "agent", st.Name, "err", err)
+			}
 		}
 	}
 	var res struct {

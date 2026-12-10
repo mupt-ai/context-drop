@@ -34,10 +34,10 @@ func Command(env extensions.CLI) *cobra.Command {
 
 // flags are the settings `create` and `edit` take.
 type flags struct {
-	key, provider, model, baseURL, e2bKey string
-	machines, channels, allow, deny       []string
-	people, prompt, promptFile            string
-	front                                 bool
+	key, provider, model, baseURL, e2bKey  string
+	machines, repos, channels, allow, deny []string
+	people, prompt, promptFile             string
+	front                                  bool
 }
 
 func (f *flags) add(cmd *cobra.Command, edit bool) {
@@ -46,6 +46,7 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
+	fs.StringSliceVar(&f.repos, "repos", nil, "GitHub repositories it reads: owner/repo names, all, or none")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
 	fs.StringVar(&f.people, "people", "", "who it messages directly and hears from: owner (only you) or org (anyone) (default: owner for --personal, else org)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "Slack channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
@@ -67,7 +68,10 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settings, error) {
 	fs := cmd.Flags()
 	in := Settings{Name: name, Key: strings.TrimSpace(f.key), E2BKey: strings.TrimSpace(f.e2bKey), People: f.people,
-		Model: Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}, Allow: f.allow, Deny: f.deny}
+		Model: Model{Provider: f.provider, Model: f.model, BaseURL: f.baseURL}, Repos: f.repos, Allow: f.allow, Deny: f.deny}
+	if fs.Changed("repos") && len(f.repos) == 0 {
+		return in, errors.New("give --repos owner/repo, all or none")
+	}
 	if fs.Changed("machines") {
 		in.Machines = f.machines
 		if len(in.Machines) == 1 && in.Machines[0] == "all" {
@@ -478,6 +482,13 @@ func describe(w io.Writer, st Status, starts string) {
 		{"channels", channels},
 		{"computer", computer},
 		{"tools", strings.Join(st.Tools, ", ")},
+	}
+	if len(st.Repos) > 0 {
+		names := strings.Join(st.Repos, ", ")
+		if names == All {
+			names = "all"
+		}
+		rows = append(rows, [2]string{"repositories", names})
 	}
 	if len(st.Denied) > 0 {
 		rows = append(rows, [2]string{"taken away", strings.Join(st.Denied, ", ")})

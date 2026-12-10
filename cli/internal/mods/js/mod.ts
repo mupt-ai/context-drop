@@ -3,7 +3,7 @@
 //   import { mod, z } from "@contextdrop/mod"
 //   export default mod({ name, description, input, can, run(input, cd) { ... } })
 
-export type Capability = "list" | "read" | "send" | "call" | "kv" | "slack" | "linear"
+export type Capability = "list" | "read" | "send" | "call" | "kv" | "slack" | "linear" | "github"
 
 export type SlackMessage = {
   ts: string
@@ -35,6 +35,17 @@ export type ContextDrop = {
     api(method: string, args?: Record<string, unknown>): Promise<Record<string, unknown>>
     // Messages in "#channel", "@person" (their DM with the app), or a "slack:CHANNEL/TS" thread, oldest first.
     read(target: string, options?: { limit?: number; oldest?: string }): Promise<{ channel: string; messages: SlackMessage[] }>
+  }
+  github: {
+    list(input: {
+      repo: string; kind: "prs" | "issues" | "commits" | "branches"; state?: string; head?: string
+      base?: string; label?: string; ref?: string; prefix?: string; limit?: number
+    }): Promise<Record<string, unknown>[]>
+    readPr(input: { repo: string; pr: number; view?: string; cursor?: string }): Promise<Record<string, unknown> & { head_sha: string; cursor?: string }>
+    readIssue(input: { repo: string; issue: number }): Promise<Record<string, unknown>>
+    readFile(input: { repo: string; path: string; ref?: string }): Promise<{ path: string; sha: string; content: string } | Record<string, unknown>[]>
+    listRuns(input: { repo: string; ref?: string; run_id?: number; include_jobs?: boolean }): Promise<Record<string, unknown>[]>
+    readJobLog(input: { repo: string; job_id: number; tail?: number }): Promise<{ job_id: number; text: string; byte_truncated: boolean }>
   }
   // The org's Linear workspace (needs "linear" in can).
   linear: {
