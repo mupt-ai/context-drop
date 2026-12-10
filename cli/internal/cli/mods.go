@@ -121,8 +121,14 @@ func callMod(cmd *cobra.Command, name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	c := pool.Client{Membership: m}
+	c := orgClient(cmd, m)
 	if slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "--help" }) {
+		if _, _, found, err := findMod(cmd.Context(), c, name); err == nil && found {
+			return modHelp(cmd, c, name)
+		}
+		if ext, found, err := findExtension(cmd.Context(), c, name); err == nil && found && len(ext.Commands) > 0 {
+			return runDeclarativeExtensionCommand(cmd, c, ext, args)
+		}
 		return modHelp(cmd, c, name)
 	}
 	_, schema, found, err := findMod(cmd.Context(), c, name)
@@ -130,6 +136,9 @@ func callMod(cmd *cobra.Command, name string, args []string) error {
 		return err
 	}
 	if !found {
+		if ext, extFound, extErr := findExtension(cmd.Context(), c, name); extErr == nil && extFound && len(ext.Commands) > 0 {
+			return runDeclarativeExtensionCommand(cmd, c, ext, args)
+		}
 		return fmt.Errorf("unknown command or mod %q; `cdrop mods` lists the org's mods", name)
 	}
 	input, raw, err := modInput(schema, args)

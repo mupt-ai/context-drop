@@ -54,10 +54,10 @@ func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
 	}
 }
 
-// extensionCommands are `cdrop slack`, `cdrop linear`, and the like.
+// extensionCommands are `cdrop slack`, `cdrop linear`, `cdrop github`, and `cdrop extension`.
 func extensionCommands() []*cobra.Command {
 	env := extensionCLI()
-	return []*cobra.Command{slack.Command(env), linear.Command(env), github.Command(env)}
+	return []*cobra.Command{slack.Command(env), linear.Command(env), github.Command(env), newExtensionCommand()}
 }
 
 // sendToPeople sends to a person-facing target through the extension that owns it.
