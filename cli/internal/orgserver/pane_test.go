@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -101,5 +102,27 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 	defer local.mu.Unlock()
 	if len(local.pressed) != 2 || local.pressed[0].Origin.Machine != "desk" || local.pressed[1].Origin.Agent != me {
 		t.Fatalf("pressed: %+v", local.pressed)
+	}
+}
+
+func TestKeysOnlyGrantCannotListSessions(t *testing.T) {
+	o := staffedOrg(t)
+	ops := o.create(t, o.c, persistent.Settings{Name: "ops", Deny: []string{"start_agent", "stop_agent"}})
+	const id = "box/cc-00000001"
+	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Role: pool.RoleMain, Status: "idle"}}}}
+	o.joinAs("box", pool.Shared{Machine: "box", Local: box, All: true, AllowStart: []string{ops}})
+	waitFor(t, "the shared agent", func() bool {
+		for _, a := range o.server.agents("acme") {
+			if a.ID == id {
+				return true
+			}
+		}
+		return false
+	})
+	tell(t, o.c, ops, `call send_keys {"id":"box/cc-00000001","key":"escape"}`)
+	said(t, o.c, ops, "Sent escape to "+id)
+	tell(t, o.c, ops, "sessions on box")
+	if got := said(t, o.c, ops, "tool list_sessions:"); !strings.Contains(got, "ops cannot start or stop agents") {
+		t.Fatalf("keys-only list_sessions: %q", got)
 	}
 }

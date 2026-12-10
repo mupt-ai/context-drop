@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -279,25 +280,30 @@ func TestSettleWaitsForPiSessionFileID(t *testing.T) {
 }
 
 func TestLaunchKeepsStartupErrorAfterPaneExits(t *testing.T) {
-	h := newFakeHost(t)
-	reads := 0
-	h.respond = func(args []string) ([]byte, error) {
-		switch args[1] {
-		case "new-window":
-			return []byte("%5"), nil
-		case "capture-pane":
-			reads++
-			if reads == 1 {
-				return []byte("unsupported model"), nil
+	synctest.Test(t, func(t *testing.T) {
+		h := newFakeHost(t)
+		const interval = time.Second
+		var opened time.Time
+		closedReads := 0
+		h.respond = func(args []string) ([]byte, error) {
+			switch args[1] {
+			case "new-window":
+				opened = time.Now()
+				return []byte("%5"), nil
+			case "capture-pane":
+				if time.Since(opened) < interval {
+					return []byte("unsupported model"), nil
+				}
+				closedReads++
+				return nil, fmt.Errorf("pane %%5 closed")
 			}
-			return nil, fmt.Errorf("pane %%5 closed")
+			return nil, nil
 		}
-		return nil, nil
-	}
-	res, err := Launch(t.Context(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: Claude, Mux: MuxTmux, Dir: t.TempDir(), Name: "Test", Timeout: 50 * time.Millisecond, Interval: time.Millisecond,
+		res, err := Launch(t.Context(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
+			Kind: Claude, Mux: MuxTmux, Dir: t.TempDir(), Name: "Test", Timeout: 2 * interval, Interval: interval,
+		})
+		if err != nil || closedReads == 0 || res.Status != LaunchNotRegistered || res.Screen != "unsupported model" {
+			t.Fatalf("reads after exit=%d res=%+v err=%v", closedReads, res, err)
+		}
 	})
-	if err != nil || reads < 2 || res.Status != LaunchNotRegistered || res.Screen != "unsupported model" {
-		t.Fatalf("reads=%d res=%+v err=%v", reads, res, err)
-	}
 }

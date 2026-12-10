@@ -234,6 +234,13 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
 	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, Title(opts.Kind, opts.Dir, opts.Name), argv)
 	res.Pane = res.Location.Pane
+	// A startup error may disappear with the pane before the first registration poll.
+	var lastScreen string
+	if err == nil && opts.Timeout > 0 {
+		if screen, captureErr := mux.capture(ctx, env, res.Location, firstRunLines); captureErr == nil {
+			lastScreen = screen
+		}
+	}
 	if err != nil && opts.At.Session != "" && res.Pane == "" {
 		err = noSuchSession(ctx, env, mux, opts.Mux, opts.At.Session, err)
 	}
@@ -266,7 +273,6 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	dir := canonicalDir(opts.Dir)
 	deadline := time.Now().Add(opts.Timeout)
 	reported, keys := "", 0
-	var lastScreen string // a startup error may disappear with its pane before the timeout
 	for {
 		select {
 		case <-ctx.Done():
