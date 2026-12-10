@@ -188,7 +188,8 @@ func rexFind(ctx context.Context, env *Env, block string) (Location, bool) {
 		return Location{}, false
 	}
 	for _, s := range sessions.Sessions {
-		for _, b := range rexBlocks(ctx, env, s.SessionID) {
+		blocks, _ := rexBlocks(ctx, env, s.SessionID)
+		for _, b := range blocks {
 			if b.BlockID == block {
 				return Location{Mux: MuxRex, Session: firstNonEmpty(s.Label, s.SessionID), Window: b.WindowID, Pane: b.BlockID, scope: s.SessionID}, true
 			}
@@ -210,19 +211,63 @@ type rexBlock struct {
 	WindowID string `json:"window_id"`
 }
 
-func rexBlocks(ctx context.Context, env *Env, session string) []rexBlock {
+// rexBlocks lists a session's blocks, and whether rex answered.
+func rexBlocks(ctx context.Context, env *Env, session string) ([]rexBlock, bool) {
 	out, err := env.Run(ctx, nil, env.rexBin(), "--autostart=false", "--timeout=3s", "block", "ls", "-s", session, "--json")
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var list struct {
 		Blocks []rexBlock `json:"blocks"`
 	}
-	_ = json.Unmarshal(out, &list)
-	return list.Blocks
+	if json.Unmarshal(out, &list) != nil {
+		return nil, false
+	}
+	return list.Blocks, true
+}
+
+// rexRunsIn asks rex what the pane at runs now, and fails unless pid is still the process the scan
+// found (the same start time) and is that pane's process or runs under it, read from the process
+// table as it is now: the scan's may be from before the agent ended. A process stays in its pane, and
+// rex never gives a closed block's ID to another, so this fails only when the agent has ended or what
+// placed it there was wrong.
+func rexRunsIn(ctx context.Context, env *Env, at Location, pid int) error {
+	raw, err := env.Run(ctx, nil, env.rexBin(), append(rexScope([]string{"--autostart=false", "--timeout=3s", "block", "call", "process"}, at.scope), "-b", at.Pane)...)
+	if err != nil {
+		return fmt.Errorf("checking %s before typing into it: %w", at.describe(), err)
+	}
+	var info struct {
+		Child      struct{ PID int } `json:"child"`
+		Foreground struct{ PID int } `json:"foreground"`
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return fmt.Errorf("checking %s before typing into it: %w", at.describe(), err)
+	}
+	procs, err := env.FreshProcs(ctx)
+	if err != nil {
+		return fmt.Errorf("checking %s before typing into it: %w", at.describe(), err)
+	}
+	found, _ := env.Procs(ctx)
+	if now, ok := procs[pid]; !ok || (!found[pid].Start.IsZero() && !now.Start.Equal(found[pid].Start)) {
+		return fmt.Errorf("process %d has ended; typed nothing into %s", pid, at.describe())
+	}
+	for seen := 0; pid > 1 && seen < 64; seen++ {
+		if pid == info.Child.PID || pid == info.Foreground.PID {
+			return nil
+		}
+		p, ok := procs[pid]
+		if !ok {
+			break
+		}
+		pid = p.PPID
+	}
+	return fmt.Errorf("the agent no longer runs in %s; typed nothing", at.describe())
 }
 
 func (rexMux) locate(ctx context.Context, env *Env, pid int, _ string) (Location, bool) {
+	if env.Panes != nil {
+		return env.Panes.locate(ctx, env, pid)
+	}
 	return ancestorPane(ctx, env, pid, env.rexPanes(ctx))
 }
 
@@ -240,10 +285,16 @@ func (e *Env) rexPanes(ctx context.Context) map[int]Location {
 		if json.Unmarshal(out, &sessions) != nil {
 			return
 		}
+		e.rexRead, e.rexWhole, e.rexMissed = true, true, map[string]bool{}
 		for _, s := range sessions.Sessions {
-			for _, b := range rexBlocks(ctx, e, s.SessionID) {
+			blocks, ok := rexBlocks(ctx, e, s.SessionID)
+			if !ok {
+				e.rexWhole, e.rexMissed[s.SessionID] = false, true
+			}
+			for _, b := range blocks {
 				raw, err := e.Run(ctx, nil, rex, "--autostart=false", "--timeout=3s", "block", "call", "process", "-s", s.SessionID, "-b", b.BlockID)
 				if err != nil {
+					e.rexWhole, e.rexMissed[b.BlockID] = false, true
 					continue
 				}
 				var info struct {
@@ -251,6 +302,7 @@ func (e *Env) rexPanes(ctx context.Context) map[int]Location {
 					Foreground struct{ PID int } `json:"foreground"`
 				}
 				if json.Unmarshal(raw, &info) != nil {
+					e.rexWhole, e.rexMissed[b.BlockID] = false, true
 					continue
 				}
 				loc := Location{Mux: MuxRex, Session: firstNonEmpty(s.Label, s.SessionID), Window: b.WindowID, Pane: b.BlockID, Label: b.Label,

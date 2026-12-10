@@ -39,6 +39,9 @@ type Machine struct {
 	// Scans, when set, shares scans among everything that asks for one (the daemon's). Nil scans for
 	// each.
 	Scans *Scans
+	// Panes, when set, keeps rex's panes from one scan to the next (agents.PaneCache), for a machine
+	// that scans every few seconds (the daemon's). Typing into a pane checks it with rex first.
+	Panes *agents.PaneCache
 }
 
 func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, agents.Index, error) {
@@ -53,6 +56,7 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 	if err != nil {
 		return nil, nil, agents.Index{}, err
 	}
+	env.Panes = m.Panes
 	ps := providers()
 	return env, ps, agents.Discover(ctx, env, ps), nil
 }

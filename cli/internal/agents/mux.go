@@ -298,11 +298,14 @@ func locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 // Locate fills in the Location of every session whose process runs in a
 // tmux, herdr, or rex pane, whether or not Context Drop started it.
 func Locate(ctx context.Context, env *Env, sessions []Session) {
-	// Read the three multiplexers at once; each caches its panes on env.
+	// Read the three multiplexers at once; each caches its panes on env. Rex's panes are read
+	// only when env.Panes cannot place an agent.
 	var wg sync.WaitGroup
 	wg.Go(func() { env.tmuxPanes(ctx) })
 	wg.Go(func() { env.herdrPanes(ctx) })
-	wg.Go(func() { env.rexPanes(ctx) })
+	if env.Panes == nil {
+		wg.Go(func() { env.rexPanes(ctx) })
+	}
 	wg.Wait()
 	found := map[int]*Location{}
 	for i := range sessions {
@@ -353,6 +356,13 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	m, err := muxFor(s.Location.Mux)
 	if err != nil {
 		return err
+	}
+	if s.Location.Mux == MuxRex && s.PID > 0 {
+		// Where s runs may come from an earlier scan (PaneCache, a shared scan): ask rex about that
+		// pane before typing into it.
+		if err := rexRunsIn(ctx, env, *s.Location, s.PID); err != nil {
+			return err
+		}
 	}
 	if err := m.submit(ctx, env, *s.Location, text); err != nil {
 		return err
