@@ -201,7 +201,7 @@ failing an hour on) is not, until someone writes to the session again.
   (HTTP or SSE, with headers) added in its web UI at Customize > MCPs, for yourself or the whole org (an
   admin, "Manage MCP Servers"). Added once for the org, every Devin session would have the tools. The org
   server's `/mcp` endpoint, which answers such a client with the shared tool layer and its access levels,
-  is **not on main**: it is PR #192. The v3 session-create API has no per-session MCP option that I could
+  is **not on main**: it was PR #192, closed unmerged. The v3 session-create API has no per-session MCP option that I could
   find, and `devin acp --cloud` reports no HTTP MCP support in `session/new`. One credential would serve
   every session, so they would share an access level and could not each be told apart.
 - **Slack bots for Devin sessions.** A persistent agent's bot routes to sessions by ID, so it should reach a
