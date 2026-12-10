@@ -23,6 +23,7 @@ type consoleAgent struct {
 	CanRemove  bool                     `json:"can_remove"`
 	CanMessage bool                     `json:"can_message"`
 	Sources    []extensions.AgentSource `json:"sources"`
+	Photo      string                   `json:"photo"`
 }
 
 // staffedLab is the lab with Slack and persistent agents on its server, a machine of Ada's and one of
@@ -331,8 +332,13 @@ func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T
 // the folders it starts agents in there, which the machine says when asked. A machine that lets its
 // owner's machines lets its owner's own agent, and nobody else's; persistent agents' own are not listed.
 func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
-	l, _, _, _, _ := staffedLab(t)
+	l, _, _, laptop, _ := staffedLab(t)
 	ctx, cancel := context.WithCancel(context.Background())
+	var list persistent.List
+	if err := laptop.Post(ctx, "agents/list", struct{}{}, &list); err != nil {
+		t.Fatal(err)
+	}
+	opsID := list.Agents[slices.IndexFunc(list.Agents, func(a persistent.Status) bool { return a.Name == "ops" })].Agent
 	t.Cleanup(cancel)
 	lets := func(b *browser, name string, shared []string, named map[string][]string, who ...string) {
 		t.Helper()
@@ -344,7 +350,7 @@ func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
 			Folders: func() []string { return shared }, StartIn: func(who string) []string { return named[who] }}
 		go pool.Daemon{Membership: m, Local: local, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
-	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{persistent.Machine("ops"): {"/src/app"}}, pool.StartMachine(persistent.Machine("ops")))
+	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{opsID: {"/src/app"}}, opsID)
 	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartMine)
 	machines := func(name string) map[string]extensions.AgentMachine {
 		t.Helper()
@@ -407,9 +413,9 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 	if code := say(l.bob, "ops", "what is deploying?"); code != http.StatusAccepted {
 		t.Fatalf("Bob messaging the org's agent: %d", code)
 	}
-	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "ops"), "what is deploying?") })
-	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, persistent.AgentID("lab", "bob"), "summarize my day") })
-	res, err := desk.Read(context.Background(), persistent.AgentID("lab", "bob"), pool.ReadOptions{})
+	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.Machine("ops"), "what is deploying?") })
+	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, persistent.Machine("bob"), "summarize my day") })
+	res, err := desk.Read(context.Background(), persistent.Machine("bob"), pool.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

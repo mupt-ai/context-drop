@@ -493,13 +493,51 @@ func TestIMessageAPersistentAgentAnswersWithItsTool(t *testing.T) {
 	// Ada is the laptop agent's contact, not ops's: her message goes to the laptop agent.
 	l.say(t, linqMsg{chat: "8f392755-6865-4b18-880a-227f9d8b4503", from: linqAda, text: "hi"})
 	l.heard(t, 1)
+
+	// Removed and made again under its name, ops is another agent. Nobody is allowed for a removed one, and
+	// Cara, allowed for the old one, reaches nobody, even were her contact kept; the name allows for the new one.
+	ctx := context.Background()
+	if err := l.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	dee := imessage.BindRequest{Op: "allow", Handle: "+14155550104", Name: "Dee", Persistent: "ops"}
+	if err := l.c.Post(ctx, "imessage/contacts", dee, nil); err == nil {
+		t.Fatal("allowed someone for a removed persistent agent")
+	}
+	var fresh persistent.Status
+	if err := l.c.Post(ctx, "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, &fresh); err != nil || fresh.Agent == st.Agent {
+		t.Fatalf("making ops again: %v, it is %s, was %s", err, fresh.Agent, st.Agent)
+	}
+	var raw map[string]any
+	if err := l.server.store.UpdateExtension(ctx, imessage.Name, "acme", &raw, func() error {
+		kept, _ := raw["contacts"].([]any)
+		raw["contacts"] = append(kept, map[string]any{"ref": "kept", "handle": cara, "name": "Cara", "agent": st.Agent,
+			"opted_in": true, "by": "laptop", "at": time.Unix(l.now.Load(), 0).UTC()})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the new ops among the org's agents", func() bool {
+		return slices.ContainsFunc(l.server.agents("acme"), func(a pool.Agent) bool { return a.ID == fresh.Agent && a.Status != pool.StatusOffline })
+	})
+	l.say(t, linqMsg{chat: linqDM, from: cara, text: "still there?"})
+	if holdsText(t, l.c, fresh.Agent, "still there?") || len(l.linq.sent()) != 1 {
+		t.Fatalf("the new ops heard the old one's contact; Linq got %+v", l.linq.sent())
+	}
+	if err := l.c.Post(ctx, "imessage/contacts", dee, nil); err != nil {
+		t.Fatal(err)
+	}
+	var now imessage.Status
+	if err := l.c.Post(ctx, "imessage/status", struct{}{}, &now); err != nil ||
+		!slices.ContainsFunc(now.Contacts, func(k imessage.Contact) bool { return k.Name == "Dee" && k.Agent == fresh.Agent }) {
+		t.Fatalf("Dee, allowed for ops: %+v %v, want her for %s", now.Contacts, err, fresh.Agent)
+	}
 }
 
 // An agent's Messaging tab lists who reaches it on iMessage, to whoever may change the agent: each by a
 // name and no more of their number than its end, under the org's line in full. An owner allows a person
-// there by phone number, never one
-// that reaches another agent; whoever may change the agent takes one back. An agent that is removed takes
-// its contacts with it.
+// there by phone number, never one that reaches another agent; whoever may change the agent takes one back.
+// An agent that is removed takes its contacts with it.
 func TestIMessageContactsAreAllowedAndRevokedOnAnAgentsMessagingTab(t *testing.T) {
 	linq := &fakeLinq{}
 	api := httptest.NewServer(linq)

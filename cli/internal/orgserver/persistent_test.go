@@ -56,6 +56,8 @@ type workerTurn struct {
 	Agent, Text, Key string
 	Model            workerModel
 	Images           []workerImage
+	// Token is the credential the worker reaches the server with, as the persistent agent.
+	Token string
 }
 
 // workerImage is an image a message came with, as the server gave it to the worker.
@@ -232,7 +234,7 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		f.turns = append(f.turns, workerTurn{Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images})
+		f.turns = append(f.turns, workerTurn{Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token})
 		f.mu.Unlock()
 		failed, code, err := f.turn(r.Context(), log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
 		switch {
@@ -447,7 +449,7 @@ func (o *staffed) create(t *testing.T, c pool.Client, in persistent.Settings) st
 	if err := c.Post(context.Background(), "agents/create", in, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Agent != persistent.AgentID("acme", in.Name) {
+	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != persistent.Machine(in.Name) {
 		t.Fatalf("made, the status is %+v", st)
 	}
 	waitFor(t, "the persistent agent among the org's agents", func() bool {
@@ -777,13 +779,16 @@ func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t 
 		defer worker.mu.Unlock()
 		return slices.Clone(worker.killed)
 	}
+	// The worker finds its computer by its name and session: one made again under the name finds none of its.
+	_, session, _ := pool.SplitID(front)
+	its := "ops/" + session
 	// Made with none of the org's own, it is in the server's account.
 	ran("run: echo one", "tool bash: ran echo one in e2b-server-key")
 	// Moved to the org's own account, the one in the server's is thrown away.
 	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := killed(); !slices.Equal(got, []string{"ops in e2b-server-key"}) {
+	if got := killed(); !slices.Equal(got, []string{its + " in e2b-server-key"}) {
 		t.Fatalf("moving its computer threw away %v, want the one in the server's account", got)
 	}
 	ran("run: echo two", "tool bash: ran echo two in e2b-org-key")
@@ -796,7 +801,7 @@ func TestAPersistentAgentsComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t 
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := killed(); len(got) != 2 || got[1] != "ops in e2b-org-key" {
+	if got := killed(); len(got) != 2 || got[1] != its+" in e2b-org-key" {
 		t.Fatalf("removing the persistent agent threw away %v, want its computer too", got)
 	}
 	// It is not listed afterwards, not even as an offline agent.
@@ -1168,9 +1173,10 @@ func TestAMessageWaitsOutAWorkerThatIsDownAndIsAnsweredOnce(t *testing.T) {
 	waitFor(t, "the message to be answered once the worker is back", func() bool { return handledOnce(c, agent, "hold on") && waiting(c) == 0 })
 }
 
-// A persistent agent starts an agent on a machine that lets it, asking as the machine the server hosts it
-// on, and the machine starts it its own way. A machine that only lets its owner's machines refuses the
-// org's agent, and says how its owner lets it in; a machine the agent was not given is never asked.
+// A persistent agent starts an agent on a machine that lets it by its full ID, and the machine starts it its
+// own way. A machine that only lets its owner's machines refuses the org's agent, and says how its owner lets
+// it in, as does one that names its machine alone (agent-ops), which lets in only an agent its name made before
+// agents had sessions of their own; a machine the agent was not given is never asked.
 func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
@@ -1180,10 +1186,10 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 		o.joinAs(name, pool.Shared{Local: m, All: true, Machine: name, AllowStart: who, StartIn: func(string) []string { return []string{"/work"} }})
 		return m
 	}
-	desk, devbox := lets("desk", pool.StartMachine(persistent.Machine("ops"))), lets("devbox", pool.StartMine)
+	desk, devbox, attic := lets("desk", ops), lets("devbox", pool.StartMine), lets("attic", pool.StartMachine(persistent.Machine("ops")))
 	waitFor(t, "the machines to connect", func() bool {
 		list, err := o.c.Machines(ctx)
-		return err == nil && len(list) >= 3 && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
+		return err == nil && len(list) >= 4 && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
 	})
 	send := func(text string) {
 		t.Helper()
@@ -1198,6 +1204,10 @@ func TestAPersistentAgentStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	send("start claude on devbox as Fix The Build: fix the build")
 	if got := said(t, o.c, ops, "devbox does not let"); !strings.HasPrefix(got, "tool start_agent:") || !strings.Contains(got, "devbox does not let agent-ops start agents on it") || !strings.Contains(got, "cdrop agent start-here ops") {
 		t.Fatalf("a machine that lets only its owner's machines said %q, want it refused with how to let ops in", got)
+	}
+	send("start claude on attic as Fix The Build: fix the build")
+	if got := said(t, o.c, ops, "attic does not let"); !strings.Contains(got, "attic does not let agent-ops start agents on it") || attic.starts() != 0 {
+		t.Fatalf("a machine that names only the agent's machine said %q, want it refused", got)
 	}
 	send("start claude on desk as Fix Login Bug: fix the login bug")
 	waitFor(t, "the agent on desk", func() bool { return desk.starts() == 1 })
@@ -1258,9 +1268,9 @@ func TestAPersistentAgentStartsAnAgentThroughALauncher(t *testing.T) {
 	var mu sync.Mutex
 	letArgs := false
 	join := func(name string, local pool.Local) {
-		o.joinAs(name, pool.Shared{Local: local, All: true, Machine: name, AllowStart: []string{pool.StartMachine(persistent.Machine("ops"))},
+		o.joinAs(name, pool.Shared{Local: local, All: true, Machine: name, AllowStart: []string{ops},
 			StartIn:   func(string) []string { return []string{"/work"} },
-			StartArgs: func(string) bool { mu.Lock(); defer mu.Unlock(); return letArgs }})
+			StartArgs: func(who string) bool { mu.Lock(); defer mu.Unlock(); return letArgs && who == ops }})
 	}
 	desk := &startingMachine{fakeMachine: &fakeMachine{name: "desk"}}
 	join("desk", desk)
@@ -1329,7 +1339,7 @@ func TestAPersistentAgentStartsAnAgentThroughALauncher(t *testing.T) {
 	mu.Unlock()
 	answered := len(toolSaid())
 	call(`{` + base + `, "args": ["--name", "it's \"$HOME\"; rm -rf ~"]}`)
-	// Its answer too, so the next refusal isn't read off this start's late reply.
+	// Its answer too, or it could come in after the next call's count and be taken for that one's.
 	waitFor(t, "the agent started with arguments", func() bool { return desk.starts() == 2 && len(toolSaid()) > answered })
 	desk.mu.Lock()
 	got = desk.started[1]

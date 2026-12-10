@@ -232,7 +232,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			if m.Model == "" {
 				m.Model = "server-model"
 			}
-			st := Status{Name: in.Name, Agent: AgentID("acme", in.Name), Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
+			st := Status{Name: in.Name, Agent: Machine(in.Name) + "/pi-0a1b2c3d", Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
 			if strings.HasSuffix(r.URL.Path, "/create") {
 				a.list.Agents = append(a.list.Agents, st)
 			}
@@ -720,8 +720,11 @@ func TestTheOrgsSlackAppNameFitsSlack(t *testing.T) {
 	}
 }
 
+// opsID is the full ID of the persistent agent ops the stand-in server makes.
+const opsID = "agent-ops/pi-0a1b2c3d"
+
 // `agent create` asks whether the agent may start agents on the machine it is made from, and in which
-// folders. A yes puts it on that machine's list, as the machine the server hosts it on, with those folders,
+// folders. A yes puts it on that machine's list, by its full ID, with those folders,
 // once it is made. A no, an agent that was not given this machine, one without the tool, and a machine that
 // already lets it in leave both alone.
 func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
@@ -741,16 +744,16 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 		folders  []string
 	}{
 		{name: "yes, in this folder", machines: "Every machine in the org", answers: map[string][]any{asked: {"Yes, on laptop"}, where: {"This folder"}},
-			let: []string{"agent-ops"}, folders: []string{here}},
+			let: []string{opsID}, folders: []string{here}},
 		{name: "yes, in another folder", machines: "Every machine in the org",
-			answers: map[string][]any{asked: {"Yes, on laptop"}, where: {"Another folder"}, "Which Folder?": {other}}, let: []string{"agent-ops"}, folders: []string{other}},
+			answers: map[string][]any{asked: {"Yes, on laptop"}, where: {"Another folder"}, "Which Folder?": {other}}, let: []string{opsID}, folders: []string{other}},
 		{name: "yes, anywhere", machines: "Every machine in the org", answers: map[string][]any{asked: {"Yes, on laptop"}, where: {"Anywhere on laptop"}},
-			let: []string{"agent-ops"}, folders: []string{"/"}},
+			let: []string{opsID}, folders: []string{"/"}},
 		{name: "no", machines: "Every machine in the org", answers: map[string][]any{asked: {"No"}}},
 		{name: "another machine only", machines: "devbox"},
 		{name: "without the tool", machines: "Every machine in the org", args: []string{"--deny", "start_agent"}},
 		{name: "a machine that lets the org", machines: "Every machine in the org", already: []string{pool.StartOrg}},
-		{name: "said by flag, for this folder", machines: "Every machine in the org", args: []string{"--start-here"}, let: []string{"agent-ops"}, folders: []string{here}},
+		{name: "said by flag, for this folder", machines: "Every machine in the org", args: []string{"--start-here"}, let: []string{opsID}, folders: []string{here}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
@@ -773,8 +776,8 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 			if out, err := srv.run(t, s, append([]string{"create", "--no-bot"}, tc.args...)...); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			if !slices.Equal(let, tc.let) || !slices.Equal(srv.folders["agent-ops"], tc.folders) {
-				t.Fatalf("let %v start agents here in %v, want %v in %v", let, srv.folders["agent-ops"], tc.let, tc.folders)
+			if !slices.Equal(let, tc.let) || !slices.Equal(srv.folders[opsID], tc.folders) {
+				t.Fatalf("let %v start agents here in %v, want %v in %v", let, srv.folders[opsID], tc.let, tc.folders)
 			}
 			if _, was := s.options[asked]; was != (tc.answers != nil) {
 				t.Fatalf("the page was asked: %v", was)
@@ -786,13 +789,15 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 	}
 }
 
-// What `start-here` and `remove` say about a machine's list is what the list then does: the folders it
-// names are the agent's, an agent taken off by name that the list still lets in is said to be, a personal
-// agent is let in only on its person's machines, and a removed agent the list could not drop is said to
-// be still on it.
+// What `start-here` and `remove` say about a machine's list is what the list then does: the list names an
+// agent by its full ID, with its folders; one named by its machine alone, as lists did before agents had
+// sessions of their own, is let in only when it is the agent its name made, which keeps its folders; an agent
+// taken off by name that the list still lets in is said to be; a personal agent is let in only on its
+// person's machines; and a removed agent the list could not drop is said to be still on it.
 func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
-	ops := Status{Name: "ops", Tools: Tools, Machines: []string{All}}
-	sam := Status{Name: "sam", Personal: true, Owner: "Ada", Tools: Tools, Machines: []string{"mine"}}
+	const samID = "agent-sam/pi-0b1c2d3e"
+	ops := Status{Name: "ops", Agent: opsID, Tools: Tools, Machines: []string{All}}
+	sam := Status{Name: "sam", Agent: samID, Personal: true, Owner: "Ada", Tools: Tools, Machines: []string{"mine"}}
 	here, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -800,6 +805,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 	app := t.TempDir()
 	for _, tc := range []struct {
 		name    string
+		byName  bool // ops is the agent its name made
 		owner   string
 		fail    error
 		list    []string
@@ -809,40 +815,54 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 		after   []string
 		in      []string // the agent's folders afterwards
 		letArgs bool     // the agent may give the agents it starts arguments, before and after
+		byArgs  bool     // its machine's name may, as lists said before agents had sessions of their own
 		hasArgs bool
 	}{
-		{name: "the folder it is run in", args: []string{"start-here", "ops"}, says: "ops may start and stop agents on laptop, in ", after: []string{"agent-ops"}, in: []string{here}},
-		{name: "the folders named", args: []string{"start-here", "ops", app}, says: "ops may start and stop agents on laptop, in ", after: []string{"agent-ops"}, in: []string{app}},
-		{name: "the folders it has are kept", list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}}, args: []string{"start-here", "ops"},
-			says: "ops may start and stop agents on laptop, in ", after: []string{"agent-ops"}, in: []string{app}},
-		{name: "anywhere", args: []string{"start-here", "ops", "--anywhere"}, says: "ops may start and stop agents on laptop, in any folder", after: []string{"agent-ops"}, in: []string{"/"}},
+		{name: "the folder it is run in", args: []string{"start-here", "ops"}, says: "ops may start and stop agents on laptop, in ", after: []string{opsID}, in: []string{here}},
+		{name: "the folders named", args: []string{"start-here", "ops", app}, says: "ops may start and stop agents on laptop, in ", after: []string{opsID}, in: []string{app}},
+		{name: "the folders it has are kept", list: []string{opsID}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops"},
+			says: "ops may start and stop agents on laptop, in ", after: []string{opsID}, in: []string{app}},
+		{name: "the folders its name had are kept, for the agent its name made", byName: true, list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
+			args: []string{"start-here", "ops"}, says: "ops may start and stop agents on laptop, in ", after: []string{"agent-ops", opsID}, in: []string{app}},
+		{name: "the arguments its name was let give are kept, for the agent its name made", byName: true, byArgs: true, list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
+			args: []string{"start-here", "ops"}, says: "ops may start and stop agents on laptop, in ", after: []string{"agent-ops", opsID}, in: []string{app}, hasArgs: true},
+		{name: "arguments its name was let give, taken back", byName: true, byArgs: true, list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
+			args: []string{"start-here", "ops", "--no-args"}, says: "ops starts agents on laptop with no arguments of its own", after: []string{"agent-ops", opsID}, in: []string{app}},
+		{name: "a list naming its machine alone lets in only the agent its name made", list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}},
+			args: []string{"list"}, says: "no agents on laptop; let it with `cdrop agent start-here ops`", after: []string{"agent-ops"}},
+		{name: "anywhere", args: []string{"start-here", "ops", "--anywhere"}, says: "ops may start and stop agents on laptop, in any folder", after: []string{opsID}, in: []string{"/"}},
 		{name: "a folder that is not there", args: []string{"start-here", "ops", filepath.Join(app, "missing")}, says: "is not a folder on this machine"},
-		{name: "off, and the org is still let in", list: []string{"agent-ops", pool.StartOrg}, folders: map[string][]string{"agent-ops": {app}}, args: []string{"start-here", "ops", "--off"},
+		{name: "off, and the org is still let in", list: []string{opsID, pool.StartOrg}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops", "--off"},
 			says: "laptop lets anyone in the org start agents on it, which still lets ops in", after: []string{pool.StartOrg}},
-		{name: "off", list: []string{"agent-ops", pool.StartMine}, folders: map[string][]string{"agent-ops": {app}}, args: []string{"start-here", "ops", "--off"}, letArgs: true,
+		{name: "off", list: []string{"agent-ops", opsID, "agent-ops/pi-99999999", pool.StartMine}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops", "--off"}, letArgs: true,
 			says: "ops no longer starts or stops agents on laptop", after: []string{pool.StartMine}},
 		{name: "with arguments", args: []string{"start-here", "ops", app, "--args"}, says: "ops may give the agents it starts on laptop arguments of their own",
-			after: []string{"agent-ops"}, in: []string{app}, hasArgs: true},
-		{name: "arguments taken back, the folders kept", list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}}, letArgs: true, args: []string{"start-here", "ops", "--no-args"},
-			says: "ops starts agents on laptop with no arguments of its own", after: []string{"agent-ops"}, in: []string{app}},
-		{name: "arguments, and off", list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}}, letArgs: true, args: []string{"start-here", "ops", "--off", "--args"},
-			says: "use one of --args, --no-args, and --off", after: []string{"agent-ops"}, in: []string{app}, hasArgs: true},
-		{name: "off, on someone else's machine that lets its owner's", owner: "Bob", list: []string{"agent-sam", pool.StartMine}, args: []string{"start-here", "sam", "--off"},
+			after: []string{opsID}, in: []string{app}, hasArgs: true},
+		{name: "arguments taken back, the folders kept", list: []string{opsID}, folders: map[string][]string{opsID: {app}}, letArgs: true, args: []string{"start-here", "ops", "--no-args"},
+			says: "ops starts agents on laptop with no arguments of its own", after: []string{opsID}, in: []string{app}},
+		{name: "arguments, and off", list: []string{opsID}, folders: map[string][]string{opsID: {app}}, letArgs: true, args: []string{"start-here", "ops", "--off", "--args"},
+			says: "use one of --args, --no-args, and --off", after: []string{opsID}, in: []string{app}, hasArgs: true},
+		{name: "off, on someone else's machine that lets its owner's", owner: "Bob", list: []string{samID, pool.StartMine}, args: []string{"start-here", "sam", "--off"},
 			says: "sam no longer starts or stops agents on laptop", after: []string{pool.StartMine}},
-		{name: "off, on its person's machine that lets its owner's", owner: "Ada", list: []string{"agent-sam", pool.StartMine}, args: []string{"start-here", "sam", "--off"},
+		{name: "off, on its person's machine that lets its owner's", owner: "Ada", list: []string{samID, pool.StartMine}, args: []string{"start-here", "sam", "--off"},
 			says: "which still lets sam in", after: []string{pool.StartMine}},
 		{name: "a personal agent on someone else's machine", owner: "Bob", args: []string{"start-here", "sam"}, says: "sam was not given laptop"},
 		{name: "a personal agent on its person's machine", owner: "Ada", args: []string{"start-here", "sam", app},
-			says: "sam may start and stop agents on laptop", after: []string{"agent-sam"}, in: []string{app}},
-		{name: "a removed agent the list keeps", fail: errors.New("launchd said no"), list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}}, args: []string{"remove", "ops"},
-			says: "laptop still lets an agent named ops start agents on it: launchd said no", after: []string{"agent-ops"}, in: []string{app}},
-		{name: "a removed agent", list: []string{"agent-ops"}, folders: map[string][]string{"agent-ops": {app}}, args: []string{"remove", "ops"}, says: "laptop no longer lets ops start agents on it"},
+			says: "sam may start and stop agents on laptop", after: []string{samID}, in: []string{app}},
+		{name: "a removed agent the list keeps", fail: errors.New("launchd said no"), list: []string{opsID}, folders: map[string][]string{opsID: {app}}, args: []string{"remove", "ops"},
+			says: "laptop still lets an agent named ops start agents on it: launchd said no", after: []string{opsID}, in: []string{app}},
+		{name: "a removed agent", list: []string{"agent-ops", opsID}, folders: map[string][]string{opsID: {app}}, args: []string{"remove", "ops"}, says: "laptop no longer lets ops start agents on it"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ops := ops
+			ops.ByName = tc.byName
 			srv := newAgentsServer(t, List{Agents: []Status{ops, sam}})
 			srv.owner, srv.folders = tc.owner, maps.Clone(tc.folders)
 			if tc.letArgs {
-				srv.args = []string{"agent-" + tc.args[1]}
+				srv.args = []string{opsID}
+			}
+			if tc.byArgs {
+				srv.args = []string{"agent-ops"}
 			}
 			srv.keepsList(tc.fail, tc.list...)
 			out, err := srv.run(t, &script{}, tc.args...)
@@ -852,12 +872,18 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			if !strings.Contains(out, tc.says) {
 				t.Fatalf("it said %q, want %q", out, tc.says)
 			}
-			who := "agent-" + tc.args[1]
+			who := opsID
+			if len(tc.args) > 1 && tc.args[1] == "sam" {
+				who = samID
+			}
 			if !slices.Equal(srv.starters, tc.after) || !slices.Equal(srv.folders[who], tc.in) {
 				t.Fatalf("the list is %v and its folders %v, want %v and %v", srv.starters, srv.folders[who], tc.after, tc.in)
 			}
 			if has := slices.Contains(srv.args, who); has != tc.hasArgs {
 				t.Fatalf("it may give arguments: %v, want %v", has, tc.hasArgs)
+			}
+			if tc.byArgs && !tc.hasArgs && slices.Contains(srv.args, "agent-ops") {
+				t.Fatal("its machine's name may still give arguments")
 			}
 		})
 	}
@@ -867,9 +893,9 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 // the agent unless told otherwise, finishes one that was made and never approved, and renames or removes
 // the one it has. Nobody says the agent's name twice.
 func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
-	ops := Status{Name: "ops", Tools: Tools, Machines: []string{All}}
+	ops := Status{Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Tools: Tools, Machines: []string{All}}
 	its := func(installed bool) *bot {
-		return &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: installed, InstallURL: "https://slack.example/bot"}
+		return &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: installed, InstallURL: "https://slack.example/bot"}
 	}
 	for _, tc := range []struct {
 		name  string
@@ -884,13 +910,13 @@ func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
 		{name: "with another name in Slack", args: []string{"slack", "ops", "--as", "Operations"}, calls: []string{"bot Operations for ops"}, says: "Approve @Operations"},
 		{name: "made and never approved", bot: its(false), args: []string{"slack", "ops"}, calls: []string{"bot install ops"}, says: "https://slack.example/bot"},
 		{name: "already on Slack", bot: its(true), args: []string{"slack", "ops"}, says: "ops is on Slack as @ops"},
-		{name: "on Slack, made before bots could open files", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: true, Outdated: true, InstallURL: "https://slack.example/bot"},
+		{name: "on Slack, made before bots could open files", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: true, Outdated: true, InstallURL: "https://slack.example/bot"},
 			args: []string{"slack", "ops"}, calls: []string{"bot install ops"}, says: "Approve @ops again in Slack, so it can open the images people send ops"},
 		{name: "renamed", bot: its(true), args: []string{"slack", "ops", "--rename", "Ops2"}, calls: []string{"bot rename ops Ops2"}, says: "now @Ops2"},
 		{name: "removed", bot: its(true), args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "Deleted ops's Slack bot @ops"},
 		{name: "not removed", bot: its(true), kept: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "ops still has its Slack bot @ops"},
 		{name: "another name for a bot it has", bot: its(true), args: []string{"slack", "ops", "--as", "Operations"}, says: "--rename"},
-		{name: "archived", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: AgentID("acme", "ops"), Installed: true, Archived: true}, args: []string{"slack", "ops"},
+		{name: "archived", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: true, Archived: true}, args: []string{"slack", "ops"},
 			calls: []string{"bot restart ops"}, says: "delivers to ops again"},
 		{name: "removed, with a second bot", bot: its(true), more: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops", "bot delete Ops2"},
 			says: "Deleted ops's Slack bot @Ops2"},
@@ -902,7 +928,7 @@ func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
 			srv := newAgentsServer(t, List{Agents: []Status{ops}})
 			srv.slack, srv.bot, srv.botStuck, srv.botKept = &slackStatus{Configured: true, Installed: true, BotsReady: true, AppID: "A0ORG"}, tc.bot, true, tc.kept
 			if tc.more {
-				srv.moreBots = []bot{{AppID: "A0BOT2", Name: "Ops2", Agent: AgentID("acme", "ops"), Installed: true}}
+				srv.moreBots = []bot{{AppID: "A0BOT2", Name: "Ops2", Agent: "agent-ops/pi-0a1b2c3d", Installed: true}}
 			}
 			out, err := srv.run(t, &script{}, append(tc.args, "--no-open")...)
 			if err != nil {

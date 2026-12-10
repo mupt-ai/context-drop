@@ -39,6 +39,12 @@ type Origin struct {
 	SameOwner bool `json:"same_owner,omitempty"`
 	// Owner is the ID of the person who added the sending machine, if one did; set on a start.
 	Owner string `json:"owner,omitempty"`
+	// Agent is the full ID of the persistent agent that asks, set on a start: a machine's list lets it in by
+	// that ID, which is that one agent's alone. ByName is set for one made before each had a session of its
+	// own, the one its name made: a list that names its machine alone (agent-ops) lets it in too, and lets in
+	// no persistent agent made since.
+	Agent  string `json:"agent,omitempty"`
+	ByName bool   `json:"by_name,omitempty"`
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.

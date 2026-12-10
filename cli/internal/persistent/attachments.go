@@ -45,7 +45,7 @@ func (r *runner) attached(ctx context.Context, j job) (images []imageSpec, notes
 		failed := func(why string) {
 			notes = append(notes, fmt.Sprintf("[A file it came with could not be opened: %s (%s). Ask them for what you need from it as text.]", name, why))
 		}
-		f, err := r.e.host.Attachment(ctx, r.org, AgentID(r.org, r.name), a)
+		f, err := r.e.host.Attachment(ctx, r.org, r.id(), a)
 		switch {
 		case err != nil:
 			failed(err.Error())

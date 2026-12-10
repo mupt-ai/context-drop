@@ -100,7 +100,7 @@ var builtinTools = []map[string]any{
 			"kind":    map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"}}}},
 	{"name": "read", "description": "Read an agent's transcript (its current context run by default): its prompts and replies in full, and the tool calls between them a line each. Use after= the cursor of a previous read to get only newer entries.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
-			"id":    map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d"},
+			"id":    map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d or agent-ops"},
 			"last":  map[string]any{"type": "number", "description": "only the last N messages, with the tool calls among and after them"},
 			"all":   map[string]any{"type": "boolean", "description": "every run, not just the current one"},
 			"after": map[string]any{"type": "string", "description": "only entries newer than this cursor"}}}},
@@ -158,7 +158,7 @@ var builtinTools = []map[string]any{
 			"oldest": map[string]any{"type": "string", "description": "only messages after this Slack timestamp"}}}},
 	{"name": "ask", "description": "Ask an agent a question and get the answer from a copy of it; the agent itself is not interrupted and never sees the question. Use it for what the agent knows or has done; use send for anything it must agree to or act on.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "question"}, "properties": map[string]any{
-			"id":       map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d"},
+			"id":       map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d or agent-ops"},
 			"question": map[string]any{"type": "string", "description": "the whole question"}}}},
 	{"name": "start", "description": "Start a new agent session in a terminal multiplexer, here or on another machine in the org, and get its ID to read, ask, send to, and stop. " +
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and how to report back (your ID, for send). " +
@@ -176,7 +176,7 @@ var builtinTools = []map[string]any{
 	{"name": "stop", "description": "Stop an agent, on this machine or by its org ID on another that lets this one start agents there. Stop the agents you started once their work is done; leave anyone else's alone unless your user asks. " +
 		"One that is working or blocked, and your own session, are refused unless force is set.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
-			"id":    map[string]any{"type": "string", "description": "agent ID, like cc-1a2b3c4d or laptop/cc-1a2b3c4d"},
+			"id":    map[string]any{"type": "string", "description": "agent ID, like cc-1a2b3c4d, laptop/cc-1a2b3c4d or agent-ops"},
 			"force": map[string]any{"type": "boolean", "description": "stop it even while it is working or blocked"}}}},
 	{"name": "machines", "description": "List the org's machines: whether each is online, how many agents it shares, whose messages it accepts, and whether it accepts starts from here (start with machine=). " +
 		"With machine=, list instead the sessions of the multiplexer that machine starts agents in, for start's session, and where an agent opens when none is named.",
@@ -195,7 +195,7 @@ var builtinTools = []map[string]any{
 // places it can reach people: it advertises the targets of those the org has.
 func sendTool(slack, linear bool) map[string]any {
 	about := "Send a message to an agent"
-	id := "agent ID, like laptop/cc-1a2b3c4d"
+	id := "agent ID, like laptop/cc-1a2b3c4d or agent-ops"
 	text := "the whole message"
 	if slack || linear {
 		var places []string

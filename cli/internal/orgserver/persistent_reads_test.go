@@ -16,7 +16,7 @@ import (
 func TestAPersonalPersistentAgentIsReadOnlyByItsPerson(t *testing.T) {
 	l, _, _, laptop, desk := staffedLab(t)
 	ctx := context.Background()
-	bob, ops := persistent.AgentID("lab", "bob"), persistent.AgentID("lab", "ops")
+	bob, ops := persistent.Machine("bob"), persistent.Machine("ops")
 	if _, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: bob}, Text: "placeholder note"}); err != nil {
 		t.Fatal(err)
 	}

@@ -186,7 +186,7 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	none := slackTS(2)
 	event("E2", "remove watch, the deploy is failing", none)
 	waitFor(t, "watch to be removed", func() bool {
-		return !slices.ContainsFunc(o.server.agents("acme"), func(a pool.Agent) bool { return a.ID == persistent.AgentID("acme", "watch") })
+		return !slices.ContainsFunc(o.server.agents("acme"), func(a pool.Agent) bool { return a.Machine == persistent.Machine("watch") })
 	})
 	time.Sleep(3 * readSlow)
 	if got := append(o.slack.reactions("add", none), o.slack.reactions("remove", none)...); len(got) != 0 {

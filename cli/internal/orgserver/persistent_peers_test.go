@@ -57,8 +57,8 @@ func holds(t *testing.T, c pool.Client, agent, text string) bool {
 	return false
 }
 
-// Ada's own agent, kept to her machines, messages the org's agent by its ID. Its answer does not reach Ada's
-// agent, which hears only Ada: nothing yet binds an answer to the message it answers.
+// Ada's own agent, kept to her machines, messages the org's agent by its ID, agent-ops as its full one. Its
+// answer does not reach Ada's agent, which hears only Ada: nothing yet binds an answer to the message it answers.
 func TestAPersonalPersistentAgentMessagesTheOrgsPersistentAgent(t *testing.T) {
 	o := staffedOrg(t)
 	o.people(t)
@@ -73,6 +73,10 @@ func TestAPersonalPersistentAgentMessagesTheOrgsPersistentAgent(t *testing.T) {
 	}
 	if holds(t, o.c, ada, "you said:") {
 		t.Fatal("Ada's agent took ops's answer")
+	}
+	tell(t, o.c, ada, "tell "+persistent.Machine("ops")+": and the migration?")
+	if got := said(t, o.c, ops, "and the migration?"); !strings.Contains(got, "From agent "+ada+".") {
+		t.Fatalf("ops was told %q by name, want it from Ada's agent", got)
 	}
 }
 
@@ -112,7 +116,7 @@ func TestPersistentAgentsTalkForAsLongAsTheyChoose(t *testing.T) {
 }
 
 // A persistent agent that hears only its person takes no message from another persistent agent. The sender
-// is told the same whether the other refused it, is not there, or is in another org.
+// is told the same whether the other refused it, is not there, is one removed or in another org, by ID or by name.
 func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *testing.T) {
 	o := staffedOrg(t)
 	_, desk := o.people(t)
@@ -125,34 +129,36 @@ func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *te
 		t.Fatalf("ops messaging Ada's agent: %q, want it refused", got)
 	}
 
-	ghost := persistent.AgentID("acme", "ghost")
-	elsewhere := persistent.AgentID("other", "ops")
-	for _, id := range []string{bob, ghost, elsewhere, ada} {
+	ghost := persistent.Machine("ghost") + "/pi-00000000"
+	// Another org's ops, or one removed: an ID of the name that is not the agent's now.
+	elsewhere := persistent.Machine("ops") + "/pi-0badc0de"
+	for _, id := range []string{bob, ghost, elsewhere, persistent.Machine("bob"), persistent.Machine("ghost"), ada, persistent.Machine("ada")} {
 		tell(t, o.c, ada, "tell "+id+": hi")
 	}
 	tell(t, o.c, ada, "tell "+ops+": "+strings.Repeat("x", 17<<10))
-	// An agent is reached by its ID alone: its name, with or without the agent- prefix, reaches nothing.
+	// A name without the agent- prefix is no agent's: it reaches nothing.
 	tell(t, o.c, ada, "tell ops: are you there?")
-	tell(t, o.c, ada, "tell "+pool.AgentPrefix+"ops: are you there?")
-	got := saidAll(t, o.c, ada, "tool message_agent:", 7)
-	if !strings.Contains(got[4], "16384 at most") {
-		t.Fatalf("a message too long for ops: %q", got[4])
+	got := saidAll(t, o.c, ada, "tool message_agent:", 9)
+	if !strings.Contains(got[7], "16384 at most") {
+		t.Fatalf("a message too long for ops: %q", got[7])
 	}
-	for _, g := range got[5:] {
-		if !strings.Contains(g, "is not an agent ID") {
-			t.Fatalf("Ada's agent messaging ops by name: %q, want it refused as no agent ID", g)
-		}
+	if !strings.Contains(got[8], "is not an agent ID") {
+		t.Fatalf("Ada's agent messaging ops by its bare name: %q, want it refused as no agent ID", got[8])
 	}
 	if holds(t, o.c, ops, "are you there?") {
 		t.Fatal("a message to a bare name reached ops")
 	}
 	strip := func(s, id string) string { return strings.ReplaceAll(s, id, "ID") }
 	refused := strip(got[0], bob)
-	if !strings.Contains(refused, "did not take the message") || strip(got[1], ghost) != refused || strip(got[2], elsewhere) != refused {
-		t.Fatalf("Ada's agent messaging Bob's, one that is not there, and another org's:\n%s", strings.Join(got[:3], "\n"))
+	for i, id := range []string{ghost, elsewhere, persistent.Machine("bob"), persistent.Machine("ghost")} {
+		if !strings.Contains(refused, "did not take the message") || strip(got[i+1], id) != refused {
+			t.Fatalf("Ada's agent messaging Bob's, one that is not there, another org's, and those by name:\n%s", strings.Join(got[:5], "\n"))
+		}
 	}
-	if !strings.Contains(got[3], "that is you") {
-		t.Fatalf("Ada's agent messaging itself: %q", got[3])
+	for _, g := range got[5:7] {
+		if !strings.Contains(g, "that is you") {
+			t.Fatalf("Ada's agent messaging itself: %q", g)
+		}
 	}
 	if holds(t, o.c, ada, "are you free?") || holds(t, desk, bob, "From agent "+ada) {
 		t.Fatal("a refused message was delivered")

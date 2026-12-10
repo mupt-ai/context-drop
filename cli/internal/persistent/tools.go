@@ -33,8 +33,10 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
 		return
 	}
-	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
-	ch, err := e.get(c.Org, name)
+	ch, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
+	if err == nil && !ch.hosts(r.Header.Get("Authorization")) {
+		err = errNoAgent
+	}
 	if err != nil {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
@@ -86,13 +88,13 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	}
 	server := func(path string, body, out any) error { return e.server(ctx, auth, org, path, body, out) }
 	// What it sends names it by its session; the server puts its machine in front.
-	me := Session(org, ch.Name)
+	me := ch.session(org)
 	switch in.Tool {
 	case "list_agents", "read_agent", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions":
 		return e.host.CallTool(ctx, org, e.toolCaller(org, ch), in.Tool, in.Args)
 	case "message_agent":
 		id := strings.TrimSpace(a.ID)
-		if machine, _, ok := pool.SplitID(id); ok && pool.IsAgentMachine(machine) {
+		if machine, _, ok := pool.SplitID(id); pool.IsAgentAddress(id) || ok && pool.IsAgentMachine(machine) {
 			return e.messagePeer(ctx, org, ch, id, a.Text)
 		}
 		args, _ := json.Marshal(map[string]any{"id": id, "text": a.Text, "wait_seconds": 0})
@@ -165,7 +167,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 // own rules (runner.admits). The sender learns nothing of a recipient that does not take its messages,
 // not even that it is there. A recipient that hears only its person takes none, answers included.
 func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, text string) (string, error) {
-	if id == AgentID(org, ch.Name) {
+	if id == ch.id(org) || id == Machine(ch.Name) {
 		return "", errors.New("that is you")
 	}
 	if len(text) > maxPeerText {
@@ -186,7 +188,8 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, te
 // whether it messages agents.
 func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
 	send := ch.has("message_agent")
-	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: AgentID(org, ch.Name), Access: "read", Starts: ch.has("start_agent") || ch.has("stop_agent")}
+	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", Starts: ch.has("start_agent") || ch.has("stop_agent"),
+		ByName: ch.Session == ""}
 	if send {
 		tc.Access = "send"
 	}

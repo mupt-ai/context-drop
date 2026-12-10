@@ -438,22 +438,30 @@ type BindRequest struct {
 	Persistent string `json:"persistent,omitempty"`
 }
 
-// agentOf is the agent a request names, by its org ID.
-func agentOf(c extensions.Caller, in BindRequest) (string, error) {
-	if p := strings.TrimSpace(in.Persistent); p != "" {
-		return persistent.AgentID(c.Org, p), nil
+// agentOf is the agent a request names, by its full ID: machine/session, a session on the caller's machine,
+// or a persistent agent by its name, as the one that has the name now. A contact is kept for that agent
+// alone, so none reaches another made under the name after it is removed.
+func (e *Ext) agentOf(c extensions.Caller, in BindRequest) (string, error) {
+	a, p := strings.TrimSpace(in.Agent), strings.TrimSpace(in.Persistent)
+	if p != "" {
+		a = persistent.Machine(p)
 	}
-	a := strings.TrimSpace(in.Agent)
 	if a == "" {
 		return "", errors.New("name the agent: --agent machine/session, or --persistent NAME")
 	}
-	if !strings.Contains(a, "/") {
+	if !strings.Contains(a, "/") && !pool.IsAgentAddress(a) {
 		a = c.Machine + "/" + a
 	}
-	if _, _, ok := pool.SplitID(a); !ok {
-		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd", a)
+	id, perr := e.host.Address(c.Org, a)
+	if perr != nil {
+		return "", perr
 	}
-	return a, nil
+	if _, _, ok := pool.SplitID(id); !ok && p != "" {
+		return "", fmt.Errorf("the org has no persistent agent named %s", p)
+	} else if !ok {
+		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd or agent-ops", a)
+	}
+	return id, nil
 }
 
 func (e *Ext) handleContacts(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -471,7 +479,7 @@ func (e *Ext) handleContacts(w http.ResponseWriter, r *http.Request, c extension
 	}
 	switch in.Op {
 	case "allow":
-		agent, err := agentOf(c, in)
+		agent, err := e.agentOf(c, in)
 		if err != nil {
 			extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
