@@ -168,7 +168,7 @@ func setupPages(cmd *cobra.Command, w extensions.Wizard, c pool.Client, m pool.M
 		return nil
 	}
 	w.Note(fmt.Sprintf("\nOrg %s is on the Slack workspace %s as %q. Anyone there can now answer agents.", m.Org, st.Team, made.Name))
-	if req.App == "" {
+	if req.App == "" && !made.Icon {
 		w.Note("Give the app a picture with Change Icon on the console's Slack page, or under Display Information:\n  " + made.SettingsURL)
 	}
 	w.Note("Give a persistent agent a bot of its own with:\n  cdrop agent slack NAME")
