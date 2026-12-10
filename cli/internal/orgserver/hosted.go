@@ -80,8 +80,11 @@ func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.L
 			return extensions.Hosting{}, extensions.ErrHeld
 		}
 		s.log.Info("took a hosted machine from a server of an earlier build", "org", org, "machine", name, "from", server)
-	} else if err := s.store.Connected(org, name, s.ID, conn); err != nil {
+	} else if claimed, err := s.store.Claim(org, name, s.ID, conn); err != nil {
 		return extensions.Hosting{}, err
+	} else if !claimed {
+		// Another server took it since Where looked.
+		return extensions.Hosting{}, extensions.ErrHeld
 	}
 	s.mu.Lock()
 	s.machines[k] = &machine{local: local, id: conn, since: time.Now()}

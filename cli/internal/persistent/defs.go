@@ -44,6 +44,8 @@ var toolDefs = map[string]toolSpec{
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +
 		"blocked, offline), when it was last active, its folder, and its name.",
 		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it")})},
+	"list_machines": {Name: "list_machines", Description: "List the machines you were given: whether they are online, how many shared agents are running, " +
+		"and whether and where you can use start_agent, with each start folder's origin repo when known.", Schema: object(nil, map[string]any{})},
 	"read_agent": {Name: "read_agent", Description: "Read an agent's latest messages as written: its prompts and replies in full, and the tool calls between " +
 		"them. Reading never interrupts the agent.",
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "last": number("How many of its latest messages (default 10)"),
@@ -67,7 +69,8 @@ var toolDefs = map[string]toolSpec{
 		"[\"--local\"] starts it on the local model but leaves Dari's hosted models a switch away. Either way its prompt, the messages you send it, and what read_agent shows pass through Context Drop and reach you, so they are not kept on the machine; ask_agent refuses such an agent. " +
 		"A machine without dari, or whose Context Drop is too old, refuses the start before anything runs: it never starts the agent another way.",
 		Schema: object([]string{"machine", "harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, as list_agents names it"),
-			"harness": text("claude, codex, pi, opencode, muse, or agy"), "prompt": text("Its first message: the whole briefing"),
+			"worktree": map[string]any{"type": "object", "additionalProperties": false, "description": "Start in an isolated git checkout of the granted repository, preserving the cwd subdirectory. Give branch (and optionally base) OR detach.", "properties": map[string]any{"branch": text("Existing local or origin branch to check out; with base, the new branch to create"), "base": text("Commit or ref for a new branch"), "detach": text("Commit or ref to check out with detached HEAD")}},
+			"harness":  text("claude, codex, pi, opencode, muse, or agy"), "prompt": text("Its first message: the whole briefing"),
 			"cwd": text("An absolute folder on that machine to start it in, one you were given there or below one (default: the first you were given)"),
 			"session": text("The session to open it in, by its label or ID as list_sessions gives them: a Rex or tmux session, or a herdr workspace. It has to exist. " +
 				"Left out, Rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), and with no such session in the one called context-drop; tmux always uses context-drop"),
@@ -81,7 +84,7 @@ var toolDefs = map[string]toolSpec{
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as list_agents names it")})},
 	"stop_agent": {Name: "stop_agent", Description: "Stop an agent on a machine that lets you start agents there. Stop the ones you started once their work is done; " +
 		"leave anyone else's alone unless a person asks. One that is working or blocked is refused unless force is set.",
-		Schema: object([]string{"id"}, map[string]any{"id": agentID, "force": map[string]any{"type": "boolean", "description": "Stop it even while it is working or blocked"}})},
+		Schema: object([]string{"id"}, map[string]any{"id": agentID, "remove_worktree": map[string]any{"type": "boolean", "description": "Remove its recorded worktree after stopping. If dirty, refuse to stop unless force is set."}, "force": map[string]any{"type": "boolean", "description": "Stop it even while it is working or blocked; with remove_worktree, discard uncommitted changes"}})},
 	"agent_messages": {Name: "agent_messages", Description: "What the org's agents said to each other: their latest messages and questions, or the ones that match a search.",
 		Schema: object(nil, map[string]any{"query": text("Only messages that say this, or that this agent sent or got"), "limit": number("At most this many (default 20, up to 50)")})},
 	"message_linear": {Name: "message_linear", Description: "Comment on a Linear issue, if the org connected Linear. Later comments on it come back to you.",
@@ -101,7 +104,7 @@ var toolDefs = map[string]toolSpec{
 }
 
 // safeToRepeat are the tools that change nothing, so a call cut off by a restart is made again.
-var safeToRepeat = []string{"read_slack", "list_agents", "read_agent", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
+var safeToRepeat = []string{"read_slack", "list_agents", "list_machines", "read_agent", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 

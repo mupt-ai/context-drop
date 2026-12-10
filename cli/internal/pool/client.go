@@ -301,7 +301,11 @@ func (c Client) Name(ctx context.Context, prompt string) (string, error) {
 // Start starts an agent on another machine, if that machine lets the org start agents.
 func (c Client) Start(ctx context.Context, req StartRequest) (StartResult, error) {
 	var out StartResult
-	return out, c.Post(ctx, "start", req, &out)
+	path := "start"
+	if req.Worktree != nil {
+		path = "start/worktree"
+	}
+	return out, c.Post(ctx, path, req, &out)
 }
 
 // Sessions lists the sessions of the multiplexer another machine starts agents in, if it lets the caller
@@ -316,7 +320,11 @@ func (c Client) Sessions(ctx context.Context, req SessionsRequest) (SessionsResu
 // Error in its agent's result.
 func (c Client) Stop(ctx context.Context, req StopRequest) (StopResponse, error) {
 	var out StopResponse
-	return out, c.Post(ctx, "stop", req, &out)
+	path := "stop"
+	if req.RemoveWorktree {
+		path = "stop/worktree"
+	}
+	return out, c.Post(ctx, path, req, &out)
 }
 
 // Post calls any org endpoint by path, such as "mods/deploy" or "call/standup". Mods can run for up

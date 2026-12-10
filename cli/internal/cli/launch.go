@@ -18,6 +18,7 @@ import (
 
 func newStartCommand() *cobra.Command {
 	var dir, name, in, command, prompt, machine string
+	var tree agents.WorktreeSpec
 	var at agents.Placement
 	var wait, asJSON, trust, share bool
 	var timeout, waitTimeout time.Duration
@@ -78,6 +79,15 @@ func newStartCommand() *cobra.Command {
 			} else if len(args) > 1 {
 				return fmt.Errorf("unexpected arguments %q; put agent arguments after --", args[1:])
 			}
+			var worktree *agents.WorktreeSpec
+			for _, flag := range []string{"worktree-branch", "worktree-base", "worktree-detach"} {
+				if cmd.Flags().Changed(flag) {
+					if cmd.Flag(flag).Value.String() == "" {
+						return fmt.Errorf("--%s cannot be empty", flag)
+					}
+					worktree = &tree
+				}
+			}
 			if machine != "" {
 				m, err := orgMembership()
 				if err != nil {
@@ -85,7 +95,7 @@ func newStartCommand() *cobra.Command {
 				}
 				if machine != m.Machine {
 					// Only what is named here goes: that machine's own config picks the rest, not this one's.
-					opts := pool.StartOptions{In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
+					opts := pool.StartOptions{Worktree: worktree, In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
 					if cmd.Flags().Changed("timeout") {
 						// Set, even to zero (do not wait), it is this command's, not that machine's minute.
 						opts.Timeout = &timeout
@@ -116,6 +126,9 @@ func newStartCommand() *cobra.Command {
 				app, in = "", ""
 			}
 			if app != "" {
+				if worktree != nil {
+					return fmt.Errorf("worktree flags require a multiplexer, not --in %s", app)
+				}
 				// An app has no tab to label: T3 Code and the Codex desktop app title the thread with a name
 				// given, and the Claude desktop app and Conductor have nowhere to show one.
 				return startInApp(cmd, agents.LaunchOptions{
@@ -129,13 +142,13 @@ func newStartCommand() *cobra.Command {
 			// atLaunch: the prompt goes on the agent's command line, not to its session once it is up.
 			atLaunch := agents.PromptAtLaunch(kind, agentArgs)
 			res, err := agents.Launch(cmd.Context(), newEnv, allProviders(), agents.LaunchOptions{
-				Kind: kind, Dir: abs, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
+				Kind: kind, Dir: abs, Worktree: worktree, Name: name, Mux: strings.ToLower(in), At: at, Command: command, Args: agentArgs,
 				Prompt: prompt, Trust: trust, Timeout: timeout,
 				OnScreen: func(screen string, at agents.Location) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s in %s pane %s is %s; still waiting up to %s\n", kind, at.Mux, at.Pane, screenAdvice(screen, trust), timeout)
 				},
 			})
-			where := agents.Where(res.Mux, res.Location.Session, res.Pane)
+			where := agents.Where(res.Mux, res.Location.Session, res.Pane) + res.Description()
 			if err != nil {
 				if res.Pane != "" {
 					return fmt.Errorf("%w (opened %s)", err, where)
@@ -217,6 +230,9 @@ func newStartCommand() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&tree.Branch, "worktree-branch", "", "start in a managed checkout of this branch (with --worktree-base, create the branch)")
+	cmd.Flags().StringVar(&tree.Base, "worktree-base", "", "start the new worktree branch at this ref or commit")
+	cmd.Flags().StringVar(&tree.Detach, "worktree-detach", "", "start in a managed checkout detached at this ref or commit")
 	cmd.Flags().StringVar(&machine, "machine", "", "start it on this machine in the org, if that machine lets this one (setup --allow-start)")
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
 	cmd.Flags().StringVar(&name, "name", "", "required in a multiplexer: "+nameHelp+"; in an app, the T3 Code or Codex desktop thread's title")
@@ -267,6 +283,9 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 		// A daemon from before StartOptions refuses the call that carries them, and starts nothing.
 		return fmt.Errorf("%s runs a cdrop that cannot start agents with %s: update cdrop on %s", req.Machine, optionWords(asked), req.Machine)
 	}
+	if req.Worktree != nil && errors.Is(err, pool.ErrUnsupported) {
+		return fmt.Errorf("the org server cannot start an agent in a worktree; update the server")
+	}
 	if err != nil {
 		return err
 	}
@@ -274,6 +293,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 	if res.Mux != "" {
 		where = req.Machine + " " + agents.Where(res.Mux, res.Session, res.Pane)
 	}
+	where += res.Description()
 	switch {
 	case res.ID == "":
 		fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s, but it has not appeared yet (%s)\n", req.Kind, where, res.Status)

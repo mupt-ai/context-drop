@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -12,8 +13,11 @@ import (
 
 // LaunchOptions describe a new agent to start in a multiplexer.
 type LaunchOptions struct {
-	Kind string
-	Dir  string
+	Worktree *WorktreeSpec
+	// AllowRepo checks the source checkout before any fetch or creation.
+	AllowRepo func(string) error
+	Kind      string
+	Dir       string
 	// Name is the name the agent was given, if any. It titles the tab, window, or block (see Title). It is
 	// not passed to the agent: Context Drop starts versions of each that may not take a name.
 	Name string
@@ -65,6 +69,7 @@ var screenStatus = map[string]string{ScreenTrust: LaunchWaitingForTrust, ScreenS
 
 // LaunchResult reports where the agent started and, once it registered, its session.
 type LaunchResult struct {
+	WorktreeResult
 	Mux        string   `json:"mux"`
 	Pane       string   `json:"pane"`
 	Location   Location `json:"location"`
@@ -215,13 +220,40 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	for _, s := range Discover(ctx, env, []Provider{provider}).Sessions {
 		before[s.ID] = true
 	}
+	var w checkout
+	if opts.Worktree != nil {
+		w, err = createCheckout(ctx, env, opts)
+		if err != nil {
+			return LaunchResult{}, err
+		}
+		opts.Dir = w.dir
+	}
 	launchedAt := time.Now()
 
-	res := LaunchResult{Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
+	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: shellJoin(argv), Status: LaunchStarted}
 	res.Location, err = mux.open(ctx, env, opts.At, opts.Dir, Title(opts.Kind, opts.Dir, opts.Name), argv)
 	res.Pane = res.Location.Pane
 	if err != nil && opts.At.Session != "" && res.Pane == "" {
 		err = noSuchSession(ctx, env, mux, opts.Mux, opts.At.Session, err)
+	}
+	if w.Worktree != "" {
+		if err == nil {
+			pending := env.launchIdentity(Session{Agent: opts.Kind}, res.Location)
+			pending.RepoRoot, pending.Worktree = w.root, w.Worktree
+			err = env.saveLaunch(pending)
+		}
+		if err != nil { // A partial open (e.g. herdr's pane run) may already own a live pane.
+			if res.Pane != "" {
+				clean, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				closeErr := mux.close(clean, env, res.Location)
+				cancel()
+				if closeErr != nil {
+					return res, fmt.Errorf("%w; worktree %s kept: could not close pane: %v", err, w.Worktree, closeErr)
+				}
+				res.Pane = ""
+			}
+			return res, errors.Join(err, w.rollback(env))
+		}
 	}
 	if err != nil || opts.Timeout <= 0 {
 		return res, err
@@ -253,7 +285,11 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			if s, ok := pickLaunched(ctx, env, mux, fresh, res.Location, launchedAt); ok {
 				res.Session, res.Registered = s, true
 				// Remember the pane is ours, so `stop` may close it.
-				_ = env.recordLaunch(s, res.Location)
+				if w.Worktree == "" {
+					_ = env.recordLaunch(s, res.Location)
+				} else if err := env.bindLaunch(s, res.Location, w); err != nil {
+					return res, fmt.Errorf("record session for worktree %s: %w", w.Worktree, err)
+				}
 			}
 		}
 		screen, captureErr := mux.capture(ctx, env, res.Location, firstRunLines)

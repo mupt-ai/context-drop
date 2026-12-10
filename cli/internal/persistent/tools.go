@@ -99,6 +99,10 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	switch in.Tool {
 	case "list_agents", "read_agent", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions":
 		return e.host.CallTool(ctx, org, e.toolCaller(org, ch), in.Tool, in.Args)
+	case "list_machines":
+		caller := e.toolCaller(org, ch)
+		caller.Starts = ch.has("start_agent") // stop_agent alone does not let it start
+		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case "message_agent":
 		id := strings.TrimSpace(a.ID)
 		if machine, _, ok := pool.SplitID(id); pool.IsAgentAddress(id) || ok && pool.IsAgentMachine(machine) {

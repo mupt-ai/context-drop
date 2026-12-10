@@ -313,6 +313,7 @@ Delivery per agent:
 Stop the named sessions, or with `--all` every live top-level session matching the filters (never the session running the command). `stop` waits up to `--timeout` (default 10s) for each to leave `list`.
 
 - A session in a pane that `cdrop start` opened for it has that pane closed (`tmux kill-pane`, `herdr pane close`, `rex block close`). `start` records these panes in `~/.context-drop/launched.json`, keyed by the session and its process, so a record never applies to a later run of the session or to a reused pane ID. This also stops OpenCode sessions and Codex threads served by a shared app-server, as long as `start` opened them.
+- `--remove-worktree` removes a checkout created by `cdrop start` only after its session stops. If it has uncommitted changes, the stop is refused and the agent stays up. Ask it to commit or clean up, or add `--force` to stop it and discard changes. Without `--remove-worktree`, the checkout stays on disk. No branch is deleted.
 - Any other session gets SIGTERM, so a pane or terminal you opened yourself keeps its shell.
 - A process that serves several sessions, a Codex `app-server` or `opencode serve`, is never signalled; close that session's terminal instead.
 - A T3 Code thread that `start --in t3` opened is forgotten as well as stopped, so it leaves `list` and is not woken again; the thread stays in T3 Code. One whose agent is not running has nothing to stop, and is only forgotten.
@@ -347,6 +348,8 @@ These six names are commands, so an org's mod cannot be called one of them: `dep
 ### `cdrop start AGENT --name NAME [--cwd DIR] [--in tmux|herdr|rex|desktop|t3|conductor] [--session S] [--window W] [--pane P] [--command CMD] [--prompt TEXT] [--wait] [--trust] [--share] [-- AGENT_ARGS...]`
 
 Start `claude`, `codex`, `pi`, `opencode`, `muse` (Muse Code), or `agy` (Antigravity CLI) in a new terminal and print its ID once it appears in `cdrop list`.
+
+- In a multiplexer, `--worktree-branch fix --worktree-base origin/main` creates a new branch and checkout. `--worktree-branch fix` checks out an existing local branch, or fetches and tracks `origin/fix`. `--worktree-detach REF` checks out a commit without holding a branch. The checkout lives under the target machine's `~/.context-drop/worktrees/` (or `$CONTEXT_DROP_HOME/worktrees/`); a `--cwd` below the repository root keeps that relative directory in the new checkout. A ref beginning with a configured remote name, such as `origin/main`, fetches that branch before launch. Other starts do not need a Git repository.
 
 - `--name` is required in a multiplexer: a short Title Case name for the task, shown as the tab's label, like `--name "Fix Login Redirect"`. It labels the tmux window, the herdr tab, or the Rex window `start` opens and the agent's block in it. A split into a window that is already there (`--window` or `--pane`) labels only the block, and the window keeps its label. A title is kept to one line of 40 characters, taken literally, and a start with no name, or one of only blanks or dashes, is refused before anything opens. In an app the name is optional: it titles a T3 Code or Codex desktop thread, and the Claude desktop app and Conductor take none.
 

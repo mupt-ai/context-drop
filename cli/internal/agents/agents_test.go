@@ -891,7 +891,7 @@ func TestCodexManagedDaemonAttributesTUIClientAndIdleResume(t *testing.T) {
 	var signaledPID int
 	stopEnv := h.env()
 	stopEnv.Signal = func(pid int, _ syscall.Signal) error { signaledPID = pid; return nil }
-	if _, err := Stop(context.Background(), stopEnv, got["fresh-bare"]); err != nil || signaledPID != 312 {
+	if _, err := Stop(context.Background(), stopEnv, got["fresh-bare"], StopOptions{}); err != nil || signaledPID != 312 {
 		t.Fatalf("Stop on TUI client with app-server in prompt = (pid %d, %v), want pid 312", signaledPID, err)
 	}
 

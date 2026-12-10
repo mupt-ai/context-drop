@@ -122,7 +122,7 @@ func TestAStopThatFailsKeepsTheT3CodeThread(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Stop(context.Background(), env, s); err == nil || !strings.Contains(err.Error(), c.want) {
+			if _, err := Stop(context.Background(), env, s, StopOptions{}); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("stop: %v", err)
 			}
 			h.sleep()
@@ -293,12 +293,12 @@ func TestStopTakesAT3CodeThreadOutOfTheList(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			did, err := Stop(context.Background(), env, s)
+			did, err := Stop(context.Background(), env, s, StopOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if running && signalled != 900 || !running && (signalled != 0 || !strings.Contains(did, "forgot t3 code thread "+t3Thread)) {
-				t.Fatalf("stop = %q, signalled pid %d", did, signalled)
+			if running && signalled != 900 || !running && (signalled != 0 || !strings.Contains(did.How, "forgot t3 code thread "+t3Thread)) {
+				t.Fatalf("stop = %q, signalled pid %d", did.How, signalled)
 			}
 			if _, err := Discover(context.Background(), h.env(), []Provider{claudeProvider{}}).Resolve(id); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("still listed after stop: %v", err)

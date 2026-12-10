@@ -200,7 +200,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	t.Cleanup(func() { orgWaitEvery = old })
 	orgWaitEvery = 10 * time.Millisecond
 
-	args := []string{"start", "codex", "--name", "Fix The Build", "--machine", "devbox", "--command", "dari codex", "--session", "work", "--share",
+	args := []string{"start", "codex", "--name", "Fix The Build", "--machine", "devbox", "--worktree-branch", "fix", "--worktree-base", "main", "--command", "dari codex", "--session", "work", "--share",
 		"--prompt", "fix the build", "--wait", "--wait-timeout", "5s", "--timeout", "2m", "--", "--model", "fast"}
 	var id, said string
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -213,7 +213,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 		t.Fatalf("start = %q, %v\n%s", id, err, said)
 	}
 	appear := 2 * time.Minute
-	want := pool.StartOptions{Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
+	want := pool.StartOptions{Worktree: &agents.WorktreeSpec{Branch: "fix", Base: "main"}, Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
 	devbox.mu.Lock()
 	started := devbox.started
 	devbox.mu.Unlock()
@@ -312,5 +312,18 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "update cdrop on mini") {
 		t.Fatalf("start on an old daemon: %v", err)
+	}
+}
+
+func TestWorktreeStartRejectsEffectiveApp(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	t.Setenv("CONTEXT_DROP_LAUNCH_IN", "conductor")
+	for _, flag := range []string{"--worktree-detach", "--worktree-branch", "--worktree-base"} {
+		if _, _, err := executeRoot(t, "start", "claude", "--cwd", t.TempDir(), flag, "topic"); err == nil || !strings.Contains(err.Error(), "require a multiplexer") {
+			t.Fatal(err)
+		}
+	}
+	if strings.Contains(f.commands(), "open ") {
+		t.Fatal(f.commands())
 	}
 }

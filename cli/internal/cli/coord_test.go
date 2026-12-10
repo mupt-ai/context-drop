@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -166,6 +169,209 @@ func TestStopRefusesSelfAndStopsOthers(t *testing.T) {
 	}
 }
 
+func (h *coordHost) git(t *testing.T, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", h.repo}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %s: %v", args, out, err)
+	}
+}
+
+func (h *coordHost) addWorktree(t *testing.T) string {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	home, err := filepath.EvalSymlinks(filepath.Dir(os.Getenv("CONTEXT_DROP_HOME")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".context-drop", "worktrees", "repo-test")
+	h.git(t, "init", "-b", "main")
+	h.git(t, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "init")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	h.git(t, "worktree", "add", "-b", "track", path)
+	return path
+}
+
+func writeCoordJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStopSignalsAllTargetsBeforeRemovingWorktree(t *testing.T) {
+	h := newCoordHost(t)
+	path := h.addWorktree(t)
+	start := h.procs[42].Start
+	exited := agents.Session{ID: "pi-exited", Agent: agents.Pi, PID: 44, StartedAt: start, Status: agents.StatusIdle}
+	providers := allProviders
+	allProviders = func() []agents.Provider {
+		return append(providers(), listedProvider{sessions: []agents.Session{exited}})
+	}
+	writeCoordJSON(t, filepath.Join(os.Getenv("CONTEXT_DROP_HOME"), "launched.json"), []map[string]any{{
+		"session": exited.ID, "agent": exited.Agent, "pid": exited.PID, "started": start,
+		"worktree": path, "repo_root": h.repo, "at": start,
+	}})
+	makeEnv := newEnv
+	newEnv = func() (*agents.Env, error) {
+		e, err := makeEnv()
+		if err != nil {
+			return nil, err
+		}
+		run := e.Run
+		e.Run = func(ctx context.Context, stdin []byte, cmd string, args ...string) ([]byte, error) {
+			if cmd == "git" {
+				if slices.Contains(args, "remove") && strings.Join(h.signals, ",") != "terminated 42,terminated 43" {
+					t.Errorf("worktree removal started with signals %v", h.signals)
+				}
+				return exec.CommandContext(ctx, cmd, args...).CombinedOutput()
+			}
+			return run(ctx, stdin, cmd, args...)
+		}
+		return e, nil
+	}
+	results, err := stopAgents(t.Context(), stopOptions{targets: []string{exited.ID, h.a, h.b}, removeWorktree: true, force: true})
+	if err != nil || len(results) != 3 || results[0].WorktreeRemoved != path || !results[1].Stopped || !results[2].Stopped {
+		t.Fatalf("stop results = %+v, %v", results, err)
+	}
+}
+
+func TestStopRetriesWorktreeCleanup(t *testing.T) {
+	for _, mode := range []string{"timeout", "renamed Pi session", "process scan error", "exit during retry", "dirty after exit", "natural exit"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newCoordHost(t)
+			path := h.addWorktree(t)
+			dir := os.Getenv("CONTEXT_DROP_HOME")
+			journal := filepath.Join(dir, "launched.json")
+			start := h.procs[43].Start
+			writeCoordJSON(t, journal, []map[string]any{{"session": h.b, "pid": 43, "agent": agents.Pi, "started": start,
+				"mux": "tmux", "pane": "%2", "worktree": path, "repo_root": h.repo, "at": start}})
+			piDir := filepath.Join(dir, "pi")
+			if err := os.Mkdir(piDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			closes := 0
+			retry, want := h.b, "still running"
+			if mode == "process scan error" {
+				want = "cannot read process table"
+				h.onPoll = func(_ int, _ map[int]agents.Process) error {
+					if closes != 0 {
+						return fmt.Errorf("cannot read process table")
+					}
+					return nil
+				}
+			}
+			makeEnv := newEnv
+			newEnv = func() (*agents.Env, error) {
+				e, err := makeEnv()
+				if err != nil {
+					return nil, err
+				}
+				run := e.Run
+				e.Run = func(ctx context.Context, stdin []byte, cmd string, args ...string) ([]byte, error) {
+					switch {
+					case cmd == "git":
+						return exec.CommandContext(ctx, cmd, args...).CombinedOutput()
+					case cmd == "tmux" && args[0] == "kill-pane":
+						closes++ // Closing the pane does not kill this process.
+						if mode == "renamed Pi session" && closes == 1 {
+							writeCoordJSON(t, filepath.Join(piDir, "43.json"), map[string]any{"pid": 43, "sessionId": "changed",
+								"cwd": path, "status": "idle", "updatedAt": start.UnixMilli()})
+							retry = agents.MakeID(agents.Pi, "changed")
+						}
+						return nil, nil
+					default:
+						return run(ctx, stdin, cmd, args...)
+					}
+				}
+				return e, nil
+			}
+			if mode != "natural exit" {
+				if _, stderr, err := executeRoot(t, "stop", h.b, "--remove-worktree", "--timeout", "0s"); err == nil || !strings.Contains(stderr, want) {
+					t.Fatalf("first stop: %q, %v", stderr, err)
+				}
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("checkout lost while process was live: %v", err)
+			}
+			b, err := os.ReadFile(journal)
+			if err != nil || !strings.Contains(string(b), `"worktree":`) || (mode != "natural exit" && !strings.Contains(string(b), `"pane": ""`)) {
+				t.Fatalf("expected cleanup-only record: %s, %v", b, err)
+			}
+			h.onPoll = nil
+			args := []string{"stop", retry, "--remove-worktree", "--timeout", "0s"}
+			wantCloses, wantSignals, wantHow := 1, "terminated 43", "sent SIGTERM"
+			if mode == "exit during retry" || mode == "natural exit" {
+				wantSignals, wantHow = "", "process already exited"
+				if mode == "natural exit" {
+					wantCloses = 0 // The old pane record must not close a pane after its process exits.
+				}
+				exitPoll := h.polls + 2 // Discovery sees Pi; the fresh check in Stop does not.
+				h.onPoll = func(n int, procs map[int]agents.Process) error {
+					if n == exitPoll {
+						delete(procs, 43)
+					}
+					if n > exitPoll {
+						t.Error("stop rediscovered a session after its exit was verified")
+					}
+					return nil
+				}
+			}
+			if mode == "dirty after exit" {
+				wantSignals, wantHow = "", "process already exited"
+				delete(h.procs, 43)
+				if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "no live session matches") {
+					t.Fatalf("a worktree record alone must not make an exited Pi session resolvable: %v", err)
+				}
+				// Model an exited session that still resolves. Use its recorded process
+				// start, rather than treating the journal as a discovery source.
+				allProviders = func() []agents.Provider {
+					return []agents.Provider{listedProvider{sessions: []agents.Session{{
+						ID: retry, Agent: agents.Pi, PID: 43, StartedAt: start, Status: agents.StatusIdle,
+					}}}}
+				}
+				if err := os.WriteFile(filepath.Join(path, "dirty"), []byte("unsaved"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, stderr, err := executeRoot(t, args...); err == nil || !strings.Contains(stderr, "worktree "+path+" has uncommitted changes; worktree kept") {
+					t.Fatalf("dirty retry: %q, %v", stderr, err)
+				}
+				if after, err := os.ReadFile(journal); err != nil || string(after) != string(b) || closes != 1 || len(h.signals) != 0 {
+					t.Fatalf("dirty retry changed ownership or stopped something: %s %v, pane closes=%d signals=%v", after, err, closes, h.signals)
+				}
+				if _, err := os.Stat(filepath.Join(path, "dirty")); err != nil {
+					t.Fatalf("dirty file lost: %v", err)
+				}
+				allProviders = func() []agents.Provider {
+					return []agents.Provider{listedProvider{sessions: []agents.Session{{
+						ID: retry, Agent: agents.Pi, PID: 43, StartedAt: start, Status: agents.StatusIdle,
+					}}}}
+				}
+				args = append(args, "--force")
+			}
+			stdout, stderr, err := executeRoot(t, args...)
+			if err != nil || !strings.Contains(stdout, "Removed worktree "+path) || !strings.Contains(stdout, wantHow) || closes != wantCloses || strings.Join(h.signals, ",") != wantSignals {
+				t.Fatalf("retry: %q %q %v, pane closes=%d signals=%v", stdout, stderr, err, closes, h.signals)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("checkout still present: %v", err)
+			}
+			// Git agrees the branch is no longer checked out, not just the directory.
+			h.git(t, "switch", "track")
+			if b, err := os.ReadFile(journal); err != nil || strings.TrimSpace(string(b)) != "[]" {
+				t.Fatalf("completed record still in journal: %s, %v", b, err)
+			}
+		})
+	}
+}
+
 func TestGroupsSkipEverySessionTheCallerMayBe(t *testing.T) {
 	old := selfPID
 	t.Cleanup(func() { selfPID = old })
@@ -239,7 +445,7 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 		t.Fatalf("signals = %q", h.signals)
 	}
 
-	stdout, stderr, err := stop("devbox/"+h.b, "--timeout", "2s")
+	stdout, stderr, err := stop("devbox/"+h.b, "--remove-worktree", "--timeout", "2s")
 	if err != nil || !strings.Contains(stdout, "stopped devbox/"+h.b+" (sent SIGTERM to pi (pid 43))") {
 		t.Fatalf("stop = %q, %q, %v", stdout, stderr, err)
 	}

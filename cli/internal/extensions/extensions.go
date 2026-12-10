@@ -206,6 +206,8 @@ type AgentMachine struct {
 	// agent (Named), or the ones it shares. Nil is a machine that could not be asked.
 	Folders []string `json:"folders"`
 	Named   bool     `json:"named,omitempty"`
+	// FolderDetails is for list_machines, not the Console's machines response.
+	FolderDetails []pool.FolderInfo `json:"-"`
 }
 
 // WebCaller is who made a call from the console: a person in the org, or on a server with no sign-in,
