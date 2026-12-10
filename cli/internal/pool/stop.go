@@ -2,7 +2,6 @@ package pool
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -68,21 +67,24 @@ type StopResult struct {
 	WorktreeError   string `json:"worktree_error,omitempty"`
 }
 
-// Cleanup records a separate outcome: failure to remove a checkout does not undo a stop.
-func (r *StopResult) Cleanup(ctx context.Context, e *agents.Env, action agents.StopAction, force bool) {
-	path, err := action.RemoveWorktree(ctx, e, force)
+// FinishWorktree records a separate outcome: cleanup failure does not undo a stop.
+func (r *StopResult) FinishWorktree(ctx context.Context, e *agents.Env, action agents.StopAction, remove, force bool) {
+	path, err := action.FinishWorktree(ctx, e, remove, force)
+	r.WorktreeRemoved = path
 	if err != nil {
 		r.WorktreeError = err.Error()
-	} else {
-		r.WorktreeRemoved = path
 	}
 }
 func (r StopResult) CleanupText() string {
+	if r.WorktreeRemoved != "" {
+		text := " Removed worktree " + r.WorktreeRemoved + "."
+		if r.WorktreeError != "" {
+			text += " Could not clear launch journal: " + r.WorktreeError
+		}
+		return text
+	}
 	if r.WorktreeError != "" {
 		return " Worktree kept: " + r.WorktreeError
-	}
-	if r.WorktreeRemoved != "" {
-		return " Removed worktree " + r.WorktreeRemoved + "."
 	}
 	return ""
 }
@@ -148,15 +150,17 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	}
 	deadline := time.Now().Add(stopTimeout(in.Timeout))
 	for {
-		_, _, idx, err := m.discover(ctx)
+		scan, _, idx, err := m.discover(ctx)
 		if err != nil {
 			return out, err
 		}
-		if _, err := idx.Resolve(s.ID); errors.Is(err, agents.ErrNotFound) {
+		ended, err := action.Ended(ctx, scan, idx, s.ID)
+		if err != nil {
+			return out, err
+		}
+		if ended {
 			out.Stopped = true
-			if in.RemoveWorktree {
-				out.Cleanup(ctx, env, action, in.Force)
-			}
+			out.FinishWorktree(ctx, env, action, in.RemoveWorktree, in.Force)
 			return out, nil
 		}
 		if time.Now().After(deadline) {

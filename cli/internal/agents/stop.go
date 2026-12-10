@@ -86,9 +86,14 @@ func (e *Env) bindLaunch(s Session, at Location, w checkout) error {
 	})
 }
 
-// takeLaunch claims the entire record before closing anything. A failed journal
-// read/write must never be mistaken for a missing record and a license to signal.
-func (e *Env) takeLaunch(ctx context.Context, s Session, requireClean bool) (found launchRecord, ok bool, err error) {
+type launchClaim struct {
+	original launchRecord
+	cleanup  launchRecord // A worktree record without pane-closing authority.
+}
+
+// takeLaunch atomically claims the pane but keeps worktree ownership on disk.
+// A failed journal read/write must never be mistaken for a missing record.
+func (e *Env) takeLaunch(ctx context.Context, s Session, requireClean bool) (claim launchClaim, ok bool, err error) {
 	var records []launchRecord
 	proc, alive := e.Alive(ctx, s.PID)
 	var here Location
@@ -115,8 +120,16 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, requireClean bool) (fou
 				}
 			} else {
 				sameProcess := r.PID == s.PID && (r.Started.IsZero() || (alive && proc.Start.Equal(r.Started)))
-				if !sameProcess || r.Session != s.ID && !(r.Agent == Pi && s.Agent == Pi && r.PID > 0 && alive && inPane(r)) {
+				if !sameProcess {
 					continue
+				}
+				if r.Session != s.ID {
+					// Pi can replace its session ID while the same process runs.
+					// After closing the pane, only a positive process identity proves a rename.
+					if r.Agent != Pi || s.Agent != Pi || !alive ||
+						(r.Pane != "" && !inPane(r)) || (r.Pane == "" && r.Started.IsZero()) {
+						continue
+					}
 				}
 			}
 			if requireClean {
@@ -124,8 +137,22 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, requireClean bool) (fou
 					return false, err
 				}
 			}
-			found, ok = r, true
-			records = slices.Delete(records, i, i+1)
+			claim.original, ok = r, true
+			if r.Worktree == "" {
+				records = slices.Delete(records, i, i+1)
+				return true, nil
+			}
+			claim.cleanup = r
+			if r.Pane == "" {
+				return false, nil // Retry: ownership remains; there is no pane to claim.
+			}
+			// Clear Mux as well, so even an older cdrop cannot target this pane.
+			claim.cleanup.Mux, claim.cleanup.Pane, claim.cleanup.Scope = "", "", ""
+			claim.cleanup.Session, claim.cleanup.PID = s.ID, s.PID
+			if alive {
+				claim.cleanup.Started = proc.Start
+			}
+			records[i] = claim.cleanup
 			return true, nil
 		}
 		return false, nil
@@ -133,15 +160,75 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, requireClean bool) (fou
 	return
 }
 
-// StopAction holds the outcome and (only for an owned pane) its checkout. The
-// caller waits for the session to end before exercising that cleanup authority.
+// updateCleanup changes only the cleanup record for this launch. If another
+// stop already finished it, there is nothing to update or remove.
+func (e *Env) updateCleanup(r launchRecord, edit func(*[]launchRecord, int) error) error {
+	var records []launchRecord
+	return updateJSON(e.launchesPath(), &records, func() (bool, error) {
+		for i, old := range records {
+			if old.Worktree == r.Worktree && old.Pane == "" && old.At.Equal(r.At) {
+				return true, edit(&records, i)
+			}
+		}
+		return false, nil
+	})
+}
+
+func (c launchClaim) restorePane(e *Env) error {
+	if c.cleanup.Worktree == "" {
+		return e.saveLaunch(c.original)
+	}
+	return e.updateCleanup(c.cleanup, func(records *[]launchRecord, i int) error {
+		(*records)[i] = c.original
+		return nil
+	})
+}
+
+// StopAction holds the outcome and, for a managed worktree, cleanup ownership.
+// The caller must observe the session end before finishing the worktree.
 type StopAction struct {
 	How    string
 	record launchRecord
 }
 
-func (a StopAction) RemoveWorktree(ctx context.Context, e *Env, force bool) (string, error) {
-	return removeCheckout(ctx, e, a.record.RepoRoot, a.record.Worktree, force)
+// Ended checks the fresh discovery scan, including the original process for
+// worktrees: Pi can change IDs without exiting, and discovery can miss a
+// session if it could not read the process table.
+func (a StopAction) Ended(ctx context.Context, scan *Env, idx Index, id string) (bool, error) {
+	if _, err := idx.Resolve(id); !errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	r := a.record
+	if r.Worktree == "" || r.PID <= 0 {
+		return true, nil
+	}
+	procs, err := scan.Procs(ctx)
+	if err != nil {
+		return false, err
+	}
+	p, alive := procs[r.PID]
+	return !alive || (!r.Started.IsZero() && !p.Start.IsZero() && !p.Start.Equal(r.Started)), nil
+}
+
+// FinishWorktree drops the cleanup record after an observed exit. If requested,
+// it first removes the recorded checkout. A failure leaves ownership intact.
+func (a StopAction) FinishWorktree(ctx context.Context, e *Env, remove, force bool) (path string, err error) {
+	r := a.record
+	if r.Worktree == "" {
+		return "", nil
+	}
+	err = e.updateCleanup(r, func(records *[]launchRecord, i int) error {
+		if remove {
+			var err error
+			path, err = removeCheckout(ctx, e, r.RepoRoot, r.Worktree, force)
+			if err != nil {
+				return err
+			}
+		}
+		*records = slices.Delete(*records, i, i+1)
+		return nil
+	})
+	return
 }
 
 type StopOptions struct{ RemoveWorktree, Force bool }
@@ -167,19 +254,30 @@ func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopActio
 		action.How = fmt.Sprintf("forgot %s thread %s; it stays in the app", AppLabel(s.App), s.HostThread)
 		return action, nil
 	}
-	if r, ok, err := env.takeLaunch(ctx, s, opts.RemoveWorktree && !opts.Force); err != nil {
+	if claim, ok, err := env.takeLaunch(ctx, s, opts.RemoveWorktree && !opts.Force); err != nil {
 		return action, err
 	} else if ok {
-		at := Location{Mux: r.Mux, Pane: r.Pane, scope: r.Scope}
-		m, err := muxFor(at.Mux)
-		if err != nil {
-			return action, errors.Join(err, env.saveLaunch(r))
+		r := claim.original
+		action.record = claim.cleanup
+		if r.Pane != "" {
+			at := Location{Mux: r.Mux, Pane: r.Pane, scope: r.Scope}
+			m, err := muxFor(at.Mux)
+			if err != nil {
+				return StopAction{}, errors.Join(err, claim.restorePane(env))
+			}
+			if err := m.close(ctx, env, at); err != nil {
+				// A failed or interrupted close may have reached the mux. For a
+				// worktree, restore pane authority only if the session is still there.
+				if r.Worktree == "" || stillInPane(ctx, env, m, claim.cleanup, at) {
+					err = errors.Join(err, claim.restorePane(env))
+				}
+				return StopAction{}, err
+			}
+			action.How = "closed " + at.describe()
+			return action, nil
 		}
-		if err := m.close(ctx, env, at); err != nil {
-			return action, errors.Join(err, env.saveLaunch(r))
-		}
-		return StopAction{How: "closed " + at.describe(), record: r}, nil
 	}
+
 	proc, ok := env.Alive(ctx, s.PID)
 	if !ok {
 		return action, fmt.Errorf("%s has no running process to stop", s.ID)
@@ -206,6 +304,20 @@ func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopActio
 	}
 	action.How = fmt.Sprintf("sent SIGTERM to %s (pid %d)", commandBase(proc.Command), proc.PID)
 	return action, nil
+}
+
+func stillInPane(ctx context.Context, e *Env, m multiplexer, r launchRecord, at Location) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	// The original Env has pre-stop snapshots of both processes and panes.
+	scan := &Env{Run: e.Run, Getenv: e.Getenv, Processes: e.Processes}
+	p, alive := scan.Alive(ctx, r.PID)
+	if !alive || !p.Start.Equal(r.Started) {
+		return false
+	}
+	here, ok := m.locate(ctx, scan, r.PID, p.TTY)
+	return ok && here.Pane == at.Pane && (at.scope == "" || here.scope == at.scope)
 }
 
 func sharedServer(command string) bool {

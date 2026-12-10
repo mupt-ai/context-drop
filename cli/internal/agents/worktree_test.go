@@ -298,10 +298,10 @@ func TestWorktreePaneFailureAndPendingOwnership(t *testing.T) {
 			}
 			failClose = false
 			action, err := Stop(t.Context(), f.env(), s, StopOptions{RemoveWorktree: true, Force: true})
-			if err != nil || !closed || action.record != records[0] {
+			if err != nil || !closed || action.record.Worktree != records[0].Worktree || action.record.Pane != "" {
 				t.Fatalf("retry lost record: %+v, %v", action, err)
 			}
-			if _, err := action.RemoveWorktree(t.Context(), f.env(), true); err != nil {
+			if _, err := action.FinishWorktree(t.Context(), f.env(), true, true); err != nil {
 				t.Fatal(err)
 			}
 		})

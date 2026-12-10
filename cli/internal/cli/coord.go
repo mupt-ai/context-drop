@@ -178,14 +178,16 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 	// Every local target is stopped first, then they are waited for together.
 	deadline := time.Now().Add(o.timeout)
 	for len(waiting) > 0 {
-		_, _, idx, err := discover(ctx)
+		scan, _, idx, err := discover(ctx)
 		if err == nil {
 			for i, action := range waiting {
-				if _, err := idx.Resolve(targets[i].local.ID); errors.Is(err, agents.ErrNotFound) {
+				ended, err := action.Ended(ctx, scan, idx, targets[i].local.ID)
+				if err != nil {
+					results[i].Error = pool.Errorf("failed", "%s, but could not see whether it ended: %v", results[i].How, err)
+					delete(waiting, i)
+				} else if ended {
 					results[i].Stopped = true
-					if o.removeWorktree {
-						results[i].Cleanup(ctx, env, action, o.force)
-					}
+					results[i].FinishWorktree(ctx, env, action, o.removeWorktree, o.force)
 					delete(waiting, i)
 				}
 			}

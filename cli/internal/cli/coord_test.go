@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -163,6 +165,112 @@ func TestStopRefusesSelfAndStopsOthers(t *testing.T) {
 	}
 	if len(h.signals) != 1 {
 		t.Fatalf("signals = %q", h.signals)
+	}
+}
+
+func TestStopRetriesWorktreeCleanupAfterPaneClosesWithoutExit(t *testing.T) {
+	for _, mode := range []string{"timeout", "renamed Pi session", "process scan error"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newCoordHost(t)
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+			home, err := filepath.EvalSymlinks(filepath.Dir(os.Getenv("CONTEXT_DROP_HOME")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(home, ".context-drop")
+			path := filepath.Join(dir, "worktrees", "repo-test")
+			git := func(args ...string) {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", h.repo}, args...)...)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %s: %v", args, out, err)
+				}
+			}
+			git("init", "-b", "main")
+			git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "init")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			git("worktree", "add", "-b", "track", path)
+			journal := filepath.Join(dir, "launched.json")
+			start := h.procs[43].Start
+			writeJSON := func(path string, v any) {
+				t.Helper()
+				b, err := json.Marshal(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeJSON(journal, []map[string]any{{"session": h.b, "pid": 43, "agent": agents.Pi, "started": start,
+				"mux": "tmux", "pane": "%2", "worktree": path, "repo_root": h.repo, "at": start}})
+			piDir := filepath.Join(dir, "pi")
+			if err := os.Mkdir(piDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			closes := 0
+			retry, want := h.b, "still running"
+			if mode == "process scan error" {
+				want = "cannot read process table"
+				h.onPoll = func(_ int, _ map[int]agents.Process) error {
+					if closes != 0 {
+						return fmt.Errorf("cannot read process table")
+					}
+					return nil
+				}
+			}
+			makeEnv := newEnv
+			newEnv = func() (*agents.Env, error) {
+				e, err := makeEnv()
+				if err != nil {
+					return nil, err
+				}
+				run := e.Run
+				e.Run = func(ctx context.Context, stdin []byte, cmd string, args ...string) ([]byte, error) {
+					switch {
+					case cmd == "git":
+						return exec.CommandContext(ctx, cmd, args...).CombinedOutput()
+					case cmd == "tmux" && args[0] == "kill-pane":
+						closes++ // Closing the pane does not kill this process.
+						if mode == "renamed Pi session" && closes == 1 {
+							writeJSON(filepath.Join(piDir, "43.json"), map[string]any{"pid": 43, "sessionId": "changed",
+								"cwd": path, "status": "idle", "updatedAt": start.UnixMilli()})
+							retry = agents.MakeID(agents.Pi, "changed")
+						}
+						return nil, nil
+					default:
+						return run(ctx, stdin, cmd, args...)
+					}
+				}
+				return e, nil
+			}
+			if _, stderr, err := executeRoot(t, "stop", h.b, "--remove-worktree", "--timeout", "0s"); err == nil || !strings.Contains(stderr, want) {
+				t.Fatalf("first stop: %q, %v", stderr, err)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("checkout lost while process was live: %v", err)
+			}
+			b, err := os.ReadFile(journal)
+			if err != nil || !strings.Contains(string(b), `"worktree":`) || !strings.Contains(string(b), `"pane": ""`) {
+				t.Fatalf("expected cleanup-only record: %s, %v", b, err)
+			}
+			h.onPoll = nil
+			stdout, stderr, err := executeRoot(t, "stop", retry, "--remove-worktree", "--timeout", "0s")
+			if err != nil || !strings.Contains(stdout, "Removed worktree "+path) || closes != 1 || strings.Join(h.signals, ",") != "terminated 43" {
+				t.Fatalf("retry: %q %q %v, pane closes=%d signals=%v", stdout, stderr, err, closes, h.signals)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("checkout still present: %v", err)
+			}
+			// Git agrees the branch is no longer checked out, not just the directory.
+			git("switch", "track")
+			if b, err := os.ReadFile(journal); err != nil || strings.TrimSpace(string(b)) != "[]" {
+				t.Fatalf("completed record still in journal: %s, %v", b, err)
+			}
+		})
 	}
 }
 
