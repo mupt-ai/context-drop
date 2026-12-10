@@ -662,6 +662,7 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(org)
 	s.record(r, org, Event{Event: evModDeployed, Actor: c.user.Name, Target: name})
 	writeJSON(w, http.StatusOK, res)
 }
@@ -677,6 +678,7 @@ func (s *Server) handleWebRemoveMod(w http.ResponseWriter, r *http.Request, c we
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(org)
 	s.record(r, org, Event{Event: evModRemoved, Actor: c.user.Name, Target: name})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -760,10 +762,28 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 	// Delete mods before removing the org row: Mods.DeleteOrg is idempotent, so if it fails
 	// the org still exists and the owner can retry cleanly without leaving orphaned mods behind.
 	if s.Mods != nil {
-		if err := s.Mods.DeleteOrg(r.Context(), org); err != nil {
+		var err error
+		for attempt := range 3 {
+			if err = s.Mods.DeleteOrg(r.Context(), org); err == nil {
+				break
+			}
+			var me *mods.Error
+			if errors.As(err, &me) && me.Code != "unavailable" {
+				break
+			}
+			if attempt < 2 {
+				select {
+				case <-r.Context().Done():
+					err = r.Context().Err()
+				case <-time.After(time.Duration(attempt+1) * 150 * time.Millisecond):
+				}
+			}
+		}
+		if err != nil {
 			modError(w, err)
 			return false
 		}
+		s.invalidateModsCache(org)
 	}
 	machines, err := s.store.DeleteOrg(org)
 	if err != nil {

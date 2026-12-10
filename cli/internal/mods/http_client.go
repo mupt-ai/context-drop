@@ -1,0 +1,276 @@
+package mods
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// SecretHeader carries the shared service-to-service secret between the org server and the mods service.
+const SecretHeader = "X-Mods-Secret"
+
+const defaultMetadataURL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
+
+// HTTPClient is the remote ModsClient that talks to context-drop-mods over HTTP.
+// Both remote Cloud Run deployments and in-process loopback mode use this client.
+type HTTPClient struct {
+	// BaseURL is the mods service origin, e.g. http://127.0.0.1:49201 or https://mods.run.app.
+	BaseURL string
+	// Secret is the shared service-to-service secret sent in X-Mods-Secret.
+	Secret string
+	// APIBase is the org server origin passed to mods so they can call back to the org server.
+	APIBase string
+	// IAMAuth controls Cloud Run IAM ID token authentication (Authorization: Bearer <id-token>).
+	// nil auto-detects *.run.app hosts; *true always attaches an ID token; *false disables it.
+	IAMAuth *bool
+	// Timeout bounds one mod call (default DefaultTimeout).
+	Timeout time.Duration
+	// HTTP overrides http.DefaultClient (e.g. in tests).
+	HTTP *http.Client
+	// MetadataURL overrides the GCP metadata server identity endpoint (for tests).
+	MetadataURL string
+
+	idMu    sync.Mutex
+	idToken string
+	idUntil time.Time
+}
+
+var _ ModsClient = (*HTTPClient)(nil)
+
+// CallTimeout returns the configured per-call timeout.
+func (c *HTTPClient) CallTimeout() time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return DefaultTimeout
+}
+
+func (c *HTTPClient) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
+}
+
+func (c *HTTPClient) useIAM() bool {
+	if c.IAMAuth != nil {
+		return *c.IAMAuth
+	}
+	u, err := url.Parse(c.BaseURL)
+	return err == nil && strings.HasSuffix(u.Hostname(), ".run.app")
+}
+
+func (c *HTTPClient) identityToken(ctx context.Context) (string, error) {
+	c.idMu.Lock()
+	if c.idToken != "" && time.Now().Before(c.idUntil) {
+		tok := c.idToken
+		c.idMu.Unlock()
+		return tok, nil
+	}
+	c.idMu.Unlock()
+
+	u, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return "", err
+	}
+	audience := u.Scheme + "://" + u.Host
+	metaURL := c.MetadataURL
+	if metaURL == "" {
+		metaURL = defaultMetadataURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metaURL+"?audience="+url.QueryEscape(audience), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Metadata-Flavor", "Google")
+	res, err := c.httpClient().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("metadata server answered %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	tok := strings.TrimSpace(string(raw))
+	c.idMu.Lock()
+	c.idToken = tok
+	c.idUntil = time.Now().Add(45 * time.Minute)
+	c.idMu.Unlock()
+	return tok, nil
+}
+
+func (c *HTTPClient) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, body)
+	if err != nil {
+		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.Secret != "" {
+		req.Header.Set(SecretHeader, c.Secret)
+	}
+	if c.useIAM() {
+		tok, err := c.identityToken(ctx)
+		if err != nil {
+			return Errorf("unavailable", "authenticating to the mods service: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	res, err := c.httpClient().Do(req)
+	if err != nil {
+		return Errorf("unavailable", "the mods service did not answer: %v", err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	if err != nil {
+		return Errorf("unavailable", "reading response from the mods service: %v", err)
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		var fail struct {
+			Error *Error `json:"error"`
+		}
+		if json.Unmarshal(raw, &fail) == nil && fail.Error != nil && fail.Error.Message != "" {
+			if fail.Error.Code == "" {
+				fail.Error.Code = codeForStatus(res.StatusCode)
+			}
+			return fail.Error
+		}
+		msg := strings.TrimSpace(string(raw))
+		if msg == "" {
+			msg = http.StatusText(res.StatusCode)
+		}
+		return &Error{Code: codeForStatus(res.StatusCode), Message: msg}
+	}
+	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func codeForStatus(status int) string {
+	switch status {
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusBadRequest:
+		return "bad_request"
+	case http.StatusUnprocessableEntity:
+		return "mod_failed"
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return "unavailable"
+	default:
+		return "failed"
+	}
+}
+
+// Describe checks a mod's source against capabilities and returns its metadata.
+func (c *HTTPClient) Describe(ctx context.Context, source string, capabilities []string) (Meta, error) {
+	var out Meta
+	err := c.do(ctx, http.MethodPost, "/v1/describe", map[string]any{
+		"source":       source,
+		"capabilities": capabilities,
+	}, &out)
+	return out, err
+}
+
+// Put stores a validated mod.
+func (c *HTTPClient) Put(ctx context.Context, org, author, source string, meta Meta) (Summary, error) {
+	var out Summary
+	err := c.do(ctx, http.MethodPut, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(meta.Name), map[string]any{
+		"author": author,
+		"source": source,
+		"meta":   meta,
+	}, &out)
+	return out, err
+}
+
+// List returns the org's mods.
+func (c *HTTPClient) List(ctx context.Context, org string) ([]Summary, error) {
+	var out []Summary
+	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods", nil, &out)
+	if err == nil && out == nil {
+		out = []Summary{}
+	}
+	return out, err
+}
+
+// Get returns a deployed mod and its source.
+func (c *HTTPClient) Get(ctx context.Context, org, name string) (*Mod, string, error) {
+	var out struct {
+		Mod    *Mod   `json:"mod"`
+		Source string `json:"source"`
+	}
+	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name), nil, &out)
+	return out.Mod, out.Source, err
+}
+
+// Delete removes a mod and its stored data.
+func (c *HTTPClient) Delete(ctx context.Context, org, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name), nil, nil)
+}
+
+// CallRequest is the wire payload for POST /v1/orgs/{org}/mods/{name}/call.
+type CallRequest struct {
+	Input            json.RawMessage `json:"input"`
+	Caller           Caller          `json:"caller"`
+	OriginHost       string          `json:"origin_host,omitempty"`
+	OriginMachine    string          `json:"origin_machine,omitempty"`
+	BlockGitHubWrite bool            `json:"block_github_write,omitempty"`
+	Depth            int             `json:"depth,omitempty"`
+	APIBase          string          `json:"api_base,omitempty"`
+}
+
+// Call executes a mod on the mods service.
+func (c *HTTPClient) Call(ctx context.Context, org, name string, input json.RawMessage, caller Caller, depth int) (json.RawMessage, error) {
+	var out struct {
+		Output json.RawMessage `json:"output"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/call", CallRequest{
+		Input:            input,
+		Caller:           caller,
+		OriginHost:       caller.OriginHost,
+		OriginMachine:    caller.OriginMachine,
+		BlockGitHubWrite: caller.BlockGitHubWrite,
+		Depth:            depth,
+		APIBase:          c.APIBase,
+	}, &out)
+	return out.Output, err
+}
+
+// DeleteOrg removes every mod an org has and all of their data. It is idempotent.
+func (c *HTTPClient) DeleteOrg(ctx context.Context, org string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/orgs/"+url.PathEscape(org), nil, nil)
+}
+
+// Details returns the org's mods with their source and call usage.
+func (c *HTTPClient) Details(ctx context.Context, org string) ([]Detail, error) {
+	var out []Detail
+	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/details", nil, &out)
+	if err == nil && out == nil {
+		out = []Detail{}
+	}
+	return out, err
+}
+
+// History returns one mod with its past sources and call usage.
+func (c *HTTPClient) History(ctx context.Context, org, name string) (History, error) {
+	var out History
+	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/history", nil, &out)
+	return out, err
+}

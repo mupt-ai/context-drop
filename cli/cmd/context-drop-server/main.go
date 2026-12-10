@@ -20,10 +20,12 @@ import (
 
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/config"
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
+	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/storage"
@@ -74,8 +76,13 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_OPEN_SIGNUP           true lets anyone create an org with cdrop init (5 an hour per address)
   CONTEXT_DROP_DATABASE_URL          Postgres URL or DSN; servers sharing one database act as one (unset uses SQLite)
   CONTEXT_DROP_ORG_STATE             SQLite database of orgs, machines, and extensions (default <data dir>/orgs.db; a .json path is imported once). On GCS storage it is backed up to state/ in the bucket
-  CONTEXT_DROP_DENO                  Deno executable for mods (default: deno on PATH; without it mods are off)
-  CONTEXT_DROP_MODS_DIR              deployed mods, their data, and secrets (default <data dir>/mods)
+  CONTEXT_DROP_DENO                  Deno executable for in-process mods (default: deno on PATH; without it or CONTEXT_DROP_MODS_URL, mods are off)
+  CONTEXT_DROP_MODS_URL              remote context-drop-mods service URL (unset runs mods in-process on loopback when Deno is installed)
+  CONTEXT_DROP_MODS_SECRET           shared secret for org-server <-> mods-service auth and signed cdx_ tokens
+  CONTEXT_DROP_MODS_DB               database URL or SQLite path for in-process mods (default <data dir>/mods.db, or CONTEXT_DROP_DATABASE_URL on Postgres)
+  CONTEXT_DROP_MODS_API              org-server callback URL mods call in remote mode (default: CONTEXT_DROP_BASE_URL)
+  CONTEXT_DROP_MODS_IAM_AUTH         true/false to force or disable Cloud Run IAM ID tokens to CONTEXT_DROP_MODS_URL (default: auto for *.run.app)
+  CONTEXT_DROP_MODS_DIR              legacy on-disk mods directory imported once on startup (default <data dir>/mods)
   CONTEXT_DROP_TOKEN_KEY             seals stored Slack and Linear tokens (default: made once, in token.key beside the SQLite database)
   CONTEXT_DROP_GITHUB_CLIENT_ID      GitHub OAuth app people sign in to the dashboard with, and its
   CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <console URL>/auth/github/callback)
@@ -141,10 +148,17 @@ func runWithConfig(ctx context.Context, cfg config.ServerConfig) error {
 	if err != nil {
 		return err
 	}
-	orgs, err := newOrgServer(ctx, cfg, store)
+	orgs, stopMods, err := newOrgServer(ctx, cfg, store)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if stopMods != nil {
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = stopMods(sctx)
+			cancel()
+		}
+	}()
 	httpServer := newHTTPServer(cfg, store, orgs)
 	var onTailnet []listening
 	if node != nil {
@@ -217,7 +231,7 @@ type stateBackup interface {
 // backupEvery is how often the org database is copied to the bucket, when it changed.
 const backupEvery = 5 * time.Minute
 
-func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.Store) (*orgserver.Server, error) {
+func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.Store) (*orgserver.Server, func(context.Context) error, error) {
 	path := cfg.OrgState
 	if path == "" {
 		path = filepath.Join(cfg.DataDir, "orgs.db")
@@ -231,12 +245,12 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	if backup != nil {
 		if err := restoreState(ctx, backup, path); err != nil {
-			return nil, fmt.Errorf("restore the org database: %w", err)
+			return nil, nil, fmt.Errorf("restore the org database: %w", err)
 		}
 	}
 	st, err := orgserver.OpenStore(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if objects, ok := drops.(storage.Objects); ok {
 		st.SetObjects(objects) // photos go where drops do: the bucket, or the data directory
@@ -257,59 +271,128 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.ConsoleURL = cfg.ConsoleURL
 	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	if s.Logins, err = logins(cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	key := cfg.TokenKey
 	if key == "" && cfg.Database == "" && backup == nil {
 		// One server on its own disk: keep the key beside the database, so Slack and Linear work with no setup.
 		if key, err = loadOrCreateKey(filepath.Join(filepath.Dir(path), "token.key")); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	modsSecret, err := deriveModsSecret(cfg.ModsSecret, key)
-	if err != nil {
-		return nil, err
-	}
-	s.ModsSecret = modsSecret
-	if rt, err := mods.NewRuntime(cfg.Deno); err != nil {
+	var stopMods func(context.Context) error
+	if cfg.ModsURL != "" {
+		if cfg.ModsSecret == "" {
+			return nil, nil, fmt.Errorf("CONTEXT_DROP_MODS_URL requires CONTEXT_DROP_MODS_SECRET")
+		}
+		modsAPI := cfg.ModsAPI
+		if modsAPI == "" {
+			modsAPI = cfg.BaseURL
+		}
+		s.ModsSecret = cfg.ModsSecret
+		s.Mods = &mods.HTTPClient{
+			BaseURL: cfg.ModsURL,
+			Secret:  cfg.ModsSecret,
+			APIBase: modsAPI,
+			IAMAuth: cfg.ModsIAMAuth,
+		}
+	} else if rt, err := modsserver.NewRuntime(cfg.Deno); err != nil {
 		slog.Warn("mods are off", "err", err)
 	} else {
-		ms, err := mods.OpenStore(st.DB())
+		modsSecret, err := deriveModsSecret(cfg.ModsSecret, key)
 		if err != nil {
-			return nil, err
+			_ = rt.Close()
+			return nil, nil, err
+		}
+		modsDBPath := cfg.ModsDB
+		if modsDBPath == "" {
+			if cfg.Database != "" {
+				modsDBPath = cfg.Database
+			} else {
+				modsDBPath = filepath.Join(filepath.Dir(path), "mods.db")
+			}
+		}
+		var mdb *db.DB
+		var closeMDB bool
+		if modsDBPath == path {
+			mdb = st.DB()
+		} else {
+			mdb, err = db.Open(modsDBPath)
+			if err != nil {
+				_ = rt.Close()
+				return nil, nil, fmt.Errorf("open mods database: %w", err)
+			}
+			closeMDB = true
+		}
+		ms, err := modsserver.OpenStore(mdb)
+		if err != nil {
+			if closeMDB {
+				_ = mdb.Close()
+			}
+			_ = rt.Close()
+			return nil, nil, err
+		}
+		if closeMDB {
+			if n, err := ms.MigrateFrom(ctx, st.DB()); err != nil {
+				_ = mdb.Close()
+				_ = rt.Close()
+				return nil, nil, fmt.Errorf("migrate legacy mod tables: %w", err)
+			} else if n > 0 {
+				slog.Info("migrated legacy mod rows into mods database", "count", n, "db", modsDBPath)
+			}
 		}
 		dir := cfg.ModsDir
 		if dir == "" {
 			dir = filepath.Join(cfg.DataDir, "mods")
 		}
 		if n, err := ms.ImportDir(dir); err != nil {
-			return nil, fmt.Errorf("import mods from %s: %w", dir, err)
+			if closeMDB {
+				_ = mdb.Close()
+			}
+			_ = rt.Close()
+			return nil, nil, fmt.Errorf("import mods from %s: %w", dir, err)
 		} else if n > 0 {
 			slog.Info("imported mods from disk", "count", n, "dir", dir)
 		}
-		s.Mods = mods.NewService(ms, rt, loopback(cfg.Addr), modsSecret, nil)
+		client, stopLoopback, err := modsserver.StartLoopback(ms, rt, loopback(cfg.Addr), modsSecret, mods.DefaultTimeout, nil)
+		if err != nil {
+			if closeMDB {
+				_ = mdb.Close()
+			}
+			_ = rt.Close()
+			return nil, nil, fmt.Errorf("start in-process mods service: %w", err)
+		}
+		s.ModsSecret = modsSecret
+		s.Mods = client
+		stopMods = func(sctx context.Context) error {
+			err := stopLoopback(sctx)
+			if closeMDB {
+				_ = mdb.Close()
+			}
+			return err
+		}
 	}
 	app := github.App{Slug: cfg.GitHubSlug, ClientID: cfg.GitHubAppClientID, ClientSecret: cfg.GitHubAppClientSecret, PrivateKey: cfg.GitHubPrivateKey}
 	if err := app.Validate(); err != nil {
-		return nil, err
+		return nil, stopMods, err
 	}
 	if key == "" {
 		if app.Slug != "" {
-			return nil, fmt.Errorf("the GitHub App needs CONTEXT_DROP_TOKEN_KEY")
+			return nil, stopMods, fmt.Errorf("the GitHub App needs CONTEXT_DROP_TOKEN_KEY")
 		}
 		if cfg.SlackClientID != "" || cfg.LinearClientID != "" {
-			return nil, fmt.Errorf("the Slack and Linear apps need CONTEXT_DROP_TOKEN_KEY to store tokens")
+			return nil, stopMods, fmt.Errorf("the Slack and Linear apps need CONTEXT_DROP_TOKEN_KEY to store tokens")
 		}
 		slog.Info("slack and linear are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
-		return s, nil
+		return s, stopMods, nil
 	}
 	st.SetSealKey(key)
 	if cfg.LinearClientID != "" && (cfg.LinearClientSecret == "" || cfg.LinearWebhookSecret == "") {
-		return nil, fmt.Errorf("a Linear app needs CONTEXT_DROP_LINEAR_CLIENT_SECRET and CONTEXT_DROP_LINEAR_WEBHOOK_SECRET with CONTEXT_DROP_LINEAR_CLIENT_ID")
+		return nil, stopMods, fmt.Errorf("a Linear app needs CONTEXT_DROP_LINEAR_CLIENT_SECRET and CONTEXT_DROP_LINEAR_WEBHOOK_SECRET with CONTEXT_DROP_LINEAR_CLIENT_ID")
 	}
 	s.Extensions = append(s.Extensions, &linear.Ext{ClientID: cfg.LinearClientID, ClientSecret: cfg.LinearClientSecret, WebhookSecret: cfg.LinearWebhookSecret})
 	if cfg.SlackClientID != "" && (cfg.SlackClientSecret == "" || cfg.SlackSigningSecret == "") {
-		return nil, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
+		return nil, stopMods, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
 	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model),
@@ -320,7 +403,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	gh := &github.Ext{App: app, AgentScope: p.GitHubScope}
 	p.GitHub = gh
 	s.Extensions = append(s.Extensions, gh, p)
-	return s, nil
+	return s, stopMods, nil
 }
 
 // newAgents is the extension that runs orgs' persistent agents, which an org has none of until it makes one.
@@ -596,7 +679,7 @@ func importState(args []string) error {
 	}
 	fmt.Printf("imported %d orgs from %s\n", len(st.Orgs()), args[0])
 	if len(args) == 2 {
-		ms, err := mods.OpenStore(st.DB())
+		ms, err := modsserver.OpenStore(st.DB())
 		if err != nil {
 			return err
 		}

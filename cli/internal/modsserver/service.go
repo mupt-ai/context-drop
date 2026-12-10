@@ -1,0 +1,232 @@
+package modsserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/url"
+	"time"
+
+	"contextdrop.dev/context-drop/internal/mods"
+)
+
+// Service deploys, lists, inspects, and runs orgs' mods.
+type Service struct {
+	store *Store
+	rt    *Runtime
+	log   *slog.Logger
+	// APIBase optionally pins the org server URL mods call back into. When empty, CallWithAPIBase
+	// uses the api_base supplied by the authenticated org server on each Call request.
+	APIBase string
+	// KVBase is this mods service's loopback URL that running mods call directly for KV operations.
+	KVBase string
+	// Secret signs stateless cdx_ mod tokens and authenticates service-to-service requests.
+	Secret string
+	// Timeout bounds one call (default mods.DefaultTimeout).
+	Timeout time.Duration
+}
+
+var _ mods.ModsClient = (*Service)(nil)
+
+// NewService constructs a mods Service backed by store and Deno runtime rt.
+func NewService(store *Store, rt *Runtime, apiBase, kvBase, secret string, log *slog.Logger) *Service {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Service{
+		store:   store,
+		rt:      rt,
+		log:     log,
+		APIBase: apiBase,
+		KVBase:  kvBase,
+		Secret:  secret,
+		Timeout: mods.DefaultTimeout,
+	}
+}
+
+// CallTimeout returns the configured per-call timeout.
+func (s *Service) CallTimeout() time.Duration {
+	if s.Timeout > 0 {
+		return s.Timeout
+	}
+	return mods.DefaultTimeout
+}
+
+// Describe checks a mod's source against capabilities and returns its metadata.
+func (s *Service) Describe(ctx context.Context, source string, capabilities []string) (mods.Meta, error) {
+	if len(source) > 1<<20 {
+		return mods.Meta{}, mods.Errorf("bad_request", "a mod is one file of at most 1 MB")
+	}
+	meta, err := s.rt.Describe(ctx, source)
+	if err != nil {
+		return mods.Meta{}, mods.Errorf("bad_request", "%v", err)
+	}
+	return meta, mods.Check(meta, capabilities)
+}
+
+// Put stores source, which Describe said is meta, as the org's mod of that name.
+func (s *Service) Put(_ context.Context, org, author, source string, meta mods.Meta) (mods.Summary, error) {
+	m, err := s.store.Put(org, meta, source, author)
+	if err != nil {
+		return mods.Summary{}, err
+	}
+	s.log.Info("mod deployed", "org", org, "mod", meta.Name, "author", author)
+	return summaryOf(&m), nil
+}
+
+// Get returns a deployed mod and its source.
+func (s *Service) Get(_ context.Context, org, name string) (*mods.Mod, string, error) {
+	m, src, err := s.store.Get(org, name)
+	if errors.Is(err, mods.ErrNotFound) {
+		return nil, "", mods.Errorf("not_found", "there is no mod %s", name)
+	}
+	return m, src, err
+}
+
+// History returns a mod with its past sources, newest first.
+func (s *Service) History(ctx context.Context, org, name string) (mods.History, error) {
+	m, src, err := s.Get(ctx, org, name)
+	if err != nil {
+		return mods.History{}, err
+	}
+	usage, err := s.store.Usage(org)
+	if err != nil {
+		return mods.History{}, err
+	}
+	versions, err := s.store.Versions(org, name, 50)
+	if err != nil {
+		return mods.History{}, err
+	}
+	if len(versions) == 0 {
+		versions = []mods.Version{{Author: m.Author, Deployed: m.Deployed, Source: src}}
+	}
+	return mods.History{Detail: mods.Detail{Summary: summaryOf(m), Source: src, Usage: usage[name]}, Versions: versions}, nil
+}
+
+// Delete removes the org's mod of that name and its stored data.
+func (s *Service) Delete(_ context.Context, org, name string) error {
+	if err := s.store.Delete(org, name); err != nil {
+		if errors.Is(err, mods.ErrNotFound) {
+			return mods.Errorf("not_found", "there is no mod %s", name)
+		}
+		return err
+	}
+	s.log.Info("mod removed", "org", org, "mod", name)
+	return nil
+}
+
+// Details returns the org's mods with their source and call usage.
+func (s *Service) Details(_ context.Context, org string) ([]mods.Detail, error) {
+	list, err := s.store.List(org)
+	if err != nil {
+		return nil, err
+	}
+	usage, err := s.store.Usage(org)
+	if err != nil {
+		return nil, err
+	}
+	out := []mods.Detail{}
+	for _, m := range list {
+		_, src, err := s.store.Get(org, m.Name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, mods.Detail{Summary: summaryOf(m), Source: src, Usage: usage[m.Name]})
+	}
+	return out, nil
+}
+
+func summaryOf(m *mods.Mod) mods.Summary {
+	return mods.Summary{Name: m.Name, Description: m.Description, Can: m.Can, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
+}
+
+// DeleteOrg removes every mod an org has and all of their data. It is idempotent.
+func (s *Service) DeleteOrg(ctx context.Context, org string) error {
+	return s.store.DeleteOrg(ctx, org)
+}
+
+// List returns the org's mods.
+func (s *Service) List(_ context.Context, org string) ([]mods.Summary, error) {
+	list, err := s.store.List(org)
+	if err != nil {
+		return nil, err
+	}
+	out := []mods.Summary{}
+	for _, m := range list {
+		out = append(out, summaryOf(m))
+	}
+	return out, nil
+}
+
+// Call runs a mod using the service's default APIBase.
+func (s *Service) Call(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int) (json.RawMessage, error) {
+	return s.CallWithAPIBase(ctx, org, name, input, caller, depth, "")
+}
+
+// CallWithAPIBase runs a mod, resolving the org server callback URL from s.APIBase (if pinned) or apiBase.
+func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string) (json.RawMessage, error) {
+	if depth > 4 {
+		return nil, mods.Errorf("bad_request", "mods called each other more than 4 deep")
+	}
+	m, src, err := s.store.Get(org, name)
+	if errors.Is(err, mods.ErrNotFound) {
+		return nil, mods.Errorf("not_found", "org %s has no mod %q", org, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	can := map[string]bool{}
+	for _, c := range m.Can {
+		if c == "github" {
+			c = "github:read"
+		} // Grants stored before the split were read-only.
+		if c != "github:write" || !caller.BlockGitHubWrite {
+			can[c] = true
+		}
+	}
+	timeout := s.CallTimeout()
+	grant := mods.Grant{OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
+	tok, err := mods.SignGrant(s.Secret, grant, time.Now().Add(timeout+time.Minute))
+	if err != nil {
+		return nil, err
+	}
+	if len(input) == 0 {
+		input = json.RawMessage("{}")
+	}
+	base := s.APIBase
+	if base == "" {
+		base = apiBase
+	}
+	kvBase := s.KVBase
+	if kvBase == "" {
+		kvBase = base
+	}
+	var allowNet []string
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		allowNet = append(allowNet, u.Host)
+	}
+	if u, err := url.Parse(kvBase); err == nil && u.Host != "" {
+		allowNet = append(allowNet, u.Host)
+	}
+	out, err := s.rt.exec(ctx, src, invocation{
+		Mode:   "run",
+		Input:  input,
+		Caller: caller,
+		API:    &API{Base: base, KVBase: kvBase, Org: org, Token: tok},
+	}, allowNet, timeout)
+	// Every run counts, however it ends; a count that cannot be kept never fails the call.
+	if cerr := s.store.Count(org, name, err != nil); cerr != nil {
+		s.log.Warn("counting a mod call", "org", org, "mod", name, "err", cerr)
+	}
+	var modErr *ErrMod
+	if errors.As(err, &modErr) {
+		return nil, mods.Errorf("mod_failed", "%s: %s", name, modErr.Message)
+	}
+	return out, err
+}
+
+// KV runs a key-value operation for the mod a verified token belongs to.
+func (s *Service) KV(g mods.Grant, op, key string, value, expected json.RawMessage) (json.RawMessage, bool, error) {
+	return s.store.KV(g.Org, g.Mod, op, key, value, expected)
+}

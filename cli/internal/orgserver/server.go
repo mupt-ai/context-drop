@@ -37,6 +37,11 @@ type Server struct {
 	Mods mods.ModsClient
 	// ModsSecret verifies stateless HMAC-signed cdx_ tokens minted by the mods service.
 	ModsSecret string
+	// ModCacheTTL is how long the org server caches each org's mod list (default 15s).
+	// On a mods service outage, a stale cached list is served instead of failing.
+	ModCacheTTL time.Duration
+	modsCacheMu sync.Mutex
+	modsCache   map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
 	Extensions []extensions.Extension
 	// Model is the server's small language model, which names agents for their machines; nil leaves
@@ -264,7 +269,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
 	mux.HandleFunc("POST /v1/{org}/ext/{name}/{method}", s.authed(s.handleExt))
-	mux.HandleFunc("POST /v1/{org}/kv", s.authed(s.handleKV))
 	s.registerWeb(mux)
 	s.registerLogin(mux)
 	s.registerConnect(mux)
@@ -1287,15 +1291,60 @@ func (s *Server) modsOn(w http.ResponseWriter) bool {
 func modError(w http.ResponseWriter, err error) {
 	var e *mods.Error
 	if errors.As(err, &e) {
-		status := map[string]int{"not_found": http.StatusNotFound, "bad_request": http.StatusBadRequest,
-			"mod_failed": http.StatusUnprocessableEntity}[e.Code]
+		status := map[string]int{
+			"not_found":   http.StatusNotFound,
+			"bad_request": http.StatusBadRequest,
+			"mod_failed":  http.StatusUnprocessableEntity,
+			"unavailable": http.StatusServiceUnavailable,
+		}[e.Code]
 		if status == 0 {
 			status = http.StatusBadRequest
 		}
 		writeError(w, status, e.Code, e.Message)
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "failed", err.Error())
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "the mods service is unavailable: "+err.Error())
+}
+
+const defaultModCacheTTL = 15 * time.Second
+
+type cachedModList struct {
+	list []mods.Summary
+	at   time.Time
+}
+
+func (s *Server) listModsCached(ctx context.Context, org string) ([]mods.Summary, error) {
+	ttl := s.ModCacheTTL
+	if ttl == 0 {
+		ttl = defaultModCacheTTL
+	}
+	s.modsCacheMu.Lock()
+	entry, has := s.modsCache[org]
+	s.modsCacheMu.Unlock()
+	if has && ttl > 0 && time.Since(entry.at) < ttl {
+		return slices.Clone(entry.list), nil
+	}
+	list, err := s.Mods.List(ctx, org)
+	if err != nil {
+		if has {
+			s.log.Warn("mods service unavailable, serving cached mod list", "org", org, "err", err)
+			return slices.Clone(entry.list), nil
+		}
+		return nil, err
+	}
+	s.modsCacheMu.Lock()
+	if s.modsCache == nil {
+		s.modsCache = map[string]cachedModList{}
+	}
+	s.modsCache[org] = cachedModList{list: slices.Clone(list), at: time.Now()}
+	s.modsCacheMu.Unlock()
+	return list, nil
+}
+
+func (s *Server) invalidateModsCache(org string) {
+	s.modsCacheMu.Lock()
+	delete(s.modsCache, org)
+	s.modsCacheMu.Unlock()
 }
 
 // modCapabilities returns the full set of capabilities a mod may request on this server:
@@ -1335,7 +1384,7 @@ func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {
 	if !s.modsOn(w) || !machinesOnly(w, c) {
 		return
 	}
-	list, err := s.Mods.List(r.Context(), c.org)
+	list, err := s.listModsCached(r.Context(), c.org)
 	if err != nil {
 		modError(w, err)
 		return
@@ -1372,6 +1421,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(c.org)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -1419,45 +1469,4 @@ func (s *Server) allowLongWrite(w http.ResponseWriter) {
 		timeout = t.CallTimeout()
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + time.Minute))
-}
-
-type kvClient interface {
-	KV(g mods.Grant, op, key string, value, expected json.RawMessage) (json.RawMessage, bool, error)
-}
-
-// handleKV is a running mod's own key-value store.
-func (s *Server) handleKV(w http.ResponseWriter, r *http.Request, c caller) {
-	if !s.modsOn(w) {
-		return
-	}
-	kv, ok := s.Mods.(kvClient)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "unsupported", "kv is served by the mods service")
-		return
-	}
-	if c.mod == nil {
-		writeError(w, http.StatusForbidden, "forbidden", "only a running mod has a key-value store")
-		return
-	}
-	if !allowed(w, c, "kv") {
-		return
-	}
-	var in struct {
-		Op       string          `json:"op"`
-		Key      string          `json:"key"`
-		Value    json.RawMessage `json:"value"`
-		Expected json.RawMessage `json:"expected"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	value, written, err := kv.KV(*c.mod, in.Op, in.Key, in.Value, in.Expected)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	if value == nil {
-		value = json.RawMessage("null")
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"value": value, "written": written})
 }

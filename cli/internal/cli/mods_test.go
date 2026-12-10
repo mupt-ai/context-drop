@@ -15,7 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/mods"
+	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -47,14 +48,36 @@ func joinModOrg(t *testing.T) {
 	srv.Register(mux)
 	hs := httptest.NewServer(mux)
 	t.Cleanup(hs.Close)
-	rt, err := mods.NewRuntime("")
+	rt, err := modsserver.NewRuntime("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms, _ := mods.OpenStore(store.DB())
+	mdb, err := db.Open(filepath.Join(t.TempDir(), "mods.db"))
+	if err != nil {
+		_ = rt.Close()
+		t.Fatal(err)
+	}
+	ms, err := modsserver.OpenStore(mdb)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
+		t.Fatal(err)
+	}
 	const secret = "test-mods-secret"
+	client, stop, err := modsserver.StartLoopback(ms, rt, hs.URL, secret, 20*time.Second, nil)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = stop(ctx)
+		_ = mdb.Close()
+	})
 	srv.ModsSecret = secret
-	srv.Mods = mods.NewService(ms, rt, hs.URL, secret, nil)
+	srv.Mods = client
 	if _, _, err := executeRoot(t, "join", "--server", hs.URL, "--name", "laptop", "--no-daemon", "--no-agents", token); err != nil {
 		t.Fatal(err)
 	}

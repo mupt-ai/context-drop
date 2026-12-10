@@ -1,0 +1,137 @@
+// Package mods defines the types, stateless token signing/verification, ModsClient interface, and
+// remote HTTP client shared by the CLI, org server, and mods service.
+package mods
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// CoreCapabilities are the built-in capabilities any org server supports.
+// Extension capabilities (such as slack, linear, github:read, github:write) are supplied by the
+// org server's extension registry at deploy time.
+var CoreCapabilities = []string{"list", "read", "send", "call", "kv"}
+
+// Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
+// built-in command always wins over a mod, so a mod by one of these names could never be run by it.
+var Reserved = []string{"claude", "codex", "pi", "opencode", "muse", "agy"}
+
+var (
+	// ErrNotFound means the org has no such mod.
+	ErrNotFound = errors.New("no such mod")
+	nameRE      = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+)
+
+// ValidName reports whether name can name a mod.
+func ValidName(name string) bool { return nameRE.MatchString(name) }
+
+// Meta is what a mod says about itself.
+type Meta struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Input       json.RawMessage `json:"input"`
+	Can         []string        `json:"can"`
+}
+
+// Mod is a deployed mod. Deploying again replaces it.
+type Mod struct {
+	Meta
+	Author   string    `json:"author"`
+	Deployed time.Time `json:"deployed"`
+}
+
+// Summary is one row of `cdrop mods`.
+type Summary struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Can         []string        `json:"can"`
+	Input       json.RawMessage `json:"input"`
+	Author      string          `json:"author"`
+	Deployed    time.Time       `json:"deployed"`
+}
+
+// Version is one source a mod has run, and who deployed it when.
+type Version struct {
+	Author   string    `json:"author"`
+	Deployed time.Time `json:"deployed"`
+	Source   string    `json:"source"`
+}
+
+// Usage is how often a mod has been called: every run counts, and Failed the ones that errored.
+type Usage struct {
+	Calls      int64     `json:"calls"`
+	Failed     int64     `json:"failed"`
+	LastCalled time.Time `json:"last_called"`
+}
+
+// Detail is a mod with its source, for the owners who approve what runs.
+type Detail struct {
+	Summary
+	Source string `json:"source"`
+	Usage
+}
+
+// History is one mod with every source it has run: what a page shows to say what changed.
+type History struct {
+	Detail
+	Versions []Version `json:"versions"`
+}
+
+// Caller is who a mod call is for.
+type Caller struct {
+	OriginHost       string `json:"-"`
+	OriginMachine    string `json:"-"`
+	BlockGitHubWrite bool   `json:"-"`
+	Kind             string `json:"kind"` // "machine", "agent", or "mod"
+	Machine          string `json:"machine,omitempty"`
+	Agent            string `json:"agent,omitempty"`
+	Mod              string `json:"mod,omitempty"`
+}
+
+// Grant is what a running mod's token allows.
+type Grant struct {
+	OriginHost    string
+	OriginMachine string
+	Org           string
+	Mod           string
+	Can           map[string]bool
+	Depth         int
+}
+
+// Error is a failure with a code the API returns as is.
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// Errorf creates a structured mod API error.
+func Errorf(code, format string, args ...any) error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// Check validates a mod's metadata against allowed capabilities. When allowed is nil, only
+// CoreCapabilities are permitted.
+func Check(m Meta, allowed []string) error {
+	if !ValidName(m.Name) {
+		return Errorf("bad_request", "mod name %q: use lowercase letters, digits, and dashes, starting with a letter", m.Name)
+	}
+	if slices.Contains(Reserved, m.Name) {
+		return Errorf("bad_request", "a mod can't be called %s: `cdrop %s` starts that agent. Give it another name.", m.Name, m.Name)
+	}
+	if allowed == nil {
+		allowed = CoreCapabilities
+	}
+	for _, c := range m.Can {
+		if !slices.Contains(allowed, c) {
+			return Errorf("bad_request", "unknown capability %q (use %s)", c, strings.Join(allowed, ", "))
+		}
+	}
+	return nil
+}

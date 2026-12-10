@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
+	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -28,22 +30,40 @@ func withMods(t *testing.T, exts ...extensions.Extension) *org {
 	return o
 }
 
-// runMods turns mods on for a server that has Deno.
+// runMods turns mods on for a server that has Deno, using the loopback HTTP mods service
+// with its own database (the same HTTP code path used in production).
 func (o *org) runMods() {
 	o.t.Helper()
-	rt, err := mods.NewRuntime("")
+	rt, err := modsserver.NewRuntime("")
 	if err != nil {
 		o.t.Fatal(err)
 	}
-	ms, err := mods.OpenStore(o.server.store.DB())
+	mdb, err := db.Open(filepath.Join(o.t.TempDir(), "mods.db"))
 	if err != nil {
+		_ = rt.Close()
+		o.t.Fatal(err)
+	}
+	ms, err := modsserver.OpenStore(mdb)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
 		o.t.Fatal(err)
 	}
 	const secret = "test-mods-secret"
+	client, stop, err := modsserver.StartLoopback(ms, rt, o.srv.URL, secret, 20*time.Second, nil)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
+		o.t.Fatal(err)
+	}
+	o.t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = stop(ctx)
+		_ = mdb.Close()
+	})
 	o.server.ModsSecret = secret
-	svc := mods.NewService(ms, rt, o.srv.URL, secret, nil)
-	svc.Timeout = 20 * time.Second
-	o.server.Mods = svc
+	o.server.Mods = client
 }
 
 func deploy(t *testing.T, c pool.Client, source string) (mods.Summary, error) {
@@ -161,7 +181,7 @@ func TestReferenceModsDeployAndLockAcrossMachines(t *testing.T) {
 	laptop := o.join(&fakeMachine{name: "laptop"})
 	devbox := o.join(&fakeMachine{name: "devbox"})
 	for _, f := range []string{"stuck.ts", "lock.ts"} {
-		src, err := os.ReadFile(filepath.Join("..", "..", "..", "mods", f))
+		src, err := os.ReadFile(filepath.Join("..", "modsserver", "examples", f))
 		if err != nil {
 			t.Fatal(err)
 		}

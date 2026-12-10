@@ -7,7 +7,7 @@ type Invocation = {
   mode: "describe" | "run"
   input?: Record<string, unknown>
   caller?: ContextDrop["caller"]
-  api?: { base: string; org: string; token: string }
+  api?: { base: string; kv_base?: string; org: string; token: string }
 }
 
 const out = (v: unknown) => Deno.stdout.writeSync(new TextEncoder().encode("\n" + JSON.stringify(v) + "\n"))
@@ -18,8 +18,8 @@ for (const level of ["log", "info", "warn", "error", "debug"] as const) {
 
 function client(inv: Invocation): ContextDrop {
   const api = inv.api!
-  async function post(path: string, body: unknown) {
-    const r = await fetch(`${api.base}/v1/${api.org}/${path}`, {
+  async function postTo(base: string, path: string, body: unknown) {
+    const r = await fetch(`${base}/v1/${api.org}/${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${api.token}`, "content-type": "application/json" },
       body: JSON.stringify(body ?? {}),
@@ -28,6 +28,8 @@ function client(inv: Invocation): ContextDrop {
     if (!r.ok) throw new Error(data?.error?.message ?? `${path} failed: HTTP ${r.status}`)
     return data
   }
+  const post = (path: string, body: unknown) => postTo(api.base, path, body)
+  const kvPost = (body: unknown) => postTo(api.kv_base || api.base, "kv", body)
   const ext = (name: string) => ({
     call: <T = Record<string, unknown>>(method: string, input: Record<string, unknown> = {}) =>
       post(`ext/${encodeURIComponent(name)}/${encodeURIComponent(method)}`, input) as Promise<T>,
@@ -69,9 +71,9 @@ function client(inv: Invocation): ContextDrop {
     },
     call: async (name, input = {}) => (await post(`mods/${name}/call`, { input })).output,
     kv: {
-      get: async (key) => (await post("kv", { op: "get", key })).value,
-      set: async (key, value) => void (await post("kv", { op: "set", key, value })),
-      cas: async (key, expected, value) => (await post("kv", { op: "cas", key, expected, value })).written,
+      get: async (key) => (await kvPost({ op: "get", key })).value,
+      set: async (key, value) => void (await kvPost({ op: "set", key, value })),
+      cas: async (key, expected, value) => (await kvPost({ op: "cas", key, expected, value })).written,
     },
   }
 }
