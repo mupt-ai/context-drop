@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -710,7 +711,7 @@ func (e *Ext) cmdConnect(_ context.Context, org string, req extensions.CommandRe
 	if err != nil {
 		return extensions.CommandResponse{}, err
 	}
-	link := e.publicURL() + "/v1/slack/link?state=" + strings.ReplaceAll(state, "+", "%2B")
+	link := e.publicURL() + "/v1/slack/link?state=" + url.QueryEscape(state)
 	return extensions.CommandResponse{
 		Steps: []extensions.CommandStep{{
 			Kind:         extensions.StepOpenAndWait,

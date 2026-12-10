@@ -261,7 +261,7 @@ func (h *HTTPHost) post(ctx context.Context, org, path string, reqBody, out any)
 			return 0, nil, err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/host/"+strings.TrimPrefix(path, "/"), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/ext-host/"+strings.TrimPrefix(path, "/"), bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -387,10 +387,14 @@ func (h *HTTPHost) AgentName(ctx context.Context, org, agent string) string {
 
 func (h *HTTPHost) MachinePhoto(ctx context.Context, org, machine string) string {
 	var out struct {
-		URL string `json:"url"`
+		MachinePhoto string `json:"machine_photo"`
+		URL          string `json:"url"`
 	}
-	if _, _, err := h.post(ctx, org, "machine-photo", map[string]any{"org": org, "machine": machine}, &out); err != nil {
+	if _, _, err := h.post(ctx, org, "agent-name", map[string]any{"org": org, "machine": machine}, &out); err != nil {
 		return ""
+	}
+	if out.MachinePhoto != "" {
+		return out.MachinePhoto
 	}
 	return out.URL
 }
@@ -501,10 +505,17 @@ func (h *HTTPHost) CheckApproval(ctx context.Context, c extensions.Caller, actio
 		Approved bool               `json:"approved"`
 		Approval *ApprovalChallenge `json:"approval,omitempty"`
 	}
-	_, _, err := h.post(ctx, c.Org, "approvals/check", map[string]any{
+	status, data, err := h.post(ctx, c.Org, "approvals/check", map[string]any{
 		"org": c.Org, "machine": c.Machine, "action": action, "what": what,
 	}, &out)
 	if err != nil {
+		// Core's approvals.approved returns 403/202 with {"approval": {"url":..., "code":...}} when pending.
+		var pending struct {
+			Approval *ApprovalChallenge `json:"approval"`
+		}
+		if (status == http.StatusAccepted || status == http.StatusForbidden) && json.Unmarshal(data, &pending) == nil && pending.Approval != nil && pending.Approval.URL != "" {
+			return pending.Approval, nil
+		}
 		return nil, err
 	}
 	if out.Approved {
