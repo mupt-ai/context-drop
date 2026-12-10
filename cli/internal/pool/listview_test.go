@@ -17,7 +17,7 @@ func TestPageMarksHereOnlyFromEveryAgentNotFromThoseListed(t *testing.T) {
 		{ID: "laptop/pi-1", Machine: "laptop", Role: RoleMain, Status: agents.StatusIdle, Name: "api"},
 		{ID: "laptop/pi-3", Machine: "laptop", Role: RoleMain, Status: agents.StatusWorking, Name: "api docs"},
 	}
-	page := ListQuery{View: View{All: true, Search: []string{"api"}}, Here: here}.Page(org, "laptop")
+	page := ListQuery{View: View{All: true, Search: []string{"api"}}}.Page(WithHere(org, Selector{}, "laptop", here))
 	got := map[string]bool{}
 	for _, a := range page.Agents {
 		got[a.ID] = a.HereOnly
@@ -26,7 +26,7 @@ func TestPageMarksHereOnlyFromEveryAgentNotFromThoseListed(t *testing.T) {
 		t.Fatalf("page = %+v", page)
 	}
 	// Without All, the idle ones are counted, not sent.
-	page = ListQuery{Here: here}.Page(org, "laptop")
+	page = ListQuery{}.Page(WithHere(org, Selector{}, "laptop", here))
 	if len(page.Agents) != 1 || page.Agents[0].ID != "laptop/pi-3" || page.Hidden != 2 || page.Matched != 1 {
 		t.Fatalf("page = %+v", page)
 	}

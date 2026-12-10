@@ -244,7 +244,11 @@ func (c Client) List(ctx context.Context, sel Selector) ([]Agent, error) {
 // those. A server older than the call answers ErrUnsupported; List has every agent.
 func (c Client) ListView(ctx context.Context, q ListQuery) (ListPage, error) {
 	var out ListPage
-	return out, c.call(ctx, "list/view", q, &out)
+	err := c.call(ctx, "list/view", q, &out)
+	if q.StartedBy != "" && (errors.Is(err, ErrUnsupported) || err == nil && out.StartedBy != q.StartedBy) {
+		return ListPage{}, errors.New("update the org server to use --started-by")
+	}
+	return out, err
 }
 
 // Read returns an agent's transcript.

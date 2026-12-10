@@ -255,6 +255,9 @@ type ServerConfig struct {
 	// TokenKey seals the tokens extensions store, such as Slack bot tokens and Linear API keys.
 	// Without it, Slack and Linear are off.
 	TokenKey string
+	// The GitHub extension's credentials are separate from GitHub sign-in.
+	GitHubSlug, GitHubAppClientID, GitHubAppClientSecret, GitHubPrivateKey string
+
 	// Linear OAuth app credentials; without a client ID, orgs connect Linear with an API key instead.
 	LinearClientID      string
 	LinearClientSecret  string
@@ -349,6 +352,11 @@ func LoadServerConfig() (ServerConfig, error) {
 		DariLinkClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_ID")),
 		DariLinkClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_DARI_LINK_CLIENT_SECRET")),
 		MaxBytes:             envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
+
+		GitHubSlug:            strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_APP_SLUG")),
+		GitHubAppClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_APP_CLIENT_ID")),
+		GitHubAppClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_APP_CLIENT_SECRET")),
+		GitHubPrivateKey:      os.Getenv("CONTEXT_DROP_GITHUB_APP_PRIVATE_KEY"),
 
 		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
 		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),

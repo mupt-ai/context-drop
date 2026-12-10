@@ -140,6 +140,17 @@ type Listed struct {
 	// HereOnly is set for a session on the listing machine that the org cannot reach: the machine does
 	// not share it, or its daemon is not connected. Commands run on that machine reach it all the same.
 	HereOnly bool `json:"here_only,omitempty"`
+	// StartedBy is the direct starter recorded by the org: a full agent ID or a machine.
+	StartedBy string `json:"started_by,omitempty"`
+}
+
+// StarterLabel is the address of the direct starter as shown in a list.
+func (a Listed) StarterLabel() string {
+	if IsPersistentID(a.StartedBy) {
+		machine, _, _ := SplitID(a.StartedBy)
+		return machine
+	}
+	return a.StartedBy
 }
 
 // WithHere is the org's agents that sel selects, with the sessions the machine named here found on
@@ -156,7 +167,7 @@ func WithHere(org []Agent, sel Selector, here string, mine []Agent) []Listed {
 		}
 	}
 	for _, a := range mine {
-		if here == "" || a.Machine != here || !sel.Matches(a) {
+		if here == "" || a.Machine != here || !strings.HasPrefix(a.ID, here+"/") || !sel.Matches(a) {
 			continue
 		}
 		if i, ok := at[a.ID]; !ok {
@@ -169,10 +180,11 @@ func WithHere(org []Agent, sel Selector, here string, mine []Agent) []Listed {
 }
 
 // ListQuery asks for the agents `cdrop list` shows. The server answers it so that a large org sends
-// only those; a machine whose server is older than that answers it itself, from every agent.
+// only those. For a query without StartedBy, the CLI can also build the page from an older server's list.
 type ListQuery struct {
-	Selector Selector `json:"selector"`
-	View     View     `json:"view"`
+	Selector  Selector `json:"selector"`
+	StartedBy string   `json:"started_by,omitempty"`
+	View      View     `json:"view"`
 	// Here is what the asking machine found running on itself, which the org may not have.
 	Here []Agent `json:"here,omitempty"`
 	// Limit is the most agents the page holds; past it, the page holds none and says how many match.
@@ -182,14 +194,15 @@ type ListQuery struct {
 // ListPage is the answer to a ListQuery: the agents to list, in order.
 type ListPage struct {
 	Agents []Listed `json:"agents"`
+	// StartedBy echoes the filter applied by the server. Older servers ignore it.
+	StartedBy string `json:"started_by,omitempty"`
 	// Matched is how many agents the view keeps, Hidden how many it leaves out for being idle or offline.
 	Matched int `json:"matched"`
 	Hidden  int `json:"hidden"`
 }
 
-// Page answers the query from the org's agents, for the machine named here.
-func (q ListQuery) Page(org []Agent, here string) ListPage {
-	list := WithHere(org, q.Selector, here, q.Here)
+// Page arranges and caps rows after the org and the asking machine's results have been filtered.
+func (q ListQuery) Page(list []Listed) ListPage {
 	kept, hidden := Arrange(q.View, list, func(a Listed) Row { return AgentRow(a.Agent) })
 	page := ListPage{Agents: []Listed{}, Matched: len(kept), Hidden: hidden}
 	if q.Limit <= 0 || len(kept) <= q.Limit {

@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/extensions/imessage"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
@@ -57,7 +58,7 @@ func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
 // extensionCommands are `cdrop slack`, `cdrop linear`, and the like.
 func extensionCommands() []*cobra.Command {
 	env := extensionCLI()
-	return []*cobra.Command{slack.Command(env), linear.Command(env), imessage.Command(env)}
+	return []*cobra.Command{slack.Command(env), linear.Command(env), github.Command(env), imessage.Command(env)}
 }
 
 // sendToPeople sends to a person-facing target through the extension that owns it.

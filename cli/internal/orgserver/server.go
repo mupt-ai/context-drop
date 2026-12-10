@@ -700,7 +700,28 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, q.Page(s.agents(c.org), c.machine))
+	if q.StartedBy == "me" {
+		writeError(w, http.StatusBadRequest, "bad_request", "started_by requires an explicit starter ID or name")
+		return
+	}
+	snapshot := s.agents(c.org)
+	f, err := s.listFleet(c.org, snapshot, func(string) bool { return true }, "", q.StartedBy)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	rows := pool.WithHere(snapshot, q.Selector, c.machine, q.Here)
+	kept := rows[:0]
+	for _, row := range rows {
+		if f.members != nil && !f.members[row.ID] {
+			continue
+		}
+		row.StartedBy = f.direct[row.ID]
+		kept = append(kept, row)
+	}
+	page := q.Page(kept)
+	page.StartedBy = q.StartedBy
+	writeJSON(w, http.StatusOK, page)
 }
 
 // call relays one call to a machine and waits for its result.
@@ -947,10 +968,28 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
 	method := pool.StartCall(asker, in.StartOptions)
+	var repos []string
+	if in.Worktree != nil && pool.IsAgentMachine(asker) {
+		for _, ext := range s.Extensions {
+			if p, ok := ext.(interface {
+				AgentRepos(string, string) ([]string, error)
+			}); ok {
+				scope, err := p.AgentRepos(org, asker)
+				if err != nil {
+					return nil, pool.Errorf("forbidden", "the persistent agent repository scope is unavailable")
+				}
+				if len(scope) > 0 && !slices.Contains(scope, "*") {
+					method = pool.CallStartWorktreeScoped
+					repos = scope
+				}
+				break
+			}
+		}
+	}
 	began := time.Now()
 	out, perr := s.callFor(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
-		From: in.From, ReplyTo: replyTo, Origin: origin, StartOptions: in.StartOptions,
+		From: in.From, ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, StartOptions: in.StartOptions,
 	})
 	s.explainUnowned(org, in.Machine, perr)
 	if perr != nil {
@@ -1318,6 +1357,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 		who, depth = mods.Caller{Kind: "mod", Mod: c.mod.Mod}, c.mod.Depth+1
 	case in.Agent != "":
 		who = mods.Caller{Kind: "agent", Machine: c.machine, Agent: c.machine + "/" + in.Agent}
+	}
+	if c.mod != nil {
+		who.OriginMachine = c.mod.OriginMachine
+	} else if pool.IsAgentMachine(c.machine) {
+		who.OriginMachine = c.machine
 	}
 	out, err := s.Mods.Call(r.Context(), c.org, r.PathValue("name"), in.Input, who, depth)
 	if err != nil {

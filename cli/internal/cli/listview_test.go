@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -140,7 +141,7 @@ func TestListPastTheCapAsksForASearch(t *testing.T) {
 
 // joinedWithDevbox joins this machine to an org whose other machine, devbox, runs these agents. With
 // old, the org's server is one from before it picked the agents `list` shows.
-func joinedWithDevbox(t *testing.T, old bool, devbox ...pool.Agent) {
+func joinedWithDevbox(t *testing.T, old bool, devbox ...pool.Agent) *orgserver.Store {
 	t.Helper()
 	newFakeMachine(t, "darwin")
 	store, err := orgserver.OpenStore(filepath.Join(t.TempDir(), "orgs.json"))
@@ -188,6 +189,7 @@ func joinedWithDevbox(t *testing.T, old bool, devbox ...pool.Agent) {
 	if err := store.Report("acme", "devbox", "conn", devbox); err != nil {
 		t.Fatal(err)
 	}
+	return store
 }
 
 func TestListInAnOrgShowsBusyAgentsWhateverTheServer(t *testing.T) {
@@ -244,6 +246,99 @@ func TestListOfALargeOrgAsksForASearchAndTheServerSendsNoAgents(t *testing.T) {
 			page, err := (pool.Client{Membership: m}).ListView(context.Background(), pool.ListQuery{Limit: pool.ListCap})
 			if err != nil || len(page.Agents) != 0 || page.Matched != pool.ListCap+1 {
 				t.Fatalf("ListView = %d agents, %d matched (%v)", len(page.Agents), page.Matched, err)
+			}
+		})
+	}
+}
+
+func TestListStartedByJSONAndTable(t *testing.T) {
+	const main = "devbox/cc-00000001"
+	const starter = "laptop/cc-00000006"
+	store := joinedWithDevbox(t, false,
+		pool.Agent{ID: "cc-00000001", Status: agents.StatusWorking},
+		pool.Agent{ID: "cx-00000002", Root: "cc-00000001", Status: agents.StatusWorking},
+		pool.Agent{ID: "cx-00000003", Status: agents.StatusIdle},
+		pool.Agent{ID: "cx-00000004", Status: agents.StatusWorking},
+	)
+	for _, id := range []string{main, "devbox/cx-00000003"} {
+		if err := store.RecordStarter("acme", id, orgserver.Started{From: starter}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, said, err := executeRoot(t, "list", "--started-by", starter, "--json")
+	var rows []map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 2 ||
+		rows[0]["id"] != main || rows[0]["started_by"] != starter || rows[1]["id"] != "devbox/cx-00000002" || !strings.Contains(said, "1 more") {
+		t.Fatalf("filtered JSON = %s, stderr %q (%v)", out, said, err)
+	}
+	if _, ok := rows[1]["started_by"]; ok {
+		t.Fatal("subagent inherited its root's annotation")
+	}
+	out, _, err = executeRoot(t, "list", "--machine", "devbox", "--all")
+	if err != nil || !strings.Contains(out, "STARTED BY") || strings.Count(out, starter) != 2 || !strings.Contains(out, "devbox/cx-00000004") {
+		t.Fatalf("unfiltered table = %s (%v)", out, err)
+	}
+	out, _, err = executeRoot(t, "list", "--started-by", "no-such-machine", "--json")
+	if err != nil || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("no matches = %s (%v)", out, err)
+	}
+
+	m, err := membership()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := pool.ListQuery{StartedBy: starter, Limit: 1, Here: []pool.Agent{
+		{ID: "laptop/cx-00000005", Machine: "laptop", Role: pool.RoleSubagent, Root: starter},
+	}}
+	client := pool.Client{Membership: m}
+	page, err := client.ListView(t.Context(), q)
+	if err != nil || page.Matched != 2 || len(page.Agents) != 0 || page.Hidden != 1 {
+		t.Fatalf("filtered page cap or here-only root: %+v (%v)", page, err)
+	}
+	// Replacing the org's offline copy with local presence keeps server-owned provenance.
+	local := pool.Agent{ID: "laptop/cc-00000007", Machine: "laptop", Role: pool.RoleMain, Status: pool.StatusOffline}
+	if err := store.Connected("acme", "laptop", "server", "conn"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Report("acme", "laptop", "conn", []pool.Agent{local}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordStarter("acme", local.ID, orgserver.Started{From: starter}); err != nil {
+		t.Fatal(err)
+	}
+	local.Status = agents.StatusWorking
+	q.Selector, q.Here = pool.Selector{Machine: "laptop"}, []pool.Agent{local}
+	page, err = client.ListView(t.Context(), q)
+	if err != nil || len(page.Agents) != 1 || !page.Agents[0].HereOnly || page.Agents[0].StartedBy != starter {
+		t.Fatalf("offline org session replaced by local: %+v (%v)", page, err)
+	}
+}
+
+func TestListStartedByRequiresOrgSupport(t *testing.T) {
+	original := membership
+	t.Cleanup(func() { membership = original })
+	membership = func() (pool.Membership, error) { return pool.Membership{}, pool.ErrNotJoined }
+	for _, args := range [][]string{{"--started-by", "laptop"}, {"--started-by", "laptop", "--local"}, {"--started-by", "me"}, {"--started-by="}} {
+		if _, _, err := executeRoot(t, append([]string{"list"}, args...)...); err == nil || !strings.Contains(err.Error(), "--started-by") {
+			t.Fatalf("list %v: %v", args, err)
+		}
+	}
+	for _, status := range []int{http.StatusNotFound, http.StatusOK} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/list/view") {
+					t.Errorf("unexpected fallback: %s", r.URL.Path)
+				}
+				w.WriteHeader(status)
+				fmt.Fprint(w, `{"agents":[{"id":"devbox/cc-00000001"}],"matched":1}`)
+			}))
+			defer srv.Close()
+			membership = func() (pool.Membership, error) {
+				return pool.Membership{Org: "acme", Server: srv.URL, Machine: "laptop"}, nil
+			}
+			out, _, err := executeRoot(t, "list", "--machine", "devbox", "--started-by", "laptop", "--json")
+			if err == nil || !strings.Contains(err.Error(), "update the org server") || strings.Contains(out, "cc-00000001") {
+				t.Fatalf("unsupported server: %q (%v)", out, err)
 			}
 		})
 	}

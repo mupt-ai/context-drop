@@ -160,6 +160,21 @@ func TestAPersistentAgentFromBeforeSessionsKeepsItsIDAndPassesItToNoOther(t *tes
 		res, err := o.c.Read(ctx, persistent.Machine("ops"), pool.ReadOptions{})
 		return err == nil && res.Agent.ID == legacy
 	})
+	const child = "laptop/cc-00000001"
+	if err := o.server.store.RecordStarter("acme", child, Started{From: legacy}); err != nil {
+		t.Fatal(err)
+	}
+	fleetByName := func() []pool.Listed {
+		t.Helper()
+		page, err := o.c.ListView(ctx, pool.ListQuery{StartedBy: "agent-ops", View: pool.View{All: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Agents
+	}
+	if rows := fleetByName(); len(rows) != 1 || rows[0].ID != child || rows[0].StartedBy != legacy || rows[0].StarterLabel() != "agent-ops" {
+		t.Fatalf("legacy agent's fleet by name: %+v", rows)
+	}
 	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: legacy}, Text: "still you?"}); err != nil {
 		t.Fatalf("messaging it by the ID its name made: %v", err)
 	}
@@ -169,6 +184,9 @@ func TestAPersistentAgentFromBeforeSessionsKeepsItsIDAndPassesItToNoOther(t *tes
 	}
 	if fresh := o.ops(t); fresh == legacy {
 		t.Fatalf("made again under its name, it is %s again", legacy)
+	}
+	if rows := fleetByName(); len(rows) != 0 {
+		t.Fatalf("recreated agent inherited the legacy fleet: %+v", rows)
 	}
 	if _, err := o.c.Read(ctx, legacy, pool.ReadOptions{}); code(err) != "not_found" {
 		t.Fatalf("reading the removed one by the ID its name made: %v, want not_found", err)

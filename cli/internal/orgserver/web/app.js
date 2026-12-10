@@ -111,6 +111,7 @@ const CONNECTIONS = {
   Slack: { logo: "slack", docs: DOCS + "slack" },
   iMessage: { logo: "imessage", docs: DOCS + "imessage" },
   Linear: { logo: "linear", docs: DOCS + "linear" },
+  GitHub: { logo: "github", docs: DOCS + "github" },
 };
 
 const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
@@ -1936,6 +1937,7 @@ const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : 
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
   "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
+  "github.connect": ["connect GitHub", " to "], "github.disconnect": ["disconnect GitHub", " from "],
   "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
   "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
@@ -2007,6 +2009,34 @@ function openConnection(list) {
   return list.find((i) => encodeURIComponent(i.name) === named) || list[0];
 }
 
+// Fetch the live catalog only while a screen using it is open. Bind it to the
+// installation and org so switching either immediately discards the old names.
+let githubCatalog;
+function repositories(connection) {
+  if (!connection?.connected) {
+    githubCatalog = undefined;
+    return { repos: [], connected: false };
+  }
+  const key = JSON.stringify([state.org, org, connection.since, connection.detail]);
+  if (githubCatalog?.key !== key) githubCatalog = { key, at: 0 };
+  const current = githubCatalog;
+  if (!current.loading && Date.now() - current.at > 30000) {
+    current.loading = true;
+    api("GET", inOrg("github/repos")).then(out => {
+      Object.assign(current, out, { error: "" });
+    }).catch(err => {
+      current.error = err.message;
+    }).finally(() => {
+      current.loading = false;
+      current.at = Date.now();
+      if (current !== githubCatalog || !state) return;
+      if (page() === "connections") renderIntegrations();
+      if (page() === "persistent") persistentHooks.redraw?.();
+    });
+  }
+  return current;
+}
+
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
   // In the order above, with any this page does not know after them, as the server listed them.
@@ -2019,7 +2049,8 @@ function renderIntegrations() {
   if (!list.length) return;
   const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
-  const key = JSON.stringify([list, state.role, at.name]);
+  const catalog = at.name === "github" && page() === "connections" ? repositories(at) : null;
+  const key = JSON.stringify([list, state.role, at.name, catalog?.repos, catalog?.error]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const owner = state.role === "owner";
@@ -2030,7 +2061,7 @@ function renderIntegrations() {
     if (i === at) a.setAttribute("aria-current", "true");
     return a;
   }));
-  box.replaceChildren(picks, connection(at, owner));
+  box.replaceChildren(picks, connection(at, owner, catalog));
 }
 
 // connMark is a connection's mark: the product's logo.
@@ -2096,14 +2127,14 @@ function answersPicker(i) {
 
 // connection is one connection's controls: what the person looking can change or do there, and nothing
 // to read but its status.
-function connection(i, owner) {
+function connection(i, owner, catalog) {
   const known = CONNECTIONS[i.title] || {};
   const out = (href, text) => el("a", { class: "btn outline sm", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
   const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
   // An owner signed in changes the icon of the org's own app here; the page beside it is for the rest.
   const iconError = el("div", { class: "notice error icon-error", role: "alert", hidden: "" });
   const changeIcon = owner && me && me.user && i.icon_app ? iconButton(i.name, i.icon_app, i.link, i.title, iconError) : null;
-  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
+  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.name === "github" ? "Install GitHub App" : i.connected ? "Install App" : "Connect " + i.title) : null;
   const top = el("div", { class: "conn-top" },
     connMark(i) ? el("span", { class: "conn-mark" }, connMark(i)) : null,
     el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connLine(i))),
@@ -2117,11 +2148,15 @@ function connection(i, owner) {
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
   const command = i.setup && !connect && !form ? copyRow(i.setup) : null;
   if (!i.connected) {
-    return el("div", { class: "conn-open" }, top, iconError, form, command ? block("Connect From a Terminal", command) : null);
+    const setup = form && i.name === "github" ? el("details", { class: "conn-block" }, el("summary", {}, "Use a Fine-Grained Token Instead"), form) : form;
+    return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
   }
   // Connected, with something still to do: the server's sentence says what.
   const next = !i.setup ? null : el("div", { class: "conn-next" }, el("p", {}, i.setup_note || "One step is left."), connect, command);
   return el("div", { class: "conn-open" }, top, iconError, next,
+    catalog ? block("Repositories", catalog.error ? el("p", {role:"alert"}, catalog.error)
+      : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
+      : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
     i.name === "slack" && owner ? answersPicker(i) : null,
     form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
     owner ? el("div", { class: "conn-off" },
@@ -2206,7 +2241,8 @@ function setupForm(i) {
         error.hidden = false;
         return;
       }
-      await connectIntegration(i, go);
+      if (i.name === "github") { form.reset(); await refresh(); }
+      else await connectIntegration(i, go);
     });
   } },
     !secret && i.form_note ? el("p", { class: "conn-line" }, i.form_note) : null,

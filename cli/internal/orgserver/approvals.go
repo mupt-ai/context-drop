@@ -64,6 +64,10 @@ func (c change) phrase() string {
 		return "connecting Slack"
 	case actSlackDisconnect:
 		return "disconnecting Slack"
+	case "github.connect":
+		return "connecting GitHub"
+	case "github.disconnect":
+		return "disconnecting GitHub"
 	case actLinearConnect:
 		return "connecting Linear"
 	case actLinearDisconnect:

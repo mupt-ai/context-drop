@@ -19,6 +19,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/config"
+	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/extensions/imessage"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
@@ -283,7 +284,14 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 			return nil, err
 		}
 	}
+	app := github.App{Slug: cfg.GitHubSlug, ClientID: cfg.GitHubAppClientID, ClientSecret: cfg.GitHubAppClientSecret, PrivateKey: cfg.GitHubPrivateKey}
+	if err := app.Validate(); err != nil {
+		return nil, err
+	}
 	if key == "" {
+		if app.Slug != "" {
+			return nil, fmt.Errorf("the GitHub App needs CONTEXT_DROP_TOKEN_KEY")
+		}
 		if cfg.SlackClientID != "" || cfg.LinearClientID != "" {
 			return nil, fmt.Errorf("the Slack and Linear apps need CONTEXT_DROP_TOKEN_KEY to store tokens")
 		}
@@ -307,7 +315,10 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		Relevant:       slack.NewRelevance(s.Model),
 		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1"})
 	s.Loopback = loopback(cfg.Addr)
-	s.Extensions = append(s.Extensions, newAgents(cfg))
+	p := newAgents(cfg)
+	gh := &github.Ext{App: app, AgentRepos: p.AgentRepos}
+	p.GitHub = gh
+	s.Extensions = append(s.Extensions, gh, p)
 	return s, nil
 }
 

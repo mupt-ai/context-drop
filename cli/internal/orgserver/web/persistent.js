@@ -13,6 +13,7 @@
   const TOOLS = [
     ["Slack", { message_slack: "Post", read_slack: "Read" }],
     ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", list_sessions: "List Machines' Sessions" }],
+    ["GitHub", { github_list:"List", github_read_pr:"Read PRs", github_read_issue:"Read Issues", github_read_file:"Read Files", github_list_runs:"List Runs", github_read_job_log:"Read Job Logs" }],
     ["Linear", { message_linear: "Comment", read_linear: "Read" }],
     ["iMessage", { message_imessage: "Answer" }],
     ["Mods", { list_mods: "List", call_mod: "Run" }],
@@ -1011,7 +1012,54 @@
         where(m))));
   }
 
+  persistentHooks.redraw = () => { if (list && onPage()) draw(); };
+
+  function repoCard(a, catalog) {
+    if (!catalog.connected && !catalog.key) return card("GitHub Repositories", {},
+      row("Repositories", "GitHub isn't connected"),
+      el("a", {class:"btn outline sm", href:"#connections/github"}, "Connect GitHub"));
+    if (catalog.error || !catalog.repos) return card("GitHub Repositories", {},
+      el("p", {role:catalog.error ? "alert" : "status"}, catalog.error || "Loading repositories…"));
+    const saved = a.repos || [];
+    const was = saved.includes("*") ? "*" : saved.length ? "pick" : "none";
+    const options = [["none","None"], ["pick","Picked"], ["*","Every Repository"]];
+    const copy = selected => !selected.length ? "None" : !a.sandbox || !a.tools.some(t => list.sandbox_tools.includes(t)) ? "Computer tools unavailable"
+      : catalog.app ? selected.map(r => "~/repos/"+r).join(", ") : "Needs the GitHub App";
+    if (!a.can_edit) return card("GitHub Repositories", {},
+      row("Repositories", was === "pick" ? saved.join(", ") : options.find(([v]) => v === was)[1]),
+      row("Copy on Its Computer", copy(was === "*" ? catalog.repos : saved)));
+    const which = choice("Repositories it reads", options, was);
+    const ticks = [...new Set([...catalog.repos, ...saved.filter(r => r !== "*")])].sort().map(repo => {
+      const box = tick(repo, saved.includes(repo));
+      box.value = repo;
+      return box;
+    });
+    const picks = ticks.map(box => pick(box.value, box));
+    const paths = el("span", {});
+    const chosen = () => ticks.filter(box => box.checked).map(box => box.value);
+    const grant = () => which.value === "pick" ? chosen() : [which.value];
+    const foot = saving(() => {
+      which.set(was);
+      for (const box of ticks) box.checked = saved.includes(box.value);
+      update();
+    });
+    function update() {
+      for (const node of picks) node.hidden = which.value !== "pick";
+      paths.textContent = copy(which.value === "*" ? catalog.repos : which.value === "pick" ? chosen() : []);
+      foot.show(was !== which.value || (was === "pick" && keyOf(chosen()) !== keyOf([...saved].sort())),
+        which.value !== "pick" || chosen().length > 0);
+    }
+    which.onchange(update);
+    for (const box of ticks) box.onchange = update;
+    update();
+    return card("GitHub Repositories", { form: () => edit(a,foot.save,foot.error,{repos:grant()}) },
+      row("Repositories", which.node), ...picks, row("Copy on Its Computer", paths), ...foot.nodes);
+  }
+
   function permissions(a) {
+    const connection = state.integrations.find(i => i.name === "github");
+    const catalog = repositories(connection);
+    const tools = list.tools.filter(t => !t.startsWith("github_") || (connection?.connected && a.repos?.length));
     // The machines people added: a persistent agent's own is the server's.
     const machines = [...new Set([...state.machines.map((m) => m.name), ...a.machines.filter((m) => m !== "*" && m !== "mine")])]
       .filter((m) => !m.startsWith("agent-")).sort();
@@ -1053,10 +1101,11 @@
       return card("Reach", { form: () => edit(a, foot.save, foot.error, { people: people.value, machines: which.value === "pick" ? chosen() : [which.value] }) },
         row("People", people.node, "Who it messages and hears from."), row("Agents On", which.node, "The machines whose agents it reads and messages."),
         ...picks, none, ...foot.nodes);
-    }), part(a, "tools", [a.denied, a.sandbox, a.can_edit, list.tools, list.sandbox_tools], () => {
+    }), part(a, "github-repos", [catalog.key,catalog.repos,catalog.error,catalog.app,a.repos,a.tools,a.sandbox,a.can_edit], () => repoCard(a,catalog)),
+    part(a, "tools", [a.denied, a.sandbox, a.can_edit, tools, list.sandbox_tools], () => {
       const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
       const known = new Set(TOOLS.flatMap(([, words]) => Object.keys(words)));
-      const groups = [...TOOLS, ["Other", Object.fromEntries(list.tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
+      const groups = [...TOOLS, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
       // Each tool is pressed in or out, and saved as it is pressed.
       const one = (t, words, group) => {
         const on = !a.denied.includes(t);
@@ -1068,10 +1117,10 @@
         press.addEventListener("click", () => edit(a, press, error, on ? { deny: [t] } : { allow: [t] }));
         return press;
       };
-      const on = list.tools.filter((t) => !a.denied.includes(t)).length;
-      return card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: el("span", { class: "pa-count" }, on + " of " + list.tools.length) },
+      const on = tools.filter((t) => !a.denied.includes(t)).length;
+      return card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: el("span", { class: "pa-count" }, on + " of " + tools.length) },
         ...groups.flatMap(([title, words]) => {
-          const has = Object.entries(words).filter(([t]) => list.tools.includes(t));
+          const has = Object.entries(words).filter(([t]) => tools.includes(t));
           return has.length ? [row(title, el("div", { class: "pa-tools" }, has.map(([t, w]) => one(t, w, title))))] : [];
         }), error);
     })];

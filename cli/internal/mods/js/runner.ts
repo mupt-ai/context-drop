@@ -43,6 +43,14 @@ function client(inv: Invocation): ContextDrop {
       api: (method, args = {}) => post("slack/api", { method, args }),
       read: (target, options = {}) => post("slack/read", { target, ...options }),
     },
+    github: {
+      list: input => post("github/list", input),
+      readPr: input => post("github/read_pr", input),
+      readIssue: input => post("github/read_issue", input),
+      readFile: input => post("github/read_file", input),
+      listRuns: input => post("github/list_runs", input),
+      readJobLog: input => post("github/read_job_log", input),
+    },
     linear: {
       read: (target, options = {}) => post("linear/read", { target, ...options }),
       api: (query, variables = {}) => post("linear/api", { query, variables }),
