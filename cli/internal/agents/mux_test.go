@@ -716,7 +716,7 @@ func TestTypeMessagePastesLargeMessages(t *testing.T) {
 	})
 }
 
-// A location read back from a file has no rex session, which the paste needs: it is looked up.
+// A location read back from a file has no rex session, which the paste and keys need: it is looked up.
 func TestRexPasteFindsTheBlocksSession(t *testing.T) {
 	h := newFakeHost(t)
 	h.respond = func(args []string) ([]byte, error) {
@@ -728,11 +728,20 @@ func TestRexPasteFindsTheBlocksSession(t *testing.T) {
 		}
 		return nil, nil
 	}
-	if err := (rexMux{}).paste(context.Background(), h.env(), Location{Mux: MuxRex, Pane: "block:7"}, "hi"); err != nil {
+	defer func(p time.Duration) { submitPause = p }(submitPause)
+	submitPause = time.Millisecond
+	if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: MuxRex, Pane: "block:7"}}, "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if last := h.commands[len(h.commands)-1]; !slices.Contains(last, "block.event") || last[len(last)-1] != "session:2" {
-		t.Fatalf("pasted with %q, want the block's session", last)
+	// The paste and the Enter after it both reach the block in its session.
+	var sent []string
+	for _, cmd := range h.commands {
+		if slices.Contains(cmd, "block.event") || slices.Contains(cmd, "send-key") {
+			sent = append(sent, strings.Join(cmd[1:], " "))
+		}
+	}
+	if want := []string{"api call block.event - -s session:2", "send-key -s session:2 -b block:7 enter"}; !slices.Equal(sent, want) {
+		t.Fatalf("sent %q, want %q", sent, want)
 	}
 	if err := (rexMux{}).paste(context.Background(), h.env(), Location{Mux: MuxRex, Pane: "block:gone"}, "hi"); err == nil {
 		t.Fatal("pasted into a block in no session")
