@@ -87,7 +87,7 @@ The GCS backend uses normal Google Cloud authentication. Put production deployme
 
 ## Docker
 
-`cli/Dockerfile` builds the org server image without Deno so the server stays small and isolated from mod execution:
+`cli/Dockerfile` builds the org server. Its default target, `selfhost`, includes Deno, so [mods](/mods) run in the same container with nothing else to start. The `server` target (`--target server`, what the Cloud Run deploy builds) leaves Deno out, so mod code never runs beside the server's credentials; it uses a separate mods service:
 
 ```sh
 docker build -t context-drop-server cli
@@ -100,7 +100,7 @@ docker run --rm -p 8080:8080 \
   context-drop-server
 ```
 
-To run [mods](/mods) in Docker, build and run the separate mods image (`cli/Dockerfile.mods`, which ships Deno) alongside the server, sharing `CONTEXT_DROP_MODS_SECRET` and pointing the server at it with `CONTEXT_DROP_MODS_URL`:
+To run mods in a separate container instead, as the `server` target needs, build and run the mods image (`cli/Dockerfile.mods`, which ships Deno) alongside the server, sharing `CONTEXT_DROP_MODS_SECRET` and pointing the server at it with `CONTEXT_DROP_MODS_URL`:
 
 ```sh
 docker network create context-drop
