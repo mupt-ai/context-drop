@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // rexMux drives Rex through the rex CLI. Discovery passes --autostart=false so
@@ -272,18 +271,24 @@ func (rexMux) capture(ctx context.Context, env *Env, at Location, lines int) (st
 	return string(out), err
 }
 
-func (m rexMux) submit(ctx context.Context, env *Env, at Location, text string) error {
-	if _, err := env.Run(ctx, nil, env.rexBin(), append(rexScope([]string{"send"}, at.scope), "-b", at.Pane, singleLine(text))...); err != nil {
+// paste sends text to the block as a paste event, read from stdin so no argument limit applies. Rex
+// adds the bracketed paste marks when the program in the block turned them on, as a terminal does for
+// a paste from the clipboard.
+func (rexMux) paste(ctx context.Context, env *Env, at Location, text string) error {
+	if at.scope == "" {
+		// A paste names the block's session, which a location read back from a file does not keep.
+		found, ok := rexFind(ctx, env, at.Pane)
+		if !ok {
+			return fmt.Errorf("rex block %s is in no session", at.Pane)
+		}
+		at.scope = found.scope
+	}
+	req, err := json.Marshal(map[string]any{"block_id": at.Pane, "event": map[string]any{"type": "paste", "payload": map[string]string{"text": text}}})
+	if err != nil {
 		return err
 	}
-	// Text and Enter arriving together read as a paste to some agents (Muse Code), which keep the
-	// Enter as part of it and never submit. tmux's submit pauses the same way.
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(submitPause):
-	}
-	return m.press(ctx, env, at, "enter")
+	_, err = env.Run(ctx, req, env.rexBin(), "api", "call", "block.event", "-", "-s", at.scope)
+	return err
 }
 
 func (rexMux) press(ctx context.Context, env *Env, at Location, key string) error {

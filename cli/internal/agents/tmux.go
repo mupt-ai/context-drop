@@ -3,9 +3,10 @@ package agents
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
-	"time"
+	"sync/atomic"
 )
 
 // tmuxMux drives tmux. Panes are found by terminal, which tmux reports for
@@ -126,24 +127,27 @@ func (tmuxMux) capture(ctx context.Context, env *Env, at Location, lines int) (s
 	return string(out), err
 }
 
-// submit types text as a literal paste and presses Enter.
-// submitPause is the time between typing a message into a pane and pressing Enter.
-var submitPause = 300 * time.Millisecond
-
-func (m tmuxMux) submit(ctx context.Context, env *Env, at Location, text string) error {
+// paste loads text into a tmux buffer of its own from stdin, so no argument limit applies, and pastes it
+// with the bracketed paste marks when the program in the pane turned them on (-p). The buffer is deleted
+// once pasted (-d).
+func (tmuxMux) paste(ctx context.Context, env *Env, at Location, text string) error {
 	if at.Pane == "" {
 		return fmt.Errorf("session is not running in a tmux pane")
 	}
-	if _, err := env.Run(ctx, nil, env.Bin("tmux"), "send-keys", "-t", at.Pane, "-l", "--", tmuxLine(text)); err != nil {
+	tmux := env.Bin("tmux")
+	buffer := fmt.Sprintf("cdrop-%d-%d", os.Getpid(), tmuxBuffers.Add(1))
+	if _, err := env.Run(ctx, []byte(text), tmux, "load-buffer", "-b", buffer, "-"); err != nil {
 		return err
 	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(submitPause):
+	if _, err := env.Run(ctx, nil, tmux, "paste-buffer", "-p", "-d", "-b", buffer, "-t", at.Pane); err != nil {
+		_, _ = env.Run(ctx, nil, tmux, "delete-buffer", "-b", buffer)
+		return err
 	}
-	return m.press(ctx, env, at, "enter")
+	return nil
 }
+
+// tmuxBuffers numbers the buffers paste loads, so sends at once never share one.
+var tmuxBuffers atomic.Int64
 
 func (tmuxMux) press(ctx context.Context, env *Env, at Location, key string) error {
 	name := map[string]string{
@@ -155,12 +159,6 @@ func (tmuxMux) press(ctx context.Context, env *Env, at Location, key string) err
 	}
 	_, err := env.Run(ctx, nil, env.Bin("tmux"), "send-keys", "-t", at.Pane, name)
 	return err
-}
-
-// tmuxLine joins lines with spaces, since a newline would submit early, but
-// keeps the spacing within each line (a literal paste preserves it).
-func tmuxLine(text string) string {
-	return strings.Join(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), " ")
 }
 
 func (tmuxMux) close(ctx context.Context, env *Env, at Location) error {
