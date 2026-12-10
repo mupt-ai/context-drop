@@ -46,14 +46,12 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
-	fs.StringSliceVar(&f.repos, "repos", nil, "GitHub repositories it reads: owner/repo names, all, or none")
+	fs.StringSliceVar(&f.repos, "repos", nil, "GitHub repositories its tools may access: owner/repo names, all, or none")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
 	fs.StringVar(&f.people, "people", "", "who it messages directly and hears from: owner (only you) or org (anyone) (default: owner for --personal, else org)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "Slack channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(Tools, ", "))
-	if edit {
-		fs.StringSliceVar(&f.allow, "allow", nil, "tools to give back")
-	}
+	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable (GitHub writes start off)")
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's Slack app (default: the org's first persistent agent does)")
 	promptHelp := "what it is told to do and be, added to its system prompt"
 	if edit {

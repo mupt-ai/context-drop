@@ -53,7 +53,11 @@ Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree
 | `kv.get(key)`, `kv.set(key, value)`, `kv.cas(key, expected, value)` | The mod's own key-value store (10 MB). `cas` writes only if the key still holds `expected` (`undefined` = absent), for locks and counters. Setting `null` deletes. | `kv` |
 | `send("#channel" \| "@person" \| "slack:C/TS", text)`, `slack.read(target, options)`, `slack.api(method, args)` | The org's [Slack](/slack) workspace: post, read, and call allowed Web API methods with its bot token | `slack` |
 | `send("linear:ENG-123", text)`, `linear.read(issue, options)`, `linear.api(query, variables)` | The org's [Linear](/linear) workspace: comment on issues, read issues/comments, and run GraphQL queries | `linear` |
+| `github.list`, `readPr`, `readIssue`, `readFile`, `listRuns`, `readJobLog` | Read from the connected GitHub repositories | `github:read` |
+| `github.issue`, `comment`, `closePr`, `deleteBranch`, `rebasePr`, `rerunFailedCi`, `squashMergePr` | Run bounded GitHub writes with the org owner's source approval. Every calling Mod in a nested write needs this capability. A persistent caller's attached repositories further restrict its scope. See [GitHub](/github) for inputs and merge checks. | `github:write` |
 | `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
+
+Previously deployed Mods with `github` retain read access only. Use `github:read` when deploying their source again. Claim org ownership before deploying a Mod with `github:write`.
 
 ## Managing mods
 

@@ -78,7 +78,8 @@ type persistent struct {
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
 	// Denied are the tools taken away from it.
-	Denied []string `json:"denied,omitempty"`
+	Denied        []string `json:"denied,omitempty"`
+	EnabledWrites []string `json:"enabled_writes,omitempty"`
 	// Prompt is what whoever made it told it to do and be, added to its system prompt.
 	Prompt string `json:"prompt,omitempty"`
 	// Front is set for the org's persistent agent that takes what people say to the org's app.
@@ -217,10 +218,14 @@ func hostOf(credential string) string {
 // worker of another, such as a removed agent of its name. Only one made before agents had sessions of their own,
 // still served by a server from then, has none to check.
 func (c persistent) hosts(auth string) bool {
+	return c.matchesHost(hostOf(auth))
+}
+
+func (c persistent) matchesHost(fingerprint string) bool {
 	if c.Host == "" {
 		return c.Session == ""
 	}
-	return subtle.ConstantTimeCompare([]byte(c.Host), []byte(hostOf(auth))) == 1
+	return subtle.ConstantTimeCompare([]byte(c.Host), []byte(fingerprint)) == 1
 }
 
 // newSession makes a persistent agent's session.
@@ -243,7 +248,7 @@ func (e *Ext) forgetSession(org string, c persistent) error {
 
 // Tools are what a persistent agent can do, by the names its model calls them. Each is one kind of reach,
 // so any of them can be taken away.
-var Tools = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "message_slack", "read_slack", "list_agents", "list_machines", "read_agent", "message_agent", "ask_agent",
+var Tools = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "github_issue", "github_comment", "github_close_pr", "github_delete_branch", "github_rebase_pr", "github_rerun_failed_ci", "github_squash_merge_pr", "message_slack", "read_slack", "list_agents", "list_machines", "read_agent", "message_agent", "ask_agent",
 	"start_agent", "stop_agent", "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_linear", "read_linear", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
 // sandboxTools are the tools that run on its computer, which a persistent agent without one does not have. They are
@@ -264,7 +269,7 @@ func checkTools(names []string) (unknown []string) {
 func (c persistent) tools() []string {
 	out := []string{}
 	for _, t := range Tools {
-		if (len(c.Repos) == 0 && strings.HasPrefix(t, "github_")) || slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
+		if (len(c.Repos) == 0 && strings.HasPrefix(t, "github_")) || c.toolDenied(t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
 			continue
 		}
 		out = append(out, t)

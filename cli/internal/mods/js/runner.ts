@@ -44,6 +44,13 @@ function client(inv: Invocation): ContextDrop {
       read: (target, options = {}) => post("slack/read", { target, ...options }),
     },
     github: {
+      issue: input => post("github/issue", input),
+      comment: input => post("github/comment", input),
+      closePr: input => post("github/close_pr", input),
+      deleteBranch: input => post("github/delete_branch", input),
+      rebasePr: input => post("github/rebase_pr", input),
+      rerunFailedCi: input => post("github/rerun_failed_ci", input),
+      squashMergePr: input => post("github/squash_merge_pr", input),
       list: input => post("github/list", input),
       readPr: input => post("github/read_pr", input),
       readIssue: input => post("github/read_issue", input),

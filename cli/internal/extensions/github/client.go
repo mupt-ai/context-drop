@@ -1,4 +1,4 @@
-// Package github connects an org to GitHub for repository-scoped reads.
+// Package github connects an org to GitHub for repository-scoped tools.
 package github
 
 import (

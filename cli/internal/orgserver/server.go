@@ -385,6 +385,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 
 // caller is who made a request: a machine, or a running mod with the capabilities its token grants.
 type caller struct {
+	host         string // fingerprint of the authenticated hosted machine credential
 	org, machine string
 	// node is the tailnet device a machine is bound to, or empty.
 	node string
@@ -400,7 +401,7 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 		tok := bearer(r)
 		// A machine the server hosts is the server's own, so its credential is asked nothing more.
 		if k, ok := s.hostedCaller(tok); ok && k.org == r.PathValue("org") {
-			h(w, r, caller{org: k.org, machine: k.name})
+			h(w, r, caller{org: k.org, machine: k.name, host: hash(tok)})
 			return
 		}
 		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil {
@@ -1323,7 +1324,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	// An owner approves this mod by name, and this source: another file under the same name asks again.
-	if !s.approved(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}) {
+	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, slices.Contains(meta.Can, "github:write")) {
 		return
 	}
 	author := c.machine
@@ -1359,8 +1360,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 		who = mods.Caller{Kind: "agent", Machine: c.machine, Agent: c.machine + "/" + in.Agent}
 	}
 	if c.mod != nil {
+		who.OriginHost = c.mod.OriginHost
 		who.OriginMachine = c.mod.OriginMachine
+		who.BlockGitHubWrite = !c.mod.Can["github:write"]
 	} else if pool.IsAgentMachine(c.machine) {
+		who.OriginHost = c.host
 		who.OriginMachine = c.machine
 	}
 	out, err := s.Mods.Call(r.Context(), c.org, r.PathValue("name"), in.Input, who, depth)

@@ -35,3 +35,34 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 		t.Fatal(c.Repos, err)
 	}
 }
+
+func TestGitHubWriteDefaultsAndChanges(t *testing.T) {
+	e := Ext{E2BKey: "test"}
+	for _, fresh := range []bool{true, false} {
+		c := persistent{Repos: []string{"*"}, Denied: []string{"bash"}}
+		if err := e.apply("org", &c, Settings{}, fresh); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range github.Writes {
+			tool := "github_" + n
+			if c.has(tool) || !slices.Contains(c.deniedTools(), tool) || isSafe(tool) || toolDefs[tool].Schema == nil {
+				t.Fatal(fresh, tool)
+			}
+			if err := e.apply("org", &c, Settings{Allow: []string{tool}}, fresh); err != nil {
+				t.Fatal(err)
+			}
+			if !c.has(tool) || slices.Contains(c.deniedTools(), tool) {
+				t.Fatal("not enabled", tool)
+			}
+			if err := e.apply("org", &c, Settings{}, false); err != nil || !c.has(tool) {
+				t.Fatal("unrelated edit lost grant")
+			}
+			if err := e.apply("org", &c, Settings{Allow: []string{tool}, Deny: []string{tool}}, false); err != nil || c.has(tool) {
+				t.Fatal("deny must win")
+			}
+		}
+		if !slices.Contains(c.deniedTools(), "bash") || !c.has("github_read_pr") {
+			t.Fatal("existing tool settings changed")
+		}
+	}
+}

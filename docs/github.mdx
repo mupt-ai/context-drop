@@ -1,6 +1,6 @@
 ---
 title: "GitHub"
-description: "Give a persistent agent read access to selected GitHub repositories."
+description: "Give a persistent agent scoped GitHub tools for selected repositories."
 icon: "github"
 ---
 
@@ -27,7 +27,32 @@ In the Console, open **Persistent Agents → Permissions → GitHub Repositories
 
 For PR details, request a `view` and pass the returned `cursor` to continue that view. Start again if the head changes. A PAT may lack permission to read private-repository checks. Actions run and job IDs can also be found through `github_list_runs` with `include_jobs`.
 
-Mods declare `can: ["github"]` and call `cd.github.list`, `readPr`, `readIssue`, `readFile`, `listRuns`, or `readJobLog` with the same input object as the corresponding tool. A call from a persistent agent uses its current repository grant, including when another Mod handles the call. A machine-initiated Mod can read the connected catalog.
+### Enable a write tool
+
+Attaching repositories gives an agent read access. All seven direct write tools start off, including for existing agents. Turn on individual tools in the Console's GitHub group or with the CLI.
+
+```sh
+cdrop agent edit triage --allow github_issue,github_comment
+cdrop agent edit triage --deny github_comment
+```
+
+| Tool | Mod method on `cd.github` | Arguments after `repo` |
+| --- | --- | --- |
+| `github_issue` | `issue` | `action` of `create` (title required), `update` (issue number and title or body), or `close` (issue number) |
+| `github_comment` | `comment` | `number` of the issue or PR, `body` |
+| `github_close_pr` | `closePr` | `pr` |
+| `github_delete_branch` | `deleteBranch` | `branch`. Refuses the default branch, main, master and either branch of an open PR |
+| `github_rebase_pr` | `rebasePr` | `pr`, optional `head_sha`. Requests a GitHub rebase pinned to the verified head. Read the PR again for the new SHA |
+| `github_rerun_failed_ci` | `rerunFailedCi` | Actions `run_id` |
+| `github_squash_merge_pr` | `squashMergePr` | `pr`, full `head_sha`, optional `subject` and `body` for the commit |
+
+Squash requires an open, non-draft PR, complete passing head checks and commit statuses, resolved review threads and a clean GitHub merge state. The server checks the base branch's protection and active rulesets against results on the PR head, including the expected app for an app-bound context. Unavailable evidence, including a private PAT's Checks API refusal or a ruleset-required workflow whose identity cannot be verified on the head, blocks the merge. A neutral Cursor Bugbot run qualifies only when its unchanged-diff summary and a passing review of the same PR's immediately preceding, GitHub-verified pre-rebase head agree. GitHub checks the expected head SHA when it performs the merge. Review state, check results and open PR membership for branch deletion can change between the final check and the mutation. The repository's branch retention setting controls cleanup after a merge.
+
+### Call GitHub from a Mod
+
+Declare `can: ["github:read"]` for `list`, `readPr`, `readIssue`, `readFile`, `listRuns` and `readJobLog`. Declare `github:write` for the write methods above. Declare both if needed. Each method takes the same input object as its tool.
+
+An org owner approves the source of a write-capable Mod. Its methods can write even when the persistent agent's direct write chips are off. This lets a merge queue enforce its own caller and queue policy. The server enforces the originating persistent agent's current repository grant and the connected catalog on each call. A machine-initiated Mod can use the connected catalog. Each Mod in a nested write call needs `github:write`.
 
 ### Copies on an E2B computer
 
@@ -38,6 +63,10 @@ GitHub accepts up to 500 named repositories per installation token. The server s
 Removing a grant stops future authenticated fetches. Files already copied into the sandbox remain there. The worker bounds checkout preparation so a slow or unavailable repository can be retried next turn.
 
 When a persistent agent with **Picked** repositories starts a local worktree, the target machine verifies the granted folder's live `github.com` origin. Update an older daemon with `cdrop update` to support this check. Selecting **None** clears the GitHub grant and returns local worktree starts to the machine's existing folder grants.
+
+### GitHub write permissions
+
+The App or PAT needs Issues write for issue changes and comments, Pull requests write for closing or rebasing PRs, Contents write for rebasing, deleting branches and merging, and Actions write for rerunning failed jobs. Merge verification also reads pull requests, Checks and Commit statuses. Grant Checks and Commit statuses read on the App for squash merges. Owners of existing installations may have to approve changed App permissions on GitHub. The server scopes each App write credential to one repository and the operation's permissions.
 
 ### Self-host a GitHub App
 
@@ -54,4 +83,4 @@ Provide the server's token-sealing key and these server environment variables:
 
 The App credentials are separate from the server's GitHub sign-in settings. An installation for a personal account requires that account's owner. An organization installation requires an active GitHub organization owner. The callback verifies the installation and discards the temporary user authorization token.
 
-For a PAT connection, select the resource owner and repositories when creating the token on GitHub. Grant read access to contents, issues, pull requests and Actions. `cdrop github status` reports the connection. Disconnect from the Connections card or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub to revoke issued credentials.
+For a PAT connection, select the resource owner and repositories when creating the token on GitHub. Grant read access to contents, issues, pull requests and Actions. For writes, grant only the permissions the enabled operations need. `cdrop github status` reports the connection. Disconnect from the Connections card or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub to revoke issued credentials.

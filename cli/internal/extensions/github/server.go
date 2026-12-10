@@ -20,8 +20,8 @@ const Name = "github"
 
 type Ext struct {
 	App App
-	// AgentRepos reads the current grant for an authenticated persistent machine.
-	AgentRepos  func(org, machine string) ([]string, error)
+	// AgentScope checks current repository grants and, on direct calls, the named tool.
+	AgentScope  func(org, machine, host, tool string) ([]string, error)
 	host        extensions.Host
 	base, login string
 	mu          sync.Mutex
@@ -38,7 +38,7 @@ type install struct {
 func (e *Ext) Name() string     { return Name }
 func (e *Ext) Owns(string) bool { return false }
 func (e *Ext) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{}, pool.Errorf("unsupported", "GitHub is read-only")
+	return pool.SendResult{}, pool.Errorf("unsupported", "use a named GitHub tool")
 }
 func (e *Ext) Public(m *http.ServeMux) {
 	if e.host != nil {
@@ -97,9 +97,14 @@ func (e *Ext) Register(m *http.ServeMux, h extensions.Host) error {
 		}
 		extensions.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names})
 	}))
-	for _, tool := range Reads {
+	for _, tool := range slices.Concat(Reads, Writes) {
 		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-			if !extensions.Allowed(w, c, Name) {
+			write := slices.Contains(Writes, tool)
+			capability := "github:read"
+			if write {
+				capability = "github:write"
+			}
+			if !extensions.Allowed(w, c, capability) {
 				return
 			}
 			var in Input
@@ -112,18 +117,25 @@ func (e *Ext) Register(m *http.ServeMux, h extensions.Host) error {
 			}
 			scope := []string{"*"}
 			if pool.IsAgentMachine(machine) {
-				if e.AgentRepos == nil {
+				if e.AgentScope == nil {
 					fail(w, pool.Errorf("forbidden", "no GitHub repository grant"))
 					return
 				}
 				var err error
-				scope, err = e.AgentRepos(c.Org, machine)
+				directTool := ""
+				if c.Mod == "" {
+					directTool = "github_" + tool
+				}
+				scope, err = e.AgentScope(c.Org, machine, c.OriginHost, directTool)
 				if err != nil {
-					fail(w, pool.Errorf("forbidden", "agent repository grant unavailable"))
+					fail(w, pool.Errorf("forbidden", "agent GitHub tool or repository grant unavailable"))
 					return
 				}
+			} else if write && c.Mod == "" {
+				fail(w, pool.Errorf("forbidden", "GitHub writes require a persistent agent or a write-capable Mod"))
+				return
 			}
-			out, err := e.read(r.Context(), c.Org, scope, tool, in)
+			out, err := e.execute(r.Context(), c.Org, scope, tool, in)
 			if err != nil {
 				fail(w, err)
 				return
@@ -175,7 +187,7 @@ func (e *Ext) client(ctx context.Context, org string, i install) (apiClient, err
 		if !ok || holder != org {
 			return apiClient{}, errors.New("GitHub installation is no longer linked to this org")
 		}
-		tok, err = e.mint(ctx, org, i, "", nil)
+		tok, err = e.mint(ctx, org, i, "", nil, "read")
 	case i.PAT != "":
 		tok, err = e.host.Unseal(i.PAT)
 	default:
@@ -293,7 +305,7 @@ func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
 	}
 	return s
 }
-func (e *Ext) read(ctx context.Context, org string, scope []string, tool string, in Input) (any, error) {
+func (e *Ext) execute(ctx context.Context, org string, scope []string, tool string, in Input) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	n, err := RepoName(in.Repo)
@@ -319,5 +331,14 @@ func (e *Ext) read(ctx context.Context, org string, scope []string, tool string,
 		return nil, pool.Errorf("forbidden", "%s is outside the GitHub connection", n)
 	}
 	in.Repo = n
+	if slices.Contains(Writes, tool) {
+		if i.ID != 0 {
+			c.token, err = e.mint(ctx, org, i, "", []string{n}, tool)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return c.write(ctx, tool, in)
+	}
 	return c.run(ctx, tool, in, i.ID == 0)
 }

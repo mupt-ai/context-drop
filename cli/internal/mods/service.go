@@ -18,7 +18,7 @@ import (
 )
 
 // Capabilities a mod may list in `can`.
-var capabilities = []string{"list", "read", "send", "call", "kv", "slack", "linear", "github"}
+var capabilities = []string{"list", "read", "send", "call", "kv", "slack", "linear", "github:read", "github:write"}
 
 // Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
 // built-in command always wins over a mod, so a mod by one of these names could never be run by it.
@@ -26,15 +26,18 @@ var Reserved = []string{"claude", "codex", "pi", "opencode", "muse", "agy"}
 
 // Caller is who a mod call is for.
 type Caller struct {
-	OriginMachine string `json:"-"`
-	Kind          string `json:"kind"` // "machine", "agent", or "mod"
-	Machine       string `json:"machine,omitempty"`
-	Agent         string `json:"agent,omitempty"`
-	Mod           string `json:"mod,omitempty"`
+	OriginHost       string `json:"-"`
+	OriginMachine    string `json:"-"`
+	BlockGitHubWrite bool   `json:"-"`
+	Kind             string `json:"kind"` // "machine", "agent", or "mod"
+	Machine          string `json:"machine,omitempty"`
+	Agent            string `json:"agent,omitempty"`
+	Mod              string `json:"mod,omitempty"`
 }
 
 // Grant is what a running mod's token allows.
 type Grant struct {
+	OriginHost    string
 	OriginMachine string
 	Org           string
 	Mod           string
@@ -258,11 +261,16 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 	}
 	can := map[string]bool{}
 	for _, c := range m.Can {
-		can[c] = true
+		if c == "github" {
+			c = "github:read"
+		} // Grants stored before the split were read-only.
+		if c != "github:write" || !caller.BlockGitHubWrite {
+			can[c] = true
+		}
 	}
 	tok := newToken()
 	s.mu.Lock()
-	s.tokens[tok] = token{Grant: Grant{OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}, expires: time.Now().Add(s.Timeout + time.Minute)}
+	s.tokens[tok] = token{Grant: Grant{OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}, expires: time.Now().Add(s.Timeout + time.Minute)}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

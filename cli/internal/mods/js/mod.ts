@@ -3,7 +3,7 @@
 //   import { mod, z } from "@contextdrop/mod"
 //   export default mod({ name, description, input, can, run(input, cd) { ... } })
 
-export type Capability = "list" | "read" | "send" | "call" | "kv" | "slack" | "linear" | "github"
+export type Capability = "list" | "read" | "send" | "call" | "kv" | "slack" | "linear" | "github:read" | "github:write"
 
 export type SlackMessage = {
   ts: string
@@ -37,6 +37,13 @@ export type ContextDrop = {
     read(target: string, options?: { limit?: number; oldest?: string }): Promise<{ channel: string; messages: SlackMessage[] }>
   }
   github: {
+    issue(input: { repo: string; action: "create" | "update" | "close"; issue?: number; title?: string; body?: string }): Promise<{ number: number; state: string; html_url: string }>
+    comment(input: { repo: string; number: number; body: string }): Promise<{ id: number }>
+    closePr(input: { repo: string; pr: number }): Promise<{ number: number; state: string; html_url: string }>
+    deleteBranch(input: { repo: string; branch: string }): Promise<{ deleted: string }>
+    rebasePr(input: { repo: string; pr: number; head_sha?: string }): Promise<{ requested: boolean; previous_head_sha: string }>
+    rerunFailedCi(input: { repo: string; run_id: number }): Promise<{ run_id: number; requested: boolean }>
+    squashMergePr(input: { repo: string; pr: number; head_sha: string; subject?: string; body?: string }): Promise<{ merged: boolean; sha: string }>
     list(input: {
       repo: string; kind: "prs" | "issues" | "commits" | "branches"; state?: string; head?: string
       base?: string; label?: string; ref?: string; prefix?: string; limit?: number

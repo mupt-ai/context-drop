@@ -283,10 +283,13 @@ func (h host) HandOff(w http.ResponseWriter, r *http.Request) bool { return h.s.
 func (c caller) ext() extensions.Caller {
 	if c.mod != nil {
 		ext := extensions.NewCaller(c.org, "", c.mod.Mod, c.mod.Can)
+		ext.OriginHost = c.mod.OriginHost
 		ext.OriginMachine = c.mod.OriginMachine
 		return ext
 	}
-	return extensions.NewCaller(c.org, c.machine, "", nil)
+	ext := extensions.NewCaller(c.org, c.machine, "", nil)
+	ext.OriginHost = c.host
+	return ext
 }
 
 // extension returns the extension that owns a send target.

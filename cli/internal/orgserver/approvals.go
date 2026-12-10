@@ -167,12 +167,20 @@ func (s *Store) TakeApproval(poll, org, machine string, c change) error {
 // it may not. In an org with an owner, the machine's CLI asks for approval (pool.ApprovalAsk), waits
 // for an owner, and sends the request again with the approval it got.
 func (s *Server) approved(w http.ResponseWriter, r *http.Request, org, machine string, c change) bool {
+	return s.approveChange(w, r, org, machine, c, false)
+}
+
+func (s *Server) approveChange(w http.ResponseWriter, r *http.Request, org, machine string, c change, requiresOwner bool) bool {
 	owned, err := s.store.HasOwner(org)
 	if err != nil { // not knowing is no reason to let the change through
 		storeError(w, err)
 		return false
 	}
 	if !owned {
+		if requiresOwner {
+			writeError(w, http.StatusForbidden, "forbidden", "claim ownership of this org before deploying a github:write Mod")
+			return false
+		}
 		return true
 	}
 	needs := c.phrase() + " needs approval from an owner of " + org

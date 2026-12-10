@@ -154,13 +154,7 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 	if unknown := checkTools(append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
 		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(Tools, ", "))
 	}
-	c.Denied = slices.DeleteFunc(c.Denied, func(t string) bool { return slices.Contains(in.Allow, t) })
-	for _, t := range in.Deny {
-		if !slices.Contains(c.Denied, t) {
-			c.Denied = append(c.Denied, t)
-		}
-	}
-	sort.Strings(c.Denied)
+	c.applyToolChanges(in)
 	if in.Prompt != nil {
 		p := strings.TrimSpace(*in.Prompt)
 		if n := utf8.RuneCountInString(p); n > MaxPrompt {
@@ -195,6 +189,25 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 	// One made before every agent had a computer, on a server with no E2B account, stays as it is until it is
 	// given a key.
 	return nil
+}
+
+func (c *persistent) applyToolChanges(in Settings) {
+	c.EnabledWrites = slices.Clone(c.EnabledWrites)
+	for _, t := range in.Allow {
+		if githubWrite(t) && !slices.Contains(c.EnabledWrites, t) {
+			c.EnabledWrites = append(c.EnabledWrites, t)
+		}
+	}
+	c.EnabledWrites = slices.DeleteFunc(c.EnabledWrites, func(t string) bool { return slices.Contains(in.Deny, t) })
+	slices.Sort(c.EnabledWrites)
+	c.Denied = slices.Clone(c.Denied)
+	c.Denied = slices.DeleteFunc(c.Denied, func(t string) bool { return slices.Contains(in.Allow, t) })
+	for _, t := range in.Deny {
+		if !githubWrite(t) && !slices.Contains(c.Denied, t) {
+			c.Denied = append(c.Denied, t)
+		}
+	}
+	sort.Strings(c.Denied)
 }
 
 // computerKeyWorks tries an E2B key the org gave, and answers the request when E2B will not take it. The
@@ -456,7 +469,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Ca
 // reports whether it did; when not, it has answered the request.
 func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persistent, in Settings, allowed func() bool) bool {
 	draft := cur
-	draft.Denied, draft.Machines, draft.Channels = slices.Clone(cur.Denied), slices.Clone(cur.Machines), slices.Clone(cur.Channels)
+	draft.Machines, draft.Channels = slices.Clone(cur.Machines), slices.Clone(cur.Channels)
 	if err := e.apply(org, &draft, in, false); err != nil {
 		refused(w, err)
 		return false
@@ -493,6 +506,8 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		if in.Repos == nil {
 			draft.Repos = ch.Repos
 		}
+		ch.applyToolChanges(in)
+		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
