@@ -551,6 +551,7 @@ func (e *Ext) remove(org, name string, forget bool) (bool, error) {
 		return false, err
 	}
 	e.forget(org)
+	e.dropPhoto(org, *gone)
 	e.mu.Lock()
 	run := e.runners[runnerKey(org, name)]
 	delete(e.runners, runnerKey(org, name))

@@ -166,3 +166,10 @@
 .pa-folders { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .pa-folders code.chip { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy-cell.pa-command { margin: 0; font: 12px var(--mono); color: hsl(var(--muted-foreground)); }
+
+/* An agent's picture: a rounded square, as its bot's in Slack, beside its name in the list and on its page. */
+.agent-avatar { border-radius: 6px; }
+.agent-avatar.lg { border-radius: 8px; }
+.pa-picture { border-radius: 8px; }
+.pa-picture-note:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
+.pa-picture-note > span { flex: 1 1 auto; }

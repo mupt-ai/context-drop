@@ -408,7 +408,7 @@ func (s *Store) Owners(org string) ([]string, error) {
 
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
-	"presence", "relay", "extension_state", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "org_names", "org_styles",
+	"presence", "relay", "extension_state", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "agent_photos", "org_names", "org_styles",
 	"trends", "agent_starters", "pending_starts"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
@@ -418,7 +418,8 @@ func (s *Store) DeleteOrg(org string, also ...func(tx *db.Tx, org string) error)
 	var photos []string
 	err = s.inOrg(org, func(tx *db.Tx) error {
 		var err error
-		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ? UNION ALL SELECT ref FROM org_photos WHERE org = ?`, org, org); err != nil {
+		if photos, err = photoRefs(tx, `SELECT ref FROM machine_photos WHERE org = ?
+			UNION ALL SELECT ref FROM org_photos WHERE org = ? UNION ALL SELECT ref FROM agent_photos WHERE org = ?`, org, org, org); err != nil {
 			return err
 		}
 		rows, err := tx.Query(`SELECT name FROM machines WHERE org = ? ORDER BY name`, org)
