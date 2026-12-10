@@ -270,6 +270,9 @@ func TestPRViewsAndPinnedCursor(t *testing.T) {
 	}
 }
 func TestFileDirectoryAndWorkflowOnMain(t *testing.T) {
+	const fileText = "A repository note long enough for GitHub to wrap the base64 response."
+	encoded := base64.StdEncoding.EncodeToString([]byte(fileText))
+	wrapped := encoded[:60] + "\n" + encoded[60:] + "\n"
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/o/r/contents/docs":
@@ -278,7 +281,9 @@ func TestFileDirectoryAndWorkflowOnMain(t *testing.T) {
 			}
 			fmt.Fprint(w, `[{"name":"note","type":"file","path":"docs/note"}]`)
 		case "/repos/o/r/contents/docs/note":
-			fmt.Fprint(w, `{"path":"docs/note","encoding":"base64","content":"b2s=","size":2}`)
+			if err := json.NewEncoder(w).Encode(object{"path": "docs/note", "encoding": "base64", "content": wrapped, "size": len(fileText)}); err != nil {
+				t.Error(err)
+			}
 		case "/repos/o/r/actions/runs":
 			if r.URL.Query().Get("branch") != "main" {
 				t.Error("missing branch")
@@ -299,7 +304,7 @@ func TestFileDirectoryAndWorkflowOnMain(t *testing.T) {
 		want  string
 	}{
 		{"read_file", Input{Repo: "o/r", Path: "docs", Ref: "v1"}, `"type":"file"`},
-		{"read_file", Input{Repo: "o/r", Path: "docs/note"}, `"content":"ok"`},
+		{"read_file", Input{Repo: "o/r", Path: "docs/note"}, `"content":"` + fileText + `"`},
 		{"list_runs", Input{Repo: "o/r", Ref: "main", IncludeJobs: true}, `"job_id":22`},
 	} {
 		out, err := c.run(t.Context(), tc.tool, tc.input, false)
