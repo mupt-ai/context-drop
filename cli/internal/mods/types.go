@@ -95,6 +95,8 @@ type Caller struct {
 
 // Grant is what a running mod's token allows.
 type Grant struct {
+	CallID        string
+	Expires       time.Time
 	OriginHost    string
 	OriginMachine string
 	Org           string

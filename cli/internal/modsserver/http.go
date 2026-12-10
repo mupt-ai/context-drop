@@ -176,15 +176,25 @@ func (h *handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleKV serves a running mod's own key-value store directly on the mods service, authenticated
-// by the mod's signed cdx_ token (not X-Mods-Secret).
+// by the mod's signed cdx_ token (not X-Mods-Secret). It verifies the call is still running, the
+// mod still exists, and the mod's current can list still includes "kv".
 func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	g, ok := mods.VerifyGrant(h.svc.Secret, tok, time.Now())
-	if !ok || g.Org != r.PathValue("org") {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired mod token")
+	if !ok || g.Org != r.PathValue("org") || !h.svc.IsCallLive(g.CallID) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid, expired, or ended mod token")
 		return
 	}
-	if !g.Can["kv"] {
+	curCan, exists, err := h.svc.currentCan(g.Org, g.Mod)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "could not check mod permissions")
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "mod no longer exists")
+		return
+	}
+	if !g.Can["kv"] || !hasCapability(curCan, "kv") {
 		writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", g.Mod, "kv"))
 		return
 	}
