@@ -26,6 +26,8 @@ import (
 type tool struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args"`
+	// Turn is the message the call was made for; a worker from before it sends none.
+	Turn string `json:"turn,omitempty"`
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
@@ -50,6 +52,11 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	}
 	if !ch.has(in.Tool) {
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
+		return
+	}
+	// An app's message gives the persistent agent only what its key was given (see api.go).
+	if why := ch.mayCallNow(in.Tool, in.Turn); why != "" {
+		extensions.WriteError(w, http.StatusForbidden, "forbidden", why)
 		return
 	}
 	// A tool may wait on a machine for longer than the server gives a request to answer: an ask, a
@@ -134,6 +141,8 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 			return "", err
 		}
 		return pretty(res), nil
+	case appTool:
+		return e.appReply(org, ch, a.Text)
 	case "list_mods":
 		var res json.RawMessage
 		if err := server("mods", struct{}{}, &res); err != nil {

@@ -94,6 +94,13 @@ type persistent struct {
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
 	// middle of one leaves it for the next to pick up. The first is the one it is working on.
 	Pending []job `json:"pending,omitempty"`
+	// Turn is the message it is working on now, by its ID: an app's message (see api.go) is answered only
+	// while it is.
+	Turn string `json:"turn,omitempty"`
+	// APIKeys are the keys apps message it with over the API, and APIDone the apps' messages it finished
+	// lately, newest last, so one sent again is not queued again.
+	APIKeys []apiKey `json:"api_keys,omitempty"`
+	APIDone []string `json:"api_done,omitempty"`
 }
 
 // maxPeerText is the longest message one persistent agent sends another, in bytes.
@@ -109,6 +116,8 @@ type job struct {
 	At   time.Time `json:"at"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
+	// API is set for a message an app sent over the API: where its answers go.
+	API *apiRef `json:"api,omitempty"`
 	// Files are the files it came with, which its server fetches when it starts on it (see attachments.go):
 	// which files they are, never their bytes.
 	Files []pool.Attachment `json:"files,omitempty"`
@@ -234,7 +243,7 @@ func (e *Ext) forgetSession(org string, c persistent) error {
 // Tools are what a persistent agent can do, by the names its model calls them. Each is one kind of reach,
 // so any of them can be taken away.
 var Tools = []string{"message_slack", "read_slack", "list_agents", "read_agent", "message_agent", "ask_agent",
-	"start_agent", "stop_agent", "list_sessions", "agent_messages", "message_linear", "read_linear", "list_mods", "call_mod", "bash", "read", "write", "edit"}
+	"start_agent", "stop_agent", "list_sessions", "agent_messages", "message_linear", "read_linear", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
 // sandboxTools are the tools that run on its computer, which a persistent agent without one does not have. They are
 // pi-durable's own, which the worker has: the server only says which of them the agent may use.
@@ -254,7 +263,7 @@ func checkTools(names []string) (unknown []string) {
 func (c persistent) tools() []string {
 	out := []string{}
 	for _, t := range Tools {
-		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) {
+		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
 			continue
 		}
 		out = append(out, t)

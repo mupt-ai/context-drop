@@ -462,11 +462,14 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		if ch.Session != cur.Session {
 			return errRemade // what was changed is gone
 		}
-		// What its server keeps as it runs is the row's now, not the copy's from before the checks above.
+		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
+		// the checks above.
 		pending, convos, failed, host := ch.Pending, ch.Convos, ch.Failed, ch.Host
+		turn, keys, done := ch.Turn, ch.APIKeys, ch.APIDone
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
+		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
 		ch.KeySealed = sealed
 		ch.Model = Model{}
 		if sealed != "" || model.Provider == dariLink {

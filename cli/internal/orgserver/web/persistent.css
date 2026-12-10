@@ -180,3 +180,10 @@
 .pa-picture { border-radius: 8px; }
 .pa-picture-note:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
 .pa-picture-note > span { flex: 1 1 auto; }
+.pa-key-label { font-weight: 550; }
+.pa-made { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
+.pa-stack .pa-card > .copy { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
+.pa-key { flex-wrap: nowrap; }
+.pa-key-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; flex: 1; }
+.pa-key-name > .icon { width: 14px; height: 14px; color: hsl(var(--faint)); flex-shrink: 0; }
+.pa-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }

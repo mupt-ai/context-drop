@@ -237,13 +237,18 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return "", err
 	}
+	tools, refused := turnTools(st, j)
+	if refused != "" {
+		return refused, nil
+	}
 	model, key, err := r.e.config(ctx, r.org, st)
 	if err != nil {
 		return err.Error(), nil
 	}
 	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
-		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
-	if len(j.Files) > 0 {
+		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(tools)}
+	// An app's message never fetches files from Slack.
+	if len(j.Files) > 0 && j.API == nil {
 		var notes []string
 		req.Images, notes = r.attached(ctx, j)
 		if len(notes) > 0 {
