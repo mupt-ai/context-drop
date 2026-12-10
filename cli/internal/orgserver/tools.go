@@ -833,25 +833,27 @@ func startFolderText(path string, details map[string]pool.FolderInfo) string {
 func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func(machine string) bool, f fleet) (string, []pool.Listed) {
 	var lines []string
 	shown := []pool.Listed{}
-	mains, working, blocked := 0, 0, 0
+	type counts struct{ total, working, blocked int }
+	var mains, subs counts
 	for _, a := range snapshot {
 		if !sel.Matches(a) || !reads(a.Machine) || (f.members != nil && !f.members[a.ID]) {
 			continue
 		}
 		main := a.Role == pool.RoleMain
+		group := &mains
 		if !main {
 			// A finished subagent would bury the sessions people ask about.
 			if t, err := time.Parse(time.RFC3339Nano, a.LastActive); err != nil || time.Since(t) > subagentShown {
 				continue
 			}
-		} else {
-			mains++
-			switch a.Status {
-			case "working":
-				working++
-			case "blocked":
-				blocked++
-			}
+			group = &subs
+		}
+		group.total++
+		switch a.Status {
+		case agents.StatusWorking:
+			group.working++
+		case agents.StatusBlocked:
+			group.blocked++
 		}
 		parts := []string{a.Address(), a.Kind, a.Status}
 		for _, part := range []string{since(a.LastActive), a.Cwd, strings.Join(strings.Fields(firstOf(a.AgentType, a.Name)), " ")} {
@@ -876,11 +878,14 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 		}
 		return "No agents are running in " + org + " right now.", shown
 	}
-	head := fmt.Sprintf("%d agents in %s", mains, org)
-	if mains == 1 {
-		head = "1 agent in " + org
+	summary, noun := mains, "agent"
+	if mains.total == 0 {
+		summary, noun = subs, "subagent"
 	}
-	return fmt.Sprintf("%s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name · started by (when known).\n\n%s", head, working, blocked, strings.Join(lines, "\n")), shown
+	if summary.total != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s in %s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name · started by (when known).\n\n%s", summary.total, noun, org, summary.working, summary.blocked, strings.Join(lines, "\n")), shown
 }
 
 func firstOf(values ...string) string {

@@ -254,3 +254,25 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 		t.Fatal("me accepted without a persistent caller")
 	}
 }
+
+func TestListAgentsSummarizesSubagentOnlyMatches(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	main := agent("mini", "cc-00000001", "/work", pool.RoleMain, "", now)
+	working := agent("mini", "cx-00000002", "/work", pool.RoleSubagent, main.ID, now)
+	blocked := agent("mini", "cx-00000003", "/work", pool.RoleSubagent, main.ID, now)
+	working.Status, blocked.Status = "working", "blocked"
+	snapshot := []pool.Agent{main, working, blocked}
+	for _, tc := range []struct {
+		members map[string]bool
+		header  string
+	}{
+		{map[string]bool{blocked.ID: true}, "1 subagent in acme (0 working, 1 blocked)."},
+		{map[string]bool{working.ID: true, blocked.ID: true}, "2 subagents in acme (1 working, 1 blocked)."},
+		{nil, "1 agent in acme (0 working, 0 blocked)."},
+	} {
+		text, _ := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members})
+		if !strings.HasPrefix(text, tc.header) {
+			t.Errorf("want header %q, got %q", tc.header, text)
+		}
+	}
+}
