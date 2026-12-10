@@ -473,13 +473,26 @@ func (e *Ext) dropLogs(org, agent string, convs []string, keepLast bool) {
 	}
 }
 
-// dropAPI forgets every conversation of a persistent agent's apps, or of one key's.
-func (e *Ext) dropAPI(org, agent, key string) {
+// keyIDs are the IDs of c's API keys.
+func (c persistent) keyIDs() []string {
+	ids := make([]string, 0, len(c.APIKeys))
+	for _, k := range c.APIKeys {
+		ids = append(ids, k.ID)
+	}
+	return ids
+}
+
+// dropAPI forgets the conversations of these keys of a persistent agent's. They are named by key, not only
+// by the agent's name: one made again under the name has keys of its own, whose conversations stay.
+func (e *Ext) dropAPI(org, agent string, keys ...string) {
+	if len(keys) == 0 {
+		return
+	}
 	var st apiState
 	var dropped []string
 	err := e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
 		for id, c := range st.Convs {
-			if key == "" || c.Key == key {
+			if slices.Contains(keys, c.Key) {
 				dropped = append(dropped, id)
 				delete(st.Convs, id)
 			}

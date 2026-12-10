@@ -599,7 +599,7 @@ func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps,
 	}
 	e.revokeSealed(*gone)
 	// Its keys went with it; what its apps were told goes too.
-	e.dropAPI(org, name, "")
+	e.dropAPI(org, name, gone.keyIDs()...)
 	if apps = e.host.RemoveApps(ctx, org, gone.id(org)); apps != nil {
 		e.host.Log().Warn("persistent agent: its apps were not removed", "org", org, "agent", name, "err", apps)
 	}
