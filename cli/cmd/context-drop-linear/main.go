@@ -126,6 +126,8 @@ func run() error {
 		ClientID:      clientID,
 		ClientSecret:  clientSecret,
 		WebhookSecret: webhookSecret,
+		API:           strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_API_URL")), "/"),
+		TokenURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_TOKEN_URL")), "/"),
 		PublicURL:     firstEnv("CONTEXT_DROP_LINEAR_PUBLIC_URL", "CONTEXT_DROP_BASE_URL"),
 		ConsoleURL:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")),
 		Store:         store,

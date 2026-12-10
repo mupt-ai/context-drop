@@ -281,9 +281,13 @@ type ServerConfig struct {
 	// HostSecret signs stateless cde_ Host API tokens for remote extensions (optional; derived from ModsSecret if unset).
 	HostSecret string
 	// Slack app credentials; without a client ID, Slack is off.
+	// When SlackURL is set, CutoverRouter fronts legacy Slack and standalone context-drop-slack.
 	SlackClientID      string
 	SlackClientSecret  string
 	SlackSigningSecret string
+	SlackURL           string
+	SlackSecret        string
+	SlackAPIURL        string
 	// OpenAIAPIKey gives the server a small model (internal/llm), such as for Slack's auto mode;
 	// LLMModel picks it.
 	OpenAIAPIKey string
@@ -401,6 +405,9 @@ func LoadServerConfig() (ServerConfig, error) {
 		SlackClientID:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_ID")),
 		SlackClientSecret:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_SECRET")),
 		SlackSigningSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SIGNING_SECRET")),
+		SlackURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_URL")), "/"),
+		SlackSecret:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SECRET")),
+		SlackAPIURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_API_URL")), "/"),
 		OpenAIAPIKey:        strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		LLMModel:            strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")),
 		GitHubClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_GITHUB_CLIENT_ID")),

@@ -87,6 +87,8 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TOKEN_KEY             seals stored Slack and Linear tokens (default: made once, in token.key beside the SQLite database)
   CONTEXT_DROP_LINEAR_URL            optional URL of a standalone context-drop-linear extension service (unset runs Linear in-process)
   CONTEXT_DROP_LINEAR_SECRET         HMAC shared secret for calling CONTEXT_DROP_LINEAR_URL
+  CONTEXT_DROP_SLACK_URL             optional URL of a standalone context-drop-slack extension service (enables per-org zero-interruption cutover)
+  CONTEXT_DROP_SLACK_SECRET          HMAC shared secret for calling CONTEXT_DROP_SLACK_URL
   CONTEXT_DROP_HOST_SECRET           optional signing secret for remote extensions' cde_ Host API tokens
   CONTEXT_DROP_GITHUB_CLIENT_ID      GitHub OAuth app people sign in to the dashboard with, and its
   CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <console URL>/auth/github/callback)
@@ -413,9 +415,22 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		return nil, stopMods, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
 	}
 	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
-	s.Extensions = append(s.Extensions, &slack.Ext{ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret, SigningSecret: cfg.SlackSigningSecret, Classify: slack.NewClassifier(s.Model),
+	legacySlack := &slack.Ext{
+		ClientID:       cfg.SlackClientID,
+		ClientSecret:   cfg.SlackClientSecret,
+		SigningSecret:  cfg.SlackSigningSecret,
+		API:            cfg.SlackAPIURL,
+		Classify:       slack.NewClassifier(s.Model),
 		Relevant:       slack.NewRelevance(s.Model),
-		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1"})
+		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1",
+	}
+	if cfg.SlackURL != "" {
+		if err := s.WireSlackCutover(ctx, legacySlack, cfg.SlackURL, cfg.SlackSecret); err != nil {
+			return nil, stopMods, fmt.Errorf("wire standalone slack cutover: %w", err)
+		}
+	} else {
+		s.Extensions = append(s.Extensions, legacySlack)
+	}
 	s.Loopback = loopback(cfg.Addr)
 	p := newAgents(cfg)
 	gh := &github.Ext{App: app, AgentScope: p.GitHubScope}

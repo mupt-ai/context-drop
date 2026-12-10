@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/llm"
 )
@@ -40,6 +41,8 @@ Configuration via environment variables:
   CONTEXT_DROP_SLACK_SECRET           HMAC signing secret shared with Context Drop core
   CONTEXT_DROP_BASE_URL               public HTTPS origin Slack reaches for webhooks, OAuth, and icons
   CONTEXT_DROP_HOST_URL               default Context Drop core Host API URL (optional; requests also carry it)
+  CONTEXT_DROP_HOST_SECRET            optional core signing secret for minting cde_ Host API tokens on bot webhooks
+  CONTEXT_DROP_SLACK_API_URL          optional Slack Web API base URL override (default https://slack.com/api)
   CONTEXT_DROP_SLACK_MANAGED_INSTALL  set to 1 to attempt Slack partner apps.managedInstall for bots
   OPENAI_API_KEY                      enables auto-mode question classification and channel overhearing
   CONTEXT_DROP_LLM_MODEL              model override for classification/relevance
@@ -53,6 +56,8 @@ func run() error {
 	secret := strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SECRET"))
 	publicURL := strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_BASE_URL")), "/")
 	hostURL := strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_URL")), "/")
+	hostSecret := strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET"))
+	slackAPIURL := strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_API_URL")), "/")
 
 	if primaryKey == "" {
 		if db.IsPostgres(dbAddr) {
@@ -76,6 +81,7 @@ func run() error {
 
 	model := llm.New(strings.TrimSpace(os.Getenv("OPENAI_API_KEY")), strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")))
 	ext := &slack.Ext{
+		API:            slackAPIURL,
 		Store:          st,
 		Sealer:         kr,
 		PublicURL:      publicURL,
@@ -89,6 +95,17 @@ func run() error {
 		DefaultHostURL: hostURL,
 		PublicBaseURL:  publicURL,
 		Logger:         slog.Default(),
+	}
+	if hostSecret != "" {
+		needs := slack.ExtensionManifest().Needs
+		httpHost.TokenForOrg = func(_ context.Context, org string) (string, error) {
+			return extensions.SignHostGrant(hostSecret, extensions.HostGrant{
+				Org:       org,
+				Extension: slack.Name,
+				Needs:     needs,
+				Exp:       time.Now().Add(15 * time.Minute).Unix(),
+			})
+		}
 	}
 	if err := ext.Init(httpHost); err != nil {
 		return fmt.Errorf("init slack extension: %w", err)
