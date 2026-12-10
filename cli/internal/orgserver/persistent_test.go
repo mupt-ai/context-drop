@@ -1334,8 +1334,10 @@ func TestAPersistentAgentStartsAnAgentThroughALauncher(t *testing.T) {
 	mu.Lock()
 	letArgs = true
 	mu.Unlock()
+	answered := len(toolSaid())
 	call(`{` + base + `, "args": ["--name", "it's \"$HOME\"; rm -rf ~"]}`)
-	waitFor(t, "the agent started with arguments", func() bool { return desk.starts() == 2 })
+	// Its answer too, or it could come in after the next call's count and be taken for that one's.
+	waitFor(t, "the agent started with arguments", func() bool { return desk.starts() == 2 && len(toolSaid()) > answered })
 	desk.mu.Lock()
 	got = desk.started[1]
 	desk.mu.Unlock()
