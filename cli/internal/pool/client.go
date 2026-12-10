@@ -262,6 +262,17 @@ func (c Client) Send(ctx context.Context, req SendRequest) (SendResponse, error)
 	return out, c.call(ctx, "send", req, &out)
 }
 
+// Peek reads the screen of an agent on a joined machine.
+func (c Client) Peek(ctx context.Context, in PeekRequest) (PeekResult, error) {
+	var out PeekResult
+	return out, c.call(ctx, CallPeek, in, &out)
+}
+
+// Keys sends a single named control key to an agent on a joined machine.
+func (c Client) Keys(ctx context.Context, in KeysRequest) error {
+	return c.call(ctx, CallKeys, in, nil)
+}
+
 // ReportSent tells the org about messages delivered on this machine, from one of its agents to others.
 func (c Client) ReportSent(ctx context.Context, report SentReport) error {
 	return c.call(ctx, "messages", report, nil)

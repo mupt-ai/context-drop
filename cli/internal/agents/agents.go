@@ -276,7 +276,7 @@ func isCLI(command string) bool {
 // CLICommands are the CLI's own commands, by name: the words that, after `cdrop`, are never a program
 // to start an agent through. The CLI's tests hold this to the commands it has.
 var CLICommands = []string{
-	"setup", "list", "ls", "read", "ask", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
+	"setup", "list", "ls", "read", "peek", "keys", "ask", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
 	"machines", "join", "init", "daemon", "leave", "linear", "slack", "deploy", "mods", "call", "update",
 	"style", "agent", "uninstall", "version", "mcp", "briefing", "help", "completion",
 }

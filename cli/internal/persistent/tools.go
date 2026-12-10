@@ -97,11 +97,16 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	// What it sends names it by its session; the server puts its machine in front.
 	me := ch.session(org)
 	switch in.Tool {
-	case "list_agents", "read_agent", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions":
-		return e.host.CallTool(ctx, org, e.toolCaller(org, ch), in.Tool, in.Args)
-	case "list_machines":
+	case "list_agents", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
 		caller := e.toolCaller(org, ch)
-		caller.Starts = ch.has("start_agent") // stop_agent alone does not let it start
+		switch in.Tool {
+		case "start_agent", "stop_agent", "send_keys":
+			caller.Starts = ch.has(in.Tool)
+		case "list_sessions":
+			caller.Starts = ch.has("start_agent") || ch.has("stop_agent")
+		case "list_machines":
+			caller.Starts = ch.has("start_agent")
+		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case "message_agent":
 		id := strings.TrimSpace(a.ID)
@@ -195,8 +200,7 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, te
 // whether it messages agents.
 func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
 	send := ch.has("message_agent")
-	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", Starts: ch.has("start_agent") || ch.has("stop_agent"),
-		ByName: ch.Session == ""}
+	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", ByName: ch.Session == ""}
 	if send {
 		tc.Access = "send"
 	}

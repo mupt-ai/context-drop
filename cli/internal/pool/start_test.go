@@ -670,3 +670,29 @@ func TestWorktreeGrantChecksGitRootBeforeCreation(t *testing.T) {
 		t.Fatal(err, ran())
 	}
 }
+
+func TestUnattendedStartReturnsScreenBeforeRegistration(t *testing.T) {
+	for _, tc := range []struct{ kind, text, status string }{
+		{agents.Claude, "update available", agents.LaunchNotRegistered},
+		{agents.Codex, "Sign in with ChatGPT", agents.LaunchWaitingForSetup},
+	} {
+		m, _ := tmuxMachine(t, Machine{Name: "box", LaunchIn: "tmux", StartTimeout: time.Millisecond})
+		newEnv := m.NewEnv
+		m.NewEnv = func() (*agents.Env, error) {
+			e, err := newEnv()
+			run := e.Run
+			e.Run = func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+				if name == "tmux" && args[0] == "capture-pane" {
+					return []byte(strings.Repeat("older\n", 17) + tc.text + " %9 api_key=hidden\n"), nil
+				}
+				return run(ctx, stdin, name, args...)
+			}
+			return e, err
+		}
+		m.Providers = agents.Providers
+		out, err := m.Start(t.Context(), LocalStart{Kind: tc.kind, Dir: t.TempDir(), Name: "Test", Prompt: "task", Unattended: true})
+		if err != nil || out.ID != "" || out.Sent || out.Status != tc.status || !strings.Contains(out.Screen, tc.text) || strings.Count(out.Screen, "\n") != 14 || strings.Contains(out.Screen, "%9") || strings.Contains(out.Screen, "hidden") {
+			t.Errorf("%s: %+v %v", tc.kind, out, err)
+		}
+	}
+}

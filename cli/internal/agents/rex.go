@@ -267,9 +267,9 @@ func (e *Env) rexPanes(ctx context.Context) map[int]Location {
 }
 
 func (rexMux) capture(ctx context.Context, env *Env, at Location, lines int) (string, error) {
-	// rex prints the whole scrollback; keep the end.
+	// Rex always returns the entire scrollback.
 	out, err := env.Run(ctx, nil, env.rexBin(), append(rexScope([]string{"capture"}, at.scope), "-b", at.Pane, "--trim")...)
-	return lastLines(string(out), lines), err
+	return string(out), err
 }
 
 func (m rexMux) submit(ctx context.Context, env *Env, at Location, text string) error {
