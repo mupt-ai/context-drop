@@ -14,7 +14,7 @@ const testBase = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const priorHead = "cccccccccccccccccccccccccccccccccccccccc"
 
 func TestSquashRequiresCompleteEvidence(t *testing.T) {
-	for _, name := range []string{"success", "draft", "stale", "unresolved on page two", "repeated cursor", "partial graphql", "missing required", "no checks", "checks forbidden", "statuses forbidden", "too many suites", "checks incomplete", "late failing run", "late pending status", "unknown conclusion", "neutral findings", "spoofed neutral", "prior head failed", "unrelated prior head", "verified neutral", "sha changed", "merge refused", "missing on head", "wrong app", "unverified workflow", "unavailable rules", "app-bound status", "superseded failure"} {
+	for _, name := range []string{"success", "draft", "stale", "unresolved on page two", "repeated cursor", "partial graphql", "missing required", "no checks", "checks forbidden", "statuses forbidden", "too many suites", "checks incomplete", "late failing run", "late pending status", "unknown conclusion", "neutral findings", "spoofed neutral", "prior head failed", "unrelated prior head", "verified neutral", "sha changed", "merge refused", "missing on head", "wrong app", "unverified workflow", "unavailable rules", "app-bound status", "superseded failure", "ruleset only", "checks only", "contexts only", "no protection data", "missing classic context"} {
 		t.Run(name, func(t *testing.T) {
 			merges := 0
 			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +132,21 @@ func TestSquashRequiresCompleteEvidence(t *testing.T) {
 					}
 					reply([]object{{"type": "required_status_checks", "parameters": object{"required_status_checks": []object{{"context": context, "integration_id": id}}}}})
 				case strings.HasSuffix(r.URL.Path, "/branches/trunk"):
-					reply(object{"name": "trunk", "protected": true, "protection": object{"required_status_checks": object{"checks": []object{}, "contexts": []string{"tests"}}}})
+					var classic any = object{"checks": []object{}, "contexts": []string{"tests"}}
+					switch name {
+					case "ruleset only", "missing on head":
+						classic = nil
+					case "checks only":
+						classic = object{"checks": []object{{"context": "tests"}}}
+					case "contexts only":
+						classic = object{"contexts": []string{"build-0"}}
+					case "missing classic context":
+						classic = object{"contexts": []string{"not-on-head"}}
+					case "no protection data":
+						reply(object{"name": "trunk", "protected": true})
+						return
+					}
+					reply(object{"name": "trunk", "protected": true, "protection": object{"required_status_checks": classic}})
 				case r.URL.Path == "/apps/checks":
 					reply(object{"id": 123, "slug": "checks"})
 				case r.URL.Path == "/graphql":
@@ -185,7 +199,7 @@ func TestSquashRequiresCompleteEvidence(t *testing.T) {
 				sha = priorHead
 			}
 			_, err := (apiClient{base: mock.URL}).write(t.Context(), "squash_merge_pr", Input{Repo: "octo/docs", PR: 12, HeadSHA: sha})
-			pass := name == "success" || name == "verified neutral" || name == "app-bound status" || name == "superseded failure"
+			pass := name == "success" || name == "verified neutral" || name == "app-bound status" || name == "superseded failure" || name == "ruleset only" || name == "checks only" || name == "contexts only"
 			expected := 0
 			if pass || name == "merge refused" {
 				expected = 1

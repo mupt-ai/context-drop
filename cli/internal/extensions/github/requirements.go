@@ -62,10 +62,11 @@ func (c apiClient) requiredChecks(ctx context.Context, root, branch string) ([]r
 	var base struct {
 		Name       string
 		Protected  *bool
-		Protection struct {
-			Required struct {
-				Checks   []requiredCheck
-				Contexts []string
+		Protection *struct {
+			Required *struct {
+				Enforcement string `json:"enforcement_level"`
+				Checks      []requiredCheck
+				Contexts    []string
 			} `json:"required_status_checks"`
 		}
 	}
@@ -75,13 +76,22 @@ func (c apiClient) requiredChecks(ctx context.Context, root, branch string) ([]r
 	if base.Name != branch || base.Protected == nil {
 		return nil, errors.New("base branch protection unavailable")
 	}
-	classic := base.Protection.Required
-	if *base.Protected && (classic.Checks == nil || classic.Contexts == nil) {
-		return nil, errors.New("required base branch checks unavailable")
+	if *base.Protected && base.Protection == nil {
+		return nil, errors.New("base branch protection unavailable")
 	}
-	checks := classic.Checks
-	for _, name := range classic.Contexts {
-		checks = append(checks, requiredCheck{Context: name})
+	// A protected branch can have only rulesets or PR review requirements.
+	// Classic protection may expose contexts, app-bound checks, or both.
+	var checks []requiredCheck
+	if base.Protection != nil {
+		if classic := base.Protection.Required; classic != nil && classic.Enforcement != "off" {
+			if classic.Checks == nil && classic.Contexts == nil {
+				return nil, errors.New("required base branch checks unavailable")
+			}
+			checks = append(checks, classic.Checks...)
+			for _, name := range classic.Contexts {
+				checks = append(checks, requiredCheck{Context: name})
+			}
+		}
 	}
 	for page := 1; ; page++ {
 		var rules []struct {
