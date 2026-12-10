@@ -391,7 +391,7 @@ func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
 // A person messages a persistent agent from its page in the console, as they would on Slack, and its answer
 // is in its conversation. One that hears only from its person takes no message from anyone else there.
 func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
-	l, _, _, laptop, _ := staffedLab(t)
+	l, _, _, laptop, desk := staffedLab(t)
 	say := func(b *browser, agent, text string) int {
 		return b.call("POST", "agents/"+agent+"/messages?org=lab", true, map[string]string{"text": text}, nil)
 	}
@@ -408,8 +408,8 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 		t.Fatalf("Bob messaging the org's agent: %d", code)
 	}
 	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "ops"), "what is deploying?") })
-	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "bob"), "summarize my day") })
-	res, err := laptop.Read(context.Background(), persistent.AgentID("lab", "bob"), pool.ReadOptions{})
+	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, persistent.AgentID("lab", "bob"), "summarize my day") })
+	res, err := desk.Read(context.Background(), persistent.AgentID("lab", "bob"), pool.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
