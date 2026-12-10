@@ -656,28 +656,40 @@ export default mod({
 		t.Fatalf("live /kv = %d, want 200", status)
 	}
 
-	// Redeploy holder dropping echo:run and kv (keeping list and gate).
+	// Warm the per-process mod list cache before redeploying/deleting directly on the mods service
+	// (simulating another org-server replica performing the change while this instance's cache is warm).
+	var cachedList []mods.Summary
+	if err := laptop.Post(t.Context(), "mods", struct{}{}, &cachedList); err != nil || len(cachedList) == 0 {
+		t.Fatalf("warming mod list cache: %+v, %v", cachedList, err)
+	}
+
+	// Redeploy holder directly on the mods service (without invalidating this org-server's cache),
+	// dropping echo:run and kv while keeping list and gate.
 	reduced := strings.Replace(holder, `["list", "kv", "echo:run", "gate"]`, `["list", "gate"]`, 1)
-	if _, err := deploy(t, laptop, reduced); err != nil {
-		t.Fatalf("redeploy holder: %v", err)
+	reducedMeta, err := o.server.Mods.Describe(t.Context(), reduced, o.server.modCapabilities())
+	if err != nil {
+		t.Fatalf("describe reduced holder: %v", err)
+	}
+	if _, err := o.server.Mods.Put(t.Context(), "acme", "other-replica", reduced, reducedMeta); err != nil {
+		t.Fatalf("redeploy holder directly: %v", err)
 	}
 	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusOK {
 		t.Fatalf("/list after redeploy keeping list = %d, want 200", status)
 	}
 	if status := postWith(o.srv.URL, "/v1/acme/ext/echo/ping", liveTok, `{"msg":"nope"}`); status != http.StatusForbidden {
-		t.Fatalf("/ext/echo/ping after redeploy dropping echo:run = %d, want 403", status)
+		t.Fatalf("/ext/echo/ping after cross-replica redeploy dropping echo:run = %d, want 403", status)
 	}
 	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"get","key":"a"}`); status != http.StatusForbidden {
 		t.Fatalf("/kv after redeploy dropping kv = %d, want 403", status)
 	}
 
-	// Delete holder while the call is still live: both orgserver and modsserver reject with 401.
+	// Delete holder directly on the mods service (without invalidating this org-server's cache)
+	// while the call is still live: both orgserver and modsserver immediately reject with 401.
 	if err := o.server.Mods.Delete(t.Context(), "acme", "holder"); err != nil {
 		t.Fatalf("delete holder: %v", err)
 	}
-	o.server.invalidateModsCache("acme")
 	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusUnauthorized {
-		t.Fatalf("/list after mod delete = %d, want 401", status)
+		t.Fatalf("/list after cross-replica mod delete = %d, want 401", status)
 	}
 	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"get","key":"a"}`); status != http.StatusUnauthorized {
 		t.Fatalf("/kv after mod delete = %d, want 401", status)
@@ -687,5 +699,104 @@ export default mod({
 	waited = true
 	if err := <-callDone; err != nil {
 		t.Fatalf("holder call finished with unexpected error: %v", err)
+	}
+}
+
+func TestModAuthFailsClosedDuringModsOutageAndRejectsOldBoot(t *testing.T) {
+	var down atomic.Bool
+	var boot atomic.Int64
+	boot.Store(1000)
+
+	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"mods down"}}`))
+			return
+		}
+		w.Header().Set(mods.BootHeader, strconv.FormatInt(boot.Load(), 10))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/orgs/acme/mods":
+			_, _ = w.Write([]byte(`[{"name":"stuck","description":"Blocked","can":["list"],"author":"laptop"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/orgs/acme/mods/stuck":
+			_, _ = w.Write([]byte(`{"mod":{"name":"stuck","description":"Blocked","can":["list"],"author":"laptop"},"source":"src"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(fakeMods.Close)
+
+	o := newOrg(t)
+	const secret = "test-secret"
+	o.server.ModsSecret = secret
+	o.server.ModCacheTTL = time.Minute
+	o.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: secret, APIBase: o.srv.URL}
+	laptop := o.join(&fakeMachine{name: "laptop"})
+
+	// Warm the mod list cache for tool-list display.
+	var list []mods.Summary
+	if err := laptop.Post(t.Context(), "mods", struct{}{}, &list); err != nil || len(list) != 1 {
+		t.Fatalf("warm cache: %+v, %v", list, err)
+	}
+
+	tok, err := mods.SignGrant(secret, mods.Grant{
+		CallID: "call-boot-1",
+		Boot:   1000,
+		Org:    "acme",
+		Mod:    "stuck",
+		Can:    map[string]bool{"list": true},
+	}, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postList := func(token string) int {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, o.srv.URL+"/v1/acme/list", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	// While mods service is healthy on boot 1000, the token works.
+	if status := postList(tok); status != http.StatusOK {
+		t.Fatalf("live token on boot 1000 = %d, want 200", status)
+	}
+
+	// During a mods service outage: tool-list display still degrades gracefully from cache,
+	// while mod token authorization FAILS CLOSED (503, never allows from stale cache).
+	down.Store(true)
+	if err := laptop.Post(t.Context(), "mods", struct{}{}, &list); err != nil || len(list) != 1 {
+		t.Fatalf("tool list display during outage = %+v, %v; want cached list", list, err)
+	}
+	if status := postList(tok); status != http.StatusServiceUnavailable {
+		t.Fatalf("mod auth during mods outage = %d, want 503 (fail closed)", status)
+	}
+
+	// Simulate a crashed/SIGKILLed mods service restarting on a newer boot epoch (2000) without
+	// having sent /v1/mods/revoke: tokens from boot 1000 are rejected with 401.
+	boot.Store(2000)
+	down.Store(false)
+	if status := postList(tok); status != http.StatusUnauthorized {
+		t.Fatalf("token from older boot 1000 after restart on boot 2000 = %d, want 401", status)
+	}
+
+	// A token minted by the new boot 2000 works.
+	tok2, err := mods.SignGrant(secret, mods.Grant{
+		CallID: "call-boot-2",
+		Boot:   2000,
+		Org:    "acme",
+		Mod:    "stuck",
+		Can:    map[string]bool{"list": true},
+	}, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := postList(tok2); status != http.StatusOK {
+		t.Fatalf("token from current boot 2000 = %d, want 200", status)
 	}
 }

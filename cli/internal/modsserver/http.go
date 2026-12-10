@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +38,12 @@ func NewHandler(svc *Service, log *slog.Logger) http.Handler {
 	mux.HandleFunc("DELETE /v1/orgs/{org}", h.authed(h.handleDeleteOrg))
 	mux.HandleFunc("GET /v1/orgs/{org}/details", h.authed(h.handleDetails))
 	mux.HandleFunc("GET /v1/orgs/{org}/mods/{name}/history", h.authed(h.handleHistory))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if svc.Boot > 0 {
+			w.Header().Set(mods.BootHeader, strconv.FormatInt(svc.Boot, 10))
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type handler struct {
