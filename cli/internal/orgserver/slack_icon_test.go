@@ -35,6 +35,8 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 	if code := l.ada.call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("making ops a bot: %d", code)
 	}
+	// Setup gave the app it made the Dari mark; what follows is the owner's own.
+	made := len(fs.called("apps.icon.set"))
 	var orgApp string
 	for _, i := range l.state(l.ada).Integrations {
 		if i.Name == slack.Name {
@@ -51,7 +53,7 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 			t.Fatalf("Ada changing %s's icon: %d %s", app, code, body)
 		}
 	}
-	calls, auths := fs.called("apps.icon.set"), fs.auths("apps.icon.set")
+	calls, auths := fs.called("apps.icon.set")[made:], fs.auths("apps.icon.set")[made:]
 	if len(calls) != 2 {
 		t.Fatalf("Slack was asked %d times, want once for each app", len(calls))
 	}
@@ -81,7 +83,7 @@ func TestAnOwnerChangesTheIconOfTheOrgsSlackAppAndItsBots(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", c.what, code, body, c.code)
 		}
 	}
-	if n := len(fs.called("apps.icon.set")); n != 2 {
+	if n := len(fs.called("apps.icon.set")) - made; n != 2 {
 		t.Fatalf("Slack was asked %d times, want nothing refused here to reach it", n)
 	}
 
@@ -128,7 +130,7 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	if code, page := get(t, l.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
-	if b := bot(); !b.Installed || b.Icon != shown("bot-0_72.png") {
+	if b := bot(); !b.Installed || b.Icon != shown("bot-1_72.png") {
 		t.Fatalf("the installed bot: %+v, want the picture Slack shows", b)
 	}
 	bot()
@@ -147,7 +149,7 @@ func TestAnAgentsBotShowsItsSlackPicture(t *testing.T) {
 	if code, body := l.ada.send("PUT", "connections/slack/apps/"+bot().ID+"/icon?org=lab", picture(t, "png", 600, 600, color.White)); code != http.StatusNoContent {
 		t.Fatalf("a new icon: %d %s", code, body)
 	}
-	if b := bot(); b.Icon != shown("bot-1_72.png") || len(asked()) != 2 {
+	if b := bot(); b.Icon != shown("bot-2_72.png") || len(asked()) != 2 {
 		t.Fatalf("after a new icon: %+v, asked %d times, want the new picture, asked again", b, len(asked()))
 	}
 }
