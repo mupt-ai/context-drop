@@ -740,11 +740,29 @@ func (c *HandoverCoordinator) Rollback(ctx context.Context, org string, force bo
 	// If the org was live on Target, best-effort sync back any routes/members/rotated tokens
 	// created while flipped so zero post-flip mutations are lost.
 	if rec.Phase == PhaseFlipped || rec.Phase == PhaseConfirmed {
-		if snap, err := c.Target.ExportOrg(ctx, org); err == nil && len(snap.State) > 0 {
+		type rollbackExporter interface {
+			ExportOrgForRollback(ctx context.Context, org string) (OrgSnapshot, error)
+		}
+		var (
+			snap     OrgSnapshot
+			expErr   error
+			resealed bool
+		)
+		if c.TargetSealer == nil {
+			if re, ok := c.Target.(rollbackExporter); ok {
+				snap, expErr = re.ExportOrgForRollback(ctx, org)
+				resealed = expErr == nil
+			} else {
+				snap, expErr = c.Target.ExportOrg(ctx, org)
+			}
+		} else {
+			snap, expErr = c.Target.ExportOrg(ctx, org)
+		}
+		if expErr == nil && len(snap.State) > 0 {
 			var st state
 			if json.Unmarshal(snap.State, &st) == nil {
 				ok := true
-				if c.TargetSealer != nil && c.Legacy.sealer != nil {
+				if !resealed && c.TargetSealer != nil && c.Legacy.sealer != nil {
 					if err := transcodeStateSecrets(&st, c.TargetSealer, c.Legacy.sealer); err != nil {
 						ok = false
 					}
@@ -871,17 +889,17 @@ func (r *CutoverRouter) Register(mux *http.ServeMux, h extensions.Host) error {
 	r.Public(mux)
 	mux.HandleFunc("GET /v1/slack/oauth", r.handleOAuth)
 	mux.HandleFunc("GET /v1/slack/link", r.handleLink)
-	mux.HandleFunc("POST /v1/{org}/slack/connect", h.Authed(r.routeOrgHTTP((*Ext).handleConnect)))
-	mux.HandleFunc("POST /v1/{org}/slack/setup", h.Authed(r.routeOrgHTTP((*Ext).handleSetup)))
-	mux.HandleFunc("POST /v1/{org}/slack/install", h.Authed(r.routeOrgHTTP((*Ext).handleInstall)))
-	mux.HandleFunc("POST /v1/{org}/slack/uninstall", h.Authed(r.routeOrgHTTP((*Ext).handleUninstall)))
-	mux.HandleFunc("POST /v1/{org}/slack/status", h.Authed(r.routeOrgHTTP((*Ext).handleStatus)))
-	mux.HandleFunc("POST /v1/{org}/slack/members", h.Authed(r.routeOrgHTTP((*Ext).handleMembers)))
-	mux.HandleFunc("POST /v1/{org}/slack/restrict", h.Authed(r.routeOrgHTTP((*Ext).handleRestrict)))
-	mux.HandleFunc("POST /v1/{org}/slack/mode", h.Authed(r.routeOrgHTTP((*Ext).handleMode)))
+	mux.HandleFunc("POST /v1/{org}/slack/connect", h.Authed(r.routeOrgHTTP("connect", (*Ext).handleConnect)))
+	mux.HandleFunc("POST /v1/{org}/slack/setup", h.Authed(r.routeOrgHTTP("setup", (*Ext).handleSetup)))
+	mux.HandleFunc("POST /v1/{org}/slack/install", h.Authed(r.routeOrgHTTP("install", (*Ext).handleInstall)))
+	mux.HandleFunc("POST /v1/{org}/slack/uninstall", h.Authed(r.routeOrgHTTP("uninstall", (*Ext).handleUninstall)))
+	mux.HandleFunc("POST /v1/{org}/slack/status", h.Authed(r.routeOrgHTTP("status", (*Ext).handleStatus)))
+	mux.HandleFunc("POST /v1/{org}/slack/members", h.Authed(r.routeOrgHTTP("members", (*Ext).handleMembers)))
+	mux.HandleFunc("POST /v1/{org}/slack/restrict", h.Authed(r.routeOrgHTTP("restrict", (*Ext).handleRestrict)))
+	mux.HandleFunc("POST /v1/{org}/slack/mode", h.Authed(r.routeOrgHTTP("mode", (*Ext).handleMode)))
 	mux.HandleFunc("POST /v1/{org}/slack/read", h.Authed(r.handleReadRoute))
 	mux.HandleFunc("POST /v1/{org}/slack/api", h.Authed(r.handleAPIRoute))
-	mux.HandleFunc("POST /v1/{org}/slack/bots", h.Authed(r.routeOrgHTTP((*Ext).handleBots)))
+	mux.HandleFunc("POST /v1/{org}/slack/bots", h.Authed(r.routeOrgHTTP("bots", (*Ext).handleBots)))
 	return nil
 }
 
@@ -1013,13 +1031,19 @@ func (r *CutoverRouter) handleBotApprove(w http.ResponseWriter, req *http.Reques
 	r.Legacy.handleBotApprove(w, req)
 }
 
-func (r *CutoverRouter) routeOrgHTTP(fn func(*Ext, http.ResponseWriter, *http.Request, extensions.Caller)) func(http.ResponseWriter, *http.Request, extensions.Caller) {
+func (r *CutoverRouter) routeOrgHTTP(method string, fn func(*Ext, http.ResponseWriter, *http.Request, extensions.Caller)) func(http.ResponseWriter, *http.Request, extensions.Caller) {
 	return func(w http.ResponseWriter, req *http.Request, c extensions.Caller) {
 		unlock := r.rlock(c.Org)
 		defer unlock()
-		if r.useTarget(c.Org) && r.TargetExt != nil {
-			fn(r.TargetExt, w, req, c)
-			return
+		if r.useTarget(c.Org) {
+			if r.TargetExt != nil {
+				fn(r.TargetExt, w, req, c)
+				return
+			}
+			if r.Target != nil {
+				r.Target.CallMethod(w, req, c, method)
+				return
+			}
 		}
 		fn(r.Legacy, w, req, c)
 	}

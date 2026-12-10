@@ -70,15 +70,19 @@ func (e *Ext) ServiceHandler(cfg ServiceConfig) http.Handler {
 					return
 				}
 			}
-			// Propagate core's Host API URL and signed cde_ token into context for downstream
-			// SlackHost calls and async webhook goroutines.
+			// Propagate core's Host API URL, signed cde_ token, and any approval header into context
+			// for downstream SlackHost calls and async webhook goroutines.
+			ctx := r.Context()
 			if hostURL := r.Header.Get(extensions.HeaderHostURL); hostURL != "" {
-				ctx := WithHostContext(r.Context(), HostCallContext{
+				ctx = WithHostContext(ctx, HostCallContext{
 					URL:   hostURL,
 					Token: r.Header.Get(extensions.HeaderHostToken),
 				})
-				r = r.WithContext(ctx)
 			}
+			if hdr := r.Header.Get(pool.ApprovalHeader); hdr != "" {
+				ctx = extensions.WithApprovalHeader(ctx, hdr)
+			}
+			r = r.WithContext(ctx)
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			next(w, r, body)
 		}
@@ -449,13 +453,20 @@ func (e *Ext) ServiceHandler(cfg ServiceConfig) http.Handler {
 	}))
 	mux.HandleFunc("POST /admin/handover/export", signed(func(w http.ResponseWriter, r *http.Request, body []byte) {
 		var req struct {
-			Org string `json:"org"`
+			Org            string `json:"org"`
+			ResealToLegacy bool   `json:"reseal_to_legacy,omitempty"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
 			extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		snap, err := e.ExportOrg(r.Context(), req.Org, nil)
+		var targetSealer Sealer
+		if req.ResealToLegacy {
+			if kr, ok := e.sealer.(*KeyRing); ok {
+				targetSealer = kr.LegacySealer()
+			}
+		}
+		snap, err := e.ExportOrg(r.Context(), req.Org, targetSealer)
 		if err != nil {
 			extensions.Fail(w, asPoolError(err))
 			return
@@ -558,7 +569,16 @@ func (c *RemoteServiceClient) ImportOrg(ctx context.Context, snap OrgSnapshot, o
 
 func (c *RemoteServiceClient) ExportOrg(ctx context.Context, org string) (OrgSnapshot, error) {
 	var out OrgSnapshot
-	err := c.do(ctx, org, "/admin/handover/export", map[string]string{"org": org}, &out)
+	err := c.do(ctx, org, "/admin/handover/export", map[string]any{"org": org}, &out)
+	return out, err
+}
+
+// ExportOrgForRollback requests an export with secrets re-sealed under the extension's configured
+// legacy key (CONTEXT_DROP_LEGACY_TOKEN_KEY) so core can re-import post-flip mutations without
+// holding the extension's primary key.
+func (c *RemoteServiceClient) ExportOrgForRollback(ctx context.Context, org string) (OrgSnapshot, error) {
+	var out OrgSnapshot
+	err := c.do(ctx, org, "/admin/handover/export", map[string]any{"org": org, "reseal_to_legacy": true}, &out)
 	return out, err
 }
 

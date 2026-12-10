@@ -93,6 +93,33 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.
 	case "api":
 		e.handleAPI(w, r, c)
 		return true
+	case "status":
+		e.handleStatus(w, r, c)
+		return true
+	case "connect":
+		e.handleConnect(w, r, c)
+		return true
+	case "setup":
+		e.handleSetup(w, r, c)
+		return true
+	case "install":
+		e.handleInstall(w, r, c)
+		return true
+	case "uninstall":
+		e.handleUninstall(w, r, c)
+		return true
+	case "members":
+		e.handleMembers(w, r, c)
+		return true
+	case "restrict":
+		e.handleRestrict(w, r, c)
+		return true
+	case "mode":
+		e.handleMode(w, r, c)
+		return true
+	case "bots":
+		e.handleBots(w, r, c)
+		return true
 	case "message_slack", "read_slack":
 		e.handlePersistentToolMethod(w, r, c, method)
 		return true

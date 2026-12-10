@@ -505,16 +505,30 @@ func (h *HTTPHost) CheckApproval(ctx context.Context, c extensions.Caller, actio
 		Approved bool               `json:"approved"`
 		Approval *ApprovalChallenge `json:"approval,omitempty"`
 	}
-	status, data, err := h.post(ctx, c.Org, "approvals/check", map[string]any{
+	payload := map[string]any{
 		"org": c.Org, "machine": c.Machine, "action": action, "what": what,
-	}, &out)
+	}
+	if hdr := extensions.ApprovalHeader(ctx); hdr != "" {
+		payload["approval_header"] = hdr
+	}
+	status, data, err := h.post(ctx, c.Org, "approvals/check", payload, &out)
 	if err != nil {
-		// Core's approvals.approved returns 403/202 with {"approval": {"url":..., "code":...}} when pending.
+		// Core's approvals.approved returns 403/202 with either top-level {"approval": ...}
+		// or {"error": {"code": "approval_required", "approval": {"url":..., "code":...}}}.
 		var pending struct {
 			Approval *ApprovalChallenge `json:"approval"`
+			Error    *struct {
+				Code     string             `json:"code"`
+				Approval *ApprovalChallenge `json:"approval"`
+			} `json:"error"`
 		}
-		if (status == http.StatusAccepted || status == http.StatusForbidden) && json.Unmarshal(data, &pending) == nil && pending.Approval != nil && pending.Approval.URL != "" {
-			return pending.Approval, nil
+		if (status == http.StatusAccepted || status == http.StatusForbidden) && json.Unmarshal(data, &pending) == nil {
+			if pending.Approval != nil && pending.Approval.URL != "" {
+				return pending.Approval, nil
+			}
+			if pending.Error != nil && pending.Error.Approval != nil && pending.Error.Approval.URL != "" {
+				return pending.Error.Approval, nil
+			}
 		}
 		return nil, err
 	}

@@ -126,6 +126,16 @@ func (k *KeyRing) UnsealPrimary(sealed string) (string, error) {
 	return unsealWith(k.primary, sealed)
 }
 
+// LegacySealer returns a Sealer backed by the first configured legacy key (for re-sealing
+// secrets back to core's old CONTEXT_DROP_TOKEN_KEY during a rollback), or nil if no legacy
+// key is configured.
+func (k *KeyRing) LegacySealer() Sealer {
+	if k == nil || len(k.legacy) == 0 {
+		return nil
+	}
+	return &KeyRing{primary: k.legacy[0]}
+}
+
 // Reseal re-encrypts sealed under the primary key if it was encrypted under a legacy key,
 // verifying the re-sealed ciphertext round-trips to the exact original plaintext.
 // Returns (ciphertext, changed, err).

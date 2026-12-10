@@ -644,3 +644,44 @@ func TestHandoverEventsDuringFlipNoDropsOrDuplicates(t *testing.T) {
 		t.Fatalf("total deliveries=%d, want %d", len(all), totalEvents)
 	}
 }
+
+// TestHandoverRemoteRollbackWithoutTargetSealerAndStatusForwarding proves:
+// 1. When core has TargetSealer == nil (separate process without CONTEXT_DROP_SLACK_TOKEN_KEY),
+//    Rollback requests reseal_to_legacy from the remote Slack service so post-flip routes survive
+//    and secrets remain readable under core's legacy CONTEXT_DROP_TOKEN_KEY.
+// 2. Legacy org HTTP routes (/v1/{org}/slack/status) on CutoverRouter forward to the remote
+//    Target when flipped instead of falling back to Legacy.
+func TestHandoverRemoteRollbackWithoutTargetSealerAndStatusForwarding(t *testing.T) {
+	f := newCutoverFixture(t)
+	ctx := context.Background()
+	f.handover.TargetSealer = nil // Core does not possess Target's new primary key.
+	f.seedOwnAppOrg(t, "acme", "A_ACME", "T_ACME", "Acme", "ssec-acme", "xoxb-acme-tok", "laptop/cc-acme")
+
+	if _, err := f.handover.Flip(ctx, "acme", ImportOptions{Reseal: true}); err != nil {
+		t.Fatalf("Flip(acme): %v", err)
+	}
+	// Mutate Target while flipped (new thread route), and verify /status forwards to Target.
+	if err := f.target.route("acme", "C0123ABCD", "1700000777.000777", "laptop/cc-while-flipped"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.legacyDB.DeleteOrg("acme"); err != nil {
+		t.Fatal(err)
+	}
+	statusReq := httptest.NewRequest(http.MethodPost, "/v1/acme/slack/status", strings.NewReader("{}"))
+	statusRec := httptest.NewRecorder()
+	f.router.routeOrgHTTP("status", (*Ext).handleStatus)(statusRec, statusReq, extensions.NewCaller("acme", "laptop", "", nil))
+	if statusRec.Code != http.StatusOK || !strings.Contains(statusRec.Body.String(), `"team":"Acme"`) {
+		t.Fatalf("flipped /slack/status = %d %s, want 200 with team Acme from remote Target", statusRec.Code, statusRec.Body.String())
+	}
+
+	// Rollback without TargetSealer: Target re-seals secrets back under legacy key and Legacy imports cleanly.
+	if _, err := f.handover.Rollback(ctx, "acme", false); err != nil {
+		t.Fatalf("Rollback(acme): %v", err)
+	}
+	if routed := f.legacy.routed("acme", "C0123ABCD", "1700000777.000777"); len(routed) != 1 || routed[0] != "laptop/cc-while-flipped" {
+		t.Fatalf("post-flip route lost on remote rollback: %v", routed)
+	}
+	if _, tok, err := f.legacy.workspace("acme"); err != nil || tok != "xoxb-acme-tok" {
+		t.Fatalf("legacy workspace after remote rollback: tok=%q err=%v", tok, err)
+	}
+}
