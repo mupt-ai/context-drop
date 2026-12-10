@@ -284,6 +284,8 @@ func (e *Ext) checkTools(ctx context.Context, org string, names []string) (unkno
 
 // agentTools returns the tools a persistent agent is allowed to use in org (core tools plus
 // connected registry extension tools, filtered by Deny/Allow/Sandbox/Repos/APIKeys).
+// An extension that provides per-agent apps (Source, e.g. an agent's own Slack bot) is also
+// active for this agent when the agent has an installed app of its own at that source.
 func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string {
 	out := c.tools()
 	if e == nil || e.host == nil {
@@ -294,12 +296,30 @@ func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string
 	for _, rt := range extTools {
 		extByName[rt.Tool.Name] = rt
 	}
+	var sourceApps map[string]bool
+	hasSourceApp := func(extName string) bool {
+		if sourceApps == nil {
+			sourceApps = map[string]bool{}
+			for _, src := range e.host.Sources(ctx, org, c.id(org)) {
+				for _, app := range src.Apps {
+					if app.Installed {
+						sourceApps[src.Kind] = true
+						break
+					}
+				}
+			}
+		}
+		return sourceApps[extName]
+	}
+	extActive := func(rt extensions.RegisteredTool) bool {
+		return rt.Connected || hasSourceApp(rt.Extension)
+	}
 	// Drop any tool owned by a registered extension that is currently disconnected,
 	// or gated by DefaultDenied/RequiresRepos.
 	filtered := out[:0]
 	for _, name := range out {
 		if rt, managed := extByName[name]; managed {
-			if !rt.Connected || (rt.Tool.RequiresRepos && len(c.Repos) == 0) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
+			if !extActive(rt) || (rt.Tool.RequiresRepos && len(c.Repos) == 0) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
 				continue
 			}
 		}
@@ -309,7 +329,7 @@ func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string
 	// Append connected extension tools not already in core Tools.
 	for _, rt := range extTools {
 		name := rt.Tool.Name
-		if slices.Contains(out, name) || !rt.Connected {
+		if slices.Contains(out, name) || !extActive(rt) {
 			continue
 		}
 		if (rt.Tool.RequiresRepos && len(c.Repos) == 0) || slices.Contains(c.Denied, name) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
