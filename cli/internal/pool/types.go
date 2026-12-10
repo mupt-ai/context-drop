@@ -251,6 +251,9 @@ type Frame struct {
 type LocalRead struct {
 	ID string `json:"id"` // the session part of the agent ID
 	ReadOptions
+	// Origin is who reads, which a persistent agent that is one person's lets read it only if it is them;
+	// daemons ignore it.
+	Origin *Origin `json:"origin,omitempty"`
 }
 
 // LocalSend is the input of a "send" call to a daemon.

@@ -939,7 +939,11 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	// A busy agent makes hundreds of tool calls between two messages; the console shows the last few of
 	// each run, like `read`, and so does the machine that answers.
 	opts := pool.ReadOptions{Last: in.Last, Tools: pool.ToolsShown}
-	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts})
+	origin := &pool.Origin{Machine: c.machine}
+	if c.user != nil {
+		origin = &pool.Origin{Person: c.user.Name, Owner: c.user.ID}
+	}
+	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: origin})
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return

@@ -105,19 +105,11 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-// What each connection does, its mark, and the commands agents run once it is on, beside what the
-// server says of its state. The page lists them in this order.
+// Each connection's mark and docs, beside what the server says of its state. The page lists them in this
+// order.
 const CONNECTIONS = {
-  Slack: {
-    about: "Agents message people in channels, DMs, and threads, and the reply arrives as their next prompt.", logo: "slack", docs: DOCS + "slack",
-    does: ["Agents post in a channel, a DM, or a thread.", "A reply in the thread goes back to the agent that asked.", "Other channel messages are never pushed. Agents read them when they matter."],
-    runs: [["Post in a channel", "cdrop reply '#deploys' 'v2 is ready. Ship to prod?'"], ["DM a person", "cdrop reply @sam 'Which region for the bucket?'"]],
-  },
-  Linear: {
-    about: "Agents comment on issues, and later comments on those issues arrive as their next prompt.", logo: "linear", docs: DOCS + "linear",
-    does: ["Agents comment on an issue.", "A later comment goes back to every agent that commented there.", "Comments on other issues are never pushed."],
-    runs: [["Comment on an issue", "cdrop reply linear:ENG-123 'Fixed in #412. OK to close?'"], ["Read an issue's comments", "cdrop linear read ENG-123"], ["Query or change anything", "cdrop linear api 'query { teams { nodes { key name } } }'"]],
-  },
+  Slack: { logo: "slack", docs: DOCS + "slack" },
+  Linear: { logo: "linear", docs: DOCS + "linear" },
 };
 
 const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
@@ -2048,6 +2040,19 @@ function connMark(i) {
 
 const connState = (i) => (i.connected ? "Connected" : "Not Connected");
 
+// NAMED are the facts a connection's status line names: which workspace, and as which app or user. What
+// else the server lists is not a control here, so the page leaves it to `status` at a terminal and the docs.
+const NAMED = ["Workspace", "App", "Comments As"];
+
+// connLine is a connection's status: connected, to what; or not, with what is in the way where the
+// server says.
+function connLine(i) {
+  if (!i.connected) return i.detail || "Not Connected";
+  const named = (i.facts || []).filter((f) => NAMED.includes(f.label)).map((f) => f.value);
+  if (!named.length && i.detail) named.push(i.detail); // an older server says it in one line
+  return ["Connected", ...named].join(" · ");
+}
+
 // answersPicker is where an owner picks which of the org's agents answers what people say to the org's own
 // Slack app, when no other agent is waiting on them: one agent, or nobody.
 function answersPicker(i) {
@@ -2088,7 +2093,8 @@ function answersPicker(i) {
   return block;
 }
 
-// connection is everything about one connection: what it is, its state, and what to do next.
+// connection is one connection's controls: what the person looking can change or do there, and nothing
+// to read but its status.
 function connection(i, owner) {
   const known = CONNECTIONS[i.title] || {};
   const out = (href, text) => el("a", { class: "btn outline sm", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
@@ -2099,39 +2105,25 @@ function connection(i, owner) {
   const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connected ? "Install App" : "Connect " + i.title) : null;
   const top = el("div", { class: "conn-top" },
     connMark(i) ? el("span", { class: "conn-mark" }, connMark(i)) : null,
-    el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connState(i))),
+    el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connLine(i))),
     el("div", { class: "conn-acts" },
       known.docs ? out(known.docs, "Docs") : null,
       changeIcon,
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
-  const about = known.about ? el("p", { class: "conn-about" }, known.about) : null;
-  // What the server lists about it, then when it was connected and by whom; an older server says it
-  // all in one line.
-  const listed = (i.facts || []).map((f) => [f.label, f.value]);
-  if (listed.length && i.since) listed.push(["Connected", day(i.since) + (i.by ? " by " + i.by : "")]);
-  const facts = listed.length
-    ? el("div", { class: "rows" }, listed.map(([label, value]) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))))
-    : i.detail ? el("p", { class: "conn-line" }, i.detail) : null;
   // Where setting it up takes more than a click, an owner fills the server's form in here.
   const form = canSetUp(i) ? setupForm(i) : null;
+  // The command is for whoever has no button for it: it asks an owner where the person isn't one.
+  const command = i.setup && !connect && !form ? copyRow(i.setup) : null;
   if (!i.connected) {
-    return el("div", { class: "conn-open" }, top, iconError, about,
-      known.does ? el("ul", { class: "conn-does" }, known.does.map((d) => el("li", {}, icon("check"), d))) : null,
-      facts,
-      form ? block("Connect " + i.title, form) : null,
-      i.setup ? block(connect || form ? "Or From a Terminal" : "Connect From a Terminal", copyRow(i.setup)) : null);
+    return el("div", { class: "conn-open" }, top, iconError, form, command ? block("Connect From a Terminal", command) : null);
   }
-  // Connected, with something still to run: the server's sentence says what for.
-  const next = !i.setup ? null : el("div", { class: "conn-next" },
-    el("p", {}, i.setup_note || "One step is left."),
-    connect, copyRow(i.setup, connect ? "Or from a terminal" : ""));
-  return el("div", { class: "conn-open" }, top, iconError, about, next,
-    i.name === "slack" && owner && i.connected ? answersPicker(i) : null,
-    form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null, facts,
-    known.runs ? block("What Agents Run", ...known.runs.map(([label, command]) => copyRow(command, label))) : null,
+  // Connected, with something still to do: the server's sentence says what.
+  const next = !i.setup ? null : el("div", { class: "conn-next" }, el("p", {}, i.setup_note || "One step is left."), connect, command);
+  return el("div", { class: "conn-open" }, top, iconError, next,
+    i.name === "slack" && owner ? answersPicker(i) : null,
+    form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
     owner ? el("div", { class: "conn-off" },
-      el("p", {}, "Disconnecting stops agents in " + state.org + " from reaching " + i.title + "."),
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
 }
 
@@ -2184,9 +2176,20 @@ const canSetUp = (i) => !!(i.form && i.form.length) && !!state && state.role ===
 // more than a click: for Slack, a name for the org's app and its configuration token. Set up, it is
 // connected the way any is, so sending the form goes straight on to the provider's approval.
 function setupForm(i) {
-  const fields = i.form.map((f) => el("label", { class: "field left" }, el("span", {}, f.label),
-    el("input", { class: "input", name: f.name, type: f.secret ? "password" : "text", value: f.value || "", placeholder: f.hint || "",
-      autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" })));
+  // Where what it asks for comes from is behind a "?" on the secret's label, with the page that makes it.
+  const secret = i.form.find((f) => f.secret);
+  const fields = i.form.map((f, n) => {
+    const id = "conn-field-" + i.name + "-" + n;
+    const extra = f === secret ? [
+      i.form_note ? el("span", { class: "help" },
+        el("button", { type: "button", "aria-label": "About " + f.label, "aria-describedby": id + "-tip" }, icon("help")),
+        el("span", { class: "tip", role: "tooltip", id: id + "-tip" }, i.form_note)) : null,
+      i.form_link ? el("a", { class: "conn-get", href: i.form_link, target: "_blank", rel: "noopener noreferrer" }, "Get a Token", icon("out")) : null,
+    ] : [];
+    return el("div", { class: "field left" }, el("span", { class: "conn-field-head" }, el("label", { for: id }, f.label), ...extra),
+      el("input", { class: "input", id, name: f.name, type: f.secret ? "password" : "text", value: f.value || "", placeholder: f.hint || "",
+        autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" }));
+  });
   const go = el("button", { type: "submit", class: "btn primary sm" }, "Set Up & Connect " + i.title);
   const error = el("div", { class: "notice error", role: "alert", hidden: "" });
   const form = el("form", { class: "form conn-form", onsubmit: (e) => {
@@ -2205,8 +2208,8 @@ function setupForm(i) {
       await connectIntegration(i, go);
     });
   } },
-    i.form_note ? el("p", { class: "conn-line" }, i.form_note) : null,
-    i.form_link ? el("a", { class: "btn outline sm conn-form-link", href: i.form_link, target: "_blank", rel: "noopener noreferrer" }, "Open the Page at " + i.title, icon("out")) : null,
+    !secret && i.form_note ? el("p", { class: "conn-line" }, i.form_note) : null,
+    !secret && i.form_link ? el("a", { class: "btn outline sm conn-form-link", href: i.form_link, target: "_blank", rel: "noopener noreferrer" }, "Open the Page at " + i.title, icon("out")) : null,
     ...fields, error, el("div", { class: "conn-form-go" }, go));
   return form;
 }

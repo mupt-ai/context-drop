@@ -49,6 +49,8 @@ type remoteMachine struct {
 	mu      sync.Mutex
 	sent    []pool.LocalSend
 	entries []pool.Entry
+	// unread refuses every read, as someone's personal persistent agent refuses anyone but its person.
+	unread bool
 }
 
 func (r *remoteMachine) Agents(context.Context) ([]pool.Agent, error) {
@@ -60,6 +62,9 @@ func (r *remoteMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadRes
 	a, _ := r.Agents(context.Background())
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.unread {
+		return pool.ReadResult{}, pool.Errorf("forbidden", "not yours to read")
+	}
 	entries := append([]pool.Entry{{Type: "assistant", Text: "plan has 3 changes", Time: "2026-11-17T12:00:00Z"}}, r.entries...)
 	return pool.Narrow(a[0], entries, in.ReadOptions), nil
 }
@@ -148,6 +153,20 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if err != nil || !strings.Contains(out, "done: run the plan") {
 		t.Fatalf("send --wait: %q, %v", out, err)
 	}
+	// An agent that refuses this machine's reads still gets its message; its answer is not waited for.
+	remote.mu.Lock()
+	remote.unread = true
+	remote.mu.Unlock()
+	out, stderr, err = executeRoot(t, "send", "--wait", "--timeout", "5s", "devbox/cx-00000003", "check the plan")
+	if err != nil || out != "" || !strings.Contains(stderr, "sent to devbox/cx-00000003") || !strings.Contains(stderr, "not yours to read") {
+		t.Fatalf("send --wait to an agent it may not read: %q %q, %v", out, stderr, err)
+	}
+	remote.mu.Lock()
+	if last := remote.sent[len(remote.sent)-1]; last.Text != "check the plan" {
+		t.Fatalf("delivered = %+v", remote.sent)
+	}
+	remote.unread = false
+	remote.mu.Unlock()
 
 	// ask is answered by a copy on the machine that runs the agent.
 	out, _, err = executeRoot(t, "ask", "devbox/cx-00000003", "is", "the", "plan", "ready?")

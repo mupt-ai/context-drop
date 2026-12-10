@@ -109,6 +109,8 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 
 A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
 
+A personal persistent agent's conversation is its person's: only they read it, from the machines they added or signed in to the console, whichever tool or command reads it (`read_agent`, `cdrop read`, the console's Activity). Anyone it takes messages from still messages it, and is told it got the message, but not shown its answer: `send --wait` and `send_to_agent` do not wait for one. What agents told each other, in `agent_messages` and the console's messages between agents, is not covered by this.
+
 `message_agent` reaches the org's other persistent agents too, as `agent-NAME` or by their full ID, whichever machines the sender was given, unless it was named the machines it messages. Each takes or refuses the message as it would anyone's: one that hears only its person takes none, not even an answer to a message it sent. Persistent agents talk for as long as their work calls for: a message tells its recipient how to answer, and leaves to it whether it should. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
 
 ## Starting agents
