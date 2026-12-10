@@ -177,6 +177,7 @@ type StartResult struct {
 	// ID is the new agent's org ID, like laptop/cc-1234abcd; empty when it did not appear in time.
 	ID     string `json:"id,omitempty"`
 	Status string `json:"status"`
+	Screen string `json:"screen,omitempty"`
 	Mux    string `json:"mux,omitempty"`
 	Pane   string `json:"pane,omitempty"`
 	// Session is the multiplexer session the pane opened in (herdr: its workspace), by its name: the one
@@ -689,7 +690,7 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 		Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
-	out := StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
+	out := StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Screen: res.Screen, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
 	if err != nil {
 		var refusal *Error
 		if errors.As(err, &refusal) {
@@ -706,6 +707,11 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	atLaunch := agents.PromptAtLaunch(kind, agentArgs)
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
+		if in.Unattended && (res.Status == agents.LaunchNotRegistered || res.Status == agents.LaunchWaitingForSetup) {
+			// No agent confirmed delivery. The daemon drops the result (including Screen) on error.
+			out.Sent = false
+			return out, nil
+		}
 		if in.Prompt != "" && !atLaunch {
 			e := Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
 			e.Mux, e.Pane = res.Mux, res.Pane

@@ -76,6 +76,7 @@ type LaunchResult struct {
 	Command    string   `json:"command"`
 	Status     string   `json:"status"`
 	Registered bool     `json:"registered"`
+	Screen     string   `json:"screen,omitempty"`
 	Session    Session  `json:"session,omitempty"`
 }
 
@@ -265,6 +266,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	dir := canonicalDir(opts.Dir)
 	deadline := time.Now().Add(opts.Timeout)
 	reported, keys := "", 0
+	var lastScreen string // a startup error may disappear with its pane before the timeout
 	for {
 		select {
 		case <-ctx.Done():
@@ -293,6 +295,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			}
 		}
 		screen, captureErr := mux.capture(ctx, env, res.Location, firstRunLines)
+		if !res.Registered && captureErr == nil && strings.TrimSpace(screen) != "" {
+			lastScreen = screen
+		}
 		waiting := firstRunScreen(screen)
 		if waiting == ScreenTrust && opts.Trust && keys < maxTrustKeys {
 			if key := trustKey(screen); key != "" {
@@ -321,6 +326,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			res.Status = LaunchNotRegistered
 		}
 		if time.Now().After(deadline) {
+			if !res.Registered && (res.Status == LaunchNotRegistered || res.Status == LaunchWaitingForSetup) {
+				res.Screen = paneText(lastScreen, res.Pane, startScreenLines, startScreenBytes)
+			}
 			return res, nil
 		}
 	}

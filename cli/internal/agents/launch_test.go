@@ -277,3 +277,27 @@ func TestSettleWaitsForPiSessionFileID(t *testing.T) {
 		t.Fatalf("claude = %+v", got)
 	}
 }
+
+func TestLaunchKeepsStartupErrorAfterPaneExits(t *testing.T) {
+	h := newFakeHost(t)
+	reads := 0
+	h.respond = func(args []string) ([]byte, error) {
+		switch args[1] {
+		case "new-window":
+			return []byte("%5"), nil
+		case "capture-pane":
+			reads++
+			if reads == 1 {
+				return []byte("unsupported model"), nil
+			}
+			return nil, fmt.Errorf("pane %%5 closed")
+		}
+		return nil, nil
+	}
+	res, err := Launch(t.Context(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
+		Kind: Claude, Mux: MuxTmux, Dir: t.TempDir(), Name: "Test", Timeout: 50 * time.Millisecond, Interval: time.Millisecond,
+	})
+	if err != nil || reads < 2 || res.Status != LaunchNotRegistered || res.Screen != "unsupported model" {
+		t.Fatalf("reads=%d res=%+v err=%v", reads, res, err)
+	}
+}

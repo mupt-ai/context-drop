@@ -175,8 +175,8 @@ func summary(s string, max int) string {
 
 // redact blanks values that look like credentials, logins in URLs, and long opaque strings.
 func redact(s string) string {
-	s = secretPair.ReplaceAllString(s, "${1}…")
 	s = bearer.ReplaceAllString(s, "${1} …")
+	s = secretPair.ReplaceAllString(s, "${1}…")
 	s = keyPrefix.ReplaceAllString(s, "…")
 	s = urlLogin.ReplaceAllString(s, "://…@")
 	return blob.ReplaceAllString(s, "…")
