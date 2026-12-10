@@ -5,7 +5,8 @@ import "strings"
 // An org can say how its agents write to people: on Slack, on Linear, wherever a message reaches a
 // person and not an agent. Its owners set it in the dashboard, and `cdrop style` sets it from a
 // machine. Agents are told it where they are about to write: in the send tool's description, and
-// under each message a person sends them.
+// under each message a person sends them. Persistent agents are not: they have instructions of their
+// own.
 
 // DefaultStyle is how agents are told to write to people in an org that hasn't said.
 const DefaultStyle = "Make each message stand on its own: what you are doing, what you need, and the options."
@@ -32,8 +33,8 @@ func StyleNote(style string) string {
 	return DefaultStyle
 }
 
-// WithStyle is a message from a person, as an agent gets it, with the org's style under it. An org
-// with none of its own leaves the message as it is.
+// WithStyle is a message from a person, as an agent other than a persistent one gets it, with the
+// org's style under it. An org with none of its own leaves the message as it is.
 func WithStyle(text, style string) string {
 	if strings.TrimSpace(style) == "" {
 		return text

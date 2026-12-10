@@ -547,7 +547,7 @@ type Host interface {
 	RemoveApps(ctx context.Context, org, agent string) error
 	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
 	// Style is how the org's owners said agents write to people; empty when they haven't (see
-	// pool.WithStyle).
+	// pool.WithStyle). Persistent agents (AsApp) are not given it.
 	Style(org string) string
 	// HasOrg reports whether an org exists.
 	HasOrg(org string) bool

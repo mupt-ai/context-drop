@@ -9,11 +9,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -95,13 +97,14 @@ func linearIssue(id string) map[string]any {
 		"state": map[string]any{"name": "Todo"}, "team": map[string]any{"id": "team-1", "key": "ENG"}, "priorityLabel": "High"}
 }
 
-// linearOrg is an org connected to a fake Linear workspace, with one laptop agent.
-func linearOrg(t *testing.T) (*org, *fakeLinear, *fakeMachine, pool.Client) {
+// linearOrg is an org connected to a fake Linear workspace, with one laptop agent, and the other extensions
+// given.
+func linearOrg(t *testing.T, more ...extensions.Extension) (*org, *fakeLinear, *fakeMachine, pool.Client) {
 	t.Helper()
 	fl := &fakeLinear{}
 	api := httptest.NewServer(fl)
 	t.Cleanup(api.Close)
-	o := newOrg(t, &linear.Ext{API: api.URL})
+	o := newOrg(t, append([]extensions.Extension{&linear.Ext{API: api.URL}}, more...)...)
 	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
@@ -148,6 +151,48 @@ func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 	defer laptop.mu.Unlock()
 	if len(laptop.sent) != 1 || !strings.Contains(laptop.sent[0].Text, "us-east-1") || !strings.Contains(laptop.sent[0].Text, "linear:ENG-1") || laptop.sent[0].From != "Sam on Linear" {
 		t.Fatalf("agent got %+v", laptop.sent)
+	}
+}
+
+// A person's comment reaches an agent on a machine with the org's style under it, and a persistent agent, which
+// has instructions of its own for how to write, as they wrote it.
+func TestALinearCommentCarriesTheOrgsStyleToAllButAPersistentAgent(t *testing.T) {
+	o, fl, laptop, c := linearOrg(t, newAgents(t, ""))
+	staff := &staffed{org: o, laptop: laptop, c: c}
+	ops := staff.ops(t)
+	ctx := context.Background()
+	if _, err := c.Send(ctx, pool.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call message_linear {"issue":"ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the persistent agent's comment", func() bool {
+		fl.mu.Lock()
+		defer fl.mu.Unlock()
+		return len(fl.comments) == 2
+	})
+	style := "Two sentences. No headers."
+	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &style}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code := o.comment(t, fl.secret, "c-9", "us-east-1, please"); code != http.StatusOK {
+		t.Fatalf("webhook status %d", code)
+	}
+	if got := said(t, c, ops, "Linear comment from Sam"); !strings.Contains(got, "us-east-1, please") || strings.Contains(got, pool.StyleNote(style)) {
+		t.Fatalf("the persistent agent got %q, want the comment without the org's style", got)
+	}
+	waitFor(t, "the comment to reach the laptop's agent", func() bool {
+		laptop.mu.Lock()
+		defer laptop.mu.Unlock()
+		return slices.ContainsFunc(laptop.sent, func(s pool.LocalSend) bool { return strings.Contains(s.Text, "us-east-1, please") })
+	})
+	laptop.mu.Lock()
+	defer laptop.mu.Unlock()
+	for _, s := range laptop.sent {
+		if strings.Contains(s.Text, "us-east-1, please") && !strings.HasSuffix(s.Text, pool.StyleNote(style)) {
+			t.Fatalf("the laptop's agent got %q, want the org's style under it", s.Text)
+		}
 	}
 }
 
