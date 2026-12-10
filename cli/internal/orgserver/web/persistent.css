@@ -154,6 +154,7 @@
 .pa-allow { justify-content: flex-start; padding: 8px 16px; }
 .pa-allow .input { flex: 1 1 140px; min-width: 0; height: 32px; font-size: 13px; }
 .pa-allow .pa-bot-acts { margin-left: auto; }
+.pa-line { font-size: 13px; color: hsl(var(--muted-foreground)); }
 .pa-seg button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 560px) {
   /* Narrow, an agent's facts go under its name. */

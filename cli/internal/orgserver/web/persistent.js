@@ -692,40 +692,35 @@
   // setUp is the way to the org's connection page for a place, where it is connected and set up.
   const setUp = (s, words, kind = "outline") => el("a", { class: "btn " + kind + " sm", href: "#connections/" + encodeURIComponent(s.kind) }, words);
 
-  // contacts is the card for a place that hears only the people and groups allowed there, as iMessage:
-  // the line the agent answers from in its title bar, or that the org isn't connected yet; and, for whoever
-  // may change the agent, who is allowed, each taken back by its ×. An owner of the org allows one more from
-  // a row that opens under them.
+  // contacts is the card for a place that hears only the people allowed there, as iMessage: the line people
+  // text to reach the agent in its title bar, to copy, or that the org isn't connected yet; and, for whoever
+  // may change the agent, who is allowed, each taken back by its ×. An owner allows one more from a row
+  // that opens under them.
   function contacts(a, s) {
     const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
     if (!s.connected) {
       const next = ownsOrg() ? el("div", { class: "pa-row pa-bot-row" }, el("span", { class: "pa-bot" }), setUp(s, "Connect " + s.title, "primary")) : null;
       return card(s.title, { logo: s.kind, side: status("offline", "Not Connected") }, next);
     }
-    const line = s.answers_as ? el("span", { class: "pa-faint" }, s.answers_as) : null;
+    const line = s.answers_as ? copyCell(s.kind + "/line", s.answers_as, undefined, "pa-line") : null;
     if (!a.can_edit) return card(s.title, { logo: s.kind, side: line });
     const at = path(a, "/contacts/" + encodeURIComponent(s.kind));
     const rows = (s.contacts || []).map((c) => el("div", { class: "pa-row pa-contact" },
-      el("span", { class: "pa-contact-name" }, icon(c.group ? "users" : "user"), el("span", { class: "clip" }, c.name), c.shown ? el("span", { class: "pa-faint" }, c.shown) : null),
+      el("span", { class: "pa-contact-name" }, icon("user"), el("span", { class: "clip" }, c.name), c.shown ? el("span", { class: "pa-faint" }, c.shown) : null),
       el("button", { type: "button", class: "icon-btn sm", "aria-label": "Revoke " + c.name, title: "Revoke",
         onclick: (e) => change(e.currentTarget, error, () => api("DELETE", at + "/" + encodeURIComponent(c.ref))) }, icon("x"))));
     if (!ownsOrg()) return card(s.title, { logo: s.kind, side: line }, ...rows, error);
-    // Allowing one: a person by their number or email, or a group by its chat ID, with the name the agent
-    // sees. Enter allows it, Escape closes the row.
-    const kind = choice("Allow", [["person", "Person"], ["group", "Group"]], "person");
+    // Allowing one: a person by their phone number, with the name the agent sees. Enter allows it, Escape
+    // closes the row.
     const name = text("Name", "Name");
-    const address = text("Number or Email", "+15551234567");
-    kind.onchange(() => {
-      const group = kind.value === "group";
-      address.placeholder = group ? "Chat ID" : "+15551234567";
-      address.setAttribute("aria-label", group ? "Chat ID" : "Number or Email");
-    });
+    const address = text("Phone Number", "+15551234567");
+    address.type = "tel";
     const close = () => { adding.hidden = true; name.value = address.value = ""; };
     const allow = el("button", { type: "submit", class: "btn primary sm" }, "Allow");
     const adding = el("form", { class: "pa-row pa-allow", hidden: "", onsubmit: (e) => {
       e.preventDefault();
-      change(allow, error, () => api("POST", at, { address: address.value.trim(), name: name.value.trim(), group: kind.value === "group" }));
-    } }, kind.node, name, address, el("span", { class: "pa-bot-acts" }, el("button", { type: "button", class: "btn ghost sm", onclick: close }, "Cancel"), allow));
+      change(allow, error, () => api("POST", at, { address: address.value.trim(), name: name.value.trim() }));
+    } }, name, address, el("span", { class: "pa-bot-acts" }, el("button", { type: "button", class: "btn ghost sm", onclick: close }, "Cancel"), allow));
     adding.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
     const side = el("span", { class: "pa-bot-acts" }, line,
       el("button", { type: "button", class: "btn outline sm", onclick: () => { adding.hidden = false; name.focus(); } }, icon("plus"), "Allow"));

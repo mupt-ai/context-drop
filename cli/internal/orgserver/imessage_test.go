@@ -37,8 +37,6 @@ type fakeLinq struct {
 	secret  string
 	target  string
 	deleted []string
-	members map[string][]imessage.Handle // chat → who is in it
-	chatErr int                          // a status GET /chats answers with, when set
 	sends   []linqSend
 	failN   int // the next sends that fail with a 503
 	sendErr int // the status every send fails with, when set
@@ -73,13 +71,6 @@ func (f *fakeLinq) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/webhook-subscriptions/"):
 		f.deleted = append(f.deleted, strings.TrimPrefix(r.URL.Path, "/webhook-subscriptions/"))
 		w.WriteHeader(http.StatusNoContent)
-	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/chats/"):
-		if f.chatErr != 0 {
-			w.WriteHeader(f.chatErr)
-			return
-		}
-		id := strings.TrimPrefix(r.URL.Path, "/chats/")
-		_ = json.NewEncoder(w).Encode(imessage.Chat{ID: id, IsGroup: true, Handles: f.members[id]})
 	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/messages"):
 		var in struct {
 			Message struct {
@@ -133,7 +124,7 @@ type linqOrg struct {
 
 func newLinqOrg(t *testing.T, more ...extensions.Extension) *linqOrg {
 	t.Helper()
-	l := &linqOrg{linq: &fakeLinq{members: map[string][]imessage.Handle{}}}
+	l := &linqOrg{linq: &fakeLinq{}}
 	l.now.Store(time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC).Unix())
 	api := httptest.NewServer(l.linq)
 	t.Cleanup(api.Close)
@@ -308,21 +299,18 @@ func TestIMessageWebhooksFailClosed(t *testing.T) {
 
 func TestIMessageHearsOnlyAllowedPeopleAndNeverItself(t *testing.T) {
 	l := newLinqOrg(t)
-	l.say(t, linqMsg{chat: linqDM, from: linqEve, text: "who is this"})             // a stranger
-	l.say(t, linqMsg{chat: linqDM, from: linqLine, text: "echo", outbound: true})   // the line's own message
-	l.say(t, linqMsg{chat: linqDM, from: linqLine, text: "echo"})                   // the line, as a sender
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "hey all", group: true}) // an unbound group
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line", group: true, mention: true})
+	l.say(t, linqMsg{chat: linqDM, from: linqEve, text: "who is this"})           // a stranger
+	l.say(t, linqMsg{chat: linqDM, from: linqLine, text: "echo", outbound: true}) // the line's own message
+	l.say(t, linqMsg{chat: linqDM, from: linqLine, text: "echo"})                 // the line, as a sender
 	l.heard(t, 0)
 	if err := l.reply(linqDM, "hello?"); err == nil {
 		t.Fatal("answered a stranger")
 	}
-	// The unbound group that @mentioned the line is listed for an owner, by its chat ID alone.
 	var st imessage.Status
 	if err := l.c.Post(context.Background(), "imessage/status", struct{}{}, &st); err != nil {
 		t.Fatal(err)
 	}
-	if len(st.Pending) != 1 || st.Pending[0].Chat != linqGroup || len(st.Contacts) != 2 || strings.Contains(fmt.Sprint(st.Contacts), linqAda) {
+	if len(st.Contacts) != 2 || strings.Contains(fmt.Sprint(st.Contacts), linqAda) {
 		t.Fatalf("status %+v", st)
 	}
 }
@@ -383,75 +371,83 @@ func TestIMessageSendRetriesOnceWithTheSameKeyAndExplainsRefusals(t *testing.T) 
 	}
 }
 
-func TestIMessageGroupsHearOnlyWhatIsAddressedWhereEveryoneOptedIn(t *testing.T) {
+// iMessage is one person to one agent. A group chat is heard by nobody and answered by nobody, even when
+// everyone in it is allowed and opted in and the message is addressed to the line; there is no way to
+// allow a group or an email, and groups, group conversations and email contacts an org kept from before
+// reach nobody.
+func TestIMessageGroupChatsAndEmailsReachNobody(t *testing.T) {
 	l := newLinqOrg(t)
-	me := imessage.Handle{Handle: linqLine, IsMe: true, Status: "active"}
-	ada, bo := imessage.Handle{Handle: linqAda, Status: "active"}, imessage.Handle{Handle: linqBo, Status: "active"}
-	l.linq.set(func(f *fakeLinq) { f.members[linqGroup] = []imessage.Handle{me, ada, bo} })
-	if err := l.c.Post(context.Background(), "imessage/groups", imessage.BindRequest{Op: "allow", Chat: linqGroup, Agent: "cc-00000001"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	// Bo is allowed but has never messaged the line: he has not opted in, so the group is not heard.
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line status?", group: true, mention: true})
-	l.heard(t, 0)
-	l.say(t, linqMsg{chat: "8f392755-6865-4b18-880a-227f9d8b4502", from: linqBo, text: "hi, Bo here"})
+	ctx := context.Background()
+	// Ada and Bo are allowed, and opt in by writing to the line directly.
 	l.say(t, linqMsg{chat: linqDM, from: linqAda, text: "hi, Ada here"})
+	l.say(t, linqMsg{chat: "8f392755-6865-4b18-880a-227f9d8b4502", from: linqBo, text: "hi, Bo here"})
 	l.heard(t, 2)
+	// In a group, nothing Ada says reaches the agent: untagged, @mentioning the line, or replying to it.
+	if err := l.reply(linqDM, "Hello Ada."); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []linqMsg{
+		{chat: linqGroup, from: linqAda, text: "lunch?", group: true},
+		{chat: linqGroup, from: linqAda, text: "@line status?", group: true, mention: true},
+		{chat: linqGroup, from: linqAda, text: "thanks!", group: true, replyTo: "sent-1"},
+	} {
+		if code := l.say(t, m); code != http.StatusOK {
+			t.Fatalf("webhook status %d", code)
+		}
+	}
+	l.heard(t, 2)
+	if err := l.reply(linqGroup, "All green."); err == nil {
+		t.Fatal("answered a group")
+	}
+	// No group can be allowed: the CLI's route is gone, and an email is not a phone number.
+	if err := l.c.Post(ctx, "imessage/groups", map[string]string{"op": "allow", "chat": linqGroup, "agent": "cc-00000001"}, nil); err == nil {
+		t.Fatal("bound a group")
+	}
+	if err := l.c.Post(ctx, "imessage/contacts", imessage.BindRequest{Op: "allow", Handle: "cara@example.com", Name: "Cara", Agent: "cc-00000001"}, nil); err == nil {
+		t.Fatal("allowed an email")
+	}
+	l.say(t, linqMsg{chat: "8f392755-6865-4b18-880a-227f9d8b4503", from: "cara@example.com", text: "hi"})
+	l.heard(t, 2)
+
+	// An org that kept a bound group, a group conversation, and an opted-in email contact with a
+	// conversation from before: none of them reach the agent or are answered.
+	const old = "8f392755-6865-4b18-880a-227f9d8b4504"
+	var raw map[string]any
+	if err := l.server.store.UpdateExtension(ctx, imessage.Name, "acme", &raw, func() error {
+		now := time.Unix(l.now.Load(), 0).UTC()
+		raw["groups"] = []any{map[string]any{"chat": linqGroup, "agent": "laptop/cc-00000001", "by": "laptop", "at": now}}
+		raw["pending"] = []any{map[string]any{"chat": linqGroup, "at": now}}
+		raw["contacts"] = append(raw["contacts"].([]any), map[string]any{"ref": "cold", "handle": "cara@example.com", "name": "Cara",
+			"agent": "laptop/cc-00000001", "opted_in": true, "by": "laptop", "at": now})
+		raw["convs"] = append(raw["convs"].([]any),
+			map[string]any{"chat": linqGroup, "agent": "laptop/cc-00000001", "group": true, "last_in": now},
+			map[string]any{"chat": old, "agent": "laptop/cc-00000001", "handle": "cara@example.com", "last_in": now})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.reply(linqGroup, "x"); err == nil {
+		t.Fatal("answered a group kept from before")
+	}
+	if err := l.reply(old, "x"); err == nil {
+		t.Fatal("answered an email kept from before")
+	}
 	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line status?", group: true, mention: true})
-	got := l.heard(t, 3)[2]
-	if !strings.Contains(got.Text, "group conversation") || !strings.Contains(got.Text, "mentioning you") || !strings.Contains(got.Text, "imessage:"+linqGroup) {
-		t.Fatalf("agent got %+v", got)
-	}
-	// What nobody addressed to it is not heard: untagged reading is off.
-	l.say(t, linqMsg{chat: linqGroup, from: linqBo, text: "lunch?", group: true})
-	l.heard(t, 3)
-	if err := l.reply(linqGroup, "All green."); err != nil {
+	l.say(t, linqMsg{chat: old, from: "cara@example.com", text: "hi again"})
+	l.heard(t, 2)
+	// Ada, one to one, is heard and answered as before.
+	if err := l.reply(linqDM, "Still here."); err != nil {
 		t.Fatal(err)
 	}
-	// A reply to the agent's own message is addressed to it.
-	sent := l.linq.sent()
-	l.say(t, linqMsg{chat: linqGroup, from: linqBo, text: "thanks!", group: true, replyTo: "sent-" + fmt.Sprint(len(sent))})
-	l.heard(t, 4)
-	// Allowing the group again for the same agent keeps its conversation: the agent still answers there.
-	if err := l.c.Post(context.Background(), "imessage/groups", imessage.BindRequest{Op: "allow", Chat: linqGroup, Agent: "cc-00000001"}, nil); err != nil {
+	if s := l.linq.sent(); len(s) != 2 || s[0].Chat != linqDM || s[1].Chat != linqDM {
+		t.Fatalf("Linq got %+v", s)
+	}
+	var st imessage.Status
+	if err := l.c.Post(ctx, "imessage/status", struct{}{}, &st); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.reply(linqGroup, "Still here."); err != nil {
-		t.Fatalf("answering a group allowed again: %v", err)
-	}
-	// A stranger joins: nothing more is heard, and the agent can't answer there.
-	l.linq.set(func(f *fakeLinq) {
-		f.members[linqGroup] = []imessage.Handle{me, ada, bo, {Handle: linqEve, Status: "active"}}
-	})
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line again", group: true, mention: true})
-	l.heard(t, 4)
-	if err := l.reply(linqGroup, "x"); err == nil {
-		t.Fatal("answered a group with a stranger in it")
-	}
-	// A status Linq has not documented counts the stranger in, not out.
-	l.linq.set(func(f *fakeLinq) {
-		f.members[linqGroup] = []imessage.Handle{me, ada, bo, {Handle: linqEve, Status: "invited"}}
-	})
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line again", group: true, mention: true})
-	l.heard(t, 4)
-	// Once the stranger has left, it is heard again; when Linq can't say who is in it, it is not.
-	l.linq.set(func(f *fakeLinq) {
-		f.members[linqGroup] = []imessage.Handle{me, ada, bo, {Handle: linqEve, Status: "left"}}
-	})
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line ok now?", group: true, mention: true})
-	l.heard(t, 5)
-	l.linq.set(func(f *fakeLinq) { f.chatErr = http.StatusInternalServerError })
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line and now?", group: true, mention: true})
-	l.heard(t, 5)
-	// Unbound, the group is heard no more.
-	l.linq.set(func(f *fakeLinq) { f.chatErr = 0 })
-	if err := l.c.Post(context.Background(), "imessage/groups", imessage.BindRequest{Op: "revoke", Chat: linqGroup}, nil); err != nil {
-		t.Fatal(err)
-	}
-	l.say(t, linqMsg{chat: linqGroup, from: linqAda, text: "@line hello?", group: true, mention: true})
-	l.heard(t, 5)
-	if err := l.reply(linqGroup, "x"); err == nil {
-		t.Fatal("answered an unbound group")
+	if b, _ := json.Marshal(st); strings.Contains(string(b), linqGroup) {
+		t.Fatalf("status lists a group: %s", b)
 	}
 }
 
@@ -480,8 +476,8 @@ func TestIMessageAPersistentAgentAnswersWithItsTool(t *testing.T) {
 	if err := l.c.Post(context.Background(), "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
 		t.Fatal(err)
 	}
-	const cara = "cara@example.com"
-	if err := l.c.Post(context.Background(), "imessage/contacts", imessage.BindRequest{Op: "allow", Handle: "Cara@Example.com", Name: "Cara", Persistent: "ops"}, nil); err != nil {
+	const cara = "+14155550103"
+	if err := l.c.Post(context.Background(), "imessage/contacts", imessage.BindRequest{Op: "allow", Handle: "+1 415 555 0103", Name: "Cara", Persistent: "ops"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "ops among the org's agents", func() bool {
@@ -500,11 +496,12 @@ func TestIMessageAPersistentAgentAnswersWithItsTool(t *testing.T) {
 }
 
 // An agent's Messaging tab lists who reaches it on iMessage, to whoever may change the agent: each by a
-// name and no more of their number than its end. An owner allows a person or a group there, never one
+// name and no more of their number than its end, under the org's line in full. An owner allows a person
+// there by phone number, never one
 // that reaches another agent; whoever may change the agent takes one back. An agent that is removed takes
 // its contacts with it.
 func TestIMessageContactsAreAllowedAndRevokedOnAnAgentsMessagingTab(t *testing.T) {
-	linq := &fakeLinq{members: map[string][]imessage.Handle{}}
+	linq := &fakeLinq{}
 	api := httptest.NewServer(linq)
 	t.Cleanup(api.Close)
 	l := newLab(t, &imessage.Ext{API: api.URL}, newAgents(t, ""))
@@ -555,7 +552,7 @@ func TestIMessageContactsAreAllowedAndRevokedOnAnAgentsMessagingTab(t *testing.T
 	if code := allow(l.bob, "bob", ada); code != http.StatusForbidden {
 		t.Fatalf("a member allowing someone for his own agent: %d, want it refused", code)
 	}
-	for _, bad := range []extensions.NewContact{{Address: "555", Name: "Ada"}, {Address: linqAda}, {Address: "not a chat", Group: true}} {
+	for _, bad := range []extensions.NewContact{{Address: "555", Name: "Ada"}, {Address: linqAda}, {Address: linqGroup, Name: "On Call"}, {Address: "ada@example.com", Name: "Ada"}} {
 		if code := allow(l.ada, "ops", bad); code != http.StatusBadRequest {
 			t.Fatalf("allowing %+v: %d, want it refused", bad, code)
 		}
@@ -563,31 +560,25 @@ func TestIMessageContactsAreAllowedAndRevokedOnAnAgentsMessagingTab(t *testing.T
 	if code := allow(l.ada, "ops", ada); code != http.StatusOK {
 		t.Fatalf("allowing Ada for ops: %d", code)
 	}
-	if code := allow(l.ada, "ops", extensions.NewContact{Address: linqGroup, Name: "On Call", Group: true}); code != http.StatusOK {
-		t.Fatalf("allowing a group for ops: %d", code)
-	}
 	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqAda, Name: "Ada"}); code != http.StatusBadRequest {
 		t.Fatalf("allowing ops's contact for triage: %d, want it refused", code)
-	}
-	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqGroup, Group: true}); code != http.StatusBadRequest {
-		t.Fatalf("allowing ops's group for triage: %d, want it refused", code)
 	}
 	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqBo, Name: "Bo"}); code != http.StatusOK {
 		t.Fatalf("allowing Bo for triage: %d", code)
 	}
 
 	s := imessageOf(l.ada, "ops")
-	if !s.Connected || s.AnswersAs != "…0100" || len(s.Contacts) != 2 ||
-		s.Contacts[0].Name != "Ada" || s.Contacts[0].Shown != "…0101" || s.Contacts[0].Group || s.Contacts[0].Ref == "" ||
-		s.Contacts[1].Name != "On Call" || !s.Contacts[1].Group {
+	if !s.Connected || s.AnswersAs != linqLine || len(s.Contacts) != 1 ||
+		s.Contacts[0].Name != "Ada" || s.Contacts[0].Shown != "…0101" || s.Contacts[0].Ref == "" {
 		t.Fatalf("ops on iMessage: %+v", s)
 	}
 	var page json.RawMessage
-	if code := l.ada.call("GET", "agents?org=lab", true, nil, &page); code != http.StatusOK || strings.Contains(string(page), "5550101") || strings.Contains(string(page), "5550100") {
-		t.Fatalf("the page gives a number away: %d %s", code, page)
+	if code := l.ada.call("GET", "agents?org=lab", true, nil, &page); code != http.StatusOK || strings.Contains(string(page), "5550101") || strings.Contains(string(page), "5550102") {
+		t.Fatalf("the page gives a contact's number away: %d %s", code, page)
 	}
-	if s := imessageOf(l.bob, "ops"); len(s.Contacts) != 0 {
-		t.Fatalf("Bob, who can't change ops, sees its contacts: %+v", s.Contacts)
+	// Bob, who can't change ops, sees the line people text, and not who texts it.
+	if s := imessageOf(l.bob, "ops"); len(s.Contacts) != 0 || s.AnswersAs != linqLine {
+		t.Fatalf("Bob sees ops on iMessage as %+v", s)
 	}
 
 	// A contact is taken back by its ref, on its own agent's tab only.
@@ -601,13 +592,11 @@ func TestIMessageContactsAreAllowedAndRevokedOnAnAgentsMessagingTab(t *testing.T
 	if code := revoke(l.ada, "triage", ref); code != http.StatusNotFound {
 		t.Fatalf("taking back ops's contact from triage: %d, want it refused", code)
 	}
-	for _, r := range []string{ref, linqGroup} {
-		if code := revoke(l.ada, "ops", r); code != http.StatusOK {
-			t.Fatalf("taking back %s from ops: %d", r, code)
-		}
+	if code := revoke(l.ada, "ops", ref); code != http.StatusOK {
+		t.Fatalf("taking back Ada from ops: %d", code)
 	}
 	if s := imessageOf(l.ada, "ops"); len(s.Contacts) != 0 {
-		t.Fatalf("after taking both back, ops has %+v", s.Contacts)
+		t.Fatalf("after taking Ada back, ops has %+v", s.Contacts)
 	}
 	if code := allow(l.ada, "triage", extensions.NewContact{Address: linqAda, Name: "Ada"}); code != http.StatusOK {
 		t.Fatalf("allowing Ada for triage once ops let her go: %d", code)
@@ -618,7 +607,7 @@ func TestIMessageContactsAreAllowedAndRevokedOnAnAgentsMessagingTab(t *testing.T
 		t.Fatalf("removing triage: %d", code)
 	}
 	var st imessage.Status
-	if err := laptop.Post(ctx, "imessage/status", struct{}{}, &st); err != nil || len(st.Contacts) != 0 || len(st.Groups) != 0 {
+	if err := laptop.Post(ctx, "imessage/status", struct{}{}, &st); err != nil || len(st.Contacts) != 0 {
 		t.Fatalf("after triage is removed: %+v %v", st, err)
 	}
 }

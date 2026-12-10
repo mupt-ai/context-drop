@@ -167,22 +167,6 @@ func (c Client) Unsubscribe(ctx context.Context, id string) error {
 type Handle struct {
 	Handle string `json:"handle"`
 	IsMe   bool   `json:"is_me"`
-	// Status is active, left, or removed; Linq may leave it out.
-	Status string `json:"status"`
-}
-
-// Chat is a conversation on a line.
-type Chat struct {
-	ID      string   `json:"id"`
-	IsGroup bool     `json:"is_group"`
-	Handles []Handle `json:"handles"`
-}
-
-// Chat reads a chat, with who is in it.
-func (c Client) Chat(ctx context.Context, id string) (Chat, error) {
-	var out Chat
-	err := c.call(ctx, http.MethodGet, "/chats/"+url.PathEscape(id), nil, "", &out)
-	return out, err
 }
 
 // Send posts text to a chat. key makes a retry of the same send safe: Linq sends it once.

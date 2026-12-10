@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -17,16 +16,13 @@ func Command(env extensions.CLI) *cobra.Command {
 		Use:   "imessage",
 		Short: "Let people message an agent over iMessage, through the org's Linq line",
 		Long: "The org rents an iMessage line (a phone number) from Linq; people message that line, not anyone's own\n" +
-			"iMessage. An agent hears only the people an owner allowed for it, once they message the line, and in a\n" +
-			"group bound to it, only messages that @mention the line or reply to it. It answers with\n" +
-			"`send imessage:CHAT \"...\"` in the conversation it was written to in, never first.",
+			"iMessage. An agent hears only the people an owner allowed for it by phone number, once they message the\n" +
+			"line, one to one: group chats are not heard. It answers with `send imessage:CHAT \"...\"` in the\n" +
+			"conversation it was written to in, never first.",
 	}
-	group := &cobra.Command{Use: "group", Short: "Bind a group chat to an agent, or unbind it"}
-	group.AddCommand(bindCommand(env, "groups", "allow", "Bind a group chat to an agent: it hears messages there that @mention the line or reply to it"),
-		bindCommand(env, "groups", "revoke", "Unbind a group chat"))
 	cmd.AddCommand(connectCommand(env), statusCommand(env), disconnectCommand(env),
-		bindCommand(env, "contacts", "allow", "Allow a person to message an agent"),
-		bindCommand(env, "contacts", "revoke", "Stop a person reaching any agent"), group)
+		bindCommand(env, "allow", "Allow a person, by phone number, to message an agent"),
+		bindCommand(env, "revoke", "Stop a person reaching any agent"))
 	return cmd
 }
 
@@ -65,7 +61,7 @@ func connectCommand(env extensions.CLI) *cobra.Command {
 func disconnectCommand(env extensions.CLI) *cobra.Command {
 	return &cobra.Command{
 		Use:   "disconnect",
-		Short: "Disconnect the org's line, and forget its contacts and groups",
+		Short: "Disconnect the org's line, and forget its contacts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, m, err := env.Client(cmd)
@@ -85,7 +81,7 @@ func statusCommand(env extensions.CLI) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show the org's line, its contacts, and its groups",
+		Short: "Show the org's line and its contacts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, _, err := env.Client(cmd)
@@ -121,23 +117,13 @@ func printStatus(cmd *cobra.Command, st Status) {
 		}
 		fmt.Fprintf(w, "  contact %s (%s) → %s, %s\n", k.Name, k.Handle, k.Agent, opted)
 	}
-	for _, g := range st.Groups {
-		fmt.Fprintf(w, "  group %s → %s\n", g.Chat, g.Agent)
-	}
-	for _, p := range st.Pending {
-		fmt.Fprintf(w, "  unbound group %s @mentioned the line %s; bind it with `cdrop imessage group allow %s --agent ID`\n", p.Chat, p.At.Format("Jan 2 15:04"), p.Chat)
-	}
 }
 
-// bindCommand is `imessage allow|revoke HANDLE` (kind "contacts") or `imessage group allow|revoke CHAT`.
-func bindCommand(env extensions.CLI, kind, op, short string) *cobra.Command {
+// bindCommand is `imessage allow|revoke PHONE`.
+func bindCommand(env extensions.CLI, op, short string) *cobra.Command {
 	var in BindRequest
-	use := op + " HANDLE"
-	if kind == "groups" {
-		use = op + " CHAT"
-	}
 	cmd := &cobra.Command{
-		Use:   use,
+		Use:   op + " +15551234567",
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -145,17 +131,12 @@ func bindCommand(env extensions.CLI, kind, op, short string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			in.Op = op
-			if kind == "groups" {
-				in.Chat = strings.TrimPrefix(args[0], Prefix)
-			} else {
-				in.Handle = args[0]
-			}
+			in.Op, in.Handle = op, args[0]
 			if in.Agent == "" && in.Persistent == "" && op == "allow" && env.Agent != nil {
 				in.Agent = env.Agent(cmd.Context())
 			}
 			var st Status
-			if err := c.Post(cmd.Context(), "imessage/"+kind, in, &st); err != nil {
+			if err := c.Post(cmd.Context(), "imessage/contacts", in, &st); err != nil {
 				return err
 			}
 			printStatus(cmd, st)
@@ -165,10 +146,8 @@ func bindCommand(env extensions.CLI, kind, op, short string) *cobra.Command {
 	if op == "allow" {
 		cmd.Flags().StringVar(&in.Agent, "agent", "", "the agent, like laptop/cc-1234abcd (default: the agent running this)")
 		cmd.Flags().StringVar(&in.Persistent, "persistent", "", "a persistent agent, by name")
-		if kind == "contacts" {
-			cmd.Flags().StringVar(&in.Name, "name", "", "what the agent calls them, instead of their number")
-			_ = cmd.MarkFlagRequired("name")
-		}
+		cmd.Flags().StringVar(&in.Name, "name", "", "what the agent calls them, instead of their number")
+		_ = cmd.MarkFlagRequired("name")
 	}
 	return cmd
 }

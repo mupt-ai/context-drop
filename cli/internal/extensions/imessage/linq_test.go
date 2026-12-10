@@ -60,18 +60,18 @@ func TestVerifyFollowsStandardWebhooks(t *testing.T) {
 }
 
 func TestHandlesAreNormalizedAndMasked(t *testing.T) {
-	for in, want := range map[string]string{"+1 (415) 555-0101": "+14155550101", " Ada@Example.COM ": "ada@example.com", "+447700900123": "+447700900123"} {
+	for in, want := range map[string]string{"+1 (415) 555-0101": "+14155550101", " +1 415 555 0101 ": "+14155550101", "+447700900123": "+447700900123"} {
 		if got, err := Normalize(in); err != nil || got != want {
 			t.Errorf("Normalize(%q) = %q, %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{"4155550101", "+0123", "ada@", "", "+1415555010199999"} {
+	for _, bad := range []string{"4155550101", "+0123", "ada@", "", "+1415555010199999", "ada@example.com", "+14155550101@example.com"} {
 		if _, err := Normalize(bad); err == nil {
 			t.Errorf("Normalize(%q) took it", bad)
 		}
 	}
-	if Mask("+14155550101") != "…0101" || Mask("ada@example.com") != "…@example.com" {
-		t.Errorf("masked %q %q", Mask("+14155550101"), Mask("ada@example.com"))
+	if Mask("+14155550101") != "…0101" {
+		t.Errorf("masked %q", Mask("+14155550101"))
 	}
 }
 

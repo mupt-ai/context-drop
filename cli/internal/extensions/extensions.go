@@ -137,39 +137,37 @@ type AgentSource struct {
 	OverhearSetup string `json:"overhear_setup,omitempty"`
 	OverhearOff   string `json:"overhear_off,omitempty"`
 	// AnswersAs is whom people reach the agent at here when it has no app of its own, such as the org's
-	// number, masked; empty for the org's app.
+	// number, in full: it is what people text; empty for the org's app.
 	AnswersAs string `json:"answers_as,omitempty"`
-	// Allows is whether this source reaches only the people and groups the org allows (see Allower), and
-	// Contacts are the ones that reach the agent.
+	// Allows is whether this source reaches only the people the org allows (see Allower), and Contacts
+	// are the ones that reach the agent.
 	Allows   bool      `json:"allows,omitempty"`
 	Contacts []Contact `json:"contacts,omitempty"`
 }
 
-// Allower is a Source that reaches an agent only from the people and groups the org allows for it, one
-// at a time, such as iMessage.
+// Allower is a Source that reaches an agent only from the people the org allows for it, one at a time,
+// such as iMessage.
 type Allower interface {
-	// Allow lets a person, or a group, reach agent, for by, a person. It refuses one that reaches
+	// Allow lets a person reach agent, for by, a person. It refuses one that reaches
 	// another agent: that one is revoked there first.
 	Allow(ctx context.Context, org, by, agent string, c NewContact) error
 	// Revoke takes back the contact whose Ref is ref, if it reaches agent: it reaches nobody after.
 	Revoke(ctx context.Context, org, agent, ref string) error
 }
 
-// NewContact is a person or a group to allow: a person by their address (a number or an email), a group
-// by its ID at the source, and either by the name the agent sees.
+// NewContact is a person to allow, by their address at the source (on iMessage, a phone number) and the
+// name the agent sees.
 type NewContact struct {
 	Address string `json:"address"`
 	Name    string `json:"name"`
-	Group   bool   `json:"group,omitempty"`
 }
 
-// Contact is a person or a group allowed to reach an agent. Ref names it to the server and Shown to
-// people, with no more of a number or an address than its end.
+// Contact is a person allowed to reach an agent. Ref names them to the server and Shown to people, with
+// no more of their number than its end.
 type Contact struct {
 	Ref   string `json:"ref"`
 	Name  string `json:"name"`
 	Shown string `json:"shown,omitempty"`
-	Group bool   `json:"group,omitempty"`
 }
 
 // App is one app of an agent's own.
