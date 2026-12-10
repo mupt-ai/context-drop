@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -307,5 +309,195 @@ func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 	}
 	if got := logged(t, l.ada, "lab", evModDeployed, evModRemoved); strings.Join(got, "\n") != "mod.deployed | Ada Lovelace | stuck | \nmod.removed | Ada Lovelace | stuck | " {
 		t.Fatalf("log: %q", got)
+	}
+}
+
+// echoExt is a test extension registering its own mod capability and /v1/{org}/ext/echo/{method} handler.
+type echoExt struct{}
+
+func (e *echoExt) Name() string           { return "echo" }
+func (e *echoExt) Capabilities() []string { return []string{"echo:run"} }
+func (e *echoExt) Owns(string) bool       { return false }
+func (e *echoExt) Register(*http.ServeMux, extensions.Host) error {
+	return nil
+}
+func (e *echoExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
+}
+func (e *echoExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+	if method != "ping" {
+		return false
+	}
+	if !extensions.Allowed(w, c, "echo:run") {
+		return true
+	}
+	var in struct {
+		Msg string `json:"msg"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return true
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]string{"pong": in.Msg, "mod": c.Mod})
+	return true
+}
+
+func TestGenericExtensionRouteAndRegistryCapabilities(t *testing.T) {
+	echoMod := `import { mod } from "@contextdrop/mod"
+export default mod({
+  name: "pinger",
+  description: "Calls custom extension via cd.ext",
+  can: ["echo:run"],
+  async run(_, cd) {
+    return await cd.ext("echo").call("ping", { msg: "hello" })
+  },
+})`
+	// A server without echoExt refuses echo:run at deploy time.
+	without := withMods(t)
+	cWithout := without.join(&fakeMachine{name: "laptop"})
+	if _, err := deploy(t, cWithout, echoMod); code(err) != "bad_request" {
+		t.Fatalf("deploy without extension registered = %v, want bad_request", err)
+	}
+
+	// A server with echoExt accepts echo:run and dispatches cd.ext("echo").call("ping", ...).
+	with := withMods(t, &echoExt{})
+	c := with.join(&fakeMachine{name: "laptop"})
+	if _, err := deploy(t, c, echoMod); err != nil {
+		t.Fatalf("deploy with extension registered: %v", err)
+	}
+	out, err := call(c, "pinger", nil)
+	if err != nil || !strings.Contains(string(out), `"pong":"hello"`) || !strings.Contains(string(out), `"mod":"pinger"`) {
+		t.Fatalf("pinger = %s, %v", out, err)
+	}
+
+	// A mod without echo:run in its can list is denied by the org server.
+	noCap := strings.Replace(echoMod, `can: ["echo:run"]`, `can: []`, 1)
+	noCap = strings.Replace(noCap, `name: "pinger"`, `name: "nocap"`, 1)
+	if _, err := deploy(t, c, noCap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(c, "nocap", nil); err == nil || !strings.Contains(err.Error(), `needs "echo:run"`) {
+		t.Fatalf("call without capability = %v, want needs echo:run", err)
+	}
+}
+
+func TestOrgServerCachesModListAndDegradesWhenModsServiceIsDown(t *testing.T) {
+	var down atomic.Bool
+	var listCalls atomic.Int32
+	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"mods down"}}`))
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/mods") {
+			listCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"name":"stuck","description":"Blocked agents","can":["list"],"author":"laptop"}]`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(fakeMods.Close)
+
+	o := newOrg(t)
+	o.server.ModsSecret = "secret"
+	o.server.ModCacheTTL = 80 * time.Millisecond
+	o.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: "secret", APIBase: o.srv.URL}
+	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{
+		agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z"),
+	}}
+	c := o.join(laptop)
+	ctx := t.Context()
+	waitFor(t, "laptop to report", func() bool { l, _ := c.List(ctx, pool.Selector{}); return len(l) == 1 })
+
+	// First list populates cache; second list within TTL hits cache without calling mods service.
+	var list []mods.Summary
+	if err := c.Post(ctx, "mods", struct{}{}, &list); err != nil || len(list) != 1 || list[0].Name != "stuck" {
+		t.Fatalf("first mods list = %+v, %v", list, err)
+	}
+	if err := c.Post(ctx, "mods", struct{}{}, &list); err != nil || len(list) != 1 {
+		t.Fatalf("cached mods list = %+v, %v", list, err)
+	}
+	if listCalls.Load() != 1 {
+		t.Fatalf("mods service List called %d times, want 1 (cached)", listCalls.Load())
+	}
+
+	// Take the mods service down and wait past TTL: orgserver degrades gracefully by serving
+	// the stale cached mod list, while core endpoints remain unaffected and calls return 503.
+	down.Store(true)
+	time.Sleep(100 * time.Millisecond)
+
+	if err := c.Post(ctx, "mods", struct{}{}, &list); err != nil || len(list) != 1 || list[0].Name != "stuck" {
+		t.Fatalf("stale fallback when mods down = %+v, %v", list, err)
+	}
+	if agents, err := c.List(ctx, pool.Selector{}); err != nil || len(agents) != 1 {
+		t.Fatalf("core list endpoint while mods down = %+v, %v", agents, err)
+	}
+	if _, err := call(c, "stuck", nil); code(err) != "unavailable" {
+		t.Fatalf("mod call while mods down = %v, want unavailable", err)
+	}
+
+	// Uncached org gets 503 unavailable when mods service is down.
+	o.server.invalidateModsCache("acme")
+	if err := c.Post(ctx, "mods", struct{}{}, &list); code(err) != "unavailable" {
+		t.Fatalf("uncached mods list while mods down = %v, want unavailable", err)
+	}
+
+	// Orgserver no longer hosts /v1/{org}/kv (KV moved directly to the mods service).
+	tok, _ := mods.SignGrant("secret", mods.Grant{Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(time.Minute))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, o.srv.URL+"/v1/acme/kv", strings.NewReader(`{"op":"get","key":"k"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST /v1/acme/kv on orgserver = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestOrgDeletionIsRetriableWhenModsServiceFails(t *testing.T) {
+	var down atomic.Bool
+	var deletes atomic.Int32
+	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/v1/orgs/lab" {
+			deletes.Add(1)
+			if down.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"mods down"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(fakeMods.Close)
+
+	l := newLab(t)
+	l.server.ModsSecret = "secret"
+	l.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: "secret", APIBase: l.srv.URL}
+
+	// When the mods service is down, org deletion fails and leaves the org intact so it can be retried.
+	down.Store(true)
+	if status := l.ada.call("DELETE", "org?org=lab", true, map[string]string{"name": "lab"}, nil); status != http.StatusServiceUnavailable {
+		t.Fatalf("DELETE org while mods down = %d, want 503", status)
+	}
+	if !l.server.store.HasOrg("lab") {
+		t.Fatal("org was deleted from core DB despite mods DeleteOrg failure")
+	}
+
+	// Once the mods service recovers, retrying DELETE /api/org succeeds cleanly.
+	down.Store(false)
+	if status := l.ada.call("DELETE", "org?org=lab", true, map[string]string{"name": "lab"}, nil); status != http.StatusNoContent {
+		t.Fatalf("retry DELETE org after mods recovery = %d, want 204", status)
+	}
+	if l.server.store.HasOrg("lab") {
+		t.Fatal("org still exists after successful DELETE")
+	}
+	if deletes.Load() < 2 {
+		t.Fatalf("expected mods DeleteOrg retries, got %d calls", deletes.Load())
 	}
 }

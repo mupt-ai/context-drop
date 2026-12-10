@@ -26,7 +26,7 @@ cdrop deploy stuck.ts        # live for the org at once
 cdrop stuck --machine devbox # call it like any command
 ```
 
-Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree/main/mods): `stuck` and `lock` (an org-wide lock on a path).
+Two reference mods are in [`cli/internal/modsserver/examples/`](https://github.com/mupt-ai/context-drop/tree/main/cli/internal/modsserver/examples): `stuck` and `lock` (an org-wide lock on a path).
 
 ## Writing one
 
@@ -51,10 +51,11 @@ Two reference mods are in [`mods/`](https://github.com/mupt-ai/context-drop/tree
 | `list(selector)`, `read(id, options)`, `send(target, text)` | The built-in endpoints, with the same inputs and outputs. A message a mod sends names the mod as its sender. | The same name |
 | `call(name, input)` | Call another mod (up to 4 deep) | `call` |
 | `kv.get(key)`, `kv.set(key, value)`, `kv.cas(key, expected, value)` | The mod's own key-value store (10 MB). `cas` writes only if the key still holds `expected` (`undefined` = absent), for locks and counters. Setting `null` deletes. | `kv` |
-| `send("#channel" \| "@person" \| "slack:C/TS", text)`, `slack.read(target, options)`, `slack.api(method, args)` | The org's [Slack](/slack) workspace: post, read, and call allowed Web API methods with its bot token | `slack` |
-| `send("linear:ENG-123", text)`, `linear.read(issue, options)`, `linear.api(query, variables)` | The org's [Linear](/linear) workspace: comment on issues, read issues/comments, and run GraphQL queries | `linear` |
-| `github.list`, `readPr`, `readIssue`, `readFile`, `listRuns`, `readJobLog` | Read from the connected GitHub repositories | `github:read` |
-| `github.issue`, `comment`, `closePr`, `deleteBranch`, `rebasePr`, `rerunFailedCi`, `squashMergePr` | Run bounded GitHub writes with the org owner's source approval. Every calling Mod in a nested write needs this capability. A persistent caller's attached repositories further restrict its scope. See [GitHub](/github) for inputs and merge checks. | `github:write` |
+| `ext(name).call(method, input)` | Call a method on any extension registered on the org server (`POST /v1/{org}/ext/{name}/{method}`). The extension supplies its own capabilities at deploy time. | Extension's capability |
+| `send("#channel" \| "@person" \| "slack:C/TS", text)`, `slack.read(target, options)`, `slack.api(method, args)` | Thin alias over `cd.ext("slack")` for the org's [Slack](/slack) workspace: post, read, and call allowed Web API methods with its bot token | `slack` |
+| `send("linear:ENG-123", text)`, `linear.read(issue, options)`, `linear.api(query, variables)` | Thin alias over `cd.ext("linear")` for the org's [Linear](/linear) workspace: comment on issues, read issues/comments, and run GraphQL queries | `linear` |
+| `github.list`, `readPr`, `readIssue`, `readFile`, `listRuns`, `readJobLog` | Thin alias over `cd.ext("github")` to read from connected GitHub repositories | `github:read` |
+| `github.issue`, `comment`, `closePr`, `deleteBranch`, `rebasePr`, `rerunFailedCi`, `squashMergePr` | Thin alias over `cd.ext("github")` for bounded GitHub writes with the org owner's source approval. Every calling Mod in a nested write needs this capability. A persistent caller's attached repositories further restrict its scope. See [GitHub](/github) for inputs and merge checks. | `github:write` |
 | `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
 
 Previously deployed Mods with `github` retain read access only. Use `github:read` when deploying their source again. Claim org ownership before deploying a Mod with `github:write`.
@@ -79,4 +80,8 @@ cdrop setup agents
 
 ## How it runs
 
-Each call runs the mod in its own [Deno](https://deno.com) process with no file, environment, or subprocess access, network access only to the server itself, a 256 MB heap, and a 15-minute limit. The mod reaches the org through the server's own endpoints with a token that is valid only while the call runs and only for its `can` list. The server needs Deno installed (`CONTEXT_DROP_DENO`, or `deno` on its PATH); without it, mods are off.
+Mods are served by the `context-drop-mods` service, which owns the mod tables (`mods`, `mod_kv`, `mod_versions`, `mod_calls`) and runs each call in its own [Deno](https://deno.com) process with no file, environment, or subprocess access, a 256 MB heap, and a 15-minute limit.
+
+- **Single-binary self-hosting:** when `CONTEXT_DROP_MODS_URL` is unset and Deno is installed (`CONTEXT_DROP_DENO`, or `deno` on PATH), `context-drop-server` starts `context-drop-mods` in-process on a loopback port and talks to it over HTTP. Without Deno and without `CONTEXT_DROP_MODS_URL`, mods are off.
+- **Separate service:** run `context-drop-mods` independently (listening on `$PORT`, default `8081`) with its own database (`CONTEXT_DROP_MODS_DB`), and point the org server at it with `CONTEXT_DROP_MODS_URL` and `CONTEXT_DROP_MODS_SECRET`. The org server itself no longer needs Deno installed, caches each org's mod tool list, and degrades gracefully if the mods service is temporarily unreachable.
+- **Scoped callbacks and KV:** for each call, the mods service mints a stateless HMAC-signed `cdx_` token encoding the org, mod, granted `can` capabilities, call depth, and expiry. The mod reaches the org server's endpoints (including `POST /v1/{org}/ext/{name}/{method}`) with that token — which the org server verifies and enforces against `can` — and calls `cd.kv` directly against the mods service's own loopback endpoint. Network access inside Deno is restricted to those two hosts. Owner approval of deploys stays on the org server (`describe` -> owner approval -> `put`).

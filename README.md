@@ -86,7 +86,7 @@ cdrop deploy stuck.ts
 cdrop stuck --machine devbox
 ```
 
-See the [mods guide](https://docs.contextdrop.dev/mods) and [`mods/`](mods).
+See the [mods guide](https://docs.contextdrop.dev/mods) and [`cli/internal/modsserver/examples/`](cli/internal/modsserver/examples).
 
 ## Slack and Linear
 
