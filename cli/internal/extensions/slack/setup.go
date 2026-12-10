@@ -74,7 +74,7 @@ func (e *Ext) handleSetup(w http.ResponseWriter, r *http.Request, c extensions.C
 		extensions.Fail(w, perr)
 		return
 	}
-	if !e.host.Approved(w, r, c, Name+".connect", plan.subject) {
+	if !e.shost.Approved(w, r, c, Name+".connect", plan.subject) {
 		return
 	}
 	res, perr := e.setUp(r.Context(), c.Org, c.Machine, plan)
@@ -145,9 +145,9 @@ func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string 
 		return ""
 	}
 	for _, t := range teams {
-		_ = e.host.Release(Name, t, org)
+		_ = e.store.Release(Name, t, org)
 	}
-	e.host.Log().Warn("slack app gone from slack", "org", org, "app", app.AppID)
+	e.log().Warn("slack app gone from slack", "org", org, "app", app.AppID)
 	return app.Name
 }
 
@@ -196,7 +196,7 @@ func (e *Ext) planSetup(org string, in SetupRequest) (setupPlan, *pool.Error) {
 // setUp does a planned setup for an org, as by: it keeps the configuration token, and makes or brings the
 // org's app unless the org keeps the one it has.
 func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResult, *pool.Error) {
-	base := strings.TrimRight(e.host.PublicURL(), "/")
+	base := strings.TrimRight(e.publicURL(), "/")
 	// The app the org keeps is read before the token is spent, which Slack lets happen once: one removed
 	// since the plan was made stops the setup with the token still good.
 	var kept OrgApp
@@ -252,7 +252,7 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 	if err := UpdateApp(ctx, e.API, token, app.ID, manifest); err != nil {
 		// An app whose events never arrive is no use; keep the org on the app it had.
 		if rerr := e.restoreApp(org, app.ID, prev); rerr != nil && !errors.Is(rerr, errNoChange) {
-			e.host.Log().Warn("slack app not restored", "org", org, "err", rerr)
+			e.log().Warn("slack app not restored", "org", org, "err", rerr)
 		}
 		if bring == "" {
 			return SetupResult{}, pool.Errorf("slack", "made the Slack app %s, but could not send its events to this server (%s); delete it at %s and run setup again",
@@ -265,7 +265,7 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 		return SetupResult{}, perr
 	}
 	icon := bring == "" && e.giveDefaultIcon(ctx, org, token, app.ID)
-	e.host.Log().Info("slack app set up", "org", org, "app", app.ID, "brought", bring != "", "by", by)
+	e.log().Info("slack app set up", "org", org, "app", app.ID, "brought", bring != "", "by", by)
 	return SetupResult{AppID: app.ID, Name: name, Team: team, InstallURL: link,
 		SettingsURL: SettingsURL(app.ID), Icon: icon}, nil
 }
@@ -283,7 +283,7 @@ func (e *Ext) giveDefaultIcon(ctx context.Context, org, token, app string) bool 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := SetIcon(ctx, e.API, token, app, defaultIcon, "png"); err != nil {
-		e.host.Log().Warn("slack app made without the default icon", "org", org, "app", app, "err", err)
+		e.log().Warn("slack app made without the default icon", "org", org, "app", app, "err", err)
 		return false
 	}
 	return true

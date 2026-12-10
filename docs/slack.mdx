@@ -164,9 +164,27 @@ Mods cannot link or unlink people; only machines can change who reaches agents.
 
 ## The server's side
 
-A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. Each org's app secrets and bot token are sealed with the server's token key; a single server makes one on first start (see [the server guide](/server)).
+A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, per-agent bots send theirs to `<base>/v1/slack/bots/events/<app>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. By default, Slack runs bundled in-process inside `context-drop-server` through the extension registry, and each org's app secrets and bot tokens are sealed with `CONTEXT_DROP_TOKEN_KEY` (a single server makes one on first start; see [the server guide](/server)).
 
-A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only what Slack's own servers call to the internet: the events routes and the agents' pictures (`<base>/v1/slack/icons/…`, and machines' photos at `<base>/v1/photos/machines/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
+A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only the public webhook routes declared in Slack's extension manifest: the events routes (`/v1/slack/events`, `/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`), bot approval redirect (`/v1/slack/bots/approve`), and the agents' pictures (`<base>/v1/slack/icons/…`, plus machines' photos at `<base>/v1/photos/machines/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
+
+### Running Slack as a standalone extension service
+
+Slack can also run as its own service (`context-drop-slack`) with its own database and token sealing key, speaking the [extension protocol](/extensions) to Context Drop core (signed core-to-extension calls and scoped Host API callbacks for `deliver`, `ask`, `address`, `agent_name`, `routing`, `approvals`, and `entries`):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONTEXT_DROP_SLACK_ADDR` | `:8082` | HTTP listen address for the Slack extension service |
+| `CONTEXT_DROP_SLACK_DATABASE_URL` | `.data/slack.db` | SQLite file path or Postgres URL/DSN owned by the Slack service |
+| `CONTEXT_DROP_SLACK_TOKEN_KEY` | `slack-token.key` beside SQLite DB (required on Postgres) | Primary key sealing Slack app credentials, refresh tokens, and bot tokens |
+| `CONTEXT_DROP_LEGACY_TOKEN_KEY` | unset | Optional previous `CONTEXT_DROP_TOKEN_KEY` during zero-interruption cutover, letting the service unseal existing tokens and re-seal them under `CONTEXT_DROP_SLACK_TOKEN_KEY` |
+| `CONTEXT_DROP_SLACK_SECRET` | unset | Shared HMAC signing secret authenticating requests from Context Drop core |
+| `CONTEXT_DROP_BASE_URL` | — | Public HTTPS origin Slack reaches for webhooks, OAuth callbacks, and icons |
+| `CONTEXT_DROP_HOST_URL` | from request header | Optional fallback Context Drop core Host API origin |
+| `OPENAI_API_KEY`, `CONTEXT_DROP_LLM_MODEL` | unset | Enables auto-mode question classification and persistent-agent channel overhearing |
+| `CONTEXT_DROP_SLACK_MANAGED_INSTALL` | unset | Set to `1` to try Slack partner `apps.managedInstall` for new bots |
+
+Existing orgs move from the bundled in-core path to the standalone service **per org with no interruption, reconnect, or reinstall**: Slack URLs (`/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`, `/v1/slack/oauth`, `/v1/slack/icons/…`), apps, per-agent bots, thread/DM routes, and in-flight OAuth links stay intact across the flip. The handover stages and verifies/re-seals an org's state and recent event deduplication IDs while the legacy path continues serving, flips atomically per org with rollback available until confirmed, and keeps any org still on the retiring shared Slack app on the legacy path until it runs `cdrop slack setup`.
 
 ### A shared app (being retired)
 

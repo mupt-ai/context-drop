@@ -97,7 +97,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		from.Invited = bot.Agent
 	}
 	var listeners []extensions.Listener
-	for _, l := range e.host.Listeners(org, from) {
+	for _, l := range e.shost.Listeners(ctx, org, from) {
 		if bot != nil && l.Agent != bot.Agent {
 			continue
 		}
@@ -137,7 +137,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 			hear, why, err := e.Relevant(cctx, l, ev.Text)
 			cancel()
 			if err != nil {
-				e.host.Log().Info("slack relevance failed, not heard", "org", org, "agent", l.Agent, "err", err)
+				e.log().Info("slack relevance failed, not heard", "org", org, "agent", l.Agent, "err", err)
 				e.count(org, via, notRelevanceError)
 				return
 			}
@@ -149,13 +149,13 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 				// Its bot is in the thread under the message from now on: replies there reach the agent, and it
 				// may answer there, though the channel itself stays as given.
 				if err := e.overheardRoute(org, bot.AppID, ev.Channel, ev.TS, l.Agent); err != nil {
-					e.host.Log().Warn("slack bot route", "err", err)
+					e.log().Warn("slack bot route", "err", err)
 					e.count(org, via, notDelivered)
 					return
 				}
 			}
-			if perr := e.host.DeliverWatched(ctx, org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
-				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
+			if perr := e.shost.DeliverWatched(ctx, org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
+				e.log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
 			}
@@ -251,7 +251,7 @@ func (e *Ext) count(org, via, reason string) {
 	for _, k := range keys {
 		args = append(args, k, out[k])
 	}
-	e.host.Log().Info("slack channel messages heard and not", args...)
+	e.log().Info("slack channel messages heard and not", args...)
 }
 
 // quotedOnly says every line of a message is a quote of someone (Slack's "> "): it says nothing itself.
@@ -303,7 +303,7 @@ type Relay struct {
 // there is handed to them all, until maxRelay of the agents' messages in a row have been. question is
 // set when a copy of the agent posted text, answering a person's question there in auto mode: that is
 // an answer to the person, not a turn in agents talking to each other, so it does not count.
-func (e *Ext) echo(org, channel, thread, ts, sender, text, question string) {
+func (e *Ext) echo(ctx context.Context, org, channel, thread, ts, sender, text, question string) {
 	if sender == "" || thread == "" {
 		return
 	}
@@ -314,21 +314,22 @@ func (e *Ext) echo(org, channel, thread, ts, sender, text, question string) {
 	if question == "" {
 		n, err := e.relayed(org, channel, thread)
 		if err != nil {
-			e.host.Log().Warn("slack relay", "err", err)
+			e.log().Warn("slack relay", "err", err)
 			return
 		}
 		if n > maxRelay {
-			e.host.Log().Info("slack relay stopped until a person speaks", "org", org, "channel", channel, "thread", thread, "agents", n)
+			e.log().Info("slack relay stopped until a person speaks", "org", org, "channel", channel, "thread", thread, "agents", n)
 			return
 		}
 	}
-	name := e.host.AgentName(org, sender)
+	name := e.shost.AgentName(ctx, org, sender)
+	bg := context.WithoutCancel(ctx)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		dctx, cancel := context.WithTimeout(bg, time.Minute)
 		defer cancel()
 		for _, id := range others {
-			if perr := e.host.Deliver(ctx, org, id, e.echoText(org, id, sender, name, channel, thread, ts, text, question), name+" on Slack"); perr != nil {
-				e.host.Log().Info("slack relay not delivered", "org", org, "agent", id, "err", perr.Message)
+			if perr := e.shost.Deliver(dctx, org, id, e.echoText(dctx, org, id, sender, name, channel, thread, ts, text, question), name+" on Slack"); perr != nil {
+				e.log().Info("slack relay not delivered", "org", org, "agent", id, "err", perr.Message)
 			}
 		}
 	}()
@@ -336,7 +337,7 @@ func (e *Ext) echo(org, channel, thread, ts, sender, text, question string) {
 
 // echoText is another agent's message in a thread, as an agent there gets it. A persistent agent answers
 // with its own tools, so it is given what those take; any other agent, the command.
-func (e *Ext) echoText(org, to, from, name, channel, thread, ts, text, question string) string {
+func (e *Ext) echoText(ctx context.Context, org, to, from, name, channel, thread, ts, text, question string) string {
 	where := "a thread you are in, in <#" + channel + ">"
 	if strings.HasPrefix(channel, "D") {
 		where = "a thread you are in, in a DM"
@@ -347,12 +348,12 @@ func (e *Ext) echoText(org, to, from, name, channel, thread, ts, text, question 
 		why = fmt.Sprintf("A copy of that agent answered a person's question in the thread, %q, for it; the agent itself has not seen "+
 			"the question or this answer. Answer only if you have something to add for the person.", question)
 	}
-	if e.host.AsApp(org, to) {
+	if e.shost.AsApp(ctx, org, to) {
 		return fmt.Sprintf("Slack message from agent %s (%s) in %s. %s\nchannel: %s\nthread: %s\nts: %s\n\n%s", name, from, where, why, channel, thread, ts, text)
 	}
 	out := fmt.Sprintf("Slack message from agent %s (`%s`) in %s:\n\n%s\n\n%s Reply in the thread with: cdrop reply %s \"...\"",
 		name, from, where, text, why, ref(channel, thread))
-	return pool.WithStyle(out, e.host.Style(org))
+	return pool.WithStyle(out, e.shost.Style(ctx, org))
 }
 
 // inThread are the agents in a thread: those the org's app routes its replies to, and the agents of the
@@ -403,6 +404,6 @@ func (e *Ext) personSpoke(org, channel, thread string) {
 		st.Relays = slices.DeleteFunc(st.Relays, here)
 		return nil
 	}); err != nil {
-		e.host.Log().Warn("slack relay", "err", err)
+		e.log().Warn("slack relay", "err", err)
 	}
 }

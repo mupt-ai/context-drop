@@ -25,6 +25,14 @@ func (s *Server) registerExtHostAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/ext-host/entries/append", s.extHostAuth(extensions.NeedEntries, s.handleExtHostEntriesAppend))
 	mux.HandleFunc("POST /v1/ext-host/entries/list", s.extHostAuth(extensions.NeedEntries, s.handleExtHostEntriesList))
 	mux.HandleFunc("POST /v1/ext-host/entries/trim", s.extHostAuth(extensions.NeedEntries, s.handleExtHostEntriesTrim))
+	mux.HandleFunc("POST /v1/ext-host/entries/connection", s.extHostAuth(extensions.NeedEntries, s.handleExtHostEntriesConnection))
+	mux.HandleFunc("POST /v1/ext-host/routing/front", s.extHostAuth(extensions.NeedRouting, s.handleExtHostRoutingFront))
+	mux.HandleFunc("POST /v1/ext-host/routing/as-app", s.extHostAuth(extensions.NeedRouting, s.handleExtHostRoutingAsApp))
+	mux.HandleFunc("POST /v1/ext-host/routing/reached", s.extHostAuth(extensions.NeedRouting, s.handleExtHostRoutingReached))
+	mux.HandleFunc("POST /v1/ext-host/routing/listeners", s.extHostAuth(extensions.NeedRouting, s.handleExtHostRoutingListeners))
+	mux.HandleFunc("POST /v1/ext-host/routing/may-reach", s.extHostAuth(extensions.NeedRouting, s.handleExtHostRoutingMayReach))
+	mux.HandleFunc("POST /v1/ext-host/routing/style", s.extHostAuth(extensions.NeedRouting, s.handleExtHostRoutingStyle))
+	mux.HandleFunc("POST /v1/ext-host/routing/has-org", s.extHostAuth(extensions.NeedRouting, s.handleExtHostRoutingHasOrg))
 	mux.HandleFunc("POST /v1/ext-host/state/get", s.extHostAuth(extensions.NeedState, s.handleExtHostStateGet))
 	mux.HandleFunc("POST /v1/ext-host/state/put", s.extHostAuth(extensions.NeedState, s.handleExtHostStatePut))
 	mux.HandleFunc("POST /v1/ext-host/once", s.extHostAuth(extensions.NeedState, s.handleExtHostOnce))
@@ -402,4 +410,164 @@ func (s *Server) handleExtHostOwner(w http.ResponseWriter, r *http.Request, g ex
 	}
 	// Only tell this extension whether its own org owns the key, never leak another org's ID.
 	writeJSON(w, http.StatusOK, map[string]any{"owned": ok, "mine": ok && org == g.Org})
+}
+
+func (s *Server) handleExtHostEntriesConnection(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org       string `json:"org"`
+		By        string `json:"by"`
+		Name      string `json:"name"`
+		Workspace string `json:"workspace"`
+		Connected bool   `json:"connected"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	name := in.Name
+	if name == "" {
+		name = g.Extension
+	}
+	(host{s: s, ext: g.Extension}).Connection(r, org, in.By, name, in.Workspace, in.Connected)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleExtHostRoutingFront(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org     string `json:"org"`
+		Machine string `json:"machine"`
+		Channel string `json:"channel"`
+		Invited string `json:"invited"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	agent, found := (host{s: s, ext: g.Extension}).Front(org, extensions.Sender{
+		Machine: in.Machine, Channel: in.Channel, Invited: in.Invited,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": agent, "ok": found})
+}
+
+func (s *Server) handleExtHostRoutingAsApp(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org   string `json:"org"`
+		Agent string `json:"agent"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"as_app": (host{s: s, ext: g.Extension}).AsApp(org, in.Agent)})
+}
+
+func (s *Server) handleExtHostRoutingReached(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org     string `json:"org"`
+		Agent   string `json:"agent"`
+		Channel string `json:"channel"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	(host{s: s, ext: g.Extension}).Reached(org, in.Agent, in.Channel)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleExtHostRoutingListeners(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org     string `json:"org"`
+		Machine string `json:"machine"`
+		Channel string `json:"channel"`
+		Invited string `json:"invited"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	listeners := (host{s: s, ext: g.Extension}).Listeners(org, extensions.Sender{
+		Machine: in.Machine, Channel: in.Channel, Invited: in.Invited,
+	})
+	if listeners == nil {
+		listeners = []extensions.Listener{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"listeners": listeners})
+}
+
+func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org         string `json:"org"`
+		Machine     string `json:"machine"`
+		Kind        string `json:"kind"`
+		Channel     string `json:"channel"`
+		User        string `json:"user"`
+		UserMachine string `json:"user_machine"`
+		Read        bool   `json:"read"`
+		Overheard   bool   `json:"overheard"`
+		Member      bool   `json:"member"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	kind := in.Kind
+	if kind == "" {
+		kind = g.Extension
+	}
+	err := (host{s: s, ext: g.Extension}).MayReach(org, in.Machine, extensions.Reach{
+		Kind: kind, Channel: in.Channel, User: in.User, UserMachine: in.UserMachine,
+		Read: in.Read, Overheard: in.Overheard, Member: in.Member,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"allowed": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"allowed": true})
+}
+
+func (s *Server) handleExtHostRoutingStyle(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org string `json:"org"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"style": s.store.Style(org)})
+}
+
+func (s *Server) handleExtHostRoutingHasOrg(w http.ResponseWriter, r *http.Request, g extensions.HostGrant) {
+	var in struct {
+		Org string `json:"org"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	org, ok := extHostCheckOrg(w, g, in.Org)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"exists": s.store.HasOrg(org)})
 }

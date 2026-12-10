@@ -11,6 +11,7 @@ import (
 	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -54,10 +55,44 @@ func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
 	}
 }
 
-// extensionCommands are `cdrop slack`, `cdrop linear`, `cdrop github`, and `cdrop extension`.
+// extensionCommands are `cdrop slack` (declarative), `cdrop linear`, `cdrop github`, and `cdrop extension`.
 func extensionCommands() []*cobra.Command {
 	env := extensionCLI()
-	return []*cobra.Command{slack.Command(env), linear.Command(env), github.Command(env), newExtensionCommand()}
+	return []*cobra.Command{newDeclarativeSlackCommand(), linear.Command(env), github.Command(env), newExtensionCommand()}
+}
+
+// newDeclarativeSlackCommand renders and runs `cdrop slack` via the server's declarative
+// extension command protocol (POST /v1/{org}/extensions/slack/command), replacing the compiled-in
+// cobra subcommand tree while falling back to the local Slack manifest for offline `--help`.
+func newDeclarativeSlackCommand() *cobra.Command {
+	m := slack.ExtensionManifest()
+	return &cobra.Command{
+		Use:                "slack",
+		Short:              "Connect the org to Slack so agents can message people",
+		Long:               m.Description,
+		DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+				printExtensionCommandsHelp(cmd.OutOrStdout(), orgserver.ExtensionInfo{
+					Name: m.Name, Title: m.Title, Description: m.Description, Commands: m.Commands,
+				})
+				return nil
+			}
+			membership, err := orgMembership()
+			if err != nil {
+				return err
+			}
+			client := orgClient(cmd, membership)
+			ext, ok, err := findExtension(cmd.Context(), client, slack.Name)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("extension %q is not registered on org %s", slack.Name, membership.Org)
+			}
+			return runDeclarativeExtensionCommand(cmd, client, ext, args)
+		},
+	}
 }
 
 // sendToPeople sends to a person-facing target through the extension that owns it.
