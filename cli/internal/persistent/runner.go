@@ -19,12 +19,14 @@ import (
 // does, takes the messages sent to its agent, and gives them to the persistent agent one at a time. It is the
 // pool.Local of that machine: the org lists, reads, and messages the persistent agent through it.
 type runner struct {
-	e      *Ext
-	org    string
-	name   string
-	cancel context.CancelFunc
-	done   chan struct{}
-	wake   chan struct{}
+	e    *Ext
+	org  string
+	name string
+	// session is the one persistent agent it runs: one made again under the name gets a runner of its own.
+	session string
+	cancel  context.CancelFunc
+	done    chan struct{}
+	wake    chan struct{}
 
 	mu      sync.Mutex
 	hosting bool
@@ -36,11 +38,33 @@ type runner struct {
 	failed  string
 }
 
-func (e *Ext) newRunner(ctx context.Context, org, name string) *runner {
+func (e *Ext) newRunner(ctx context.Context, org, name, session string) *runner {
 	ctx, cancel := context.WithCancel(ctx)
-	r := &runner{e: e, org: org, name: name, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	r := &runner{e: e, org: org, name: name, session: session, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	go r.run(ctx)
 	return r
+}
+
+// id is the full agent ID of the persistent agent the runner runs.
+func (r *runner) id() string { return Machine(r.name) + "/" + r.session }
+
+// get returns the persistent agent the runner runs, or errNoAgent once it is gone, even when another has its name.
+func (r *runner) get() (persistent, error) {
+	c, err := r.e.get(r.org, r.name)
+	if err == nil && c.session(r.org) != r.session {
+		return persistent{}, errNoAgent
+	}
+	return c, err
+}
+
+// update changes the persistent agent the runner runs, as get finds it.
+func (r *runner) update(fn func(*persistent) error) error {
+	return r.e.update(r.org, r.name, func(c *persistent) error {
+		if c.session(r.org) != r.session {
+			return errNoAgent
+		}
+		return fn(c)
+	})
 }
 
 func (r *runner) stop() {
@@ -68,7 +92,7 @@ func (r *runner) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		hctx, stop := context.WithCancel(ctx)
 		// A persistent agent that is gone is not hosted again, which would list it; sync stops this runner soon.
-		if _, err := r.e.get(r.org, r.name); !errors.Is(err, errNoAgent) {
+		if _, err := r.get(); !errors.Is(err, errNoAgent) {
 			h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
 			if err == nil {
 				r.serve(hctx, h)
@@ -87,7 +111,16 @@ func (r *runner) run(ctx context.Context) {
 // serve works through the persistent agent's messages while this server hosts it.
 func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	log := r.log()
-	st, err := r.e.get(r.org, r.name)
+	// Its worker acts as this persistent agent with this hosting's credential, and no earlier one.
+	err := r.update(func(c *persistent) error {
+		c.Host = hostOf(h.Credential)
+		return nil
+	})
+	if err != nil {
+		log.Warn("persistent agent", "err", err)
+		return
+	}
+	st, err := r.get()
 	if err != nil {
 		log.Warn("persistent agent", "err", err)
 		return
@@ -96,7 +129,7 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	r.hosting, r.token, r.since, r.active = true, h.Credential, time.Now(), time.Now()
 	r.queue = slices.Clone(st.Pending)
 	r.mu.Unlock()
-	log.Info("persistent agent up", "agent", AgentID(r.org, r.name), "waiting", len(st.Pending))
+	log.Info("persistent agent up", "agent", r.id(), "waiting", len(st.Pending))
 	defer func() {
 		r.mu.Lock()
 		r.hosting, r.queue, r.busy = false, nil, false
@@ -221,7 +254,7 @@ func inOrder(record, queue []job) []job {
 // is no longer the persistent agent's to answer. The message is the persistent agent's turn from then on.
 func (r *runner) started(j job) (int, error) {
 	tries := 0
-	err := r.e.update(r.org, r.name, func(c *persistent) error {
+	err := r.update(func(c *persistent) error {
 		for i := range c.Pending {
 			if c.Pending[i].ID == j.ID {
 				c.Pending[i].Tries++
@@ -268,7 +301,7 @@ func (r *runner) finish(ctx context.Context, j job, failed string) {
 	}
 	var err error
 	for try := 1; ; try++ {
-		err = r.e.update(r.org, r.name, func(c *persistent) error {
+		err = r.update(func(c *persistent) error {
 			c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID })
 			c.Failed = failed
 			// Only its own message's: a server that finished one late, after another server started the
@@ -318,7 +351,7 @@ func (r *runner) agent() pool.Agent {
 	if r.busy || len(r.queue) > 0 {
 		status = agents.StatusWorking
 	}
-	return pool.Agent{ID: AgentID(r.org, r.name), Machine: Machine(r.name), Kind: agents.Pi, Role: pool.RoleMain, Status: status,
+	return pool.Agent{ID: r.id(), Machine: Machine(r.name), Kind: agents.Pi, Role: pool.RoleMain, Status: status,
 		Name: "Persistent agent " + r.name, LocationLabel: "server", StartedAt: stamp(r.since), LastActive: stamp(r.active)}
 }
 
@@ -335,15 +368,26 @@ func (r *runner) Agents(context.Context) ([]pool.Agent, error) {
 }
 
 func (r *runner) mine(id string) error {
-	if id != Session(r.org, r.name) {
-		return pool.Errorf("not_found", "no agent %s on %s; the persistent agent is %s", id, Machine(r.name), AgentID(r.org, r.name))
+	if id == r.session {
+		return nil
 	}
-	return nil
+	if _, err := r.get(); errors.Is(err, errNoAgent) {
+		// This runner's agent is gone. One made under the name since is starting, on this server once sync
+		// replaces the runner: it is not gone, and what is routed to it stays.
+		if c, err := r.e.get(r.org, r.name); err == nil && c.session(r.org) == id {
+			r.e.wake()
+			return pool.Errorf("offline", "the persistent agent is starting; try again in a moment")
+		}
+	}
+	return pool.Errorf("not_found", "no agent %s on %s", id, Machine(r.name))
 }
 
 // Read implements pool.Local: the persistent agent's conversation, read from the log, also in the middle of a message.
 func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
 	if err := r.mine(in.ID); err != nil {
+		return pool.ReadResult{}, err
+	}
+	if err := r.reads(in.Origin); err != nil {
 		return pool.ReadResult{}, err
 	}
 	r.mu.Lock()
@@ -384,7 +428,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	r.mu.Unlock()
 	full := false
-	err := r.e.update(r.org, r.name, func(c *persistent) error {
+	err := r.update(func(c *persistent) error {
 		if full = len(c.Pending) >= maxPending; full {
 			return errNoChange
 		}
@@ -392,7 +436,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		return nil
 	})
 	if errors.Is(err, errNoAgent) {
-		return pool.SendResult{}, pool.Errorf("offline", "the persistent agent was removed")
+		return pool.SendResult{}, pool.Errorf("not_found", "the persistent agent was removed")
 	}
 	if err != nil {
 		return pool.SendResult{}, err
@@ -407,13 +451,13 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	r.mu.Unlock()
 	r.poke()
-	return pool.SendResult{ID: AgentID(r.org, r.name), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
+	return pool.SendResult{ID: r.id(), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
 }
 
 // Idle implements extensions.Movable, from the persistent agent's own record, which the server running it
 // writes each message to as it arrives and takes it off when it is finished.
 func (r *runner) Idle() bool {
-	c, err := r.e.get(r.org, r.name)
+	c, err := r.get()
 	return err == nil && len(c.Pending) == 0
 }
 
@@ -423,7 +467,7 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 	if err := r.mine(in.ID); err != nil {
 		return pool.SeenResult{}, err
 	}
-	c, err := r.e.get(r.org, r.name)
+	c, err := r.get()
 	if errors.Is(err, errNoAgent) {
 		return pool.SeenResult{}, pool.Errorf("not_found", "the persistent agent was removed")
 	}
@@ -443,11 +487,30 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 	return out, nil
 }
 
+// reads refuses a read of a personal persistent agent's conversation by anyone but its person: they read it
+// signed in as themselves, or from a machine they added. A read that says nobody is refused. The org's
+// persistent agents are read as any agent is.
+func (r *runner) reads(o *pool.Origin) error {
+	c, err := r.e.get(r.org, r.name)
+	switch {
+	case err != nil:
+		return err
+	case !c.Personal:
+		return nil
+	case o == nil || c.Owner == "":
+	case o.Owner != "" && o.Owner == c.Owner:
+		return nil
+	case o.Machine != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
+		return nil
+	}
+	return pool.Errorf("forbidden", "persistent agent %s is %s's own: only they read its conversation", r.name, firstOf(c.OwnerName, "the person it works for"))
+}
+
 // admits refuses a message from someone a persistent agent that hears only from its person does not hear from: an
 // agent on a machine they did not add, or another person's agent. A person on Slack has been told
 // apart already, by whom the app hands their message to.
 func (r *runner) admits(o *pool.Origin) error {
-	c, err := r.e.get(r.org, r.name)
+	c, err := r.get()
 	if err != nil || c.People != PeopleOwner || o == nil {
 		return nil
 	}

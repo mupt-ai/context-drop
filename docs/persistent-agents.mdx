@@ -110,7 +110,9 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 
 A machine set to `--accept mine` or `none` takes messages only as it would from the persistent agent's person (a personal persistent agent) or from nobody (the org's).
 
-`message_agent` reaches the org's other persistent agents too, by their full ID, whichever machines the sender was given, unless it was named the machines it messages. Each takes or refuses the message as it would anyone's: one that hears only its person takes none, not even an answer to a message it sent. Persistent agents talk for as long as their work calls for: a message tells its recipient how to answer, and leaves to it whether it should. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
+A personal persistent agent's conversation is its person's: only they read it, from the machines they added or signed in to the console, whichever tool or command reads it (`read_agent`, `cdrop read`, the console's Activity). Anyone it takes messages from still messages it, and is told it got the message, but not shown its answer: `send --wait` and `send_to_agent` do not wait for one. What agents told each other, in `agent_messages` and the console's messages between agents, is not covered by this.
+
+`message_agent` reaches the org's other persistent agents too, as `agent-NAME` or by their full ID, whichever machines the sender was given, unless it was named the machines it messages. Each takes or refuses the message as it would anyone's: one that hears only its person takes none, not even an answer to a message it sent. Persistent agents talk for as long as their work calls for: a message tells its recipient how to answer, and leaves to it whether it should. Neither reads the other's transcript, and a sender is told the same whether an agent refused it or is not there.
 
 ## Starting agents
 
@@ -127,7 +129,7 @@ cdrop agent create ops --start-here             # make it, and let it start agen
 
 `cdrop agent create` with no name asks, on pages of its own, whether the agent may start agents on the machine you make it from, and where. On any machine, `cdrop setup` lists the org's persistent agents on its "Who Can Start Agents Here?" page, beside the people and machines it can let in, and `cdrop agent list` says whether that machine lets each agent, and in which folders. Removing an agent takes it off the list of the machine it is removed from.
 
-**Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`), as `agent-NAME`, the machine the server hosts it on. A machine that lets anyone in the org (`org`) lets every persistent agent; one that lets its owner's machines (`mine`) lets that person's personal agent, and not the org's, which anyone in the org may message.
+**Who.** `start-here` puts the agent on the machine's list of [who may start agents there](/cli#cdrop-daemon-install---share-all---accept-orgminenone-daemon-uninstall-daemon-status) (`--allow-start`) by its full ID, `agent-NAME/pi-…`, which is that one agent's alone: one made again under the name is not let in until the machine's owner lets it. A list from before agents had full IDs of their own names `agent-NAME` alone; that lets in only the agent the name had then, and `start-here` adds its full ID, keeping its folders. A machine that lets anyone in the org (`org`) lets every persistent agent; one that lets its owner's machines (`mine`) lets that person's personal agent, and not the org's, which anyone in the org may message.
 
 **Where.** The machine's daemon starts an agent for it only in a folder named for it, or below one; a folder that leads out of them through a symlink is refused. `start_agent` with no folder starts in the first. An agent let in with no folders of its own (by `org`, or on setup's page) starts agents in the folders the machine shares (`cdrop share DIR`), and nowhere on a machine that shares none.
 
@@ -145,7 +147,7 @@ What the persistent agent may pass is the machine owner's to say:
 | Any other `launcher_args`, or `args` | Refused | Started |
 | A command line (`command`) | Refused | Refused |
 
-`--args` means what it says: arguments run as the machine's owner, so they can take the agent past the folders it was given (another directory, a looser sandbox) or to another model.
+`--args` means what it says: arguments run as the machine's owner, so they can take the agent past the folders it was given (another directory, a looser sandbox) or to another model. Like the list, `--args` is for that one agent, by its full ID: one made again under the name has to be let again.
 
 **On a local model.** `dari pi --private` runs Pi on the machine's local model alone, through Dari's gateway, and its requests leave the machine only once private mode is left. Dari asks a person in Pi's own dialog, and nobody is at a started agent's terminal to agree; but the session holds the token that leaves it (`DARI_PRIVATE_SESSION`), so an agent with a shell can leave by itself (`dari private-session --leave`). That is Dari's to close; until it does, `--private` keeps a well-behaved agent local, not one told to leave. `dari pi --local` only starts it on the local model: Dari's hosted models stay in its menu, so prefer `--private` for work that has to stay on the machine. Dari decides which harnesses take which flag, and the first local launch on a machine sets the model up with a person there: a start that Dari refuses, or that waits on that setup, never shows up, and its prompt reaches no model. What stays local is the started agent's inference. Context Drop still carries, and the persistent agent's own model still reads: the prompt it writes, the messages it sends, what `read_agent` returns, and what the agent sends back. `ask_agent`, and `cdrop ask`, refuse an agent running under `dari --local` or `--private`, since every way of answering runs another model on its transcript.
 
@@ -162,11 +164,14 @@ cdrop agent list
 cdrop agent slack NAME [--as BOT | --rename BOT | --remove]  # its own Slack bot: make it, finish installing it, rename or remove it
 cdrop agent start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]  # let it start and stop agents on this machine
 cdrop agent key create NAME --label APP | list NAME | revoke NAME KEY  # API keys for your apps (see Agent API)
-cdrop agent remove NAME            # keeps its conversation for a persistent agent made again under the name
-cdrop agent remove NAME --forget   # deletes it
+cdrop agent remove NAME            # deletes it, its Slack bot, its computer and its conversation
 ```
 
-Each persistent agent is an agent like any other: `agent-NAME/pi-…` in `cdrop list`. `read` shows what it did, and `send` messages it.
+Each persistent agent is an agent like any other: `agent-NAME` in `cdrop list`. `read agent-NAME` shows what it did, and `send agent-NAME` messages it.
+
+`agent-NAME` reaches whichever persistent agent has the name now. Its full ID, `agent-NAME/pi-…`, reaches only that one: what it sends carries the full ID, so an answer goes back to the agent that asked.
+
+`agent remove` cannot be undone. It deletes the agent's Slack bot from Slack (a bot made from an app you brought is only let go, and the app stays yours), throws its computer away, and deletes its conversation, the log the server keeps (what was said in Slack stays in Slack, the bot's messages included). A removed agent is gone: its full ID, its Slack threads, its Linear issues and any bot of its that would not go reach nothing, and machines that let it start agents let in no other. One made again under the name is a new agent, with none of them, none of its conversation and none of its computer, even where something of the old one could not be deleted. When its bot would not go, `remove` says so.
 
 ## In the console
 
@@ -183,13 +188,21 @@ Everything `cdrop agent` does, the console does too. **Persistent Agents** lists
 
 Whom it works for, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`agent list`, `agent remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
 
+### Its picture
+
+An agent's picture is beside its name in the list and on its page. Whoever changes the agent puts it up or takes it down from the picture on its page: a PNG or JPEG, cropped square, which the server draws again at 512 pixels a side and keeps for that agent. An agent with no picture of its own shows the one its Slack bot shows people, as Slack says it, and otherwise its initials. Nothing is sent to Slack for an agent with no picture.
+
+When an owner of the org puts up a picture, the console gives it to the agent's own installed Slack bots too, through the same route as **Change Icon**, and says what came of it, with **Retry** when Slack refused. **Use NAME's Picture** in a bot's menu sends it again. Only a bot that is still that agent's own when Slack is asked gets it; the org's own app never does. A person who puts up their own agent's picture changes it in the console alone, since only an owner changes the org's apps in Slack. If Slack won't take an icon from the server's configuration token, the icon is changed on the app's page in Slack.
+
+An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only, and a bot keeps its own name: a bot is made with its agent's name, and `cdrop slack bots rename` renames the bot alone.
+
 One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop agent start-here` run on it.
 
 ## What it keeps
 
 A persistent agent runs on pi-durable, Pi's durable agent harness, which commits every step of a conversation before it shows it. The server keeps those commits as a log in its database: each message to the persistent agent, each request to its model, and each tool call and result. Nothing a persistent agent needs lives anywhere else.
 
-- **Its conversation.** One log per persistent agent, for as long as the persistent agent is kept. `agent remove` keeps it for a persistent agent made again under the name; `--forget` deletes it.
+- **Its conversation.** One log per persistent agent, for as long as the persistent agent is kept. `agent remove` deletes it.
 - **Images people attach on Slack.** An image a persistent agent is given with a message (see [Files people attach](/slack#files-people-attach)) is stored in its conversation, as its text is. It is kept with the log, and sent to the model with later requests as the rest of the conversation is. Each is at most 1.5 MB after fitting, and a message gives at most four. The server keeps no other copy: only which file it was, until the message is done.
 - **A message in progress.** If the worker or the server stops in the middle of one, the next one to take the persistent agent carries on from the last commit in the log. A model request that was cut off is sent again. A read that was cut off runs again. A message or a command on its computer that was cut off is not run twice: the model is told it was interrupted and decides. A message sent twice runs once.
 - **Any worker, any server.** The files pi-durable works from are only a copy of the log, rebuilt on whichever worker takes the persistent agent's next message. A worker or a server with no lasting disk, such as Cloud Run, loses nothing when it is replaced or stops without warning, and servers that share a database hand a persistent agent to each other.

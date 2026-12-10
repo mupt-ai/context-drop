@@ -481,6 +481,7 @@ func (s *Server) registerPhotos(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/machines/{name}/photo", s.webAPI(signedIn, s.handleWebRemoveMachinePhoto))
 	mux.HandleFunc("GET /api/photos/people/{id}", s.webImage(s.handleWebPersonPhoto))
 	mux.HandleFunc("GET /api/photos/machines/{name}", s.webImage(s.handleWebMachinePhoto))
+	mux.HandleFunc("GET /api/photos/agents/{name}", s.webImage(s.handleWebAgentPhoto))
 	mux.HandleFunc(publicMachinePhotoRoute, s.handlePublicMachinePhoto)
 	s.registerOrgPhotos(mux)
 	s.registerOrgNames(mux)

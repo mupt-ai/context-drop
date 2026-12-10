@@ -810,18 +810,33 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &in) {
 		return
 	}
-	machine, session, ok := pool.SplitID(in.ID)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.ID))
+	_, machine, session, err := s.resolveAgent(c.org, in.ID)
+	if err != nil {
+		writeAgentError(w, err)
 		return
 	}
-	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions})
+	// A mod reads as nobody in particular, which a personal persistent agent refuses.
+	origin := &pool.Origin{}
+	if c.mod == nil {
+		origin = &pool.Origin{Machine: c.machine}
+	}
+	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions, Origin: origin})
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
+}
+
+// writeAgentError answers a request for an agent that is not there, or an ID that names none.
+func writeAgentError(w http.ResponseWriter, err error) {
+	var perr *pool.Error
+	if errors.As(err, &perr) {
+		writeError(w, statusFor(perr), perr.Code, perr.Message)
+		return
+	}
+	writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 }
 
 // handleAsk has a copy of one agent answer a question, on the machine that runs it. It reads the
@@ -838,11 +853,12 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, "bad_request", "question is empty")
 		return
 	}
-	machine, session, ok := pool.SplitID(in.ID)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.ID))
+	id, machine, session, err := s.resolveAgent(c.org, in.ID)
+	if err != nil {
+		writeAgentError(w, err)
 		return
 	}
+	in.ID = id
 	from := sender(in.From, c.machine)
 	if c.mod != nil {
 		from, in.Agent = "mod "+c.mod.Mod, ""
@@ -989,8 +1005,8 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 	var targets []string
 	switch {
 	case in.Target.ID != "":
-		if _, _, ok := pool.SplitID(in.Target.ID); !ok {
-			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.Target.ID))
+		if _, _, err := splitAgent(in.Target.ID); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
 		targets = []string{in.Target.ID}
@@ -1017,7 +1033,12 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			machine, session, _ := pool.SplitID(id)
+			full, machine, session, err := s.resolveAgent(c.org, id)
+			if err != nil {
+				results[i] = pool.StopResult{ID: id, Error: pool.AsError(err)}
+				return
+			}
+			id := full
 			// The machine decides, by the list of who may start agents on it.
 			origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
 			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.CallStop, pool.LocalStop{ID: session, Force: in.Force, Timeout: in.Timeout, Origin: origin})
@@ -1140,8 +1161,8 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	var targets []string
 	if in.Target.ID != "" {
-		if _, _, ok := pool.SplitID(in.Target.ID); !ok {
-			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.Target.ID))
+		if _, _, err := splitAgent(in.Target.ID); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
 		targets = []string{in.Target.ID}
@@ -1164,7 +1185,12 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			machine, session, _ := pool.SplitID(id)
+			full, machine, session, err := s.resolveAgent(c.org, id)
+			if err != nil {
+				results[i] = pool.SendResult{ID: id, Error: pool.AsError(err)}
+				return
+			}
+			id := full
 			origin := &pool.Origin{}
 			if c.mod == nil {
 				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}

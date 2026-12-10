@@ -928,9 +928,9 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	if !decode(w, r, &in) {
 		return
 	}
-	machine, session, ok := pool.SplitID(in.ID)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "not an agent ID")
+	_, machine, session, err := s.resolveAgent(org, in.ID)
+	if err != nil {
+		writeAgentError(w, err)
 		return
 	}
 	if in.Last <= 0 || in.Last > 100 {
@@ -939,7 +939,11 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	// A busy agent makes hundreds of tool calls between two messages; the console shows the last few of
 	// each run, like `read`, and so does the machine that answers.
 	opts := pool.ReadOptions{Last: in.Last, Tools: pool.ToolsShown}
-	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts})
+	origin := &pool.Origin{Machine: c.machine}
+	if c.user != nil {
+		origin = &pool.Origin{Person: c.user.Name, Owner: c.user.ID}
+	}
+	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: origin})
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return

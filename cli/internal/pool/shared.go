@@ -30,9 +30,9 @@ type Shared struct {
 	// in, as this machine's owner named them: absolute paths, "/" for anywhere. With none named it starts
 	// them in the folders shared by hand, and with none of those, nowhere. It is asked every time.
 	StartIn func(who string) []string
-	// StartArgs reports whether a persistent agent, by its machine's name, may give the agents it starts
-	// here arguments of its own, as this machine's owner said (`cdrop agent start-here NAME --args`).
-	// Nil, or false, is no. It is asked every time.
+	// StartArgs reports whether a persistent agent, by its full ID (or, for the agent its name made, its
+	// machine's name), may give the agents it starts here arguments of its own, as this machine's owner said
+	// (`cdrop agent start-here NAME --args`). Nil, or false, is no. It is asked every time.
 	StartArgs func(who string) bool
 }
 

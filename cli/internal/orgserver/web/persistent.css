@@ -132,7 +132,12 @@
 [aria-pressed="true"] > .pa-mark .icon { visibility: visible; }
 
 /* Tools: a group's to a row, each pressed in or out and saved as it is pressed. */
-.pa-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 4px 0; }
+/* The groups' names make one column and their tools another, each starting at the same edge and wrapping
+   back to it; narrow, a group's tools go under its name. */
+.pa-row:has(> .pa-value > .pa-tools) { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: start; }
+.pa-row:has(> .pa-value > .pa-tools) > .pa-label { min-height: 34px; }
+.pa-row:has(> .pa-value > .pa-tools) > .pa-value { justify-content: flex-start; margin-left: 0; }
+.pa-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
 .pa-tool { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px 0 6px; border: 1px solid hsl(var(--input)); border-radius: 6px; background: transparent; color: hsl(var(--faint)); font: 450 12.5px var(--sans); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s, border-color .15s; }
 .pa-tool .pa-mark { width: 12px; }
 .pa-tool .pa-mark .icon { width: 12px; height: 12px; }
@@ -152,6 +157,8 @@
   #pa-detail .page-head { flex-wrap: nowrap; align-items: flex-start; }
   #pa-detail .page-head .heading { flex-wrap: wrap; }
   .pa-facts { margin-left: 0; }
+  .pa-row:has(> .pa-value > .pa-tools) { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  .pa-row:has(> .pa-value > .pa-tools) > .pa-label { min-height: 0; padding-top: 4px; }
 }
 
 /* Machines: the org's machines as an agent reaches them and starts agents on them. */
@@ -166,3 +173,10 @@
 .pa-folders { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .pa-folders code.chip { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy-cell.pa-command { margin: 0; font: 12px var(--mono); color: hsl(var(--muted-foreground)); }
+
+/* An agent's picture: a rounded square, as its bot's in Slack, beside its name in the list and on its page. */
+.agent-avatar { border-radius: 6px; }
+.agent-avatar.lg { border-radius: 8px; }
+.pa-picture { border-radius: 8px; }
+.pa-picture-note:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
+.pa-picture-note > span { flex: 1 1 auto; }

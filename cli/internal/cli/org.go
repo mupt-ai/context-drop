@@ -47,9 +47,13 @@ func joined() (pool.Membership, bool, error) {
 	return m, err == nil, err
 }
 
-// orgID splits an org agent ID when this machine has joined an org.
+// orgID splits an org agent ID when this machine has joined an org. A persistent agent's name (agent-ops) is an
+// org target with no session: the server finds the agent that has the name.
 func orgID(target string) (m pool.Membership, machine, session string, ok bool, err error) {
 	machine, session, ok = pool.SplitID(target)
+	if pool.IsAgentAddress(target) {
+		machine, ok = target, true
+	}
 	if !ok {
 		return m, "", "", false, nil
 	}
@@ -595,7 +599,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	}
 	fmt.Fprintln(w, header)
 	for _, a := range list {
-		id := a.ID
+		id := a.Address()
 		if a.Role != pool.RoleMain {
 			id = "└ " + id
 		}
@@ -626,7 +630,11 @@ func orgRead(ctx context.Context, m pool.Membership, machine, session string, op
 	if machine == m.Machine {
 		return here(m).Read(ctx, pool.LocalRead{ID: session, ReadOptions: opts})
 	}
-	return (pool.Client{Membership: m}).Read(ctx, machine+"/"+session, opts)
+	id := machine
+	if session != "" {
+		id += "/" + session
+	}
+	return (pool.Client{Membership: m}).Read(ctx, id, opts)
 }
 
 // onThisMachine reports whether an agent ID names a session on this machine, and which: the org's ID
@@ -634,6 +642,8 @@ func orgRead(ctx context.Context, m pool.Membership, machine, session string, op
 func onThisMachine(m pool.Membership, id string) (session string, ok bool) {
 	machine, session, isOrg := pool.SplitID(id)
 	switch {
+	case pool.IsAgentAddress(id):
+		return "", false
 	case !isOrg:
 		return id, id != "" && !pool.IsPeopleTarget(id)
 	case machine == m.Machine:
@@ -749,11 +759,19 @@ var orgWaitEvery = 2 * time.Second
 func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent string, timeout time.Duration) error {
 	c := pool.Client{Membership: m}
 	before, err := c.Read(cmd.Context(), id, pool.ReadOptions{Last: 1})
-	if err != nil {
+	// An agent this machine may not read, such as someone's personal persistent agent, still takes its
+	// messages by its own rules: the message is sent, and its answer not waited for.
+	var perr *pool.Error
+	unread := errors.As(err, &perr) && perr.Code == "forbidden"
+	if err != nil && !unread {
 		return err
 	}
 	if err := orgSend(cmd, m, pool.Selector{ID: id}, text, from, agent); err != nil {
 		return err
+	}
+	if unread {
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s is not yours to read, so its answer is not shown\n", id)
+		return nil
 	}
 	return orgWaitReply(cmd, c, id, text, before.Cursor, 0, timeout, cmd.OutOrStdout())
 }

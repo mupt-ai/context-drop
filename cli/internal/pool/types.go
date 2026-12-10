@@ -251,6 +251,9 @@ type Frame struct {
 type LocalRead struct {
 	ID string `json:"id"` // the session part of the agent ID
 	ReadOptions
+	// Origin is who reads, which a persistent agent that is one person's lets read it only if it is them;
+	// daemons ignore it.
+	Origin *Origin `json:"origin,omitempty"`
 }
 
 // LocalSend is the input of a "send" call to a daemon.
@@ -335,6 +338,19 @@ const AgentPrefix = "agent-"
 
 // IsAgentMachine reports whether a machine name is one the server keeps for a persistent agent.
 func IsAgentMachine(name string) bool { return strings.HasPrefix(name, AgentPrefix) }
+
+// Address is what an agent is listed as, for people and agents to reach it by: a persistent agent's name
+// (agent-ops), which stands for the one that has the name now, or else its ID.
+func (a Agent) Address() string {
+	if IsAgentAddress(a.Machine) && a.Role == RoleMain {
+		return a.Machine
+	}
+	return a.ID
+}
+
+// IsAgentAddress reports whether an address is a persistent agent's name, agent-<name>, which stands for the one
+// persistent agent that has the name now.
+func IsAgentAddress(address string) bool { return IsAgentMachine(address) && ValidMachineName(address) }
 
 // ValidMachineName reports whether name can name a machine.
 func ValidMachineName(name string) bool { return machineName.MatchString(name) }

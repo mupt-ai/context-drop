@@ -160,6 +160,21 @@ func (s *Server) hostedCaller(tok string) (key, bool) {
 	return k, true
 }
 
+// address returns the full ID of the agent an address names, which an extension that keeps agents of its own
+// finds (an extensions.Addresser); any other address is returned as it is.
+func (s *Server) address(org, address string) (string, *pool.Error) {
+	for _, e := range s.Extensions {
+		if a, ok := e.(extensions.Addresser); ok {
+			if id, mine, perr := a.Address(org, address); mine {
+				return id, perr
+			}
+		}
+	}
+	return address, nil
+}
+
+func (h host) Address(org, address string) (string, *pool.Error) { return h.s.address(org, address) }
+
 // front returns the front agent for what a person said to the org's app, from the extension that
 // gives the org one.
 func (s *Server) front(org string, from extensions.Sender) (string, bool) {
@@ -220,7 +235,7 @@ func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org
 // toolCaller is an extension's caller of the org's tools as the server knows callers.
 func toolCaller(org string, c extensions.ToolCaller) Caller {
 	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
-		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts}
+		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts, ByName: c.ByName}
 }
 func (h host) CallTool(ctx context.Context, org string, c extensions.ToolCaller, name string, args json.RawMessage) (string, error) {
 	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)

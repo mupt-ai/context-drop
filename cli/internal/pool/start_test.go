@@ -31,11 +31,14 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 	mine := &Origin{Machine: "desk", SameOwner: true, Owner: "u_me"}
 	ada := &Origin{Machine: "ada-mbp", Owner: "u_ada"}
 	bob := &Origin{Machine: "bob-mbp", Owner: "u_bob"}
+	// A persistent agent made since agents had sessions of their own, and one its name made before.
+	ops := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}
+	named := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0f0f0f0f", ByName: true}
 	for _, tc := range []struct {
 		name   string
 		allow  []string
 		origin *Origin
-		want   string // error code, or "" for started
+		want   string // error code, or "" for started; "folder" is a persistent agent let in, and given no folder
 	}{
 		{"nobody by default", nil, mine, "forbidden"},
 		{"the org", []string{StartOrg}, bob, ""},
@@ -51,6 +54,10 @@ func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {
 		{"my machines, a machine named mine", []string{StartMine}, &Origin{Machine: "mine"}, "forbidden"},
 		{"a mod or Slack", []string{StartOrg}, &Origin{}, "forbidden"},
 		{"an old server", []string{StartOrg}, nil, "forbidden"},
+		{"a persistent agent, by its ID", []string{ops.Agent}, ops, "folder"},
+		{"a persistent agent, by the ID of another made under its name", []string{"agent-ops/pi-99999999"}, ops, "forbidden"},
+		{"a persistent agent, by its machine alone", []string{"agent-ops"}, ops, "forbidden"},
+		{"the persistent agent its name made, by its machine alone", []string{"agent-ops"}, named, "folder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local := &starterStub{}
@@ -270,7 +277,7 @@ func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *tes
 	if err := os.Symlink(other, filepath.Join(app, "out")); err != nil {
 		t.Fatal(err)
 	}
-	ops := &Origin{Machine: "agent-ops"}
+	ops := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}
 	for _, tc := range []struct {
 		name    string
 		named   []string
@@ -295,7 +302,7 @@ func TestAPersistentAgentStartsAgentsInItsFoldersWithoutPermissionPrompts(t *tes
 		{name: "another machine, anywhere and as the machine starts agents", named: []string{app}, origin: &Origin{Machine: "desk"}, dir: other, ran: "-c " + other + " -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := SetStartFolders(home, "agent-ops", tc.named); err != nil {
+			if err := SetStartFolders(home, ops.Agent, tc.named); err != nil {
 				t.Fatal(err)
 			}
 			m, ran := tmuxMachine(t, Machine{Name: "laptop", LaunchIn: "tmux", LaunchCommand: tc.command, StartTimeout: 20 * time.Millisecond})
@@ -349,7 +356,7 @@ func TestAMachineStartsAnAgentThroughTheLauncherNamedOrNotAtAll(t *testing.T) {
 	m, ran := tmuxMachine(t, own)
 	m = withDari(m, dari)
 	s := Shared{Local: m, Machine: "laptop", AllowStart: []string{StartOrg}, StartIn: func(string) []string { return []string{dir} }}
-	res, err := s.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Origin: &Origin{Machine: "agent-ops"},
+	res, err := s.Start(ctx, LocalStart{Kind: "claude", Dir: dir, Origin: &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"},
 		StartOptions: StartOptions{Launcher: agents.Dari, LauncherArgs: []string{"--private"}}})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -371,15 +378,18 @@ func TestAMachineStartsAnAgentThroughTheLauncherNamedOrNotAtAll(t *testing.T) {
 
 // What a persistent agent may give the agents it starts is the machine owner's say: a launcher and its
 // local-model flag always, other words only where the owner let it, a command line never, and nothing
-// beside a local-model flag whatever the owner said. Another machine's start is as it was.
+// beside a local-model flag whatever the owner said. The owner lets an agent by its full ID, or by its
+// machine's name only the agent its name made. Another machine's start is as it was.
 func TestAPersistentAgentsLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
-	ops, desk := &Origin{Machine: "agent-ops"}, &Origin{Machine: "desk"}
+	ops, desk := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}, &Origin{Machine: "desk"}
+	named := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0f0f0f0f", ByName: true}
 	for _, tc := range []struct {
 		name   string
 		opts   StartOptions
 		origin *Origin
-		args   bool   // the owner let ops give arguments
+		args   bool   // the owner let ops give arguments, by its full ID
+		byName bool   // the owner let agent-ops give arguments, by its machine's name alone
 		code   string // an error's code, or "" for started
 	}{
 		{name: "the launcher alone", opts: StartOptions{Launcher: "dari"}, origin: ops},
@@ -394,11 +404,13 @@ func TestAPersistentAgentsLaunchWordsAreTheMachineOwnersSay(t *testing.T) {
 		{name: "a command line", opts: StartOptions{Command: "sh -c pi"}, origin: ops, args: true, code: "forbidden"},
 		{name: "a launcher that is not one", opts: StartOptions{Launcher: "sh", LauncherArgs: []string{"-c", "pi"}}, origin: ops, args: true, code: "bad_request"},
 		{name: "another machine's arguments", opts: StartOptions{Args: []string{"--add-dir", "/"}, Command: "own {agent}"}, origin: desk},
+		{name: "arguments, let its machine's name, for an agent made since", opts: StartOptions{Args: []string{"--add-dir", "/"}}, origin: ops, byName: true, code: "forbidden"},
+		{name: "arguments, let its machine's name, for the agent its name made", opts: StartOptions{Args: []string{"--add-dir", "/"}}, origin: named, byName: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local := &starterStub{}
 			s := Shared{Local: local, Machine: "laptop", AllowStart: []string{StartOrg}, StartIn: func(string) []string { return []string{dir} },
-				StartArgs: func(who string) bool { return tc.args && who == "agent-ops" }}
+				StartArgs: func(who string) bool { return tc.args && who == ops.Agent || tc.byName && who == "agent-ops" }}
 			_, err := s.Start(ctx, LocalStart{Kind: "pi", Dir: dir, Origin: tc.origin, StartOptions: tc.opts})
 			if errCode(err) != tc.code {
 				t.Fatalf("Start: %v, want code %q", err, tc.code)

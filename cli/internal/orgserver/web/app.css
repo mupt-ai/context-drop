@@ -536,29 +536,29 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.035); }
 .conn-mark svg { width: 22px; height: 22px; }
 .conn-name { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; }
+/* Its status names the workspace and app, or what is in the way, so it wraps, its dot on the first line. */
+.conn-name .status { align-items: flex-start; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+.conn-name .status .dot { margin-top: 7px; }
 .conn-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.conn-about { line-height: 22px; color: hsl(var(--muted-foreground)); }
 .conn-line { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 /* Something left to run on a connection that is on. */
 .conn-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.025); }
 .conn-next p { flex: 1 1 240px; font-size: 13px; line-height: 20px; }
 .conn-next .copy { flex: 1 1 100%; }
-.conn-does { display: grid; gap: 8px; }
-.conn-does li { display: flex; gap: 10px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
-.conn-does .icon { margin-top: 2px; color: hsl(var(--brand)); }
 .conn-block { display: grid; gap: 10px; min-width: 0; }
-.conn-block .copy + .copy { margin-top: 0; }
 .conn-answers { max-width: 320px; }
 .conn-label { font-size: 12px; line-height: 18px; font-weight: 550; letter-spacing: 0; color: hsl(var(--sage)); }
-.conn-open .row { min-height: 44px; }
-.conn-open .row > strong { font-size: 13px; }
 /* Setting a connection up from here: what the server asks for, in one column. */
 .conn-form { gap: 12px; }
 .conn-form-link { justify-self: start; }
+/* A field's label, with where its value comes from beside it. */
+.conn-field-head { position: relative; display: flex; align-items: center; gap: 6px; }
+.conn-get { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-weight: 450; color: hsl(var(--muted-foreground)); }
+.conn-get:hover, .conn-get:focus-visible { color: hsl(var(--foreground)); }
+.conn-get .icon { width: 12px; height: 12px; }
 .conn-form-go { display: flex; }
 /* The way out, apart from everything else. */
-.conn-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
-.conn-off p { flex: 1 1 240px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.conn-off { display: flex; padding-top: 20px; border-top: 1px solid hsl(var(--border)); }
 #dialog-body .form > .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* Dialog */

@@ -27,24 +27,27 @@ type logEntry struct {
 }
 
 // agentOf names the persistent agent a call is made as, or answers the call with why it is not one.
-func (e *Ext) agentOf(w http.ResponseWriter, c extensions.Caller) (string, bool) {
+func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c extensions.Caller) (persistent, bool) {
 	if !pool.IsAgentMachine(c.Machine) {
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent reads its own log")
-		return "", false
+		return persistent{}, false
 	}
-	name := strings.TrimPrefix(c.Machine, pool.AgentPrefix)
-	if _, err := e.get(c.Org, name); err != nil {
+	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
+	if err == nil && !a.hosts(r.Header.Get("Authorization")) {
+		err = errNoAgent
+	}
+	if err != nil {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return "", false
+		return persistent{}, false
 	}
-	return name, true
+	return a, true
 }
 
 // handleLogOpen answers a worker that has a copy of the log up to the commit seq, named id (none when seq
 // is 0): with the commits after it, or, when its copy is not a beginning of this log, with the whole log
 // and reset, which tells it to start again from nothing.
 func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	name, ok := e.agentOf(w, c)
+	a, ok := e.agentOf(w, r, c)
 	if !ok {
 		return
 	}
@@ -55,7 +58,7 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions
 	if !extensions.Decode(w, r, &in) {
 		return
 	}
-	es, err := e.host.Entries(logName(name), c.Org, max(in.Seq, 0))
+	es, err := e.host.Entries(a.logName(), c.Org, max(in.Seq, 0))
 	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
@@ -64,7 +67,7 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions
 	if in.Seq > 0 {
 		if len(es) > 0 && es[0].Seq == in.Seq && es[0].ID == in.ID {
 			es = es[1:]
-		} else if es, err = e.host.Entries(logName(name), c.Org, 0); err != nil {
+		} else if es, err = e.host.Entries(a.logName(), c.Org, 0); err != nil {
 			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return
 		} else {
@@ -84,7 +87,7 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c extensions
 // handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, which
 // means another server or worker is writing this persistent agent's conversation and has it now.
 func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	name, ok := e.agentOf(w, c)
+	a, ok := e.agentOf(w, r, c)
 	if !ok {
 		return
 	}
@@ -97,7 +100,7 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c extensio
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "a commit has a place and an ID")
 		return
 	}
-	err := e.host.Append(logName(name), c.Org, extensions.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
+	err := e.host.Append(a.logName(), c.Org, extensions.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
 	switch {
 	case errors.Is(err, extensions.ErrWritten):
 		extensions.WriteError(w, http.StatusConflict, "written", "the log already has an entry there")

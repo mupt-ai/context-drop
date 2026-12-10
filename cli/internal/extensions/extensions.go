@@ -103,6 +103,12 @@ type Iconer interface {
 	SetIcon(ctx context.Context, org, app string, image []byte) error
 }
 
+// AgentIconer is an Iconer that changes the icon of one agent's own app alone: app must be agent's (its ID)
+// when the provider is asked, or the error has the code "not_found".
+type AgentIconer interface {
+	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
+}
+
 // Source is an extension a persistent agent hears people through and answers them on, such as Slack. It
 // gives the agent an app of its own there, something people reach the one agent through apart from the
 // org's own app, and knows the places the agent can be given by the names people call them.
@@ -199,6 +205,15 @@ type Fronter interface {
 	Reached(org, agent, channel string)
 }
 
+// Addresser is an extension that keeps agents of its own, which go by a name as well as by their full ID,
+// as a persistent agent goes by agent-ops.
+type Addresser interface {
+	// Address returns the full ID of the agent at address, a name or a full ID, when the address is one of
+	// the extension's (ok). It fails with not_found when no agent is there now: one that is gone is gone,
+	// even when another has its name since.
+	Address(org, address string) (id string, ok bool, err *pool.Error)
+}
+
 // Overhearer is an extension whose agents may hear what people say in a channel without addressing
 // them, when it looks relevant to what they were told to do.
 type Overhearer interface {
@@ -271,6 +286,9 @@ type ToolCaller struct {
 	ReplyTo string
 	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
 	Starts bool
+	// ByName is set for a persistent agent made before each had a session of its own, which a machine that
+	// lets its machine by name start agents lets in (pool.Origin.ByName).
+	ByName bool
 }
 
 // Hosting is a machine the server runs itself, for an agent that lives on the server.
@@ -439,6 +457,9 @@ type Host interface {
 	// request that asked for it: the same action and the same what, which says which of the ways to
 	// make the change this is, and may be a secret, since only a hash of it is kept.
 	Approved(w http.ResponseWriter, r *http.Request, c Caller, action, what string) bool
+	// Address returns the full ID of the agent an address names: a full ID, or the name of an agent an
+	// extension keeps (an Addresser's), such as agent-ops. It fails with not_found when that agent is gone.
+	Address(org, address string) (string, *pool.Error)
 	// Deliver pushes text into one agent's session, as its next prompt.
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
 	// DeliverWatched is Deliver, then watches for the agent to take the message in and tells the
@@ -457,6 +478,16 @@ type Host interface {
 	// MachinePhoto is a public address of the photo a machine in the org shows, for a service outside
 	// the console to show beside its agents, such as Slack. It is "" when the machine shows no photo.
 	MachinePhoto(org, machine string) string
+	// AgentPhoto is where the console finds a persistent agent's picture, "" when it has none. Each
+	// picture is one instance's of the agent called name, a mark it was given when made that never
+	// changes, so one made again under the name has none of the first one's. SetAgentPhoto keeps a
+	// picture, PNG or JPEG bytes, drawn again, and says where it is now; RemoveAgentPhoto drops it.
+	AgentPhoto(org, name, instance string) string
+	SetAgentPhoto(org, name, instance string, image []byte) (string, error)
+	RemoveAgentPhoto(org, name, instance string) error
+	// AgentPhotoTo gives the app of the agent's own called app (its ID) at the source named kind the
+	// agent's picture, through the source (AgentIconer). agent is the agent's ID at the source.
+	AgentPhotoTo(ctx context.Context, kind, org, name, instance, agent, app string) error
 	// Front returns the front agent for what a person said to the org's app itself, when no other agent
 	// is waiting on them; ok is false when there is none. AsApp reports whether an agent speaks as the
 	// app, as a front agent does.
