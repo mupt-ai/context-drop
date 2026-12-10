@@ -81,6 +81,22 @@ func (s *Store) Connected(org, machine, server, conn string) error {
 	return err
 }
 
+// Claim records conn as a hosted machine's connection, held by server, unless another live server holds
+// it: of two servers that find it free at once, one gets it and the other gets false. One that hosted both
+// would give its worker two credentials, and the last written would lock the other server's worker out.
+func (s *Store) Claim(org, machine, server, conn string) (bool, error) {
+	res, err := s.db.Exec(`INSERT INTO presence VALUES (?, ?, ?, ?, '[]', ?)
+		ON CONFLICT (org, machine) DO UPDATE SET server = excluded.server, conn = excluded.conn, seen = excluded.seen
+		WHERE presence.conn = '' OR presence.server = excluded.server
+			OR NOT EXISTS (SELECT 1 FROM servers v WHERE v.id = presence.server AND v.seen > ?)`,
+		org, machine, server, conn, time.Now().UnixMilli(), time.Now().Add(-serverTTL).UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // Reclaim records conn as a machine's connection only if no other connection is recorded, for a socket
 // whose presence write failed. It never takes the row from a newer connection.
 func (s *Store) Reclaim(org, machine, server, conn string) error {
