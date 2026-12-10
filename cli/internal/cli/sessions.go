@@ -40,6 +40,7 @@ func printWarnings(w io.Writer, idx agents.Index) {
 
 func newListCommand() *cobra.Command {
 	var asJSON, topLevelOnly bool
+	var startedBy string
 	var filter sessionFilter
 	var org orgFlags
 	var all bool
@@ -66,6 +67,9 @@ func newListCommand() *cobra.Command {
 			"1000 agents: past that, search or filter for the ones you want.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("started-by") && (strings.TrimSpace(startedBy) == "" || startedBy == "me") {
+				return fmt.Errorf("--started-by takes an explicit agent ID, persistent agent name, or machine name")
+			}
 			view := pool.View{All: all, Search: searchWords(args), TopLevel: topLevelOnly}
 			if !org.local {
 				m, isJoined, err := joined()
@@ -77,8 +81,11 @@ func newListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view}, asJSON)
+					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, StartedBy: startedBy}, asJSON)
 				}
+			}
+			if startedBy != "" {
+				return fmt.Errorf("--started-by requires an org connection and cannot be used with --local")
 			}
 			if org.machine != "" {
 				return fmt.Errorf("--machine works across an org; this machine has not joined one, or --local was given")
@@ -171,6 +178,7 @@ func newListCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().StringVar(&startedBy, "started-by", "", "only list descendants of this agent ID, persistent agent name, or machine in the org")
 	cmd.Flags().BoolVar(&topLevelOnly, "top-level", false, "hide subagents")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "also list idle agents, and offline ones in an org")
 	filter.register(cmd, "only show")

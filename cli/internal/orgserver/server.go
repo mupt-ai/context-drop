@@ -700,7 +700,28 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, q.Page(s.agents(c.org), c.machine))
+	if q.StartedBy == "me" {
+		writeError(w, http.StatusBadRequest, "bad_request", "started_by requires an explicit starter ID or name")
+		return
+	}
+	snapshot := s.agents(c.org)
+	f, err := s.listFleet(c.org, snapshot, func(string) bool { return true }, "", q.StartedBy)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	rows := pool.WithHere(snapshot, q.Selector, c.machine, q.Here)
+	kept := rows[:0]
+	for _, row := range rows {
+		if f.members != nil && !f.members[row.ID] {
+			continue
+		}
+		row.StartedBy = f.direct[row.ID]
+		kept = append(kept, row)
+	}
+	page := q.Page(kept)
+	page.StartedBy = q.StartedBy
+	writeJSON(w, http.StatusOK, page)
 }
 
 // call relays one call to a machine and waits for its result.

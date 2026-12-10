@@ -233,3 +233,123 @@ func (s *Server) claimStarts(org string, list []pool.Agent) bool {
 	}
 	return claimed
 }
+
+// visibleStarter resolves names within the caller's machine grants. An ordinary session can have
+// exited since a recorded start. A persistent name belongs only to its current session.
+func (s *Server) visibleStarter(org, self string, reads func(string) bool) func(string) (string, error) {
+	currentIDs := map[string]string{}
+	selfMachine, _, _ := pool.SplitID(self)
+	return func(id string) (string, error) {
+		if id == self && pool.IsPersistentID(self) {
+			return self, nil
+		}
+		machine, _, full := pool.SplitID(id)
+		if !full {
+			if !pool.ValidMachineName(id) {
+				return "", nil
+			}
+			machine = id
+		}
+		// The caller can name itself even when its grants omit its own virtual machine.
+		canRead := reads(machine)
+		if !canRead && !(pool.IsPersistentID(self) && id == selfMachine) {
+			return "", nil
+		}
+		if !pool.IsAgentAddress(machine) {
+			return id, nil
+		}
+		current, cached := currentIDs[machine]
+		if !cached {
+			resolved, err := s.address(org, machine)
+			if err != nil && err.Code != "not_found" {
+				return "", err
+			}
+			if err == nil && pool.IsPersistentID(resolved) {
+				current = resolved
+			}
+			currentIDs[machine] = current
+		}
+		if (full && current != id) || (!canRead && current != self) {
+			return "", nil
+		}
+		return current, nil
+	}
+}
+
+// fleet contains only edges visible to the caller. A nil members map means an unfiltered list.
+type fleet struct {
+	direct  map[string]string
+	members map[string]bool
+}
+
+// listFleet claims pending starts against the full snapshot. Retained starter records supply
+// edges even after an intermediate session exits, as long as its machine is readable.
+func (s *Server) listFleet(org string, snapshot []pool.Agent, reads func(string) bool, self, filter string) (fleet, error) {
+	s.claimStarts(org, snapshot)
+	records, err := s.store.Starters(org)
+	if err != nil {
+		return fleet{}, err
+	}
+	visible := s.visibleStarter(org, self, reads)
+	f := fleet{direct: map[string]string{}}
+	children := map[string][]string{}
+	add := func(child, parent string, direct bool) error {
+		machine, _, ok := pool.SplitID(child)
+		if !ok || !reads(machine) || pool.IsAgentAddress(parent) {
+			return nil
+		}
+		if pool.IsAgentMachine(machine) {
+			if id, err := visible(child); id == "" || err != nil {
+				return err
+			}
+		}
+		parent, err := visible(parent)
+		if err != nil || parent == "" {
+			return err
+		}
+		if direct {
+			f.direct[child] = parent
+		}
+		if filter != "" {
+			children[parent] = append(children[parent], child)
+		}
+		return nil
+	}
+	for id, by := range records {
+		if err := add(id, by.From, true); err != nil {
+			return fleet{}, err
+		}
+	}
+	if filter == "" {
+		return f, nil
+	}
+	seed, err := visible(filter)
+	if err != nil {
+		return fleet{}, err
+	}
+	f.members = map[string]bool{}
+	if seed == "" {
+		return f, nil
+	}
+	for _, a := range snapshot {
+		if rootMachine, _, ok := pool.SplitID(a.Root); ok && rootMachine == a.Machine && a.Role != pool.RoleMain {
+			if err := add(a.ID, a.Root, false); err != nil {
+				return fleet{}, err
+			}
+		}
+	}
+	f.members[seed] = true
+	queue := []string{seed}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, child := range children[id] {
+			if !f.members[child] {
+				f.members[child] = true
+				queue = append(queue, child)
+			}
+		}
+	}
+	delete(f.members, seed)
+	return f, nil
+}
