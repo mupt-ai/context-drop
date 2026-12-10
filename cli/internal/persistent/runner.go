@@ -254,12 +254,18 @@ func inOrder(record, queue []job) []job {
 // is no longer the persistent agent's to answer. The message is the persistent agent's turn from then on.
 func (r *runner) started(j job) (int, error) {
 	tries := 0
+	r.mu.Lock()
+	host := hostOf(r.token)
+	r.mu.Unlock()
 	err := r.update(func(c *persistent) error {
 		for i := range c.Pending {
 			if c.Pending[i].ID == j.ID {
 				c.Pending[i].Tries++
 				tries = c.Pending[i].Tries
 				c.Turn = j.ID
+				// Its worker calls with this server's credential from here. A server that took it over and lost
+				// it again at once may have written its own since this one's, when they both came up.
+				c.Host = host
 				return nil
 			}
 		}

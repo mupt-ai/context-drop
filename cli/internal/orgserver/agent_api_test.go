@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -409,7 +410,16 @@ func TestAnAppsMessageReachesTheAgentThroughAnyServer(t *testing.T) {
 		server, found, err := o.server.store.Where("acme", persistent.Machine("ops"))
 		return err == nil && found && server == o.server.ID
 	}
-	waitFor(t, "one server to run the persistent agent", func() bool { return hosts(a) != hosts(b) })
+	// Both may start running it at once, and the one that lost it sees so at its next scan of who holds it:
+	// one server holds it, and still does a few scans later, so the other has stopped.
+	waitFor(t, "one server to run the persistent agent", func() bool {
+		was := hosts(a)
+		if was == hosts(b) {
+			return false
+		}
+		time.Sleep(10 * a.server.HostedScan)
+		return hosts(a) == was && hosts(b) != was
+	})
 	for _, via := range []*org{a, b} {
 		app := via.app(t, "acme", "ops", key)
 		code, s := app.send("c-"+via.server.ID, "r1", "hello")
