@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -373,5 +375,103 @@ func TestManagedDirectoryMarker(t *testing.T) {
 	}
 	if _, err := removeCheckout(t.Context(), e, "/unused", marker, true); err == nil {
 		t.Fatal("treated Spotlight marker as a worktree")
+	}
+}
+
+func TestStopExitedMuseWorktree(t *testing.T) {
+	for _, dirty := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dirty=%t", dirty), func(t *testing.T) {
+			f := treeRepo(t)
+			e := f.env()
+			w := f.make(t, WorktreeSpec{Detach: "HEAD"})
+			s := Session{ID: "mu-test", Agent: Muse}
+			r := launchRecord{Session: s.ID, Agent: Muse, PID: 44, Started: time.Now(), At: time.Now(),
+				Mux: MuxTmux, Pane: "%3", RepoRoot: w.root, Worktree: w.Worktree}
+			if err := e.saveLaunch(r); err != nil {
+				t.Fatal(err)
+			}
+			e.Signal = func(pid int, sig syscall.Signal) error {
+				t.Fatalf("unexpected signal %s to %d", sig, pid)
+				return nil
+			}
+			readJournal := func() string {
+				t.Helper()
+				b, err := os.ReadFile(e.launchesPath())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.TrimSpace(string(b))
+			}
+			before := readJournal()
+			opts := StopOptions{RemoveWorktree: true}
+			if dirty {
+				unsaved := filepath.Join(w.Worktree, "unsaved")
+				if err := os.WriteFile(unsaved, []byte("edit"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := Stop(t.Context(), e, s, opts); err == nil || !strings.Contains(err.Error(), "uncommitted changes; worktree kept") || readJournal() != before {
+					t.Fatalf("dirty stop: %v, journal = %s", err, readJournal())
+				}
+				if got, err := os.ReadFile(unsaved); err != nil || string(got) != "edit" {
+					t.Fatalf("dirty file after refusal = %q, %v", got, err)
+				}
+				opts.Force = true
+			}
+			action, err := Stop(t.Context(), e, s, opts)
+			if err != nil || !action.Exited || action.record.PID != r.PID || action.record.Pane != "" {
+				t.Fatalf("stop = %+v, %v", action, err)
+			}
+			if path, err := action.FinishWorktree(t.Context(), e, true, opts.Force); err != nil || path != w.Worktree {
+				t.Fatalf("remove = %q, %v", path, err)
+			}
+			if _, err := os.Stat(w.Worktree); !os.IsNotExist(err) || readJournal() != "[]" {
+				t.Fatalf("after removal: stat = %v, journal = %s", err, readJournal())
+			}
+			for _, cmd := range f.commands {
+				if slices.Contains(cmd, "kill-pane") {
+					t.Fatalf("unexpected pane close: %v", cmd)
+				}
+			}
+		})
+	}
+}
+
+func TestMuseWorktreeNeedsProofOfExit(t *testing.T) {
+	s := Session{ID: "mu-test", Agent: Muse}
+	start := time.Now()
+	r := launchRecord{Session: s.ID, Agent: Muse, PID: 42, Started: start, At: start, Worktree: "/managed/worktree"}
+	for _, tc := range []struct {
+		name    string
+		current Process
+		scanErr error
+		exited  bool
+	}{
+		{name: "still alive", current: Process{PID: 42, Start: start}},
+		{name: "unknown start", current: Process{PID: 42}},
+		{name: "scan failed", scanErr: errors.New("process table unavailable")},
+		{name: "pid reused", current: Process{PID: 42, Start: start.Add(time.Hour)}, exited: true},
+		{name: "gone", exited: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newFakeHost(t).env()
+			// Discovery cached an empty table. Stop must still check the current process.
+			_, _ = e.Procs(t.Context())
+			if err := e.saveLaunch(r); err != nil {
+				t.Fatal(err)
+			}
+			e.Processes = func(context.Context) (map[int]Process, error) {
+				return map[int]Process{tc.current.PID: tc.current}, tc.scanErr
+			}
+			action, err := Stop(t.Context(), e, s, StopOptions{RemoveWorktree: true, Force: true})
+			if (err == nil) != tc.exited || action.Exited != tc.exited || (tc.scanErr != nil && !errors.Is(err, tc.scanErr)) {
+				t.Fatalf("stop = %+v, %v", action, err)
+			}
+			// A live stop can see the same PID-zero listing in its subsequent discovery scan.
+			scan := &Env{Processes: e.Processes}
+			ended, err := (StopAction{record: r}).Ended(t.Context(), scan, Index{Sessions: []Session{s}}, s.ID)
+			if ended != tc.exited || !errors.Is(err, tc.scanErr) {
+				t.Fatalf("ended = %t, %v", ended, err)
+			}
+		})
 	}
 }

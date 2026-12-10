@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -168,44 +169,89 @@ func TestStopRefusesSelfAndStopsOthers(t *testing.T) {
 	}
 }
 
+func (h *coordHost) git(t *testing.T, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", h.repo}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %s: %v", args, out, err)
+	}
+}
+
+func (h *coordHost) addWorktree(t *testing.T) string {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	home, err := filepath.EvalSymlinks(filepath.Dir(os.Getenv("CONTEXT_DROP_HOME")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".context-drop", "worktrees", "repo-test")
+	h.git(t, "init", "-b", "main")
+	h.git(t, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "init")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	h.git(t, "worktree", "add", "-b", "track", path)
+	return path
+}
+
+func writeCoordJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStopSignalsAllTargetsBeforeRemovingWorktree(t *testing.T) {
+	h := newCoordHost(t)
+	path := h.addWorktree(t)
+	start := h.procs[42].Start
+	exited := agents.Session{ID: "pi-exited", Agent: agents.Pi, PID: 44, StartedAt: start, Status: agents.StatusIdle}
+	providers := allProviders
+	allProviders = func() []agents.Provider {
+		return append(providers(), listedProvider{sessions: []agents.Session{exited}})
+	}
+	writeCoordJSON(t, filepath.Join(os.Getenv("CONTEXT_DROP_HOME"), "launched.json"), []map[string]any{{
+		"session": exited.ID, "agent": exited.Agent, "pid": exited.PID, "started": start,
+		"worktree": path, "repo_root": h.repo, "at": start,
+	}})
+	makeEnv := newEnv
+	newEnv = func() (*agents.Env, error) {
+		e, err := makeEnv()
+		if err != nil {
+			return nil, err
+		}
+		run := e.Run
+		e.Run = func(ctx context.Context, stdin []byte, cmd string, args ...string) ([]byte, error) {
+			if cmd == "git" {
+				if slices.Contains(args, "remove") && strings.Join(h.signals, ",") != "terminated 42,terminated 43" {
+					t.Errorf("worktree removal started with signals %v", h.signals)
+				}
+				return exec.CommandContext(ctx, cmd, args...).CombinedOutput()
+			}
+			return run(ctx, stdin, cmd, args...)
+		}
+		return e, nil
+	}
+	results, err := stopAgents(t.Context(), stopOptions{targets: []string{exited.ID, h.a, h.b}, removeWorktree: true, force: true})
+	if err != nil || len(results) != 3 || results[0].WorktreeRemoved != path || !results[1].Stopped || !results[2].Stopped {
+		t.Fatalf("stop results = %+v, %v", results, err)
+	}
+}
+
 func TestStopRetriesWorktreeCleanup(t *testing.T) {
 	for _, mode := range []string{"timeout", "renamed Pi session", "process scan error", "exit during retry", "dirty after exit", "natural exit"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newCoordHost(t)
-			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-			home, err := filepath.EvalSymlinks(filepath.Dir(os.Getenv("CONTEXT_DROP_HOME")))
-			if err != nil {
-				t.Fatal(err)
-			}
-			dir := filepath.Join(home, ".context-drop")
-			path := filepath.Join(dir, "worktrees", "repo-test")
-			git := func(args ...string) {
-				t.Helper()
-				cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", h.repo}, args...)...)
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("git %v: %s: %v", args, out, err)
-				}
-			}
-			git("init", "-b", "main")
-			git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "init")
-			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-				t.Fatal(err)
-			}
-			git("worktree", "add", "-b", "track", path)
+			path := h.addWorktree(t)
+			dir := os.Getenv("CONTEXT_DROP_HOME")
 			journal := filepath.Join(dir, "launched.json")
 			start := h.procs[43].Start
-			writeJSON := func(path string, v any) {
-				t.Helper()
-				b, err := json.Marshal(v)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, b, 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			writeJSON(journal, []map[string]any{{"session": h.b, "pid": 43, "agent": agents.Pi, "started": start,
+			writeCoordJSON(t, journal, []map[string]any{{"session": h.b, "pid": 43, "agent": agents.Pi, "started": start,
 				"mux": "tmux", "pane": "%2", "worktree": path, "repo_root": h.repo, "at": start}})
 			piDir := filepath.Join(dir, "pi")
 			if err := os.Mkdir(piDir, 0700); err != nil {
@@ -236,7 +282,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 					case cmd == "tmux" && args[0] == "kill-pane":
 						closes++ // Closing the pane does not kill this process.
 						if mode == "renamed Pi session" && closes == 1 {
-							writeJSON(filepath.Join(piDir, "43.json"), map[string]any{"pid": 43, "sessionId": "changed",
+							writeCoordJSON(t, filepath.Join(piDir, "43.json"), map[string]any{"pid": 43, "sessionId": "changed",
 								"cwd": path, "status": "idle", "updatedAt": start.UnixMilli()})
 							retry = agents.MakeID(agents.Pi, "changed")
 						}
@@ -318,7 +364,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 				t.Fatalf("checkout still present: %v", err)
 			}
 			// Git agrees the branch is no longer checked out, not just the directory.
-			git("switch", "track")
+			h.git(t, "switch", "track")
 			if b, err := os.ReadFile(journal); err != nil || strings.TrimSpace(string(b)) != "[]" {
 				t.Fatalf("completed record still in journal: %s, %v", b, err)
 			}

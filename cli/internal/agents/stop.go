@@ -91,6 +91,29 @@ type launchClaim struct {
 	cleanup  launchRecord // A worktree record without pane-closing authority.
 }
 
+// Muse can keep listing the session with PID zero after the recorded process exits.
+func (r launchRecord) listsMuseWithoutPID(s Session) bool {
+	return s.Agent == Muse && s.PID == 0 && r.Agent == Muse && r.Session != "" && r.Session == s.ID &&
+		r.Worktree != "" && r.PID > 0
+}
+
+func (r launchRecord) processExited(procs map[int]Process) bool {
+	p, alive := procs[r.PID]
+	return !alive || (!r.Started.IsZero() && !p.Start.IsZero() && !p.Start.Equal(r.Started))
+}
+
+func (r launchRecord) matchesExited(ctx context.Context, e *Env, s Session, proc Process) (bool, error) {
+	if r.listsMuseWithoutPID(s) {
+		procs, err := e.FreshProcs(ctx)
+		if err != nil {
+			return false, fmt.Errorf("cannot check process %d: %w", r.PID, err)
+		}
+		return r.processExited(procs), nil
+	}
+	return s.PID > 0 && r.Session != "" && r.Session == s.ID && r.Agent == s.Agent &&
+		r.PID == s.PID && !r.Started.IsZero() && r.Started.Equal(proc.Start), nil
+}
+
 // takeLaunch atomically claims the pane but keeps worktree ownership on disk.
 // A failed journal read/write must never be mistaken for a missing record.
 func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc Process, alive bool) (claim launchClaim, ok bool, err error) {
@@ -107,14 +130,17 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 	err = updateJSON(e.launchesPath(), &records, func() (bool, error) {
 		for i, r := range records {
 			if !alive && r.Worktree != "" {
-				// Only a session already resolved by the caller can claim an exited
-				// worktree. An exact process identity is required; never use a pane
-				// or cwd to late-bind a record once the process has exited.
-				if !opts.RemoveWorktree || s.PID <= 0 || r.Session == "" || r.Session != s.ID || r.Agent != s.Agent ||
-					r.PID != s.PID || r.Started.IsZero() || !r.Started.Equal(proc.Start) {
+				if !opts.RemoveWorktree {
 					continue
 				}
-			} else if !alive && opts.RemoveWorktree && s.PID > 0 {
+				match, err := r.matchesExited(ctx, e, s, proc)
+				if err != nil {
+					return false, err
+				}
+				if !match {
+					continue
+				}
+			} else if !alive && opts.RemoveWorktree && (s.PID > 0 || s.Agent == Muse) {
 				continue // Do not close a pane based on a dead process with no worktree to clean up.
 			} else if r.Session == "" { // Pending: cwd alone would let a different pane claim ownership.
 				if r.Worktree == "" || r.Agent != s.Agent || !alive || s.Cwd == "" {
@@ -157,8 +183,8 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 			}
 			// Clear Mux as well, so even an older cdrop cannot target this pane.
 			claim.cleanup.Mux, claim.cleanup.Pane, claim.cleanup.Scope = "", "", ""
-			claim.cleanup.Session, claim.cleanup.PID = s.ID, s.PID
 			if alive {
+				claim.cleanup.Session, claim.cleanup.PID = s.ID, s.PID
 				claim.cleanup.Started = proc.Start
 			}
 			records[i] = claim.cleanup
@@ -206,10 +232,10 @@ type StopAction struct {
 // worktrees: Pi can change IDs without exiting, and discovery can miss a
 // session if it could not read the process table.
 func (a StopAction) Ended(ctx context.Context, scan *Env, idx Index, id string) (bool, error) {
-	if _, err := idx.Resolve(id); !errors.Is(err, ErrNotFound) {
+	r := a.record
+	if s, err := idx.Resolve(id); !errors.Is(err, ErrNotFound) && !r.listsMuseWithoutPID(s) {
 		return false, nil
 	}
-	r := a.record
 	if r.Worktree == "" || r.PID <= 0 {
 		return true, nil
 	}
@@ -217,8 +243,7 @@ func (a StopAction) Ended(ctx context.Context, scan *Env, idx Index, id string) 
 	if err != nil {
 		return false, err
 	}
-	p, alive := procs[r.PID]
-	return !alive || (!r.Started.IsZero() && !p.Start.IsZero() && !p.Start.Equal(r.Started)), nil
+	return r.processExited(procs), nil
 }
 
 // FinishWorktree drops the cleanup record after an observed exit. If requested,

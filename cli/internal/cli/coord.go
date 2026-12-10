@@ -173,15 +173,17 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			continue
 		}
 		results[i].How = action.How
+		waiting[i] = action
+	}
+	// Issue every local stop before worktree removal or waiting for a process.
+	deadline := time.Now().Add(o.timeout)
+	for i, action := range waiting {
 		if action.Exited {
 			results[i].Stopped = true
 			results[i].FinishWorktree(ctx, env, action, o.removeWorktree, o.force)
-			continue
+			delete(waiting, i)
 		}
-		waiting[i] = action
 	}
-	// Every local target is stopped first, then they are waited for together.
-	deadline := time.Now().Add(o.timeout)
 	for len(waiting) > 0 {
 		scan, _, idx, err := discover(ctx)
 		if err == nil {
