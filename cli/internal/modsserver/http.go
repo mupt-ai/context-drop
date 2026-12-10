@@ -181,7 +181,7 @@ func (h *handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	g, ok := mods.VerifyGrant(h.svc.Secret, tok, time.Now())
-	if !ok || g.Org != r.PathValue("org") || !h.svc.IsCallLive(g.CallID) {
+	if !ok || g.Org != r.PathValue("org") || !h.svc.IsCallLive(g.CallID) || (h.svc.InstanceID != "" && g.InstanceID != h.svc.InstanceID) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid, expired, or ended mod token")
 		return
 	}

@@ -214,7 +214,7 @@ func TestDirectKVEnforcesSignedTokenAndCapability(t *testing.T) {
 	// Valid token for a live call with kv capability succeeds.
 	const liveCallID = "call-live-1"
 	svc.registerCall(liveCallID, liveCall{expires: time.Now().Add(time.Minute)})
-	goodTok, err := mods.SignGrant(secret, mods.Grant{CallID: liveCallID, Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(time.Minute))
+	goodTok, err := mods.SignGrant(secret, mods.Grant{CallID: liveCallID, InstanceID: svc.InstanceID, Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,13 +228,13 @@ func TestDirectKVEnforcesSignedTokenAndCapability(t *testing.T) {
 	}
 
 	// Token lacking kv capability is rejected with 403.
-	noKVTok, _ := mods.SignGrant(secret, mods.Grant{CallID: liveCallID, Org: "acme", Mod: "lock", Can: map[string]bool{"list": true}}, time.Now().Add(time.Minute))
+	noKVTok, _ := mods.SignGrant(secret, mods.Grant{CallID: liveCallID, InstanceID: svc.InstanceID, Org: "acme", Mod: "lock", Can: map[string]bool{"list": true}}, time.Now().Add(time.Minute))
 	if rec := postKV("acme", noKVTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("kv without capability = %d, want 403", rec.Code)
 	}
 
 	// Expired token is rejected with 401.
-	expTok, _ := mods.SignGrant(secret, mods.Grant{CallID: liveCallID, Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(-time.Second))
+	expTok, _ := mods.SignGrant(secret, mods.Grant{CallID: liveCallID, InstanceID: svc.InstanceID, Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(-time.Second))
 	if rec := postKV("acme", expTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expired kv token = %d, want 401", rec.Code)
 	}
@@ -352,5 +352,115 @@ func TestStoreMigrateFromLegacyCoreDBIsOneTimeAndComplete(t *testing.T) {
 	}
 	if n, err := freshModsStore.MigrateFrom(ctx, emptyCoreDB); err != nil || n != 0 {
 		t.Fatalf("MigrateFrom empty core DB = %d, %v; want 0, nil", n, err)
+	}
+}
+
+func TestHeartbeatRetriesFailClosedAndShutdownStoppedRetry(t *testing.T) {
+	if _, err := exec.LookPath("deno"); err != nil {
+		t.Skip("deno is not installed")
+	}
+	rt, err := NewRuntime("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+
+	const secret = "hb-secret"
+	simpleMod := `import { mod } from "@contextdrop/mod"
+export default mod({ name: "ping", description: "returns ok", run() { return "ok" } })`
+
+	// 1. First pre-call heartbeat returns 500, second returns 204 -> call retries and succeeds.
+	//    Revoke also returns 500 once then 204 -> retries and succeeds.
+	//    Shutdown stopped heartbeat returns 500 once then 204 -> retries and succeeds.
+	var liveBeats, stopBeats, revokes atomic.Int32
+	orgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/mods/heartbeat":
+			var in struct {
+				InstanceID string `json:"instance_id"`
+				Stopped    bool   `json:"stopped"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if in.Stopped {
+				if stopBeats.Add(1) == 1 {
+					http.Error(w, "temporary failure", http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if liveBeats.Add(1) == 1 {
+				http.Error(w, "temporary failure", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case "/v1/mods/revoke":
+			if revokes.Add(1) == 1 {
+				http.Error(w, "temporary failure", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(orgSrv.Close)
+
+	store, err := OpenStore(openTestDB(t, "hb-ok.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Put("acme", mods.Meta{Name: "ping", Description: "returns ok"}, simpleMod, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, rt, orgSrv.URL, "", secret, nil)
+	svc.Timeout = 20 * time.Second
+
+	out, err := svc.Call(t.Context(), "acme", "ping", nil, mods.Caller{Kind: "machine", Machine: "laptop"}, 0)
+	if err != nil || string(out) != `"ok"` {
+		t.Fatalf("Call with 500->204 heartbeat = %s, %v; want \"ok\", nil", out, err)
+	}
+	if liveBeats.Load() != 2 {
+		t.Fatalf("live heartbeat attempts = %d, want 2 (500 then 204)", liveBeats.Load())
+	}
+	if revokes.Load() != 2 {
+		t.Fatalf("revoke attempts = %d, want 2 (500 then 204)", revokes.Load())
+	}
+
+	svc.Shutdown(t.Context())
+	if stopBeats.Load() != 2 {
+		t.Fatalf("stopped heartbeat attempts on Shutdown = %d, want 2 (500 then 204)", stopBeats.Load())
+	}
+
+	// 2. Heartbeat always returns 500 -> Call fails closed with unavailable and never starts Deno.
+	var alwaysFailBeats atomic.Int32
+	brokenOrg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/mods/heartbeat" {
+			alwaysFailBeats.Add(1)
+		}
+		http.Error(w, "org db unavailable", http.StatusInternalServerError)
+	}))
+	t.Cleanup(brokenOrg.Close)
+
+	store2, err := OpenStore(openTestDB(t, "hb-fail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store2.Put("acme", mods.Meta{Name: "ping", Description: "returns ok"}, simpleMod, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	// Pass a nil Runtime: if CallWithAPIBase tried to launch Deno it would panic.
+	svc2 := NewService(store2, nil, brokenOrg.URL, "", secret, nil)
+	_, err = svc2.Call(t.Context(), "acme", "ping", nil, mods.Caller{Kind: "machine", Machine: "laptop"}, 0)
+	var me *mods.Error
+	if !errors.As(err, &me) || me.Code != "unavailable" || !strings.Contains(me.Message, "heartbeat") {
+		t.Fatalf("Call with always-500 heartbeat = %v, want unavailable heartbeat error", err)
+	}
+	if alwaysFailBeats.Load() != controlRetries {
+		t.Fatalf("always-500 heartbeat attempts = %d, want %d", alwaysFailBeats.Load(), controlRetries)
+	}
+	usage, err := store2.Usage("acme")
+	if err != nil || usage["ping"].Calls != 0 {
+		t.Fatalf("mod call count after failed pre-call heartbeat = %+v, %v; want 0 (Deno never started)", usage["ping"], err)
 	}
 }
