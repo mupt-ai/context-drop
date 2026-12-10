@@ -1,9 +1,12 @@
 package persistent
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/extensions"
 )
 
 // What the model is told of each tool, which the worker is sent with every message. Reading changes
@@ -27,9 +30,6 @@ func number(desc string) map[string]any { return map[string]any{"type": "number"
 var (
 	paneID  = text("The exact machine/session ID of a live terminal agent from list_agents")
 	agentID = text("The agent's ID, like laptop/cc-1234abcd or agent-ops")
-	slackTo = text("A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person")
-	thread  = text("The ts of the thread; needs a channel ID")
-	issue   = text("The issue, like ENG-123")
 )
 
 // toolDefs are the tools a persistent agent may have, by name.
@@ -120,18 +120,6 @@ var toolDefs = map[string]toolSpec{
 			"subject":  text("Squash commit title"),
 			"body":     text("Squash commit message"),
 		})},
-	"message_slack": {Name: "message_slack", Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
-		"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
-		"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
-		"post only where you were let: the channels you were given or your own bot was invited to, conversations " +
-		"people messaged you in, and DMs with the people you may message.",
-		Schema: object([]string{"to", "text"}, map[string]any{"to": slackTo, "text": text("The message, in Slack's mrkdwn"), "thread": thread})},
-	"read_slack": {Name: "read_slack", Description: "Read messages from the org's Slack, oldest first: a channel, a DM, or one thread. A channel " +
-		"message nobody addressed to you reaches you only where your own bot was invited (with none, where the org lets agents " +
-		"overhear: Slack's auto mode) and when it looked like your business; read the rest here when it matters. You read " +
-		"the channels you were given or your bot was invited to.",
-		Schema: object([]string{"channel"}, map[string]any{"channel": text("A channel ID, #channel, or @person for the app's DM with them"), "thread": thread,
-			"limit": number("How many messages, newest kept (default 30)")})},
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +
 		"blocked, offline), when it was last active, its folder, its name, and who started it when known.",
 		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it"),
@@ -183,10 +171,6 @@ var toolDefs = map[string]toolSpec{
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "remove_worktree": map[string]any{"type": "boolean", "description": "Remove its recorded worktree after stopping. If dirty, refuse to stop unless force is set."}, "force": map[string]any{"type": "boolean", "description": "Stop it even while it is working or blocked; with remove_worktree, discard uncommitted changes"}})},
 	"agent_messages": {Name: "agent_messages", Description: "What the org's agents said to each other: their latest messages and questions, or the ones that match a search.",
 		Schema: object(nil, map[string]any{"query": text("Only messages that say this, or that this agent sent or got"), "limit": number("At most this many (default 20, up to 50)")})},
-	"message_linear": {Name: "message_linear", Description: "Comment on a Linear issue, if the org connected Linear. Later comments on it come back to you.",
-		Schema: object([]string{"issue", "text"}, map[string]any{"issue": issue, "text": text("The comment")})},
-	"read_linear": {Name: "read_linear", Description: "Read a Linear issue and its latest comments, oldest first, if the org connected Linear.",
-		Schema: object([]string{"issue"}, map[string]any{"issue": issue, "limit": number("How many comments (default 20)")})},
 	appTool: {Name: appTool, Description: "Answer the app whose message you are working on now, in its conversation. It takes only the text: " +
 		"the server knows which app and conversation the message came from, and this reaches no other. An app hears nothing else you write. " +
 		"It fails when the message you are working on is not from an app.",
@@ -196,16 +180,38 @@ var toolDefs = map[string]toolSpec{
 		Schema: object([]string{"name"}, map[string]any{"name": text("The mod's name"), "input": map[string]any{"type": "object", "description": "The mod's input"}})},
 }
 
-// safeToRepeat are the tools that change nothing, so a call cut off by a restart is made again.
-var safeToRepeat = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "read_slack", "list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
+// safeToRepeat are the core tools that change nothing, so a call cut off by a restart is made again.
+// Extension tools declare their own Safe flag in their Manifest.
+var safeToRepeat = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 
-// toolsFor are the tools the model is told of, for a persistent agent with these.
-func toolsFor(names []string) []toolSpec {
+// toolsFor returns the tool specs the model is told of, combining core tools with registry-provided
+// extension tools for org.
+func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSpec {
+	extSpecs := map[string]toolSpec{}
+	if e != nil && e.host != nil {
+		for _, rt := range e.host.ExtensionTools(ctx, org, extensions.AudiencePersistent) {
+			schema := map[string]any{}
+			if len(rt.Tool.InputSchema) > 0 {
+				_ = json.Unmarshal(rt.Tool.InputSchema, &schema)
+			}
+			if len(schema) == 0 {
+				schema = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			extSpecs[rt.Tool.Name] = toolSpec{
+				Name:        rt.Tool.Name,
+				Description: rt.Tool.Description,
+				Schema:      schema,
+				Safe:        rt.Tool.Safe,
+			}
+		}
+	}
 	out := make([]toolSpec, 0, len(names))
 	for _, n := range names {
-		if d, ok := toolDefs[n]; ok {
+		if d, ok := extSpecs[n]; ok {
+			out = append(out, d)
+		} else if d, ok := toolDefs[n]; ok {
 			d.Safe = isSafe(n)
 			out = append(out, d)
 		} else if slices.Contains(sandboxTools, n) {

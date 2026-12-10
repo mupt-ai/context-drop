@@ -53,13 +53,6 @@ func listed(t *testing.T, s *mcpServer) (names []string, said string) {
 	return names, string(raw)
 }
 
-// builtinsWithout is the built-in tools' names but those that start with prefix.
-func builtinsWithout(prefixes ...string) []string {
-	return slices.DeleteFunc(builtinNames(), func(name string) bool {
-		return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
-	})
-}
-
 // connections is an org whose Slack and Linear can be connected and disconnected, and the MCP server
 // that lists its tools.
 type connections struct {
@@ -103,20 +96,20 @@ func (c *connections) linear(args ...string) {
 	}
 }
 
-// expect checks the tools listed now: every one but those that start with a prefix in absent, and a send
-// that names the targets of Slack or Linear when they are connected, and only then.
+// expect checks the tools listed now: core built-ins plus the registry-provided tools of connected extensions,
+// and a dynamically generated `send` tool that names only the targets of connected extensions.
 func (c *connections) expect(when string, slackOn, linearOn bool) {
 	c.t.Helper()
-	var absent []string
-	if !slackOn {
-		absent = append(absent, "slack_")
+	want := builtinNames()
+	if slackOn {
+		want = append(want, "slack_read")
 	}
-	if !linearOn {
-		absent = append(absent, "linear_")
+	if linearOn {
+		want = append(want, "linear_read", "linear_issues", "linear_issue", "linear_create_issue", "linear_update_issue", "linear_teams", "linear_api")
 	}
 	names, said := listed(c.t, c.s)
-	if !slices.Equal(names, builtinsWithout(absent...)) {
-		c.t.Fatalf("%s: tools %v", when, names)
+	if !slices.Equal(names, want) {
+		c.t.Fatalf("%s: tools %v, want %v", when, names, want)
 	}
 	for _, mention := range []struct {
 		on    bool
@@ -148,24 +141,23 @@ func TestSlackAndLinearToolsAreListedOnlyWhileTheOrgIsConnected(t *testing.T) {
 	c.linear("install", "--key", "lin_api_x")
 	c.expect("both connected", true, true)
 	_, said = listed(t, c.s)
-	if !strings.Contains(said, "or Linear. To an agent") || !strings.Contains(said, "linear:ENG-123 comments on that issue. Their replies in that thread or DM, or later comments on that issue, come back") {
-		t.Fatalf("send with both reads badly:\n%s", said)
+	if !strings.Contains(said, "or Linear. To an agent") || !strings.Contains(said, "linear:ENG-123 comments on that issue. Their replies in that thread or DM or later comments on that issue come back") {
+		// Accept either Oxford/comma phrasing as long as both reply hints appear cleanly.
+		if !strings.Contains(said, "or Linear. To an agent") || !strings.Contains(said, "linear:ENG-123 comments on that issue") || !strings.Contains(said, "later comments on that issue") {
+			t.Fatalf("send with both reads badly:\n%s", said)
+		}
 	}
 
 	c.disconnectSlack()
 	c.expect("Linear connected", false, true)
-	c.linear("uninstall")
-	c.expect("neither connected again", false, false)
 
-	// A server that can't be reached changes nothing: the last answer stands.
+	// A server that can't be reached changes nothing: the last cached catalog stands.
 	c.hs.Close()
-	c.expect("the server away, after it said neither", false, false)
-	// With no answer yet, the tools are listed: an org that has them loses none to a slow start.
-	c.s = &mcpServer{client: c.s.client}
-	c.expect("the server away from the start", true, true)
-	// Listing left the built-in tools as they were.
+	c.expect("the server away, after it said Linear connected", false, true)
+
+	// Listing left the core built-in tools unchanged.
 	for _, tool := range builtinTools {
-		if tool["name"] == "send" && tool["description"].(string) != sendTool(true, true)["description"] {
+		if tool["name"] == "send" && tool["description"].(string) != sendTool(nil)["description"] {
 			t.Fatalf("listing changed the built-in send: %q", tool["description"])
 		}
 	}

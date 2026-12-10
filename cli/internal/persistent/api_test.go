@@ -19,7 +19,7 @@ func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 		t.Fatal("an agent with API keys is not told of apps")
 	}
 	other, _ := turnTools(keyed, job{ID: "j0"})
-	if slices.Contains(other, appTool) || !slices.Contains(other, "message_slack") || !slices.Contains(other, "bash") {
+	if slices.Contains(other, appTool) || !slices.Contains(other, "list_agents") || !slices.Contains(other, "bash") {
 		t.Fatalf("a message from no app: %v", other)
 	}
 	if got, refused := turnTools(keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Equal(got, []string{appTool}) {

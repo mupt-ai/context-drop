@@ -145,7 +145,7 @@ func (r SendRequest) PeopleTarget() string {
 	return r.Slack
 }
 
-var scheme = regexp.MustCompile(`^[a-z][a-z0-9]*:`)
+var scheme = regexp.MustCompile(`^[a-z][a-z0-9-]*:`)
 
 // IsPeopleTarget reports whether a send target names people through an extension rather than an
 // agent: "#channel", "@person", or "scheme:…" such as "slack:C1/TS" or "linear:ENG-123".

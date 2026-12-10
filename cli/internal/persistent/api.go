@@ -163,10 +163,10 @@ func (c persistent) turnJob() *job {
 }
 
 // turnTools are the tools a persistent agent has for one message: for an app's, message_app alone, when it
-// was not taken away; for any other, all it was given but message_app. refused says why an app's message is
-// not answered at all.
-func turnTools(c persistent, j job) (names []string, refused string) {
-	all := c.tools()
+// was not taken away; for any other, all it was given (including connected extension tools) but message_app.
+// refused says why an app's message is not answered at all.
+func (e *Ext) turnTools(ctx context.Context, org string, c persistent, j job) (names []string, refused string) {
+	all := e.agentTools(ctx, org, c)
 	if j.API == nil {
 		return slices.DeleteFunc(all, func(t string) bool { return t == appTool }), ""
 	}
@@ -174,6 +174,11 @@ func turnTools(c persistent, j job) (names []string, refused string) {
 		return nil, "the API key this message came with was revoked"
 	}
 	return slices.DeleteFunc(all, func(t string) bool { return t != appTool }), ""
+}
+
+func turnTools(c persistent, j job) (names []string, refused string) {
+	var e *Ext
+	return e.turnTools(context.Background(), "", c, j)
 }
 
 // mayCallNow refuses a tool call the message the persistent agent is working on does not allow. turn is the

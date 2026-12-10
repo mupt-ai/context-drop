@@ -259,7 +259,7 @@ func (e *Ext) Listeners(org string, from extensions.Sender) []extensions.Listene
 	for _, n := range names {
 		c := st.Agents[n]
 		switch {
-		case strings.TrimSpace(c.Prompt) == "", !c.has("read_slack"):
+		case strings.TrimSpace(c.Prompt) == "", !e.agentHas(context.Background(), org, *c, "read_slack"):
 		case from.Invited == "" && !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
 		case c.People == PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
 		default:
@@ -322,7 +322,7 @@ func (e *Ext) MayReach(org, machine string, r extensions.Reach) error {
 		tool = "read_slack"
 	}
 	switch {
-	case !c.has(tool):
+	case !e.agentHas(context.Background(), org, c, tool):
 		return fmt.Errorf("%s was not given %s", name, tool)
 	case slices.Contains(c.Channels, All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
 		return nil

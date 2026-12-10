@@ -143,7 +143,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions
 		return
 	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: Tools, SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: e.allTools(r.Context(), c.Org), SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a))
 	}

@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
@@ -56,13 +59,20 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 	"here; mods lists them. Use an existing mod if it would make coordination easier. If none fits and a new mod would help, " +
 	"suggest it to your user and write it with them. Ask before you run `cdrop deploy`: a deploy reaches the whole org."
 
+// extensionCatalog is the org server's registry-driven list of connected extensions' tools and send targets.
+type extensionCatalog struct {
+	Tools        []extensions.RegisteredTool `json:"tools"`
+	SendTargets  []extensions.SendTargetInfo `json:"send_targets"`
+	AllToolNames []string                    `json:"all_tool_names"`
+}
+
 type mcpServer struct {
 	client pool.Client
 	agent  string // the agent this server runs under, when there is one
 	mu     sync.Mutex
 	out    io.Writer
-	// slack and linear are the server's last answer on whether the org has connected each; nil before the first.
-	slack, linear atomic.Pointer[bool]
+	// extCatalog is the server's last answer on the org's connected extensions' tools and send targets; nil before the first.
+	extCatalog atomic.Pointer[extensionCatalog]
 	// What the agent has yet to hear about the org's mods (see modsNote).
 	modsMu   sync.Mutex
 	modsNow  []mods.Summary          // the org's mods when last looked
@@ -104,58 +114,7 @@ var builtinTools = []map[string]any{
 			"last":  map[string]any{"type": "number", "description": "only the last N messages, with the tool calls among and after them"},
 			"all":   map[string]any{"type": "boolean", "description": "every run, not just the current one"},
 			"after": map[string]any{"type": "string", "description": "only entries newer than this cursor"}}}},
-	sendTool(true, true),
-	{"name": "linear_read", "description": "Read a Linear issue's latest comments, oldest first.",
-		"inputSchema": map[string]any{"type": "object", "required": []string{"target"}, "properties": map[string]any{
-			"target": map[string]any{"type": "string", "description": "linear:ENG-123"},
-			"limit":  map[string]any{"type": "integer", "description": "at most this many comments (up to 100)"}}}},
-	{"name": "linear_issues", "description": "List or search issues in the org's Linear workspace, latest change first. Every filter is optional and takes names, not IDs.",
-		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
-			"query":    map[string]any{"type": "string", "description": "words in the title or description"},
-			"team":     map[string]any{"type": "string", "description": "team key or name, like ENG"},
-			"assignee": map[string]any{"type": "string", "description": "\"me\", a person's name or email, or \"none\""},
-			"state":    map[string]any{"type": "string", "description": "a state's name (In Progress) or type (backlog, unstarted, started, completed, canceled)"},
-			"label":    map[string]any{"type": "string", "description": "a label's name"},
-			"project":  map[string]any{"type": "string", "description": "a project's name"},
-			"limit":    map[string]any{"type": "integer", "description": "at most this many (default 25, up to 100)"}}}},
-	{"name": "linear_issue", "description": "Get one Linear issue with its description, state, assignee, labels and parent. Its comments are in linear_read.",
-		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
-			"id": map[string]any{"type": "string", "description": "ENG-123"}}}},
-	{"name": "linear_create_issue", "description": "Create a Linear issue. Use linear_teams for the team keys and state names.",
-		"inputSchema": map[string]any{"type": "object", "required": []string{"team", "title"}, "properties": map[string]any{
-			"team":        map[string]any{"type": "string", "description": "team key or name, like ENG"},
-			"title":       map[string]any{"type": "string"},
-			"description": map[string]any{"type": "string", "description": "Markdown"},
-			"assignee":    map[string]any{"type": "string", "description": "\"me\", or a person's name or email"},
-			"state":       map[string]any{"type": "string", "description": "a state's name, like Todo"},
-			"labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "label names"},
-			"project":     map[string]any{"type": "string", "description": "a project's name"},
-			"priority":    map[string]any{"type": "integer", "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low"},
-			"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"}}}},
-	{"name": "linear_update_issue", "description": "Change a Linear issue: send only what changes. To comment, use send with linear:ENG-123.",
-		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
-			"id":          map[string]any{"type": "string", "description": "ENG-123"},
-			"title":       map[string]any{"type": "string"},
-			"description": map[string]any{"type": "string", "description": "Markdown; replaces the description"},
-			"assignee":    map[string]any{"type": "string", "description": "\"me\", a person's name or email, or \"none\" to unassign"},
-			"state":       map[string]any{"type": "string", "description": "a state's name, like Done"},
-			"labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "label names; replaces the issue's labels"},
-			"project":     map[string]any{"type": "string", "description": "a project's name, or \"none\""},
-			"priority":    map[string]any{"type": "integer", "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low"},
-			"parent":      map[string]any{"type": "string", "description": "a parent issue, like ENG-100"}}}},
-	{"name": "linear_teams", "description": "List the Linear workspace's teams with their keys and workflow state names.",
-		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
-	{"name": "linear_api", "description": "Run any GraphQL query or mutation on the org's Linear workspace (https://api.linear.app/graphql) for what the other linear tools don't cover: " +
-		"projects, cycles, labels, users, milestones, relations, attachments, deleting or archiving. Comments go through send. " +
-		"For example `query { projects(first: 20) { nodes { name state } } }`.",
-		"inputSchema": map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{
-			"query":     map[string]any{"type": "string", "description": "a GraphQL query or mutation"},
-			"variables": map[string]any{"type": "object", "description": "its variables"}}}},
-	{"name": "slack_read", "description": "Read messages from the org's Slack, oldest first: a channel, your DM with a person, or a thread. Channel messages that nobody addressed to you are never pushed to you; read them here when they matter to your work.",
-		"inputSchema": map[string]any{"type": "object", "required": []string{"target"}, "properties": map[string]any{
-			"target": map[string]any{"type": "string", "description": "#channel, @person, or slack:CHANNEL/TS for a thread"},
-			"limit":  map[string]any{"type": "number", "description": "at most this many messages (default 50)"},
-			"oldest": map[string]any{"type": "string", "description": "only messages after this Slack timestamp"}}}},
+	sendTool(nil),
 	{"name": "ask", "description": "Ask an agent a question and get the answer from a copy of it; the agent itself is not interrupted and never sees the question. Use it for what the agent knows or has done; use send for anything it must agree to or act on.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "question"}, "properties": map[string]any{
 			"id":       map[string]any{"type": "string", "description": "agent ID, like laptop/cc-1a2b3c4d or agent-ops"},
@@ -191,40 +150,89 @@ var builtinTools = []map[string]any{
 			"ttl":  map[string]any{"type": "string", "description": "how long the link lasts, like 1h or 24h (default: the configured one)"}}}},
 }
 
-// sendTool is the send tool for an org with or without Slack and Linear connected, which are the only
-// places it can reach people: it advertises the targets of those the org has.
-func sendTool(slack, linear bool) map[string]any {
+// sendTool builds the `send` MCP tool dynamically from the org's connected send-capable extensions.
+func sendTool(targets []extensions.SendTargetInfo) map[string]any {
 	about := "Send a message to an agent"
 	id := "agent ID, like laptop/cc-1a2b3c4d or agent-ops"
 	text := "the whole message"
-	if slack || linear {
-		var places []string
-		if slack {
-			places = append(places, "Slack")
+	if len(targets) > 0 {
+		var places, usages, idHints, replyHints, formats []string
+		for _, t := range targets {
+			place := firstNonEmptyString(t.Title, t.Name)
+			if t.SendWording != nil && t.SendWording.Place != "" {
+				place = t.SendWording.Place
+			}
+			places = append(places, place)
+
+			var usage, hint, reply, format string
+			if t.SendWording != nil {
+				usage = t.SendWording.Usage
+				hint = t.SendWording.TargetHint
+				reply = t.SendWording.ReplyHint
+				format = t.SendWording.Format
+			}
+			if usage == "" || hint == "" {
+				var exs []string
+				for _, ts := range t.Targets {
+					if ts.Example != "" {
+						exs = append(exs, ts.Example)
+					} else if ts.Prefix != "" {
+						exs = append(exs, ts.Prefix+"...")
+					}
+				}
+				exList := series(exs, "or")
+				if usage == "" && exList != "" {
+					usage = "on " + place + ", use " + exList
+				}
+				if hint == "" && exList != "" {
+					hint = "people on " + place + ": " + exList
+				}
+			}
+			if usage != "" {
+				usages = append(usages, usage)
+			}
+			if hint != "" {
+				idHints = append(idHints, hint)
+			}
+			if reply != "" {
+				replyHints = append(replyHints, reply)
+			}
+			if format != "" {
+				formats = append(formats, format)
+			}
 		}
-		if linear {
-			places = append(places, "Linear")
-		}
-		about += ", or to people on the org's " + strings.Join(places, " or ")
-	}
-	about += ". To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user."
-	if slack || linear {
+		about += ", or to people on the org's " + series(places, "or")
+		about += ". To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user."
 		about += "\n\n"
-		switch {
-		case slack && linear:
-			about += "To people on Slack, use #channel, @person (their DM), or slack:CHANNEL/TS (a thread); on Linear, linear:ENG-123 comments on that issue. Their replies in that thread or DM, or later comments on that issue, come back"
-			id += "; people on Slack: #channel, @person, or slack:CHANNEL/TS; or a Linear issue: linear:ENG-123"
-			text += " (Slack mrkdwn or Linear Markdown for people)"
-		case slack:
-			about += "To people on Slack, use #channel, @person (their DM), or slack:CHANNEL/TS (a thread). Their replies in that thread or DM come back"
-			id += "; or people on Slack: #channel, @person, or slack:CHANNEL/TS"
-			text += " (Slack mrkdwn for people)"
-		default:
-			about += "To people on Linear, linear:ENG-123 comments on that issue. Later comments on that issue come back"
-			id += "; or a Linear issue: linear:ENG-123"
-			text += " (Linear Markdown for people)"
+		if len(usages) > 0 {
+			u := strings.Join(usages, "; ")
+			if len(u) > 0 {
+				u = strings.ToUpper(u[:1]) + u[1:]
+			}
+			about += u + ". "
+		}
+		if len(replyHints) > 0 {
+			r := series(replyHints, "or")
+			if len(r) > 0 {
+				r = strings.ToUpper(r[:1]) + r[1:]
+			}
+			about += r + " come back"
+		} else {
+			about += "Replies come back"
 		}
 		about += " to you as your next prompt, so you do not need to wait or poll. Decide for yourself when a person is needed: a decision or approval only they can give, access or information no agent has, being stuck after trying, or reporting something they asked for. Don't message people for what you can find out or decide yourself."
+		if len(idHints) > 0 {
+			if len(idHints) == 1 {
+				id += "; or " + idHints[0]
+			} else {
+				id += "; " + strings.Join(idHints[:len(idHints)-1], "; ") + "; or " + idHints[len(idHints)-1]
+			}
+		}
+		if len(formats) > 0 {
+			text += " (" + series(formats, "or") + " for people)"
+		}
+	} else {
+		about += ". To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user."
 	}
 	return map[string]any{"name": "send", "description": about + " " + pool.DefaultStyle,
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "text"}, "properties": map[string]any{
@@ -260,59 +268,64 @@ func withStyle(tools []map[string]any, style string) []map[string]any {
 	return tools
 }
 
-// withIntegrations is the built-in tools as an org has them with or without Slack and Linear connected:
-// the tools named for one (slack_*, linear_*) only while it is, and a send that names the targets of
-// those that are.
-func withIntegrations(tools []map[string]any, slack, linear bool) []map[string]any {
-	var kept []map[string]any
-	for _, tool := range tools {
-		name, _ := tool["name"].(string)
-		switch {
-		case strings.HasPrefix(name, "slack_") && !slack, strings.HasPrefix(name, "linear_") && !linear:
-			continue
-		case name == "send":
-			tool = sendTool(slack, linear)
+// fetchCatalog asks the org server's extension registry for active agent tools and connected send targets.
+// When the server cannot be reached, the last known catalog stands so transient hiccups drop no tools.
+func (s *mcpServer) fetchCatalog(ctx context.Context) (extensionCatalog, bool) {
+	var cat extensionCatalog
+	err := s.client.Post(ctx, "extensions/catalog", map[string]string{"audience": string(extensions.AudienceAgents)}, &cat)
+	if err != nil {
+		if errors.Is(err, pool.ErrUnsupported) {
+			empty := extensionCatalog{}
+			s.extCatalog.Store(&empty)
+			return empty, true
 		}
-		kept = append(kept, tool)
-	}
-	return kept
-}
-
-// connected reports whether the org has connected an extension, "slack" or "linear", and whether the
-// server said so now. A server with no such extension answers that it has no such call: not connected.
-// When it can't be asked, the answer is the last one; with none yet, connected, so a server that is
-// slow to answer when a session starts takes no tool from an org that has them. Calling one in an org
-// without the extension says to connect it.
-func (s *mcpServer) connected(ctx context.Context, extension string) (connected, known bool) {
-	last := &s.linear
-	if extension == "slack" {
-		last = &s.slack
-	}
-	var st struct {
-		Installed bool `json:"installed"`
-	}
-	err := s.client.Post(ctx, extension+"/status", struct{}{}, &st)
-	if err != nil && !errors.Is(err, pool.ErrUnsupported) {
-		if was := last.Load(); was != nil {
+		if was := s.extCatalog.Load(); was != nil {
 			return *was, false
 		}
-		return true, false
+		return extensionCatalog{}, false
 	}
-	last.Store(&st.Installed)
-	return st.Installed, true
+	s.extCatalog.Store(&cat)
+	return cat, true
 }
 
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	style, _ := orgStyle(ctx, s.client) // a server too old to say has none
-	slack, _ := s.connected(ctx, "slack")
-	linear, _ := s.connected(ctx, "linear")
-	tools := withStyle(withIntegrations(append([]map[string]any{}, builtinTools...), slack, linear), style)
+	cat, _ := s.fetchCatalog(ctx)
+
+	tools := make([]map[string]any, 0, len(builtinTools)+len(cat.Tools))
+	for _, tool := range builtinTools {
+		if tool["name"] == "send" {
+			tools = append(tools, sendTool(cat.SendTargets))
+		} else {
+			tools = append(tools, tool)
+		}
+	}
+	tools = withStyle(tools, style)
+
+	extToolNames := make([]string, 0, len(cat.Tools))
+	for _, rt := range cat.Tools {
+		schema := map[string]any{}
+		if len(rt.Tool.InputSchema) > 0 {
+			_ = json.Unmarshal(rt.Tool.InputSchema, &schema)
+		}
+		if len(schema) == 0 {
+			schema = map[string]any{"type": "object", "properties": map[string]any{}}
+		}
+		tools = append(tools, map[string]any{
+			"name":        rt.Tool.Name,
+			"description": rt.Tool.Description,
+			"inputSchema": schema,
+		})
+		extToolNames = append(extToolNames, rt.Tool.Name)
+	}
+
 	list, err := listMods(ctx, s.client)
 	s.listedMods(list, err)
-	// Every built-in is named to Muse Code, those of Slack and Linear too when they are not listed: they
-	// are allowed before the org connects either.
-	names := builtinNames()
-	for _, m := range callable(list) {
+
+	// Muse Code's allow-list is always generated from the tool list: built-ins, every registered
+	// extension tool (connected or not), and every callable mod.
+	names := append(builtinNames(), cat.AllToolNames...)
+	for _, m := range callable(list, extToolNames) {
 		schema := map[string]any{}
 		_ = json.Unmarshal(m.Input, &schema)
 		if len(schema) == 0 {
@@ -331,10 +344,24 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 	return tools
 }
 
-// linearEndpoints is the server endpoint behind each Linear tool that passes its arguments straight on.
-var linearEndpoints = map[string]string{
-	"linear_issues": "linear/issues", "linear_issue": "linear/issue", "linear_create_issue": "linear/issues/create",
-	"linear_update_issue": "linear/issues/update", "linear_teams": "linear/teams", "linear_api": "linear/api",
+func (s *mcpServer) isExtensionTool(ctx context.Context, name string) bool {
+	cat := s.extCatalog.Load()
+	if cat == nil {
+		fetched, ok := s.fetchCatalog(ctx)
+		if !ok {
+			return false
+		}
+		cat = &fetched
+	}
+	if slices.Contains(cat.AllToolNames, name) {
+		return true
+	}
+	for _, rt := range cat.Tools {
+		if rt.Tool.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage) (string, error) {
@@ -390,34 +417,6 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 			return "", err
 		}
 		out = res
-	case "linear_read":
-		var in struct {
-			Target string `json:"target"`
-			Limit  int    `json:"limit"`
-		}
-		_ = json.Unmarshal(args, &in)
-		var res json.RawMessage
-		if err := s.client.Post(ctx, "linear/read", in, &res); err != nil {
-			return "", err
-		}
-		out = res
-	case "linear_issues", "linear_issue", "linear_create_issue", "linear_update_issue", "linear_teams", "linear_api":
-		if len(args) == 0 {
-			args = json.RawMessage("{}")
-		}
-		var res json.RawMessage
-		if err := s.client.Post(ctx, linearEndpoints[name], args, &res); err != nil {
-			return "", err
-		}
-		out = res
-	case "slack_read":
-		var in pool.SlackReadRequest
-		_ = json.Unmarshal(args, &in)
-		res, err := s.client.SlackRead(ctx, in)
-		if err != nil {
-			return "", err
-		}
-		out = res
 	case "start", "stop", "upload":
 		return s.runTool(ctx, name, args)
 	case "machines":
@@ -436,7 +435,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		if err != nil {
 			return "", err
 		}
-		out = modRows(callable(list))
+		out = modRows(callable(list, nil))
 	case "ask":
 		var in struct{ ID, Question string }
 		_ = json.Unmarshal(args, &in)
@@ -449,11 +448,20 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		}
 		return res.Answer, nil
 	default:
-		var res struct {
-			Output json.RawMessage `json:"output"`
-		}
 		if len(args) == 0 {
 			args = json.RawMessage("{}")
+		}
+		if s.isExtensionTool(ctx, name) {
+			var res struct {
+				Text string `json:"text"`
+			}
+			if err := s.client.Post(ctx, "extensions/tools/"+url.PathEscape(name)+"/call", map[string]any{"args": args, "agent": s.agent}, &res); err != nil {
+				return "", err
+			}
+			return res.Text, nil
+		}
+		var res struct {
+			Output json.RawMessage `json:"output"`
 		}
 		if err := s.client.Post(ctx, "mods/"+name+"/call", map[string]any{"input": args, "agent": s.agent}, &res); err != nil {
 			return "", err
@@ -531,8 +539,8 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 	}
 }
 
-// watchMods tells the agent when the org's mods change, how it wants people written to, or whether it
-// has connected Slack or Linear, so each reaches it without a restart.
+// watchMods tells the agent when the org's mods change, how it wants people written to, or when its
+// connected extensions change, so each reaches running sessions within a minute without a restart.
 func (s *mcpServer) watchMods(ctx context.Context) {
 	fingerprint := func() string {
 		// A server with no mods, or too old to have a style, fails one of these every time; the rest
@@ -542,12 +550,11 @@ func (s *mcpServer) watchMods(ctx context.Context) {
 			s.sawMods(list)
 		}
 		style, styleErr := orgStyle(ctx, s.client)
-		onSlack, slackKnown := s.connected(ctx, "slack")
-		onLinear, linearKnown := s.connected(ctx, "linear")
-		if modsErr != nil && styleErr != nil && !slackKnown && !linearKnown {
+		cat, extKnown := s.fetchCatalog(ctx)
+		if modsErr != nil && styleErr != nil && !extKnown {
 			return ""
 		}
-		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "style": style, "style_off": styleErr != nil, "slack": onSlack, "linear": onLinear})
+		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "style": style, "style_off": styleErr != nil, "ext": cat})
 		return string(b)
 	}
 	last := fingerprint()

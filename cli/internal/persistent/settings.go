@@ -151,8 +151,8 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 			}
 		}
 	}
-	if unknown := checkTools(append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
-		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(Tools, ", "))
+	if unknown := e.checkTools(context.Background(), org, append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
+		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(e.allTools(context.Background(), org), ", "))
 	}
 	c.applyToolChanges(in)
 	if in.Prompt != nil {

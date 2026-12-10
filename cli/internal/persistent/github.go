@@ -1,6 +1,7 @@
 package persistent
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -59,6 +60,9 @@ func stripGitHub(names []string) []string {
 	return slices.DeleteFunc(names, func(n string) bool { return strings.HasPrefix(n, "github_") })
 }
 func (e *Ext) availableTools(org string, c persistent) []string {
+	if e != nil && e.host != nil {
+		return e.agentTools(context.Background(), org, c)
+	}
 	names := c.tools()
 	if len(c.Repos) > 0 {
 		if connected, _ := e.GitHub.Connected(org); !connected {

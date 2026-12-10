@@ -240,7 +240,7 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	if err != nil {
 		return "", err
 	}
-	tools, refused := turnTools(st, j)
+	tools, refused := r.e.turnTools(ctx, r.org, st, j)
 	if refused != "" {
 		return refused, nil
 	}
@@ -253,7 +253,7 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 		tools = stripGitHub(tools)
 	}
 	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
-		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(tools)}
+		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: r.e.toolsFor(ctx, r.org, tools)}
 	// An app's message never fetches files from Slack.
 	if len(j.Files) > 0 && j.API == nil {
 		var notes []string

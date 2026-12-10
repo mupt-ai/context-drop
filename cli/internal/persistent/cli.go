@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,6 +16,8 @@ import (
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
+
+var slackChannel = regexp.MustCompile(`^[CGD][A-Z0-9]{6,}$`)
 
 // Command is `cdrop agent`.
 func Command(env extensions.CLI) *cobra.Command {
