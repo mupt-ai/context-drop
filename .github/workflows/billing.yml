@@ -1,0 +1,48 @@
+name: Billing
+
+# The billing service is its own Go module (billing/), built and tested apart from the CLI.
+
+on:
+  push:
+    branches: [main]
+    paths: ['billing/**', '.github/workflows/billing.yml']
+  pull_request:
+    paths: ['billing/**', '.github/workflows/billing.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  billing:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: pw
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+
+    defaults:
+      run:
+        working-directory: billing
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: billing/go.mod
+          cache-dependency-path: billing/go.sum
+
+      - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test -race -count=1 ./...
+
+      - name: Against Postgres
+        run: go test -race -count=1 ./internal/billing
+        env:
+          BILLING_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable

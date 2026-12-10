@@ -1,0 +1,419 @@
+// Package stripetest is a fake of the few Stripe calls billing makes, and signs webhook events as
+// Stripe does, so tests pay for nothing and reach no Stripe.
+package stripetest
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Key and WebhookSecret are the fake's secrets, which look like Stripe's test ones.
+const (
+	Key           = "sk_test_" + "fake-key-never-sent" // split, and not shaped like a real key, so no secret scanner takes it for one
+	WebhookSecret = "whsec_fakeSigningSecretNeverLogged"
+)
+
+// Fake is Stripe, as far as billing calls it: customers, checkout and portal sessions, and reading
+// subscriptions, which a test sets.
+type Fake struct {
+	URL string
+
+	mu        sync.Mutex
+	subs      map[string]map[string]any
+	sessions  map[string]map[string]any
+	order     []string // session IDs, oldest first
+	keys      map[string]*keyed
+	customers int
+	calls     []Call
+	fail      int
+	lose      int
+	hold      chan chan struct{}
+	page      int  // sessions to a list page; 0 is 100
+	endless   bool // every list page says there are more
+}
+
+// keyed is what Stripe keeps for an idempotency key: the request it was first used for and its answer.
+type keyed struct {
+	path, form string
+	done       bool
+	status     int
+	body       []byte
+}
+
+// Call is one call the fake took.
+type Call struct {
+	Method, Path string
+	Form         map[string]string
+	Header       http.Header
+}
+
+// New starts a fake Stripe for the length of the test.
+func New(t testing.TB) *Fake {
+	f := &Fake{subs: map[string]map[string]any{}, sessions: map[string]map[string]any{}, keys: map[string]*keyed{}}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	f.URL = srv.URL
+	return f
+}
+
+func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	c := Call{Method: r.Method, Path: r.URL.Path, Form: map[string]string{}, Header: r.Header.Clone()}
+	for k := range r.PostForm {
+		c.Form[k] = r.PostForm.Get(k)
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, c)
+	failing := f.fail > 0
+	if failing {
+		f.fail--
+	}
+	losing := f.lose > 0
+	if losing {
+		f.lose--
+	}
+	hold := f.hold
+	f.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer "+Key {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if failing {
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprint(w, `{"error":{"type":"api_error"}}`)
+		return
+	}
+	var status int
+	var body []byte
+	if r.Method == "POST" {
+		status, body = f.idempotent(r, c)
+	} else {
+		status, body = f.answer(r, c, hold)
+	}
+	if losing {
+		// Stripe did it, and what came back was a gateway's error, not its answer. (A dropped
+		// connection is retried by Go's client, since the request has an idempotency key.)
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(status)
+	w.Write(body)
+}
+
+// idempotent answers a POST as Stripe does with an idempotency key: the same request with the same key
+// is answered as the first was, a different one is refused, and one while the first is running conflicts.
+func (f *Fake) idempotent(r *http.Request, c Call) (int, []byte) {
+	key := r.Header.Get("Idempotency-Key")
+	fp := r.PostForm.Encode()
+	f.mu.Lock()
+	k, seen := f.keys[key]
+	switch {
+	case key == "":
+	case seen && !k.done:
+		f.mu.Unlock()
+		return http.StatusConflict, []byte(`{"error":{"type":"idempotency_error","code":"idempotency_key_in_use"}}`)
+	case seen && (k.path != r.URL.Path || k.form != fp):
+		f.mu.Unlock()
+		return http.StatusBadRequest, []byte(`{"error":{"type":"idempotency_error"}}`)
+	case seen:
+		f.mu.Unlock()
+		return k.status, k.body
+	default:
+		k = &keyed{path: r.URL.Path, form: fp}
+		f.keys[key] = k
+	}
+	f.mu.Unlock()
+	status, body := f.answer(r, c, nil)
+	f.mu.Lock()
+	if key != "" {
+		k.done, k.status, k.body = true, status, body
+	}
+	f.mu.Unlock()
+	return status, body
+}
+
+func jsonOf(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+var notFound = []byte(`{"error":{"type":"invalid_request_error","code":"resource_missing"}}`)
+
+func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	path := r.URL.Path
+	switch {
+	case r.Method == "POST" && path == "/v1/customers":
+		f.customers++
+		return 200, jsonOf(map[string]any{"id": "cus_" + strconv.Itoa(f.customers), "object": "customer"})
+	case r.Method == "POST" && path == "/v1/checkout/sessions":
+		id := "cs_test_" + strconv.Itoa(len(f.sessions)+1)
+		meta := map[string]string{}
+		for k, v := range c.Form {
+			if strings.HasPrefix(k, "metadata[") {
+				meta[strings.TrimSuffix(strings.TrimPrefix(k, "metadata["), "]")] = v
+			}
+		}
+		f.sessions[id] = map[string]any{"id": id, "object": "checkout.session", "status": "open", "mode": c.Form["mode"],
+			"url": "https://checkout.stripe.test/c/pay/" + id, "customer": c.Form["customer"], "subscription": nil,
+			"client_reference_id": c.Form["client_reference_id"], "metadata": meta, "price": c.Form["line_items[0][price]"]}
+		f.order = append(f.order, id)
+		return 200, jsonOf(f.sessions[id])
+	case r.Method == "POST" && strings.HasPrefix(path, "/v1/checkout/sessions/") && strings.HasSuffix(path, "/expire"):
+		cs, ok := f.sessions[strings.TrimSuffix(strings.TrimPrefix(path, "/v1/checkout/sessions/"), "/expire")]
+		if !ok {
+			return 404, notFound
+		}
+		if cs["status"] != "open" {
+			return 400, []byte(`{"error":{"type":"invalid_request_error","code":"checkout_session_not_open"}}`)
+		}
+		cs["status"] = "expired"
+		return 200, jsonOf(cs)
+	case r.Method == "GET" && path == "/v1/checkout/sessions":
+		// Newest first, as Stripe lists them, from after starting_after.
+		q := r.URL.Query()
+		size := f.page
+		if size == 0 {
+			size = 100
+		}
+		var data []any
+		started := q.Get("starting_after") == ""
+		more := false
+		for i := len(f.order) - 1; i >= 0; i-- {
+			cs := f.sessions[f.order[i]]
+			if !started {
+				started = cs["id"] == q.Get("starting_after")
+				continue
+			}
+			if cs["customer"] != q.Get("customer") || (q.Get("status") != "" && cs["status"] != q.Get("status")) {
+				continue
+			}
+			if len(data) == size {
+				more = true
+				break
+			}
+			data = append(data, cs)
+		}
+		return 200, jsonOf(map[string]any{"object": "list", "data": data, "has_more": more || f.endless})
+	case r.Method == "GET" && strings.HasPrefix(path, "/v1/checkout/sessions/"):
+		cs, ok := f.sessions[strings.TrimPrefix(path, "/v1/checkout/sessions/")]
+		if !ok {
+			return 404, notFound
+		}
+		return 200, jsonOf(cs)
+	case r.Method == "POST" && path == "/v1/billing_portal/sessions":
+		return 200, jsonOf(map[string]any{"id": "bps_1", "url": "https://billing.stripe.test/p/session/bps_1"})
+	case r.Method == "GET" && strings.HasPrefix(path, "/v1/subscriptions/"):
+		sub, ok := f.subs[strings.TrimPrefix(path, "/v1/subscriptions/")]
+		var body []byte
+		if ok {
+			body = jsonOf(sub)
+		}
+		if hold != nil {
+			f.mu.Unlock()
+			let := make(chan struct{})
+			hold <- let
+			<-let
+			f.mu.Lock()
+		}
+		if !ok {
+			return 404, notFound
+		}
+		return 200, body
+	}
+	return 404, notFound
+}
+
+// Sessions are the checkout sessions the fake has made, oldest first.
+func (f *Fake) Sessions() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []map[string]any
+	for _, id := range f.order {
+		cs := map[string]any{}
+		for k, v := range f.sessions[id] {
+			cs[k] = v
+		}
+		out = append(out, cs)
+	}
+	return out
+}
+
+// Payable are the sessions that could still be paid.
+func (f *Fake) Payable() []string {
+	var out []string
+	for _, cs := range f.Sessions() {
+		if cs["status"] == "open" {
+			out = append(out, cs["id"].(string))
+		}
+	}
+	return out
+}
+
+// Pay completes session id, as its payer would, making subscription sub; it returns the session, for
+// the event that says so.
+func (f *Fake) Pay(id, sub string, end time.Time) map[string]any {
+	return f.pay(id, sub, "active", end)
+}
+
+// PayPending completes session id with a payment that has not cleared, as a bank debit does: the
+// subscription it makes is incomplete until the money arrives.
+func (f *Fake) PayPending(id, sub string, end time.Time) map[string]any {
+	return f.pay(id, sub, "incomplete", end)
+}
+
+func (f *Fake) pay(id, sub, status string, end time.Time) map[string]any {
+	f.mu.Lock()
+	cs := f.sessions[id]
+	cs["status"], cs["subscription"] = "complete", sub
+	customer, price := cs["customer"].(string), cs["price"].(string)
+	meta := map[string]string{"context_drop_org": cs["client_reference_id"].(string)}
+	f.mu.Unlock()
+	f.Set(sub, customer, status, price, end, meta)
+	return f.Sessions()[indexOf(f.order, id)]
+}
+
+// Expired adds n expired sessions of customer, made after every one before, as old checkouts are.
+func (f *Fake) Expired(customer string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for range n {
+		id := "cs_test_" + strconv.Itoa(len(f.sessions)+1)
+		f.sessions[id] = map[string]any{"id": id, "object": "checkout.session", "status": "expired", "customer": customer, "metadata": map[string]string{}}
+		f.order = append(f.order, id)
+	}
+}
+
+// Forget makes Stripe answer that it has no subscription sub.
+func (f *Fake) Forget(sub string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.subs, sub)
+}
+
+// Pages makes a list of sessions come n to a page; endless makes every page say more follow.
+func (f *Fake) Pages(n int, endless bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.page, f.endless = n, endless
+}
+
+// ExpireSession expires session id, as Stripe does once its time is up.
+func (f *Fake) ExpireSession(id string) map[string]any {
+	f.mu.Lock()
+	f.sessions[id]["status"] = "expired"
+	f.mu.Unlock()
+	return f.Sessions()[indexOf(f.order, id)]
+}
+
+func indexOf(list []string, s string) int {
+	for i, x := range list {
+		if x == s {
+			return i
+		}
+	}
+	return -1
+}
+
+// Lose makes Stripe do the next n requests and lose their answers.
+func (f *Fake) Lose(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lose = n
+}
+
+// Set makes subscription id be customer's, in status, on one of price, paid until end.
+func (f *Fake) Set(id, customer, status, price string, end time.Time, meta map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.subs[id] = map[string]any{
+		"id": id, "object": "subscription", "customer": customer, "status": status, "livemode": false,
+		"cancel_at_period_end": false, "metadata": meta,
+		"items": map[string]any{"has_more": false, "data": []any{map[string]any{
+			"current_period_end": end.Unix(), "quantity": 1,
+			"price": map[string]any{"id": price, "recurring": map[string]any{"usage_type": "licensed"}},
+		}}},
+	}
+}
+
+// Edit changes a subscription the fake has, as Stripe would answer with it.
+func (f *Fake) Edit(id string, fn func(map[string]any)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f.subs[id])
+}
+
+// Fail answers the next n calls with a server error.
+func (f *Fake) Fail(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = n
+}
+
+// Hold makes each subscription read wait, once it has read what it answers, until the test closes the
+// channel it is sent on hold; nil stops holding them.
+func (f *Fake) Hold(hold chan chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold = hold
+}
+
+// Calls are the calls the fake has taken, in order.
+func (f *Fake) Calls() []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Call(nil), f.calls...)
+}
+
+// Reads is how many subscriptions were read.
+func (f *Fake) Reads() int {
+	n := 0
+	for _, c := range f.Calls() {
+		if c.Method == "GET" {
+			n++
+		}
+	}
+	return n
+}
+
+// Posts are the calls that made something at path.
+func (f *Fake) Posts(path string) []Call {
+	var out []Call
+	for _, c := range f.Calls() {
+		if c.Method == "POST" && c.Path == path {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Sign is the Stripe-Signature header for body, signed with secret at t.
+func Sign(secret string, t time.Time, body []byte) string {
+	ts := strconv.FormatInt(t.Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(ts + "."))
+	mac.Write(body)
+	return "t=" + ts + ",v1=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// Event is a test-mode Stripe event of type typ about object.
+func Event(id, typ string, object map[string]any) []byte {
+	b, _ := json.Marshal(map[string]any{"id": id, "object": "event", "type": typ, "livemode": false, "data": map[string]any{"object": object}})
+	return b
+}
+
+// SubscriptionEvent is an event of type typ about subscription sub of customer.
+func SubscriptionEvent(id, typ, sub, customer string) []byte {
+	return Event(id, typ, map[string]any{"id": sub, "object": "subscription", "customer": customer})
+}
