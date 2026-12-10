@@ -479,12 +479,10 @@ func (e *Ext) handleContacts(w http.ResponseWriter, r *http.Request, c extension
 	}
 	switch in.Op {
 	case "allow":
-		agent, err := e.agentOf(c, in)
-		if err != nil {
-			extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
+		var agent, name string
+		if agent, err = e.agentOf(c, in); err == nil {
+			name, err = contactName(in.Name)
 		}
-		name, err := contactName(in.Name)
 		if err != nil {
 			extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return

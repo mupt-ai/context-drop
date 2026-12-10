@@ -468,6 +468,11 @@ func TestIMessageDisconnectForgetsTheLine(t *testing.T) {
 	if err := l.c.Post(context.Background(), "imessage/status", struct{}{}, &st); err != nil || st.Connected || len(st.Contacts) != 0 {
 		t.Fatalf("status %+v %v", st, err)
 	}
+	// With no line, nobody is allowed, and the command says so.
+	err := l.c.Post(context.Background(), "imessage/contacts", imessage.BindRequest{Op: "allow", Handle: linqAda, Name: "Ada", Agent: "cc-00000001"}, nil)
+	if err == nil || !strings.Contains(err.Error(), imessage.ErrNotConnected.Error()) {
+		t.Fatalf("allowing someone with no line: %v, want %v", err, imessage.ErrNotConnected)
+	}
 }
 
 func TestIMessageAPersistentAgentAnswersWithItsTool(t *testing.T) {
