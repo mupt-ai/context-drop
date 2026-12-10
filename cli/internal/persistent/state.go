@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
+	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // Model is the model a persistent agent thinks with, and where it is served.
@@ -108,6 +109,9 @@ type job struct {
 	At   time.Time `json:"at"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
+	// Files are the files it came with, which its server fetches when it starts on it (see attachments.go):
+	// which files they are, never their bytes.
+	Files []pool.Attachment `json:"files,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

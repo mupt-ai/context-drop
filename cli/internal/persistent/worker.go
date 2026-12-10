@@ -61,6 +61,8 @@ type turnRequest struct {
 	Tools  []toolSpec `json:"tools"`
 	// Computer is set for a persistent agent that has a computer of its own, whose tools the worker runs.
 	Computer *computerSpec `json:"computer,omitempty"`
+	// Images are the images the message came with, given to the model with its text.
+	Images []imageSpec `json:"images,omitempty"`
 }
 
 // computerSpec is the E2B account a persistent agent's computer is in, and the template it is made from (empty for
@@ -241,6 +243,13 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	}
 	req := turnRequest{Org: r.org, Agent: st.workerKey(), ID: j.ID, Text: j.Text, API: r.e.api(), Token: token,
 		Model: modelSpec(model), Key: key, System: systemPrompt(r.org, st), Tools: toolsFor(st.tools())}
+	if len(j.Files) > 0 {
+		var notes []string
+		req.Images, notes = r.attached(ctx, j)
+		if len(notes) > 0 {
+			req.Text += "\n\n" + strings.Join(notes, "\n")
+		}
+	}
 	if st.Sandbox {
 		// Without the key its computer's tools fail, and tell the model why.
 		e2b, err := r.e.e2bKey(st)

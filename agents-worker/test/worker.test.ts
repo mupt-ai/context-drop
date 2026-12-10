@@ -262,3 +262,45 @@ test("an agent's computer runs its tools in its own sandbox, keeps its files bet
 	assert.deepEqual(left, [], "its sandbox outlived it");
 	forget("acme-live", agent);
 });
+
+// A 1x1 PNG, and bytes that only say they are one.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const NOT_PNG = Buffer.from("<html>sign in to Slack</html>").toString("base64");
+
+test("a message's images are kept with its text, one that can't be read is left out with a note, and a model without image input sees neither's bytes", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ say: "seen" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	const images = [
+		{ data: PNG, mime_type: "image/png", name: "shot.png" },
+		{ data: NOT_PNG, mime_type: "image/png", name: "fake.png" },
+	];
+	const res = await post("/v1/turn", request(org, model, { org: "acme-img", text: "this", images }));
+	assert.equal(res.status, 200, JSON.stringify(res.body));
+	assert.equal(res.body.failed, "");
+	const kept = org.log.map((e) => e.data).join("\n");
+	assert.ok(kept.includes(PNG), "the image is not in the conversation");
+	assert.ok(!kept.includes(NOT_PNG), "bytes that are no image are in the conversation");
+	const sent = JSON.stringify(model.seen[0]);
+	assert.match(sent, /this/);
+	assert.ok(!sent.includes(PNG), "a model without image input was sent the image");
+	assert.match(sent, /image omitted: model does not support images/, "the model was not told of the image");
+	assert.match(sent, /cannot be prepared for the model and was left out/, "the model was not told of the image left out");
+	const read = await post("/v1/read", { org: "acme-img", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } });
+	assert.ok(!JSON.stringify(read.body).includes(PNG), "read shows an image's bytes");
+	forget("acme-img", "ops");
+});
+
+test("a message may come with up to 10 MB of images", async (t) => {
+	const org = await orgServer({});
+	const model = await scriptedModel([{ say: "seen" }]);
+	t.after(() => (org.server.close(), model.server.close()));
+	// Two of the largest the server gives, as base64; not images at all, so each is left out with a note.
+	const large = Buffer.alloc(5 << 20, 1).toString("base64");
+	const images = [large, large].map((data, i) => ({ data, mime_type: "image/png", name: `big${i}.png` }));
+	const res = await post("/v1/turn", request(org, model, { org: "acme-big", text: "these", images }));
+	assert.equal(res.status, 200, JSON.stringify(res.body).slice(0, 300));
+	assert.equal(res.body.failed, "");
+	assert.match(JSON.stringify(model.seen[0]), /cannot be prepared for the model and was left out/);
+	forget("acme-big", "ops");
+});

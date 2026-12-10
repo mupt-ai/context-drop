@@ -106,32 +106,45 @@ func (h host) Approved(w http.ResponseWriter, r *http.Request, c extensions.Call
 }
 
 func (h host) Deliver(ctx context.Context, org, agent, text, from string) *pool.Error {
-	_, perr := h.deliver(ctx, org, agent, text, from)
+	_, perr := h.deliver(ctx, org, agent, text, from, nil)
 	return perr
 }
 
-func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w extensions.Watch) *pool.Error {
-	res, perr := h.deliver(ctx, org, agent, text, from)
+func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w extensions.Watch, files ...pool.Attachment) *pool.Error {
+	res, perr := h.deliver(ctx, org, agent, text, from, files)
 	if perr == nil {
 		h.s.watch(org, agent, text, res, h.ext, w, "")
 	}
 	return perr
 }
 
-func (h host) deliver(ctx context.Context, org, agent, text, from string) (pool.SendResult, *pool.Error) {
+func (h host) deliver(ctx context.Context, org, agent, text, from string, files []pool.Attachment) (pool.SendResult, *pool.Error) {
 	// One that is gone is not_found, which ends what was routed to it.
 	agent, machine, session, err := h.s.resolveAgent(org, agent)
 	if err != nil {
 		return pool.SendResult{}, pool.AsError(err)
 	}
+	// Files are this extension's to name: another's would be fetched by the wrong one.
+	for i := range files {
+		files[i].Source = h.ext
+	}
 	// A person, not a machine, sent it: only a machine that accepts the whole org takes it.
-	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{}})
+	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{}, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", perr)
 	var res pool.SendResult
 	if perr == nil {
 		_ = json.Unmarshal(raw, &res)
 	}
 	return res, perr
+}
+
+func (h host) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (extensions.File, error) {
+	for _, e := range h.s.Extensions {
+		if at, ok := e.(extensions.Attacher); ok && e.Name() == a.Source {
+			return at.Attachment(ctx, org, agent, a)
+		}
+	}
+	return extensions.File{}, errors.New("nothing here can open it")
 }
 
 func (h host) Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error) {

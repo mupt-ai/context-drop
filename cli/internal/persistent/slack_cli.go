@@ -98,7 +98,7 @@ func slackCommand(env extensions.CLI) *cobra.Command {
 					}
 					fmt.Fprintf(out, "@%s was archived, and delivers to %s again.\n", b.Name, name)
 				}
-				if b.Installed {
+				if b.Installed && !b.Outdated {
 					fmt.Fprintf(out, "%s is on Slack as @%s: people @mention or DM it.\n", name, b.Name)
 					return nil
 				}
@@ -106,7 +106,11 @@ func slackCommand(env extensions.CLI) *cobra.Command {
 				if err := c.Post(ctx, "slack/bots", map[string]string{"op": "install", "name": b.Name}, &again); err != nil {
 					return err
 				}
-				b = again.Bots[0]
+				if b = again.Bots[0]; b.Installed {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Approve @%s again in Slack, so it can open the images people send %s (the link expires in 30 minutes):\n", b.Name, name)
+					extensions.ShowLink(cmd, b.InstallURL, !noOpen)
+					return nil
+				}
 			} else {
 				var made struct{ Bots []bot }
 				if err := c.Post(ctx, "slack/bots", map[string]string{"op": "create", "name": firstOf(as, name), "persistent": name}, &made); err != nil {

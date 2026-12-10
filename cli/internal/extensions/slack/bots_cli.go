@@ -145,6 +145,8 @@ func botsCommand(env extensions.CLI) *cobra.Command {
 					state = "archived"
 				case !b.Installed:
 					state = "not installed"
+				case b.Outdated:
+					state = "approve again: cdrop slack bots install " + b.Name
 				}
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", b.Name, b.AppID, orNone(b.Agent), state)
 			}
