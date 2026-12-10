@@ -159,6 +159,8 @@ func run() error {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	// Kill running Deno children and revoke their tokens on the org server before closing HTTP or exiting.
+	svc.Shutdown(shutdownCtx)
 	if err := srv.Shutdown(shutdownCtx); serveErr == nil {
 		serveErr = err
 	}

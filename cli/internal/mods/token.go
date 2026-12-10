@@ -15,6 +15,7 @@ const tokenPrefix = "cdx_"
 
 type tokenClaims struct {
 	CallID        string   `json:"cid,omitempty"`
+	Boot          int64    `json:"boot,omitempty"`
 	Org           string   `json:"org"`
 	Mod           string   `json:"mod"`
 	Can           []string `json:"can,omitempty"`
@@ -41,6 +42,7 @@ func SignGrant(secret string, g Grant, expires time.Time) (string, error) {
 	sort.Strings(can)
 	raw, err := json.Marshal(tokenClaims{
 		CallID:        g.CallID,
+		Boot:          g.Boot,
 		Org:           g.Org,
 		Mod:           g.Mod,
 		Can:           can,
@@ -95,6 +97,7 @@ func VerifyGrant(secret, tok string, now time.Time) (Grant, bool) {
 	}
 	return Grant{
 		CallID:        claims.CallID,
+		Boot:          claims.Boot,
 		Expires:       time.UnixMilli(claims.Exp),
 		OriginHost:    claims.OriginHost,
 		OriginMachine: claims.OriginMachine,

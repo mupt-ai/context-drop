@@ -434,6 +434,16 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod no longer exists")
 					return
 				}
+				latestBoot, err := s.store.ObserveModBoot(s.modsLastBoot())
+				if err != nil {
+					s.log.Warn("checking mods service boot", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not verify this credential just now; try again")
+					return
+				}
+				if g.Boot > 0 && latestBoot > 0 && g.Boot < latestBoot {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod token is from an older mods service boot")
+					return
+				}
 				effective := make(map[string]bool, len(g.Can))
 				for c, allowed := range g.Can {
 					if allowed && curCan[c] {
@@ -1341,12 +1351,10 @@ type cachedModList struct {
 	at   time.Time
 }
 
+// listModsCached returns the org's mod tool list for display (handleMods), caching briefly and
+// serving a stale cached list if the mods service is temporarily unreachable.
+// Do NOT use this for authorization; use currentModCan instead.
 func (s *Server) listModsCached(ctx context.Context, org string) ([]mods.Summary, error) {
-	list, _, err := s.listModsWithSource(ctx, org)
-	return list, err
-}
-
-func (s *Server) listModsWithSource(ctx context.Context, org string) ([]mods.Summary, bool, error) {
 	ttl := s.ModCacheTTL
 	if ttl == 0 {
 		ttl = defaultModCacheTTL
@@ -1355,15 +1363,15 @@ func (s *Server) listModsWithSource(ctx context.Context, org string) ([]mods.Sum
 	entry, has := s.modsCache[org]
 	s.modsCacheMu.Unlock()
 	if has && ttl > 0 && time.Since(entry.at) < ttl {
-		return slices.Clone(entry.list), true, nil
+		return slices.Clone(entry.list), nil
 	}
 	list, err := s.Mods.List(ctx, org)
 	if err != nil {
 		if has {
 			s.log.Warn("mods service unavailable, serving cached mod list", "org", org, "err", err)
-			return slices.Clone(entry.list), true, nil
+			return slices.Clone(entry.list), nil
 		}
-		return nil, false, err
+		return nil, err
 	}
 	s.modsCacheMu.Lock()
 	if s.modsCache == nil {
@@ -1371,37 +1379,25 @@ func (s *Server) listModsWithSource(ctx context.Context, org string) ([]mods.Sum
 	}
 	s.modsCache[org] = cachedModList{list: slices.Clone(list), at: time.Now()}
 	s.modsCacheMu.Unlock()
-	return list, false, nil
+	return list, nil
 }
 
+// currentModCan performs an authoritative, fail-closed lookup of a mod's live existence and
+// current capability set directly against the mods service. It bypasses s.modsCache so deletions,
+// redeploys on any org-server instance, and mods-service outages take effect immediately.
 func (s *Server) currentModCan(ctx context.Context, org, name string) (map[string]bool, bool, error) {
-	list, fromCache, err := s.listModsWithSource(ctx, org)
+	m, _, err := s.Mods.Get(ctx, org, name)
 	if err != nil {
+		var me *mods.Error
+		if errors.Is(err, mods.ErrNotFound) || (errors.As(err, &me) && me.Code == "not_found") {
+			return nil, false, nil
+		}
 		return nil, false, err
 	}
-	if m, ok := findModSummary(list, name); ok {
-		return normalizeModCan(m.Can), true, nil
+	if m == nil {
+		return nil, false, nil
 	}
-	if fromCache {
-		s.invalidateModsCache(org)
-		list, _, err = s.listModsWithSource(ctx, org)
-		if err != nil {
-			return nil, false, err
-		}
-		if m, ok := findModSummary(list, name); ok {
-			return normalizeModCan(m.Can), true, nil
-		}
-	}
-	return nil, false, nil
-}
-
-func findModSummary(list []mods.Summary, name string) (mods.Summary, bool) {
-	for _, m := range list {
-		if m.Name == name {
-			return m, true
-		}
-	}
-	return mods.Summary{}, false
+	return normalizeModCan(m.Can), true, nil
 }
 
 func normalizeModCan(can []string) map[string]bool {
@@ -1442,6 +1438,13 @@ func (s *Server) handleModRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) modsLastBoot() int64 {
+	if b, ok := s.Mods.(interface{ LastBoot() int64 }); ok {
+		return b.LastBoot()
+	}
+	return 0
 }
 
 func (s *Server) invalidateModsCache(org string) {

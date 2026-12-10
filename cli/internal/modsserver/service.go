@@ -18,11 +18,21 @@ import (
 	"contextdrop.dev/context-drop/internal/mods"
 )
 
+// liveCall tracks an in-flight Deno execution so Shutdown can cancel it and revoke its token.
+type liveCall struct {
+	cancel  context.CancelFunc
+	apiBase string
+	expires time.Time
+}
+
 // Service deploys, lists, inspects, and runs orgs' mods.
 type Service struct {
 	store *Store
 	rt    *Runtime
 	log   *slog.Logger
+	// Boot is the startup epoch (Unix nanoseconds) embedded in signed cdx_ tokens and returned in
+	// X-Mods-Boot headers so the org server rejects tokens from an earlier crashed/restarted boot.
+	Boot int64
 	// APIBase optionally pins the org server URL mods call back into. When empty, CallWithAPIBase
 	// uses the api_base supplied by the authenticated org server on each Call request.
 	APIBase string
@@ -35,8 +45,10 @@ type Service struct {
 	// HTTP is used for outbound control notifications (e.g. token revocation to the org server).
 	HTTP *http.Client
 
-	liveMu    sync.Mutex
-	liveCalls map[string]struct{}
+	liveMu       sync.Mutex
+	shuttingDown bool
+	liveCalls    map[string]liveCall
+	wg           sync.WaitGroup
 }
 
 var _ mods.ModsClient = (*Service)(nil)
@@ -50,11 +62,12 @@ func NewService(store *Store, rt *Runtime, apiBase, kvBase, secret string, log *
 		store:     store,
 		rt:        rt,
 		log:       log,
+		Boot:      time.Now().UnixNano(),
 		APIBase:   apiBase,
 		KVBase:    kvBase,
 		Secret:    secret,
 		Timeout:   mods.DefaultTimeout,
-		liveCalls: map[string]struct{}{},
+		liveCalls: map[string]liveCall{},
 	}
 }
 
@@ -64,13 +77,18 @@ func newCallID() string {
 	return hex.EncodeToString(b)
 }
 
-func (s *Service) registerCall(callID string) {
+func (s *Service) registerCall(callID string, lc liveCall) bool {
 	s.liveMu.Lock()
-	if s.liveCalls == nil {
-		s.liveCalls = map[string]struct{}{}
+	defer s.liveMu.Unlock()
+	if s.shuttingDown {
+		return false
 	}
-	s.liveCalls[callID] = struct{}{}
-	s.liveMu.Unlock()
+	if s.liveCalls == nil {
+		s.liveCalls = map[string]liveCall{}
+	}
+	s.liveCalls[callID] = lc
+	s.wg.Add(1)
+	return true
 }
 
 // IsCallLive reports whether a mod invocation with callID is currently executing.
@@ -84,16 +102,63 @@ func (s *Service) IsCallLive(callID string) bool {
 	return ok
 }
 
-func (s *Service) endCall(callID, apiBase string, expires time.Time) {
+func (s *Service) endCall(callID string) {
 	s.liveMu.Lock()
-	delete(s.liveCalls, callID)
+	lc, ok := s.liveCalls[callID]
+	if ok {
+		delete(s.liveCalls, callID)
+	}
 	s.liveMu.Unlock()
-	if apiBase != "" && s.Secret != "" {
-		s.revokeOnOrgServer(apiBase, callID, expires)
+	if !ok {
+		return // already drained and revoked by Shutdown
+	}
+	if lc.apiBase != "" && s.Secret != "" {
+		s.revokeOnOrgServer(context.Background(), lc.apiBase, callID, lc.expires)
 	}
 }
 
-func (s *Service) revokeOnOrgServer(apiBase, callID string, expires time.Time) {
+// Shutdown stops accepting new calls, cancels all running Deno child processes, revokes every
+// in-flight call's token on the org server, and waits for children to exit, all bounded by ctx.
+func (s *Service) Shutdown(ctx context.Context) {
+	s.liveMu.Lock()
+	s.shuttingDown = true
+	inFlight := s.liveCalls
+	s.liveCalls = map[string]liveCall{}
+	s.liveMu.Unlock()
+
+	for _, lc := range inFlight {
+		if lc.cancel != nil {
+			lc.cancel()
+		}
+	}
+
+	var revokeWG sync.WaitGroup
+	if s.Secret != "" {
+		for callID, lc := range inFlight {
+			if lc.apiBase == "" {
+				continue
+			}
+			revokeWG.Add(1)
+			go func(id, apiBase string, exp time.Time) {
+				defer revokeWG.Done()
+				s.revokeOnOrgServer(ctx, apiBase, id, exp)
+			}(callID, lc.apiBase, lc.expires)
+		}
+	}
+
+	done := make(chan struct{})
+	go func() {
+		revokeWG.Wait()
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (s *Service) revokeOnOrgServer(parent context.Context, apiBase, callID string, expires time.Time) {
 	body, err := json.Marshal(map[string]any{
 		"call_id": callID,
 		"expires": expires.UnixMilli(),
@@ -107,7 +172,10 @@ func (s *Service) revokeOnOrgServer(apiBase, callID string, expires time.Time) {
 	}
 	endpoint := strings.TrimRight(apiBase, "/") + "/v1/mods/revoke"
 	for attempt := range 2 {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if parent.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
 			cancel()
@@ -127,7 +195,11 @@ func (s *Service) revokeOnOrgServer(apiBase, callID string, expires time.Time) {
 			s.log.Warn("revoking mod call token on org server", "call_id", callID, "err", err, "attempt", attempt+1)
 		}
 		if attempt == 0 {
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-parent.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
 	}
 }
@@ -291,7 +363,7 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	timeout := s.CallTimeout()
 	callID := newCallID()
 	expires := time.Now().Add(timeout + time.Minute)
-	grant := mods.Grant{CallID: callID, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
+	grant := mods.Grant{CallID: callID, Boot: s.Boot, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
 	tok, err := mods.SignGrant(s.Secret, grant, expires)
 	if err != nil {
 		return nil, err
@@ -314,9 +386,17 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if u, err := url.Parse(kvBase); err == nil && u.Host != "" {
 		allowNet = append(allowNet, u.Host)
 	}
-	s.registerCall(callID)
-	defer s.endCall(callID, base, expires)
-	out, err := s.rt.exec(ctx, src, invocation{
+	callCtx, cancel := context.WithCancel(ctx)
+	if !s.registerCall(callID, liveCall{cancel: cancel, apiBase: base, expires: expires}) {
+		cancel()
+		return nil, mods.Errorf("unavailable", "the mods service is shutting down")
+	}
+	defer func() {
+		cancel()
+		s.endCall(callID)
+		s.wg.Done()
+	}()
+	out, err := s.rt.exec(callCtx, src, invocation{
 		Mode:   "run",
 		Input:  input,
 		Caller: caller,

@@ -131,6 +131,10 @@ CREATE TABLE IF NOT EXISTS relay (
 CREATE TABLE IF NOT EXISTS revoked_mod_calls (
 	call_id TEXT PRIMARY KEY,
 	expires BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mod_boot (
+	id INTEGER PRIMARY KEY,
+	boot BIGINT NOT NULL
 )`
 
 const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema
@@ -419,6 +423,22 @@ func (s *Store) IsModCallRevoked(callID string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// ObserveModBoot records the highest mods-service boot epoch seen across org-server instances
+// and returns the current maximum. Passing 0 reads the stored epoch without modifying it.
+func (s *Store) ObserveModBoot(boot int64) (int64, error) {
+	if boot > 0 {
+		if _, err := s.db.Exec(`INSERT INTO mod_boot VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET boot = excluded.boot WHERE excluded.boot > mod_boot.boot`, boot); err != nil {
+			return 0, err
+		}
+	}
+	var cur int64
+	err := s.db.QueryRow(`SELECT boot FROM mod_boot WHERE id = 1`).Scan(&cur)
+	if db.NoRows(err) {
+		return 0, nil
+	}
+	return cur, err
 }
 
 // SaveExtension writes an extension's state for one org.

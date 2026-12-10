@@ -37,6 +37,7 @@ func StartLoopback(store *Store, rt *Runtime, apiBase, secret string, timeout ti
 		}
 	}()
 	stop := func(ctx context.Context) error {
+		svc.Shutdown(ctx)
 		err := srv.Shutdown(ctx)
 		_ = rt.Close()
 		return err
