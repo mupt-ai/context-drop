@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -65,15 +69,25 @@ const CallStartsIn = "starts_in"
 
 // LocalStartsIn asks where the persistent agent Origin names starts agents on this machine.
 type LocalStartsIn struct {
-	Origin *Origin `json:"origin,omitempty"`
+	Origin  *Origin `json:"origin,omitempty"`
+	Details bool    `json:"details,omitempty"` // inspect the granted folders on disk
 }
 
 // StartPlace is where a persistent agent starts agents on a machine that lets it: the folders its owner
 // named for it (Named), or with none named the ones the machine shares. None is a machine that lets it in
 // but where it starts nothing.
 type StartPlace struct {
-	Folders []string `json:"folders"`
-	Named   bool     `json:"named,omitempty"`
+	Folders       []string     `json:"folders"`
+	Named         bool         `json:"named,omitempty"`
+	FolderDetails []FolderInfo `json:"folder_details,omitempty"`
+}
+
+// FolderInfo is a live check of one start folder. Repo names its origin as owner/repo, when known.
+type FolderInfo struct {
+	Path     string `json:"path"`
+	Exists   bool   `json:"exists"`
+	Repo     string `json:"repo"`
+	NoOrigin bool   `json:"no_origin,omitempty"` // confirmed absent; an empty Repo alone is inconclusive
 }
 
 // StartPlacer is a Local that says where a persistent agent starts agents on it.
@@ -457,14 +471,153 @@ func (s Shared) startFolders(o *Origin) StartPlace {
 
 // StartsIn says where the persistent agent that asks starts agents here, if this machine lets it start
 // any: who may not is told no more than that.
-func (s Shared) StartsIn(_ context.Context, in LocalStartsIn) (StartPlace, error) {
+func (s Shared) StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, error) {
 	if err := s.starts(in.Origin, "start"); err != nil {
 		return StartPlace{}, err
 	}
 	if !IsAgentMachine(in.Origin.Machine) {
 		return StartPlace{}, Errorf("bad_request", "only a persistent agent starts agents in the folders it was given")
 	}
-	return s.startFolders(in.Origin), nil
+	place := s.startFolders(in.Origin)
+	place.FolderDetails = in.folderDetails(ctx, place.Folders, statStartFolder)
+	return place, nil
+}
+
+// A blocked filesystem syscall can outlive its request. Bound the number of workers
+// across requests and return the grant list without details when they are all busy.
+var folderProbeSlots = make(chan struct{}, 4)
+
+func (in LocalStartsIn) folderDetails(ctx context.Context, paths []string, stat func(string) (FolderInfo, bool)) []FolderInfo {
+	if !in.Details || len(paths) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	select {
+	case folderProbeSlots <- struct{}{}:
+	default:
+		return nil
+	}
+	// The server waits five seconds for the entire reply.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	// Publish each completed check so a timeout can return a snapshot even when
+	// the worker is blocked inside the filesystem.
+	var mu sync.Mutex
+	var details []FolderInfo
+	done := make(chan struct{})
+	go func(paths []string) {
+		defer func() { <-folderProbeSlots }()
+		defer close(done)
+		for _, path := range paths {
+			if ctx.Err() != nil {
+				return
+			}
+			if folder, ok := stat(path); ok {
+				mu.Lock()
+				details = append(details, folder)
+				mu.Unlock()
+			}
+		}
+		// Check every folder's availability before spending time on Git.
+		for i, folder := range details {
+			if ctx.Err() != nil {
+				return
+			}
+			if folder.Exists {
+				repo, noOrigin := startFolderRepo(ctx, folder.Path)
+				mu.Lock()
+				details[i].Repo, details[i].NoOrigin = repo, noOrigin
+				mu.Unlock()
+			}
+		}
+	}(slices.Clone(paths))
+	select {
+	case <-done:
+		return details
+	case <-ctx.Done():
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(details)
+	}
+}
+
+func statStartFolder(path string) (FolderInfo, bool) {
+	folder := FolderInfo{Path: path}
+	info, err := os.Stat(path)
+	if err != nil {
+		return folder, errors.Is(err, fs.ErrNotExist)
+	}
+	folder.Exists = info.IsDir()
+	return folder, true
+}
+
+// startFolderRepo returns a displayable origin, or noOrigin when absence is confirmed.
+func startFolderRepo(ctx context.Context, path string) (repo string, noOrigin bool) {
+	if ctx.Err() != nil || !filepath.IsAbs(path) {
+		return "", false
+	}
+	// The root is an anywhere grant, not a repo to inspect. Check the resolved path too.
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || filepath.Dir(real) == real {
+		return "", false
+	}
+	if _, err := os.Lstat(filepath.Join(real, ".git")); err != nil {
+		return "", errors.Is(err, fs.ErrNotExist)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	// An explicit .git accepts a worktree or submodule gitfile but does not discover a repo
+	// above the granted folder. Do not let the daemon's environment redirect this lookup.
+	cmd := exec.CommandContext(ctx, "git", "-C", real, "--git-dir=.git", "remote", "get-url", "origin")
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS":
+			return true
+		}
+		return false
+	})
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	cmd.WaitDelay = 100 * time.Millisecond
+	raw, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		return "", ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 2 &&
+			strings.TrimSpace(string(exit.Stderr)) == "error: No such remote 'origin'"
+	}
+	return originRepo(strings.TrimSpace(string(raw))), false
+}
+
+var (
+	repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	scpRepo  = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[A-Fa-f0-9:]+\]):(.+)$`)
+)
+
+// originRepo returns only a two-part repo name, never the host, credentials or raw URL.
+func originRepo(remote string) string {
+	var path string
+	if strings.Contains(remote, "://") {
+		u, err := url.Parse(remote)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "ssh") {
+			return ""
+		}
+		path = u.EscapedPath()
+	} else {
+		parts := scpRepo.FindStringSubmatch(remote)
+		// A single letter before the colon can be a Windows drive, not a host.
+		if parts == nil || (len(remote) >= 2 && remote[1] == ':') {
+			return ""
+		}
+		path = parts[1]
+	}
+	path = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/"), ".git")
+	if !repoName.MatchString(path) {
+		return ""
+	}
+	owner, repo, _ := strings.Cut(path, "/")
+	if owner == "." || owner == ".." || repo == "." || repo == ".." {
+		return ""
+	}
+	return path
 }
 
 // Start starts an agent in a multiplexer, adds it to the agents this machine shares so whoever started

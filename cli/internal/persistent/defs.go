@@ -44,6 +44,8 @@ var toolDefs = map[string]toolSpec{
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +
 		"blocked, offline), when it was last active, its folder, and its name.",
 		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it")})},
+	"list_machines": {Name: "list_machines", Description: "List the machines you were given: whether they are online, how many shared agents are running, " +
+		"and whether and where you can use start_agent, with each start folder's origin repo when known.", Schema: object(nil, map[string]any{})},
 	"read_agent": {Name: "read_agent", Description: "Read an agent's latest messages as written: its prompts and replies in full, and the tool calls between " +
 		"them. Reading never interrupts the agent.",
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "last": number("How many of its latest messages (default 10)"),
@@ -99,7 +101,7 @@ var toolDefs = map[string]toolSpec{
 }
 
 // safeToRepeat are the tools that change nothing, so a call cut off by a restart is made again.
-var safeToRepeat = []string{"read_slack", "list_agents", "read_agent", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
+var safeToRepeat = []string{"read_slack", "list_agents", "list_machines", "read_agent", "ask_agent", "list_sessions", "agent_messages", "read_linear", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +26,193 @@ type starterStub struct {
 func (m *starterStub) Start(_ context.Context, in LocalStart) (StartResult, error) {
 	m.started = append(m.started, in)
 	return StartResult{ID: "laptop/cc-0000000a", Status: "registered"}, nil
+}
+
+func TestStartsInOnlyProbesOnRequest(t *testing.T) {
+	paths := []string{"/work", "/slow", "/other"}
+	in := LocalStartsIn{Origin: &Origin{Machine: "agent-ops"}}
+	shared := Shared{AllowStart: []string{StartOrg}, Folders: func() []string { return paths }}
+	place, err := shared.StartsIn(t.Context(), in)
+	if err != nil || !slices.Equal(place.Folders, paths) || place.FolderDetails != nil {
+		t.Fatalf("default starts_in = %+v, %v", place, err)
+	}
+
+	// Simulate a blocked stat that cannot observe cancellation.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	stat := func(path string) (FolderInfo, bool) {
+		if path == "/slow" {
+			cancel()
+			<-release
+		}
+		return FolderInfo{Path: path, Exists: true}, true
+	}
+	if got := in.folderDetails(ctx, paths, func(string) (FolderInfo, bool) {
+		panic("folder probed without details requested")
+	}); got != nil {
+		t.Fatalf("default folder details = %+v", got)
+	}
+	in.Details = true
+	done := make(chan []FolderInfo, 1)
+	go func() { done <- in.folderDetails(ctx, paths, stat) }()
+	select {
+	case got := <-done:
+		if !slices.Equal(got, []FolderInfo{{Path: paths[0], Exists: true}}) {
+			t.Fatalf("details before cancellation = %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked probe held up the reply")
+	}
+}
+
+func TestStartsInChecksGrantedFoldersLive(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	mkdir := func(path string) string {
+		t.Helper()
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	repo := mkdir(filepath.Join(root, "project"))
+	git(repo, "init", "-q")
+	git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Initial commit")
+	git(repo, "remote", "add", "origin", "git@github.com:org/project.git")
+	worktree := filepath.Join(root, "worktree")
+	git(repo, "worktree", "add", "--detach", worktree)
+	subdir := mkdir(filepath.Join(repo, "private-subdir"))
+	local := mkdir(filepath.Join(root, "local"))
+	git(local, "init", "-q")
+	git(local, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Initial commit")
+	git(repo, "-c", "protocol.file.allow=always", "submodule", "add", local, "module")
+	module := filepath.Join(repo, "module")
+	git(module, "remote", "set-url", "origin", "ssh://git@github.com:22/other/module.git")
+	plain := mkdir(filepath.Join(root, "plain"))
+	missing := filepath.Join(root, "missing")
+	alias := filepath.Join(root, "linked")
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Fatal(err)
+	}
+	ops := &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0a1b2c3d"}
+	paths := []string{repo, worktree, subdir, local, module, plain, missing, alias}
+	shared := Shared{Machine: "desk", AllowStart: []string{ops.Agent}, StartIn: func(who string) []string {
+		if who == ops.Agent {
+			return paths
+		}
+		t.Fatalf("looked up grants for %s", who)
+		return nil
+	}}
+	want := []FolderInfo{
+		{Path: repo, Exists: true, Repo: "org/project"}, {Path: worktree, Exists: true, Repo: "org/project"},
+		{Path: subdir, Exists: true, NoOrigin: true}, {Path: local, Exists: true, NoOrigin: true},
+		{Path: module, Exists: true, Repo: "other/module"}, {Path: plain, Exists: true, NoOrigin: true},
+		{Path: missing}, {Path: alias, Exists: true, Repo: "org/project"},
+	}
+	check := func() {
+		t.Helper()
+		place, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: ops, Details: true})
+		if err != nil || !place.Named || !slices.Equal(place.Folders, paths) || !slices.Equal(place.FolderDetails, want) {
+			t.Fatalf("starts_in = %+v, %v; want named %v with details %+v", place, err, paths, want)
+		}
+	}
+	check()
+	git(repo, "remote", "set-url", "origin", "https://user:secret@github.com/new/project.git?token=secret")
+	if err := os.Remove(plain); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
+	t.Setenv("GIT_WORK_TREE", repo)
+	want[0].Repo, want[1].Repo, want[7].Repo = "new/project", "new/project", "new/project"
+	want[5] = FolderInfo{Path: plain}
+	check()
+	if _, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: &Origin{Machine: "agent-other"}}); errCode(err) != "forbidden" {
+		t.Fatalf("starts_in for ungranted agent: %v", err)
+	}
+}
+
+func TestStartsInSkipsRootAndBoundsSlowGit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell stub and the Unix root")
+	}
+	root := t.TempDir()
+	alias := filepath.Join(root, "root-alias")
+	if err := os.Symlink("/", alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "git-log")
+	t.Setenv("GIT_LOG", log)
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(root, "git"), []byte("#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"$GIT_LOG\"\nexec sleep 30\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"/", alias, root, filepath.Join(root, "missing")}
+	shared := Shared{Machine: "desk", AllowStart: []string{StartOrg}, Folders: func() []string { return paths }}
+	start := time.Now()
+	place, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: &Origin{Machine: "agent-ops"}, Details: true})
+	want := []FolderInfo{{Path: "/", Exists: true}, {Path: alias, Exists: true}, {Path: root, Exists: true}, {Path: paths[3]}}
+	if err != nil || time.Since(start) > 4*time.Second || place.Named || !slices.Equal(place.Folders, paths) || !slices.Equal(place.FolderDetails, want) {
+		t.Fatalf("starts_in = %+v, %v after %s; want shared paths with %+v", place, err, time.Since(start), want)
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called, err := os.ReadFile(log); err != nil || string(called) != real+"\n" {
+		t.Fatalf("git probed %q, %v; want only %q", called, err, real)
+	}
+
+	t.Run("Git budget expires on the first folder", func(t *testing.T) {
+		paths = []string{root, paths[3], alias}
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		place, err := shared.StartsIn(ctx, LocalStartsIn{Origin: &Origin{Machine: "agent-ops"}, Details: true})
+		want := []FolderInfo{{Path: root, Exists: true}, {Path: paths[1]}, {Path: alias, Exists: true}}
+		if err != nil || !slices.Equal(place.FolderDetails, want) {
+			t.Fatalf("starts_in = %+v, %v; want disk status for every folder: %+v", place, err, want)
+		}
+		if called, err := os.ReadFile(log); err != nil || string(called) != strings.Repeat(real+"\n", 2) {
+			t.Fatalf("git log = %q, %v; expected one more probe of %q", called, err, real)
+		}
+	})
+}
+
+func TestOriginRepo(t *testing.T) {
+	for remote, want := range map[string]string{
+		"git@github.com:org/repo.git":                     "org/repo",
+		"ssh://git@github.com:22/org/repo.git":            "org/repo",
+		"https://secret@github.com/org/repo.git?q=secret": "org/repo",
+		"https://github.com/org/repo.git/":                "org/repo",
+		"git@[::1]:org/repo.git":                          "org/repo",
+		"file:///org/repo.git":                            "",
+		"C:/org/repo.git":                                 "",
+		"/org/repo.git":                                   "",
+		"org/repo.git":                                    "",
+		"https://github.com/org/repo/extra":               "",
+		"https://github.com/org/%0arepo.git":              "",
+		"git@github.com:../repo.git":                      "",
+		"https://github.com/org/repo\nsecret":             "",
+	} {
+		if got := originRepo(remote); got != want {
+			t.Errorf("originRepo(%q) = %q, want %q", remote, got, want)
+		}
+	}
 }
 
 func TestStartTakesOnlyWhoTheMachineAllows(t *testing.T) {

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/extensions"
@@ -139,6 +141,12 @@ const startsInWait = 5 * time.Second
 // machine last gave the server), and where, which each machine that lets it and is connected is asked.
 // A machine that refuses when asked no longer lets it.
 func (s *Server) AgentMachines(ctx context.Context, c Caller) []extensions.AgentMachine {
+	return s.agentMachines(ctx, c, nil)
+}
+
+// agentMachines with a reads filter limits which machines are even asked. The Console passes nil:
+// it also shows whether a machine would let an agent in if it were given that machine.
+func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string) bool) []extensions.AgentMachine {
 	asker, _, _ := pool.SplitID(c.ReplyTo)
 	machines, err := s.store.Machines(c.Org)
 	if asker == "" || err != nil {
@@ -149,24 +157,27 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller) []extensions.Agent
 	given := s.given(c)
 	var wg sync.WaitGroup
 	for _, m := range machines {
-		if pool.IsAgentMachine(m.Name) {
+		if pool.IsAgentMachine(m.Name) || (reads != nil && !reads(m.Name)) {
 			continue
 		}
 		origin := s.startOrigin(c, asker, m.Name)
-		out = append(out, extensions.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, Online: m.Online, Given: given(m.Name),
-			Lets: pool.MayStart(m.AllowStart, m.Name, origin)})
+		out = append(out, extensions.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, Online: m.Online, Given: reads != nil || given(m.Name),
+			Lets: (reads == nil || c.Starts) && pool.MayStart(m.AllowStart, m.Name, origin)})
 		at := &out[len(out)-1]
 		if !at.Lets || !at.Online {
 			continue
 		}
 		wg.Go(func() {
-			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, pool.CallStartsIn, pool.LocalStartsIn{Origin: origin})
+			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, pool.CallStartsIn, pool.LocalStartsIn{Origin: origin, Details: reads != nil})
 			var place pool.StartPlace
 			switch {
 			case perr != nil && perr.Code == "forbidden":
 				at.Lets = false
 			case perr == nil && json.Unmarshal(raw, &place) == nil:
 				at.Folders, at.Named = place.Folders, place.Named
+				if reads != nil {
+					at.FolderDetails = place.FolderDetails
+				}
 				if at.Folders == nil {
 					at.Folders = []string{}
 				}
@@ -392,6 +403,11 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		sel.ID, sel.All = "", false
 		text, shown := s.listAgents(c.Org, sel, reads)
 		return text, map[string]any{"agents": shown}, nil
+	case "list_machines":
+		if c.persistent() == "" {
+			return "", nil, fmt.Errorf("only a persistent agent can list its machines")
+		}
+		return s.listMachines(ctx, c, reads), nil, nil
 	case "read_agent":
 		var in struct {
 			ID    string  `json:"id"`
@@ -653,6 +669,86 @@ func since(lastActive string) string {
 		return fmt.Sprintf("active %dh ago", int(d.Hours()))
 	default:
 		return fmt.Sprintf("active %dd ago", int(d.Hours()/24))
+	}
+}
+
+func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) bool) string {
+	machines := s.agentMachines(ctx, c, reads)
+	if len(machines) == 0 {
+		return "You were not given any machines."
+	}
+	active := make(map[string]int, len(machines))
+	for _, m := range machines {
+		if m.Online {
+			active[m.Name] = 0
+		}
+	}
+	if len(active) > 0 {
+		// Like list_agents, use only the agents reported by the machines (already filtered
+		// by sharing on the daemon), and only on machines this caller can read.
+		for _, a := range s.agents(c.Org) {
+			if _, ok := active[a.Machine]; ok && a.Role == pool.RoleMain && a.Status != pool.StatusOffline {
+				active[a.Machine]++
+			}
+		}
+	}
+	var b strings.Builder
+	for _, m := range machines {
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		status, lets, agents := "offline", "does not let you start agents", "active agents"
+		if m.Online {
+			status = "online"
+		}
+		if m.Lets {
+			lets = "lets you start agents"
+		}
+		count := active[m.Name]
+		if count == 1 {
+			agents = "active agent"
+		}
+		fmt.Fprintf(&b, "%s: %s, %s, %d %s", m.Name, status, lets, count, agents)
+		if !m.Online || !m.Lets {
+			continue
+		}
+		switch {
+		case m.Folders == nil:
+			b.WriteString("\n  Start folders unknown.")
+		case len(m.Folders) == 0:
+			b.WriteString("\n  No start folders.")
+		default:
+			details := make(map[string]pool.FolderInfo, len(m.FolderDetails))
+			for _, folder := range m.FolderDetails {
+				details[folder.Path] = folder
+			}
+			for _, path := range m.Folders {
+				fmt.Fprintf(&b, "\n  %s", startFolderText(path, details))
+			}
+		}
+	}
+	return b.String()
+}
+
+func startFolderText(path string, details map[string]pool.FolderInfo) string {
+	if path == "/" {
+		return "Anywhere (/)"
+	}
+	folder, checked := details[path]
+	if strings.ContainsFunc(path, unicode.IsControl) {
+		path = strconv.Quote(path)
+	}
+	switch {
+	case !checked:
+		return path // older daemons return only the path
+	case !folder.Exists:
+		return path + " (missing on disk)"
+	case folder.Repo != "":
+		return path + "  " + folder.Repo
+	case folder.NoOrigin:
+		return path + " (no origin repo)"
+	default:
+		return path
 	}
 }
 
