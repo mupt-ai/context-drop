@@ -212,6 +212,9 @@ func (s *Store) Sweep() error {
 	if _, err := s.db.Exec(`DELETE FROM servers WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM mod_instances WHERE seen < ?`, now.Add(-24*time.Hour).UnixMilli()); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(`DELETE FROM relay WHERE created < ?`, now.Add(-time.Hour).UnixMilli()); err != nil {
 		return err
 	}

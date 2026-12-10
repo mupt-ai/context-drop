@@ -18,6 +18,10 @@ import (
 	"contextdrop.dev/context-drop/internal/mods"
 )
 
+// DefaultHeartbeatEvery is how often a mods-service instance heartbeats to the org server while
+// calls are running so the org server can detect a crashed/SIGKILLed instance quickly.
+const DefaultHeartbeatEvery = 10 * time.Second
+
 // liveCall tracks an in-flight Deno execution so Shutdown can cancel it and revoke its token.
 type liveCall struct {
 	cancel  context.CancelFunc
@@ -30,9 +34,13 @@ type Service struct {
 	store *Store
 	rt    *Runtime
 	log   *slog.Logger
-	// Boot is the startup epoch (Unix nanoseconds) embedded in signed cdx_ tokens and returned in
-	// X-Mods-Boot headers so the org server rejects tokens from an earlier crashed/restarted boot.
-	Boot int64
+	// InstanceID uniquely identifies this mods-service process. Tokens carry it so the org server
+	// accepts tokens from any live instance regardless of start order and rejects tokens from
+	// stopped or crashed instances once their heartbeat expires.
+	InstanceID string
+	// HeartbeatEvery controls how often this instance heartbeats to the org server while calls
+	// are executing (default DefaultHeartbeatEvery).
+	HeartbeatEvery time.Duration
 	// APIBase optionally pins the org server URL mods call back into. When empty, CallWithAPIBase
 	// uses the api_base supplied by the authenticated org server on each Call request.
 	APIBase string
@@ -42,13 +50,16 @@ type Service struct {
 	Secret string
 	// Timeout bounds one call (default mods.DefaultTimeout).
 	Timeout time.Duration
-	// HTTP is used for outbound control notifications (e.g. token revocation to the org server).
+	// HTTP is used for outbound control notifications (e.g. token revocation and heartbeats).
 	HTTP *http.Client
 
 	liveMu       sync.Mutex
 	shuttingDown bool
 	liveCalls    map[string]liveCall
 	wg           sync.WaitGroup
+
+	beatMu   sync.Mutex
+	lastBeat map[string]time.Time
 }
 
 var _ mods.ModsClient = (*Service)(nil)
@@ -59,22 +70,31 @@ func NewService(store *Store, rt *Runtime, apiBase, kvBase, secret string, log *
 		log = slog.Default()
 	}
 	return &Service{
-		store:     store,
-		rt:        rt,
-		log:       log,
-		Boot:      time.Now().UnixNano(),
-		APIBase:   apiBase,
-		KVBase:    kvBase,
-		Secret:    secret,
-		Timeout:   mods.DefaultTimeout,
-		liveCalls: map[string]liveCall{},
+		store:          store,
+		rt:             rt,
+		log:            log,
+		InstanceID:     newRandomID(),
+		HeartbeatEvery: DefaultHeartbeatEvery,
+		APIBase:        apiBase,
+		KVBase:         kvBase,
+		Secret:         secret,
+		Timeout:        mods.DefaultTimeout,
+		liveCalls:      map[string]liveCall{},
+		lastBeat:       map[string]time.Time{},
 	}
 }
 
-func newCallID() string {
+func newRandomID() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func (s *Service) heartbeatInterval() time.Duration {
+	if s.HeartbeatEvery > 0 {
+		return s.HeartbeatEvery
+	}
+	return DefaultHeartbeatEvery
 }
 
 func (s *Service) registerCall(callID string, lc liveCall) bool {
@@ -118,7 +138,8 @@ func (s *Service) endCall(callID string) {
 }
 
 // Shutdown stops accepting new calls, cancels all running Deno child processes, revokes every
-// in-flight call's token on the org server, and waits for children to exit, all bounded by ctx.
+// in-flight call's token and marks this instance stopped on the org server, and waits for children
+// to exit, all bounded by ctx.
 func (s *Service) Shutdown(ctx context.Context) {
 	s.liveMu.Lock()
 	s.shuttingDown = true
@@ -132,29 +153,122 @@ func (s *Service) Shutdown(ctx context.Context) {
 		}
 	}
 
-	var revokeWG sync.WaitGroup
+	// Collect every org-server base URL this instance has talked to so we mark ourselves stopped.
+	bases := map[string]struct{}{}
+	if s.APIBase != "" {
+		bases[s.APIBase] = struct{}{}
+	}
+	for _, lc := range inFlight {
+		if lc.apiBase != "" {
+			bases[lc.apiBase] = struct{}{}
+		}
+	}
+	s.beatMu.Lock()
+	for base := range s.lastBeat {
+		bases[base] = struct{}{}
+	}
+	s.beatMu.Unlock()
+
+	var notifyWG sync.WaitGroup
 	if s.Secret != "" {
 		for callID, lc := range inFlight {
 			if lc.apiBase == "" {
 				continue
 			}
-			revokeWG.Add(1)
+			notifyWG.Add(1)
 			go func(id, apiBase string, exp time.Time) {
-				defer revokeWG.Done()
+				defer notifyWG.Done()
 				s.revokeOnOrgServer(ctx, apiBase, id, exp)
 			}(callID, lc.apiBase, lc.expires)
+		}
+		if s.InstanceID != "" {
+			for base := range bases {
+				notifyWG.Add(1)
+				go func(apiBase string) {
+					defer notifyWG.Done()
+					s.beatOnOrgServer(ctx, apiBase, true)
+				}(base)
+			}
 		}
 	}
 
 	done := make(chan struct{})
 	go func() {
-		revokeWG.Wait()
+		notifyWG.Wait()
 		s.wg.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-ctx.Done():
+	}
+}
+
+func (s *Service) ensureHeartbeat(ctx context.Context, apiBase string) {
+	if apiBase == "" || s.Secret == "" || s.InstanceID == "" {
+		return
+	}
+	every := s.heartbeatInterval()
+	s.beatMu.Lock()
+	last := s.lastBeat[apiBase]
+	s.beatMu.Unlock()
+	if !last.IsZero() && time.Since(last) < every/2 {
+		return
+	}
+	s.beatOnOrgServer(ctx, apiBase, false)
+}
+
+func (s *Service) runCallHeartbeat(ctx context.Context, apiBase string) {
+	if apiBase == "" || s.Secret == "" || s.InstanceID == "" {
+		return
+	}
+	every := s.heartbeatInterval()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.ensureHeartbeat(ctx, apiBase)
+		}
+	}
+}
+
+func (s *Service) beatOnOrgServer(parent context.Context, apiBase string, stopped bool) {
+	body, err := json.Marshal(map[string]any{
+		"instance_id": s.InstanceID,
+		"stopped":     stopped,
+	})
+	if err != nil {
+		return
+	}
+	cl := s.HTTP
+	if cl == nil {
+		cl = &http.Client{Timeout: 5 * time.Second}
+	}
+	endpoint := strings.TrimRight(apiBase, "/") + "/v1/mods/heartbeat"
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(mods.SecretHeader, s.Secret)
+	res, err := cl.Do(req)
+	if err != nil {
+		s.log.Warn("heartbeating mods instance to org server", "instance", s.InstanceID, "stopped", stopped, "err", err)
+		return
+	}
+	_ = res.Body.Close()
+	if res.StatusCode >= 200 && res.StatusCode < 300 && !stopped {
+		s.beatMu.Lock()
+		if s.lastBeat == nil {
+			s.lastBeat = map[string]time.Time{}
+		}
+		s.lastBeat[apiBase] = time.Now()
+		s.beatMu.Unlock()
 	}
 }
 
@@ -361,9 +475,9 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 		}
 	}
 	timeout := s.CallTimeout()
-	callID := newCallID()
+	callID := newRandomID()
 	expires := time.Now().Add(timeout + time.Minute)
-	grant := mods.Grant{CallID: callID, Boot: s.Boot, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
+	grant := mods.Grant{CallID: callID, InstanceID: s.InstanceID, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
 	tok, err := mods.SignGrant(s.Secret, grant, expires)
 	if err != nil {
 		return nil, err
@@ -396,6 +510,10 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 		s.endCall(callID)
 		s.wg.Done()
 	}()
+	// Register this instance's heartbeat synchronously before Deno starts so the very first
+	// callback succeeds, and keep heartbeating while this call runs.
+	s.ensureHeartbeat(callCtx, base)
+	go s.runCallHeartbeat(callCtx, base)
 	out, err := s.rt.exec(callCtx, src, invocation{
 		Mode:   "run",
 		Input:  input,
