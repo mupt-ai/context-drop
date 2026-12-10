@@ -59,8 +59,8 @@ func newStartCommand() *cobra.Command {
 			"and that machine's launch_in and launch_command fill in the ones you leave out. That machine shares the\n" +
 			"agent, so it prints an ID you can read and message from here, --wait reads the reply through the org,\n" +
 			"--name labels its tab there, and --share has nothing to add.\n\n" +
-			"`cdrop start devin --prompt \"...\"` starts a session on Devin's cloud instead (see `cdrop devin`);\n" +
-			"--wait works, and --name titles it.\n\n" +
+			"`cdrop start devin --name NAME --prompt \"...\"` starts a session on Devin's cloud instead (see `cdrop devin`);\n" +
+			"--wait works, and the name titles it.\n\n" +
 			"--in desktop, t3, or conductor starts claude or codex in an app instead of a multiplexer:\n" +
 			"  desktop    the Codex desktop app: a new thread in --cwd that runs --prompt at once; --wait works\n" +
 			"             the Claude desktop app: a new session in --cwd with --prompt filled into its composer\n" +

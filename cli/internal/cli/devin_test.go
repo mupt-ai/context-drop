@@ -85,7 +85,7 @@ func devinAcrossTheOrg(t *testing.T, stopped func(id string) bool) {
 		return got
 	}
 
-	res, err := org.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: agents.Devin, Name: "fix-ci", Prompt: "fix CI", Agent: "cx-00000003"})
+	res, err := org.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: agents.Devin, Name: "Fix CI", Prompt: "fix CI", Agent: "cx-00000003"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func devinAcrossTheOrg(t *testing.T, stopped func(id string) bool) {
 
 	// An agent on laptop starts one there, and hears the answer in its pane.
 	f.inside(42)
-	out, said, err := executeRoot(t, "start", "devin", "--prompt", "write the docs")
+	out, said, err := executeRoot(t, "start", "devin", "--name", "Write The Docs", "--prompt", "write the docs")
 	if err != nil || !strings.HasPrefix(out, "dv-") || !strings.Contains(said, "Devin's cloud") {
 		t.Fatalf("start devin: %v\n%s%s", err, out, said)
 	}
