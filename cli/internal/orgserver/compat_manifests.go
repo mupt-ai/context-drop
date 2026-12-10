@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -25,8 +24,6 @@ func (s *Server) wrapInProcess(mux *http.ServeMux, e extensions.Extension) exten
 		return extensions.NewLocalBinding(e, nil)
 	}
 	switch e.Name() {
-	case "slack":
-		return s.compatSlackBinding(mux, e)
 	case "github":
 		return s.compatGitHubBinding(e)
 	default:
@@ -56,143 +53,6 @@ func schemaStr(desc string) map[string]any {
 
 func schemaNum(desc string) map[string]any {
 	return map[string]any{"type": "number", "description": desc}
-}
-
-// compatSlackBinding derives the manifest and tool bridge for the bundled Slack extension
-// until slack.Ext implements extensions.Manifested and extensions.ToolHandler directly.
-func (s *Server) compatSlackBinding(_ *http.ServeMux, e extensions.Extension) extensions.Binding {
-	m := extensions.Manifest{
-		Name:        "slack",
-		APIVersion:  extensions.ManifestAPIVersion,
-		Version:     "1.0.0",
-		Title:       "Slack",
-		Description: "Message people on Slack and route their replies back to agents.",
-		Targets: []extensions.TargetSpec{
-			{Prefix: "#", Example: "#channel", Description: "post to a Slack channel"},
-			{Prefix: "@", Example: "@person", Description: "send a direct message on Slack"},
-			{Prefix: "slack:", Example: "slack:CHANNEL/TS", Description: "reply in a Slack thread"},
-		},
-		SendWording: &extensions.SendWording{
-			Place:      "Slack",
-			Usage:      "To people on Slack, use #channel, @person (their DM), or slack:CHANNEL/TS (a thread)",
-			TargetHint: "people on Slack: #channel, @person, or slack:CHANNEL/TS",
-			ReplyHint:  "Their replies in that thread or DM",
-			Format:     "Slack mrkdwn",
-		},
-		Capabilities: []extensions.CapabilitySpec{
-			{Name: "slack", Description: "Read and post on the org's Slack workspace", Methods: []string{"read", "api"}},
-		},
-		Webhooks: []extensions.WebhookSpec{
-			{Path: "/v1/slack/events", Methods: []string{"POST"}, Public: true},
-			{Path: "/v1/slack/events/{org}", Methods: []string{"POST"}, Public: true},
-			{Path: "/v1/slack/bots/events/{app}", Methods: []string{"POST"}, Public: true},
-			{Path: "/v1/slack/bots/approve", Methods: []string{"GET"}, Public: true},
-			{Path: "/v1/slack/icons/{name}", Methods: []string{"GET"}, Public: true},
-		},
-		Tools: []extensions.ToolSpec{
-			{
-				Name:        "slack_read",
-				Description: "Read messages from the org's Slack, oldest first: a channel, your DM with a person, or a thread. Channel messages that nobody addressed to you are never pushed to you; read them here when they matter to your work.",
-				InputSchema: schemaObj([]string{"target"}, map[string]any{
-					"target": schemaStr("#channel, @person, or slack:CHANNEL/TS for a thread"),
-					"limit":  schemaNum("at most this many messages (default 50)"),
-					"oldest": schemaStr("only messages after this Slack timestamp"),
-				}),
-				Audience: []extensions.ToolAudience{extensions.AudienceAgents},
-				Method:   "read",
-				Safe:     true,
-			},
-			{
-				Name: "message_slack",
-				Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
-					"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
-					"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
-					"post only where you were let: the channels you were given or your own bot was invited to, conversations " +
-					"people messaged you in, and DMs with the people you may message.",
-				InputSchema: schemaObj([]string{"to", "text"}, map[string]any{
-					"to":     schemaStr("A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person"),
-					"text":   schemaStr("The message, in Slack's mrkdwn"),
-					"thread": schemaStr("The ts of the thread; needs a channel ID"),
-				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent},
-			},
-			{
-				Name: "read_slack",
-				Description: "Read messages from the org's Slack, oldest first: a channel, a DM, or one thread. A channel " +
-					"message nobody addressed to you reaches you only where your own bot was invited (with none, where the org lets agents " +
-					"overhear: Slack's auto mode) and when it looked like your business; read the rest here when it matters. You read " +
-					"the channels you were given or your bot was invited to.",
-				InputSchema: schemaObj([]string{"channel"}, map[string]any{
-					"channel": schemaStr("A channel ID, #channel, or @person for the app's DM with them"),
-					"thread":  schemaStr("The ts of the thread; needs a channel ID"),
-					"limit":   schemaNum("How many messages, newest kept (default 30)"),
-				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent},
-				Safe:     true,
-			},
-		},
-		Summary: &extensions.SummaryDescriptor{Title: "Slack"},
-		Connect: &extensions.ConnectDescriptor{Kind: "oauth", CallbackPath: "/v1/slack/oauth"},
-	}
-	b := extensions.NewLocalBinding(e, &m)
-	b.ToolOverride = func(ctx context.Context, c extensions.Caller, tool string, args json.RawMessage) (string, error) {
-		switch tool {
-		case "message_slack":
-			var in struct {
-				To     string `json:"to"`
-				Text   string `json:"text"`
-				Thread string `json:"thread"`
-			}
-			if err := json.Unmarshal(args, &in); err != nil {
-				return "", fmt.Errorf("message_slack: %v", err)
-			}
-			target, err := compatSlackTarget(in.To, in.Thread)
-			if err != nil {
-				return "", err
-			}
-			from := sender("", c.Machine)
-			if c.ReplyTo != "" {
-				from = s.agentName(c.Org, c.ReplyTo)
-			}
-			res, perr := e.Send(ctx, c, target, in.Text, from, c.ReplyTo)
-			s.recordMessage(nil, c.Org, firstNonEmpty(c.ReplyTo, c.Machine), target, "send", perr)
-			if perr != nil {
-				return "", errors.New(perr.Message)
-			}
-			return compatFormatSent(pool.SendResponse{Results: []pool.SendResult{res}})
-		case "read_slack":
-			var in struct {
-				Channel string `json:"channel"`
-				Thread  string `json:"thread"`
-				Limit   int    `json:"limit"`
-			}
-			if err := json.Unmarshal(args, &in); err != nil {
-				return "", fmt.Errorf("read_slack: %v", err)
-			}
-			target, err := compatSlackTarget(in.Channel, in.Thread)
-			if err != nil {
-				return "", err
-			}
-			body, _ := json.Marshal(map[string]any{"target": target, "limit": max(in.Limit, 0)})
-			raw, err := callLocalMethod(ctx, b, c, "read", body)
-			if err != nil {
-				return "", err
-			}
-			var res pool.SlackReadResult
-			if err := json.Unmarshal(raw, &res); err != nil {
-				return "", err
-			}
-			return compatSlackLines(res), nil
-		case "slack_read":
-			raw, err := callLocalMethod(ctx, b, c, "read", args)
-			if err != nil {
-				return "", err
-			}
-			return indentJSON(raw), nil
-		}
-		return "", fmt.Errorf("slack: unknown tool %q", tool)
-	}
-	return b
 }
 
 // compatGitHubBinding wraps the bundled GitHub extension unchanged into the registry,
@@ -381,73 +241,6 @@ func callLocalMethod(ctx context.Context, b *extensions.LocalBinding, c extensio
 		return nil, fmt.Errorf("extension %s/%s failed (%d): %s", b.Manifest().Name, method, rec.Code, strings.TrimSpace(rec.Body.String()))
 	}
 	return rec.Body.Bytes(), nil
-}
-
-var (
-	compatSlackChannel = regexp.MustCompile(`^[CGD][A-Z0-9]{6,}$`)
-	compatSlackUser    = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
-	compatSlackRef     = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
-)
-
-func compatSlackTarget(to, thread string) (string, error) {
-	to, thread = strings.TrimSpace(to), strings.TrimSpace(thread)
-	switch {
-	case strings.HasPrefix(to, "slack:"):
-		return to, nil
-	case compatSlackChannel.MatchString(to) && thread != "":
-		return "slack:" + to + "/" + thread, nil
-	case compatSlackChannel.MatchString(to):
-		return "slack:" + to, nil
-	case thread != "":
-		return "", fmt.Errorf("a thread needs the channel's ID (like C0123ABCD or D0123ABCD), not %s", to)
-	case compatSlackUser.MatchString(to):
-		return "@" + to, nil
-	case strings.HasPrefix(to, "#"), strings.HasPrefix(to, "@"):
-		return to, nil
-	}
-	return "", fmt.Errorf("%s is not a Slack channel ID, user ID, #channel, or @person", to)
-}
-
-func compatFormatSent(res pool.SendResponse) (string, error) {
-	if len(res.Results) == 0 {
-		return "sent", nil
-	}
-	r := res.Results[0]
-	if r.Error != nil {
-		return "", errors.New(r.Error.Message)
-	}
-	if m := compatSlackRef.FindStringSubmatch(r.ID); m != nil {
-		if strings.HasPrefix(m[1], "D") && m[2] != "" && m[2] == r.TS {
-			return "sent to channel " + m[1] + ", at the top of the DM", nil
-		}
-		if m[2] != "" {
-			return "sent to channel " + m[1] + ", thread " + m[2], nil
-		}
-		return "sent to channel " + m[1], nil
-	}
-	return "sent to " + r.ID, nil
-}
-
-func compatSlackLines(res pool.SlackReadResult) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "channel %s\n", res.Channel)
-	if len(res.Messages) == 0 {
-		b.WriteString("\n(no messages)")
-	}
-	for _, m := range res.Messages {
-		who := firstNonEmpty(m.Name, m.User, "someone")
-		if m.Bot {
-			who = firstNonEmpty(m.Name, "app") + " (app)"
-		} else if m.User != "" {
-			who += " (" + m.User + ")"
-		}
-		replies := ""
-		if m.Replies > 0 {
-			replies = fmt.Sprintf(" [%d replies in thread %s]", m.Replies, firstNonEmpty(m.ThreadTS, m.TS))
-		}
-		fmt.Fprintf(&b, "\nts %s · %s%s\n%s\n", m.TS, who, replies, m.Text)
-	}
-	return clipToolText(b.String())
 }
 
 const compatToolBudget = 24_000
