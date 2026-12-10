@@ -1,11 +1,18 @@
 package modsserver
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/url"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/mods"
@@ -28,6 +35,11 @@ type Service struct {
 	// ExtensionTypes optionally supplies per-org extension TypeScript declarations when Service
 	// is used directly in-process.
 	ExtensionTypes func(org string) map[string]string
+	// HTTP is used for outbound control notifications (e.g. token revocation to the org server).
+	HTTP *http.Client
+
+	liveMu    sync.Mutex
+	liveCalls map[string]struct{}
 }
 
 // SetExtensionTypesProvider registers a provider of per-org extension TypeScript modules for the mod import map.
@@ -50,14 +62,105 @@ func NewService(store *Store, rt *Runtime, apiBase, kvBase, secret string, log *
 		log = slog.Default()
 	}
 	return &Service{
-		store:   store,
-		rt:      rt,
-		log:     log,
-		APIBase: apiBase,
-		KVBase:  kvBase,
-		Secret:  secret,
-		Timeout: mods.DefaultTimeout,
+		store:     store,
+		rt:        rt,
+		log:       log,
+		APIBase:   apiBase,
+		KVBase:    kvBase,
+		Secret:    secret,
+		Timeout:   mods.DefaultTimeout,
+		liveCalls: map[string]struct{}{},
 	}
+}
+
+func newCallID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (s *Service) registerCall(callID string) {
+	s.liveMu.Lock()
+	if s.liveCalls == nil {
+		s.liveCalls = map[string]struct{}{}
+	}
+	s.liveCalls[callID] = struct{}{}
+	s.liveMu.Unlock()
+}
+
+// IsCallLive reports whether a mod invocation with callID is currently executing.
+func (s *Service) IsCallLive(callID string) bool {
+	if callID == "" {
+		return false
+	}
+	s.liveMu.Lock()
+	_, ok := s.liveCalls[callID]
+	s.liveMu.Unlock()
+	return ok
+}
+
+func (s *Service) endCall(callID, apiBase string, expires time.Time) {
+	s.liveMu.Lock()
+	delete(s.liveCalls, callID)
+	s.liveMu.Unlock()
+	if apiBase != "" && s.Secret != "" {
+		s.revokeOnOrgServer(apiBase, callID, expires)
+	}
+}
+
+func (s *Service) revokeOnOrgServer(apiBase, callID string, expires time.Time) {
+	body, err := json.Marshal(map[string]any{
+		"call_id": callID,
+		"expires": expires.UnixMilli(),
+	})
+	if err != nil {
+		return
+	}
+	cl := s.HTTP
+	if cl == nil {
+		cl = &http.Client{Timeout: 5 * time.Second}
+	}
+	endpoint := strings.TrimRight(apiBase, "/") + "/v1/mods/revoke"
+	for attempt := range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			cancel()
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(mods.SecretHeader, s.Secret)
+		res, err := cl.Do(req)
+		cancel()
+		if err == nil {
+			_ = res.Body.Close()
+			if res.StatusCode >= 200 && res.StatusCode < 300 {
+				return
+			}
+			s.log.Warn("revoking mod call token on org server", "call_id", callID, "status", res.StatusCode, "attempt", attempt+1)
+		} else {
+			s.log.Warn("revoking mod call token on org server", "call_id", callID, "err", err, "attempt", attempt+1)
+		}
+		if attempt == 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+}
+
+// currentCan returns the mod's current capability list, or false if the mod no longer exists.
+func (s *Service) currentCan(org, name string) ([]string, bool, error) {
+	m, _, err := s.store.Get(org, name)
+	if errors.Is(err, mods.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return m.Can, true, nil
+}
+
+func hasCapability(can []string, want string) bool {
+	return slices.Contains(can, want)
 }
 
 // CallTimeout returns the configured per-call timeout.
@@ -207,8 +310,10 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 		}
 	}
 	timeout := s.CallTimeout()
-	grant := mods.Grant{OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
-	tok, err := mods.SignGrant(s.Secret, grant, time.Now().Add(timeout+time.Minute))
+	callID := newCallID()
+	expires := time.Now().Add(timeout + time.Minute)
+	grant := mods.Grant{CallID: callID, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
+	tok, err := mods.SignGrant(s.Secret, grant, expires)
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +341,8 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	} else {
 		types = s.extTypesFor(org)
 	}
+	s.registerCall(callID)
+	defer s.endCall(callID, base, expires)
 	out, err := s.rt.exec(ctx, src, invocation{
 		Mode:   "run",
 		Input:  input,

@@ -80,7 +80,7 @@ With `worker_image` given and the secret `context-drop-agents-worker-token` made
 
 With `mods_image` given and both `context-drop-mods-secret` and `context-drop-mods-db` created in Secret Manager, a separate Cloud Run service (`context-drop-mods`) runs mods in Deno and the public server is given `CONTEXT_DROP_MODS_URL` and `CONTEXT_DROP_MODS_SECRET`. The mods service has its own service account with access only to `context-drop-mods-secret`, `context-drop-mods-db`, and the Cloud SQL proxy (`roles/cloudsql.client`) — never the org server's secrets, storage bucket, or core database. Only the public server's service account may invoke it (`roles/run.invoker`).
 
-It runs with low concurrency (`mods_concurrency = 4`), `cpu_idle = true`, `mods_min_instances = 0`, `mods_memory = "2Gi"` (headroom for up to four 256 MB-heap Deno processes), and a 20-minute request timeout (`1200s`, above the 15-minute mod limit).
+It runs with low concurrency (`mods_concurrency = 4`), `cpu_idle = true`, `mods_min_instances = 0`, `mods_max_instances = 2`, `mods_database_conns = 1`, `mods_memory = "2Gi"` (headroom for up to four 256 MB-heap Deno processes), and a 20-minute request timeout (`1200s`, above the 15-minute mod limit).
 
 On first apply, pass the write-only password for the `mods` Postgres role (it is never stored in Terraform state) and store the matching DSN in `context-drop-mods-db`:
 
@@ -108,6 +108,16 @@ REVOKE ALL ON DATABASE context_drop FROM PUBLIC;
 ```
 
 If an existing deployment already has mod tables in the core database, run a one-time copy into the `mods` database with `CONTEXT_DROP_MODS_MIGRATE_FROM` before switching the server over (before revoking core DB access, or using an operator credential).
+
+## Cloud SQL connection budget
+
+Both the org server and the mods service share the Cloud SQL instance (`database_tier`, default `db-f1-micro`). A deploy can keep old and new Cloud Run revisions running at the same time, doubling each service's peak connections:
+
+- **Org server**: `2 × max_instances × (database_conns + 1)` (pool plus 1 `LISTEN` connection per instance). Defaults: `2 × 2 × (3 + 1) = 16` peak (`8` steady state).
+- **Mods service** (when enabled): `2 × mods_max_instances × mods_database_conns` (no `LISTEN`). Defaults: `2 × 2 × 1 = 4` peak (`2` steady state).
+- **Total default peak**: `20` connections, under `database_max_connections = 22` (`db-f1-micro`'s 25 `max_connections` minus 3 `superuser_reserved_connections` so non-superuser roles like `mods` keep headroom).
+
+Terraform enforces `peak_database_connections <= database_max_connections` via a precondition on `google_sql_database_instance.main`. When scaling up `max_instances`, `database_conns`, `mods_max_instances`, or `mods_database_conns`, upgrade `database_tier` and raise `database_max_connections` together (for example `db-g1-small` allows ~47 usable connections; dedicated tiers allow 97+).
 
 ## Rollback
 

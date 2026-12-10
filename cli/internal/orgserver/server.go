@@ -277,6 +277,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
+	mux.HandleFunc("POST /v1/mods/revoke", s.handleModRevoke)
 	mux.HandleFunc("POST /v1/{org}/ext/{name}/{method}", s.authed(s.handleExt))
 	s.registerWeb(mux)
 	s.registerLogin(mux)
@@ -418,7 +419,34 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 			return
 		}
 		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil && s.ModsSecret != "" {
-			if g, ok := mods.VerifyGrant(s.ModsSecret, tok, time.Now()); ok && g.Org == r.PathValue("org") {
+			if g, ok := mods.VerifyGrant(s.ModsSecret, tok, time.Now()); ok && g.Org == r.PathValue("org") && g.CallID != "" {
+				revoked, err := s.store.IsModCallRevoked(g.CallID)
+				if err != nil {
+					s.log.Warn("checking mod call revocation", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this credential just now; try again")
+					return
+				}
+				if revoked {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod call has ended")
+					return
+				}
+				curCan, exists, err := s.currentModCan(r.Context(), g.Org, g.Mod)
+				if err != nil {
+					s.log.Warn("checking mod permissions", "org", g.Org, "mod", g.Mod, "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this mod's permissions just now; try again")
+					return
+				}
+				if !exists {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod no longer exists")
+					return
+				}
+				effective := make(map[string]bool, len(g.Can))
+				for c, allowed := range g.Can {
+					if allowed && curCan[c] {
+						effective[c] = true
+					}
+				}
+				g.Can = effective
 				h(w, r, caller{org: g.Org, mod: &g})
 				return
 			}
@@ -1323,6 +1351,11 @@ type cachedModList struct {
 }
 
 func (s *Server) listModsCached(ctx context.Context, org string) ([]mods.Summary, error) {
+	list, _, err := s.listModsWithSource(ctx, org)
+	return list, err
+}
+
+func (s *Server) listModsWithSource(ctx context.Context, org string) ([]mods.Summary, bool, error) {
 	ttl := s.ModCacheTTL
 	if ttl == 0 {
 		ttl = defaultModCacheTTL
@@ -1331,15 +1364,15 @@ func (s *Server) listModsCached(ctx context.Context, org string) ([]mods.Summary
 	entry, has := s.modsCache[org]
 	s.modsCacheMu.Unlock()
 	if has && ttl > 0 && time.Since(entry.at) < ttl {
-		return slices.Clone(entry.list), nil
+		return slices.Clone(entry.list), true, nil
 	}
 	list, err := s.Mods.List(ctx, org)
 	if err != nil {
 		if has {
 			s.log.Warn("mods service unavailable, serving cached mod list", "org", org, "err", err)
-			return slices.Clone(entry.list), nil
+			return slices.Clone(entry.list), true, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	s.modsCacheMu.Lock()
 	if s.modsCache == nil {
@@ -1347,7 +1380,77 @@ func (s *Server) listModsCached(ctx context.Context, org string) ([]mods.Summary
 	}
 	s.modsCache[org] = cachedModList{list: slices.Clone(list), at: time.Now()}
 	s.modsCacheMu.Unlock()
-	return list, nil
+	return list, false, nil
+}
+
+func (s *Server) currentModCan(ctx context.Context, org, name string) (map[string]bool, bool, error) {
+	list, fromCache, err := s.listModsWithSource(ctx, org)
+	if err != nil {
+		return nil, false, err
+	}
+	if m, ok := findModSummary(list, name); ok {
+		return normalizeModCan(m.Can), true, nil
+	}
+	if fromCache {
+		s.invalidateModsCache(org)
+		list, _, err = s.listModsWithSource(ctx, org)
+		if err != nil {
+			return nil, false, err
+		}
+		if m, ok := findModSummary(list, name); ok {
+			return normalizeModCan(m.Can), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func findModSummary(list []mods.Summary, name string) (mods.Summary, bool) {
+	for _, m := range list {
+		if m.Name == name {
+			return m, true
+		}
+	}
+	return mods.Summary{}, false
+}
+
+func normalizeModCan(can []string) map[string]bool {
+	out := make(map[string]bool, len(can))
+	for _, c := range can {
+		if c == "github" {
+			c = "github:read"
+		}
+		out[c] = true
+	}
+	return out
+}
+
+// handleModRevoke records an ended mod call ID from the mods service so its signed cdx_ token
+// cannot be reused after the Deno process exits. It is idempotent.
+func (s *Server) handleModRevoke(w http.ResponseWriter, r *http.Request) {
+	got := strings.TrimSpace(r.Header.Get(mods.SecretHeader))
+	if s.ModsSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.ModsSecret)) != 1 {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid mods service secret")
+		return
+	}
+	var in struct {
+		CallID  string `json:"call_id"`
+		Expires int64  `json:"expires"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.CallID == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "call_id is required")
+		return
+	}
+	if in.Expires <= 0 {
+		in.Expires = time.Now().Add(mods.DefaultTimeout + time.Minute).UnixMilli()
+	}
+	if err := s.store.RevokeModCall(in.CallID, in.Expires); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) invalidateModsCache(org string) {

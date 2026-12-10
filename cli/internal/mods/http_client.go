@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,7 +17,22 @@ import (
 // SecretHeader carries the shared service-to-service secret between the org server and the mods service.
 const SecretHeader = "X-Mods-Secret"
 
-const defaultMetadataURL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
+const (
+	defaultMetadataURL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
+	// DefaultRequestTimeout bounds fast mods-service RPCs (list, get, put, delete, details, history).
+	DefaultRequestTimeout = 30 * time.Second
+	// DefaultDescribeTimeout bounds Describe, which runs Deno with a 30s execution cap.
+	DefaultDescribeTimeout = 45 * time.Second
+)
+
+var defaultHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	},
+}
 
 // HTTPClient is the remote ModsClient that talks to context-drop-mods over HTTP.
 // Both remote Cloud Run deployments and in-process loopback mode use this client.
@@ -30,9 +46,11 @@ type HTTPClient struct {
 	// IAMAuth controls Cloud Run IAM ID token authentication (Authorization: Bearer <id-token>).
 	// nil auto-detects *.run.app hosts; *true always attaches an ID token; *false disables it.
 	IAMAuth *bool
-	// Timeout bounds one mod call (default DefaultTimeout).
+	// Timeout bounds one mod call (default DefaultTimeout). Call requests get this timeout plus a margin.
 	Timeout time.Duration
-	// HTTP overrides http.DefaultClient (e.g. in tests).
+	// RequestTimeout bounds non-Call requests (default DefaultRequestTimeout; Describe gets DefaultDescribeTimeout).
+	RequestTimeout time.Duration
+	// HTTP overrides the default HTTP client (e.g. in tests).
 	HTTP *http.Client
 	// MetadataURL overrides the GCP metadata server identity endpoint (for tests).
 	MetadataURL string
@@ -67,11 +85,31 @@ func (c *HTTPClient) CallTimeout() time.Duration {
 	return DefaultTimeout
 }
 
+func (c *HTTPClient) callRequestTimeout() time.Duration {
+	t := c.CallTimeout()
+	margin := min(time.Minute, max(50*time.Millisecond, t/5))
+	return t + margin
+}
+
+func (c *HTTPClient) requestTimeout() time.Duration {
+	if c.RequestTimeout > 0 {
+		return c.RequestTimeout
+	}
+	return DefaultRequestTimeout
+}
+
+func (c *HTTPClient) describeTimeout() time.Duration {
+	if c.RequestTimeout > 0 {
+		return c.RequestTimeout
+	}
+	return DefaultDescribeTimeout
+}
+
 func (c *HTTPClient) httpClient() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return http.DefaultClient
+	return defaultHTTPClient
 }
 
 func (c *HTTPClient) useIAM() bool {
@@ -100,7 +138,9 @@ func (c *HTTPClient) identityToken(ctx context.Context) (string, error) {
 	if metaURL == "" {
 		metaURL = defaultMetadataURL
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metaURL+"?audience="+url.QueryEscape(audience), nil)
+	metaCtx, cancel := context.WithTimeout(ctx, min(c.requestTimeout(), 10*time.Second))
+	defer cancel()
+	req, err := http.NewRequestWithContext(metaCtx, http.MethodGet, metaURL+"?audience="+url.QueryEscape(audience), nil)
 	if err != nil {
 		return "", err
 	}
@@ -110,7 +150,10 @@ func (c *HTTPClient) identityToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	if err != nil {
+		return "", err
+	}
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("metadata server answered %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
 	}
@@ -122,7 +165,9 @@ func (c *HTTPClient) identityToken(ctx context.Context) (string, error) {
 	return tok, nil
 }
 
-func (c *HTTPClient) do(ctx context.Context, method, path string, in, out any) error {
+func (c *HTTPClient) do(ctx context.Context, timeout time.Duration, method, path string, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -210,14 +255,14 @@ func (c *HTTPClient) DescribeWithTypes(ctx context.Context, source string, capab
 	if len(extTypes) > 0 {
 		body["extension_types"] = extTypes
 	}
-	err := c.do(ctx, http.MethodPost, "/v1/describe", body, &out)
+	err := c.do(ctx, c.describeTimeout(), http.MethodPost, "/v1/describe", body, &out)
 	return out, err
 }
 
 // Put stores a validated mod.
 func (c *HTTPClient) Put(ctx context.Context, org, author, source string, meta Meta) (Summary, error) {
 	var out Summary
-	err := c.do(ctx, http.MethodPut, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(meta.Name), map[string]any{
+	err := c.do(ctx, c.requestTimeout(), http.MethodPut, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(meta.Name), map[string]any{
 		"author": author,
 		"source": source,
 		"meta":   meta,
@@ -228,7 +273,7 @@ func (c *HTTPClient) Put(ctx context.Context, org, author, source string, meta M
 // List returns the org's mods.
 func (c *HTTPClient) List(ctx context.Context, org string) ([]Summary, error) {
 	var out []Summary
-	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods", nil, &out)
+	err := c.do(ctx, c.requestTimeout(), http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods", nil, &out)
 	if err == nil && out == nil {
 		out = []Summary{}
 	}
@@ -241,13 +286,13 @@ func (c *HTTPClient) Get(ctx context.Context, org, name string) (*Mod, string, e
 		Mod    *Mod   `json:"mod"`
 		Source string `json:"source"`
 	}
-	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name), nil, &out)
+	err := c.do(ctx, c.requestTimeout(), http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name), nil, &out)
 	return out.Mod, out.Source, err
 }
 
 // Delete removes a mod and its stored data.
 func (c *HTTPClient) Delete(ctx context.Context, org, name string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name), nil, nil)
+	return c.do(ctx, c.requestTimeout(), http.MethodDelete, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name), nil, nil)
 }
 
 // CallRequest is the wire payload for POST /v1/orgs/{org}/mods/{name}/call.
@@ -267,7 +312,7 @@ func (c *HTTPClient) Call(ctx context.Context, org, name string, input json.RawM
 	var out struct {
 		Output json.RawMessage `json:"output"`
 	}
-	err := c.do(ctx, http.MethodPost, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/call", CallRequest{
+	err := c.do(ctx, c.callRequestTimeout(), http.MethodPost, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/call", CallRequest{
 		Input:            input,
 		Caller:           caller,
 		OriginHost:       caller.OriginHost,
@@ -282,13 +327,13 @@ func (c *HTTPClient) Call(ctx context.Context, org, name string, input json.RawM
 
 // DeleteOrg removes every mod an org has and all of their data. It is idempotent.
 func (c *HTTPClient) DeleteOrg(ctx context.Context, org string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/orgs/"+url.PathEscape(org), nil, nil)
+	return c.do(ctx, c.requestTimeout(), http.MethodDelete, "/v1/orgs/"+url.PathEscape(org), nil, nil)
 }
 
 // Details returns the org's mods with their source and call usage.
 func (c *HTTPClient) Details(ctx context.Context, org string) ([]Detail, error) {
 	var out []Detail
-	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/details", nil, &out)
+	err := c.do(ctx, c.requestTimeout(), http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/details", nil, &out)
 	if err == nil && out == nil {
 		out = []Detail{}
 	}
@@ -298,6 +343,6 @@ func (c *HTTPClient) Details(ctx context.Context, org string) ([]Detail, error) 
 // History returns one mod with its past sources and call usage.
 func (c *HTTPClient) History(ctx context.Context, org, name string) (History, error) {
 	var out History
-	err := c.do(ctx, http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/history", nil, &out)
+	err := c.do(ctx, c.requestTimeout(), http.MethodGet, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/history", nil, &out)
 	return out, err
 }

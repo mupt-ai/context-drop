@@ -66,7 +66,7 @@ func TestRemoteHTTPClientAndServiceAuth(t *testing.T) {
 		t.Fatal("request with wrong secret succeeded")
 	}
 
-	client := &mods.HTTPClient{BaseURL: srv.URL, Secret: secret, APIBase: srv.URL, Timeout: 20 * time.Second}
+	client := &mods.HTTPClient{BaseURL: srv.URL, Secret: secret, Timeout: 20 * time.Second}
 	src := `import { mod, z } from "@contextdrop/mod"
 export default mod({
   name: "kvcount",
@@ -197,6 +197,10 @@ func TestDirectKVEnforcesSignedTokenAndCapability(t *testing.T) {
 	svc := NewService(store, nil, "", "", secret, nil)
 	h := NewHandler(svc, nil)
 
+	if _, err := store.Put("acme", mods.Meta{Name: "lock", Can: []string{"kv"}}, "src", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+
 	postKV := func(org, auth string, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/"+org+"/kv", strings.NewReader(body))
 		if auth != "" {
@@ -207,8 +211,10 @@ func TestDirectKVEnforcesSignedTokenAndCapability(t *testing.T) {
 		return rec
 	}
 
-	// Valid token with kv capability succeeds.
-	goodTok, err := mods.SignGrant(secret, mods.Grant{Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(time.Minute))
+	// Valid token for a live call with kv capability succeeds.
+	const liveCall = "call-live-1"
+	svc.registerCall(liveCall)
+	goodTok, err := mods.SignGrant(secret, mods.Grant{CallID: liveCall, Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,15 +228,40 @@ func TestDirectKVEnforcesSignedTokenAndCapability(t *testing.T) {
 	}
 
 	// Token lacking kv capability is rejected with 403.
-	noKVTok, _ := mods.SignGrant(secret, mods.Grant{Org: "acme", Mod: "lock", Can: map[string]bool{"list": true}}, time.Now().Add(time.Minute))
+	noKVTok, _ := mods.SignGrant(secret, mods.Grant{CallID: liveCall, Org: "acme", Mod: "lock", Can: map[string]bool{"list": true}}, time.Now().Add(time.Minute))
 	if rec := postKV("acme", noKVTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("kv without capability = %d, want 403", rec.Code)
 	}
 
 	// Expired token is rejected with 401.
-	expTok, _ := mods.SignGrant(secret, mods.Grant{Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(-time.Second))
+	expTok, _ := mods.SignGrant(secret, mods.Grant{CallID: liveCall, Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(-time.Second))
 	if rec := postKV("acme", expTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expired kv token = %d, want 401", rec.Code)
+	}
+
+	// Redeploying the mod without "kv" revokes KV access immediately for an in-flight call.
+	if _, err := store.Put("acme", mods.Meta{Name: "lock", Can: []string{"list"}}, "src2", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postKV("acme", goodTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("kv after redeploy dropping kv = %d, want 403", rec.Code)
+	}
+
+	// Deleting the mod revokes KV access immediately for an in-flight call.
+	if err := store.Delete("acme", "lock"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postKV("acme", goodTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("kv after mod delete = %d, want 401", rec.Code)
+	}
+
+	// Ending the call revokes KV access even if the mod is re-created with kv.
+	if _, err := store.Put("acme", mods.Meta{Name: "lock", Can: []string{"kv"}}, "src3", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	svc.endCall(liveCall, "", time.Now().Add(time.Minute))
+	if rec := postKV("acme", goodTok, `{"op":"get","key":"k"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("kv after call ended = %d, want 401", rec.Code)
 	}
 
 	// Service secret alone cannot access KV endpoint.

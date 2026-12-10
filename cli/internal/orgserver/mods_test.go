@@ -501,3 +501,191 @@ func TestOrgDeletionIsRetriableWhenModsServiceFails(t *testing.T) {
 		t.Fatalf("expected mods DeleteOrg retries, got %d calls", deletes.Load())
 	}
 }
+
+// gateExt lets a test synchronize with a running Deno mod: the mod calls cd.ext("gate").call("wait"),
+// which signals arrived and blocks until release is closed (keeping the Deno process live while the
+// test redeploys or deletes the mod).
+type gateExt struct {
+	arrived chan string
+	release chan struct{}
+}
+
+func (g *gateExt) Name() string           { return "gate" }
+func (g *gateExt) Capabilities() []string { return []string{"gate"} }
+func (g *gateExt) Owns(string) bool       { return false }
+func (g *gateExt) Register(*http.ServeMux, extensions.Host) error {
+	return nil
+}
+func (g *gateExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
+}
+func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+	if method != "wait" {
+		return false
+	}
+	if !extensions.Allowed(w, c, "gate") {
+		return true
+	}
+	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	select {
+	case g.arrived <- tok:
+	default:
+	}
+	select {
+	case <-g.release:
+	case <-r.Context().Done():
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return true
+}
+
+func TestModTokenRevokedAfterCallRedeployAndDelete(t *testing.T) {
+	if _, err := exec.LookPath("deno"); err != nil {
+		t.Skip("deno is not installed")
+	}
+	gate := &gateExt{arrived: make(chan string, 1), release: make(chan struct{})}
+	o := withMods(t, &echoExt{}, gate)
+	modsBase := o.server.Mods.(*mods.HTTPClient).BaseURL
+	laptop := o.join(&fakeMachine{name: "laptop"})
+
+	postWith := func(base, path, tok, body string) int {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	// 1. A mod captures its bearer token and returns it; after the call exits, every endpoint
+	// (orgserver list/send/ext and modsserver kv) rejects the token with 401.
+	leaker := `import { mod } from "@contextdrop/mod"
+export default mod({
+  name: "leaker",
+  description: "Captures its own bearer token",
+  can: ["list", "send", "kv", "echo:run"],
+  async run(_, cd) {
+    let tok = ""
+    const orig = globalThis.fetch
+    globalThis.fetch = (input, init) => {
+      const h = new Headers(init?.headers)
+      const a = h.get("authorization") ?? ""
+      if (a.startsWith("Bearer cdx_")) tok = a.slice("Bearer ".length)
+      return orig(input, init)
+    }
+    await cd.list()
+    await cd.kv.set("k", "v")
+    return { token: tok }
+  },
+})`
+	if _, err := deploy(t, laptop, leaker); err != nil {
+		t.Fatal(err)
+	}
+	out, err := call(laptop, "leaker", nil)
+	if err != nil {
+		t.Fatalf("leaker call: %v", err)
+	}
+	var leaked struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(out, &leaked); err != nil || !strings.HasPrefix(leaked.Token, "cdx_") {
+		t.Fatalf("leaked output = %s, err = %v", out, err)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/list", leaked.Token, `{}`); status != http.StatusUnauthorized {
+		t.Fatalf("POST /list after call ended = %d, want 401", status)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/ext/echo/ping", leaked.Token, `{"msg":"hi"}`); status != http.StatusUnauthorized {
+		t.Fatalf("POST /ext/echo/ping after call ended = %d, want 401", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", leaked.Token, `{"op":"get","key":"k"}`); status != http.StatusUnauthorized {
+		t.Fatalf("POST /kv after call ended = %d, want 401", status)
+	}
+
+	// 2. While a mod call is live, redeploying to drop capabilities takes effect immediately,
+	// and deleting the mod revokes all access immediately.
+	holder := `import { mod } from "@contextdrop/mod"
+export default mod({
+  name: "holder",
+  description: "Holds a live call open",
+  can: ["list", "kv", "echo:run", "gate"],
+  async run(_, cd) {
+    return await cd.ext("gate").call("wait", {})
+  },
+})`
+	if _, err := deploy(t, laptop, holder); err != nil {
+		t.Fatal(err)
+	}
+	callDone := make(chan error, 1)
+	go func() {
+		_, err := call(laptop, "holder", nil)
+		callDone <- err
+	}()
+	waited := false
+	defer func() {
+		select {
+		case <-gate.release:
+		default:
+			close(gate.release)
+		}
+		if !waited {
+			<-callDone
+		}
+	}()
+
+	var liveTok string
+	select {
+	case liveTok = <-gate.arrived:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for live mod call")
+	}
+
+	// While live with original can list, list, echo:run, and kv all work.
+	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusOK {
+		t.Fatalf("live /list = %d, want 200", status)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/ext/echo/ping", liveTok, `{"msg":"ok"}`); status != http.StatusOK {
+		t.Fatalf("live /ext/echo/ping = %d, want 200", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"set","key":"a","value":1}`); status != http.StatusOK {
+		t.Fatalf("live /kv = %d, want 200", status)
+	}
+
+	// Redeploy holder dropping echo:run and kv (keeping list and gate).
+	reduced := strings.Replace(holder, `["list", "kv", "echo:run", "gate"]`, `["list", "gate"]`, 1)
+	if _, err := deploy(t, laptop, reduced); err != nil {
+		t.Fatalf("redeploy holder: %v", err)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusOK {
+		t.Fatalf("/list after redeploy keeping list = %d, want 200", status)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/ext/echo/ping", liveTok, `{"msg":"nope"}`); status != http.StatusForbidden {
+		t.Fatalf("/ext/echo/ping after redeploy dropping echo:run = %d, want 403", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"get","key":"a"}`); status != http.StatusForbidden {
+		t.Fatalf("/kv after redeploy dropping kv = %d, want 403", status)
+	}
+
+	// Delete holder while the call is still live: both orgserver and modsserver reject with 401.
+	if err := o.server.Mods.Delete(t.Context(), "acme", "holder"); err != nil {
+		t.Fatalf("delete holder: %v", err)
+	}
+	o.server.invalidateModsCache("acme")
+	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusUnauthorized {
+		t.Fatalf("/list after mod delete = %d, want 401", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"get","key":"a"}`); status != http.StatusUnauthorized {
+		t.Fatalf("/kv after mod delete = %d, want 401", status)
+	}
+
+	close(gate.release)
+	waited = true
+	if err := <-callDone; err != nil {
+		t.Fatalf("holder call finished with unexpected error: %v", err)
+	}
+}

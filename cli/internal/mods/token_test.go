@@ -13,6 +13,8 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	expires := now.Add(15 * time.Minute)
 	want := Grant{
+		CallID:        "call-1234",
+		Expires:       expires,
 		OriginHost:    "host-fp-1",
 		OriginMachine: "agent-ops",
 		Org:           "acme",
@@ -33,7 +35,8 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 	if !ok {
 		t.Fatal("valid token was rejected")
 	}
-	if got.Org != want.Org || got.Mod != want.Mod || got.Depth != want.Depth ||
+	if got.CallID != want.CallID || !got.Expires.Equal(want.Expires) ||
+		got.Org != want.Org || got.Mod != want.Mod || got.Depth != want.Depth ||
 		got.OriginMachine != want.OriginMachine || got.OriginHost != want.OriginHost {
 		t.Fatalf("verified grant = %+v, want %+v", got, want)
 	}
