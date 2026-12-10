@@ -289,6 +289,70 @@ func (s *Server) registerExtensions(mux *http.ServeMux) {
 
 	// Extension -> Core Host API over HTTP.
 	s.registerExtHostAPI(mux)
+
+	// Wire per-org extension TypeScript types into the mods runtime import map if supported.
+	s.wireModTypes()
+}
+
+func (s *Server) wireModTypes() {
+	if s.Mods == nil {
+		return
+	}
+	if setter, ok := s.Mods.(interface {
+		SetExtensionTypesProvider(func(org string) map[string]string)
+	}); ok {
+		setter.SetExtensionTypesProvider(s.modTypesForOrg)
+	}
+}
+
+func (s *Server) modTypesForOrg(org string) map[string]string {
+	if org != "" {
+		s.syncOrgExtensions(org)
+	}
+	return s.registry().ModTypes(org)
+}
+
+func (s *Server) describeModForOrg(ctx context.Context, org, source string) (mods.Meta, error) {
+	caps := s.modCapabilitiesFor(org)
+	if typed, ok := s.Mods.(interface {
+		DescribeWithTypes(ctx context.Context, source string, capabilities []string, extTypes map[string]string) (mods.Meta, error)
+	}); ok {
+		return typed.DescribeWithTypes(ctx, source, caps, s.modTypesForOrg(org))
+	}
+	return s.Mods.Describe(ctx, source, caps)
+}
+
+// checkModRequires validates a mod's `requires: {ext: range}` against the org's installed extensions:
+// each required extension must be installed, match the semver range, and be connected for org.
+func (s *Server) checkModRequires(ctx context.Context, org string, req map[string]string) error {
+	if len(req) == 0 {
+		return nil
+	}
+	s.syncOrgExtensions(org)
+	names := make([]string, 0, len(req))
+	for name := range req {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		verRange := strings.TrimSpace(req[name])
+		b, ok := s.registry().Get(org, name)
+		if !ok {
+			return &mods.Error{Code: "bad_request", Message: fmt.Sprintf("mod requires extension %q (%s), which is not installed", name, verRange)}
+		}
+		m := b.Manifest()
+		match, err := extensions.MatchSemverRange(m.Version, verRange)
+		if err != nil {
+			return &mods.Error{Code: "bad_request", Message: fmt.Sprintf("mod requires extension %q with invalid version range %q: %v", name, verRange, err)}
+		}
+		if !match {
+			return &mods.Error{Code: "bad_request", Message: fmt.Sprintf("mod requires extension %q %s, but %s is installed", name, verRange, m.Version)}
+		}
+		if sum, hasSummary := b.Summary(ctx, org); hasSummary && !sum.Connected {
+			return &mods.Error{Code: "bad_request", Message: fmt.Sprintf("mod requires extension %q, which is not connected for org %s", name, org)}
+		}
+	}
+	return nil
 }
 
 // syncOrgExtensions refreshes one org's remote extensions from the database into the in-memory registry

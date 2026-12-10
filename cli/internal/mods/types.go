@@ -32,10 +32,11 @@ func ValidName(name string) bool { return nameRE.MatchString(name) }
 
 // Meta is what a mod says about itself.
 type Meta struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Input       json.RawMessage `json:"input"`
-	Can         []string        `json:"can"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Input       json.RawMessage   `json:"input"`
+	Can         []string          `json:"can"`
+	Requires    map[string]string `json:"requires,omitempty"`
 }
 
 // Mod is a deployed mod. Deploying again replaces it.
@@ -47,12 +48,13 @@ type Mod struct {
 
 // Summary is one row of `cdrop mods`.
 type Summary struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Can         []string        `json:"can"`
-	Input       json.RawMessage `json:"input"`
-	Author      string          `json:"author"`
-	Deployed    time.Time       `json:"deployed"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Can         []string          `json:"can"`
+	Requires    map[string]string `json:"requires,omitempty"`
+	Input       json.RawMessage   `json:"input"`
+	Author      string            `json:"author"`
+	Deployed    time.Time         `json:"deployed"`
 }
 
 // Version is one source a mod has run, and who deployed it when.

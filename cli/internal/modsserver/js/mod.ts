@@ -82,6 +82,7 @@ export type ModDefinition<I> = {
   description: string
   input?: Schema<I>
   can?: Capability[]
+  requires?: Record<string, string>
   run(input: I, cd: ContextDrop): unknown | Promise<unknown>
 }
 

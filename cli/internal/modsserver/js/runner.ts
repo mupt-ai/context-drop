@@ -92,6 +92,7 @@ export async function main(def: ModDefinition<unknown>) {
           description: def.description ?? "",
           input: def.input ? def.input.toJSON() : { type: "object", properties: {}, required: [] },
           can: def.can ?? [],
+          requires: def.requires ?? {},
         },
       })
       return

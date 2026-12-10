@@ -91,16 +91,37 @@ type ErrMod struct{ Message string }
 func (e *ErrMod) Error() string { return e.Message }
 
 // exec runs one call and returns the mod's output. allowNet lists the only hosts the mod may reach
-// (the org server and the mods service for KV); empty means no network at all.
-func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allowNet []string, timeout time.Duration) (json.RawMessage, error) {
+// (the org server and the mods service for KV); empty means no network at all. extTypes maps
+// extension names to TypeScript source files exposed via "@contextdrop/ext/<name>" in the import map.
+func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allowNet []string, timeout time.Duration, extTypes ...map[string]string) (json.RawMessage, error) {
 	call, err := os.MkdirTemp(r.dir, "call-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(call)
-	importMap := fmt.Sprintf(`{"imports":{"@contextdrop/mod":%q}}`, "file://"+filepath.Join(r.dir, "mod.ts"))
-	entry := fmt.Sprintf("import def from \"./mod.ts\"\nimport { main } from %q\nawait main(def)\n", "file://"+filepath.Join(r.dir, "runner.ts"))
-	for name, body := range map[string]string{"mod.ts": source, "entry.ts": entry, "import_map.json": importMap} {
+	imports := map[string]string{
+		"@contextdrop/mod": "file://" + filepath.Join(r.dir, "mod.ts"),
+	}
+	files := map[string]string{
+		"mod.ts":   source,
+		"entry.ts": fmt.Sprintf("import def from \"./mod.ts\"\nimport { main } from %q\nawait main(def)\n", "file://"+filepath.Join(r.dir, "runner.ts")),
+	}
+	if len(extTypes) > 0 {
+		for name, ts := range extTypes[0] {
+			if !mods.ValidName(name) || strings.TrimSpace(ts) == "" {
+				continue
+			}
+			fileName := "ext_" + name + ".ts"
+			files[fileName] = ts
+			imports["@contextdrop/ext/"+name] = "file://" + filepath.Join(call, fileName)
+		}
+	}
+	importMapBytes, err := json.Marshal(map[string]any{"imports": imports})
+	if err != nil {
+		return nil, err
+	}
+	files["import_map.json"] = string(importMapBytes)
+	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(call, name), []byte(body), 0o600); err != nil {
 			return nil, err
 		}
@@ -163,8 +184,8 @@ func tail(s string, n int) string {
 }
 
 // Describe loads source without running it and returns its metadata.
-func (r *Runtime) Describe(ctx context.Context, source string) (mods.Meta, error) {
-	out, err := r.exec(ctx, source, invocation{Mode: "describe"}, nil, 30*time.Second)
+func (r *Runtime) Describe(ctx context.Context, source string, extTypes ...map[string]string) (mods.Meta, error) {
+	out, err := r.exec(ctx, source, invocation{Mode: "describe"}, nil, 30*time.Second, extTypes...)
 	if err != nil {
 		return mods.Meta{}, err
 	}

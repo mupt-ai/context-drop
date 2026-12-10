@@ -118,7 +118,11 @@ func callable(list []mods.Summary, extraTaken []string) []mods.Summary {
 func modRows(list []mods.Summary) []map[string]any {
 	rows := make([]map[string]any, len(list))
 	for i, m := range list {
-		rows[i] = map[string]any{"name": m.Name, "author": m.Author, "can": append([]string{}, m.Can...), "description": m.Description}
+		row := map[string]any{"name": m.Name, "author": m.Author, "can": append([]string{}, m.Can...), "description": m.Description}
+		if len(m.Requires) > 0 {
+			row["requires"] = m.Requires
+		}
+		rows[i] = row
 	}
 	return rows
 }

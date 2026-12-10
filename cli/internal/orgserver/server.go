@@ -1289,6 +1289,7 @@ func (s *Server) modsOn(w http.ResponseWriter) bool {
 		writeError(w, http.StatusNotImplemented, "unsupported", "this server does not run mods")
 		return false
 	}
+	s.wireModTypes()
 	return true
 }
 
@@ -1396,8 +1397,12 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilitiesFor(c.org))
+	meta, err := s.describeModForOrg(r.Context(), c.org, in.Source)
 	if err != nil {
+		modError(w, err)
+		return
+	}
+	if err := s.checkModRequires(r.Context(), c.org, meta.Requires); err != nil {
 		modError(w, err)
 		return
 	}

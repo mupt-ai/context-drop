@@ -36,10 +36,25 @@ type HTTPClient struct {
 	HTTP *http.Client
 	// MetadataURL overrides the GCP metadata server identity endpoint (for tests).
 	MetadataURL string
+	// ExtensionTypes, when set, supplies extension name -> TypeScript declarations for org so the
+	// remote mods service exposes them via "@contextdrop/ext/<name>" in the Deno import map.
+	ExtensionTypes func(org string) map[string]string
 
 	idMu    sync.Mutex
 	idToken string
 	idUntil time.Time
+}
+
+// SetExtensionTypesProvider registers a provider of per-org extension TypeScript modules for the mod import map.
+func (c *HTTPClient) SetExtensionTypesProvider(fn func(org string) map[string]string) {
+	c.ExtensionTypes = fn
+}
+
+func (c *HTTPClient) extTypesFor(org string) map[string]string {
+	if c.ExtensionTypes == nil {
+		return nil
+	}
+	return c.ExtensionTypes(org)
 }
 
 var _ ModsClient = (*HTTPClient)(nil)
@@ -181,11 +196,21 @@ func codeForStatus(status int) string {
 
 // Describe checks a mod's source against capabilities and returns its metadata.
 func (c *HTTPClient) Describe(ctx context.Context, source string, capabilities []string) (Meta, error) {
+	return c.DescribeWithTypes(ctx, source, capabilities, c.extTypesFor(""))
+}
+
+// DescribeWithTypes checks a mod's source against capabilities with per-org extension TypeScript
+// declarations carried to the mods service over HTTP for the Deno import map.
+func (c *HTTPClient) DescribeWithTypes(ctx context.Context, source string, capabilities []string, extTypes map[string]string) (Meta, error) {
 	var out Meta
-	err := c.do(ctx, http.MethodPost, "/v1/describe", map[string]any{
+	body := map[string]any{
 		"source":       source,
 		"capabilities": capabilities,
-	}, &out)
+	}
+	if len(extTypes) > 0 {
+		body["extension_types"] = extTypes
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/describe", body, &out)
 	return out, err
 }
 
@@ -227,13 +252,14 @@ func (c *HTTPClient) Delete(ctx context.Context, org, name string) error {
 
 // CallRequest is the wire payload for POST /v1/orgs/{org}/mods/{name}/call.
 type CallRequest struct {
-	Input            json.RawMessage `json:"input"`
-	Caller           Caller          `json:"caller"`
-	OriginHost       string          `json:"origin_host,omitempty"`
-	OriginMachine    string          `json:"origin_machine,omitempty"`
-	BlockGitHubWrite bool            `json:"block_github_write,omitempty"`
-	Depth            int             `json:"depth,omitempty"`
-	APIBase          string          `json:"api_base,omitempty"`
+	Input            json.RawMessage   `json:"input"`
+	Caller           Caller            `json:"caller"`
+	OriginHost       string            `json:"origin_host,omitempty"`
+	OriginMachine    string            `json:"origin_machine,omitempty"`
+	BlockGitHubWrite bool              `json:"block_github_write,omitempty"`
+	Depth            int               `json:"depth,omitempty"`
+	APIBase          string            `json:"api_base,omitempty"`
+	ExtensionTypes   map[string]string `json:"extension_types,omitempty"`
 }
 
 // Call executes a mod on the mods service.
@@ -249,6 +275,7 @@ func (c *HTTPClient) Call(ctx context.Context, org, name string, input json.RawM
 		BlockGitHubWrite: caller.BlockGitHubWrite,
 		Depth:            depth,
 		APIBase:          c.APIBase,
+		ExtensionTypes:   c.extTypesFor(org),
 	}, &out)
 	return out.Output, err
 }

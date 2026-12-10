@@ -83,10 +83,10 @@ func newModsCommand() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "MOD\tCAN\tAUTHOR\tDEPLOYED\tDESCRIPTION")
+			fmt.Fprintln(w, "MOD\tCAN\tREQUIRES\tAUTHOR\tDEPLOYED\tDESCRIPTION")
 			for _, s := range list {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"),
-					s.Author, ago(s.Deployed), truncateRunes(s.Description, 60))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, firstNonEmptyString(strings.Join(s.Can, ","), "-"),
+					formatRequires(s.Requires), s.Author, ago(s.Deployed), truncateRunes(s.Description, 60))
 			}
 			return w.Flush()
 		},
@@ -203,6 +203,9 @@ func modHelp(cmd *cobra.Command, c pool.Client, name string) error {
 		fmt.Fprintf(cmd.OutOrStdout(), " [--%s %s]", f, schema.Properties[f].Type)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "\n\nBy %s, can: %s\n", s.Author, firstNonEmptyString(strings.Join(s.Can, ", "), "nothing"))
+	if req := formatRequires(s.Requires); req != "-" {
+		fmt.Fprintf(cmd.OutOrStdout(), "Requires: %s\n", req)
+	}
 	for _, f := range fields {
 		p := schema.Properties[f]
 		line := fmt.Sprintf("  --%s %s", f, p.Type)
@@ -397,6 +400,26 @@ func orderedKeys(obj json.RawMessage) []string {
 		}
 	}
 	return keys
+}
+
+func formatRequires(req map[string]string) string {
+	if len(req) == 0 {
+		return "-"
+	}
+	names := make([]string, 0, len(req))
+	for k := range req {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, k := range names {
+		if v := strings.TrimSpace(req[k]); v != "" {
+			parts = append(parts, k+"@"+v)
+		} else {
+			parts = append(parts, k)
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // ModCallArgs rewrites `cdrop NAME ...` into `cdrop call NAME ...` when NAME is not a

@@ -644,8 +644,12 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		return
 	}
 	name := r.PathValue("name")
-	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilitiesFor(org))
+	meta, err := s.describeModForOrg(r.Context(), org, in.Source)
 	if err != nil {
+		modError(w, err)
+		return
+	}
+	if err := s.checkModRequires(r.Context(), org, meta.Requires); err != nil {
 		modError(w, err)
 		return
 	}
