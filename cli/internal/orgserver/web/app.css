@@ -536,6 +536,9 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 .conn-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.035); }
 .conn-mark svg { width: 22px; height: 22px; }
 .conn-name { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; }
+/* Its status names the workspace and app, or what is in the way, so it wraps, its dot on the first line. */
+.conn-name .status { align-items: flex-start; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+.conn-name .status .dot { margin-top: 7px; }
 .conn-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .conn-line { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 /* Something left to run on a connection that is on. */
