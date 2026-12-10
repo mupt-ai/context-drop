@@ -273,12 +273,13 @@ func TestWorktreePaneFailureAndPendingOwnership(t *testing.T) {
 				s = Session{ID: "late", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Cwd: paneDir}
 				mismatch := s
 				mismatch.TTY = "wrong"
-				if _, ok, err := f.env().takeLaunch(t.Context(), mismatch, false); ok || err != nil {
+				p, alive := f.env().Alive(t.Context(), s.PID)
+				if _, ok, err := f.env().takeLaunch(t.Context(), mismatch, StopOptions{}, p, alive); ok || err != nil {
 					t.Fatal("cwd alone claimed pending record", err)
 				}
 				mismatch = s
 				mismatch.Cwd = f.repo
-				if _, ok, err := f.env().takeLaunch(t.Context(), mismatch, false); ok || err != nil {
+				if _, ok, err := f.env().takeLaunch(t.Context(), mismatch, StopOptions{}, p, alive); ok || err != nil {
 					t.Fatal("pane alone claimed pending record", err)
 				}
 			}

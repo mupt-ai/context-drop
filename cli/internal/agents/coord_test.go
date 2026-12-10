@@ -116,7 +116,8 @@ func TestLaunchRecordsSurviveConcurrentStarts(t *testing.T) {
 	}
 	wg.Wait()
 	for i := 1; i <= 20; i++ {
-		if _, ok, err := env.takeLaunch(context.Background(), Session{ID: fmt.Sprint("s", i), PID: i}, false); !ok || err != nil {
+		p, alive := env.Alive(t.Context(), i)
+		if _, ok, err := env.takeLaunch(t.Context(), Session{ID: fmt.Sprint("s", i), PID: i}, StopOptions{}, p, alive); !ok || err != nil {
 			t.Fatalf("record %d was lost", i)
 		}
 	}

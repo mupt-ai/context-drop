@@ -173,6 +173,11 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			continue
 		}
 		results[i].How = action.How
+		if action.Exited {
+			results[i].Stopped = true
+			results[i].FinishWorktree(ctx, env, action, o.removeWorktree, o.force)
+			continue
+		}
 		waiting[i] = action
 	}
 	// Every local target is stopped first, then they are waited for together.

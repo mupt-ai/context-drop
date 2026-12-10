@@ -168,8 +168,8 @@ func TestStopRefusesSelfAndStopsOthers(t *testing.T) {
 	}
 }
 
-func TestStopRetriesWorktreeCleanupAfterPaneClosesWithoutExit(t *testing.T) {
-	for _, mode := range []string{"timeout", "renamed Pi session", "process scan error"} {
+func TestStopRetriesWorktreeCleanup(t *testing.T) {
+	for _, mode := range []string{"timeout", "renamed Pi session", "process scan error", "exit during retry", "dirty after exit", "natural exit"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newCoordHost(t)
 			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -247,19 +247,71 @@ func TestStopRetriesWorktreeCleanupAfterPaneClosesWithoutExit(t *testing.T) {
 				}
 				return e, nil
 			}
-			if _, stderr, err := executeRoot(t, "stop", h.b, "--remove-worktree", "--timeout", "0s"); err == nil || !strings.Contains(stderr, want) {
-				t.Fatalf("first stop: %q, %v", stderr, err)
+			if mode != "natural exit" {
+				if _, stderr, err := executeRoot(t, "stop", h.b, "--remove-worktree", "--timeout", "0s"); err == nil || !strings.Contains(stderr, want) {
+					t.Fatalf("first stop: %q, %v", stderr, err)
+				}
 			}
 			if _, err := os.Stat(path); err != nil {
 				t.Fatalf("checkout lost while process was live: %v", err)
 			}
 			b, err := os.ReadFile(journal)
-			if err != nil || !strings.Contains(string(b), `"worktree":`) || !strings.Contains(string(b), `"pane": ""`) {
+			if err != nil || !strings.Contains(string(b), `"worktree":`) || (mode != "natural exit" && !strings.Contains(string(b), `"pane": ""`)) {
 				t.Fatalf("expected cleanup-only record: %s, %v", b, err)
 			}
 			h.onPoll = nil
-			stdout, stderr, err := executeRoot(t, "stop", retry, "--remove-worktree", "--timeout", "0s")
-			if err != nil || !strings.Contains(stdout, "Removed worktree "+path) || closes != 1 || strings.Join(h.signals, ",") != "terminated 43" {
+			args := []string{"stop", retry, "--remove-worktree", "--timeout", "0s"}
+			wantCloses, wantSignals, wantHow := 1, "terminated 43", "sent SIGTERM"
+			if mode == "exit during retry" || mode == "natural exit" {
+				wantSignals, wantHow = "", "process already exited"
+				if mode == "natural exit" {
+					wantCloses = 0 // The old pane record must not close a pane after its process exits.
+				}
+				exitPoll := h.polls + 2 // Discovery sees Pi; the fresh check in Stop does not.
+				h.onPoll = func(n int, procs map[int]agents.Process) error {
+					if n == exitPoll {
+						delete(procs, 43)
+					}
+					if n > exitPoll {
+						t.Error("stop rediscovered a session after its exit was verified")
+					}
+					return nil
+				}
+			}
+			if mode == "dirty after exit" {
+				wantSignals, wantHow = "", "process already exited"
+				delete(h.procs, 43)
+				if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "no live session matches") {
+					t.Fatalf("a worktree record alone must not make an exited Pi session resolvable: %v", err)
+				}
+				// Model an exited session that still resolves. Use its recorded process
+				// start, rather than treating the journal as a discovery source.
+				allProviders = func() []agents.Provider {
+					return []agents.Provider{listedProvider{sessions: []agents.Session{{
+						ID: retry, Agent: agents.Pi, PID: 43, StartedAt: start, Status: agents.StatusIdle,
+					}}}}
+				}
+				if err := os.WriteFile(filepath.Join(path, "dirty"), []byte("unsaved"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, stderr, err := executeRoot(t, args...); err == nil || !strings.Contains(stderr, "worktree "+path+" has uncommitted changes; worktree kept") {
+					t.Fatalf("dirty retry: %q, %v", stderr, err)
+				}
+				if after, err := os.ReadFile(journal); err != nil || string(after) != string(b) || closes != 1 || len(h.signals) != 0 {
+					t.Fatalf("dirty retry changed ownership or stopped something: %s %v, pane closes=%d signals=%v", after, err, closes, h.signals)
+				}
+				if _, err := os.Stat(filepath.Join(path, "dirty")); err != nil {
+					t.Fatalf("dirty file lost: %v", err)
+				}
+				allProviders = func() []agents.Provider {
+					return []agents.Provider{listedProvider{sessions: []agents.Session{{
+						ID: retry, Agent: agents.Pi, PID: 43, StartedAt: start, Status: agents.StatusIdle,
+					}}}}
+				}
+				args = append(args, "--force")
+			}
+			stdout, stderr, err := executeRoot(t, args...)
+			if err != nil || !strings.Contains(stdout, "Removed worktree "+path) || !strings.Contains(stdout, wantHow) || closes != wantCloses || strings.Join(h.signals, ",") != wantSignals {
 				t.Fatalf("retry: %q %q %v, pane closes=%d signals=%v", stdout, stderr, err, closes, h.signals)
 			}
 			if _, err := os.Stat(path); !os.IsNotExist(err) {

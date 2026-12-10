@@ -148,6 +148,11 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	if err != nil {
 		return out, Errorf("stop_failed", "%v", err)
 	}
+	if action.Exited {
+		out.Stopped = true
+		out.FinishWorktree(ctx, env, action, in.RemoveWorktree, in.Force)
+		return out, nil
+	}
 	deadline := time.Now().Add(stopTimeout(in.Timeout))
 	for {
 		scan, _, idx, err := m.discover(ctx)

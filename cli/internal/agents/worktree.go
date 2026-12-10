@@ -356,7 +356,7 @@ func ownedCheckout(ctx context.Context, e *Env, root, path string) (bool, error)
 
 // checkClean runs before claiming the journal entry or closing its pane. Git
 // checks again on worktree remove: the agent could write during shutdown.
-func checkClean(ctx context.Context, e *Env, r launchRecord) error {
+func checkClean(ctx context.Context, e *Env, r launchRecord, alive bool) error {
 	exists, err := ownedCheckout(ctx, e, r.RepoRoot, r.Worktree)
 	if !exists || err != nil {
 		return err
@@ -366,6 +366,9 @@ func checkClean(ctx context.Context, e *Env, r launchRecord) error {
 		return fmt.Errorf("cannot check worktree %s for changes: %w", r.Worktree, err)
 	}
 	if status != "" {
+		if !alive {
+			return fmt.Errorf("worktree %s has uncommitted changes; worktree kept. Commit or clean up its changes, or retry with force: true (--force) and worktree removal to discard them", r.Worktree)
+		}
 		return fmt.Errorf("worktree %s has uncommitted changes; agent not stopped. Ask it to commit or clean up, or retry with force: true (--force) and worktree removal to discard them", r.Worktree)
 	}
 	return nil
