@@ -14,7 +14,7 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 	expires := now.Add(15 * time.Minute)
 	want := Grant{
 		CallID:        "call-1234",
-		Boot:          1733860800000000000,
+		InstanceID:    "inst-abcd",
 		Expires:       expires,
 		OriginHost:    "host-fp-1",
 		OriginMachine: "agent-ops",
@@ -36,7 +36,7 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 	if !ok {
 		t.Fatal("valid token was rejected")
 	}
-	if got.CallID != want.CallID || got.Boot != want.Boot || !got.Expires.Equal(want.Expires) ||
+	if got.CallID != want.CallID || got.InstanceID != want.InstanceID || !got.Expires.Equal(want.Expires) ||
 		got.Org != want.Org || got.Mod != want.Mod || got.Depth != want.Depth ||
 		got.OriginMachine != want.OriginMachine || got.OriginHost != want.OriginHost {
 		t.Fatalf("verified grant = %+v, want %+v", got, want)
@@ -85,13 +85,18 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 		t.Fatal("tampered capability payload was accepted")
 	}
 
-	// Tampering with signature or format must fail.
-	badSig := sigEnc[:len(sigEnc)-1] + "A"
-	if badSig == sigEnc {
-		badSig = sigEnc[:len(sigEnc)-1] + "B"
+	// Tampering with signature (first byte or trailing non-canonical bits) or format must fail.
+	badSigFirst := "A" + sigEnc[1:]
+	if badSigFirst == sigEnc {
+		badSigFirst = "B" + sigEnc[1:]
+	}
+	badSigLast := sigEnc[:len(sigEnc)-1] + "A"
+	if badSigLast == sigEnc {
+		badSigLast = sigEnc[:len(sigEnc)-1] + "B"
 	}
 	for _, bad := range []string{
-		"cdx_" + payloadEnc + "." + badSig,
+		"cdx_" + payloadEnc + "." + badSigFirst,
+		"cdx_" + payloadEnc + "." + badSigLast,
 		"cdx_" + payloadEnc,
 		"cdx_." + sigEnc,
 		"cdx_" + payloadEnc + "." + sigEnc + ".extra",

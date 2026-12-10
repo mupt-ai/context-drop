@@ -702,10 +702,8 @@ export default mod({
 	}
 }
 
-func TestModAuthFailsClosedDuringModsOutageAndRejectsOldBoot(t *testing.T) {
+func TestModAuthFailsClosedDuringModsOutageAndTracksPerInstanceLiveness(t *testing.T) {
 	var down atomic.Bool
-	var boot atomic.Int64
-	boot.Store(1000)
 
 	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if down.Load() {
@@ -713,7 +711,6 @@ func TestModAuthFailsClosedDuringModsOutageAndRejectsOldBoot(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"mods down"}}`))
 			return
 		}
-		w.Header().Set(mods.BootHeader, strconv.FormatInt(boot.Load(), 10))
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/orgs/acme/mods":
@@ -730,6 +727,7 @@ func TestModAuthFailsClosedDuringModsOutageAndRejectsOldBoot(t *testing.T) {
 	const secret = "test-secret"
 	o.server.ModsSecret = secret
 	o.server.ModCacheTTL = time.Minute
+	o.server.ModInstanceTTL = 120 * time.Millisecond
 	o.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: secret, APIBase: o.srv.URL}
 	laptop := o.join(&fakeMachine{name: "laptop"})
 
@@ -739,12 +737,31 @@ func TestModAuthFailsClosedDuringModsOutageAndRejectsOldBoot(t *testing.T) {
 		t.Fatalf("warm cache: %+v, %v", list, err)
 	}
 
-	tok, err := mods.SignGrant(secret, mods.Grant{
-		CallID: "call-boot-1",
-		Boot:   1000,
-		Org:    "acme",
-		Mod:    "stuck",
-		Can:    map[string]bool{"list": true},
+	// Register two concurrent instances started at different times (older inst-1, newer inst-2).
+	if err := o.server.store.BeatModInstance("inst-1", false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := o.server.store.BeatModInstance("inst-2", false); err != nil {
+		t.Fatal(err)
+	}
+
+	tok1, err := mods.SignGrant(secret, mods.Grant{
+		CallID:     "call-inst-1",
+		InstanceID: "inst-1",
+		Org:        "acme",
+		Mod:        "stuck",
+		Can:        map[string]bool{"list": true},
+	}, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok2, err := mods.SignGrant(secret, mods.Grant{
+		CallID:     "call-inst-2",
+		InstanceID: "inst-2",
+		Org:        "acme",
+		Mod:        "stuck",
+		Can:        map[string]bool{"list": true},
 	}, time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -762,9 +779,12 @@ func TestModAuthFailsClosedDuringModsOutageAndRejectsOldBoot(t *testing.T) {
 		return res.StatusCode
 	}
 
-	// While mods service is healthy on boot 1000, the token works.
-	if status := postList(tok); status != http.StatusOK {
-		t.Fatalf("live token on boot 1000 = %d, want 200", status)
+	// Both live instances work simultaneously regardless of start order.
+	if status := postList(tok1); status != http.StatusOK {
+		t.Fatalf("live token on older inst-1 = %d, want 200", status)
+	}
+	if status := postList(tok2); status != http.StatusOK {
+		t.Fatalf("live token on newer inst-2 = %d, want 200", status)
 	}
 
 	// During a mods service outage: tool-list display still degrades gracefully from cache,
@@ -773,30 +793,28 @@ func TestModAuthFailsClosedDuringModsOutageAndRejectsOldBoot(t *testing.T) {
 	if err := laptop.Post(t.Context(), "mods", struct{}{}, &list); err != nil || len(list) != 1 {
 		t.Fatalf("tool list display during outage = %+v, %v; want cached list", list, err)
 	}
-	if status := postList(tok); status != http.StatusServiceUnavailable {
+	if status := postList(tok1); status != http.StatusServiceUnavailable {
 		t.Fatalf("mod auth during mods outage = %d, want 503 (fail closed)", status)
 	}
-
-	// Simulate a crashed/SIGKILLed mods service restarting on a newer boot epoch (2000) without
-	// having sent /v1/mods/revoke: tokens from boot 1000 are rejected with 401.
-	boot.Store(2000)
 	down.Store(false)
-	if status := postList(tok); status != http.StatusUnauthorized {
-		t.Fatalf("token from older boot 1000 after restart on boot 2000 = %d, want 401", status)
-	}
 
-	// A token minted by the new boot 2000 works.
-	tok2, err := mods.SignGrant(secret, mods.Grant{
-		CallID: "call-boot-2",
-		Boot:   2000,
-		Org:    "acme",
-		Mod:    "stuck",
-		Can:    map[string]bool{"list": true},
-	}, time.Now().Add(time.Minute))
-	if err != nil {
+	// Explicitly stopping inst-1 immediately rejects inst-1 while inst-2 keeps working.
+	if err := o.server.store.BeatModInstance("inst-1", true); err != nil {
 		t.Fatal(err)
 	}
+	if err := o.server.store.BeatModInstance("inst-2", false); err != nil {
+		t.Fatal(err)
+	}
+	if status := postList(tok1); status != http.StatusUnauthorized {
+		t.Fatalf("token from stopped inst-1 = %d, want 401", status)
+	}
 	if status := postList(tok2); status != http.StatusOK {
-		t.Fatalf("token from current boot 2000 = %d, want 200", status)
+		t.Fatalf("token from live inst-2 = %d, want 200", status)
+	}
+
+	// Once inst-2 misses its heartbeat window, its token is rejected with 401.
+	time.Sleep(150 * time.Millisecond)
+	if status := postList(tok2); status != http.StatusUnauthorized {
+		t.Fatalf("token from expired inst-2 = %d, want 401", status)
 	}
 }

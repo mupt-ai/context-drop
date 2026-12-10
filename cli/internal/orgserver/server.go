@@ -41,8 +41,11 @@ type Server struct {
 	// ModCacheTTL is how long the org server caches each org's mod list (default 15s).
 	// On a mods service outage, a stale cached list is served instead of failing.
 	ModCacheTTL time.Duration
-	modsCacheMu sync.Mutex
-	modsCache   map[string]cachedModList
+	// ModInstanceTTL is how long a mods-service instance stays considered live after its last
+	// heartbeat (default 30s). Tokens from instances that stop or miss heartbeats are rejected.
+	ModInstanceTTL time.Duration
+	modsCacheMu    sync.Mutex
+	modsCache      map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
 	Extensions []extensions.Extension
 	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
@@ -278,6 +281,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
 	mux.HandleFunc("POST /v1/mods/revoke", s.handleModRevoke)
+	mux.HandleFunc("POST /v1/mods/heartbeat", s.handleModHeartbeat)
 	mux.HandleFunc("POST /v1/{org}/ext/{name}/{method}", s.authed(s.handleExt))
 	s.registerWeb(mux)
 	s.registerLogin(mux)
@@ -419,7 +423,7 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 			return
 		}
 		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil && s.ModsSecret != "" {
-			if g, ok := mods.VerifyGrant(s.ModsSecret, tok, time.Now()); ok && g.Org == r.PathValue("org") && g.CallID != "" {
+			if g, ok := mods.VerifyGrant(s.ModsSecret, tok, time.Now()); ok && g.Org == r.PathValue("org") && g.CallID != "" && g.InstanceID != "" {
 				revoked, err := s.store.IsModCallRevoked(g.CallID)
 				if err != nil {
 					s.log.Warn("checking mod call revocation", "err", err)
@@ -430,6 +434,16 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod call has ended")
 					return
 				}
+				live, err := s.store.IsModInstanceLive(g.InstanceID, s.modInstanceTTL())
+				if err != nil {
+					s.log.Warn("checking mods service instance", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not verify this credential just now; try again")
+					return
+				}
+				if !live {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mods service instance is no longer live")
+					return
+				}
 				curCan, exists, err := s.currentModCan(r.Context(), g.Org, g.Mod)
 				if err != nil {
 					s.log.Warn("checking mod permissions", "org", g.Org, "mod", g.Mod, "err", err)
@@ -438,16 +452,6 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 				}
 				if !exists {
 					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod no longer exists")
-					return
-				}
-				latestBoot, err := s.store.ObserveModBoot(s.modsLastBoot())
-				if err != nil {
-					s.log.Warn("checking mods service boot", "err", err)
-					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not verify this credential just now; try again")
-					return
-				}
-				if g.Boot > 0 && latestBoot > 0 && g.Boot < latestBoot {
-					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod token is from an older mods service boot")
 					return
 				}
 				effective := make(map[string]bool, len(g.Can))
@@ -1449,11 +1453,38 @@ func (s *Server) handleModRevoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) modsLastBoot() int64 {
-	if b, ok := s.Mods.(interface{ LastBoot() int64 }); ok {
-		return b.LastBoot()
+const defaultModInstanceTTL = 30 * time.Second
+
+func (s *Server) modInstanceTTL() time.Duration {
+	if s.ModInstanceTTL > 0 {
+		return s.ModInstanceTTL
 	}
-	return 0
+	return defaultModInstanceTTL
+}
+
+// handleModHeartbeat records a mods-service instance's heartbeat (or graceful stop).
+func (s *Server) handleModHeartbeat(w http.ResponseWriter, r *http.Request) {
+	got := strings.TrimSpace(r.Header.Get(mods.SecretHeader))
+	if s.ModsSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.ModsSecret)) != 1 {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid mods service secret")
+		return
+	}
+	var in struct {
+		InstanceID string `json:"instance_id"`
+		Stopped    bool   `json:"stopped"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "instance_id is required")
+		return
+	}
+	if err := s.store.BeatModInstance(in.InstanceID, in.Stopped); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) invalidateModsCache(org string) {

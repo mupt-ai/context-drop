@@ -9,19 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
 // SecretHeader carries the shared service-to-service secret between the org server and the mods service.
 const SecretHeader = "X-Mods-Secret"
-
-// BootHeader carries the mods service's startup epoch (Unix nanoseconds) on HTTP responses so
-// the org server can reject tokens minted by an earlier crashed/restarted mods service boot.
-const BootHeader = "X-Mods-Boot"
 
 const (
 	defaultMetadataURL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
@@ -64,10 +58,9 @@ type HTTPClient struct {
 	// remote mods service exposes them via "@contextdrop/ext/<name>" in the Deno import map.
 	ExtensionTypes func(org string) map[string]string
 
-	idMu     sync.Mutex
-	idToken  string
-	idUntil  time.Time
-	lastBoot atomic.Int64
+	idMu    sync.Mutex
+	idToken string
+	idUntil time.Time
 }
 
 // SetExtensionTypesProvider registers a provider of per-org extension TypeScript modules for the mod import map.
@@ -83,28 +76,6 @@ func (c *HTTPClient) extTypesFor(org string) map[string]string {
 }
 
 var _ ModsClient = (*HTTPClient)(nil)
-
-// LastBoot returns the highest X-Mods-Boot epoch observed from the mods service.
-func (c *HTTPClient) LastBoot() int64 { return c.lastBoot.Load() }
-
-func (c *HTTPClient) observeBoot(header string) {
-	if header == "" {
-		return
-	}
-	v, err := strconv.ParseInt(strings.TrimSpace(header), 10, 64)
-	if err != nil || v <= 0 {
-		return
-	}
-	for {
-		cur := c.lastBoot.Load()
-		if v <= cur {
-			return
-		}
-		if c.lastBoot.CompareAndSwap(cur, v) {
-			return
-		}
-	}
-}
 
 // CallTimeout returns the configured per-call timeout.
 func (c *HTTPClient) CallTimeout() time.Duration {
@@ -227,7 +198,6 @@ func (c *HTTPClient) do(ctx context.Context, timeout time.Duration, method, path
 		return Errorf("unavailable", "the mods service did not answer: %v", err)
 	}
 	defer res.Body.Close()
-	c.observeBoot(res.Header.Get(BootHeader))
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
 	if err != nil {
 		return Errorf("unavailable", "reading response from the mods service: %v", err)

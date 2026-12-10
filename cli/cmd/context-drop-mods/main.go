@@ -84,6 +84,14 @@ func run() error {
 		}
 		timeout = d
 	}
+	heartbeat := modsserver.DefaultHeartbeatEvery
+	if raw := strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_HEARTBEAT")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("CONTEXT_DROP_MODS_HEARTBEAT must be a positive duration, got %q", raw)
+		}
+		heartbeat = d
+	}
 
 	rt, err := modsserver.NewRuntime(deno)
 	if err != nil {
@@ -135,6 +143,7 @@ func run() error {
 	kvBase := loopback(ln.Addr().String())
 	svc := modsserver.NewService(store, rt, apiBase, kvBase, secret, nil)
 	svc.Timeout = timeout
+	svc.HeartbeatEvery = heartbeat
 
 	srv := &http.Server{
 		Handler:           modsserver.NewHandler(svc, nil),
