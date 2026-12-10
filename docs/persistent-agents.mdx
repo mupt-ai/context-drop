@@ -100,6 +100,7 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 | `message_slack(to, text, thread)` | Posts as the org's Slack app: a channel ID, a user ID or `@person` for a DM, or `#channel` |
 | `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
+| `list_machines()` | Which of its machines are online, how many shared agents are running, and where it can start agents, with folder repos when known |
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |
 | `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args)`, `stop_agent(id, force)` | Starts a new coding agent on a machine that [lets it](#starting-agents), and stops one there |
 | `list_sessions(machine)` | Lists the multiplexer sessions on such a machine, for `start_agent` to open the agent in one |

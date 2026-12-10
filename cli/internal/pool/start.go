@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -70,8 +73,16 @@ type LocalStartsIn struct {
 // named for it (Named), or with none named the ones the machine shares. None is a machine that lets it in
 // but where it starts nothing.
 type StartPlace struct {
-	Folders []string `json:"folders"`
-	Named   bool     `json:"named,omitempty"`
+	Folders       []string     `json:"folders"`
+	Named         bool         `json:"named,omitempty"`
+	FolderDetails []FolderInfo `json:"folder_details,omitempty"`
+}
+
+// FolderInfo is a live check of one start folder. Repo names its origin as owner/repo, when known.
+type FolderInfo struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+	Repo   string `json:"repo"`
 }
 
 // StartPlacer is a Local that says where a persistent agent starts agents on it.
@@ -447,14 +458,90 @@ func (s Shared) startFolders(o *Origin) StartPlace {
 
 // StartsIn says where the persistent agent that asks starts agents here, if this machine lets it start
 // any: who may not is told no more than that.
-func (s Shared) StartsIn(_ context.Context, in LocalStartsIn) (StartPlace, error) {
+func (s Shared) StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, error) {
 	if err := s.starts(in.Origin, "start"); err != nil {
 		return StartPlace{}, err
 	}
 	if !IsAgentMachine(in.Origin.Machine) {
 		return StartPlace{}, Errorf("bad_request", "only a persistent agent starts agents in the folders it was given")
 	}
-	return s.startFolders(in.Origin), nil
+	place := s.startFolders(in.Origin)
+	// The server waits five seconds. Keep one slow Git command from using the whole budget,
+	// and continue to stat the remaining folders even if the Git budget runs out.
+	gitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for _, path := range place.Folders {
+		folder := FolderInfo{Path: path}
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			folder.Exists = true
+			folder.Repo = startFolderRepo(gitCtx, path)
+		}
+		place.FolderDetails = append(place.FolderDetails, folder)
+	}
+	return place, nil
+}
+
+func startFolderRepo(ctx context.Context, path string) string {
+	if ctx.Err() != nil || !filepath.IsAbs(path) {
+		return ""
+	}
+	// The root is an anywhere grant, not a repo to inspect. Check the resolved path too.
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || filepath.Dir(real) == real {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	// An explicit .git accepts a worktree or submodule gitfile but does not discover a repo
+	// above the granted folder. Do not let the daemon's environment redirect this lookup.
+	cmd := exec.CommandContext(ctx, "git", "-C", real, "--git-dir=.git", "remote", "get-url", "origin")
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS":
+			return true
+		}
+		return false
+	})
+	cmd.WaitDelay = 100 * time.Millisecond
+	raw, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return originRepo(strings.TrimSpace(string(raw)))
+}
+
+var (
+	repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	scpRepo  = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[A-Fa-f0-9:]+\]):(.+)$`)
+)
+
+// originRepo returns only a two-part repo name, never the host, credentials or raw URL.
+func originRepo(remote string) string {
+	var path string
+	if strings.Contains(remote, "://") {
+		u, err := url.Parse(remote)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "ssh") {
+			return ""
+		}
+		path = u.EscapedPath()
+	} else {
+		parts := scpRepo.FindStringSubmatch(remote)
+		// A single letter before the colon can be a Windows drive, not a host.
+		if parts == nil || (len(remote) >= 2 && remote[1] == ':') {
+			return ""
+		}
+		path = parts[1]
+	}
+	path = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/"), ".git")
+	if !repoName.MatchString(path) {
+		return ""
+	}
+	owner, repo, _ := strings.Cut(path, "/")
+	if owner == "." || owner == ".." || repo == "." || repo == ".." {
+		return ""
+	}
+	return path
 }
 
 // Start starts an agent in a multiplexer, adds it to the agents this machine shares so whoever started
