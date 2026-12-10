@@ -168,7 +168,7 @@ func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string)
 			continue
 		}
 		wg.Go(func() {
-			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, pool.CallStartsIn, pool.LocalStartsIn{Origin: origin})
+			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, pool.CallStartsIn, pool.LocalStartsIn{Origin: origin, Details: reads != nil})
 			var place pool.StartPlace
 			switch {
 			case perr != nil && perr.Code == "forbidden":
@@ -736,10 +736,12 @@ func startFolderText(path string, details map[string]pool.FolderInfo) string {
 		return path // older daemons return only the path
 	case !folder.Exists:
 		return path + " (missing on disk)"
-	case folder.Repo == "":
+	case folder.Repo != "":
+		return path + "  " + folder.Repo
+	case folder.NoOrigin:
 		return path + " (no origin repo)"
 	default:
-		return path + "  " + folder.Repo
+		return path
 	}
 }
 

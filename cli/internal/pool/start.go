@@ -66,7 +66,8 @@ const CallStartsIn = "starts_in"
 
 // LocalStartsIn asks where the persistent agent Origin names starts agents on this machine.
 type LocalStartsIn struct {
-	Origin *Origin `json:"origin,omitempty"`
+	Origin  *Origin `json:"origin,omitempty"`
+	Details bool    `json:"details,omitempty"` // inspect the granted folders on disk
 }
 
 // StartPlace is where a persistent agent starts agents on a machine that lets it: the folders its owner
@@ -80,9 +81,10 @@ type StartPlace struct {
 
 // FolderInfo is a live check of one start folder. Repo names its origin as owner/repo, when known.
 type FolderInfo struct {
-	Path   string `json:"path"`
-	Exists bool   `json:"exists"`
-	Repo   string `json:"repo"`
+	Path     string `json:"path"`
+	Exists   bool   `json:"exists"`
+	Repo     string `json:"repo"`
+	NoOrigin bool   `json:"no_origin,omitempty"` // confirmed absent; an empty Repo alone is inconclusive
 }
 
 // StartPlacer is a Local that says where a persistent agent starts agents on it.
@@ -466,29 +468,82 @@ func (s Shared) StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, err
 		return StartPlace{}, Errorf("bad_request", "only a persistent agent starts agents in the folders it was given")
 	}
 	place := s.startFolders(in.Origin)
-	// The server waits five seconds. Keep one slow Git command from using the whole budget,
-	// and continue to stat the remaining folders even if the Git budget runs out.
-	gitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	for _, path := range place.Folders {
-		folder := FolderInfo{Path: path}
-		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			folder.Exists = true
-			folder.Repo = startFolderRepo(gitCtx, path)
-		}
-		place.FolderDetails = append(place.FolderDetails, folder)
-	}
+	place.FolderDetails = in.folderDetails(ctx, place.Folders, probeStartFolder)
 	return place, nil
 }
 
-func startFolderRepo(ctx context.Context, path string) string {
+// A blocked filesystem syscall can outlive its request. Bound the number of workers
+// across requests and return the grant list without details when they are all busy.
+var folderProbeSlots = make(chan struct{}, 4)
+
+func (in LocalStartsIn) folderDetails(ctx context.Context, paths []string, probe func(context.Context, string) (FolderInfo, bool)) []FolderInfo {
+	if !in.Details || len(paths) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	select {
+	case folderProbeSlots <- struct{}{}:
+	default:
+		return nil
+	}
+	// The server waits five seconds for the entire reply.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	results := make(chan FolderInfo)
+	go func(paths []string) {
+		defer func() { <-folderProbeSlots }()
+		defer close(results)
+		for _, path := range paths {
+			if ctx.Err() != nil {
+				return
+			}
+			if folder, ok := probe(ctx, path); ok {
+				select {
+				case results <- folder:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}(slices.Clone(paths))
+	var details []FolderInfo
+	for {
+		select {
+		case folder, ok := <-results:
+			if !ok {
+				return details
+			}
+			details = append(details, folder)
+		case <-ctx.Done():
+			return details
+		}
+	}
+}
+
+func probeStartFolder(ctx context.Context, path string) (FolderInfo, bool) {
+	folder := FolderInfo{Path: path}
+	info, err := os.Stat(path)
+	if err != nil {
+		return folder, errors.Is(err, fs.ErrNotExist)
+	}
+	folder.Exists = info.IsDir()
+	if folder.Exists {
+		folder.Repo, folder.NoOrigin = startFolderRepo(ctx, path)
+	}
+	return folder, true
+}
+
+// startFolderRepo returns a displayable origin, or noOrigin when absence is confirmed.
+func startFolderRepo(ctx context.Context, path string) (repo string, noOrigin bool) {
 	if ctx.Err() != nil || !filepath.IsAbs(path) {
-		return ""
+		return "", false
 	}
 	// The root is an anywhere grant, not a repo to inspect. Check the resolved path too.
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil || filepath.Dir(real) == real {
-		return ""
+		return "", false
+	}
+	if _, err := os.Lstat(filepath.Join(real, ".git")); err != nil {
+		return "", errors.Is(err, fs.ErrNotExist)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -503,12 +558,15 @@ func startFolderRepo(ctx context.Context, path string) string {
 		}
 		return false
 	})
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	cmd.WaitDelay = 100 * time.Millisecond
 	raw, err := cmd.Output()
 	if err != nil {
-		return ""
+		var exit *exec.ExitError
+		return "", ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 2 &&
+			strings.TrimSpace(string(exit.Stderr)) == "error: No such remote 'origin'"
 	}
-	return originRepo(strings.TrimSpace(string(raw)))
+	return originRepo(strings.TrimSpace(string(raw))), false
 }
 
 var (

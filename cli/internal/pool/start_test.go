@@ -28,6 +28,45 @@ func (m *starterStub) Start(_ context.Context, in LocalStart) (StartResult, erro
 	return StartResult{ID: "laptop/cc-0000000a", Status: "registered"}, nil
 }
 
+func TestStartsInOnlyProbesOnRequest(t *testing.T) {
+	paths := []string{"/work", "/slow", "/other"}
+	in := LocalStartsIn{Origin: &Origin{Machine: "agent-ops"}}
+	shared := Shared{AllowStart: []string{StartOrg}, Folders: func() []string { return paths }}
+	place, err := shared.StartsIn(t.Context(), in)
+	if err != nil || !slices.Equal(place.Folders, paths) || place.FolderDetails != nil {
+		t.Fatalf("default starts_in = %+v, %v", place, err)
+	}
+
+	// Simulate a blocked stat that cannot observe cancellation.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	probe := func(_ context.Context, path string) (FolderInfo, bool) {
+		if path == "/slow" {
+			cancel()
+			<-release
+		}
+		return FolderInfo{Path: path, Exists: true}, true
+	}
+	if got := in.folderDetails(ctx, paths, func(context.Context, string) (FolderInfo, bool) {
+		panic("folder probed without details requested")
+	}); got != nil {
+		t.Fatalf("default folder details = %+v", got)
+	}
+	in.Details = true
+	done := make(chan []FolderInfo, 1)
+	go func() { done <- in.folderDetails(ctx, paths, probe) }()
+	select {
+	case got := <-done:
+		if !slices.Equal(got, []FolderInfo{{Path: paths[0], Exists: true}}) {
+			t.Fatalf("details before cancellation = %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked probe held up the reply")
+	}
+}
+
 func TestStartsInChecksGrantedFoldersLive(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -78,12 +117,14 @@ func TestStartsInChecksGrantedFoldersLive(t *testing.T) {
 		return nil
 	}}
 	want := []FolderInfo{
-		{repo, true, "org/project"}, {worktree, true, "org/project"}, {subdir, true, ""}, {local, true, ""},
-		{module, true, "other/module"}, {plain, true, ""}, {missing, false, ""}, {alias, true, "org/project"},
+		{Path: repo, Exists: true, Repo: "org/project"}, {Path: worktree, Exists: true, Repo: "org/project"},
+		{Path: subdir, Exists: true, NoOrigin: true}, {Path: local, Exists: true, NoOrigin: true},
+		{Path: module, Exists: true, Repo: "other/module"}, {Path: plain, Exists: true, NoOrigin: true},
+		{Path: missing}, {Path: alias, Exists: true, Repo: "org/project"},
 	}
 	check := func() {
 		t.Helper()
-		place, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: ops})
+		place, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: ops, Details: true})
 		if err != nil || !place.Named || !slices.Equal(place.Folders, paths) || !slices.Equal(place.FolderDetails, want) {
 			t.Fatalf("starts_in = %+v, %v; want named %v with details %+v", place, err, paths, want)
 		}
@@ -96,7 +137,7 @@ func TestStartsInChecksGrantedFoldersLive(t *testing.T) {
 	t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
 	t.Setenv("GIT_WORK_TREE", repo)
 	want[0].Repo, want[1].Repo, want[7].Repo = "new/project", "new/project", "new/project"
-	want[5].Exists = false
+	want[5] = FolderInfo{Path: plain}
 	check()
 	if _, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: &Origin{Machine: "agent-other"}}); errCode(err) != "forbidden" {
 		t.Fatalf("starts_in for ungranted agent: %v", err)
@@ -112,6 +153,9 @@ func TestStartsInSkipsRootAndBoundsSlowGit(t *testing.T) {
 	if err := os.Symlink("/", alias); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	log := filepath.Join(root, "git-log")
 	t.Setenv("GIT_LOG", log)
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -121,8 +165,8 @@ func TestStartsInSkipsRootAndBoundsSlowGit(t *testing.T) {
 	paths := []string{"/", alias, root, filepath.Join(root, "missing")}
 	shared := Shared{Machine: "desk", AllowStart: []string{StartOrg}, Folders: func() []string { return paths }}
 	start := time.Now()
-	place, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: &Origin{Machine: "agent-ops"}})
-	want := []FolderInfo{{"/", true, ""}, {alias, true, ""}, {root, true, ""}, {paths[3], false, ""}}
+	place, err := shared.StartsIn(context.Background(), LocalStartsIn{Origin: &Origin{Machine: "agent-ops"}, Details: true})
+	want := []FolderInfo{{Path: "/", Exists: true}, {Path: alias, Exists: true}, {Path: root, Exists: true}, {Path: paths[3]}}
 	if err != nil || time.Since(start) > 4*time.Second || place.Named || !slices.Equal(place.Folders, paths) || !slices.Equal(place.FolderDetails, want) {
 		t.Fatalf("starts_in = %+v, %v after %s; want shared paths with %+v", place, err, time.Since(start), want)
 	}

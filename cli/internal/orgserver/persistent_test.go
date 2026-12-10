@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1178,15 +1180,63 @@ func TestAMessageWaitsOutAWorkerThatIsDownAndIsAnsweredOnce(t *testing.T) {
 	waitFor(t, "the message to be answered once the worker is back", func() bool { return handledOnce(c, agent, "hold on") && waiting(c) == 0 })
 }
 
-type startPlacesMachine struct {
-	pool.Shared
-	place pool.StartPlace
-	err   error
-	asks  atomic.Int32
+func TestUnknownGitOriginsKeepTheGrantedPath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	shared := pool.Shared{AllowStart: []string{pool.StartOrg}, Folders: func() []string { return []string{dir} }}
+	for _, tc := range []struct{ name, git string }{
+		{"missing git", ""},
+		{"git error", "echo 'error: corrupt config' >&2; exit 2"},
+		{"unrecognized origin URL", "echo 'file:///local/repo'"},
+		{"budget exhausted", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			if tc.git != "" {
+				if runtime.GOOS == "windows" {
+					t.Skip("uses a shell stub")
+				}
+				if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+tc.git+"\n"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin)
+			ctx := t.Context()
+			if tc.name == "budget exhausted" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+			}
+			place, err := shared.StartsIn(ctx, pool.LocalStartsIn{Origin: &pool.Origin{Machine: "agent-ops"}, Details: true})
+			if err != nil || !slices.Equal(place.Folders, []string{dir}) {
+				t.Fatalf("starts_in = %+v, %v", place, err)
+			}
+			details := make(map[string]pool.FolderInfo)
+			for _, f := range place.FolderDetails {
+				details[f.Path] = f
+			}
+			if got := startFolderText(dir, details); got != dir {
+				t.Fatalf("start folder = %q, want %q", got, dir)
+			}
+		})
+	}
 }
 
-func (m *startPlacesMachine) StartsIn(context.Context, pool.LocalStartsIn) (pool.StartPlace, error) {
+type startPlacesMachine struct {
+	pool.Shared
+	place   pool.StartPlace
+	err     error
+	asks    atomic.Int32
+	details atomic.Int32
+}
+
+func (m *startPlacesMachine) StartsIn(_ context.Context, in pool.LocalStartsIn) (pool.StartPlace, error) {
 	m.asks.Add(1)
+	if in.Details {
+		m.details.Add(1)
+	}
 	return m.place, m.err
 }
 
@@ -1216,7 +1266,7 @@ func TestAPersistentAgentListsOnlyItsMachinesAndSharedLiveMainAgents(t *testing.
 			{ID: "mini/cc-00000004", Role: pool.RoleMain, Status: pool.StatusOffline, Cwd: "/shared/repo"},
 		}}, Folders: func() []string { return []string{"/shared"} }, Accept: pool.AcceptNone},
 		place: pool.StartPlace{Folders: []string{"/shared/repo", "/scratch", "/old", "/"}, FolderDetails: []pool.FolderInfo{
-			{Path: "/shared/repo", Exists: true, Repo: "org/repo"}, {Path: "/scratch", Exists: true}, {Path: "/old"},
+			{Path: "/shared/repo", Exists: true, Repo: "org/repo"}, {Path: "/scratch", Exists: true, NoOrigin: true}, {Path: "/old"},
 			{Path: "/", Exists: true}, {Path: "/not-granted", Exists: true, Repo: "private/hidden"},
 		}}}
 	join(mini, true)
@@ -1276,7 +1326,7 @@ unknown: online, lets you start agents, 0 active agents
 	if got := said(t, o.c, ops, "tool list_machines: empty:"); got != want {
 		t.Fatalf("list_machines = %q, want %q", got, want)
 	}
-	if hidden.asks.Load() != 0 || denied.asks.Load() != 0 || gone.asks.Load() != 0 || mini.asks.Load() != 1 {
+	if hidden.asks.Load() != 0 || denied.asks.Load() != 0 || gone.asks.Load() != 0 || mini.asks.Load() != 1 || mini.details.Load() != 1 {
 		t.Fatal("unexpected starts_in calls")
 	}
 	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Machines: []string{"mini"}, Deny: []string{"start_agent"}}, nil); err != nil {
@@ -1295,6 +1345,15 @@ unknown: online, lets you start agents, 0 active agents
 	caller := Caller{Org: "acme", ReplyTo: ops, UserID: "u_ada", Access: AccessRead, Mine: true}
 	if got, _, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "laptop: online, does not let you start agents, 1 active agent" {
 		t.Fatalf("only Ada's machines: %q, %v", got, err)
+	}
+	console := o.server.AgentMachines(ctx, caller)
+	if mini.asks.Load() != 2 || mini.details.Load() != 1 {
+		t.Fatalf("list_machines and Console requested details %d times across %d calls", mini.details.Load(), mini.asks.Load())
+	}
+	for _, machine := range console {
+		if machine.Name == "mini" && (!slices.Equal(machine.Folders, mini.place.Folders) || machine.FolderDetails != nil) {
+			t.Fatalf("Console start place = %+v", machine)
+		}
 	}
 	caller.Machines = []string{}
 	if got, _, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "You were not given any machines." {
