@@ -206,7 +206,7 @@ func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 		t.Fatalf("making ops a bot: %d", code)
 	}
 	s := slackOf(consoleAgents(t, l.ada)["ops"])
-	if !s.Ready || len(s.Apps) != 1 || s.Apps[0].Name != "ops" || s.Apps[0].Installed || !strings.Contains(s.Apps[0].InstallURL, "client_id=own-cid") {
+	if !s.Ready || len(s.Apps) != 1 || s.Apps[0].Name != "ops" || s.Apps[0].Installed || approvalOf(t, s.Apps[0].InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("ops's bot: %+v, want one named for it, waiting to be approved in Slack", s)
 	}
 	if got := len(fs.called("apps.manifest.create")); got != made+1 {
@@ -391,7 +391,7 @@ func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
 // A person messages a persistent agent from its page in the console, as they would on Slack, and its answer
 // is in its conversation. One that hears only from its person takes no message from anyone else there.
 func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
-	l, _, _, laptop, _ := staffedLab(t)
+	l, _, _, laptop, desk := staffedLab(t)
 	say := func(b *browser, agent, text string) int {
 		return b.call("POST", "agents/"+agent+"/messages?org=lab", true, map[string]string{"text": text}, nil)
 	}
@@ -408,8 +408,8 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 		t.Fatalf("Bob messaging the org's agent: %d", code)
 	}
 	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "ops"), "what is deploying?") })
-	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(laptop.Client, persistent.AgentID("lab", "bob"), "summarize my day") })
-	res, err := laptop.Read(context.Background(), persistent.AgentID("lab", "bob"), pool.ReadOptions{})
+	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, persistent.AgentID("lab", "bob"), "summarize my day") })
+	res, err := desk.Read(context.Background(), persistent.AgentID("lab", "bob"), pool.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
 		t.Fatalf("making triage: %d", code)
 	}
-	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || !strings.Contains(got[0].InstallURL, "client_id=own-cid") {
+	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || approvalOf(t, got[0].InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("triage's bots: %+v, want one named for it, waiting to be approved in Slack", got)
 	}
 

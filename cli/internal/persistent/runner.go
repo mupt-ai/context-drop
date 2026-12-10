@@ -287,6 +287,9 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 	if err := r.mine(in.ID); err != nil {
 		return pool.ReadResult{}, err
 	}
+	if err := r.reads(in.Origin); err != nil {
+		return pool.ReadResult{}, err
+	}
 	r.mu.Lock()
 	hosting := r.hosting
 	r.active = time.Now()
@@ -317,7 +320,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
 	now := time.Now()
-	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC()}
+	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()
@@ -379,6 +382,25 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 		}
 	}
 	return out, nil
+}
+
+// reads refuses a read of a personal persistent agent's conversation by anyone but its person: they read it
+// signed in as themselves, or from a machine they added. A read that says nobody is refused. The org's
+// persistent agents are read as any agent is.
+func (r *runner) reads(o *pool.Origin) error {
+	c, err := r.e.get(r.org, r.name)
+	switch {
+	case err != nil:
+		return err
+	case !c.Personal:
+		return nil
+	case o == nil || c.Owner == "":
+	case o.Owner != "" && o.Owner == c.Owner:
+		return nil
+	case o.Machine != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
+		return nil
+	}
+	return pool.Errorf("forbidden", "persistent agent %s is %s's own: only they read its conversation", r.name, firstOf(c.OwnerName, "the person it works for"))
 }
 
 // admits refuses a message from someone a persistent agent that hears only from its person does not hear from: an

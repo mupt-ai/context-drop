@@ -3,6 +3,7 @@ package orgserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -382,7 +383,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if opts.Last <= 0 && opts.After == "" {
 			opts.Last = readDefault
 		}
-		res, err := s.readAgent(ctx, c.Org, in.ID, opts)
+		res, err := s.readAgent(ctx, c, in.ID, opts)
 		if err != nil {
 			return "", nil, err
 		}
@@ -660,13 +661,13 @@ func firstOf(values ...string) string {
 }
 
 // readAgent reads an agent's transcript from the machine that runs it.
-func (s *Server) readAgent(ctx context.Context, org, id string, opts pool.ReadOptions) (pool.ReadResult, error) {
+func (s *Server) readAgent(ctx context.Context, c Caller, id string, opts pool.ReadOptions) (pool.ReadResult, error) {
 	var res pool.ReadResult
 	machine, session, err := splitAgent(id)
 	if err != nil {
 		return res, err
 	}
-	out, perr := s.call(ctx, org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts})
+	out, perr := s.call(ctx, c.Org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: s.originOf(c, machine)})
 	if perr != nil {
 		return res, perr
 	}
@@ -715,15 +716,22 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 		}
 		return "Delivered to " + id + ".", nil
 	}
-	// Where the transcript ends now, so the reply is looked for only in what comes after.
-	before, err := s.readAgent(ctx, c.Org, id, pool.ReadOptions{Last: 1})
-	if err != nil {
+	// Where the transcript ends now, so the reply is looked for only in what comes after. An agent the
+	// caller may not read, such as someone's personal persistent agent, still takes or refuses the message
+	// by its own rules, and nothing of it is read.
+	before, err := s.readAgent(ctx, c, id, pool.ReadOptions{Last: 1})
+	var refused *pool.Error
+	unread := errors.As(err, &refused) && refused.Code == "forbidden"
+	if err != nil && !unread {
 		return "", err
 	}
 	_, perr := s.call(ctx, c.Org, machine, "send", pool.LocalSend{ID: session, Text: text, From: c.from(), ReplyTo: c.ReplyTo, Origin: s.originOf(c, machine)})
 	s.logMessage(c, id, "send", perr)
 	if perr != nil {
 		return "", perr
+	}
+	if unread {
+		return "Delivered to " + id + ". It is not yours to read, so its answer is not shown here.", nil
 	}
 	later := fmt.Sprintf("read_agent with id %s and after %s gets what it says next.", id, before.Cursor)
 	if wait <= 0 {
@@ -738,7 +746,7 @@ func (s *Server) sendToAgent(ctx context.Context, c Caller, id, text string, wai
 			return fmt.Sprintf("Delivered to %s. It has not finished answering (%s). %s", id, status, later), nil
 		case <-time.After(sendEvery):
 		}
-		res, err := s.readAgent(ctx, c.Org, id, pool.ReadOptions{All: true, After: before.Cursor, Tools: pool.ToolsShown})
+		res, err := s.readAgent(ctx, c, id, pool.ReadOptions{All: true, After: before.Cursor, Tools: pool.ToolsShown})
 		if err != nil {
 			continue // the machine may be back before the wait ends
 		}

@@ -138,6 +138,8 @@ type Install struct {
 	BotUserID string
 	// InstallerID is the person who approved the install.
 	InstallerID string
+	// Scopes are the bot scopes the install granted.
+	Scopes []string
 }
 
 // Exchange trades an OAuth code for the workspace's bot token.
@@ -155,6 +157,7 @@ func Exchange(ctx context.Context, base, clientID, clientSecret, code, redirect 
 	}
 	var out struct {
 		AccessToken string `json:"access_token"`
+		Scope       string `json:"scope"`
 		BotUserID   string `json:"bot_user_id"`
 		AuthedUser  struct {
 			ID string `json:"id"`
@@ -170,7 +173,13 @@ func Exchange(ctx context.Context, base, clientID, clientSecret, code, redirect 
 	if out.AccessToken == "" || out.Team.ID == "" {
 		return Install{}, errors.New("slack oauth.v2.access returned no bot token")
 	}
-	return Install{Token: out.AccessToken, TeamID: out.Team.ID, TeamName: out.Team.Name, BotUserID: out.BotUserID, InstallerID: out.AuthedUser.ID}, nil
+	var scopes []string
+	for s := range strings.SplitSeq(out.Scope, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			scopes = append(scopes, s)
+		}
+	}
+	return Install{Token: out.AccessToken, TeamID: out.Team.ID, TeamName: out.Team.Name, BotUserID: out.BotUserID, InstallerID: out.AuthedUser.ID, Scopes: scopes}, nil
 }
 
 // Scopes are the bot scopes the app asks for.

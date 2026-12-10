@@ -815,7 +815,12 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent ID like machine/cc-1234abcd", in.ID))
 		return
 	}
-	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions})
+	// A mod reads as nobody in particular, which a personal persistent agent refuses.
+	origin := &pool.Origin{}
+	if c.mod == nil {
+		origin = &pool.Origin{Machine: c.machine}
+	}
+	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions, Origin: origin})
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
 		return

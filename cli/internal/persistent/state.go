@@ -2,6 +2,7 @@ package persistent
 
 import (
 	"context"
+	"contextdrop.dev/context-drop/internal/pool"
 	"errors"
 	"fmt"
 	"math"
@@ -95,6 +96,9 @@ type job struct {
 	At   time.Time `json:"at"`
 	// Tries counts the times a server started on it.
 	Tries int `json:"tries,omitempty"`
+	// Files are the files it came with, which its server fetches when it starts on it (see attachments.go):
+	// which files they are, never their bytes.
+	Files []pool.Attachment `json:"files,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

@@ -177,6 +177,8 @@ type App struct {
 	// approves it; the link works for half an hour.
 	Installed  bool   `json:"installed"`
 	InstallURL string `json:"install_url,omitempty"`
+	// Outdated is set for an installed app that lacks permissions it now asks for; InstallURL approves it again.
+	Outdated bool `json:"outdated,omitempty"`
 	// SettingsURL is the app's page at its provider.
 	SettingsURL string `json:"settings_url,omitempty"`
 	// ID is the app's ID at its provider, which an owner gives a new icon by (see Iconer).
@@ -406,6 +408,21 @@ type Receipt struct {
 	Waiting, Read int
 }
 
+// Attacher is an extension whose messages come with files that an agent's server fetches when the agent
+// takes the message in (see Host.DeliverWatched).
+type Attacher interface {
+	// Attachment fetches a file a message to agent came with, after checking again that the agent may
+	// have it: that the install that took the message is still there, and the person may still reach the
+	// agent through it. Its error is said to the agent, so it names no address or secret.
+	Attachment(ctx context.Context, org, agent string, a pool.Attachment) (File, error)
+}
+
+// File is a file an Attacher fetched: its bytes and their type, as read from the bytes.
+type File struct {
+	Data []byte
+	Type string
+}
+
 // Watcher is an extension told what came of the messages it delivered with a Watch.
 type Watcher interface {
 	Receipts(ctx context.Context, org string, rs []Receipt)
@@ -458,8 +475,12 @@ type Host interface {
 	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
 	// DeliverWatched is Deliver, then watches for the agent to take the message in and tells the
 	// extension, a Watcher, what came of it. An agent whose machine can't tell, as one on an older
-	// version, is not watched, and the extension hears nothing more of it.
-	DeliverWatched(ctx context.Context, org, agent, text, from string, w Watch) *pool.Error
+	// version, is not watched, and the extension hears nothing more of it. files are the files the message
+	// came with, for an agent that takes them in (a persistent agent), whose server fetches them from the
+	// extension, an Attacher, when the agent takes the message in; other agents are told of them in text.
+	DeliverWatched(ctx context.Context, org, agent, text, from string, w Watch, files ...pool.Attachment) *pool.Error
+	// Attachment fetches a file a message to agent came with, from the extension that took the message.
+	Attachment(ctx context.Context, org, agent string, a pool.Attachment) (File, error)
 	// Ask has a copy of one agent answer a question, without interrupting the agent, and returns the
 	// answer.
 	Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error)
