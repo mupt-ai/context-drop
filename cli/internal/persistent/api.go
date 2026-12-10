@@ -322,7 +322,7 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256([]byte(in.Text))
 	digest := hex.EncodeToString(sum[:16])
-	ref, dup, queued, why, err := e.claim(org, cur.Name, k.ID, in.Conversation, in.RequestID, digest, now)
+	ref, dup, queued, why, err := e.claim(org, cur.Name, cur.keyIDs(), k.ID, in.Conversation, in.RequestID, digest, now)
 	switch {
 	case err != nil:
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -380,7 +380,9 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 
 // claim records an app's message under its request ID, or finds the one sent before under it. why is set when
 // it was not taken: "conflict" for another message under the ID, else why not.
-func (e *Ext) claim(org, agent, key, conversation, request, digest string, now time.Time) (ref apiRef, dup, queued bool, why string, err error) {
+// live are the agent's keys as its record had them: a conversation a revoked key left, which nobody reads and
+// which goes with the agent, takes no place of the new ones'.
+func (e *Ext) claim(org, agent string, live []string, key, conversation, request, digest string, now time.Time) (ref apiRef, dup, queued bool, why string, err error) {
 	var st apiState
 	var dropped []string
 	err = e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
@@ -391,7 +393,7 @@ func (e *Ext) claim(org, agent, key, conversation, request, digest string, now t
 		id := convKey(key, conversation)
 		c := st.Convs[id]
 		if c == nil {
-			if len(st.Convs) >= maxConvs {
+			if st.count(live) >= maxConvs {
 				why = fmt.Sprintf("the persistent agent has %d conversations with apps; one is let go after %d days unused", maxConvs, int(convIdle.Hours()/24))
 				return nil
 			}
@@ -440,6 +442,17 @@ func (e *Ext) queued(org, agent, key, conversation, request string) {
 	}
 }
 
+// count is how many conversations these keys have.
+func (st *apiState) count(keys []string) int {
+	n := 0
+	for _, c := range st.Convs {
+		if slices.Contains(keys, c.Key) {
+			n++
+		}
+	}
+	return n
+}
+
 // prune forgets the request IDs older than requestTTL, and the conversations unused for convIdle, whose logs
 // it returns.
 func (st *apiState) prune(now time.Time) (dropped []string) {
@@ -482,17 +495,23 @@ func (c persistent) keyIDs() []string {
 	return ids
 }
 
-// dropAPI forgets the conversations of these keys of a persistent agent's. They are named by key, not only
-// by the agent's name: one made again under the name has keys of its own, whose conversations stay.
+// dropAPI forgets the conversations of these keys of a persistent agent's.
 func (e *Ext) dropAPI(org, agent string, keys ...string) {
-	if len(keys) == 0 {
-		return
-	}
+	e.dropAPIWhere(org, agent, func(key string) bool { return slices.Contains(keys, key) })
+}
+
+// dropAPIExcept forgets the conversations of every key of a persistent agent's but these: a removed agent's,
+// revoked keys' included, while one made again under the name keeps its own.
+func (e *Ext) dropAPIExcept(org, agent string, keep []string) {
+	e.dropAPIWhere(org, agent, func(key string) bool { return !slices.Contains(keep, key) })
+}
+
+func (e *Ext) dropAPIWhere(org, agent string, drop func(key string) bool) {
 	var st apiState
 	var dropped []string
 	err := e.host.Update(context.Background(), apiStateName(agent), org, &st, func() error {
 		for id, c := range st.Convs {
-			if slices.Contains(keys, c.Key) {
+			if drop(c.Key) {
 				dropped = append(dropped, id)
 				delete(st.Convs, id)
 			}

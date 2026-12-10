@@ -84,3 +84,11 @@ func TestAMessageAnotherServerQueuedIsNotPassed(t *testing.T) {
 		t.Fatalf("the queue is %v, want the app's message first, then those sent here", ids)
 	}
 }
+
+// A conversation a revoked key left takes no place of the ones the agent's keys may have.
+func TestARevokedKeysConversationsDoNotCount(t *testing.T) {
+	st := apiState{Convs: map[string]*apiConv{"k1/a": {Key: "k1"}, "k1/b": {Key: "k1"}, "gone/c": {Key: "gone"}}}
+	if n := st.count([]string{"k1", "k2"}); n != 2 {
+		t.Fatalf("the live keys have %d conversations, want 2", n)
+	}
+}
