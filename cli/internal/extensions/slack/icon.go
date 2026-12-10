@@ -104,25 +104,51 @@ var iconRefusals = []string{
 // goes to Slack and is not kept. An error with the code "refused" means Slack would not take it from the
 // server: the icon is changed on the app's page in Slack instead.
 func (e *Ext) SetIcon(ctx context.Context, org, app string, raw []byte) error {
-	st, err := e.get(org)
-	if err != nil {
-		return err
+	return e.setIcon(ctx, org, app, raw, func(st state) bool {
+		return (st.App != nil && st.App.AppID == app) || slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app })
+	}, fmt.Sprintf("%s has no Slack app %s of its own", org, app))
+}
+
+// SetAgentIcon implements extensions.AgentIconer: it gives one agent's own bot a new icon. The bot must
+// be agent's now, and not archived, both when it is asked and again just before Slack is: a bot given to
+// another agent meanwhile, or an app the org brought that was let go and brought again for another, is
+// refused. Slack's call itself holds no lock, so a bot given to another agent while Slack is changing its
+// icon still gets the picture it was sent.
+func (e *Ext) SetAgentIcon(ctx context.Context, org, agent, app string, raw []byte) error {
+	return e.setIcon(ctx, org, app, raw, func(st state) bool {
+		return slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app && b.Agent == agent && !b.Archived })
+	}, fmt.Sprintf("%s has no Slack bot %s of its own", agent, app))
+}
+
+// setIcon gives an app of the org's a new icon, when ours says it may be changed so.
+func (e *Ext) setIcon(ctx context.Context, org, app string, raw []byte, ours func(state) bool, notOurs string) error {
+	may := func() error {
+		st, err := e.get(org)
+		if err != nil {
+			return err
+		}
+		if app == "" || !ours(st) {
+			return pool.Errorf("not_found", "%s", notOurs)
+		}
+		if st.BotConfig == nil {
+			return pool.Errorf("refused", "the server has no Slack configuration token for %s to change the icon with", org)
+		}
+		return nil
 	}
-	ours := st.App != nil && st.App.AppID == app
-	ours = ours || slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app })
-	if app == "" || !ours {
-		return pool.Errorf("not_found", "%s has no Slack app %s of its own", org, app)
+	if err := may(); err != nil {
+		return err
 	}
 	format, err := checkIcon(raw)
 	if err != nil {
 		return err
 	}
-	if st.BotConfig == nil {
-		return pool.Errorf("refused", "the server has no Slack configuration token for %s to change the icon with", org)
-	}
 	err = e.renewing(ctx, org, func() error {
 		tok, err := e.configToken(ctx, org)
 		if err != nil {
+			return err
+		}
+		// Asked again with the token in hand: renewing it may have taken a while.
+		if err := may(); err != nil {
 			return err
 		}
 		return SetIcon(ctx, e.API, tok, app, raw, format)

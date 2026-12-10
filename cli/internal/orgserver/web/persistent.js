@@ -123,6 +123,17 @@
   const modelLabel = (a) => (a.provider === "dari-link" ? "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
+  // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
+  const pictureOf = (a) => a.photo || (a.sources.flatMap((s) => s.apps).find((app) => app.icon) || {}).icon || "";
+  // agentAvatar is an agent's picture, or the initials of its name.
+  const agentAvatar = (a, cls) => fillAvatar(el("span", { class: "avatar agent-avatar" + (cls ? " " + cls : ""), "aria-hidden": "true" }),
+    pictureOf(a), initials(a.name.replace(/[-_.]+/g, " ")));
+  // photoPath is where an agent's picture is changed. It names the agent as this page has it, by when it was
+  // made: one removed and made again since is another agent, and the server refuses the change.
+  const photoPath = (a, rest) => {
+    const p = path(a, "/photo" + (rest || ""));
+    return p + (p.includes("?") ? "&" : "?") + "at=" + encodeURIComponent(a.at || "");
+  };
   const text = (label, hint, secret) => el("input", { class: "input", type: secret ? "password" : "text", placeholder: hint, "aria-label": label,
     autocomplete: secret ? "new-password" : "off", autocapitalize: "none", spellcheck: "false" });
   // picker is a <select> drawn as the page draws them.
@@ -460,7 +471,7 @@
           el("p", {}, "An agent the server keeps running, for the org or for one person."),
           list.can_make ? el("button", { type: "button", class: "btn primary sm", onclick: newAgent }, icon("plus"), "New Agent") : null]));
     }
-    const body = $("pa-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.personal, x.owner, x.provider, x.model, x.sources]));
+    const body = $("pa-rows"), key = keyOf(list.agents.map((x) => [x.name, x.running, x.failed, x.personal, x.owner, x.provider, x.model, x.sources, x.photo]));
     if (body.dataset.key === key) return;
     body.dataset.key = key;
     body.replaceChildren(...list.agents.map((x) => {
@@ -468,7 +479,7 @@
       const reached = x.sources.map((s) => el("span", { class: "pa-source" }, icon(s.kind, "conn-logo"), answersAs(s),
         s.apps.length && !s.apps[0].installed ? el("span", { class: "chip" }, "Not Installed") : null));
       return el("tr", { class: "mod-row", onclick: () => { location.hash = href(x.name); } },
-        el("td", {}, el("a", { class: "pa-name", href: href(x.name), onclick: (e) => e.stopPropagation() }, icon("bot"), x.name)),
+        el("td", {}, el("a", { class: "pa-name", href: href(x.name), onclick: (e) => e.stopPropagation() }, agentAvatar(x), x.name)),
         el("td", {}, status(kind, words)),
         el("td", {}, x.personal ? x.owner || "One Person" : "The Org"),
         el("td", { class: "muted" }, modelName(x)),
@@ -488,10 +499,11 @@
       head = el("div", { class: "page-head" });
       nav = el("nav", { class: "pa-tabs", "aria-label": "Parts of This Agent" });
       body = el("div", { class: "pa-stack" });
-      box.replaceChildren(head, nav, body);
+      box.replaceChildren(head, el("div", { class: "notice pa-picture-note", role: "status", hidden: "" }), nav, body);
     }
+    drawPictureNote(a.name);
     const [kind, words] = standing(a);
-    const headKey = keyOf([a.name, kind, a.personal, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent]);
+    const headKey = keyOf([a.name, kind, a.personal, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent, a.photo, a.can_edit]);
     if (head.dataset.key !== headKey) {
       head.dataset.key = headKey;
       const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText("agent-" + a.name, button, () => {}) },
@@ -500,6 +512,7 @@
       const made = a.at ? "Made " + day(a.at) + (a.by ? " by " + a.by : "") : "";
       head.replaceChildren(el("div", { class: "heading" },
         el("a", { class: "back", href: "#persistent", "aria-label": "Back to Persistent Agents" }, icon("chevron-left")),
+        a.can_edit ? pictureButton(a) : agentAvatar(a, "lg"),
         el("h1", {}, a.name), status(kind, words),
         el("span", { class: "pa-facts" }, el("span", { class: "chip" }, a.personal ? "For " + person(a) : "The Org's"),
           a.model ? el("span", { class: "chip" }, modelLabel(a)) : null,
@@ -522,6 +535,89 @@
     sync(body, [note, ...draws[tab](a)].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
     body.dataset.tab = a.name + "/" + tab;
+  }
+
+  // ———— Its picture ————
+
+  // pictureNotes are what came of the latest change to each agent's picture, by agent, shown under its
+  // page's head: a picture given to its bot, or why it wasn't, with the way to try again.
+  const pictureNotes = new Map();
+
+  function drawPictureNote(name) {
+    const box = $("pa-detail").querySelector(".pa-picture-note"), n = pictureNotes.get(name);
+    if (!box || at()[0] !== name) return;
+    box.hidden = !n;
+    if (!n) return box.replaceChildren();
+    box.classList.toggle("error", !!n.error);
+    box.classList.toggle("quiet", !n.error);
+    box.setAttribute("role", n.error ? "alert" : "status");
+    box.replaceChildren(el("span", {}, n.text), ...(n.acts || []).filter(Boolean));
+  }
+
+  function notePicture(name, n) {
+    if (n) pictureNotes.set(name, n);
+    else pictureNotes.delete(name);
+    drawPictureNote(name);
+  }
+
+  // pictureButton is an agent's picture as whoever changes it sees it: a button to put a new one up, or take
+  // it down.
+  function pictureButton(a) {
+    const button = el("button", { type: "button", class: "avatar-btn pa-picture", "aria-label": "Picture of " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
+      onclick: () => itemMenu(button, "", [{ icon: "image", label: a.photo ? "Replace Picture" : "Upload Picture", run: () => putPicture(a, button) },
+        ...(a.photo ? [{ icon: "x", label: "Remove Picture", run: () => removePicture(a, button) }] : [])], "Picture of " + a.name) },
+      agentAvatar(a, "lg"));
+    return button;
+  }
+
+  // putPicture puts up a picture for an agent, cropped square, and for an owner of the org gives it to the
+  // agent's bots: its face is the same wherever people see it.
+  function putPicture(a, button) {
+    pickPhoto(button, (picture) => working(button, async () => {
+      notePicture(a.name, null);
+      try {
+        await sendPhoto(photoPath(a), await picture());
+      } catch (e) {
+        return notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, ".") });
+      }
+      await load();
+      if (!ownsOrg()) return;
+      for (const s of a.sources) {
+        for (const app of s.apps) if (app.installed && app.id && !(await giveBot(a, s, app))) return;
+      }
+    }), false, ICON_SIDES);
+  }
+
+  async function removePicture(a, button) {
+    await working(button, async () => {
+      notePicture(a.name, null);
+      try {
+        await api("DELETE", photoPath(a));
+      } catch (e) {
+        return notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, ".") });
+      }
+      await load();
+    });
+  }
+
+  // giveBot gives an agent's picture to its bot in a place, for an owner of the org, and says what came of
+  // it. a is the agent as the page had it, so a bot that is another agent's by now is refused.
+  async function giveBot(a, s, app) {
+    notePicture(a.name, { text: "Updating " + app.name + " in " + s.title + "…" });
+    try {
+      await api("POST", photoPath(a, "/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.id)));
+    } catch (e) {
+      const retry = el("button", { type: "button", class: "btn outline sm", onclick: () => working(retry, () => giveBot(a, s, app)) }, "Retry");
+      const byHand = e.code === "refused" && app.settings_url
+        ? el("a", { class: "btn outline sm", href: app.settings_url, target: "_blank", rel: "noopener noreferrer" }, "Change Icon in " + s.title, icon("out")) : null;
+      notePicture(a.name, { error: true, text: sentence(e.message).replace(/\.?$/, "."), acts: [e.code === "changed" ? null : retry, byHand] });
+      return false;
+    }
+    const done = { text: app.name + "'s picture in " + s.title + " is updated." };
+    notePicture(a.name, done);
+    setTimeout(() => { if (pictureNotes.get(a.name) === done) notePicture(a.name, null); }, 5000);
+    await load();
+    return true;
   }
 
   // readOnly says who changes an agent, to someone who doesn't.
@@ -679,7 +775,7 @@
 
   // reachedOn is one place an agent is messaged: a card of its own on the Messaging tab.
   function reachedOn(a, s) {
-    return [part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg()], () => bots(a, s))];
+    return [part(a, s.kind + "/bot", [s, a.personal, a.owner, a.can_edit, ownsOrg(), a.photo, a.at], () => bots(a, s))];
   }
 
   // ownsOrg is whether the person looking is a signed-in owner of the org.
@@ -714,6 +810,7 @@
         };
         read.readAsDataURL(sent);
       }) });
+      if (ownsOrg() && app.id && app.installed && a.photo) actions.push({ icon: "image", label: "Use " + a.name + "'s Picture", run: () => giveBot(a, s, app) });
       if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });
       if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
         "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",

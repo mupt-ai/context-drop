@@ -186,6 +186,14 @@ Everything `cdrop agent` does, the console does too. **Persistent Agents** lists
 
 Whom it works for, its model and how people reach it are beside its name; the menu there copies its agent ID and removes it (`agent list`, `agent remove`). Each place an agent hears people gets a tab of its own, as Slack has. An owner also removes any agent, a person's own included.
 
+### Its picture
+
+An agent's picture is beside its name in the list and on its page. Whoever changes the agent puts it up or takes it down from the picture on its page: a PNG or JPEG, cropped square, which the server draws again at 512 pixels a side and keeps for that agent. An agent with no picture of its own shows the one its Slack bot shows people, as Slack says it, and otherwise its initials. Nothing is sent to Slack for an agent with no picture.
+
+When an owner of the org puts up a picture, the console gives it to the agent's own installed Slack bots too, through the same route as **Change Icon**, and says what came of it, with **Retry** when Slack refused. **Use NAME's Picture** in a bot's menu sends it again. Only a bot that is still that agent's own when Slack is asked gets it; the org's own app never does. A person who puts up their own agent's picture changes it in the console alone, since only an owner changes the org's apps in Slack. If Slack won't take an icon from the server's configuration token, the icon is changed on the app's page in Slack.
+
+An agent removed and made again under its name has none of the first one's picture. The picture is set in the console only, and a bot keeps its own name: a bot is made with its agent's name, and `cdrop slack bots rename` renames the bot alone.
+
 One thing is said at a terminal only: which machines an agent starts agents on. An agent it starts runs as that machine's person, so the machine lets it in itself, with `cdrop agent start-here` run on it.
 
 ## What it keeps

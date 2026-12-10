@@ -574,6 +574,7 @@ func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps,
 		return false, nil, err
 	}
 	e.forget(org)
+	e.dropPhoto(org, *gone)
 	e.mu.Lock()
 	run := e.runners[runnerKey(org, name)]
 	delete(e.runners, runnerKey(org, name))
