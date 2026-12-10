@@ -61,10 +61,12 @@ func (s *Store) SetAgentPhoto(org, agent, instance string, p photo) error {
 	return nil
 }
 
-// RemoveAgentPhoto takes a persistent agent's picture down; one with none is left as it is.
+// RemoveAgentPhoto takes a persistent agent's picture down; one with none is left as it is. It holds the
+// org as SetAgentPhoto does, so the two take turns: what it drops is the picture it deletes the row of. An
+// org that is gone has no pictures left to take down.
 func (s *Store) RemoveAgentPhoto(org, agent, instance string) error {
 	var old []string
-	err := s.db.InTx(context.Background(), func(tx *db.Tx) error {
+	err := s.inOrg(org, func(tx *db.Tx) error {
 		var err error
 		if old, err = photoRefs(tx, `SELECT ref FROM agent_photos WHERE org = ? AND agent = ? AND instance = ?`, org, agent, instance); err != nil {
 			return err
@@ -72,6 +74,9 @@ func (s *Store) RemoveAgentPhoto(org, agent, instance string) error {
 		_, err = tx.Exec(`DELETE FROM agent_photos WHERE org = ? AND agent = ? AND instance = ?`, org, agent, instance)
 		return err
 	})
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
 	if err == nil {
 		s.dropPhotos(old...)
 	}

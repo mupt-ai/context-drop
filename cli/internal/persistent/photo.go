@@ -84,7 +84,12 @@ func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c extens
 		return
 	}
 	// Removed while the picture was kept: the picture goes with it, whatever is called that now.
-	if now, err := e.get(c.Org, cur.Name); err != nil || instance(now) != instance(cur) {
+	now, err := e.get(c.Org, cur.Name)
+	if err != nil && !errors.Is(err, errNoAgent) {
+		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	if err != nil || instance(now) != instance(cur) {
 		e.dropPhoto(c.Org, cur)
 		agentChanged(w, cur.Name)
 		return
