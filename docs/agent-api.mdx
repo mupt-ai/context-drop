@@ -12,7 +12,9 @@ cdrop agent key list ops
 cdrop agent key revoke ops billing-app             # by label or ID: it stops working at once
 ```
 
-A personal agent's keys are its person's to make and revoke. The org's agent's keys take an owner's [approval](/cli#changes-an-owner-approves), as `agent edit` does. The key is printed once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
+In the console, the agent's **API** tab does the same: it lists its keys, makes one, and revokes one, with the two calls an app makes.
+
+A personal agent's keys are its person's to make and revoke. The org's agent's keys take an owner's [approval](/cli#changes-an-owner-approves) from a terminal, as `agent edit` does, and are an owner's to change in the console. The key is shown once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
 
 ## What a key gives
 

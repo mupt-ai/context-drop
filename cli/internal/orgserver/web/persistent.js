@@ -29,6 +29,9 @@
   const parts = new Map(); // agent and card → the card as drawn, and what it was drawn from
   // agent → the org's machines as it has them, which are asked where it starts agents: when, and what came
   const places = new Map();
+  // agent → its API keys and where apps send to, asked when its API tab is open: when, and what came; and
+  // the key made last from here, shown until the page is left
+  const apiKeys = new Map();
 
   const onPage = () => page() === "persistent";
   const at = () => location.hash.slice(1).split("/").slice(1).map(decodeURIComponent); // [agent, tab]
@@ -38,8 +41,9 @@
   const keyOf = (data) => JSON.stringify(data, (k, v) => (k === "install_url" ? undefined : v));
   const named = (name) => list.agents.find((a) => a.name === name);
   const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
-  // Every place people message an agent (Slack, and later others) is a card on its one Messaging tab.
-  const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...LAST];
+  // Every place people message an agent (Slack, and later others) is a card on its one Messaging tab. The
+  // apps that message it over the API have a tab of their own, which only whoever changes it sees.
+  const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const linked = (a) => a.provider === "dari-link" && a.own_key;
 
   // connectLink sends the browser to Dari to approve an agent thinking with the person's own plans, and says
@@ -521,6 +525,8 @@
       el("div", { class: "page-actions" }, el("button", { type: "button", class: "icon-btn", "aria-label": "More for " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for " + a.name, made || null) }, icon("more"))));
     }
+    // A key made here is shown on its tab once: leaving the tab is leaving it behind.
+    if (tab !== "api" && apiKeys.get(a.name)?.made) apiKeys.get(a.name).made = null;
     const navKey = keyOf([a.name, tab, tabs]);
     if (nav.dataset.key !== navKey) {
       nav.dataset.key = navKey;
@@ -530,7 +536,7 @@
         return link;
       }));
     }
-    const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), machines, permissions };
+    const draws = { activity, prompt, model, messaging: (a) => a.sources.flatMap((s) => reachedOn(a, s)), api: apiTab, machines, permissions };
     const note = tab === "activity" || tab === "machines" || a.can_edit ? null : part(a, "read-only", [a.personal, a.owner, !!me.user], () => readOnly(a));
     sync(body, [note, ...draws[tab](a)].filter(Boolean));
     if (tab === "activity" && body.dataset.tab !== a.name + "/activity") hear();
@@ -853,6 +859,73 @@
       el("span", {}, "Start is off in its tools, so it starts agents nowhere."),
       a.can_edit ? el("a", { class: "btn outline sm", href: href(a.name, "permissions") }, "Permissions") : null));
     return [off, part(a, "machines", [got && got.list, got && got.error, starts, a.can_edit], () => placesCard(a, got, starts))];
+  }
+
+  // api is how apps message an agent: its keys, and the two calls an app makes with one.
+  function apiTab(a) {
+    const got = apiKeys.get(a.name);
+    if (!got || (!got.asking && !got.at)) askKeys(a);
+    return [part(a, "api-keys", [got && got.list, got && got.error, got && got.made], () => keysCard(a, got)),
+      got && got.endpoint ? part(a, "api-calls", [got.endpoint], () => callsCard(got.endpoint)) : null];
+  }
+
+  async function askKeys(a) {
+    const got = apiKeys.get(a.name) || { at: 0 };
+    apiKeys.set(a.name, got);
+    got.asking = true;
+    try {
+      const out = await api("GET", path(a, "/keys"));
+      got.list = out.keys;
+      got.endpoint = out.endpoint;
+      got.error = "";
+    } catch (e) {
+      got.error = e.message;
+    }
+    got.at = Date.now();
+    got.asking = false;
+    if (onPage()) draw();
+  }
+
+  function keysCard(a, got) {
+    const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+    const docs = el("a", { class: "btn ghost sm", href: DOCS + "agent-api", target: "_blank", rel: "noopener noreferrer" }, "Docs", icon("out"));
+    const tip = "A key lets one app message " + a.name + " and read its answers. While it answers an app, its only tool is replying to that app. " +
+      "It is one memory, shared with everyone who messages it: give a key only to an app you trust with what it knows.";
+    if (!got || !got.list) {
+      return card("Keys", { tip, side: docs }, got && got.error ? el("div", { class: "notice error pa-note", role: "alert" }, "Can't read its keys: " + got.error)
+        : el("p", { class: "pa-none", role: "status" }, "Reading its keys…"));
+    }
+    const box = text("Label", "billing-app");
+    box.maxLength = 40;
+    const make = el("button", { type: "submit", class: "btn primary sm" }, "Make Key");
+    const adding = el("form", { class: "pa-row pa-key", onsubmit: (e) => {
+      e.preventDefault();
+      const label = box.value.trim();
+      if (!label) return box.focus();
+      change(make, error, async () => {
+        const k = await api("POST", path(a, "/keys"), { label });
+        got.made = { id: k.id, label: k.label, key: k.key };
+        got.at = 0;
+      });
+    } }, el("span", { class: "pa-key-name" }, icon("key"), box), el("span", { class: "pa-acts" }, make));
+    const made = got.made && got.list.some((k) => k.id === got.made.id)
+      ? el("div", { class: "pa-made" }, copyRow(got.made.key, got.made.label + " · Shown Once")) : null;
+    const rows = got.list.map((k) => el("div", { class: "pa-row pa-key" },
+      el("span", { class: "pa-key-name" }, icon("key"), el("span", { class: "pa-key-label" }, k.label),
+        el("span", { class: "pa-faint" }, day(k.at) + (k.by ? " · " + k.by : ""))),
+      el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDo("Revoke " + k.label + "?",
+        "Apps using it stop reaching " + a.name + ", and what " + a.name + " told them is deleted.", "Revoke", "destructive",
+        () => api("DELETE", path(a, "/keys/" + encodeURIComponent(k.id))), () => { got.at = 0; if (got.made && got.made.id === k.id) got.made = null; load(); }) }, "Revoke")));
+    return card("Keys", { tip, side: el("span", { class: "pa-acts" }, el("span", { class: "pa-count" }, got.list.length + " of 20"), docs) },
+      made, ...rows, got.list.length < 20 ? adding : null, error);
+  }
+
+  // callsCard is what an app sends, and how it reads the answer, with the agent's own address.
+  function callsCard(endpoint) {
+    const conv = "customer-4821";
+    return card("Calls", {},
+      copyRow("curl -X POST " + endpoint + "/messages -H \"Authorization: Bearer $CDROP_KEY\" -d '{\"conversation\": \"" + conv + "\", \"request_id\": \"ticket-993-1\", \"text\": \"Is the invoice export fixed?\"}'", "Send"),
+      copyRow("curl \"" + endpoint + "/conversations/" + conv + "/events?after=0\" -H \"Authorization: Bearer $CDROP_KEY\"", "Read the Answer"));
   }
 
   async function askPlaces(a) {

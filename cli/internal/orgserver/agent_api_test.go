@@ -431,3 +431,52 @@ func TestAnAppsMessageReachesTheAgentThroughAnyServer(t *testing.T) {
 		t.Fatal("a key sent 70 messages in a minute without being limited")
 	}
 }
+
+// An agent's API keys are made and revoked in the console too, by whoever it belongs to, and only they see
+// them. A key made there works as one made from a terminal does.
+func TestAnAgentsAPIKeysAreMadeAndRevokedInTheConsole(t *testing.T) {
+	l, _, _, _, _ := staffedLab(t)
+	var made struct {
+		ID  string `json:"id"`
+		Key string `json:"key"`
+	}
+	req, _ := http.NewRequest("POST", l.ada.base+"/api/agents/ops/keys?org=lab", strings.NewReader(`{"label": "billing-app"}`))
+	req.Header.Set("X-Context-Drop", "web")
+	resp, err := l.ada.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.NewDecoder(resp.Body).Decode(&made)
+	resp.Body.Close()
+	// The one answer with the key in it is kept by no cache on the way.
+	if resp.StatusCode != http.StatusOK || made.Key == "" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("Ada making a key for ops: %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+	var keys struct {
+		Keys     []persistent.KeyInfo `json:"keys"`
+		Endpoint string               `json:"endpoint"`
+	}
+	if code := l.ada.call("GET", "agents/ops/keys?org=lab", true, nil, &keys); code != http.StatusOK || len(keys.Keys) != 1 || keys.Keys[0].Key != "" ||
+		!strings.HasSuffix(keys.Endpoint, "/v1/lab/agents/ops/api") {
+		t.Fatalf("ops's keys as Ada sees them: %d %+v", code, keys)
+	}
+	// Bob is a member, not an owner: the org's agent's keys are not his to see or change, nor are they for his own.
+	if code := l.bob.call("GET", "agents/ops/keys?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("Bob reading ops's keys: %d", code)
+	}
+	if code := l.bob.call("DELETE", "agents/ops/keys/"+made.ID+"?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("Bob revoking ops's key: %d", code)
+	}
+	if code := l.ada.call("POST", "agents/bob/keys?org=lab", true, map[string]string{"label": "x"}, nil); code != http.StatusForbidden {
+		t.Fatalf("Ada making a key for Bob's agent: %d", code)
+	}
+	if code := l.ada.call("POST", "agents/ops/keys?org=lab", true, map[string]string{"label": "no/slash"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("a label with a slash: %d", code)
+	}
+	if code := l.ada.call("DELETE", "agents/ops/keys/"+made.ID+"?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("Ada revoking it: %d", code)
+	}
+	if code := l.ada.call("GET", "agents/ops/keys?org=lab", true, nil, &keys); code != http.StatusOK || len(keys.Keys) != 0 {
+		t.Fatalf("ops's keys once it was revoked: %d %+v", code, keys)
+	}
+}

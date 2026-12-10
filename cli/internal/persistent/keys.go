@@ -85,10 +85,15 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 		return
 	}
 	_, person := e.host.Person(c.Org, c.Machine)
+	e.makeKey(w, r, c.Org, cur, in.Label, firstOf(person, c.Machine))
+}
+
+// makeKey makes cur an API key labelled label, for by, and answers with it: the one time its secret is shown.
+func (e *Ext) makeKey(w http.ResponseWriter, r *http.Request, org string, cur persistent, label, by string) {
 	secret := newSecret()
-	k := apiKey{ID: newID(), Label: in.Label, Hash: keyHash(secret), By: firstOf(person, c.Machine), At: time.Now().UTC()}
+	k := apiKey{ID: newID(), Label: label, Hash: keyHash(secret), By: by, At: time.Now().UTC()}
 	full, taken := false, false
-	err := e.update(c.Org, cur.Name, func(p *persistent) error {
+	err := e.update(org, cur.Name, func(p *persistent) error {
 		if full = len(p.APIKeys) >= maxKeys; full {
 			return errNoChange
 		}
@@ -112,10 +117,12 @@ func (e *Ext) handleKeyCreate(w http.ResponseWriter, r *http.Request, c extensio
 		bad(w, "%s has an API key labelled %s already", cur.Name, k.Label)
 		return
 	}
-	e.forget(c.Org)
-	e.host.Changed(r, c.Org, firstOf(person, c.Machine), fmt.Sprintf("persistent agent %s: made API key %s (%s)", cur.Name, k.Label, k.ID))
+	e.forget(org)
+	e.host.Changed(r, org, by, fmt.Sprintf("persistent agent %s: made API key %s (%s)", cur.Name, k.Label, k.ID))
 	out := keyInfo(k)
 	out.Key = keyPrefix + k.ID + "_" + secret
+	// The one answer that has the secret is kept nowhere on the way.
+	w.Header().Set("Cache-Control", "no-store")
 	extensions.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -168,38 +175,93 @@ func (e *Ext) handleKeyRevoke(w http.ResponseWriter, r *http.Request, c extensio
 			return
 		}
 	}
-	k := cur.key(in.ID)
-	if k == nil {
-		// A key may be named by its label too.
-		for i := range cur.APIKeys {
-			if cur.APIKeys[i].Label == in.ID {
-				k = &cur.APIKeys[i]
-			}
-		}
-	}
+	k := cur.keyNamed(in.ID)
 	if k == nil {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no API key %s (`cdrop agent key list %s`)", cur.Name, in.ID, cur.Name))
 		return
 	}
-	id, label := k.ID, k.Label
-	what, _ := json.Marshal(map[string]any{"revoke": cur.Name, "id": id})
+	what, _ := json.Marshal(map[string]any{"revoke": cur.Name, "id": k.ID})
 	if !e.mayKey(w, r, c, cur, string(what)) {
 		return
 	}
-	err := e.update(c.Org, cur.Name, func(p *persistent) error {
-		p.APIKeys = slices.DeleteFunc(p.APIKeys, func(o apiKey) bool { return o.ID == id })
+	_, person := e.host.Person(c.Org, c.Machine)
+	e.revokeKey(w, r, c.Org, cur, *k, firstOf(person, c.Machine))
+}
+
+// keyNamed is cur's API key with this ID, or else this label, or nil.
+func (c persistent) keyNamed(idOrLabel string) *apiKey {
+	if k := c.key(idOrLabel); k != nil {
+		return k
+	}
+	for i := range c.APIKeys {
+		if c.APIKeys[i].Label == idOrLabel {
+			return &c.APIKeys[i]
+		}
+	}
+	return nil
+}
+
+// revokeKey takes k from cur, for by, and deletes what its app was told: no other key reads it.
+func (e *Ext) revokeKey(w http.ResponseWriter, r *http.Request, org string, cur persistent, k apiKey, by string) {
+	err := e.update(org, cur.Name, func(p *persistent) error {
+		p.APIKeys = slices.DeleteFunc(p.APIKeys, func(o apiKey) bool { return o.ID == k.ID })
 		return nil
 	})
 	if err != nil && !errors.Is(err, errNoAgent) {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	e.forget(c.Org)
-	// What the agent said in its conversations goes with the key: no other key reads them.
-	e.dropAPI(c.Org, cur.Name, id)
-	_, person := e.host.Person(c.Org, c.Machine)
-	e.host.Changed(r, c.Org, firstOf(person, c.Machine), fmt.Sprintf("persistent agent %s: revoked API key %s (%s)", cur.Name, label, id))
-	extensions.WriteJSON(w, http.StatusOK, map[string]string{"revoked": id})
+	e.forget(org)
+	e.dropAPI(org, cur.Name, k.ID)
+	e.host.Changed(r, org, by, fmt.Sprintf("persistent agent %s: revoked API key %s (%s)", cur.Name, k.Label, k.ID))
+	extensions.WriteJSON(w, http.StatusOK, map[string]string{"revoked": k.ID})
+}
+
+// The console makes and revokes an agent's keys as it changes the agent: whoever it belongs to, with nothing
+// to approve, and only they see them.
+
+func (e *Ext) handleWebKeys(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	out := []KeyInfo{}
+	for _, k := range cur.APIKeys {
+		out = append(out, keyInfo(k))
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]any{"keys": out, "endpoint": strings.TrimRight(e.host.PublicURL(), "/") + "/v1/" + c.Org + "/agents/" + cur.Name + "/api"})
+}
+
+func (e *Ext) handleWebMakeKey(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	var in struct {
+		Label string `json:"label"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	in.Label = strings.TrimSpace(in.Label)
+	if !keyLabel.MatchString(in.Label) {
+		bad(w, "a key's label is up to 40 letters, digits, spaces, and . _ -, like billing-app")
+		return
+	}
+	e.makeKey(w, r, c.Org, cur, in.Label, c.Name)
+}
+
+func (e *Ext) handleWebRevokeKey(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	k := cur.key(r.PathValue("id"))
+	if k == nil {
+		extensions.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no API key %s", cur.Name, r.PathValue("id")))
+		return
+	}
+	e.revokeKey(w, r, c.Org, cur, *k, c.Name)
 }
 
 // keyCommand is `cdrop agent key`.
