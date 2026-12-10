@@ -50,6 +50,68 @@ variable "worker_max_instances" {
   default     = 5
 }
 
+variable "mods_image" {
+  description = "The mods service image, as the release builds it: REGION-docker.pkg.dev/PROJECT/context-drop/mods:TAG. Empty leaves the mods service off."
+  type        = string
+  default     = ""
+}
+
+variable "mods_service_name" {
+  description = "The Cloud Run service that runs mods."
+  type        = string
+  default     = "context-drop-mods"
+}
+
+variable "mods_min_instances" {
+  description = "How many mods instances stay up with nothing to do."
+  type        = number
+  default     = 0
+}
+
+variable "mods_max_instances" {
+  description = "The most mods instances it runs."
+  type        = number
+  default     = 5
+}
+
+variable "mods_concurrency" {
+  description = "How many mod calls one instance runs at once."
+  type        = number
+  default     = 4
+}
+
+variable "mods_memory" {
+  description = "The memory of each mods instance, sized for concurrent 256 MB-heap Deno processes with headroom."
+  type        = string
+  default     = "2Gi"
+}
+
+variable "mods_database_name" {
+  description = "The Postgres database on the Cloud SQL instance for the mods service."
+  type        = string
+  default     = "mods"
+}
+
+variable "mods_database_user" {
+  description = "The Postgres role on the Cloud SQL instance for the mods service."
+  type        = string
+  default     = "mods"
+}
+
+variable "mods_database_password" {
+  description = "Write-only password for the mods Postgres role. Set together with mods_database_password_version on first apply; never stored in state."
+  type        = string
+  default     = null
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "mods_database_password_version" {
+  description = "Non-null version integer paired with mods_database_password on first apply (leave unset on routine deploys so CI plans produce no diff)."
+  type        = number
+  default     = null
+}
+
 variable "database_tier" {
   description = "The Cloud SQL machine type."
   type        = string
