@@ -154,7 +154,7 @@ func (e *Ext) setIcon(ctx context.Context, org, app string, raw []byte, ours fun
 		return SetIcon(ctx, e.API, tok, app, raw, format)
 	})
 	if err == nil {
-		e.host.Log().Info("slack app icon changed", "org", org, "app", app)
+		e.log().Info("slack app icon changed", "org", org, "app", app)
 		e.iconMu.Lock()
 		delete(e.icons, org+"|"+app)
 		if e.iconsSet == nil {
@@ -192,7 +192,7 @@ func (e *Ext) botIcon(ctx context.Context, org string, b Bot) string {
 		return had.url
 	}
 	now := had.url
-	if tok, err := e.host.Unseal(b.TokenSealed); err == nil {
+	if tok, err := e.unseal(b.TokenSealed); err == nil {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		raw, err := Client{Token: tok, Base: e.API}.Get(ctx, "users.info", url.Values{"user": {b.BotUserID}})

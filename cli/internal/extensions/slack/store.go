@@ -113,11 +113,11 @@ func (e *Ext) appFor(org string) (creds, error) {
 		return creds{}, err
 	}
 	if a := st.App; a != nil {
-		secret, err := e.host.Unseal(a.ClientSecretSealed)
+		secret, err := e.unseal(a.ClientSecretSealed)
 		if err != nil {
 			return creds{}, err
 		}
-		signing, err := e.host.Unseal(a.SigningSecretSealed)
+		signing, err := e.unseal(a.SigningSecretSealed)
 		if err != nil {
 			return creds{}, err
 		}
@@ -131,11 +131,11 @@ func (e *Ext) appFor(org string) (creds, error) {
 
 // saveApp makes a newly created app the org's own, replacing any earlier one, which it returns.
 func (e *Ext) saveApp(org, machine, name string, app App) (*OrgApp, error) {
-	secret, err := e.host.Seal(app.ClientSecret)
+	secret, err := e.seal(app.ClientSecret)
 	if err != nil {
 		return nil, err
 	}
-	signing, err := e.host.Seal(app.SigningSecret)
+	signing, err := e.seal(app.SigningSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -163,27 +163,34 @@ func (e *Ext) restoreApp(org, appID string, prev *OrgApp) error {
 // get reads an org's state.
 func (e *Ext) get(org string) (state, error) {
 	var st state
-	_, err := e.host.Get(Name, org, &st)
+	_, err := e.store.Get(org, &st)
 	return st, err
 }
 
 // update changes an org's state, with no other server changing it in between.
 func (e *Ext) update(org string, fn func(*state) error) error {
 	var st state
-	return e.host.Update(context.Background(), Name, org, &st, func() error { return fn(&st) })
+	return e.store.Update(context.Background(), org, &st, func() error { return fn(&st) })
 }
 
 // index makes sure every installed workspace is claimed by its org, for state saved before workspaces
 // were claimed.
 func (e *Ext) index() error {
-	return e.host.Each(Name, func(org string, data json.RawMessage) error {
+	return e.store.Each(func(org string, data json.RawMessage) error {
 		var st state
 		if err := json.Unmarshal(data, &st); err != nil {
 			return err
 		}
 		for _, i := range st.Installs {
-			if err := e.host.Claim(Name, i.TeamID, org); err != nil {
-				e.host.Log().Warn("slack workspace held by two orgs", "team", i.TeamID, "org", org, "err", err)
+			if err := e.store.Claim(Name, i.TeamID, org); err != nil {
+				e.log().Warn("slack workspace held by two orgs", "team", i.TeamID, "org", org, "err", err)
+			}
+		}
+		for _, b := range st.Bots {
+			if b.AppID != "" {
+				if err := e.store.Claim(appKey, b.AppID, org); err != nil {
+					e.log().Warn("slack bot app held by two orgs", "app", b.AppID, "org", org, "err", err)
+				}
 			}
 		}
 		return nil
@@ -200,15 +207,15 @@ func (taken) Unwrap() error { return extensions.ErrTaken }
 
 // install connects an org to a workspace, replacing any earlier connection. A workspace belongs to
 // one org at a time, since its events must reach exactly one org.
-func (e *Ext) install(in Workspace, token string) error {
-	if !e.host.HasOrg(in.Org) {
+func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
+	if !e.shost.HasOrg(ctx, in.Org) {
 		return fmt.Errorf("org %s not found", in.Org)
 	}
-	sealed, err := e.host.Seal(token)
+	sealed, err := e.seal(token)
 	if err != nil {
 		return err
 	}
-	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensions.ErrTaken) {
+	if err := e.store.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensions.ErrTaken) {
 		return taken{in.TeamName}
 	} else if err != nil {
 		return err
@@ -231,12 +238,12 @@ func (e *Ext) install(in Workspace, token string) error {
 	if err != nil {
 		// Free the workspace unless the org's saved install uses it (another install may have won).
 		if cur, _, werr := e.workspace(in.Org); errors.Is(werr, ErrNotInstalled) || (werr == nil && cur.TeamID != in.TeamID) {
-			_ = e.host.Release(Name, in.TeamID, in.Org)
+			_ = e.store.Release(Name, in.TeamID, in.Org)
 		}
 		return err
 	}
 	if old != "" && old != in.TeamID {
-		_ = e.host.Release(Name, old, in.Org)
+		_ = e.store.Release(Name, old, in.Org)
 	}
 	return nil
 }
@@ -259,7 +266,7 @@ func (e *Ext) uninstall(org string, dropApp bool) error {
 		return err
 	}
 	for _, t := range teams {
-		_ = e.host.Release(Name, t, org)
+		_ = e.store.Release(Name, t, org)
 	}
 	return nil
 }
@@ -287,13 +294,13 @@ func (e *Ext) workspace(org string) (Workspace, string, error) {
 		return Workspace{}, "", ErrNotInstalled
 	}
 	w := st.Installs[0]
-	tok, err := e.host.Unseal(w.TokenSealed)
+	tok, err := e.unseal(w.TokenSealed)
 	return w, tok, err
 }
 
 // byTeam returns the install for a workspace, for routing its events.
 func (e *Ext) byTeam(team string) (Workspace, string, error) {
-	org, ok, err := e.host.Owner(Name, team)
+	org, ok, err := e.store.Owner(Name, team)
 	if err != nil {
 		return Workspace{}, "", err
 	}
@@ -417,7 +424,7 @@ func (e *Ext) routed(org, channel, ts string) []string {
 }
 
 // Connect installs a workspace for an org without the OAuth round trip, for tests and tools.
-func (e *Ext) Connect(w Workspace, token string) error { return e.install(w, token) }
+func (e *Ext) Connect(w Workspace, token string) error { return e.install(context.Background(), w, token) }
 
 // setRestricted turns the linked-members-only rule on or off for an org's workspace.
 func (e *Ext) setRestricted(org string, on bool) error {

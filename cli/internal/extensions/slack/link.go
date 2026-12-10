@@ -29,7 +29,7 @@ func (e *Ext) handleConnect(w http.ResponseWriter, r *http.Request, c extensions
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	base := strings.TrimRight(e.host.PublicURL(), "/")
+	base := strings.TrimRight(e.publicURL(), "/")
 	extensions.WriteJSON(w, http.StatusOK, map[string]string{"url": base + "/v1/slack/link?state=" + url.QueryEscape(state)})
 }
 
@@ -89,7 +89,7 @@ func (e *Ext) finishConnect(w http.ResponseWriter, r *http.Request, org, machine
 		extensions.Page(w, http.StatusInternalServerError, "Not linked", "<p>"+html.EscapeString(err.Error())+"</p>")
 		return
 	}
-	e.host.Log().Info("slack member linked", "org", org, "user", person.ID, "by", machine)
+	e.log().Info("slack member linked", "org", org, "user", person.ID, "by", machine)
 	extensions.Page(w, http.StatusOK, "You're connected",
 		fmt.Sprintf("<p><b>%s</b> is linked to <b>%s</b>. Agents there can now reach you on Slack. You can also DM the app to message them.</p>"+
 			"<p>You can close this tab.</p>", html.EscapeString(name), html.EscapeString(org)))

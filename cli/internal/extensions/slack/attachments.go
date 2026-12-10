@@ -145,7 +145,7 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 	if json.Unmarshal([]byte(a.Ref), &ref) != nil || ref.Team == "" || ref.Channel == "" || ref.User == "" || ref.File == "" {
 		return extensions.File{}, errNotThisFile
 	}
-	tok, err := e.attachmentToken(org, agent, ref)
+	tok, err := e.attachmentToken(ctx, org, agent, ref)
 	if err != nil {
 		return extensions.File{}, err
 	}
@@ -208,8 +208,8 @@ func persistentName(agent string) string {
 
 // attachmentToken is the token of the install that took the message a file came with, while it is still the
 // agent's to be reached through, and the person may still reach the agent.
-func (e *Ext) attachmentToken(org, agent string, ref fileRef) (string, error) {
-	if !e.host.AsApp(org, agent) {
+func (e *Ext) attachmentToken(ctx context.Context, org, agent string, ref fileRef) (string, error) {
+	if !e.shost.AsApp(ctx, org, agent) {
 		return "", errNotAllowed
 	}
 	_, linked := e.Member(org, ref.User)
@@ -221,7 +221,7 @@ func (e *Ext) attachmentToken(org, agent string, ref fileRef) (string, error) {
 		case b.Agent != agent || (b.TeamID != "" && b.TeamID != ref.Team) || (e.restricted(org) && !linked):
 			return "", errNotAllowed
 		}
-		return e.host.Unseal(b.TokenSealed)
+		return e.unseal(b.TokenSealed)
 	}
 	inst, tok, err := e.byTeam(ref.Team)
 	switch {
