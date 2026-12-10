@@ -139,6 +139,7 @@ type RemoteCaller struct {
 	Org           string   `json:"org"`
 	Machine       string   `json:"machine,omitempty"`
 	Mod           string   `json:"mod,omitempty"`
+	ReplyTo       string   `json:"reply_to,omitempty"`
 	Can           []string `json:"can,omitempty"`
 	OriginMachine string   `json:"origin_machine,omitempty"`
 	OriginHost    string   `json:"origin_host,omitempty"`
@@ -157,6 +158,7 @@ func ToRemoteCaller(c Caller) RemoteCaller {
 		Org:           c.Org,
 		Machine:       c.Machine,
 		Mod:           c.Mod,
+		ReplyTo:       c.ReplyTo,
 		Can:           can,
 		OriginMachine: c.OriginMachine,
 		OriginHost:    c.OriginHost,
@@ -173,6 +175,7 @@ func (rc RemoteCaller) ToCaller() Caller {
 		}
 	}
 	c := NewCaller(rc.Org, rc.Machine, rc.Mod, can)
+	c.ReplyTo = rc.ReplyTo
 	c.OriginMachine = rc.OriginMachine
 	c.OriginHost = rc.OriginHost
 	return c

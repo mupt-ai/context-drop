@@ -44,6 +44,12 @@ type Server struct {
 	modsCache   map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
 	Extensions []extensions.Extension
+	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
+	Registry *extensions.MemoryRegistry
+	// ExtSecret signs stateless `cde_` Host API tokens for remote extensions (derived from ModsSecret if unset).
+	ExtSecret string
+	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
+	ExtHTTP *http.Client
 	// Model is the server's small language model, which names agents for their machines; nil leaves
 	// each machine to name its own.
 	Model *llm.Client
@@ -278,11 +284,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 		return
 	}
 	s.registerTailnet(mux)
-	for _, e := range s.Extensions {
-		if err := e.Register(mux, host{s: s, ext: e.Name()}); err != nil {
-			s.log.Error("extension is off", "extension", e.Name(), "err", err)
-		}
-	}
+	s.registerExtensions(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1160,13 +1162,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Posting to people needs only the extension's capability; messaging agents needs send.
 	to := in.PeopleTarget()
-	var ext extensions.Extension
+	var ext extensions.Binding
 	if to != "" {
-		if ext = s.extension(to); ext == nil {
+		s.syncOrgExtensions(c.org)
+		var ok bool
+		if ext, ok = s.registry().Owns(c.org, to); !ok {
 			writeError(w, http.StatusBadRequest, "unsupported", fmt.Sprintf("no extension on this server sends to %q", to))
 			return
 		}
-		if !allowed(w, c, ext.Name()) {
+		if !allowed(w, c, ext.Manifest().Name) {
 			return
 		}
 	} else if !allowed(w, c, "send") {
@@ -1350,34 +1354,23 @@ func (s *Server) invalidateModsCache(org string) {
 // modCapabilities returns the full set of capabilities a mod may request on this server:
 // core capabilities plus every capability supplied by the registered extensions.
 func (s *Server) modCapabilities() []string {
-	out := slices.Clone(mods.CoreCapabilities)
-	for _, e := range s.Extensions {
-		if cap, ok := e.(extensions.Capable); ok {
-			for _, c := range cap.Capabilities() {
-				if !slices.Contains(out, c) {
-					out = append(out, c)
-				}
-			}
-		}
-	}
-	return out
+	return s.modCapabilitiesFor("")
 }
 
 // handleExt dispatches generic extension calls: POST /v1/{org}/ext/{name}/{method}.
 func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
 	name := r.PathValue("name")
 	method := r.PathValue("method")
-	for _, e := range s.Extensions {
-		if e.Name() != name {
-			continue
-		}
-		if mh, ok := e.(extensions.MethodHandler); ok && mh.HandleMethod(w, r, c.ext(), method) {
-			return
-		}
-		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
+	s.syncOrgExtensions(c.org)
+	b, ok := s.registry().Get(c.org, name)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
 		return
 	}
-	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
+	if b.CallMethod(w, r, c.ext(), method) {
+		return
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
 }
 
 func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {
@@ -1403,13 +1396,14 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilities())
+	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilitiesFor(c.org))
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	_, needsOwner := s.capabilityRequiresOwner(c.org, meta.Can)
 	// An owner approves this mod by name, and this source: another file under the same name asks again.
-	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, slices.Contains(meta.Can, "github:write")) {
+	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, needsOwner) {
 		return
 	}
 	author := c.machine

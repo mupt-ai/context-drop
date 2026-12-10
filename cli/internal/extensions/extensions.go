@@ -435,6 +435,7 @@ type Caller struct {
 	Org           string
 	Machine       string // empty for a mod
 	Mod           string // the mod's name, empty for a machine
+	ReplyTo       string // sending agent's org ID, when acting on behalf of an agent
 	can           map[string]bool
 }
 
@@ -523,6 +524,11 @@ type Host interface {
 	// CallTool runs one of the org's tools for c, and returns what it says; a refusal is an error meant
 	// for the caller.
 	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
+	// ExtensionTools returns the tools declared by registered extensions for org and audience,
+	// paired with whether each extension is currently connected for org.
+	ExtensionTools(ctx context.Context, org string, audience ToolAudience) []RegisteredTool
+	// CallExtensionTool invokes a declared extension tool for org on behalf of c.
+	CallExtensionTool(ctx context.Context, org string, c Caller, tool string, args json.RawMessage) (string, error)
 	// AgentMachines are the org's machines as c, a persistent agent, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
 	AgentMachines(ctx context.Context, org string, c ToolCaller) []AgentMachine

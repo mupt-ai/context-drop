@@ -242,6 +242,31 @@ func (h host) Places(ctx context.Context, kind, org string, names []string) ([]s
 	return src.Places(ctx, org, names)
 }
 
+func (h host) ExtensionTools(ctx context.Context, org string, audience extensions.ToolAudience) []extensions.RegisteredTool {
+	h.s.syncOrgExtensions(org)
+	var out []extensions.RegisteredTool
+	for _, b := range h.s.registry().All(org) {
+		m := b.Manifest()
+		sum, hasSummary := b.Summary(ctx, org)
+		connected := !hasSummary || sum.Connected
+		for _, t := range m.Tools {
+			if audience != "" && !t.HasAudience(audience) {
+				continue
+			}
+			out = append(out, extensions.RegisteredTool{
+				Extension: m.Name,
+				Connected: connected,
+				Tool:      t,
+			})
+		}
+	}
+	return out
+}
+
+func (h host) CallExtensionTool(ctx context.Context, org string, c extensions.Caller, tool string, args json.RawMessage) (string, error) {
+	return h.s.callExtensionTool(ctx, org, c, tool, args)
+}
+
 func (h host) HasOrg(org string) bool  { return h.s.store.HasOrg(org) }
 func (h host) Style(org string) string { return h.s.store.Style(org) }
 func (h host) Each(name string, fn func(string, json.RawMessage) error) error {

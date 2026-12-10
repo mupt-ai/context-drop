@@ -80,21 +80,18 @@ func (s *Server) connecter(name string) (extensions.Extension, extensions.Connec
 	return nil, nil
 }
 
-// handleWebSetup sets a connection up with what an owner filled in on the dashboard (extensions.Former):
+// handleWebSetup sets a connection up with what an owner filled in on the dashboard (FeatureForm):
 // for Slack, the org's own app, from a name and a configuration token. Connecting it is the next click.
 func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "sets it up")
 	if !ok {
 		return
 	}
-	var former extensions.Former
-	for _, e := range s.Extensions {
-		if x, ok := e.(extensions.Former); ok && e.Name() == r.PathValue("name") {
-			former = x
-		}
-	}
-	if former == nil {
-		writeError(w, http.StatusNotFound, "not_found", "this server cannot set "+r.PathValue("name")+" up from the console")
+	name := r.PathValue("name")
+	s.syncOrgExtensions(org)
+	b, found := s.registry().Get(org, name)
+	if !found || !b.Manifest().HasFeature(extensions.FeatureForm) {
+		writeError(w, http.StatusNotFound, "not_found", "this server cannot set "+name+" up from the console")
 		return
 	}
 	var in struct {
@@ -104,7 +101,7 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 		writeError(w, http.StatusBadRequest, "bad_request", "the form could not be read")
 		return
 	}
-	if err := former.SetupForm(r.Context(), org, s.store.nameOf(c.user.ID), in.Values); err != nil {
+	if err := b.SetupForm(r.Context(), org, s.store.nameOf(c.user.ID), in.Values); err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
 			writeError(w, extensions.StatusFor(perr), perr.Code, perr.Message)
@@ -120,21 +117,18 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 const appIconMax = 4 << 20
 
 // handleWebAppIcon gives one of the org's apps at a connection a new icon, from an owner on the dashboard
-// (extensions.Iconer): on Slack, the org's own app or an agent's bot. Nobody else gets as far as the
+// (FeatureIcons): on Slack, the org's own app or an agent's bot. Nobody else gets as far as the
 // provider, and the picture is sent on to it, not kept.
 func (s *Server) handleWebAppIcon(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "changes an app's icon")
 	if !ok {
 		return
 	}
-	var iconer extensions.Iconer
-	for _, e := range s.Extensions {
-		if x, ok := e.(extensions.Iconer); ok && e.Name() == r.PathValue("name") {
-			iconer = x
-		}
-	}
-	if iconer == nil {
-		writeError(w, http.StatusNotFound, "not_found", "this server cannot change an app's icon on "+r.PathValue("name"))
+	name := r.PathValue("name")
+	s.syncOrgExtensions(org)
+	b, found := s.registry().Get(org, name)
+	if !found || !b.Manifest().HasFeature(extensions.FeatureIcons) {
+		writeError(w, http.StatusNotFound, "not_found", "this server cannot change an app's icon on "+name)
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, appIconMax))
@@ -147,7 +141,7 @@ func (s *Server) handleWebAppIcon(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "bad_request", "the icon did not arrive whole")
 		return
 	}
-	if err := iconer.SetIcon(r.Context(), org, r.PathValue("app"), raw); err != nil {
+	if err := b.SetIcon(r.Context(), org, r.PathValue("app"), raw); err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
 			writeError(w, extensions.StatusFor(perr), perr.Code, perr.Message)
@@ -213,19 +207,21 @@ func (s *Server) handleWebConnect(w http.ResponseWriter, r *http.Request, c webC
 	if !ok {
 		return
 	}
-	e, x := s.connecter(r.PathValue("name"))
-	if x == nil {
-		writeError(w, http.StatusNotFound, "not_found", "this server cannot connect "+r.PathValue("name")+" from the console")
+	name := r.PathValue("name")
+	s.syncOrgExtensions(org)
+	b, found := s.registry().Get(org, name)
+	if !found || !b.Manifest().HasFeature(extensions.FeatureConnect) {
+		writeError(w, http.StatusNotFound, "not_found", "this server cannot connect "+name+" from the console")
 		return
 	}
-	g := connectGrant{ext: e.Name(), org: org, user: c.user.ID, expires: time.Now().Add(connectTTL)}
+	g := connectGrant{ext: b.Manifest().Name, org: org, user: c.user.ID, expires: time.Now().Add(connectTTL)}
 	nonce, state, ok := s.startConnect(w, r, c, &g)
 	if !ok {
 		return
 	}
-	link, ok := x.ConnectURL(org, state)
+	link, ok := b.ConnectURL(r.Context(), org, state)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "unsupported", "this server cannot connect "+e.Name()+" from the console; use the command instead")
+		writeError(w, http.StatusBadRequest, "unsupported", "this server cannot connect "+b.Manifest().Name+" from the console; use the command instead")
 		return
 	}
 	s.sendToProvider(w, r, nonce, link)
@@ -334,12 +330,13 @@ func (s *Server) handleConnectDone(w http.ResponseWriter, r *http.Request) {
 		back(connectCancelled)
 		return
 	}
-	_, x := s.connecter(g.ext)
-	if x == nil {
+	s.syncOrgExtensions(g.org)
+	b, found := s.registry().Get(g.org, g.ext)
+	if !found || !b.Manifest().HasFeature(extensions.FeatureConnect) {
 		back(connectFailed)
 		return
 	}
-	if err := x.FinishConnect(r, g.org, s.store.nameOf(g.user), q.Get("code")); err != nil {
+	if err := b.FinishConnect(r, g.org, s.store.nameOf(g.user), q.Get("code"), q.Get("state")); err != nil {
 		if errors.Is(err, extensions.ErrTaken) {
 			back(connectTaken)
 			return

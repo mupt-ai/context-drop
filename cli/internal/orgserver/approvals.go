@@ -51,6 +51,9 @@ const (
 	actAgentEdit   = "agents.edit"
 	actAgentRemove = "agents.remove"
 	actAgentKey    = "agents.key"
+	// Adding or removing a remote extension for the org.
+	actExtensionAdd    = "extension.add"
+	actExtensionRemove = "extension.remove"
 )
 
 // change is what a machine asks to do to its org. An approval is for one change: the same action on
@@ -84,6 +87,10 @@ func (c change) phrase() string {
 		return "removing a persistent agent"
 	case actAgentKey:
 		return "making or revoking a persistent agent's API key"
+	case actExtensionAdd:
+		return "adding extension " + c.subject
+	case actExtensionRemove:
+		return "removing extension " + c.subject
 	}
 	return "this change"
 }

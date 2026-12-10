@@ -644,7 +644,7 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		return
 	}
 	name := r.PathValue("name")
-	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilities())
+	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilitiesFor(org))
 	if err != nil {
 		modError(w, err)
 		return
@@ -752,12 +752,17 @@ func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c we
 // key-value pairs saying who that is.
 func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor string, who ...any) bool {
 	// The extensions go first: they need their saved tokens to take back what they set up elsewhere.
-	for _, e := range s.Extensions {
-		if d, ok := e.(extensions.Disconnecter); ok {
-			if _, err := d.Disconnect(r.Context(), org); err != nil {
-				s.log.Warn("org deletion: not disconnected", "org", org, "extension", e.Name(), "err", err)
-			}
+	s.syncOrgExtensions(org)
+	for _, b := range s.registry().All(org) {
+		if _, err := b.Disconnect(r.Context(), org); err != nil {
+			s.log.Warn("org deletion: not disconnected", "org", org, "extension", b.Manifest().Name, "err", err)
 		}
+		if b.Remote() {
+			s.registry().Unregister(org, b.Manifest().Name)
+		}
+	}
+	if err := s.store.DeleteOrgExtensions(org); err != nil {
+		s.log.Warn("org deletion: delete remote extensions", "org", org, "err", err)
 	}
 	// Delete mods before removing the org row: Mods.DeleteOrg is idempotent, so if it fails
 	// the org still exists and the owner can retry cleanly without leaving orphaned mods behind.
@@ -797,33 +802,35 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 	return true
 }
 
-// handleWebDisconnect disconnects the org from Slack or Linear; only an owner may.
+// handleWebDisconnect disconnects the org from a registered extension; only an owner may.
 func (s *Server) handleWebDisconnect(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "disconnects it")
 	if !ok {
 		return
 	}
-	for _, e := range s.Extensions {
-		d, can := e.(extensions.Disconnecter)
-		sum, shown := e.(extensions.Summarizer)
-		if e.Name() != r.PathValue("name") || !can || !shown {
-			continue
-		}
-		title := sum.Summary(r.Context(), org).Title
-		was, err := d.Disconnect(r.Context(), org)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed", err.Error())
-			return
-		}
-		if !was {
-			writeError(w, http.StatusNotFound, "not_found", title+" is not connected to "+org)
-			return
-		}
-		s.record(r, org, Event{Event: evDisconnected, Actor: c.user.Name, Target: title})
-		w.WriteHeader(http.StatusNoContent)
+	name := r.PathValue("name")
+	s.syncOrgExtensions(org)
+	b, found := s.registry().Get(org, name)
+	if !found || !b.Manifest().HasFeature(extensions.FeatureDisconnect) {
+		writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+name)
 		return
 	}
-	writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+r.PathValue("name"))
+	sum, shown := b.Summary(r.Context(), org)
+	if !shown {
+		writeError(w, http.StatusNotFound, "not_found", "this server has no connection named "+name)
+		return
+	}
+	was, err := b.Disconnect(r.Context(), org)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed", err.Error())
+		return
+	}
+	if !was {
+		writeError(w, http.StatusNotFound, "not_found", sum.Title+" is not connected to "+org)
+		return
+	}
+	s.record(r, org, Event{Event: evDisconnected, Actor: c.user.Name, Target: sum.Title})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleWebRevokeInvite stops an invite nobody has used; only an owner may.
@@ -916,10 +923,10 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 			return
 		}
 	}
-	for _, e := range s.Extensions {
-		if x, ok := e.(extensions.Summarizer); ok {
-			sum := x.Summary(r.Context(), org)
-			sum.Name = e.Name()
+	s.syncOrgExtensions(org)
+	for _, b := range s.registry().All(org) {
+		if sum, ok := b.Summary(r.Context(), org); ok {
+			sum.Name = b.Manifest().Name
 			out.Integrations = append(out.Integrations, sum)
 		}
 	}
