@@ -136,9 +136,9 @@ type cachedToken struct {
 	expires time.Time
 }
 type tokenKey struct {
-	org, agent, repos string
-	install           int64
-	since             time.Time
+	org, agent, repos, profile string
+	install                    int64
+	since                      time.Time
 }
 
 func (e *Ext) invalidate(org, agent string) {
@@ -151,8 +151,8 @@ func (e *Ext) invalidate(org, agent string) {
 	}
 }
 func (e *Ext) ForgetAgent(org, agent string) { e.invalidate(org, agent) }
-func (e *Ext) mint(ctx context.Context, org string, i install, agent string, names []string) (string, error) {
-	key := tokenKey{org, agent, strings.Join(names, ","), i.ID, i.Since}
+func (e *Ext) mint(ctx context.Context, org string, i install, agent string, names []string, profile string) (string, error) {
+	key := tokenKey{org, agent, strings.Join(names, ","), profile, i.ID, i.Since}
 	e.mu.Lock()
 	cached := e.tokens[key]
 	e.mu.Unlock()
@@ -165,12 +165,40 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 	}
 	permissions := map[string]string{"contents": "read"}
 	body := map[string]any{"permissions": permissions}
-	if agent == "" {
+	if profile == "read" {
 		permissions["issues"] = "read"
 		permissions["pull_requests"] = "read"
 		permissions["checks"] = "read"
 		permissions["actions"] = "read"
 	} else {
+		switch profile {
+		case "clone":
+			if agent == "" {
+				return "", errors.New("missing clone identity")
+			}
+		case "issue", "comment":
+			permissions["issues"] = "write"
+		case "close_pr", "rebase_pr":
+			permissions["pull_requests"] = "write"
+			if profile == "rebase_pr" {
+				permissions["contents"] = "write"
+			}
+		case "delete_branch":
+			permissions["contents"] = "write"
+			permissions["pull_requests"] = "read"
+		case "rerun_failed_ci":
+			permissions["actions"] = "write"
+		case "squash_merge_pr":
+			permissions["contents"] = "write"
+			permissions["pull_requests"] = "read"
+			permissions["checks"] = "read"
+			permissions["statuses"] = "read"
+		default:
+			return "", errors.New("unknown GitHub credential profile")
+		}
+		if profile != "clone" && len(names) != 1 {
+			return "", errors.New("a GitHub write needs one repository")
+		}
 		if len(names) == 0 || len(names) > 500 {
 			return "", errors.New("a scoped GitHub clone token needs 1 to 500 repositories")
 		}
@@ -239,7 +267,7 @@ func (e *Ext) Clone(ctx context.Context, org, agent string, scope []string) ([]C
 	// explicitly scoped, including for installations larger than one request.
 	var grants []Clone
 	for batch := range slices.Chunk(names, 500) {
-		token, err := e.mint(ctx, org, i, agent, batch)
+		token, err := e.mint(ctx, org, i, agent, batch, "clone")
 		if err != nil {
 			return nil, err
 		}

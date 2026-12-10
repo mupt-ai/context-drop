@@ -420,6 +420,7 @@ type Watcher interface {
 type Caller struct {
 	// OriginMachine is the authenticated caller that began a mod invocation chain.
 	OriginMachine string
+	OriginHost    string // fingerprint of the persistent hosting that started this call
 	Org           string
 	Machine       string // empty for a mod
 	Mod           string // the mod's name, empty for a machine

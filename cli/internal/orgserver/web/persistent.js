@@ -13,7 +13,9 @@
   const TOOLS = [
     ["Slack", { message_slack: "Post", read_slack: "Read" }],
     ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", list_sessions: "List Machines' Sessions" }],
-    ["GitHub", { github_list:"List", github_read_pr:"Read PRs", github_read_issue:"Read Issues", github_read_file:"Read Files", github_list_runs:"List Runs", github_read_job_log:"Read Job Logs" }],
+    ["GitHub", { github_list:"List", github_read_pr:"Read PRs", github_read_issue:"Read Issues", github_read_file:"Read Files", github_list_runs:"List Runs", github_read_job_log:"Read Job Logs",
+      github_issue:"Manage Issues", github_comment:"Comment", github_close_pr:"Close PRs", github_delete_branch:"Delete Branches",
+      github_rebase_pr:"Rebase PRs", github_rerun_failed_ci:"Rerun Failed CI", github_squash_merge_pr:"Squash-Merge PRs" }],
     ["Linear", { message_linear: "Comment", read_linear: "Read" }],
     ["Mods", { list_mods: "List", call_mod: "Run" }],
     ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
@@ -1027,7 +1029,9 @@
   function permissions(a) {
     const connection = state.integrations.find(i => i.name === "github");
     const catalog = repositories(connection);
-    const tools = list.tools.filter(t => !t.startsWith("github_") || (connection?.connected && a.repos?.length));
+    const tools = list.tools;
+    const githubReady = Boolean(connection?.connected && a.repos?.length);
+    const available = t => (!t.startsWith("github_") || githubReady) && (a.sandbox || !list.sandbox_tools.includes(t));
     // The machines people added: a persistent agent's own is the server's.
     const machines = [...new Set([...state.machines.map((m) => m.name), ...a.machines.filter((m) => m !== "*" && m !== "mine")])]
       .filter((m) => !m.startsWith("agent-")).sort();
@@ -1070,22 +1074,22 @@
         row("People", people.node, "Who it messages and hears from."), row("Agents On", which.node, "The machines whose agents it reads and messages."),
         ...picks, none, ...foot.nodes);
     }), part(a, "github-repos", [catalog.key,catalog.repos,catalog.error,catalog.app,a.repos,a.tools,a.sandbox,a.can_edit], () => repoCard(a,catalog)),
-    part(a, "tools", [a.denied, a.sandbox, a.can_edit, tools, list.sandbox_tools], () => {
+    part(a, "tools", [a.denied, a.sandbox, a.can_edit, githubReady, tools, list.sandbox_tools], () => {
       const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
       const known = new Set(TOOLS.flatMap(([, words]) => Object.keys(words)));
       const groups = [...TOOLS, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
       // Each tool is pressed in or out, and saved as it is pressed.
       const one = (t, words, group) => {
-        const on = !a.denied.includes(t);
+        const on = available(t) && !a.denied.includes(t);
         const press = el("button", { type: "button", class: "pa-tool", "aria-pressed": String(on), "data-hold": "tool:" + t,
           title: group + ": " + words + " (" + t + ")", "aria-label": group + ": " + words },
           el("span", { class: "pa-mark" }, icon("check")), words);
         // The tools of a computer are no use without one.
-        press.disabled = !a.can_edit || (!a.sandbox && list.sandbox_tools.includes(t));
+        press.disabled = !a.can_edit || !available(t);
         press.addEventListener("click", () => edit(a, press, error, on ? { deny: [t] } : { allow: [t] }));
         return press;
       };
-      const on = tools.filter((t) => !a.denied.includes(t)).length;
+      const on = tools.filter(t => available(t) && !a.denied.includes(t)).length;
       return card("Tools", { tip: "One taken away is one " + a.name + " is never told of.", side: el("span", { class: "pa-count" }, on + " of " + tools.length) },
         ...groups.flatMap(([title, words]) => {
           const has = Object.entries(words).filter(([t]) => tools.includes(t));

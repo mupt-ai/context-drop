@@ -77,6 +77,49 @@ var toolDefs = map[string]toolSpec{
 			"job_id": number("Actions job ID"),
 			"tail":   number("Last 1 to 2000 lines (default 100)"),
 		})},
+	"github_issue": {Name: "github_issue", Description: "Create, update or close an issue.",
+		Schema: object([]string{"repo", "action"}, map[string]any{
+			"repo":   text("owner/repo"),
+			"action": map[string]any{"type": "string", "enum": []string{"create", "update", "close"}},
+			"issue":  number("Issue number to update or close"),
+			"title":  text("Issue title"),
+			"body":   text("Issue body"),
+		})},
+	"github_comment": {Name: "github_comment", Description: "Comment on an issue or PR.",
+		Schema: object([]string{"repo", "number", "body"}, map[string]any{
+			"repo":   text("owner/repo"),
+			"number": number("Issue or PR number"),
+			"body":   text("Comment text"),
+		})},
+	"github_close_pr": {Name: "github_close_pr", Description: "Close an open PR.",
+		Schema: object([]string{"repo", "pr"}, map[string]any{
+			"repo": text("owner/repo"),
+			"pr":   number("PR number"),
+		})},
+	"github_delete_branch": {Name: "github_delete_branch", Description: "Delete a branch with no open PR. The default branch, main and master are protected.",
+		Schema: object([]string{"repo", "branch"}, map[string]any{
+			"repo":   text("owner/repo"),
+			"branch": text("Branch name"),
+		})},
+	"github_rebase_pr": {Name: "github_rebase_pr", Description: "Request a rebase of the PR head onto its base.",
+		Schema: object([]string{"repo", "pr"}, map[string]any{
+			"repo":     text("owner/repo"),
+			"pr":       number("PR number"),
+			"head_sha": text("Expected full PR head SHA"),
+		})},
+	"github_rerun_failed_ci": {Name: "github_rerun_failed_ci", Description: "Rerun failed jobs of one Actions run.",
+		Schema: object([]string{"repo", "run_id"}, map[string]any{
+			"repo":   text("owner/repo"),
+			"run_id": number("Workflow run ID"),
+		})},
+	"github_squash_merge_pr": {Name: "github_squash_merge_pr", Description: "Squash-merge a ready PR after verifying its head, review threads and checks.",
+		Schema: object([]string{"repo", "pr", "head_sha"}, map[string]any{
+			"repo":     text("owner/repo"),
+			"pr":       number("PR number"),
+			"head_sha": text("Expected full PR head SHA"),
+			"subject":  text("Squash commit title"),
+			"body":     text("Squash commit message"),
+		})},
 	"message_slack": {Name: "message_slack", Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
 		"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
 		"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +

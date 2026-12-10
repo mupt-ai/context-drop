@@ -311,7 +311,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1"})
 	s.Loopback = loopback(cfg.Addr)
 	p := newAgents(cfg)
-	gh := &github.Ext{App: app, AgentRepos: p.AgentRepos}
+	gh := &github.Ext{App: app, AgentScope: p.GitHubScope}
 	p.GitHub = gh
 	s.Extensions = append(s.Extensions, gh, p)
 	return s, nil

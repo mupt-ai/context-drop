@@ -173,6 +173,14 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	if _, err = e.Clone(t.Context(), "acme", "agent-id", []string{"octo/two"}); err != nil || len(minted) != 4 {
 		t.Fatal("changed grant", err)
 	}
+	serverToken, err := e.mint(t.Context(), "acme", host.record, "", []string{"octo/one"}, "squash_merge_pr")
+	if err != nil || len(minted) != 5 || !reflect.DeepEqual(minted[4], object{"permissions": object{"contents": "write", "pull_requests": "read", "checks": "read", "statuses": "read"}, "repositories": []any{"one"}}) {
+		t.Fatal("write credential scope", err, minted)
+	}
+	clone, err := e.Clone(t.Context(), "acme", "agent-id", []string{"octo/one"})
+	if err != nil || len(clone) != 1 || clone[0].Token == serverToken || !reflect.DeepEqual(minted[len(minted)-1]["permissions"], object{"contents": "read"}) {
+		t.Fatal("clone credential reused write authority", err)
+	}
 }
 func TestPATScopeAndIssues(t *testing.T) {
 	host := &memoryHost{}
@@ -203,10 +211,10 @@ func TestPATScopeAndIssues(t *testing.T) {
 		t.Fatal("PAT handed to worker")
 	}
 	in := Input{Repo: "octo/one", Kind: "issues", Limit: 1}
-	if _, err := e.read(t.Context(), "acme", nil, "list", in); err == nil {
+	if _, err := e.execute(t.Context(), "acme", nil, "list", in); err == nil {
 		t.Fatal("no grant accepted")
 	}
-	out, err := e.read(t.Context(), "acme", []string{"octo/one"}, "list", in)
+	out, err := e.execute(t.Context(), "acme", []string{"octo/one"}, "list", in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +223,7 @@ func TestPATScopeAndIssues(t *testing.T) {
 		t.Fatal(rows)
 	}
 	in.Repo = "other/public"
-	if _, err = e.read(t.Context(), "acme", []string{"*"}, "list", in); err == nil || read != 1 {
+	if _, err = e.execute(t.Context(), "acme", []string{"*"}, "list", in); err == nil || read != 1 {
 		t.Fatal("catalog bypass")
 	}
 }

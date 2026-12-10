@@ -17,12 +17,17 @@ import (
 
 var Reads = []string{"list", "read_pr", "read_issue", "read_file", "list_runs", "read_job_log"}
 
-// Input contains the arguments of the six named reads. Each route uses only its own fields.
+// Input contains the arguments of the named GitHub tools. Each route uses only its own fields.
 type Input struct {
 	Repo, Kind, State              string
 	Head, Base, Label, Ref, Prefix string
 	Path, View, Cursor             string
 	Limit, PR, Issue, Tail         int
+
+	Action, Branch       string
+	Number               int
+	Title, Body, Subject *string
+	HeadSHA              string `json:"head_sha"`
 
 	RunID       int64 `json:"run_id"`
 	JobID       int64 `json:"job_id"`
