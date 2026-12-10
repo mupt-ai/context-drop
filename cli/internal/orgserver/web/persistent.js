@@ -525,8 +525,9 @@
       el("div", { class: "page-actions" }, el("button", { type: "button", class: "icon-btn", "aria-label": "More for " + a.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for " + a.name, made || null) }, icon("more"))));
     }
-    // A key made here is shown on its tab once: leaving the tab is leaving it behind.
-    if (tab !== "api" && apiKeys.get(a.name)?.made) apiKeys.get(a.name).made = null;
+    // A key made here is shown on its tab once: leaving the tab after it was shown is leaving it behind. One
+    // still being made, or not yet drawn, waits for the tab.
+    if (tab !== "api" && apiKeys.get(a.name)?.made?.shown) apiKeys.get(a.name).made = null;
     const navKey = keyOf([a.name, tab, tabs]);
     if (nav.dataset.key !== navKey) {
       nav.dataset.key = navKey;
@@ -864,8 +865,9 @@
   // api is how apps message an agent: its keys, and the two calls an app makes with one.
   function apiTab(a) {
     const got = apiKeys.get(a.name);
-    if (!got || (!got.asking && !got.at)) askKeys(a);
-    return [part(a, "api-keys", [got && got.list, got && got.error, got && got.made], () => keysCard(a, got)),
+    // Asked when the tab opens, after a change, and again every few seconds while asking failed.
+    if (!got || (!got.asking && (!got.at || (got.error && Date.now() - got.at > 5000)))) askKeys(a);
+    return [part(a, "api-keys", [got && got.list, got && got.error, got && got.made && got.made.id], () => keysCard(a, got)),
       got && got.endpoint ? part(a, "api-calls", [got.endpoint], () => callsCard(got.endpoint)) : null];
   }
 
@@ -904,12 +906,14 @@
       if (!label) return box.focus();
       change(make, error, async () => {
         const k = await api("POST", path(a, "/keys"), { label });
+        // The secret is in this answer alone: it is kept, and the key listed, whatever the next list says.
         got.made = { id: k.id, label: k.label, key: k.key };
+        if (!got.list.some((o) => o.id === k.id)) got.list = [...got.list, { id: k.id, label: k.label, by: k.by, at: k.at }];
         got.at = 0;
       });
     } }, el("span", { class: "pa-key-name" }, icon("key"), box), el("span", { class: "pa-acts" }, make));
-    const made = got.made && got.list.some((k) => k.id === got.made.id)
-      ? el("div", { class: "pa-made" }, copyRow(got.made.key, got.made.label + " · Shown Once")) : null;
+    const made = got.made ? el("div", { class: "pa-made" }, copyRow(got.made.key, got.made.label + " · Shown Once")) : null;
+    if (got.made) got.made.shown = true;
     const rows = got.list.map((k) => el("div", { class: "pa-row pa-key" },
       el("span", { class: "pa-key-name" }, icon("key"), el("span", { class: "pa-key-label" }, k.label),
         el("span", { class: "pa-faint" }, day(k.at) + (k.by ? " · " + k.by : ""))),
