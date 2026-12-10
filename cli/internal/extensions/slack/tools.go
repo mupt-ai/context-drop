@@ -80,7 +80,10 @@ func (e *Ext) CallTool(ctx context.Context, c extensions.Caller, tool string, ar
 		if err != nil {
 			return "", pool.Errorf("bad_request", "%v", err)
 		}
-		replyTo := in.ReplyTo
+		replyTo := c.ReplyTo
+		if replyTo == "" {
+			replyTo = in.ReplyTo
+		}
 		if replyTo == "" && in.Agent != "" {
 			if strings.Contains(in.Agent, "/") {
 				replyTo = in.Agent

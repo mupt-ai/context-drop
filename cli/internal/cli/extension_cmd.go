@@ -281,7 +281,7 @@ func runDeclarativeExtensionCommand(cmd *cobra.Command, c pool.Client, ext orgse
 		printCommandSpecHelp(cmd.OutOrStdout(), ext.Name, cmdPath, *spec)
 		return nil
 	}
-	if len(spec.Subcommands) > 0 && len(rest) == 0 {
+	if len(spec.Subcommands) > 0 && len(rest) == 0 && spec.Name != "access" {
 		printCommandSpecHelp(cmd.OutOrStdout(), ext.Name, cmdPath, *spec)
 		return nil
 	}
@@ -398,7 +398,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				fmt.Fprintln(cmd.ErrOrStderr(), nextWait.Label)
 			}
 			if nextWait.URL != "" {
-				extensions.ShowLink(cmd, nextWait.URL, true)
+				extensions.ShowLink(cmd, nextWait.URL, nextWait.Open)
 			}
 			pollEvery := time.Duration(nextWait.PollSeconds) * time.Second
 			if pollEvery <= 0 {
@@ -410,6 +410,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 			}
 			deadline := time.Now().Add(timeout)
 			cont := nextWait.Continuation
+			lastURL := nextWait.URL
 			for {
 				if time.Now().After(deadline) {
 					return errors.New("timed out waiting for browser step to finish")
@@ -438,8 +439,20 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 					return nil
 				}
 				for _, st := range pollResp.Steps {
-					if st.Kind == extensions.StepOpenAndWait && st.Continuation != "" {
-						cont = st.Continuation
+					if st.Kind == extensions.StepText && st.Text != "" {
+						fmt.Fprintln(cmd.OutOrStdout(), st.Text)
+					}
+					if st.Kind == extensions.StepOpenAndWait {
+						if st.URL != "" && st.URL != lastURL {
+							if st.Label != "" {
+								fmt.Fprintln(cmd.ErrOrStderr(), st.Label)
+							}
+							extensions.ShowLink(cmd, st.URL, st.Open)
+							lastURL = st.URL
+						}
+						if st.Continuation != "" {
+							cont = st.Continuation
+						}
 					}
 				}
 			}
