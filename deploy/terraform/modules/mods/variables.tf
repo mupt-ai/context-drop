@@ -67,7 +67,7 @@ variable "database_password_version" {
 variable "database_conns" {
   description = "Maximum open Postgres connections per mods instance."
   type        = number
-  default     = 2
+  default     = 1
 }
 
 variable "caller" {

@@ -134,6 +134,11 @@ resource "google_sql_database_instance" "main" {
 
   lifecycle {
     prevent_destroy = true
+
+    precondition {
+      condition     = local.peak_database_connections <= var.database_max_connections
+      error_message = "Peak Cloud SQL connections during a deploy (${local.peak_database_connections}) exceed database_max_connections (${var.database_max_connections}) for tier ${var.database_tier}. Lower max_instances, database_conns, mods_max_instances, or mods_database_conns, or raise database_tier and database_max_connections."
+    }
   }
 
   depends_on = [google_project_service.apis]
@@ -175,16 +180,27 @@ resource "google_artifact_registry_repository" "images" {
 
 # ── the servers ────────────────────────────────────────────────────────────
 
-# Each server holds up to DATABASE_CONNS connections plus one listening for relayed calls, and a deploy runs
-# old and new servers at once: 2 servers × (5 + 1), doubled while a deploy runs, is at most 24 connections,
-# under db-f1-micro's 25. Enabling the mods service adds up to mods_max_instances × 2 connections on the
-# same Cloud SQL instance, so more servers, connections, or the mods service need a larger database_tier.
+# Connection budget:
+# - Each org server holds up to database_conns pooled connections plus 1 LISTEN connection for relayed calls.
+# - Each mods instance holds up to mods_database_conns pooled connections (no LISTEN).
+# - A deploy can keep old and new Cloud Run revisions up at once, doubling each service's peak.
+# With defaults (max_instances = 2, database_conns = 3, mods_max_instances = 2, mods_database_conns = 1):
+#   org servers: 2 × (3 + 1) = 8 steady state, 16 during a deploy
+#   mods:        2 × 1       = 2 steady state,  4 during a deploy
+#   total peak:  20 <= 22 (db-f1-micro's 25 max_connections minus 3 superuser_reserved_connections).
+# Raising instance counts or pools above database_max_connections fails the precondition on
+# google_sql_database_instance.main; upgrade database_tier and raise database_max_connections together.
 
 locals {
   # The persistent agents' worker is deployed once its image is given and the secret it takes calls with exists.
   worker = var.worker_image != "" && contains(local.existing_secrets, local.worker_token_secret)
   # The mods service is deployed once its image is given and both its shared secret and its DB DSN secret exist.
   mods = var.mods_image != "" && contains(local.existing_secrets, local.mods_secret) && contains(local.existing_secrets, local.mods_db_secret)
+
+  peak_database_connections = (
+    2 * var.max_instances * (var.database_conns + 1)
+    + (local.mods ? 2 * var.mods_max_instances * var.mods_database_conns : 0)
+  )
 }
 
 module "public" {
@@ -200,7 +216,7 @@ module "public" {
   secrets           = local.secrets
   env = merge(
     local.env,
-    { CONTEXT_DROP_DATABASE_CONNS = "5" },
+    { CONTEXT_DROP_DATABASE_CONNS = tostring(var.database_conns) },
     local.worker ? { CONTEXT_DROP_AGENTS_WORKER = module.worker[0].url } : {},
     local.mods ? { CONTEXT_DROP_MODS_URL = module.mods[0].url } : {},
   )
@@ -242,6 +258,7 @@ module "mods" {
   database_user             = var.mods_database_user
   database_password         = var.mods_database_password
   database_password_version = var.mods_database_password_version
+  database_conns            = var.mods_database_conns
   caller                    = google_service_account.server.member
   min_instances             = var.mods_min_instances
   max_instances             = var.mods_max_instances
