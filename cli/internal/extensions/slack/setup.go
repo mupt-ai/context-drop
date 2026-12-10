@@ -3,6 +3,7 @@ package slack
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -50,6 +51,8 @@ type SetupResult struct {
 	InstallURL string `json:"install_url,omitempty"`
 	// SettingsURL is the app's settings page, where its picture is uploaded.
 	SettingsURL string `json:"settings_url"`
+	// Icon says the app was made with the Dari mark for its picture; without it, it has none yet.
+	Icon bool `json:"icon,omitempty"`
 }
 
 // handleSetup is the org's one Slack setup. It keeps a person's configuration token, which makes every
@@ -261,9 +264,29 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 	if perr != nil {
 		return SetupResult{}, perr
 	}
+	icon := bring == "" && e.giveDefaultIcon(ctx, org, token, app.ID)
 	e.host.Log().Info("slack app set up", "org", org, "app", app.ID, "brought", bring != "", "by", by)
 	return SetupResult{AppID: app.ID, Name: name, Team: team, InstallURL: link,
-		SettingsURL: SettingsURL(app.ID)}, nil
+		SettingsURL: SettingsURL(app.ID), Icon: icon}, nil
+}
+
+// defaultIcon is the picture an app setup makes starts with: the Dari mark, as dari.dev shows it.
+//
+//go:embed dari.png
+var defaultIcon []byte
+
+// giveDefaultIcon gives an app setup has just made the Dari mark, and says whether Slack took it. Only an
+// app setup made gets it: one the org brought, an app it keeps, and agents' bots keep their pictures. Slack
+// may refuse the server's token (see icon.go); the app is made all the same, and has no picture until it is
+// given one with Change Icon in the console or on its page in Slack.
+func (e *Ext) giveDefaultIcon(ctx context.Context, org, token, app string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := SetIcon(ctx, e.API, token, app, defaultIcon, "png"); err != nil {
+		e.host.Log().Warn("slack app made without the default icon", "org", org, "app", app, "err", err)
+		return false
+	}
+	return true
 }
 
 // SetupForm implements extensions.Former: an owner gives the org its own app from the dashboard, with the
@@ -391,7 +414,7 @@ func setupCommand(env extensions.CLI) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(out, "Connected org %s to the Slack workspace %s as %q. Anyone there can now answer agents.\n", m.Org, st.Team, made.Name)
-			if req.App == "" {
+			if req.App == "" && !made.Icon {
 				fmt.Fprintf(out, "Give the app a picture with Change Icon on the console's Slack page, or at %s → Display Information → App icon\n", made.SettingsURL)
 			}
 			return nil
