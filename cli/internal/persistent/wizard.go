@@ -388,7 +388,7 @@ func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c
 	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop agent list`.", st.Name, st.Agent))
 	if starts != nil {
 		// The agent is made first: a machine lets in only one there is.
-		if _, err := h.let(st.Name, starts); err != nil {
+		if _, err := h.let(st, starts); err != nil {
 			w.Note(fmt.Sprintf("\n%s does not let it start agents yet: %v\nLet it with:\n  cdrop agent start-here %s", c.Machine, err, st.Name))
 		}
 	}

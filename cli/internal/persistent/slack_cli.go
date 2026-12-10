@@ -43,14 +43,15 @@ func slackCommand(env extensions.CLI) *cobra.Command {
 			if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {
 				return err
 			}
-			if !slices.ContainsFunc(l.Agents, func(a Status) bool { return a.Name == name }) {
+			at := slices.IndexFunc(l.Agents, func(a Status) bool { return a.Name == name })
+			if at < 0 {
 				return fmt.Errorf("org %s has no persistent agent named %s; `cdrop agent list` shows them", m.Org, name)
 			}
 			var have struct{ Bots []bot }
 			if err := c.Post(ctx, "slack/bots", map[string]string{"op": "list"}, &have); err != nil {
 				return err
 			}
-			agent := AgentID(m.Org, name)
+			agent := l.Agents[at].Agent
 			i := slices.IndexFunc(have.Bots, func(b bot) bool { return b.Agent == agent })
 			// An agent has one bot from here; `cdrop slack bots` can have given it more.
 			var all []string

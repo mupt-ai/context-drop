@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/extensions/slack"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -174,14 +173,21 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 }
 
+// A bot made for a persistent agent by its name speaks for the one agent that has the name, by its full ID, so
+// it speaks for no other made under the name later. There is none for a name no agent has.
 func TestABotCanSpeakForAPersistentAgentByName(t *testing.T) {
-	_, _, _, c := slackOrg(t)
-	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
+	o := staffedOrg(t)
+	ops := o.ops(t)
+	if err := o.c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
-	if want := persistent.AgentID("acme", "ops"); made.Agent != want {
-		t.Fatalf("bot speaks for %q, want the persistent agent %q", made.Agent, want)
+	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
+	if made.Agent != ops {
+		t.Fatalf("bot speaks for %q, want the persistent agent %q", made.Agent, ops)
+	}
+	err := o.c.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "create", Name: "Ghost", Persistent: "ghost"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no agent agent-ghost") {
+		t.Fatalf("a bot for a persistent agent there is not: %v", err)
 	}
 }
 

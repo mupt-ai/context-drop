@@ -130,7 +130,7 @@ func mayMessage(c extensions.WebCaller, a persistent) bool {
 
 func (e *Ext) webAgent(r *http.Request, c extensions.WebCaller, a persistent) webAgent {
 	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
-		Sources: e.host.Sources(r.Context(), c.Org, AgentID(c.Org, a.Name)), Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
+		Sources: e.host.Sources(r.Context(), c.Org, a.id(c.Org)), Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
@@ -224,12 +224,12 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	if !e.create(w, r, c.Org, in, maker{user: c.UserID, name: c.Name, by: c.Name}, func(persistent) bool { return true }) {
 		return
 	}
-	e.addApps(r.Context(), c.Org, c.Name, strings.TrimSpace(in.Name))
 	cur, err := e.get(c.Org, strings.TrimSpace(in.Name))
 	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	e.addApps(r.Context(), c.Org, c.Name, cur)
 	extensions.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, cur))
 }
 
@@ -264,18 +264,13 @@ func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extensio
 		webMine(w, c, cur)
 		return
 	}
-	if _, err := e.remove(c.Org, cur.Name, r.URL.Query().Has("forget")); err != nil {
+	_, apps, err := e.remove(r.Context(), c.Org, cur.Name)
+	if err != nil {
 		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.host.Connection(r, c.Org, c.Name, "Persistent agent "+cur.Name, "", false)
-	out := map[string]string{"removed": cur.Name}
-	// An app that would not go leaves the agent removed all the same: say which is left.
-	if err := e.host.RemoveApps(r.Context(), c.Org, AgentID(c.Org, cur.Name)); err != nil {
-		e.host.Log().Warn("persistent agent: its apps were not removed", "org", c.Org, "agent", cur.Name, "err", err)
-		out["apps"] = oneLine(err.Error(), 200)
-	}
-	extensions.WriteJSON(w, http.StatusOK, out)
+	extensions.WriteJSON(w, http.StatusOK, removedAnswer(cur.Name, apps))
 }
 
 // handleWebAddApp gives a persistent agent an app of its own at one of its sources, named for it: on
@@ -285,7 +280,7 @@ func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extensio
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
-	if _, err := e.host.AddApp(r.Context(), r.PathValue("kind"), c.Org, c.Name, AgentID(c.Org, cur.Name), cur.Name); err != nil {
+	if _, err := e.host.AddApp(r.Context(), r.PathValue("kind"), c.Org, c.Name, cur.id(c.Org), cur.Name); err != nil {
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", strings.TrimSpace(err.Error()))
 		return
 	}
@@ -298,7 +293,7 @@ func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c exten
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
-	if err := e.host.RemoveApp(r.Context(), r.PathValue("kind"), c.Org, AgentID(c.Org, cur.Name), r.PathValue("app")); err != nil {
+	if err := e.host.RemoveApp(r.Context(), r.PathValue("kind"), c.Org, cur.id(c.Org), r.PathValue("app")); err != nil {
 		status := http.StatusBadGateway
 		var perr *pool.Error
 		if errors.As(err, &perr) && perr.Code == "not_found" {
@@ -356,7 +351,7 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 		return
 	}
 	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes.
-	if perr := e.host.Deliver(r.Context(), c.Org, AgentID(c.Org, cur.Name), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
+	if perr := e.host.Deliver(r.Context(), c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
 		extensions.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
 		return
 	}

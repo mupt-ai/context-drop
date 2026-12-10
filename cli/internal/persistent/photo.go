@@ -123,7 +123,7 @@ func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c extensi
 		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" changes the icons of its apps")
 		return
 	}
-	if err := e.host.AgentPhotoTo(r.Context(), r.PathValue("kind"), c.Org, cur.Name, instance(cur), AgentID(c.Org, cur.Name), r.PathValue("app")); err != nil {
+	if err := e.host.AgentPhotoTo(r.Context(), r.PathValue("kind"), c.Org, cur.Name, instance(cur), cur.id(c.Org), r.PathValue("app")); err != nil {
 		photoError(w, err)
 		return
 	}

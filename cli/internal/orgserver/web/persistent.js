@@ -506,7 +506,7 @@
     const headKey = keyOf([a.name, kind, a.personal, a.owner, a.can_remove, a.provider, a.model, a.sources, a.waiting, a.at, a.by, a.agent, a.photo, a.can_edit]);
     if (head.dataset.key !== headKey) {
       head.dataset.key = headKey;
-      const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText(a.agent, button, () => {}) },
+      const actions = [{ icon: "copy", label: "Copy Agent ID", run: (button) => copyText("agent-" + a.name, button, () => {}) },
         { icon: "book", label: "Docs", run: () => window.open(DOCS_PAGE, "_blank", "noopener") },
         ...(a.can_remove ? [null, { icon: "remove", label: "Remove " + a.name + "…", run: () => confirmRemove(named(a.name) || a) }] : [])];
       const made = a.at ? "Made " + day(a.at) + (a.by ? " by " + a.by : "") : "";
@@ -703,18 +703,16 @@
   }
 
   function confirmRemove(a) {
-    const forget = tick("Forget its conversation too", false);
     let left = "";
-    const go = confirmDo("Remove " + a.name + "?", "It stops, its bot is deleted, and its computer is thrown away.",
+    confirmDo("Remove " + a.name + "?", "It stops, its bot is deleted, and its computer and conversation are thrown away.",
       "Remove", "destructive", async () => {
-        const out = await api("DELETE", path(a) + (forget.checked ? (me.user ? "&" : "?") + "forget=1" : ""));
+        const out = await api("DELETE", path(a));
         left = (out && out.apps) || "";
       }, async () => {
         location.hash = "#persistent";
         await load();
         if (left) fail(a.name + " is removed, but its bot is still there: " + left);
       });
-    go.closest(".actions").before(el("label", { class: "pa-check" }, forget, "Forget Its Conversation Too"));
   }
 
   function prompt(a) {
