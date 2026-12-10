@@ -443,3 +443,41 @@ func TestAStartAMachineCouldNotHoldToGoesInANewCall(t *testing.T) {
 		}
 	}
 }
+
+// The grant covers the source checkout, not just a requested subdirectory. It
+// does not grant other agents all checkouts under the managed worktrees parent.
+func TestWorktreeGrantChecksGitRootBeforeCreation(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ran := tmuxMachine(t, Machine{Name: "desk", LaunchIn: "tmux"})
+	newEnv := m.NewEnv
+	m.NewEnv = func() (*agents.Env, error) {
+		e, err := newEnv()
+		if err != nil {
+			return nil, err
+		}
+		run := e.Run
+		e.Run = func(ctx context.Context, in []byte, cmd string, args ...string) ([]byte, error) {
+			if cmd == "git" {
+				if !slices.Contains(args, "--show-toplevel") {
+					t.Fatalf("unauthorized git operation: %q", args)
+				}
+				return []byte(real + "\n"), nil
+			}
+			return run(ctx, in, cmd, args...)
+		}
+		return e, nil
+	}
+	s := Shared{Local: m, Machine: "desk", AllowStart: []string{StartOrg}, StartIn: func(string) []string { return []string{sub} }}
+	_, err = s.Start(t.Context(), LocalStart{Origin: &Origin{Machine: "agent-ops", Agent: "agent-ops/pi-0000000a"}, Kind: "claude", StartOptions: StartOptions{Worktree: &agents.WorktreeSpec{Detach: "HEAD"}}})
+	if errCode(err) != "folder" || slices.ContainsFunc(ran(), func(c string) bool { return strings.Contains(c, "new-window") }) {
+		t.Fatal(err, ran())
+	}
+}

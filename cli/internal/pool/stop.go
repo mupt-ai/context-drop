@@ -2,7 +2,6 @@ package pool
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -10,6 +9,14 @@ import (
 
 // CallStop is the call that stops an agent on a daemon. A daemon from before it answers unsupported.
 const CallStop = "stop"
+const CallStopWorktree = "stop_worktree"
+
+func StopCall(remove bool) string {
+	if remove {
+		return CallStopWorktree
+	}
+	return CallStop
+}
 
 // StopWait is how long a machine waits for an agent it stopped to end when the caller names no time, and
 // MaxStopTimeout the longest a caller may name.
@@ -37,7 +44,8 @@ type StopRequest struct {
 	// Cwd. A group never reaches past one machine.
 	Target Selector `json:"target"`
 	// Force also stops an agent that is working or blocked.
-	Force bool `json:"force,omitempty"`
+	Force          bool `json:"force,omitempty"`
+	RemoveWorktree bool `json:"remove_worktree,omitempty"`
 	// Timeout is how long each machine waits for its agent to end, up to MaxStopTimeout; nil is StopWait.
 	// Zero, as a local `stop --timeout 0`, looks once and does not wait.
 	Timeout *time.Duration `json:"timeout,omitempty"`
@@ -53,8 +61,32 @@ type StopResult struct {
 	How string `json:"how,omitempty"`
 	// Stopped says the agent ended within the timeout. False with How set means it was stopped as How
 	// says, but was still running when the wait ended.
-	Stopped bool   `json:"stopped"`
-	Error   *Error `json:"error,omitempty"`
+	Stopped         bool   `json:"stopped"`
+	Error           *Error `json:"error,omitempty"`
+	WorktreeRemoved string `json:"worktree_removed,omitempty"`
+	WorktreeError   string `json:"worktree_error,omitempty"`
+}
+
+// FinishWorktree records a separate outcome: cleanup failure does not undo a stop.
+func (r *StopResult) FinishWorktree(ctx context.Context, e *agents.Env, action agents.StopAction, remove, force bool) {
+	path, err := action.FinishWorktree(ctx, e, remove, force)
+	r.WorktreeRemoved = path
+	if err != nil {
+		r.WorktreeError = err.Error()
+	}
+}
+func (r StopResult) CleanupText() string {
+	if r.WorktreeRemoved != "" {
+		text := " Removed worktree " + r.WorktreeRemoved + "."
+		if r.WorktreeError != "" {
+			text += " Could not clear launch journal: " + r.WorktreeError
+		}
+		return text
+	}
+	if r.WorktreeError != "" {
+		return " Worktree kept: " + r.WorktreeError
+	}
+	return ""
 }
 
 // StopResponse is what `stop` returns.
@@ -64,9 +96,10 @@ type StopResponse struct {
 
 // LocalStop is the input of a "stop" call to a daemon.
 type LocalStop struct {
-	ID      string         `json:"id"`
-	Force   bool           `json:"force,omitempty"`
-	Timeout *time.Duration `json:"timeout,omitempty"`
+	ID             string         `json:"id"`
+	RemoveWorktree bool           `json:"remove_worktree,omitempty"`
+	Force          bool           `json:"force,omitempty"`
+	Timeout        *time.Duration `json:"timeout,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a start.
 	Origin *Origin `json:"origin,omitempty"`
 }
@@ -110,17 +143,29 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	if !in.Force && (s.Status == agents.StatusWorking || s.Status == agents.StatusBlocked) {
 		return out, Errorf("busy", "is %s; pass --force to stop it anyway", s.Status)
 	}
-	if out.How, err = agents.Stop(ctx, env, s); err != nil {
+	action, err := agents.Stop(ctx, env, s, agents.StopOptions{RemoveWorktree: in.RemoveWorktree, Force: in.Force})
+	out.How = action.How
+	if err != nil {
 		return out, Errorf("stop_failed", "%v", err)
+	}
+	if action.Exited {
+		out.Stopped = true
+		out.FinishWorktree(ctx, env, action, in.RemoveWorktree, in.Force)
+		return out, nil
 	}
 	deadline := time.Now().Add(stopTimeout(in.Timeout))
 	for {
-		_, _, idx, err := m.discover(ctx)
+		scan, _, idx, err := m.discover(ctx)
 		if err != nil {
 			return out, err
 		}
-		if _, err := idx.Resolve(s.ID); errors.Is(err, agents.ErrNotFound) {
+		ended, err := action.Ended(ctx, scan, idx, s.ID)
+		if err != nil {
+			return out, err
+		}
+		if ended {
 			out.Stopped = true
+			out.FinishWorktree(ctx, env, action, in.RemoveWorktree, in.Force)
 			return out, nil
 		}
 		if time.Now().After(deadline) {

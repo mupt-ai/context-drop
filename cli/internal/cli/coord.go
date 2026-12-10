@@ -46,10 +46,16 @@ func newStopCommand() *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s, but it is still running after %s\n", r.ID, r.How, o.timeout)
 					failed++
 				default:
-					fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (%s)\n", r.ID, r.How)
+					fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (%s)%s\n", r.ID, r.How, r.CleanupText())
+					if r.WorktreeError != "" {
+						failed++
+					}
 				}
 			}
 			if failed > 0 {
+				if o.removeWorktree {
+					return fmt.Errorf("%d of %d stop or cleanup requests did not complete", failed, len(results))
+				}
 				return fmt.Errorf("%d of %d sessions were not stopped", failed, len(results))
 			}
 			return nil
@@ -57,6 +63,7 @@ func newStopCommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&o.all, "all", false, "stop every live top-level session that matches the filters")
 	cmd.Flags().StringVar(&o.machine, "machine", "", "with --all, stop the agents this machine in the org shares, if it lets this one start agents (setup --allow-start)")
+	cmd.Flags().BoolVar(&o.removeWorktree, "remove-worktree", false, "after stopping, remove its managed worktree (with --force, discard dirty edits)")
 	cmd.Flags().BoolVar(&o.force, "force", false, "also stop sessions that are working or blocked, or your own")
 	cmd.Flags().DurationVar(&o.timeout, "timeout", pool.StopWait, "how long to wait for each session to end")
 	o.filter.register(cmd, "with --all, only stop")
@@ -68,11 +75,12 @@ type stopOptions struct {
 	// targets are sessions on this machine, or org IDs such as laptop/cc-1a2b3c4d for agents on others.
 	targets []string
 	// all stops every top-level session that matches filter instead, here or on machine.
-	all     bool
-	machine string
-	filter  sessionFilter
-	force   bool
-	timeout time.Duration
+	all            bool
+	machine        string
+	filter         sessionFilter
+	removeWorktree bool
+	force          bool
+	timeout        time.Duration
 }
 
 // stopAgents stops sessions on this machine and agents on the org's other machines, waits for them to
@@ -105,7 +113,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 				return nil, fmt.Errorf("--in, --session, --window, and --pane pick sessions on this machine; on %s, narrow --all with --agent", o.machine)
 			}
 			sel := pool.Selector{Machine: o.machine, Kind: strings.ToLower(o.filter.agent)}
-			return stopRemote(ctx, m, pool.StopRequest{Target: sel, Force: o.force, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
+			return stopRemote(ctx, m, pool.StopRequest{Target: sel, Force: o.force, RemoveWorktree: o.removeWorktree, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
 		}
 		fallthrough
 	case o.all:
@@ -140,13 +148,13 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 	// The other machines stop theirs, and wait for them, while this one does.
 	var remote sync.WaitGroup
 	me := selves(ctx, env, idx)
-	waiting := map[int]bool{}
+	waiting := map[int]agents.StopAction{}
 	for i, t := range targets {
 		if t.remote != "" {
 			remote.Add(1)
 			go func() {
 				defer remote.Done()
-				got, err := stopRemote(ctx, m, pool.StopRequest{Target: pool.Selector{ID: t.remote}, Force: o.force, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
+				got, err := stopRemote(ctx, m, pool.StopRequest{Target: pool.Selector{ID: t.remote}, Force: o.force, RemoveWorktree: o.removeWorktree, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
 				switch {
 				case err != nil:
 					results[i] = pool.StopResult{ID: t.remote, Error: pool.AsError(err)}
@@ -159,22 +167,34 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			continue
 		}
 		results[i].ID = t.local.ID
-		how, err := stopOne(ctx, env, t.local, me[t.local.ID], o.force)
+		action, err := stopOne(ctx, env, t.local, me[t.local.ID], o)
 		if err != nil {
 			results[i].Error = pool.AsError(err)
 			continue
 		}
-		results[i].How = how
-		waiting[i] = true
+		results[i].How = action.How
+		waiting[i] = action
 	}
-	// Every local target is stopped first, then they are waited for together.
+	// Issue every local stop before worktree removal or waiting for a process.
 	deadline := time.Now().Add(o.timeout)
+	for i, action := range waiting {
+		if action.Exited {
+			results[i].Stopped = true
+			results[i].FinishWorktree(ctx, env, action, o.removeWorktree, o.force)
+			delete(waiting, i)
+		}
+	}
 	for len(waiting) > 0 {
-		_, _, idx, err := discover(ctx)
+		scan, _, idx, err := discover(ctx)
 		if err == nil {
-			for i := range waiting {
-				if _, err := idx.Resolve(targets[i].local.ID); errors.Is(err, agents.ErrNotFound) {
+			for i, action := range waiting {
+				ended, err := action.Ended(ctx, scan, idx, targets[i].local.ID)
+				if err != nil {
+					results[i].Error = pool.Errorf("failed", "%s, but could not see whether it ended: %v", results[i].How, err)
+					delete(waiting, i)
+				} else if ended {
 					results[i].Stopped = true
+					results[i].FinishWorktree(ctx, env, action, o.removeWorktree, o.force)
 					delete(waiting, i)
 				}
 			}
@@ -199,16 +219,16 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 }
 
 // stopOne applies the guards and stops one session on this machine, returning what it did.
-func stopOne(ctx context.Context, env *agents.Env, s agents.Session, isSelf, force bool) (string, error) {
-	if !force {
+func stopOne(ctx context.Context, env *agents.Env, s agents.Session, isSelf bool, o stopOptions) (agents.StopAction, error) {
+	if !o.force {
 		switch {
 		case isSelf:
-			return "", fmt.Errorf("this may be your own session; pass --force to stop it")
+			return agents.StopAction{}, fmt.Errorf("this may be your own session; pass --force to stop it")
 		case s.Status == agents.StatusWorking || s.Status == agents.StatusBlocked:
-			return "", fmt.Errorf("is %s; pass --force to stop it anyway", s.Status)
+			return agents.StopAction{}, fmt.Errorf("is %s; pass --force to stop it anyway", s.Status)
 		}
 	}
-	return agents.Stop(ctx, env, s)
+	return agents.Stop(ctx, env, s, agents.StopOptions{RemoveWorktree: o.removeWorktree, Force: o.force})
 }
 
 // selfID is the session running this command, or "" when a person runs it.
@@ -230,6 +250,9 @@ func stopRemote(ctx context.Context, m pool.Membership, req pool.StopRequest) ([
 	}
 	out, err := (pool.Client{Membership: m}).Stop(ctx, req)
 	if errors.Is(err, pool.ErrUnsupported) {
+		if req.RemoveWorktree {
+			return nil, fmt.Errorf("the org server cannot stop agents with worktree cleanup: update the server")
+		}
 		return nil, fmt.Errorf("the org's server runs a cdrop that cannot stop agents on other machines: update the server")
 	}
 	if err != nil {
@@ -238,6 +261,10 @@ func stopRemote(ctx context.Context, m pool.Membership, req pool.StopRequest) ([
 	for i, r := range out.Results {
 		if r.Error != nil && r.Error.Code == "unsupported" {
 			machine, _, _ := pool.SplitID(r.ID)
+			if req.RemoveWorktree {
+				out.Results[i].Error = pool.Errorf("unsupported", "%s cannot stop agents with worktree cleanup: update cdrop on %s", machine, machine)
+				continue
+			}
 			out.Results[i].Error = pool.Errorf("unsupported", "%s runs a cdrop that cannot stop agents for another machine: update cdrop on %s", machine, machine)
 		}
 	}

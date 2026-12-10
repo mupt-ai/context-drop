@@ -471,12 +471,13 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		return text, nil, err
 	case "start_agent":
 		var in struct {
-			Machine string `json:"machine"`
-			Harness string `json:"harness"`
-			Cwd     string `json:"cwd"`
-			Name    string `json:"name"`
-			Prompt  string `json:"prompt"`
-			Session string `json:"session"`
+			Machine  string               `json:"machine"`
+			Harness  string               `json:"harness"`
+			Worktree *agents.WorktreeSpec `json:"worktree"`
+			Cwd      string               `json:"cwd"`
+			Name     string               `json:"name"`
+			Prompt   string               `json:"prompt"`
+			Session  string               `json:"session"`
 			// Launcher, LauncherArgs, and Args are as pool.StartOptions has them: a launcher by name and
 			// words for it and for the agent, each passed as written.
 			Launcher     string   `json:"launcher"`
@@ -505,12 +506,15 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		// caller here never writes a command line, only which of the multiplexer's sessions gets the new
 		// window, a launcher by name, and words for it and the agent, which the machine holds to its
 		// owner's say (pool.Shared.Start).
-		opts := pool.StartOptions{Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}
+		opts := pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}
 		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, s.startOrigin(c, asker, in.Machine), pool.StartRequest{
 			Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
 			StartOptions: opts})
 		s.logMessage(c, in.Machine, "start", perr)
 		if perr != nil {
+			if perr.Code == "unsupported" && in.Worktree != nil {
+				return "", nil, fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", in.Machine)
+			}
 			if perr.Code == "unsupported" && pool.StartCall(asker, opts) == pool.CallStartLaunch {
 				return "", nil, fmt.Errorf("%s runs a Context Drop too old to start an agent through a launcher or with arguments, so nothing was started: its owner updates it with `cdrop update`", in.Machine)
 			}
@@ -523,9 +527,9 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			return "", nil, fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", in.Machine, in.Harness, in.Launcher, firstOf(out.ID, "it had not shown up yet"))
 		}
 		if out.ID == "" {
-			return fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out), firstOf(out.Status, "starting")), nil, nil
+			return fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting")), nil, nil
 		}
-		text := "Started " + out.ID + inPlace(out) + launchedBy(kind, in.Launcher, in.LauncherArgs) + "."
+		text := "Started " + out.ID + inPlace(out) + launchedBy(kind, in.Launcher, in.LauncherArgs) + out.Description() + "."
 		if out.Sent {
 			text += " It has the prompt, and what it sends back comes to you as a message."
 		} else {
@@ -550,10 +554,13 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		return sessionsText(in.Machine, out), out, nil
 	case "stop_agent":
 		var in struct {
-			ID    string `json:"id"`
-			Force bool   `json:"force"`
+			ID             string `json:"id"`
+			Force          bool   `json:"force"`
+			RemoveWorktree bool   `json:"remove_worktree"`
 		}
-		_ = json.Unmarshal(args, &in)
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", nil, fmt.Errorf("stop_agent: %w", err)
+		}
 		machine, _, err := splitAgent(in.ID)
 		if err != nil {
 			return "", nil, err
@@ -566,7 +573,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if err != nil {
 			return "", nil, err
 		}
-		raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.CallStop, pool.LocalStop{ID: session, Force: in.Force, Origin: s.startOrigin(c, asker, machine)})
+		raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.StopCall(in.RemoveWorktree), pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: s.startOrigin(c, asker, machine)})
 		s.logMessage(c, id, "stop", perr)
 		if perr != nil {
 			return "", nil, startRefused(perr, asker, machine)
@@ -576,7 +583,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		if !out.Stopped {
 			return fmt.Sprintf("Asked %s to stop (%s), but it was still running when the wait ended.", in.ID, firstOf(out.How, "stop")), nil, nil
 		}
-		return "Stopped " + in.ID + ".", nil, nil
+		return "Stopped " + in.ID + "." + out.CleanupText(), nil, nil
 	case "agent_messages":
 		var in struct {
 			Query string  `json:"query"`

@@ -251,6 +251,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/ask", s.authed(s.handleAsk))
 	mux.HandleFunc("POST /v1/{org}/name", s.authed(s.handleName))
 	mux.HandleFunc("POST /v1/{org}/start", s.authed(s.handleStart))
+	mux.HandleFunc("POST /v1/{org}/start/worktree", s.authed(s.handleStart))
+	mux.HandleFunc("POST /v1/{org}/stop/worktree", s.authed(s.handleStop))
 	mux.HandleFunc("POST /v1/{org}/start/sessions", s.authed(s.handleStartSessions))
 	mux.HandleFunc("POST /v1/{org}/stop", s.authed(s.handleStop))
 	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
@@ -1041,7 +1043,7 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 			id := full
 			// The machine decides, by the list of who may start agents on it.
 			origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
-			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.CallStop, pool.LocalStop{ID: session, Force: in.Force, Timeout: in.Timeout, Origin: origin})
+			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.StopCall(in.RemoveWorktree), pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Timeout: in.Timeout, Origin: origin})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "stop", perr)
 			s.explainUnowned(c.org, machine, perr)
 			var res pool.StopResult
