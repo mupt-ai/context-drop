@@ -30,6 +30,8 @@ type webAgent struct {
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as its Slack bot.
 	Sources []extensions.AgentSource `json:"sources"`
+	// Photo is where the page finds the picture it was given, if any (see photo.go).
+	Photo string `json:"photo,omitempty"`
 }
 
 // webList is what the console's pages are drawn from.
@@ -99,6 +101,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
+	e.registerPhoto(mux, h)
 }
 
 // mayEdit reports whether a person in the console may change a persistent agent: its own person, or for
@@ -127,7 +130,7 @@ func mayMessage(c extensions.WebCaller, a persistent) bool {
 
 func (e *Ext) webAgent(r *http.Request, c extensions.WebCaller, a persistent) webAgent {
 	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
-		Sources: e.host.Sources(r.Context(), c.Org, AgentID(c.Org, a.Name))}
+		Sources: e.host.Sources(r.Context(), c.Org, AgentID(c.Org, a.Name)), Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
 func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {

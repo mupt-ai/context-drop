@@ -103,6 +103,12 @@ type Iconer interface {
 	SetIcon(ctx context.Context, org, app string, image []byte) error
 }
 
+// AgentIconer is an Iconer that changes the icon of one agent's own app alone: app must be agent's (its ID)
+// when the provider is asked, or the error has the code "not_found".
+type AgentIconer interface {
+	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
+}
+
 // Source is an extension a persistent agent hears people through and answers them on, such as Slack. It
 // gives the agent an app of its own there, something people reach the one agent through apart from the
 // org's own app, and knows the places the agent can be given by the names people call them.
@@ -457,6 +463,16 @@ type Host interface {
 	// MachinePhoto is a public address of the photo a machine in the org shows, for a service outside
 	// the console to show beside its agents, such as Slack. It is "" when the machine shows no photo.
 	MachinePhoto(org, machine string) string
+	// AgentPhoto is where the console finds a persistent agent's picture, "" when it has none. Each
+	// picture is one instance's of the agent called name, a mark it was given when made that never
+	// changes, so one made again under the name has none of the first one's. SetAgentPhoto keeps a
+	// picture, PNG or JPEG bytes, drawn again, and says where it is now; RemoveAgentPhoto drops it.
+	AgentPhoto(org, name, instance string) string
+	SetAgentPhoto(org, name, instance string, image []byte) (string, error)
+	RemoveAgentPhoto(org, name, instance string) error
+	// AgentPhotoTo gives the app of the agent's own called app (its ID) at the source named kind the
+	// agent's picture, through the source (AgentIconer). agent is the agent's ID at the source.
+	AgentPhotoTo(ctx context.Context, kind, org, name, instance, agent, app string) error
 	// Front returns the front agent for what a person said to the org's app itself, when no other agent
 	// is waiting on them; ok is false when there is none. AsApp reports whether an agent speaks as the
 	// app, as a front agent does.

@@ -23,6 +23,7 @@ type consoleAgent struct {
 	CanRemove  bool                     `json:"can_remove"`
 	CanMessage bool                     `json:"can_message"`
 	Sources    []extensions.AgentSource `json:"sources"`
+	Photo      string                   `json:"photo"`
 }
 
 // staffedLab is the lab with Slack and persistent agents on its server, a machine of Ada's and one of
