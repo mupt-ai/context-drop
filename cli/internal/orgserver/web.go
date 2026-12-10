@@ -954,12 +954,27 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	// A machine that predates ReadOptions.Tools sends every call. The console shows a compaction as a
-	// marker, so its summary, often tens of kilobytes, stays on the machine.
+	// marker, so its summary, often tens of kilobytes, stays on the machine, and a tool call as a line cut
+	// at the edge, so a file an agent wrote whole is not sent with it.
 	res.Entries = pool.CollapseTools(res.Entries, pool.ToolsShown)
 	for i := range res.Entries {
-		res.Entries[i].Summary = ""
+		e := &res.Entries[i]
+		e.Summary = ""
+		e.Input, e.Result = toolLine(e.Input), toolLine(e.Result)
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// toolShown is how much of a tool call's input or result the console is sent: more than a line shows, for
+// the tooltip that has the rest.
+const toolShown = 400
+
+// toolLine is a tool call's input or result as the console is sent it.
+func toolLine(s string) string {
+	if c := clip(s, toolShown); c != s {
+		return c + "…"
+	}
+	return s
 }
 
 // handleWebInvite makes an invite for machines, as `cdrop invite` does.

@@ -36,11 +36,16 @@ type runner struct {
 	since   time.Time // when this server took the persistent agent
 	active  time.Time // when it last started or finished a message, or was read
 	failed  string
+
+	// reading is held by the one read of the conversation being made, and heard is what the last one found
+	// (see transcript): only the holder of reading uses heard.
+	reading chan struct{}
+	heard   *heard
 }
 
 func (e *Ext) newRunner(ctx context.Context, org, name, session string) *runner {
 	ctx, cancel := context.WithCancel(ctx)
-	r := &runner{e: e, org: org, name: name, session: session, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	r := &runner{e: e, org: org, name: name, session: session, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), reading: make(chan struct{}, 1)}
 	go r.run(ctx)
 	return r
 }
@@ -130,6 +135,7 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 	r.queue = slices.Clone(st.Pending)
 	r.mu.Unlock()
 	log.Info("persistent agent up", "agent", r.id(), "waiting", len(st.Pending))
+	go r.warm(ctx)
 	defer func() {
 		r.mu.Lock()
 		r.hosting, r.queue, r.busy = false, nil, false
@@ -168,6 +174,7 @@ func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
 		if ctx.Err() != nil {
 			return
 		}
+		go r.warm(ctx)
 	}
 }
 

@@ -474,6 +474,14 @@ func (s *Store) LogEntries(name, org string, from int64) ([]extensions.Entry, er
 	return out, rows.Err()
 }
 
+// LogHead returns the place of a log's last entry, or 0 when it has none. It reads the key alone, never an
+// entry's data.
+func (s *Store) LogHead(name, org string) (int64, error) {
+	var seq int64
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM extension_log WHERE name = ? AND org = ?`, name, org).Scan(&seq)
+	return seq, err
+}
+
 // TrimLog deletes a log's entries before a place.
 func (s *Store) TrimLog(name, org string, before int64) error {
 	return s.exec(`DELETE FROM extension_log WHERE name = ? AND org = ? AND seq < ?`, name, org, before)

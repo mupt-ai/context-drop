@@ -268,6 +268,7 @@ func (h host) Append(name, org string, e extensions.Entry) error {
 func (h host) Entries(name, org string, from int64) ([]extensions.Entry, error) {
 	return h.s.store.LogEntries(name, org, from)
 }
+func (h host) Head(name, org string) (int64, error)         { return h.s.store.LogHead(name, org) }
 func (h host) Trim(name, org string, before int64) error    { return h.s.store.TrimLog(name, org, before) }
 func (h host) Release(name, key, org string) error          { return h.s.store.ReleaseKey(name, key, org) }
 func (h host) Owner(name, key string) (string, bool, error) { return h.s.store.KeyOwner(name, key) }
