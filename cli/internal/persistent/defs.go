@@ -47,8 +47,9 @@ var toolDefs = map[string]toolSpec{
 		Schema: object([]string{"channel"}, map[string]any{"channel": text("A channel ID, #channel, or @person for the app's DM with them"), "thread": thread,
 			"limit": number("How many messages, newest kept (default 30)")})},
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +
-		"blocked, offline), when it was last active, its folder, and its name.",
-		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it")})},
+		"blocked, offline), when it was last active, its folder, its name, and who started it when known.",
+		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it"),
+			"started_by": text("Only descendants of me, a current persistent agent name (agent-NAME), an exact agent ID, or a machine name")})},
 	"list_machines": {Name: "list_machines", Description: "List the machines you were given: whether they are online, how many shared agents are running, " +
 		"and whether and where you can use start_agent, with each start folder's origin repo when known.", Schema: object(nil, map[string]any{})},
 	"peek_pane": {Name: "peek_pane", Description: "Read the last lines of a coding agent's terminal to see a startup error or an interactive prompt.",

@@ -330,11 +330,12 @@ const agentID = "agent ID from list_agents, like laptop/cc-1a2b3c4d or agent-ops
 
 var orgTools = []map[string]any{
 	{"name": "list_agents", "title": "List Agents", "annotations": reads,
-		"description": "List the coding agents running on the org's machines right now: each one's ID, harness, status (working, idle, blocked, or offline), when it was last active, the folder it works in, and its name. Start here.",
+		"description": "List the coding agents running on the org's machines right now: each one's ID, harness, status (working, idle, blocked, or offline), when it was last active, its folder, its name, and who started it when known. Start here.",
 		"inputSchema": object(map[string]any{
-			"machine": prop("string", "only agents on this machine"),
-			"cwd":     prop("string", "only agents working in this folder or below it"),
-			"kind":    prop("string", "only this harness: claude, codex, pi, opencode, muse, or agy")})},
+			"started_by": prop("string", "only descendants of this agent ID, current agent-NAME, or machine name (me for the calling persistent agent)"),
+			"machine":    prop("string", "only agents on this machine"),
+			"cwd":        prop("string", "only agents working in this folder or below it"),
+			"kind":       prop("string", "only this harness: claude, codex, pi, opencode, muse, or agy")})},
 	{"name": "ask_agent", "title": "Ask About an Agent", "annotations": reads,
 		"description": "Ask a question about one agent and get the answer from its transcript: what it is working on, what it decided, whether it is stuck. The agent is not interrupted and never sees the question. This is the quickest way to find out what an agent is doing. It can take a minute.",
 		"inputSchema": object(map[string]any{
@@ -398,10 +399,26 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 	}
 	switch name {
 	case "list_agents":
-		var sel pool.Selector
-		_ = json.Unmarshal(args, &sel)
-		sel.ID, sel.All = "", false
-		text, shown := s.listAgents(c.Org, sel, reads)
+		var in struct {
+			pool.Selector
+			StartedBy string `json:"started_by"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", nil, err
+		}
+		in.ID, in.All = "", false
+		if in.StartedBy == "me" {
+			if !pool.IsPersistentID(c.ReplyTo) {
+				return "", nil, fmt.Errorf("started_by 'me' requires a calling persistent agent")
+			}
+			in.StartedBy = c.ReplyTo
+		}
+		snapshot := s.agents(c.Org)
+		f, err := s.listFleet(c.Org, snapshot, reads, c.ReplyTo, in.StartedBy)
+		if err != nil {
+			return "", nil, err
+		}
+		text, shown := listAgents(c.Org, snapshot, in.Selector, reads, f)
 		return text, map[string]any{"agents": shown}, nil
 	case "list_machines":
 		if c.persistent() == "" {
@@ -813,28 +830,30 @@ func startFolderText(path string, details map[string]pool.FolderInfo) string {
 // listAgents says what is running in an org, a line for each agent, the most recently active first
 // and each main agent followed by the agents it started. Only agents on machines reads admits are
 // listed. It also returns the agents it listed.
-func (s *Server) listAgents(org string, sel pool.Selector, reads func(machine string) bool) (string, []pool.Agent) {
+func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func(machine string) bool, f fleet) (string, []pool.Listed) {
 	var lines []string
-	shown := []pool.Agent{}
-	mains, working, blocked := 0, 0, 0
-	for _, a := range s.agents(org) {
-		if !sel.Matches(a) || !reads(a.Machine) {
+	shown := []pool.Listed{}
+	type counts struct{ total, working, blocked int }
+	var mains, subs counts
+	for _, a := range snapshot {
+		if !sel.Matches(a) || !reads(a.Machine) || (f.members != nil && !f.members[a.ID]) {
 			continue
 		}
 		main := a.Role == pool.RoleMain
+		group := &mains
 		if !main {
 			// A finished subagent would bury the sessions people ask about.
 			if t, err := time.Parse(time.RFC3339Nano, a.LastActive); err != nil || time.Since(t) > subagentShown {
 				continue
 			}
-		} else {
-			mains++
-			switch a.Status {
-			case "working":
-				working++
-			case "blocked":
-				blocked++
-			}
+			group = &subs
+		}
+		group.total++
+		switch a.Status {
+		case agents.StatusWorking:
+			group.working++
+		case agents.StatusBlocked:
+			group.blocked++
 		}
 		parts := []string{a.Address(), a.Kind, a.Status}
 		for _, part := range []string{since(a.LastActive), a.Cwd, strings.Join(strings.Fields(firstOf(a.AgentType, a.Name)), " ")} {
@@ -842,24 +861,31 @@ func (s *Server) listAgents(org string, sel pool.Selector, reads func(machine st
 				parts = append(parts, part)
 			}
 		}
+		row := pool.Listed{Agent: a, StartedBy: f.direct[a.ID]}
+		if label := row.StarterLabel(); label != "" {
+			parts = append(parts, "started by "+label)
+		}
 		line := strings.Join(parts, " · ")
 		if !main {
 			line = "  └ " + line
 		}
 		lines = append(lines, line)
-		shown = append(shown, a)
+		shown = append(shown, row)
 	}
 	if len(lines) == 0 {
-		if !sel.IsZero() {
+		if !sel.IsZero() || f.members != nil {
 			return "No agent in " + org + " matches.", shown
 		}
 		return "No agents are running in " + org + " right now.", shown
 	}
-	head := fmt.Sprintf("%d agents in %s", mains, org)
-	if mains == 1 {
-		head = "1 agent in " + org
+	summary, noun := mains, "agent"
+	if mains.total == 0 {
+		summary, noun = subs, "subagent"
 	}
-	return fmt.Sprintf("%s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name.\n\n%s", head, working, blocked, strings.Join(lines, "\n")), shown
+	if summary.total != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s in %s (%d working, %d blocked). Each line: ID · harness · status · last active · folder · name · started by (when known).\n\n%s", summary.total, noun, org, summary.working, summary.blocked, strings.Join(lines, "\n")), shown
 }
 
 func firstOf(values ...string) string {

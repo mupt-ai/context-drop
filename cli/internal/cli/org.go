@@ -563,7 +563,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	if errors.Is(err, pool.ErrUnsupported) {
 		var shared []pool.Agent
 		if shared, err = client.List(cmd.Context(), q.Selector); err == nil {
-			page = q.Page(shared, m.Machine)
+			page = q.Page(pool.WithHere(shared, q.Selector, m.Machine, q.Here))
 		}
 	}
 	if err != nil {
@@ -594,6 +594,10 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 	header := "ID\tAGENT\tSTATUS\tACTIVE\tCWD\tNAME\tWHERE"
+	hasStarter := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.StartedBy != "" })
+	if hasStarter {
+		header += "\tSTARTED BY"
+	}
 	if hereOnly > 0 {
 		header += "\tNETWORK"
 	}
@@ -610,6 +614,9 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 		}
 		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", id, a.Kind, a.Status, ago(active), cwd,
 			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), firstNonEmptyString(a.LocationLabel, "-"))
+		if hasStarter {
+			row += "\t" + a.StarterLabel()
+		}
 		if hereOnly > 0 {
 			row += "\t" + map[bool]string{false: "org", true: "here only"}[a.HereOnly]
 		}
