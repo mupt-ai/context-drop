@@ -34,6 +34,9 @@ type CLIConfig struct {
 	// SetupDone records that `cdrop setup` finished, even if every
 	// answer kept a default, so it is not offered again.
 	SetupDone bool
+	// NoAutoUpdate stops the daemon installing new releases of cdrop as they come out: the file's
+	// auto_update = false. CONTEXT_DROP_AUTO_UPDATE overrides it, read by the daemon, not here.
+	NoAutoUpdate bool
 }
 
 // LaunchCommandFor is the command line that starts agents of kind here: its own
@@ -109,6 +112,7 @@ type configFile struct {
 	LaunchCommand  *string           `toml:"launch_command"`
 	LaunchCommands map[string]string `toml:"launch_commands"`
 	SetupDone      *bool             `toml:"setup_done"`
+	AutoUpdate     *bool             `toml:"auto_update"`
 }
 
 func loadCLIConfigFile(path string, cfg *CLIConfig) error {
@@ -140,6 +144,9 @@ func loadCLIConfigFile(path string, cfg *CLIConfig) error {
 	}
 	if f.SetupDone != nil {
 		cfg.SetupDone = *f.SetupDone
+	}
+	if f.AutoUpdate != nil {
+		cfg.NoAutoUpdate = !*f.AutoUpdate
 	}
 	for kind, command := range f.LaunchCommands {
 		if strings.TrimSpace(command) == "" {
@@ -175,6 +182,11 @@ func SaveCLIConfig(cfg CLIConfig) error {
 		}
 		commands[kind] = command
 	}
+	// Written only when off, so a file stays as it was until someone turns updates off.
+	var autoUpdate *bool
+	if cfg.NoAutoUpdate {
+		autoUpdate = new(bool)
+	}
 	saved := struct {
 		Endpoint       string            `toml:"endpoint"`
 		UploadToken    string            `toml:"upload_token"`
@@ -183,8 +195,9 @@ func SaveCLIConfig(cfg CLIConfig) error {
 		LaunchIn       string            `toml:"launch_in,omitempty"`
 		LaunchCommand  string            `toml:"launch_command,omitempty"`
 		SetupDone      bool              `toml:"setup_done,omitempty"`
+		AutoUpdate     *bool             `toml:"auto_update,omitempty"`
 		LaunchCommands map[string]string `toml:"launch_commands,omitempty"`
-	}{cfg.Endpoint, cfg.UploadToken, cfg.DefaultTTL.String(), cfg.Clipboard, cfg.LaunchIn, cfg.LaunchCommand, cfg.SetupDone, commands}
+	}{cfg.Endpoint, cfg.UploadToken, cfg.DefaultTTL.String(), cfg.Clipboard, cfg.LaunchIn, cfg.LaunchCommand, cfg.SetupDone, autoUpdate, commands}
 	var buf bytes.Buffer
 	enc := toml.NewEncoder(&buf)
 	enc.Indent = ""

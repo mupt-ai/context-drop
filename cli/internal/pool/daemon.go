@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -30,6 +31,9 @@ type Daemon struct {
 	// list is sent at once, an unchanged one every Heartbeat (default 30s).
 	ScanEvery time.Duration
 	Heartbeat time.Duration
+	// Answering, when set, counts the calls being answered, so whoever runs the daemon can restart it
+	// between them.
+	Answering *atomic.Int64
 }
 
 // ErrRevoked means the server no longer accepts this machine's credential: it left or was removed.
@@ -124,7 +128,15 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 			return true, err
 		}
 		if f.Type == "call" {
-			go d.answer(ctx, conn, f)
+			if d.Answering != nil {
+				d.Answering.Add(1)
+			}
+			go func() {
+				if d.Answering != nil {
+					defer d.Answering.Add(-1)
+				}
+				d.answer(ctx, conn, f)
+			}()
 		}
 	}
 }

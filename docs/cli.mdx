@@ -460,6 +460,7 @@ Install the Pi extension at `~/.pi/agent/extensions/context-drop.ts` (or under `
 ### Environment
 
 - `CONTEXT_DROP_HOME` relocates `~/.context-drop`.
+- `CONTEXT_DROP_AUTO_UPDATE=0` stops the daemon updating cdrop by itself ([automatic updates](#automatic-updates)).
 - `CONTEXT_DROP_<AGENT>_BIN` overrides an executable, e.g. `CONTEXT_DROP_CODEX_BIN`, `CONTEXT_DROP_OPENCODE_BIN`, `CONTEXT_DROP_TMUX_BIN`, `CONTEXT_DROP_HERDR_BIN`, `CONTEXT_DROP_REX_BIN`. Rex is otherwise found through `REX_BIN_DIR`, `PATH`, or the Rex app bundle.
 - `CONTEXT_DROP_LAUNCH_IN` and `CONTEXT_DROP_LAUNCH_COMMAND` set `launch_in` and `launch_command` ([the launch command](#the-launch-command)). `launch_in` is `tmux`, `herdr`, `rex`, `desktop`, `t3-code`, or `conductor`.
 - `CODEX_HOME` and `PI_CODING_AGENT_DIR` are honoured.
@@ -499,7 +500,7 @@ Agent sessions that are already running keep what they loaded until they restart
 
 ## `cdrop update [--check] [--version V]`
 
-Download the latest release (or `--version V`, older ones included), check its checksum, replace this binary with it, and restart the daemon's service onto it. `--check` only prints the current and available versions. A binary built from source reports version `dev` and needs `--version`.
+Download the latest release (or `--version V`, older ones included), check its checksum, replace this binary with it, and restart the daemon's service onto it. `--check` only prints the current and available versions, and whether automatic updates are on. A binary built from source reports version `dev` and needs `--version`.
 
 **An install from before the rename** is a file named `context-drop`. `update` puts the new release beside it as `cdrop` and turns `context-drop` into a link to it, the same end state as the installer, each step by a rename, so `context-drop` runs a whole binary at every moment. If `context-drop` cannot be made a link, `cdrop` is put back as it was, and the next `update` tries again. A `cdrop` there that is another program is left as it is, and `context-drop` is updated where it is. An up-to-date `context-drop` gets its `cdrop` name the same way. The service and the harness configs keep naming `context-drop`, which works through the link; `update` says to run `cdrop setup`, which points them at `cdrop`.
 
@@ -512,6 +513,15 @@ curl -fsSL https://contextdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DI
 ```
 
 Where a `cdrop` beside an old `context-drop` is another program, which the installer would replace, it prints `sudo /usr/local/bin/context-drop update --version V` instead, which updates `context-drop` where it is, then `context-drop setup` restarts the daemon.
+
+### Automatic updates
+
+The daemon does this by itself, so nobody has to run `update` on every release. A few minutes after it starts, and about every six hours after that, it looks for a newer release. When there is one, it downloads it, checks its checksum, runs the new binary's `cdrop version` beside the old one to see that it starts and is that release, and only then renames it over the old binary. Once it is answering no call from the org (or after 30 minutes), it runs the new binary in its own place, with the same arguments and environment, so it keeps its flags and its process ID; if that fails it exits, and launchd or systemd starts it again from the new binary. Agent sessions keep the MCP server they started with until they restart.
+
+- It never installs an older release, or the one it runs.
+- It leaves alone a binary built from source (`dev`), one a package manager installed (Homebrew, Nix, Snap, asdf, mise, or one in `/usr/bin`), and one in a folder this user cannot write to, such as a `/usr/local/bin` the installer filled with `sudo`. It says why in its log once when it starts; `update` still works there as above.
+- A check that fails (no network, a bad checksum, a binary that does not start) changes nothing, and is tried again within 15 minutes, then 30, doubling up to a day. The schedule is kept in `~/.context-drop/auto-update.json`, so a daemon that restarts does not check again at once.
+- `cdrop update --auto off` turns it off (`auto_update = false` in `~/.context-drop/config.toml`), and `--auto on` back on. The daemon reads it before every check, so neither needs a restart. `CONTEXT_DROP_AUTO_UPDATE=0` (or `false`, `off`, `no`) turns it off whatever the file says, and `1` turns it on; `cdrop setup` passes it on to the daemon's service.
 
 ## `cdrop version`, `cdrop --version`
 
