@@ -3,7 +3,11 @@
 //   import { mod, z } from "@contextdrop/mod"
 //   export default mod({ name, description, input, can, run(input, cd) { ... } })
 
-export type Capability = "list" | "read" | "send" | "call" | "kv" | "slack" | "linear" | "github:read" | "github:write"
+export type Capability = "list" | "read" | "send" | "call" | "kv" | (string & {})
+
+export type ExtensionClient = {
+  call<T = Record<string, unknown>>(method: string, input?: Record<string, unknown>): Promise<T>
+}
 
 export type SlackMessage = {
   ts: string
@@ -29,6 +33,9 @@ export type ContextDrop = {
   // "#channel", "@person", or "slack:CHANNEL/TS" posts to Slack (needs "slack" in can); "linear:ENG-123"
   // comments on a Linear issue (needs "linear" in can).
   send(target: string | Record<string, unknown>, text: string): Promise<Record<string, unknown>>
+  // Call any extension registered on the org server: POST /v1/{org}/ext/{name}/{method}.
+  ext(name: string): ExtensionClient
+  // Thin aliases over cd.ext("slack"), cd.ext("github"), and cd.ext("linear").
   // The org's Slack workspace, with the app's bot token (needs "slack" in can).
   slack: {
     // Any allowed Web API method: chat.*, conversations.*, reactions.*, pins.*, bookmarks.*, users.info, ...

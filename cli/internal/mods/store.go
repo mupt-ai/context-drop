@@ -242,14 +242,17 @@ func (s *Store) Usage(org string) (map[string]Usage, error) {
 // kvLimit bounds one mod's key-value data.
 const kvLimit = 10 << 20
 
-// DeleteOrg removes every mod an org has, and their key-value data, as part of deleting the org.
-func (s *Store) DeleteOrg(tx *db.Tx, org string) error {
-	for _, table := range []string{"mods", "mod_kv", "mod_calls", "mod_versions"} {
-		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
-			return err
+// DeleteOrg removes every mod an org has, and their key-value data, versions, and call counts.
+// It is idempotent: deleting an org with no mods succeeds.
+func (s *Store) DeleteOrg(ctx context.Context, org string) error {
+	return s.db.InTx(ctx, func(tx *db.Tx) error {
+		for _, table := range []string{"mods", "mod_kv", "mod_calls", "mod_versions"} {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE org = ?`, org); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // KV runs one key-value operation on a mod's own store. For cas, expected nil means "absent".

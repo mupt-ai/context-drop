@@ -12,17 +12,18 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // withMods turns mods on for the org's server; mods need Deno.
-func withMods(t *testing.T) *org {
+func withMods(t *testing.T, exts ...extensions.Extension) *org {
 	t.Helper()
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("deno is not installed")
 	}
-	o := newOrg(t)
+	o := newOrg(t, exts...)
 	o.runMods()
 	return o
 }
@@ -38,8 +39,11 @@ func (o *org) runMods() {
 	if err != nil {
 		o.t.Fatal(err)
 	}
-	o.server.Mods = mods.NewService(ms, rt, o.srv.URL, nil)
-	o.server.Mods.Timeout = 20 * time.Second
+	const secret = "test-mods-secret"
+	o.server.ModsSecret = secret
+	svc := mods.NewService(ms, rt, o.srv.URL, secret, nil)
+	svc.Timeout = 20 * time.Second
+	o.server.Mods = svc
 }
 
 func deploy(t *testing.T, c pool.Client, source string) (mods.Summary, error) {
@@ -208,11 +212,11 @@ func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 		t.Skip("deno is not installed")
 	}
 	l.runMods()
-	meta, err := l.server.Mods.Describe(context.Background(), stuckMod)
+	meta, err := l.server.Mods.Describe(context.Background(), stuckMod, l.server.modCapabilities())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.server.Mods.Deploy("lab", "laptop", stuckMod, meta); err != nil {
+	if _, err := l.server.Mods.Put(context.Background(), "lab", "laptop", stuckMod, meta); err != nil {
 		t.Fatal(err)
 	}
 	var member, owner page

@@ -252,6 +252,8 @@ type ServerConfig struct {
 	Deno string
 	// ModsDir holds deployed mods, their key-value data, and secrets.
 	ModsDir string
+	// ModsSecret signs stateless cdx_ mod tokens (and authenticates calls to the mods service).
+	ModsSecret string
 	// TokenKey seals the tokens extensions store, such as Slack bot tokens and Linear API keys.
 	// Without it, Slack and Linear are off.
 	TokenKey string
@@ -341,6 +343,7 @@ func LoadServerConfig() (ServerConfig, error) {
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
 		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
+		ModsSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_SECRET")),
 
 		AgentsKey:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_KEY")),
 		AgentsProvider: strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_PROVIDER")),

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
@@ -252,6 +253,24 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
 	hops := cfg.ProxyHops
 	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, hops) }
+	s.PublicURL = cfg.BaseURL
+	s.ConsoleURL = cfg.ConsoleURL
+	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
+	if s.Logins, err = logins(cfg); err != nil {
+		return nil, err
+	}
+	key := cfg.TokenKey
+	if key == "" && cfg.Database == "" && backup == nil {
+		// One server on its own disk: keep the key beside the database, so Slack and Linear work with no setup.
+		if key, err = loadOrCreateKey(filepath.Join(filepath.Dir(path), "token.key")); err != nil {
+			return nil, err
+		}
+	}
+	modsSecret, err := deriveModsSecret(cfg.ModsSecret, key)
+	if err != nil {
+		return nil, err
+	}
+	s.ModsSecret = modsSecret
 	if rt, err := mods.NewRuntime(cfg.Deno); err != nil {
 		slog.Warn("mods are off", "err", err)
 	} else {
@@ -268,20 +287,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		} else if n > 0 {
 			slog.Info("imported mods from disk", "count", n, "dir", dir)
 		}
-		s.Mods = mods.NewService(ms, rt, loopback(cfg.Addr), nil)
-	}
-	s.PublicURL = cfg.BaseURL
-	s.ConsoleURL = cfg.ConsoleURL
-	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
-	if s.Logins, err = logins(cfg); err != nil {
-		return nil, err
-	}
-	key := cfg.TokenKey
-	if key == "" && cfg.Database == "" && backup == nil {
-		// One server on its own disk: keep the key beside the database, so Slack and Linear work with no setup.
-		if key, err = loadOrCreateKey(filepath.Join(filepath.Dir(path), "token.key")); err != nil {
-			return nil, err
-		}
+		s.Mods = mods.NewService(ms, rt, loopback(cfg.Addr), modsSecret, nil)
 	}
 	app := github.App{Slug: cfg.GitHubSlug, ClientID: cfg.GitHubAppClientID, ClientSecret: cfg.GitHubAppClientSecret, PrivateKey: cfg.GitHubPrivateKey}
 	if err := app.Validate(); err != nil {
@@ -344,6 +350,24 @@ func logins(cfg config.ServerConfig) ([]*orgserver.Login, error) {
 		out = append(out, orgserver.GoogleLogin(cfg.GoogleClientID, cfg.GoogleClientSecret))
 	}
 	return out, nil
+}
+
+// deriveModsSecret picks the HMAC secret for signed mod tokens: explicit CONTEXT_DROP_MODS_SECRET
+// first, else derived from TokenKey (so multi-replica monolith deployments agree without new env),
+// else an ephemeral random secret for a single in-process server.
+func deriveModsSecret(explicit, tokenKey string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	if tokenKey != "" {
+		sum := sha256.Sum256([]byte("context-drop-mods-token:" + tokenKey))
+		return hex.EncodeToString(sum[:]), nil
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 // loadOrCreateKey reads the token key at path, making a random one the first time.

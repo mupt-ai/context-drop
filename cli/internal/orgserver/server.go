@@ -34,7 +34,9 @@ type Server struct {
 	// CallTimeout bounds one relayed call to a machine (default 60s).
 	CallTimeout time.Duration
 	// Mods runs the org's mods; nil turns mods off.
-	Mods *mods.Service
+	Mods mods.ModsClient
+	// ModsSecret verifies stateless HMAC-signed cdx_ tokens minted by the mods service.
+	ModsSecret string
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
 	Extensions []extensions.Extension
 	// Model is the server's small language model, which names agents for their machines; nil leaves
@@ -261,6 +263,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
+	mux.HandleFunc("POST /v1/{org}/ext/{name}/{method}", s.authed(s.handleExt))
 	mux.HandleFunc("POST /v1/{org}/kv", s.authed(s.handleKV))
 	s.registerWeb(mux)
 	s.registerLogin(mux)
@@ -404,8 +407,8 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 			h(w, r, caller{org: k.org, machine: k.name, host: hash(tok)})
 			return
 		}
-		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil {
-			if g, ok := s.Mods.Grant(tok); ok && g.Org == r.PathValue("org") {
+		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil && s.ModsSecret != "" {
+			if g, ok := mods.VerifyGrant(s.ModsSecret, tok, time.Now()); ok && g.Org == r.PathValue("org") {
 				h(w, r, caller{org: g.Org, mod: &g})
 				return
 			}
@@ -1295,11 +1298,44 @@ func modError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusInternalServerError, "failed", err.Error())
 }
 
+// modCapabilities returns the full set of capabilities a mod may request on this server:
+// core capabilities plus every capability supplied by the registered extensions.
+func (s *Server) modCapabilities() []string {
+	out := slices.Clone(mods.CoreCapabilities)
+	for _, e := range s.Extensions {
+		if cap, ok := e.(extensions.Capable); ok {
+			for _, c := range cap.Capabilities() {
+				if !slices.Contains(out, c) {
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// handleExt dispatches generic extension calls: POST /v1/{org}/ext/{name}/{method}.
+func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
+	name := r.PathValue("name")
+	method := r.PathValue("method")
+	for _, e := range s.Extensions {
+		if e.Name() != name {
+			continue
+		}
+		if mh, ok := e.(extensions.MethodHandler); ok && mh.HandleMethod(w, r, c.ext(), method) {
+			return
+		}
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
+		return
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
+}
+
 func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {
 	if !s.modsOn(w) || !machinesOnly(w, c) {
 		return
 	}
-	list, err := s.Mods.List(c.org)
+	list, err := s.Mods.List(r.Context(), c.org)
 	if err != nil {
 		modError(w, err)
 		return
@@ -1318,7 +1354,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := s.Mods.Describe(r.Context(), in.Source)
+	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilities())
 	if err != nil {
 		modError(w, err)
 		return
@@ -1331,7 +1367,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if in.Agent != "" {
 		author = c.machine + "/" + in.Agent
 	}
-	res, err := s.Mods.Deploy(c.org, author, in.Source, meta)
+	res, err := s.Mods.Put(r.Context(), c.org, author, in.Source, meta)
 	if err != nil {
 		modError(w, err)
 		return
@@ -1378,12 +1414,25 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 // allowLongWrite lets a response wait for a mod to finish: the HTTP server's
 // write timeout is far shorter than a mod's time limit.
 func (s *Server) allowLongWrite(w http.ResponseWriter) {
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.Mods.Timeout + time.Minute))
+	timeout := mods.DefaultTimeout
+	if t, ok := s.Mods.(interface{ CallTimeout() time.Duration }); ok && t.CallTimeout() > 0 {
+		timeout = t.CallTimeout()
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + time.Minute))
+}
+
+type kvClient interface {
+	KV(g mods.Grant, op, key string, value, expected json.RawMessage) (json.RawMessage, bool, error)
 }
 
 // handleKV is a running mod's own key-value store.
 func (s *Server) handleKV(w http.ResponseWriter, r *http.Request, c caller) {
 	if !s.modsOn(w) {
+		return
+	}
+	kv, ok := s.Mods.(kvClient)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "unsupported", "kv is served by the mods service")
 		return
 	}
 	if c.mod == nil {
@@ -1402,7 +1451,7 @@ func (s *Server) handleKV(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &in) {
 		return
 	}
-	value, written, err := s.Mods.KV(*c.mod, in.Op, in.Key, in.Value, in.Expected)
+	value, written, err := kv.KV(*c.mod, in.Op, in.Key, in.Value, in.Expected)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return

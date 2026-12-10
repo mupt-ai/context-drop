@@ -2,8 +2,6 @@ package mods
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,14 +9,13 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
-
-	"contextdrop.dev/context-drop/internal/db"
 )
 
-// Capabilities a mod may list in `can`.
-var capabilities = []string{"list", "read", "send", "call", "kv", "slack", "linear", "github:read", "github:write"}
+// CoreCapabilities are the built-in capabilities any org server supports.
+// Extension capabilities (such as slack, linear, github:read, github:write) are supplied by the
+// org server's extension registry at deploy time.
+var CoreCapabilities = []string{"list", "read", "send", "call", "kv"}
 
 // Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
 // built-in command always wins over a mod, so a mod by one of these names could never be run by it.
@@ -45,31 +42,35 @@ type Grant struct {
 	Depth         int
 }
 
-type token struct {
-	Grant
-	expires time.Time
-}
-
-// Service deploys, lists, and runs an org's mods.
+// Service deploys, lists, and runs an org's mods. It is the local implementation of ModsClient.
 type Service struct {
 	store *Store
 	rt    *Runtime
 	log   *slog.Logger
-	// APIBase is the URL mods use to call back into this server, e.g. http://127.0.0.1:8080.
+	// APIBase is the URL mods use to call back into the org server, e.g. http://127.0.0.1:8080.
 	APIBase string
+	// Secret signs stateless cdx_ mod tokens with HMAC-SHA256.
+	Secret string
 	// Timeout bounds one call (default 15 minutes).
 	Timeout time.Duration
-
-	mu     sync.Mutex
-	tokens map[string]token
 }
 
-// NewService runs mods from store with rt.
-func NewService(store *Store, rt *Runtime, apiBase string, log *slog.Logger) *Service {
+var _ ModsClient = (*Service)(nil)
+
+// NewService runs mods from store with rt, signing mod callback tokens with secret.
+func NewService(store *Store, rt *Runtime, apiBase, secret string, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{store: store, rt: rt, log: log, APIBase: apiBase, Timeout: 15 * time.Minute, tokens: map[string]token{}}
+	return &Service{store: store, rt: rt, log: log, APIBase: apiBase, Secret: secret, Timeout: DefaultTimeout}
+}
+
+// CallTimeout returns the configured per-call timeout.
+func (s *Service) CallTimeout() time.Duration {
+	if s.Timeout > 0 {
+		return s.Timeout
+	}
+	return DefaultTimeout
 }
 
 // Error is a failure with a code the API returns as is.
@@ -81,28 +82,28 @@ func errf(code, format string, args ...any) error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// check validates a mod's metadata.
-func check(m Meta) error {
+// Check validates a mod's metadata against allowed capabilities. When allowed is nil, only
+// CoreCapabilities are permitted.
+func Check(m Meta, allowed []string) error {
 	if !ValidName(m.Name) {
 		return errf("bad_request", "mod name %q: use lowercase letters, digits, and dashes, starting with a letter", m.Name)
 	}
 	if slices.Contains(Reserved, m.Name) {
 		return errf("bad_request", "a mod can't be called %s: `cdrop %s` starts that agent. Give it another name.", m.Name, m.Name)
 	}
+	if allowed == nil {
+		allowed = CoreCapabilities
+	}
 	for _, c := range m.Can {
-		known := false
-		for _, k := range capabilities {
-			known = known || c == k
-		}
-		if !known {
-			return errf("bad_request", "unknown capability %q (use %s)", c, strings.Join(capabilities, ", "))
+		if !slices.Contains(allowed, c) {
+			return errf("bad_request", "unknown capability %q (use %s)", c, strings.Join(allowed, ", "))
 		}
 	}
 	return nil
 }
 
 // Describe checks a mod's source and returns what it says about itself.
-func (s *Service) Describe(ctx context.Context, source string) (Meta, error) {
+func (s *Service) Describe(ctx context.Context, source string, capabilities []string) (Meta, error) {
 	if len(source) > 1<<20 {
 		return Meta{}, errf("bad_request", "a mod is one file of at most 1 MB")
 	}
@@ -110,11 +111,11 @@ func (s *Service) Describe(ctx context.Context, source string) (Meta, error) {
 	if err != nil {
 		return Meta{}, errf("bad_request", "%v", err)
 	}
-	return meta, check(meta)
+	return meta, Check(meta, capabilities)
 }
 
-// Deploy makes source, which Describe said is meta, the org's mod of that name, replacing any earlier one.
-func (s *Service) Deploy(org, author, source string, meta Meta) (Summary, error) {
+// Put makes source, which Describe said is meta, the org's mod of that name, replacing any earlier one.
+func (s *Service) Put(_ context.Context, org, author, source string, meta Meta) (Summary, error) {
 	m, err := s.store.Put(org, meta, source, author)
 	if err != nil {
 		return Summary{}, err
@@ -124,7 +125,7 @@ func (s *Service) Deploy(org, author, source string, meta Meta) (Summary, error)
 }
 
 // Get returns a deployed mod, or an error that says there is none.
-func (s *Service) Get(org, name string) (*Mod, string, error) {
+func (s *Service) Get(_ context.Context, org, name string) (*Mod, string, error) {
 	m, src, err := s.store.Get(org, name)
 	if errors.Is(err, ErrNotFound) {
 		return nil, "", errf("not_found", "there is no mod %s", name)
@@ -140,8 +141,8 @@ type History struct {
 
 // History returns a mod with its past sources, newest first. A mod deployed before sources were kept
 // has only its current one.
-func (s *Service) History(org, name string) (History, error) {
-	m, src, err := s.Get(org, name)
+func (s *Service) History(ctx context.Context, org, name string) (History, error) {
+	m, src, err := s.Get(ctx, org, name)
 	if err != nil {
 		return History{}, err
 	}
@@ -159,8 +160,8 @@ func (s *Service) History(org, name string) (History, error) {
 	return History{Detail: Detail{Summary: summaryOf(m), Source: src, Usage: usage[name]}, Versions: versions}, nil
 }
 
-// Remove deletes the org's mod of that name and its key-value data.
-func (s *Service) Remove(org, name string) error {
+// Delete removes the org's mod of that name and its key-value data.
+func (s *Service) Delete(_ context.Context, org, name string) error {
 	if err := s.store.Delete(org, name); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return errf("not_found", "there is no mod %s", name)
@@ -189,7 +190,7 @@ type Detail struct {
 }
 
 // Details returns the org's mods with their source.
-func (s *Service) Details(org string) ([]Detail, error) {
+func (s *Service) Details(_ context.Context, org string) ([]Detail, error) {
 	mods, err := s.store.List(org)
 	if err != nil {
 		return nil, err
@@ -213,11 +214,13 @@ func summaryOf(m *Mod) Summary {
 	return Summary{Name: m.Name, Description: m.Description, Can: m.Can, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
 }
 
-// DeleteOrg removes an org's mods and what they stored, in the transaction that deletes the org.
-func (s *Service) DeleteOrg(tx *db.Tx, org string) error { return s.store.DeleteOrg(tx, org) }
+// DeleteOrg removes an org's mods and what they stored. It is idempotent.
+func (s *Service) DeleteOrg(ctx context.Context, org string) error {
+	return s.store.DeleteOrg(ctx, org)
+}
 
 // List returns the org's mods.
-func (s *Service) List(org string) ([]Summary, error) {
+func (s *Service) List(_ context.Context, org string) ([]Summary, error) {
 	mods, err := s.store.List(org)
 	if err != nil {
 		return nil, err
@@ -227,24 +230,6 @@ func (s *Service) List(org string) ([]Summary, error) {
 		out = append(out, summaryOf(m))
 	}
 	return out, nil
-}
-
-// Grant returns what a mod token allows, if it is live.
-func (s *Service) Grant(tok string) (Grant, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t, ok := s.tokens[tok]
-	if !ok || time.Now().After(t.expires) {
-		delete(s.tokens, tok)
-		return Grant{}, false
-	}
-	return t.Grant, true
-}
-
-func newToken() string {
-	b := make([]byte, 24)
-	_, _ = rand.Read(b)
-	return "cdx_" + hex.EncodeToString(b)
 }
 
 // Call runs a mod. depth counts nested mod-to-mod calls.
@@ -268,21 +253,18 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 			can[c] = true
 		}
 	}
-	tok := newToken()
-	s.mu.Lock()
-	s.tokens[tok] = token{Grant: Grant{OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}, expires: time.Now().Add(s.Timeout + time.Minute)}
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.tokens, tok)
-		s.mu.Unlock()
-	}()
+	timeout := s.CallTimeout()
+	grant := Grant{OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
+	tok, err := SignGrant(s.Secret, grant, time.Now().Add(timeout+time.Minute))
+	if err != nil {
+		return nil, err
+	}
 	if len(input) == 0 {
 		input = json.RawMessage("{}")
 	}
 	api, _ := url.Parse(s.APIBase)
 	out, err := s.rt.exec(ctx, src, invocation{Mode: "run", Input: input, Caller: caller,
-		API: &API{Base: s.APIBase, Org: org, Token: tok}}, api.Host, s.Timeout)
+		API: &API{Base: s.APIBase, Org: org, Token: tok}}, api.Host, timeout)
 	// Every run counts, however it ends; a count that cannot be kept never fails the call.
 	if cerr := s.store.Count(org, name, err != nil); cerr != nil {
 		s.log.Warn("counting a mod call", "org", org, "mod", name, "err", cerr)

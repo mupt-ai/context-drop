@@ -28,6 +28,10 @@ function client(inv: Invocation): ContextDrop {
     if (!r.ok) throw new Error(data?.error?.message ?? `${path} failed: HTTP ${r.status}`)
     return data
   }
+  const ext = (name: string) => ({
+    call: <T = Record<string, unknown>>(method: string, input: Record<string, unknown> = {}) =>
+      post(`ext/${encodeURIComponent(name)}/${encodeURIComponent(method)}`, input) as Promise<T>,
+  })
   return {
     caller: inv.caller!,
     list: (selector = {}) => post("list", selector),
@@ -39,28 +43,29 @@ function client(inv: Invocation): ContextDrop {
           ? { to: target, text }
           : { target: typeof target === "string" ? { id: target } : target, text },
       ),
+    ext,
     slack: {
-      api: (method, args = {}) => post("slack/api", { method, args }),
-      read: (target, options = {}) => post("slack/read", { target, ...options }),
+      api: (method, args = {}) => ext("slack").call("api", { method, args }),
+      read: (target, options = {}) => ext("slack").call("read", { target, ...options }),
     },
     github: {
-      issue: input => post("github/issue", input),
-      comment: input => post("github/comment", input),
-      closePr: input => post("github/close_pr", input),
-      deleteBranch: input => post("github/delete_branch", input),
-      rebasePr: input => post("github/rebase_pr", input),
-      rerunFailedCi: input => post("github/rerun_failed_ci", input),
-      squashMergePr: input => post("github/squash_merge_pr", input),
-      list: input => post("github/list", input),
-      readPr: input => post("github/read_pr", input),
-      readIssue: input => post("github/read_issue", input),
-      readFile: input => post("github/read_file", input),
-      listRuns: input => post("github/list_runs", input),
-      readJobLog: input => post("github/read_job_log", input),
+      issue: input => ext("github").call("issue", input),
+      comment: input => ext("github").call("comment", input),
+      closePr: input => ext("github").call("close_pr", input),
+      deleteBranch: input => ext("github").call("delete_branch", input),
+      rebasePr: input => ext("github").call("rebase_pr", input),
+      rerunFailedCi: input => ext("github").call("rerun_failed_ci", input),
+      squashMergePr: input => ext("github").call("squash_merge_pr", input),
+      list: input => ext("github").call("list", input),
+      readPr: input => ext("github").call("read_pr", input),
+      readIssue: input => ext("github").call("read_issue", input),
+      readFile: input => ext("github").call("read_file", input),
+      listRuns: input => ext("github").call("list_runs", input),
+      readJobLog: input => ext("github").call("read_job_log", input),
     },
     linear: {
-      read: (target, options = {}) => post("linear/read", { target, ...options }),
-      api: (query, variables = {}) => post("linear/api", { query, variables }),
+      read: (target, options = {}) => ext("linear").call("read", { target, ...options }),
+      api: (query, variables = {}) => ext("linear").call("api", { query, variables }),
     },
     call: async (name, input = {}) => (await post(`mods/${name}/call`, { input })).output,
     kv: {
