@@ -93,6 +93,9 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.
 	case "api":
 		e.handleAPI(w, r, c)
 		return true
+	case "message_slack", "read_slack":
+		e.handlePersistentToolMethod(w, r, c, method)
+		return true
 	}
 	return false
 }
