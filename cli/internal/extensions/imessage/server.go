@@ -844,7 +844,7 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 		return pool.SendResult{}, pool.Errorf("bad_request", "an iMessage is at most %d characters", maxText)
 	}
 	now := e.now()
-	var in Install
+	var cl Client
 	err := e.update(ctx, c.Org, func(st *state) error {
 		st.prune(now)
 		if st.Install == nil {
@@ -860,8 +860,12 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 		if len(within(v.Sends, now.Add(-time.Minute))) >= sendsPerMinute || len(within(v.Sends, now.Add(-24*time.Hour))) >= sendsPerDay {
 			return pool.Errorf("refused", "too many messages to that conversation; wait for them to answer")
 		}
+		// The client first: a send that can't reach Linq takes no place in the limits.
+		var cerr error
+		if cl, cerr = e.client(st.Install); cerr != nil {
+			return pool.Errorf("internal", "%v", cerr)
+		}
 		v.Sends = append(within(v.Sends, now.Add(-24*time.Hour)), now)
-		in = *st.Install
 		return nil
 	})
 	if err != nil {
@@ -870,10 +874,6 @@ func (e *Ext) Send(ctx context.Context, c extensions.Caller, target, text, from,
 			e.note("send_" + pe.Code)
 			return pool.SendResult{}, pe
 		}
-		return pool.SendResult{}, pool.Errorf("internal", "%v", err)
-	}
-	cl, err := e.client(&in)
-	if err != nil {
 		return pool.SendResult{}, pool.Errorf("internal", "%v", err)
 	}
 	key := randomID()

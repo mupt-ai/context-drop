@@ -387,6 +387,30 @@ func TestIMessageSendRetriesOnceWithTheSameKeyAndExplainsRefusals(t *testing.T) 
 	if err := l.reply(linqDM, "welcome back"); err != nil {
 		t.Fatalf("a reply once they wrote again: %v", err)
 	}
+
+	// Nor does a send that never reached Linq, such as when the token can't be unsealed.
+	seal := func(fn func(install map[string]any)) {
+		t.Helper()
+		var raw map[string]any
+		if err := l.server.store.UpdateExtension(context.Background(), imessage.Name, "acme", &raw, func() error {
+			fn(raw["install"].(map[string]any))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sealed any
+	seal(func(in map[string]any) { sealed, in["token_sealed"] = in["token_sealed"], "not sealed" })
+	tried = len(l.linq.sent())
+	for range 5 {
+		if err := l.reply(linqDM, "x"); err == nil || strings.Contains(err.Error(), "too many") {
+			t.Fatalf("a send with no token: %v", err)
+		}
+	}
+	seal(func(in map[string]any) { in["token_sealed"] = sealed })
+	if err := l.reply(linqDM, "token back"); err != nil || len(l.linq.sent()) != tried+1 {
+		t.Fatalf("a reply after sends that never reached Linq: %v, Linq got %+v", err, l.linq.sent()[tried:])
+	}
 }
 
 // iMessage is one person to one agent. A group chat is heard by nobody and answered by nobody, even when
