@@ -19,6 +19,21 @@ func (s *Server) PublicHandler() http.Handler {
 			if p, ok := e.(extensions.Publisher); ok {
 				p.Public(mux)
 			}
+			continue
+		}
+		// Keep the canonical /v1/linear/events public webhook URL on Funnel when Linear runs standalone.
+		if b.Manifest().Name == "linear" {
+			for _, wh := range b.Manifest().Webhooks {
+				if wh.Public && webhookPathMatches(wh.Path, "/events") {
+					binding := b
+					mux.HandleFunc("POST /v1/linear/events", func(w http.ResponseWriter, r *http.Request) {
+						if !binding.ForwardWebhook(w, r, "", "/events") {
+							http.NotFound(w, r)
+						}
+					})
+					break
+				}
+			}
 		}
 	}
 	// Remote extension webhooks are forwarded on Funnel only when the manifest marks them public: true.

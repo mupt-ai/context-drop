@@ -37,6 +37,26 @@ const (
 	DefaultSignatureSkew = 5 * time.Minute
 )
 
+type approvalHeaderKey struct{}
+
+// WithApprovalHeader attaches an X-ContextDrop-Approval header value to ctx so RemoteBinding
+// and LocalBinding command handlers forward owner-approval handshakes end-to-end.
+func WithApprovalHeader(ctx context.Context, value string) context.Context {
+	if value == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, approvalHeaderKey{}, value)
+}
+
+// ApprovalHeader returns the X-ContextDrop-Approval value attached to ctx, if any.
+func ApprovalHeader(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(approvalHeaderKey{}).(string)
+	return v
+}
+
 // SignRequest computes the HMAC-SHA256 signature for a core -> extension HTTP request:
 //
 //	HMAC-SHA256(secret, timestamp + "." + method + "." + path + "." + sha256Hex(body))
@@ -364,6 +384,9 @@ func (b *RemoteBinding) do(ctx context.Context, org, method, path string, payloa
 			req.Header.Set(HeaderHostToken, tok)
 		}
 	}
+	if hdr := ApprovalHeader(ctx); hdr != "" {
+		req.Header.Set(pool.ApprovalHeader, hdr)
+	}
 	if b.cfg.Secret != "" {
 		ts := time.Now().Unix()
 		req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
@@ -435,7 +458,11 @@ func (b *RemoteBinding) CallMethod(w http.ResponseWriter, r *http.Request, c Cal
 	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = []byte("{}")
 	}
-	status, data, err := b.do(r.Context(), c.Org, http.MethodPost, "/call/"+url.PathEscape(method), RemoteCallRequest{
+	ctx := r.Context()
+	if hdr := r.Header.Get(pool.ApprovalHeader); hdr != "" {
+		ctx = WithApprovalHeader(ctx, hdr)
+	}
+	status, data, err := b.do(ctx, c.Org, http.MethodPost, "/call/"+url.PathEscape(method), RemoteCallRequest{
 		Org: c.Org, Caller: ToRemoteCaller(c), Input: json.RawMessage(raw),
 	})
 	if err != nil {
