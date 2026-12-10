@@ -35,8 +35,10 @@ func StartWaitFor(timeout time.Duration) time.Duration {
 // before them answers it unsupported, so it never starts an agent its own way when the caller asked for
 // another.
 const (
-	CallStart     = "start"
-	CallStartWith = "start_with"
+	// A previous daemon must not start the agent in the source checkout.
+	CallStartWorktree = "start_worktree"
+	CallStart         = "start"
+	CallStartWith     = "start_with"
 	// CallStartLaunch is CallStartWith for a start that names a launcher (StartOptions.Launcher), or that
 	// a persistent agent asks for with arguments: a daemon from before it answers unsupported, so it never
 	// starts the agent without the launcher it was asked for (on a hosted model where a local one was
@@ -44,11 +46,11 @@ const (
 	CallStartLaunch = "start_launch"
 )
 
-// StartCall is the call that starts an agent with these options for asker: CallStart with none,
-// CallStartLaunch where a machine from before launchers would drop or not police one of them, and
-// CallStartWith otherwise.
+// StartCall selects the oldest wire method that cannot silently drop a requested option.
 func StartCall(asker string, o StartOptions) string {
 	switch {
+	case o.Worktree != nil:
+		return CallStartWorktree
 	case o.Launcher != "" || len(o.LauncherArgs) > 0 || IsAgentMachine(asker) && len(o.Args) > 0:
 		return CallStartLaunch
 	case len(o.Names()) > 0:
@@ -83,6 +85,7 @@ type StartPlacer interface {
 // on its own. Each one left empty is that machine's choice: its launch_in, its launch_command, a new
 // window, no arguments, and a minute to appear.
 type StartOptions struct {
+	Worktree *agents.WorktreeSpec `json:"worktree,omitempty"`
 	// In is the multiplexer: tmux, herdr, or rex. The apps need a person there to start an agent.
 	In string `json:"in,omitempty"`
 	// Command is the command line that starts the agent instead of its bare executable; "{agent}"
@@ -105,15 +108,14 @@ type StartOptions struct {
 	Timeout *time.Duration `json:"timeout,omitempty"`
 }
 
-// Names are the options set, by the words StartResult.Applied uses: in, command, launcher,
-// launcher_args, session, window, pane, args, and timeout.
+// Names are the options set, by the words StartResult.Applied uses.
 func (o StartOptions) Names() []string {
 	var names []string
 	for _, f := range []struct {
 		name string
 		set  bool
 	}{
-		{"in", o.In != ""}, {"command", o.Command != ""}, {"launcher", o.Launcher != ""}, {"launcher_args", len(o.LauncherArgs) > 0},
+		{"worktree", o.Worktree != nil}, {"in", o.In != ""}, {"command", o.Command != ""}, {"launcher", o.Launcher != ""}, {"launcher_args", len(o.LauncherArgs) > 0},
 		{"session", o.Session != ""}, {"window", o.Window != ""},
 		{"pane", o.Pane != ""}, {"args", len(o.Args) > 0}, {"timeout", o.Timeout != nil},
 	} {
@@ -157,6 +159,7 @@ type StartRequest struct {
 
 // StartResult is what a remote start returns.
 type StartResult struct {
+	agents.WorktreeResult
 	// ID is the new agent's org ID, like laptop/cc-1234abcd; empty when it did not appear in time.
 	ID     string `json:"id,omitempty"`
 	Status string `json:"status"`
@@ -194,6 +197,7 @@ type LocalStart struct {
 	// Unattended starts the agent so that it asks nobody for permission: nobody is at its terminal. The
 	// machine sets it itself, for an agent a persistent agent starts; what a caller sends is not read.
 	Unattended bool `json:"-"`
+	allowRepo  func(string) error
 	StartOptions
 }
 
@@ -342,6 +346,9 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 			return StartResult{}, err
 		}
 		in.Dir = dir
+		if in.Worktree != nil {
+			in.allowRepo = func(root string) error { _, err := s.startDir(in.Origin, root); return err }
+		}
 		if err := s.agentOptions(in.Origin, in.StartOptions); err != nil {
 			return StartResult{}, err
 		}
@@ -411,7 +418,10 @@ func (s Shared) startDir(o *Origin, dir string) (string, error) {
 	dir = filepath.Clean(dir)
 	within := func(path string) bool {
 		return slices.ContainsFunc(given, func(g string) bool {
-			return slices.ContainsFunc(FolderPaths(filepath.Clean(g)), func(p string) bool { return InFolder(path, p) })
+			return slices.ContainsFunc(FolderPaths(filepath.Clean(g)), func(p string) bool {
+				rel, err := filepath.Rel(p, path)
+				return err == nil && (rel == "." || filepath.IsLocal(rel))
+			})
 		})
 	}
 	if !within(dir) {
@@ -522,12 +532,16 @@ func (m Machine) Start(ctx context.Context, in LocalStart) (StartResult, error) 
 	}
 	began := time.Now()
 	res, err := agents.Launch(ctx, newEnv, providers(), agents.LaunchOptions{
-		Kind: kind, Dir: dir, Name: in.Name, Mux: mux, At: in.At(), Command: command,
+		Kind: kind, Dir: dir, Worktree: in.Worktree, AllowRepo: in.allowRepo, Name: in.Name, Mux: mux, At: in.At(), Command: command,
 		Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: args,
 		Prompt: in.Prompt, Trust: in.Trust, Timeout: timeout,
 	})
-	out := StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
+	out := StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session, Applied: in.Names()}
 	if err != nil {
+		var refusal *Error
+		if errors.As(err, &refusal) {
+			return out, refusal
+		}
 		// The pane may be open all the same; say where, as below.
 		e := Errorf("start_failed", "%v", err)
 		e.Mux, e.Pane = res.Mux, res.Pane

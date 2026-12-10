@@ -60,27 +60,27 @@ func TestStop(t *testing.T) {
 	launched := Session{ID: "cc-launched", PID: 10, TTY: "/dev/ttys010"}
 
 	// A pane the user opened keeps its shell: the agent gets SIGTERM.
-	how, err := Stop(ctx, env, launched)
-	if err != nil || !strings.HasPrefix(how, "sent SIGTERM to claude") || len(signalled) != 1 {
-		t.Fatalf("stop = %q, %v, signals %q", how, err, signalled)
+	how, err := Stop(ctx, env, launched, StopOptions{})
+	if err != nil || !strings.HasPrefix(how.How, "sent SIGTERM to claude") || len(signalled) != 1 {
+		t.Fatalf("stop = %q, %v, signals %q", how.How, err, signalled)
 	}
 	// A pane `start` opened for this session is closed instead.
 	if err := env.recordLaunch(launched, Location{Mux: MuxTmux, Pane: "%3"}); err != nil {
 		t.Fatal(err)
 	}
-	how, err = Stop(ctx, h.env(), launched)
-	if err != nil || how != "closed tmux pane %3" || strings.Join(h.commands[len(h.commands)-1], " ") != "tmux kill-pane -t %3" {
-		t.Fatalf("stop = %q, %v, last %q", how, err, h.commands[len(h.commands)-1])
+	how, err = Stop(ctx, h.env(), launched, StopOptions{})
+	if err != nil || how.How != "closed tmux pane %3" || strings.Join(h.commands[len(h.commands)-1], " ") != "tmux kill-pane -t %3" {
+		t.Fatalf("stop = %q, %v, last %q", how.How, err, h.commands[len(h.commands)-1])
 	}
 	// The record is used once: the pane is gone, so a second stop signals.
-	if how, _ := Stop(ctx, env, launched); !strings.HasPrefix(how, "sent SIGTERM") {
-		t.Fatalf("second stop = %q", how)
+	if how, _ := Stop(ctx, env, launched, StopOptions{}); !strings.HasPrefix(how.How, "sent SIGTERM") {
+		t.Fatalf("second stop = %q", how.How)
 	}
 	// The record is per session: another session in the same pane is not ours.
-	if how, _ := Stop(ctx, env, Session{ID: "cc-other", PID: 10, TTY: "/dev/ttys010"}); !strings.HasPrefix(how, "sent SIGTERM") {
-		t.Fatalf("another session's pane was closed: %q", how)
+	if how, _ := Stop(ctx, env, Session{ID: "cc-other", PID: 10, TTY: "/dev/ttys010"}, StopOptions{}); !strings.HasPrefix(how.How, "sent SIGTERM") {
+		t.Fatalf("another session's pane was closed: %q", how.How)
 	}
-	if _, err := Stop(ctx, env, Session{ID: "cx-1", PID: 40}); err == nil || !strings.Contains(err.Error(), "shared process") {
+	if _, err := Stop(ctx, env, Session{ID: "cx-1", PID: 40}, StopOptions{}); err == nil || !strings.Contains(err.Error(), "shared process") {
 		t.Fatalf("shared app-server: %v", err)
 	}
 	// A thread `start` opened under a shared app-server is stopped by its pane.
@@ -88,20 +88,20 @@ func TestStop(t *testing.T) {
 	if err := env.recordLaunch(codex, Location{Mux: MuxTmux, Pane: "%8"}); err != nil {
 		t.Fatal(err)
 	}
-	if how, err := Stop(ctx, env, codex); err != nil || how != "closed tmux pane %8" {
-		t.Fatalf("recorded codex pane: %q, %v", how, err)
+	if how, err := Stop(ctx, env, codex, StopOptions{}); err != nil || how.How != "closed tmux pane %8" {
+		t.Fatalf("recorded codex pane: %q, %v", how.How, err)
 	}
 	// After a restart the same session has a new process, so an old record does not apply.
 	if err := env.recordLaunch(Session{ID: "cc-old", PID: 77}, Location{Mux: MuxTmux, Pane: "%3"}); err != nil {
 		t.Fatal(err)
 	}
-	if how, _ := Stop(ctx, env, Session{ID: "cc-old", PID: 10, TTY: "/dev/ttys010"}); !strings.HasPrefix(how, "sent SIGTERM") {
-		t.Fatalf("stale record closed a pane: %q", how)
+	if how, _ := Stop(ctx, env, Session{ID: "cc-old", PID: 10, TTY: "/dev/ttys010"}, StopOptions{}); !strings.HasPrefix(how.How, "sent SIGTERM") {
+		t.Fatalf("stale record closed a pane: %q", how.How)
 	}
-	if _, err := Stop(ctx, env, Session{ID: "cc-sub", PID: 10, Subagent: true, ParentID: "cc-launched"}); err == nil {
+	if _, err := Stop(ctx, env, Session{ID: "cc-sub", PID: 10, Subagent: true, ParentID: "cc-launched"}, StopOptions{}); err == nil {
 		t.Fatal("stopped a subagent on its own")
 	}
-	if _, err := Stop(ctx, env, Session{ID: "gone", PID: 99}); err == nil {
+	if _, err := Stop(ctx, env, Session{ID: "gone", PID: 99}, StopOptions{}); err == nil {
 		t.Fatal("stopped a session with no process")
 	}
 }
@@ -116,7 +116,7 @@ func TestLaunchRecordsSurviveConcurrentStarts(t *testing.T) {
 	}
 	wg.Wait()
 	for i := 1; i <= 20; i++ {
-		if _, ok := env.takeLaunch(context.Background(), Session{ID: fmt.Sprint("s", i), PID: i}); !ok {
+		if _, ok, err := env.takeLaunch(context.Background(), Session{ID: fmt.Sprint("s", i), PID: i}, false); !ok || err != nil {
 			t.Fatalf("record %d was lost", i)
 		}
 	}
@@ -148,14 +148,14 @@ func TestStopFindsTheRecordOfARenamedPiSession(t *testing.T) {
 	if err := env.recordLaunch(Session{ID: "cx-a", Agent: Codex, PID: 10}, Location{Mux: MuxTmux, Pane: "%3"}); err != nil {
 		t.Fatal(err)
 	}
-	if how, _ := Stop(context.Background(), env, Session{ID: "cx-b", Agent: Codex, PID: 10, TTY: "/dev/ttys010"}); !strings.HasPrefix(how, "sent SIGTERM") {
-		t.Fatalf("closed another session's pane: %q", how)
+	if how, _ := Stop(context.Background(), env, Session{ID: "cx-b", Agent: Codex, PID: 10, TTY: "/dev/ttys010"}, StopOptions{}); !strings.HasPrefix(how.How, "sent SIGTERM") {
+		t.Fatalf("closed another session's pane: %q", how.How)
 	}
 	if err := env.recordLaunch(Session{ID: "pi-pid-10", Agent: Pi, PID: 10}, Location{Mux: MuxTmux, Pane: "%3"}); err != nil {
 		t.Fatal(err)
 	}
-	how, err := Stop(context.Background(), h.env(), Session{ID: "pi-file-id", Agent: Pi, PID: 10, TTY: "/dev/ttys010"})
-	if err != nil || how != "closed tmux pane %3" {
-		t.Fatalf("stop = %q, %v", how, err)
+	how, err := Stop(context.Background(), h.env(), Session{ID: "pi-file-id", Agent: Pi, PID: 10, TTY: "/dev/ttys010"}, StopOptions{})
+	if err != nil || how.How != "closed tmux pane %3" {
+		t.Fatalf("stop = %q, %v", how.How, err)
 	}
 }

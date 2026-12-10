@@ -239,7 +239,7 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 		t.Fatalf("signals = %q", h.signals)
 	}
 
-	stdout, stderr, err := stop("devbox/"+h.b, "--timeout", "2s")
+	stdout, stderr, err := stop("devbox/"+h.b, "--remove-worktree", "--timeout", "2s")
 	if err != nil || !strings.Contains(stdout, "stopped devbox/"+h.b+" (sent SIGTERM to pi (pid 43))") {
 		t.Fatalf("stop = %q, %q, %v", stdout, stderr, err)
 	}

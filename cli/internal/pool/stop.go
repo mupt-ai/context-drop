@@ -10,6 +10,14 @@ import (
 
 // CallStop is the call that stops an agent on a daemon. A daemon from before it answers unsupported.
 const CallStop = "stop"
+const CallStopWorktree = "stop_worktree"
+
+func StopCall(remove bool) string {
+	if remove {
+		return CallStopWorktree
+	}
+	return CallStop
+}
 
 // StopWait is how long a machine waits for an agent it stopped to end when the caller names no time, and
 // MaxStopTimeout the longest a caller may name.
@@ -37,7 +45,8 @@ type StopRequest struct {
 	// Cwd. A group never reaches past one machine.
 	Target Selector `json:"target"`
 	// Force also stops an agent that is working or blocked.
-	Force bool `json:"force,omitempty"`
+	Force          bool `json:"force,omitempty"`
+	RemoveWorktree bool `json:"remove_worktree,omitempty"`
 	// Timeout is how long each machine waits for its agent to end, up to MaxStopTimeout; nil is StopWait.
 	// Zero, as a local `stop --timeout 0`, looks once and does not wait.
 	Timeout *time.Duration `json:"timeout,omitempty"`
@@ -53,8 +62,29 @@ type StopResult struct {
 	How string `json:"how,omitempty"`
 	// Stopped says the agent ended within the timeout. False with How set means it was stopped as How
 	// says, but was still running when the wait ended.
-	Stopped bool   `json:"stopped"`
-	Error   *Error `json:"error,omitempty"`
+	Stopped         bool   `json:"stopped"`
+	Error           *Error `json:"error,omitempty"`
+	WorktreeRemoved string `json:"worktree_removed,omitempty"`
+	WorktreeError   string `json:"worktree_error,omitempty"`
+}
+
+// Cleanup records a separate outcome: failure to remove a checkout does not undo a stop.
+func (r *StopResult) Cleanup(ctx context.Context, e *agents.Env, action agents.StopAction, force bool) {
+	path, err := action.RemoveWorktree(ctx, e, force)
+	if err != nil {
+		r.WorktreeError = err.Error()
+	} else {
+		r.WorktreeRemoved = path
+	}
+}
+func (r StopResult) CleanupText() string {
+	if r.WorktreeError != "" {
+		return " Worktree kept: " + r.WorktreeError
+	}
+	if r.WorktreeRemoved != "" {
+		return " Removed worktree " + r.WorktreeRemoved + "."
+	}
+	return ""
 }
 
 // StopResponse is what `stop` returns.
@@ -64,9 +94,10 @@ type StopResponse struct {
 
 // LocalStop is the input of a "stop" call to a daemon.
 type LocalStop struct {
-	ID      string         `json:"id"`
-	Force   bool           `json:"force,omitempty"`
-	Timeout *time.Duration `json:"timeout,omitempty"`
+	ID             string         `json:"id"`
+	RemoveWorktree bool           `json:"remove_worktree,omitempty"`
+	Force          bool           `json:"force,omitempty"`
+	Timeout        *time.Duration `json:"timeout,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a start.
 	Origin *Origin `json:"origin,omitempty"`
 }
@@ -110,7 +141,9 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 	if !in.Force && (s.Status == agents.StatusWorking || s.Status == agents.StatusBlocked) {
 		return out, Errorf("busy", "is %s; pass --force to stop it anyway", s.Status)
 	}
-	if out.How, err = agents.Stop(ctx, env, s); err != nil {
+	action, err := agents.Stop(ctx, env, s, agents.StopOptions{RemoveWorktree: in.RemoveWorktree, Force: in.Force})
+	out.How = action.How
+	if err != nil {
 		return out, Errorf("stop_failed", "%v", err)
 	}
 	deadline := time.Now().Add(stopTimeout(in.Timeout))
@@ -121,6 +154,9 @@ func (m Machine) Stop(ctx context.Context, in LocalStop) (StopResult, error) {
 		}
 		if _, err := idx.Resolve(s.ID); errors.Is(err, agents.ErrNotFound) {
 			out.Stopped = true
+			if in.RemoveWorktree {
+				out.Cleanup(ctx, env, action, in.Force)
+			}
 			return out, nil
 		}
 		if time.Now().After(deadline) {
