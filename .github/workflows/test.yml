@@ -42,6 +42,14 @@ jobs:
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Multi-binary stack end to end
+        run: make e2e-stack
+        working-directory: cli
+
   agents-worker:
     runs-on: ubuntu-latest
 
