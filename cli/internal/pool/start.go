@@ -40,9 +40,10 @@ func StartWaitFor(timeout time.Duration) time.Duration {
 // another.
 const (
 	// A previous daemon must not start the agent in the source checkout.
-	CallStartWorktree = "start_worktree"
-	CallStart         = "start"
-	CallStartWith     = "start_with"
+	CallStartWorktree       = "start_worktree"
+	CallStartWorktreeScoped = "start_worktree_scoped"
+	CallStart               = "start"
+	CallStartWith           = "start_with"
 	// CallStartLaunch is CallStartWith for a start that names a launcher (StartOptions.Launcher), or that
 	// a persistent agent asks for with arguments: a daemon from before it answers unsupported, so it never
 	// starts the agent without the launcher it was asked for (on a hosted model where a local one was
@@ -211,8 +212,9 @@ type LocalStart struct {
 	Origin *Origin `json:"origin,omitempty"`
 	// Unattended starts the agent so that it asks nobody for permission: nobody is at its terminal. The
 	// machine sets it itself, for an agent a persistent agent starts; what a caller sends is not read.
-	Unattended bool `json:"-"`
-	allowRepo  func(string) error
+	Unattended   bool     `json:"-"`
+	AllowedRepos []string `json:"allowed_repos,omitempty"`
+	allowRepo    func(string) error
 	StartOptions
 }
 
@@ -342,6 +344,14 @@ func (s Shared) starts(o *Origin, verb string) error {
 	return nil
 }
 
+// startScoped is the dedicated RPC for a persistent agent's picked repositories.
+func (s Shared) startScoped(ctx context.Context, in LocalStart) (StartResult, error) {
+	if in.Worktree == nil || len(in.AllowedRepos) == 0 || in.Origin == nil || !IsAgentMachine(in.Origin.Machine) {
+		return StartResult{}, Errorf("forbidden", "missing authenticated worktree scope")
+	}
+	return s.Start(ctx, in)
+}
+
 // Start starts an agent here, if the machine that asks is one this machine lets start agents: a started
 // agent runs a prompt with its permissions, so nobody may unless the machine's owner said so.
 func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
@@ -362,7 +372,19 @@ func (s Shared) Start(ctx context.Context, in LocalStart) (StartResult, error) {
 		}
 		in.Dir = dir
 		if in.Worktree != nil {
-			in.allowRepo = func(root string) error { _, err := s.startDir(in.Origin, root); return err }
+			in.allowRepo = func(root string) error {
+				if _, err := s.startDir(in.Origin, root); err != nil {
+					return err
+				}
+				if len(in.AllowedRepos) > 0 {
+					remote, _ := folderOrigin(ctx, root)
+					repo := githubOrigin(remote)
+					if repo == "" || !slices.Contains(in.AllowedRepos, repo) {
+						return Errorf("forbidden", "the worktree origin must be an attached github.com repository")
+					}
+				}
+				return nil
+			}
 		}
 		if err := s.agentOptions(in.Origin, in.StartOptions); err != nil {
 			return StartResult{}, err
@@ -553,6 +575,11 @@ func statStartFolder(path string) (FolderInfo, bool) {
 
 // startFolderRepo returns a displayable origin, or noOrigin when absence is confirmed.
 func startFolderRepo(ctx context.Context, path string) (repo string, noOrigin bool) {
+	raw, missing := folderOrigin(ctx, path)
+	return originRepo(raw), missing
+}
+
+func folderOrigin(ctx context.Context, path string) (string, bool) {
 	if ctx.Err() != nil || !filepath.IsAbs(path) {
 		return "", false
 	}
@@ -585,13 +612,30 @@ func startFolderRepo(ctx context.Context, path string) (repo string, noOrigin bo
 		return "", ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 2 &&
 			strings.TrimSpace(string(exit.Stderr)) == "error: No such remote 'origin'"
 	}
-	return originRepo(strings.TrimSpace(string(raw))), false
+	return strings.TrimSpace(string(raw)), false
 }
 
 var (
 	repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	scpRepo  = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+@)?(?:[A-Za-z0-9._-]+|\[[A-Fa-f0-9:]+\]):(.+)$`)
 )
+
+// githubOrigin is used for authorization. Listing a folder can omit the host, but
+// accepting a granted repository requires matching both the host and the name.
+func githubOrigin(remote string) string {
+	if strings.Contains(remote, "://") {
+		u, err := url.Parse(remote)
+		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || (u.Scheme != "https" && u.Scheme != "ssh") || (u.Port() != "" && !(u.Scheme == "https" && u.Port() == "443") && !(u.Scheme == "ssh" && u.Port() == "22")) || u.RawQuery != "" || u.Fragment != "" {
+			return ""
+		}
+	} else {
+		host, _, ok := strings.Cut(remote, ":")
+		if !ok || !strings.EqualFold(strings.TrimPrefix(host, "git@"), "github.com") {
+			return ""
+		}
+	}
+	return strings.ToLower(originRepo(remote))
+}
 
 // originRepo returns only a two-part repo name, never the host, credentials or raw URL.
 func originRepo(remote string) string {

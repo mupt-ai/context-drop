@@ -9,7 +9,7 @@ import (
 )
 
 // systemPrompt is what a persistent agent is told it is: the whole of its system prompt.
-func systemPrompt(org string, c persistent) string {
+func systemPrompt(org string, c persistent, clonePaths ...bool) string {
 	var who, reach strings.Builder
 	if c.Personal {
 		fmt.Fprintf(&who, "You are %s, %s's persistent agent in the org %q on Context Drop: an agent that is always there, working for %s.", c.Name, c.OwnerName, org, c.OwnerName)
@@ -36,6 +36,17 @@ func systemPrompt(org string, c persistent) string {
 		fmt.Fprintf(&reach, "- Slack channels: you may post in and read %s, and answer wherever someone messaged you.\n", strings.Join(c.ChannelNames, ", "))
 	default:
 		reach.WriteString("- Slack channels: none of your own; you answer wherever someone messaged you.\n")
+	}
+	if len(c.Repos) > 0 {
+		repos := strings.Join(c.Repos, ", ")
+		if slices.Contains(c.Repos, All) {
+			repos = "every repository on the org's GitHub connection"
+		}
+		where := ""
+		if len(clonePaths) > 0 && clonePaths[0] {
+			where = " (read-only GitHub clones under ~/repos/<owner>/<repo>)"
+		}
+		fmt.Fprintf(&reach, "- GitHub repositories: %s%s.\n", repos, where)
 	}
 	if c.Sandbox {
 		reach.WriteString("- Your own computer: a Linux sandbox with bash and files, yours alone, with your files in /home/user kept between messages. It has the internet, git, Python, and Node; install what else you need. Use it to run scripts, clone repos, call APIs, and keep notes. It is not a person's computer, and the org's agents do not run on it.\n")

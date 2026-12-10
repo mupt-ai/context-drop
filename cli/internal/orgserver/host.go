@@ -282,7 +282,9 @@ func (h host) HandOff(w http.ResponseWriter, r *http.Request) bool { return h.s.
 // ext is the caller as extensions see it.
 func (c caller) ext() extensions.Caller {
 	if c.mod != nil {
-		return extensions.NewCaller(c.org, "", c.mod.Mod, c.mod.Can)
+		ext := extensions.NewCaller(c.org, "", c.mod.Mod, c.mod.Can)
+		ext.OriginMachine = c.mod.OriginMachine
+		return ext
 	}
 	return extensions.NewCaller(c.org, c.machine, "", nil)
 }

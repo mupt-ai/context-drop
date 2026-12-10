@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -37,6 +38,7 @@ type Settings struct {
 	// alone takes them all away. ChannelNames are how they were given, to show.
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
+	Repos        []string `json:"repos,omitempty"`
 	// Allow gives tools back, and Deny takes them away.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
@@ -114,6 +116,27 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		c.People = PeopleOwner
 	default:
 		return fmt.Errorf(`people is "owner" (only the person it works for) or "org" (anyone in the org), not %q`, in.People)
+	}
+	if in.Repos != nil {
+		switch {
+		case len(in.Repos) == 0:
+			return errors.New("use none to clear the repositories")
+		case len(in.Repos) == 1 && in.Repos[0] == None:
+			c.Repos = nil
+		case len(in.Repos) == 1 && (in.Repos[0] == "all" || in.Repos[0] == All):
+			c.Repos = []string{All}
+		default:
+			names := make([]string, 0, len(in.Repos))
+			for _, raw := range in.Repos {
+				n, err := github.RepoName(raw)
+				if err != nil {
+					return err
+				}
+				names = append(names, n)
+			}
+			slices.Sort(names)
+			c.Repos = slices.Compact(names)
+		}
 	}
 	if in.Channels != nil {
 		switch {
@@ -467,6 +490,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		pending, convos, failed, host := ch.Pending, ch.Convos, ch.Failed, ch.Host
 		turn, keys, done := ch.Turn, ch.APIKeys, ch.APIDone
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
+		if in.Repos == nil {
+			draft.Repos = ch.Repos
+		}
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
@@ -477,6 +503,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		}
 		return nil
 	})
+	if err == nil && e.GitHub != nil && in.Repos != nil {
+		e.GitHub.ForgetAgent(org, cur.workerKey())
+	}
 	if err == nil && sealed != cur.KeySealed {
 		// Given another model, it is done with the Dari Link grant it had.
 		e.revokeSealed(cur)

@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -40,6 +41,7 @@ func Machine(name string) string { return pool.AgentPrefix + name }
 
 // Ext runs the persistent agents of every org.
 type Ext struct {
+	GitHub *github.Ext
 	// Default is the model for persistent agents whose org brings no key of its own, and Key its key. Without a
 	// key, every org brings its own.
 	Default Model
@@ -477,6 +479,7 @@ type Status struct {
 	People   string   `json:"people"`
 	// Channels are the Slack channels it was given, as they were given.
 	Channels []string `json:"channels"`
+	Repos    []string `json:"repos,omitempty"`
 	Tools    []string `json:"tools"`
 	Denied   []string `json:"denied"`
 	Prompt   string   `json:"prompt,omitempty"`
@@ -503,7 +506,7 @@ type List struct {
 
 func (e *Ext) status(org string, c persistent) Status {
 	out := Status{Name: c.Name, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
-		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Tools: c.tools(),
+		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.availableTools(org, c),
 		Denied: c.Denied, Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {

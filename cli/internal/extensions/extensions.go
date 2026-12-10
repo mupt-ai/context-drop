@@ -418,10 +418,12 @@ type Watcher interface {
 
 // Caller is who made a request: a machine in an org, or a running mod.
 type Caller struct {
-	Org     string
-	Machine string // empty for a mod
-	Mod     string // the mod's name, empty for a machine
-	can     map[string]bool
+	// OriginMachine is the authenticated caller that began a mod invocation chain.
+	OriginMachine string
+	Org           string
+	Machine       string // empty for a mod
+	Mod           string // the mod's name, empty for a machine
+	can           map[string]bool
 }
 
 // NewCaller makes a caller. A mod may use only the capabilities in can; a machine may use them all.
