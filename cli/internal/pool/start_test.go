@@ -42,21 +42,21 @@ func TestStartsInOnlyProbesOnRequest(t *testing.T) {
 	defer cancel()
 	release := make(chan struct{})
 	defer close(release)
-	probe := func(_ context.Context, path string) (FolderInfo, bool) {
+	stat := func(path string) (FolderInfo, bool) {
 		if path == "/slow" {
 			cancel()
 			<-release
 		}
 		return FolderInfo{Path: path, Exists: true}, true
 	}
-	if got := in.folderDetails(ctx, paths, func(context.Context, string) (FolderInfo, bool) {
+	if got := in.folderDetails(ctx, paths, func(string) (FolderInfo, bool) {
 		panic("folder probed without details requested")
 	}); got != nil {
 		t.Fatalf("default folder details = %+v", got)
 	}
 	in.Details = true
 	done := make(chan []FolderInfo, 1)
-	go func() { done <- in.folderDetails(ctx, paths, probe) }()
+	go func() { done <- in.folderDetails(ctx, paths, stat) }()
 	select {
 	case got := <-done:
 		if !slices.Equal(got, []FolderInfo{{Path: paths[0], Exists: true}}) {
@@ -177,6 +177,20 @@ func TestStartsInSkipsRootAndBoundsSlowGit(t *testing.T) {
 	if called, err := os.ReadFile(log); err != nil || string(called) != real+"\n" {
 		t.Fatalf("git probed %q, %v; want only %q", called, err, real)
 	}
+
+	t.Run("Git budget expires on the first folder", func(t *testing.T) {
+		paths = []string{root, paths[3], alias}
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		place, err := shared.StartsIn(ctx, LocalStartsIn{Origin: &Origin{Machine: "agent-ops"}, Details: true})
+		want := []FolderInfo{{Path: root, Exists: true}, {Path: paths[1]}, {Path: alias, Exists: true}}
+		if err != nil || !slices.Equal(place.FolderDetails, want) {
+			t.Fatalf("starts_in = %+v, %v; want disk status for every folder: %+v", place, err, want)
+		}
+		if called, err := os.ReadFile(log); err != nil || string(called) != strings.Repeat(real+"\n", 2) {
+			t.Fatalf("git log = %q, %v; expected one more probe of %q", called, err, real)
+		}
+	})
 }
 
 func TestOriginRepo(t *testing.T) {

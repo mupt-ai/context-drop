@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -468,7 +469,7 @@ func (s Shared) StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, err
 		return StartPlace{}, Errorf("bad_request", "only a persistent agent starts agents in the folders it was given")
 	}
 	place := s.startFolders(in.Origin)
-	place.FolderDetails = in.folderDetails(ctx, place.Folders, probeStartFolder)
+	place.FolderDetails = in.folderDetails(ctx, place.Folders, statStartFolder)
 	return place, nil
 }
 
@@ -476,7 +477,7 @@ func (s Shared) StartsIn(ctx context.Context, in LocalStartsIn) (StartPlace, err
 // across requests and return the grant list without details when they are all busy.
 var folderProbeSlots = make(chan struct{}, 4)
 
-func (in LocalStartsIn) folderDetails(ctx context.Context, paths []string, probe func(context.Context, string) (FolderInfo, bool)) []FolderInfo {
+func (in LocalStartsIn) folderDetails(ctx context.Context, paths []string, stat func(string) (FolderInfo, bool)) []FolderInfo {
 	if !in.Details || len(paths) == 0 || ctx.Err() != nil {
 		return nil
 	}
@@ -488,47 +489,54 @@ func (in LocalStartsIn) folderDetails(ctx context.Context, paths []string, probe
 	// The server waits five seconds for the entire reply.
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	results := make(chan FolderInfo)
+	// Publish each completed check so a timeout can return a snapshot even when
+	// the worker is blocked inside the filesystem.
+	var mu sync.Mutex
+	var details []FolderInfo
+	done := make(chan struct{})
 	go func(paths []string) {
 		defer func() { <-folderProbeSlots }()
-		defer close(results)
+		defer close(done)
 		for _, path := range paths {
 			if ctx.Err() != nil {
 				return
 			}
-			if folder, ok := probe(ctx, path); ok {
-				select {
-				case results <- folder:
-				case <-ctx.Done():
-					return
-				}
+			if folder, ok := stat(path); ok {
+				mu.Lock()
+				details = append(details, folder)
+				mu.Unlock()
+			}
+		}
+		// Check every folder's availability before spending time on Git.
+		for i, folder := range details {
+			if ctx.Err() != nil {
+				return
+			}
+			if folder.Exists {
+				repo, noOrigin := startFolderRepo(ctx, folder.Path)
+				mu.Lock()
+				details[i].Repo, details[i].NoOrigin = repo, noOrigin
+				mu.Unlock()
 			}
 		}
 	}(slices.Clone(paths))
-	var details []FolderInfo
-	for {
-		select {
-		case folder, ok := <-results:
-			if !ok {
-				return details
-			}
-			details = append(details, folder)
-		case <-ctx.Done():
-			return details
-		}
+	select {
+	case <-done:
+		return details
+	case <-ctx.Done():
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(details)
 	}
 }
 
-func probeStartFolder(ctx context.Context, path string) (FolderInfo, bool) {
+func statStartFolder(path string) (FolderInfo, bool) {
 	folder := FolderInfo{Path: path}
 	info, err := os.Stat(path)
 	if err != nil {
 		return folder, errors.Is(err, fs.ErrNotExist)
 	}
 	folder.Exists = info.IsDir()
-	if folder.Exists {
-		folder.Repo, folder.NoOrigin = startFolderRepo(ctx, path)
-	}
 	return folder, true
 }
 
