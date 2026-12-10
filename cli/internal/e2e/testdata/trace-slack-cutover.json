@@ -1,0 +1,156 @@
+{
+  "scenario": "slack-cutover",
+  "description": "Zero-interruption per-org Slack cutover across real context-drop-server and context-drop-slack binaries with concurrent events, duplicate event_id replays, per-agent and persistent-agent bots, in-flight legacy OAuth, rollback, un-migrated side-by-side org, and shared-app rejection.",
+  "services": [
+    "cdrop",
+    "context-drop-server",
+    "context-drop-slack",
+    "fake-slack-api",
+    "fake-agents-worker"
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "at_ms": 98,
+      "phase": "seed",
+      "actor": "fixture",
+      "target": "context-drop-server(orgs.db)",
+      "action": "seed_pre_cutover_orgs",
+      "status": "ok",
+      "summary": "Seeded 4 orgs sealed under OLD CONTEXT_DROP_TOKEN_KEY: slack-acme (app + 2 bots + persistent agent + thread/DM routes + in-flight OAuth), slack-rollback, slack-beta, slack-shared"
+    },
+    {
+      "seq": 2,
+      "at_ms": 115,
+      "phase": "guard",
+      "actor": "operator",
+      "target": "context-drop-server(/v1/admin/slack/handover/slack-shared)",
+      "action": "reject_shared_app_cutover",
+      "method": "POST",
+      "path": "/v1/admin/slack/handover/slack-shared/stage",
+      "status": "409",
+      "summary": "Retiring shared-app org refused by handover (409 shared_app) and kept on legacy POST /v1/slack/events"
+    },
+    {
+      "seq": 3,
+      "at_ms": 135,
+      "phase": "stage",
+      "actor": "operator",
+      "target": "context-drop-server -> context-drop-slack",
+      "action": "handover_stage",
+      "method": "POST",
+      "path": "/v1/admin/slack/handover/slack-acme/stage",
+      "status": "200",
+      "summary": "Staged slack-acme (phase=copying, verified=12, resealed=12 under new CONTEXT_DROP_SLACK_TOKEN_KEY)",
+      "detail": {
+        "phase": "copying",
+        "resealed_secrets": 12,
+        "verified_secrets": 12
+      }
+    },
+    {
+      "seq": 4,
+      "at_ms": 139,
+      "phase": "flip",
+      "actor": "operator",
+      "target": "context-drop-server -> context-drop-slack",
+      "action": "handover_flip",
+      "method": "POST",
+      "path": "/v1/admin/slack/handover/slack-acme/flip",
+      "status": "200",
+      "summary": "Atomically flipped slack-acme under live traffic (delta-synced routes + recent event_ids)",
+      "detail": {
+        "phase": "flipped",
+        "verified_hash": "4e10010972ea2bc56d82085704462ef1b1da215a726d75e589d4a149c6a5bd3c"
+      }
+    },
+    {
+      "seq": 5,
+      "at_ms": 146,
+      "phase": "dedupe",
+      "actor": "slack-producer",
+      "target": "context-drop-server -> context-drop-slack",
+      "action": "replay_pre_flip_event_ids",
+      "status": "200",
+      "summary": "Replayed 4 pre-flip event_ids after cutover; all accepted 200 OK and deduplicated via synced slack_once"
+    },
+    {
+      "seq": 6,
+      "at_ms": 148,
+      "phase": "oauth",
+      "actor": "user(Sam)",
+      "target": "context-drop-server(/v1/slack/oauth) -> context-drop-slack",
+      "action": "complete_inflight_legacy_oauth",
+      "method": "GET",
+      "path": "/v1/slack/oauth",
+      "status": "200",
+      "summary": "Pre-flip OAuth state sealed under OLD key completed seamlessly on context-drop-slack after flip"
+    },
+    {
+      "seq": 7,
+      "at_ms": 149,
+      "phase": "confirm",
+      "actor": "operator",
+      "target": "context-drop-server -> context-drop-slack",
+      "action": "handover_confirm",
+      "method": "POST",
+      "path": "/v1/admin/slack/handover/slack-acme/confirm",
+      "status": "200",
+      "summary": "Confirmed slack-acme (phase=confirmed, legacy_secrets=0, bots=2, purge_legacy=true)",
+      "detail": {
+        "bots": 2,
+        "members": 2,
+        "routes": 14,
+        "verified_secrets": 12
+      }
+    },
+    {
+      "seq": 8,
+      "at_ms": 257,
+      "phase": "verify-post-cutover",
+      "actor": "cdrop(mac-acme)",
+      "target": "context-drop-server -> context-drop-slack -> fake-slack-api",
+      "action": "reply_and_status",
+      "status": "ok",
+      "summary": "Threaded reply posted to original thread_ts with Acme bot token and `cdrop slack status` succeeded with zero reconnect"
+    },
+    {
+      "seq": 9,
+      "at_ms": 257,
+      "phase": "verify-invariants",
+      "actor": "verifier",
+      "target": "mac-acme + agent-ops",
+      "action": "assert_exactly_once",
+      "status": "ok",
+      "summary": "Exactly-once verified: 13/13 agent deliveries and 11/11 persistent-agent bot turns (0 dropped, 0 duplicated)",
+      "detail": {
+        "agent_deliveries": 13,
+        "dropped": 0,
+        "duplicated": 0,
+        "persistent_turns": 11
+      }
+    },
+    {
+      "seq": 10,
+      "at_ms": 350,
+      "phase": "side-by-side",
+      "actor": "slack-beta",
+      "target": "context-drop-server(legacy)",
+      "action": "verify_unmigrated_org",
+      "status": "ok",
+      "summary": "Un-migrated org slack-beta continued receiving events and replying on legacy path unaffected"
+    },
+    {
+      "seq": 11,
+      "at_ms": 387,
+      "phase": "rollback",
+      "actor": "operator",
+      "target": "context-drop-server <-> context-drop-slack",
+      "action": "handover_rollback",
+      "method": "POST",
+      "path": "/v1/admin/slack/handover/slack-rollback/rollback",
+      "status": "200",
+      "summary": "Rolled back slack-rollback to legacy; post-flip thread route and event dedupe preserved with secrets re-sealed back under OLD key"
+    }
+  ]
+}

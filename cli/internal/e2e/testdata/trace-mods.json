@@ -1,0 +1,160 @@
+{
+  "scenario": "mods-service",
+  "description": "Mods-as-a-service end-to-end: owner-approved deploy, CLI/MCP/HTTP execution, concurrent lock CAS on context-drop-mods, cdx_ token isolation, outage degradation & recovery, and extension requires gating.",
+  "services": [
+    "cdrop",
+    "context-drop-server",
+    "context-drop-mods",
+    "deno",
+    "metrics-ext"
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "at_ms": 194,
+      "phase": "deploy",
+      "actor": "cdrop(laptop)",
+      "target": "context-drop-server -> context-drop-mods",
+      "action": "deploy_mod",
+      "method": "POST",
+      "path": "/v1/mods-org/mods/deploy",
+      "status": "ok",
+      "summary": "Deployed echo-who after owner approval",
+      "detail": {
+        "approval_code": "9CHK-X8JR",
+        "mod": "echo-who"
+      }
+    },
+    {
+      "seq": 2,
+      "at_ms": 298,
+      "phase": "invoke",
+      "actor": "cdrop(laptop)",
+      "target": "context-drop-mods",
+      "action": "call_cli",
+      "status": "ok",
+      "summary": "Called echo-who via cdrop CLI",
+      "detail": {
+        "output": "{\"msg\":\"hello-cli\",\"who\":\"laptop\",\"agents\":2}"
+      }
+    },
+    {
+      "seq": 3,
+      "at_ms": 409,
+      "phase": "invoke",
+      "actor": "cdrop-mcp(laptop)",
+      "target": "context-drop-mods",
+      "action": "call_mcp",
+      "status": "ok",
+      "summary": "Called echo-who as an MCP tool",
+      "detail": {
+        "output": "{\"msg\":\"hello-mcp\",\"who\":\"laptop\",\"agents\":2}"
+      }
+    },
+    {
+      "seq": 4,
+      "at_ms": 428,
+      "phase": "invoke",
+      "actor": "http-client(laptop)",
+      "target": "context-drop-server -> context-drop-mods",
+      "action": "call_http",
+      "method": "POST",
+      "path": "/v1/mods-org/mods/echo-who/call",
+      "status": "200",
+      "summary": "Called echo-who over raw HTTP"
+    },
+    {
+      "seq": 5,
+      "at_ms": 573,
+      "phase": "lock-cas",
+      "actor": "cdrop(laptop)",
+      "target": "context-drop-mods",
+      "action": "deploy_lock_example",
+      "status": "ok",
+      "summary": "Deployed examples/lock.ts with owner approval",
+      "detail": {
+        "approval_code": "7MEG-PVW5"
+      }
+    },
+    {
+      "seq": 6,
+      "at_ms": 709,
+      "phase": "lock-cas",
+      "actor": "laptop+desktop",
+      "target": "context-drop-mods(/v1/mods-org/kv)",
+      "action": "concurrent_kv_cas",
+      "status": "ok",
+      "summary": "4 concurrent claims resolved cleanly via mods-service KV CAS; single winner laptop/cc-11111111, 2 rival claims refused",
+      "detail": {
+        "refused": 2,
+        "winner": "laptop/cc-11111111"
+      }
+    },
+    {
+      "seq": 7,
+      "at_ms": 710,
+      "phase": "security",
+      "actor": "attacker",
+      "target": "context-drop-server + context-drop-mods",
+      "action": "reject_bad_cdx_tokens",
+      "status": "401",
+      "summary": "Tampered and other-org cdx_ tokens rejected with 401 on both org server and mods KV endpoint"
+    },
+    {
+      "seq": 8,
+      "at_ms": 711,
+      "phase": "outage",
+      "actor": "chaos",
+      "target": "context-drop-mods",
+      "action": "kill_service",
+      "status": "down",
+      "summary": "Killed context-drop-mods process"
+    },
+    {
+      "seq": 9,
+      "at_ms": 1243,
+      "phase": "outage",
+      "actor": "cdrop(laptop)",
+      "target": "context-drop-server",
+      "action": "verify_graceful_degradation",
+      "status": "degraded",
+      "summary": "Core list and agent-to-agent send succeeded while mods calls returned 503 / MCP isError"
+    },
+    {
+      "seq": 10,
+      "at_ms": 1400,
+      "phase": "recovery",
+      "actor": "cdrop(laptop)",
+      "target": "context-drop-mods",
+      "action": "restart_and_recover",
+      "status": "ok",
+      "summary": "context-drop-mods restarted; echo-who recovered and lock KV state survived in SQLite"
+    },
+    {
+      "seq": 11,
+      "at_ms": 1511,
+      "phase": "requires",
+      "actor": "cdrop(laptop)",
+      "target": "context-drop-server",
+      "action": "deploy_requires_unconnected",
+      "status": "400",
+      "summary": "Mod requiring unconnected metrics extension rejected with clear not-connected message",
+      "detail": {
+        "error": "mod requires extension \"metrics\", which is not connected for org mods-org"
+      }
+    },
+    {
+      "seq": 12,
+      "at_ms": 1739,
+      "phase": "requires",
+      "actor": "cdrop(laptop)",
+      "target": "context-drop-mods -> metrics-ext",
+      "action": "deploy_and_call_connected",
+      "status": "ok",
+      "summary": "After connecting metrics extension, mod deployed and executed using @contextdrop/ext/metrics",
+      "detail": {
+        "output": "checkout=healthy"
+      }
+    }
+  ]
+}
