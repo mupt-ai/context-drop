@@ -64,7 +64,7 @@ test("a message runs the model, its tool calls reach the org server, and the con
 	const res = await post("/v1/turn", request(org, model));
 	assert.equal(res.status, 200, JSON.stringify(res.body));
 	assert.equal(res.body.failed, "");
-	assert.deepEqual(org.calls.map((c) => [c.tool, c.args]), [["list_agents", { machine: "laptop" }]]);
+	assert.deepEqual(org.calls.map((c) => [c.tool, c.args, c.turn]), [["list_agents", { machine: "laptop" }, "job-1"]]);
 	assert.ok(org.log.length > 0, "nothing was committed to the log");
 	const sent = JSON.stringify(model.seen[0]);
 	assert.match(sent, /You are the ops agent/);

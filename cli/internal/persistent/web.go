@@ -104,6 +104,9 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
 	e.registerPhoto(mux, h)
+	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
+	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
+	mux.HandleFunc("DELETE /api/agents/{name}/keys/{id}", h.Web(e.handleWebRevokeKey))
 }
 
 // mayEdit reports whether a person in the console may change a persistent agent: its own person, or for

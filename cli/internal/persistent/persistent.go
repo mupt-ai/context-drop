@@ -69,6 +69,10 @@ type Ext struct {
 	ready bool
 	kick  chan struct{}
 
+	// rates counts each API key's messages this minute (see api.go).
+	rateMu sync.Mutex
+	rates  map[string]rate
+
 	mu      sync.Mutex
 	runners map[string]*runner // by org and persistent agent, as runnerKey makes them
 	cache   map[string]cached  // the org's persistent agents, as last read, by org
@@ -112,6 +116,12 @@ func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
 	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))
 	mux.HandleFunc("POST /v1/{org}/agents/log/commit", h.Authed(e.handleLogCommit))
+	mux.HandleFunc("POST /v1/{org}/agents/keys/create", h.Authed(e.handleKeyCreate))
+	mux.HandleFunc("POST /v1/{org}/agents/keys/list", h.Authed(e.handleKeyList))
+	mux.HandleFunc("POST /v1/{org}/agents/keys/revoke", h.Authed(e.handleKeyRevoke))
+	// Apps call these with an API key of the persistent agent's, not a machine's credential (see api.go).
+	mux.HandleFunc("POST /v1/{org}/agents/{name}/api/messages", e.handleAPIMessage)
+	mux.HandleFunc("GET /v1/{org}/agents/{name}/api/conversations/{conversation}/events", e.handleAPIEvents)
 	mux.HandleFunc("GET "+linkCallback, e.handleLinkCallback)
 	e.registerWeb(mux, h)
 	e.ready = true
@@ -588,6 +598,16 @@ func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps,
 		e.throwAway(org, *gone)
 	}
 	e.revokeSealed(*gone)
+	// Its keys went with it; what its apps were told goes too, revoked keys' included. One made again under
+	// the name meanwhile keeps its own keys' conversations; when that can't be known, only this one's go.
+	switch now, err := e.get(org, name); {
+	case err == nil:
+		e.dropAPIExcept(org, name, now.keyIDs())
+	case errors.Is(err, errNoAgent):
+		e.dropAPIExcept(org, name, nil)
+	default:
+		e.dropAPI(org, name, gone.keyIDs()...)
+	}
 	if apps = e.host.RemoveApps(ctx, org, gone.id(org)); apps != nil {
 		e.host.Log().Warn("persistent agent: its apps were not removed", "org", org, "agent", name, "err", apps)
 	}

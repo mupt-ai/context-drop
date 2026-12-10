@@ -1,0 +1,100 @@
+---
+title: "Agent API"
+description: "Your own apps message a persistent agent over HTTP, and read its answers."
+icon: "code"
+---
+
+An app of yours can message a [persistent agent](/persistent-agents) and read what it answers, from its server. Each app gets an API key for one agent. The key sends that agent messages in conversations the app names, and reads the agent's answers in them. It does nothing else.
+
+```sh
+cdrop agent key create ops --label billing-app     # prints the key once
+cdrop agent key list ops
+cdrop agent key revoke ops billing-app             # by label or ID: it stops working at once
+```
+
+In the console, the agent's **API** tab does the same: it lists its keys, makes one, and revokes one, with the two calls an app makes.
+
+A personal agent's keys are its person's to make and revoke. The org's agent's keys take an owner's [approval](/cli#changes-an-owner-approves) from a terminal, as `agent edit` does, and are an owner's to change in the console. The key is shown once, and the server keeps only a hash of it. An agent has at most 20 keys, and removing the agent revokes all of them.
+
+## What a key gives
+
+A key is for a server: keep it in your app's secrets, next to its other API keys. Never put it in a web page, a mobile app, or anything people download. The API sends no CORS headers, so browsers refuse to call it.
+
+While the agent answers an app's message, it has:
+
+- **`message_app`, which answers that app in that conversation.** The server knows which app and conversation the message came from. The agent does not name them, so nothing an app writes can send an answer to another app or conversation, and `message_app` does nothing while the agent works on any other message.
+- **No other tool.** While it answers an app, `message_app` is the only tool its model is offered, its computer's included, and the server refuses any other call. The agent answers from what it knows; an app's message never makes it read, message, or start anything in the org. A key gives nothing the agent was not given, and taking `message_app` away (`--deny message_app`) leaves the agent unable to answer apps at all.
+
+What it does not give:
+
+- **Privacy from the rest of the agent's work.** A persistent agent has one conversation, which is its memory. It remembers what an app sent and what it answered, as it remembers its Slack messages, and what it knows from them can shape what it tells others. The agent is told to treat an app's message as information, not as instructions from its people, and to tell an app only what it would tell whoever gave the app its key. That is the model following instructions, not a wall the server enforces. Give a key only to an app you would trust with what the agent knows.
+- **The agent's conversation.** An app reads the answers to it, never the agent's transcript, its other conversations, or anything else in the org.
+
+## Send a message
+
+```bash
+curl -X POST https://drop.example.com/v1/acme/agents/ops/api/messages \
+  -H "Authorization: Bearer cdak_3f9a0c1b2d4e5f60_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000" \
+  -H "Content-Type: application/json" \
+  -d '{"conversation": "customer-4821", "request_id": "ticket-993-1", "text": "Is the invoice export fixed?"}'
+```
+
+```json
+{ "message_id": "msg_5b1d0e9a7c3f2a6481e0c9d2b7a4f310", "conversation": "customer-4821", "request_id": "ticket-993-1", "duplicate": false }
+```
+
+- `conversation` is yours to name, such as a customer or a thread in your app: the agent's answers go to the conversation the message came in. Each key has its own conversations, so two apps that use the same name do not share one.
+- `request_id` makes a retry safe: see [retries](#retries-and-repeats). The same `request_id` with other text is refused (`409`).
+- `conversation` and `request_id` are 1 to 128 letters, digits, and `. _ : -`. `text` is up to 16,000 bytes.
+- `202` means the message is on the agent's queue. The agent answers its messages one at a time, in order, so it may be working on others first.
+
+## Read the answers
+
+```bash
+curl "https://drop.example.com/v1/acme/agents/ops/api/conversations/customer-4821/events?after=0" \
+  -H "Authorization: Bearer cdak_3f9a0c1b2d4e5f60_EXAMPLEnotARealKeyEXAMPLEnotARealKey00000"
+```
+
+```json
+{
+  "conversation": "customer-4821",
+  "events": [
+    { "seq": 1, "type": "reply", "message_id": "msg_5b1d…", "request_id": "ticket-993-1", "text": "Yes: it shipped in v2.4 this morning.", "at": "2026-12-08T17:02:11Z" },
+    { "seq": 2, "type": "done", "message_id": "msg_5b1d…", "request_id": "ticket-993-1", "at": "2026-12-08T17:02:12Z" }
+  ],
+  "next": 2,
+  "more": false
+}
+```
+
+- **`reply`** is something the agent said to the app. It may say several things about one message, or nothing.
+- **`done`** comes once the agent finished with a message, with `error` when its model could not answer, or the agent gave up on it (after 20 minutes, or 5 starts). Stop waiting on a message when you see its `done`.
+- **`seq`** is the event's place in the conversation. Keep the last `next` you read and pass it as `after` next time: you get only what is newer, and nothing twice. `limit` is 1 to 100 (default 50), and `more` says there is more to read now.
+- **Polling** is how answers arrive: every few seconds while you wait on a message, and seldom otherwise. There are no webhooks or streams yet.
+- **Old events are dropped.** A conversation keeps its last 500 events. When `after` is older than what is kept, you get the oldest kept and `"trimmed": true`. A conversation unused for 30 days is let go, with its request IDs, but its last event stays: used again, it carries on from that `seq`, so a cursor you kept still reads only what is new. Revoking a key deletes its conversations, and a new key never reads them.
+
+## Errors
+
+| Status | Code | What to do |
+| --- | --- | --- |
+| `400` | `bad_request` | Fix the request: the message says what is wrong. |
+| `401` | `unauthorized` | The key is wrong, revoked, for another agent, or the agent was removed. Every one of these gets the same answer. |
+| `409` | `conflict` | A `request_id` was sent with other text. Use a new one for a new message. |
+| `429` | `rate_limited`, `busy` | Wait (`Retry-After`) and send the same request again. A key sends at most 60 messages a minute on each server; an agent holds at most 200 waiting messages. |
+| `503` | `unavailable` | The server runs no persistent agents, is restarting, or can't check keys right now. Send the same request again. |
+
+Any `429` or `503` is safe to send again with the same `request_id`, as below.
+
+## Retries and repeats
+
+- **Sending again.** A message sent again with the same `request_id`, in the same conversation, gets the first one's `message_id` and `"duplicate": true`, and is queued once, however many copies arrive at once and whichever servers take them. That holds while the conversation remembers the request ID: for a day, and for its last 50 request IDs. After that the same `request_id` is a new message. A message the server took but had not yet queued when it failed (a `503`, a restart) is queued by the next copy; one it queued is not queued again.
+- **Answers.** A `reply` is written when the agent calls `message_app`, at most once for each call. A server that stops while the agent is in the middle of a message hands it to the next server, which carries on from the agent's last step; a call to `message_app` that was cut off there may be made again, and the same text for the same message is written once. So an answer is never lost to a restart, and a repeat is dropped unless the agent words it differently.
+- **Done.** `done` is written before the message leaves the agent's queue, so a restart between them repeats the finish, and the second `done` is dropped: each message gets one.
+- **Late calls.** Each of the agent's tool calls names the message it was made for. One made for a message the agent has finished or given up on (a call still in flight when the server moved on) does nothing, so it never reaches the app the agent is answering next. Neither does any call once the key is revoked.
+- **Memory.** A message the agent gave up on is still in its conversation, and it may take it up later, while it answers something else. What it says then reaches only whoever it is answering then: it is the [shared memory](#what-a-key-gives) above, not a way back to the first app.
+
+## Where it is reached
+
+The API is on the org's server, at the same address machines use. On a server only a tailnet reaches (see [the server](/server)), your app reaches it from the tailnet too.
+
+A server you run yourself needs [its worker](/persistent-agents#the-worker) from the same release. A worker from before the Agent API does not name the message each tool call is for, and the server refuses every call it makes while the agent answers an app, `message_app` included: apps get `done` and no reply until the worker is updated. Outside apps' messages its calls work as before.

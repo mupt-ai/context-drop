@@ -91,6 +91,10 @@ var toolDefs = map[string]toolSpec{
 		Schema: object([]string{"to", "text"}, map[string]any{"to": text("The conversation, like imessage:CHAT_ID"), "text": text("The message, in plain text")})},
 	"read_linear": {Name: "read_linear", Description: "Read a Linear issue and its latest comments, oldest first, if the org connected Linear.",
 		Schema: object([]string{"issue"}, map[string]any{"issue": issue, "limit": number("How many comments (default 20)")})},
+	appTool: {Name: appTool, Description: "Answer the app whose message you are working on now, in its conversation. It takes only the text: " +
+		"the server knows which app and conversation the message came from, and this reaches no other. An app hears nothing else you write. " +
+		"It fails when the message you are working on is not from an app.",
+		Schema: object([]string{"text"}, map[string]any{"text": text("The answer, in plain text")})},
 	"list_mods": {Name: "list_mods", Description: "List the commands the org added to Context Drop (its mods), with what each takes.", Schema: object(nil, map[string]any{})},
 	"call_mod": {Name: "call_mod", Description: "Run one of the org's mods and return what it printed.",
 		Schema: object([]string{"name"}, map[string]any{"name": text("The mod's name"), "input": map[string]any{"type": "object", "description": "The mod's input"}})},
