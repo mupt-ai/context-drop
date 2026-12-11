@@ -614,8 +614,9 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, c.Requester, s.startOrigin(c, asker, in.Machine), req)
 		s.logMessage(c, in.Machine, "start", perr)
 		if perr != nil {
-			if perr.Pane == "" {
-				// Nothing was opened: an approval this start spent is the same call's again.
+			if refusedBeforeStart(perr) && ctx.Err() == nil {
+				// The machine turned the start down before opening anything: an approval this start spent is the
+				// same call's again. A start that timed out or lost its machine may have begun, and keeps it spent.
 				restore()
 			}
 			if perr.Code == "unsupported" && in.Worktree != nil {
@@ -831,6 +832,19 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 		}
 	}
 	return b.String()
+}
+
+// refusedBeforeStart reports whether a failed start is one the machine refused before starting anything:
+// one it was told nothing of, or turned down, as opposed to one cut off on the way, which may have begun.
+func refusedBeforeStart(perr *pool.Error) bool {
+	if perr.Pane != "" {
+		return false
+	}
+	switch perr.Code {
+	case "forbidden", "bad_request", "folder", "unsupported", "launcher_missing", "not_found":
+		return true
+	}
+	return false
 }
 
 // ownedBy says whose a machine is, for list_machines, and whether that is who the persistent agent's turn

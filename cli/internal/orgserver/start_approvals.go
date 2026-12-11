@@ -112,11 +112,14 @@ func (s *Store) insertStart(org, asker string, c change, codeHash, approvedBy, d
 	return err
 }
 
-// takeStart spends an approved start, once, and only while whoever approved it still owns the machine.
-func (s *Store) takeStart(org, row, machine string) error {
-	return s.decide(`DELETE FROM approvals WHERE code_hash = ? AND org = ? AND action = ? AND expires > ? AND denied_by = ''
-		AND approved_by IN (SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?)`,
-		row, org, actAgentStart, time.Now().UnixMilli(), org, machine)
+// takeStart spends an approved start, once, and only while whoever approved it (row) still owns the machine.
+// Every request for the same start goes with it, approved or not, so one decision starts one agent however
+// many links went out for it.
+func (s *Store) takeStart(org, asker string, c change, row string) error {
+	return s.decide(`DELETE FROM approvals WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ?
+		AND EXISTS (SELECT 1 FROM approvals a WHERE a.code_hash = ? AND a.org = ? AND a.action = ? AND a.expires > ? AND a.denied_by = ''
+			AND a.approved_by IN (SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?))`,
+		org, asker, c.action, c.subject, c.binding, row, org, actAgentStart, time.Now().UnixMilli(), org, c.subject)
 }
 
 // restoreStart gives back an approval takeStart spent on a start that never began, for the same call
@@ -181,7 +184,7 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 		}
 		switch d {
 		case startApproved:
-			err := s.store.takeStart(c.Org, row, req.Machine)
+			err := s.store.takeStart(c.Org, asker, ch, row)
 			if errors.Is(err, errApprovalGone) {
 				// Another call just like this one spent it first, and started the agent.
 				return restore, fmt.Errorf("nothing started: %s's approval for this start was already used. Call start_agent again to ask for another", ownerName)

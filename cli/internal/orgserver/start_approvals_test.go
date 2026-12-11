@@ -262,10 +262,10 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	if err != nil || d != startApproved {
 		t.Fatalf("after Bob approved it, the request is %v (%v)", d, err)
 	}
-	if err := store.takeStart("lab", row, "bobbox"); err != nil {
+	if err := store.takeStart("lab", persistent.Machine("ops"), second, row); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.takeStart("lab", row, "bobbox"); err == nil {
+	if err := store.takeStart("lab", persistent.Machine("ops"), second, row); err == nil {
 		t.Fatal("an approved start was used twice")
 	}
 
@@ -280,8 +280,41 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	if status := l.bob.call("POST", "approval", true, map[string]any{"code": older, "approve": true}, nil); status != http.StatusNoContent {
 		t.Fatalf("Bob approving the older request: %d", status)
 	}
-	if d, _, _, err := store.startRequest("lab", persistent.Machine("ops"), third); err != nil || d != startApproved {
+	d, row, _, err = store.startRequest("lab", persistent.Machine("ops"), third)
+	if err != nil || d != startApproved {
 		t.Fatalf("with the older request approved, the start is %v (%v)", d, err)
+	}
+	// One decision starts one agent: spending it spends the newer request too, even approved meanwhile.
+	newer, err := store.db.Exec(`UPDATE approvals SET approved_by = ? WHERE binding = 'three' AND approved_by = ''`, bobID)
+	if n, _ := newer.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("approving the newer request: %d, %v", n, err)
+	}
+	if err := store.takeStart("lab", persistent.Machine("ops"), third, row); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, _, err := store.startRequest("lab", persistent.Machine("ops"), third); err != nil || d != startUnasked {
+		t.Fatalf("after one approval was spent, the start is %v (%v)", d, err)
+	}
+}
+
+// Only a start the machine turned down before opening anything gives its approval back: one cut off on the
+// way may have begun.
+func TestOnlyARefusedStartGivesItsApprovalBack(t *testing.T) {
+	for _, c := range []struct {
+		perr *pool.Error
+		back bool
+	}{
+		{pool.Errorf("forbidden", "no"), true},
+		{pool.Errorf("folder", "no"), true},
+		{pool.Errorf("unsupported", "old"), true},
+		{&pool.Error{Code: "forbidden", Pane: "%1"}, false},
+		{pool.Errorf("timeout", "slow"), false},
+		{pool.Errorf("offline", "disconnected"), false},
+		{pool.Errorf("start_failed", "crashed"), false},
+	} {
+		if got := refusedBeforeStart(c.perr); got != c.back {
+			t.Errorf("%s (pane %q): gives the approval back = %v, want %v", c.perr.Code, c.perr.Pane, got, c.back)
+		}
 	}
 }
 
