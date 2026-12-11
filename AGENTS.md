@@ -41,10 +41,11 @@ code and must never import `contextdrop.dev/context-drop/extensions/...`
 (enforced by `TestCoreDoesNotDependOnExtensions` in `cli/internal/orgserver/purity_test.go`).
 
 - Public extension contract & SDK: `cli/extension` and `cli/extension/sdk`.
+- Public server entrypoint: `cli/server` (`contextdrop.dev/context-drop/server`, `server.Main()`) — importable from external Go modules alongside a blank import of any extension package.
 - First-party extensions: `cli/extensions/{slack,linear,github}` (plus `cli/extensions/example`).
   Each registers itself in `init()` via `extension.Register` and owns its own manifest,
   tools, capabilities, declarative CLI commands, send wording, and console setup metadata.
-- Server builds share `cli/internal/servermain.Main()`:
+- Server builds call `server.Main()` (implemented in `cli/internal/servermain`):
   - `cli/cmd/context-drop-server` is pure (no first-party extensions compiled in; `Dockerfile` `selfhost` target).
   - `cli/cmd/context-drop-managed` blank-imports `extensions/{github,linear,slack}` (`make build-managed`; `Dockerfile` `server` target installed at `/context-drop-server`).
 - `cdrop` discovers extension commands dynamically from the org server's manifests (`cdrop <ext> ...`

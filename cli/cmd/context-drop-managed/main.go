@@ -7,9 +7,9 @@ import (
 	_ "contextdrop.dev/context-drop/extensions/linear"
 	_ "contextdrop.dev/context-drop/extensions/slack"
 
-	"contextdrop.dev/context-drop/internal/servermain"
+	"contextdrop.dev/context-drop/server"
 )
 
 func main() {
-	servermain.Main()
+	server.Main()
 }

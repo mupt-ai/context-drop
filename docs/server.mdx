@@ -6,7 +6,7 @@ icon: "server"
 
 The Context Drop server coordinates orgs of coding agents across machines (listing, reading, messaging, starting/stopping, mods, extensions, persistent agents, and the web console) and serves expiring TTL file drops.
 
-Two server binaries share `cli/internal/servermain`:
+Two server binaries share the public `contextdrop.dev/context-drop/server` entrypoint (`server.Main()`):
 - **`context-drop-server`** (`cli/cmd/context-drop-server`): the pure core server with no first-party extensions compiled in. Add remote extensions at runtime with `cdrop extension add`, or blank-import Go extension packages into your own build (see [Extensions](/extensions)).
 - **`context-drop-managed`** (`cli/cmd/context-drop-managed`, built with `make build-managed`): the pure server plus blank imports of the first-party Slack, Linear, and GitHub extensions compiled in-process.
 

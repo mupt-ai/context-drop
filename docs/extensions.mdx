@@ -76,7 +76,7 @@ func (e *Ext) Manifest() extension.Manifest {
 }
 ```
 
-Then blank-import your package in a server `main.go` (just like `cli/cmd/context-drop-managed/main.go`):
+Then blank-import your package in a server `main.go` (from this repo or your own Go module, just like `cli/cmd/context-drop-managed/main.go`):
 
 ```go
 package main
@@ -84,15 +84,15 @@ package main
 import (
 	_ "contextdrop.dev/context-drop/extensions/example"
 
-	"contextdrop.dev/context-drop/internal/servermain"
+	"contextdrop.dev/context-drop/server"
 )
 
 func main() {
-	servermain.Main()
+	server.Main()
 }
 ```
 
-At startup, `servermain` calls `extension.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
+At startup, `server.Main` calls `extension.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
 
 ### Feature to Go interface mapping
 

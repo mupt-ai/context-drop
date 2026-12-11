@@ -4,8 +4,8 @@
 // imports (see cmd/context-drop-managed).
 package main
 
-import "contextdrop.dev/context-drop/internal/servermain"
+import "contextdrop.dev/context-drop/server"
 
 func main() {
-	servermain.Main()
+	server.Main()
 }

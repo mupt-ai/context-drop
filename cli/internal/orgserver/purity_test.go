@@ -35,6 +35,7 @@ func TestCoreDoesNotDependOnExtensions(t *testing.T) {
 	const forbidden = "contextdrop.dev/context-drop/extensions/"
 	pkgs := []string{
 		"./internal/...",
+		"./server",
 		"./cmd/cdrop",
 		"./cmd/context-drop-server",
 		"./cmd/context-drop-mods",
