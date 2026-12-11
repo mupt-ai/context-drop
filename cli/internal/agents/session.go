@@ -23,7 +23,7 @@ const (
 // Kinds lists every supported agent kind in display order.
 var Kinds = []string{Claude, Codex, Pi, OpenCode, Muse, Antigravity}
 
-var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc", Muse: "mu", Antigravity: "ag"}
+var idPrefix = map[string]string{Claude: "cc", Codex: "cx", Pi: "pi", OpenCode: "oc", Muse: "mu", Antigravity: "ag", Devin: "dv"}
 
 // KindOf returns the kind of agent a session ID belongs to, from its prefix ("cc-…" is claude), or
 // "" when the prefix is not one of them.

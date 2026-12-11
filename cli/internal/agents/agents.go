@@ -12,7 +12,7 @@ import (
 
 // Providers returns every built-in provider.
 func Providers() []Provider {
-	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}, museProvider{}, antigravityProvider{}}
+	return []Provider{claudeProvider{}, codexProvider{}, piProvider{}, openCodeProvider{}, museProvider{}, antigravityProvider{}, devinProvider{}}
 }
 
 // Discover runs every provider and returns live sessions in a deterministic order, with the T3 Code
@@ -111,7 +111,7 @@ func isCLI(command string) bool {
 var CLICommands = []string{
 	"setup", "list", "ls", "read", "peek", "keys", "ask", "send", "start", "stop", "reply", "upload", "share", "unshare", "invite", "web",
 	"machines", "join", "init", "daemon", "leave", "extension", "ext", "extensions", "deploy", "mods", "call", "update",
-	"style", "agent", "uninstall", "version", "whoami", "mcp", "briefing", "help", "completion",
+	"style", "agent", "devin", "uninstall", "version", "whoami", "mcp", "briefing", "help", "completion",
 }
 
 // LauncherKind reports whether command is the CLI starting an agent in its own terminal, and which
@@ -135,7 +135,7 @@ func LauncherKind(command string) (kind string, ok bool) {
 // session's subagents directly after it.
 func sortSessions(sessions []Session) {
 	rank := map[string]int{}
-	for i, k := range Kinds {
+	for i, k := range append(slices.Clone(Kinds), Devin) {
 		rank[k] = i
 	}
 	parentKey := func(s Session) string {
@@ -180,7 +180,12 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	if err != nil {
 		return s, err
 	}
-	if line := senderLine(opts); line != "" {
+	lineOpts := opts
+	if s.Agent == Devin && strings.TrimSpace(opts.ReplyTo) != "" {
+		// A Devin session has no cdrop to answer with: its answer is carried back (DevinRelay).
+		lineOpts = SendOptions{From: "agent " + strings.TrimSpace(opts.ReplyTo) + ", not your user"}
+	}
+	if line := senderLine(lineOpts); line != "" {
 		text = line + "\n\n" + text
 	}
 	if asleep(s) {

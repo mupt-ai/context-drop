@@ -47,7 +47,8 @@ type LaunchOptions struct {
 	// (ScreenTrust or ScreenSetup) that Launch will not get past by itself.
 	OnScreen func(screen string, at Location)
 	// StartedBy is the agent the start is for, when an agent asked for it. Its pane is then the agent's
-	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (Reaper).
+	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (Reaper). A
+	// Devin session's answers are relayed to it.
 	StartedBy Starter
 	// Timeout bounds the wait for the new session to appear. Zero skips the wait.
 	Timeout  time.Duration
@@ -172,7 +173,7 @@ var agyOneShot = []string{"-p", "--print", "--prompt", "-i", "--prompt-interacti
 // session exists, or it reads its arguments another way.
 func PromptAtLaunch(kind string, args []string) bool {
 	switch kind {
-	case OpenCode:
+	case OpenCode, Devin:
 		return true
 	case Codex:
 		return len(args) == 0 || !slices.Contains(codexCommands, args[0])
@@ -202,6 +203,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	env, err := newEnv()
 	if err != nil {
 		return LaunchResult{}, err
+	}
+	if opts.Kind == Devin {
+		return launchDevin(ctx, env, opts)
 	}
 	if opts.Mux == "" {
 		if opts.Mux, err = DefaultMux(env); err != nil {
