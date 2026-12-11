@@ -7,10 +7,13 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +22,9 @@ import (
 
 // OrgID is the Devin org the fakes hold sessions for.
 const OrgID = "org-test"
+
+// FailPrompt, in a prompt sent through ServeACP, makes the prompt fail after its session was made.
+const FailPrompt = "[fail this prompt]"
 
 // Answer is what Devin says to a message.
 func Answer(text string) string { return "done: " + text }
@@ -237,6 +243,7 @@ type acpRequest struct {
 	Method string          `json:"method"`
 	Params struct {
 		SessionID string `json:"sessionId"`
+		Cursor    string `json:"cursor"`
 		Prompt    []struct {
 			Text string `json:"text"`
 		} `json:"prompt"`
@@ -288,6 +295,10 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 			return
 		}
 		text := req.Params.Prompt[0].Text
+		if strings.Contains(text, FailPrompt) {
+			fail(-32603, "the prompt could not be sent")
+			return
+		}
 		s.Msgs = append(s.Msgs, [2]string{"user", text}, [2]string{"devin", Answer(text)})
 		save()
 		update(id, "user_message_chunk", text, len(s.Msgs)-2)
@@ -299,8 +310,16 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 			save()
 		}
 	case "session/list":
+		// One session a page, in order of their IDs, so a list is read by following its cursor.
+		ids := slices.Sorted(maps.Keys(sessions))
+		at, _ := strconv.Atoi(req.Params.Cursor)
+		page := map[string]any{}
+		if at+1 < len(ids) {
+			page["nextCursor"] = strconv.Itoa(at + 1)
+		}
 		var list []any
-		for sid, s := range sessions {
+		for _, sid := range ids[min(at, len(ids)):min(at+1, len(ids))] {
+			s := sessions[sid]
 			enum := "blocked"
 			if s.Cancelled {
 				enum = "working"
@@ -308,7 +327,8 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 			list = append(list, map[string]any{"sessionId": sid, "title": "t-" + sid, "updatedAt": time.Now().UTC().Format(time.RFC3339Nano),
 				"_meta": map[string]any{"cognition.ai/sessionStatus": "running", "cognition.ai/statusEnum": enum, "cognition.ai/isArchived": false}})
 		}
-		reply(map[string]any{"sessions": list})
+		page["sessions"] = list
+		reply(page)
 	default:
 		fail(-32601, "Method not found: "+req.Method)
 	}

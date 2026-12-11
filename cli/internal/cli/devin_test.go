@@ -111,8 +111,11 @@ func devinAcrossTheOrg(t *testing.T, stopped func(id string) bool) {
 
 	// An agent on laptop starts one there, and hears the answer in its pane.
 	f.inside(42)
-	out, said, err := executeRoot(t, "start", "devin", "--name", "Write The Docs", "--prompt", "write the docs")
-	if err != nil || !strings.HasPrefix(out, "dv-") || !strings.Contains(said, "Devin's cloud") {
+	// A folder, an app, and how long to wait for a pane do not apply to a session in Devin's cloud, and --wait
+	// prints its answer.
+	out, said, err := executeRoot(t, "start", "devin", "--name", "Write The Docs", "--prompt", "write the docs",
+		"--cwd", "/no/such/folder", "--in", "desktop", "--timeout", "0", "--wait", "--wait-timeout", "10s")
+	if err != nil || !strings.HasPrefix(out, "dv-") || !strings.Contains(said, "Devin's cloud") || !strings.Contains(said, devintest.Answer("write the docs")) {
 		t.Fatalf("start devin: %v\n%s%s", err, out, said)
 	}
 	waitFor(t, "the answer in "+here+"'s pane", func() bool {
