@@ -523,9 +523,10 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		_ = json.Unmarshal(args, &in)
 		machine, _, err := splitAgent(in.ID)
 		// A persistent agent's machine is nobody's, so one persistent agent messages another whatever
-		// people's machines it was kept to, unless it was named the machines it messages. The other
-		// decides whether it takes the message (persistent.runner.admits); nothing here lets it read the
-		// other one.
+		// people's machines it was given or kept to: those name the people's machines whose agents it reads
+		// and messages, and an agent-* machine can be none of them. The other decides whether it takes the
+		// message (persistent.runner.admits); nothing here lets it read the other one, which read_agent and
+		// ask_agent still refuse by the machines it was given.
 		self := c.persistent()
 		peer := self != "" && pool.IsAgentMachine(machine)
 		switch {
@@ -535,7 +536,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			return "", nil, err
 		case peer && machine == self:
 			return "", nil, fmt.Errorf("%s is you", in.ID)
-		case peer && rank >= accessRank[AccessSend] && (c.Machines == nil || slices.Contains(c.Machines, machine)):
+		case peer && rank >= accessRank[AccessSend]:
 		case rank < accessRank[AccessSend] && !mine(machine):
 			return "", nil, fmt.Errorf("%s messages only the agents on %s, and %s is not one of them.%s", c.Name, c.own(), machine, how)
 		case !given(machine):
