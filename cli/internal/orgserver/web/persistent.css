@@ -139,6 +139,7 @@
 .pa-model-name > span { font-weight: 550; }
 .pa-model-name code { overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); color: hsl(var(--faint)); }
 .pa-price { color: hsl(var(--muted-foreground)); }
+.pa-plan { grid-column: span 2; text-align: right; color: hsl(var(--muted-foreground)); }
 .pa-model.other { display: flex; flex-wrap: wrap; gap: 8px 16px; min-height: 52px; padding: 0 16px 0 0; cursor: default; }
 .pa-model.other:hover { background: none; }
 .pa-model.other .input { flex: 0 1 320px; height: 32px; margin: 10px 0 10px auto; font-size: 13px; }

@@ -241,9 +241,10 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 	if end := providerReturns(t, l.ada, callback, approved); end.Fragment != "persistent/ops/model=expired" {
 		t.Fatalf("the same approval again: %s", end)
 	}
+	// It starts on the first model of the plans the grant shares: Dari's router is the person's to pick.
 	ops := consoleAgents(t, l.ada)["ops"]
-	if ops.Model != (persistent.Model{Provider: "dari-link", Model: "dari/routing"}) || !ops.OwnKey {
-		t.Fatalf("ops after connecting: %+v %v, want Dari Link connected", ops.Model, ops.OwnKey)
+	if ops.Model != (persistent.Model{Provider: "dari-link", Model: "dari/model/openai/gpt-5.5"}) || !ops.OwnKey {
+		t.Fatalf("ops after connecting: %+v %v, want Dari Link connected, on its plan's model", ops.Model, ops.OwnKey)
 	}
 	// The grant's tokens stay on the server.
 	for _, path := range []string{"agents?org=lab", "state?org=lab"} {
@@ -254,10 +255,10 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 		}
 	}
 
-	// Each message is served with a token made for it (the code's was the first), on Dari's own router.
+	// Each message is served with a token made for it (the code's was the first), at Dari.
 	say(t, l, "what shipped today?")
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
-	if got := w.given()[0]; got.Key != "dlk_at_2" || got.Model != (workerModel{Provider: "dari-link", Model: "dari/routing", BaseURL: d.URL + "/v1"}) {
+	if got := w.given()[0]; got.Key != "dlk_at_2" || got.Model != (workerModel{Provider: "dari-link", Model: "dari/model/openai/gpt-5.5", BaseURL: d.URL + "/v1"}) {
 		t.Fatalf("the worker was given %+v", got)
 	}
 
@@ -341,7 +342,11 @@ func TestDariLinkServesAPersonWithoutAutoroutingOnAModelOfTheirPlan(t *testing.T
 	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
 		t.Fatalf("Ada back from Dari: %s", end)
 	}
-	// Dari won't route among the plan's models for Ada, so ops asks for the first it serves.
+	// Ada picks Dari's router, then Dari won't route among the plan's models for her, so ops asks for the first
+	// it serves.
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari-link", Model: "dari/routing"}}, nil); code != http.StatusOK {
+		t.Fatalf("Ada picking Dari's router: %d", code)
+	}
 	no := false
 	d.set(func(d *fakeDari) {
 		d.routes, d.models = &no, []string{"dari/model/openai/gpt-5.5", "dari/model/openai/gpt-5.5-mini"}
@@ -355,9 +360,79 @@ func TestDariLinkServesAPersonWithoutAutoroutingOnAModelOfTheirPlan(t *testing.T
 	d.set(func(d *fakeDari) { d.models = nil })
 	say(t, l, "and yesterday?")
 	failedWith(t, l, "serve no model now")
-	// The console still shows the agent on Dari's router: the model is Dari's to pick for each message.
+	// The console still shows the agent on Dari's router, as Ada picked.
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model != (persistent.Model{Provider: "dari-link", Model: "dari/routing"}) {
 		t.Fatalf("ops: %+v", ops.Model)
+	}
+}
+
+func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.T) {
+	l, d, w := linkLab(t)
+	gpt, mini, grok := "dari/model/openai/gpt-5.5", "dari/model/openai/gpt-5.5-mini", "dari/model/xai/grok-4.7"
+	chatgpt, grokPlan := keptPlan(), devicePlan(true)
+	chatgpt["models"] = []map[string]any{{"id": gpt, "name": "GPT-5.5"}, {"id": mini, "name": "GPT-5.5 Mini"}}
+	grokPlan["models"] = []map[string]any{{"id": grok, "name": "Grok 4.7"}}
+	d.set(func(d *fakeDari) { d.plans, d.models = []map[string]any{chatgpt, grokPlan}, []string{gpt, mini, grok} })
+	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+
+	// The console offers Dari's router and each plan's models, as Dari says the grant serves them now.
+	var offered struct{ Models []persistent.LinkChoice }
+	if code := l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, &offered); code != http.StatusOK {
+		t.Fatalf("the models ops may think with: %d", code)
+	}
+	want := []persistent.LinkChoice{{ID: "dari/routing", Name: "Dari Router"}, {ID: gpt, Name: "GPT-5.5", Plan: "ChatGPT"},
+		{ID: mini, Name: "GPT-5.5 Mini", Plan: "ChatGPT"}, {ID: grok, Name: "Grok 4.7", Plan: "Grok"}}
+	if !slices.Equal(offered.Models, want) {
+		t.Fatalf("the models ops may think with: %+v, want %+v", offered.Models, want)
+	}
+	if code := l.bob.call("GET", "agents/ops/link-models?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("Bob listing the org's ops's models: %d", code)
+	}
+
+	// Ada picks Grok's model, naming only the model as `cdrop agent edit --model` does, and ops asks Dari for it.
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Model: grok}}, nil); code != http.StatusOK {
+		t.Fatalf("Ada picking %s: %d", grok, code)
+	}
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari-link", Model: "dari/model/google/gemini-4"}}, nil); code != http.StatusBadRequest {
+		t.Fatalf("Ada picking a model no plan of hers serves: %d, want 400", code)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model != (persistent.Model{Provider: "dari-link", Model: grok}) || !ops.OwnKey {
+		t.Fatalf("ops: %+v connected=%v", ops.Model, ops.OwnKey)
+	}
+	say(t, l, "what shipped today?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	if got := w.given()[0].Model; got != (workerModel{Provider: "dari-link", Model: grok, BaseURL: d.URL + "/v1"}) {
+		t.Fatalf("the worker was given %+v", got)
+	}
+
+	// Signing the plans in again keeps the model while the new grant serves it.
+	if end := linkConnected(t, l, d, "c2"); end != "persistent/ops/model=connected" {
+		t.Fatalf("Ada reconnecting: %s", end)
+	}
+	waitFor(t, "the old grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
+	d.set(func(d *fakeDari) { d.revoked = nil })
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Model != grok {
+		t.Fatalf("ops after reconnecting: %+v", ops.Model)
+	}
+
+	// Once Dari no longer serves it, a message says so, and nothing else is asked for in its place.
+	d.set(func(d *fakeDari) { d.plans, d.models = []map[string]any{chatgpt}, []string{gpt, mini} })
+	say(t, l, "and tomorrow?")
+	failedWith(t, l, "no longer serve grok-4.7")
+	if n := len(w.given()); n != 1 {
+		t.Fatalf("the worker was given %d messages, want only the first", n)
+	}
+
+	// Back on Dari's router, Dari picks among the plans' models again.
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari-link", Model: "dari/routing"}}, nil); code != http.StatusOK {
+		t.Fatalf("Ada picking Dari's router: %d", code)
+	}
+	say(t, l, "and now?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 2 })
+	if got := w.given()[1].Model.Model; got != "dari/routing" {
+		t.Fatalf("the worker was asked for %s, want Dari's router", got)
 	}
 }
 
