@@ -300,7 +300,16 @@ func NewRemoteBinding(cfg RemoteConfig) *RemoteBinding {
 	if cl == nil {
 		cl = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &RemoteBinding{cfg: cfg, client: cl}
+	return &RemoteBinding{cfg: cfg, client: noRedirects(cl)}
+}
+
+// noRedirects is client, never following a redirect. A call to an extension carries the org's Host API
+// token and a signed body, and Go keeps headers of its own making across hosts: followed, a redirect
+// would hand both to wherever the extension pointed, an address inside the server's network included.
+func noRedirects(client *http.Client) *http.Client {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
 }
 
 func (b *RemoteBinding) Manifest() Manifest   { return b.cfg.Manifest }
@@ -321,6 +330,7 @@ func FetchManifest(ctx context.Context, client *http.Client, baseURL, secret str
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
+	client = noRedirects(client)
 	path := "/manifest"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
@@ -670,6 +680,24 @@ func (b *RemoteBinding) SetAgentIcon(ctx context.Context, org, agent, app string
 	return nil
 }
 
+// webhookAnswer reports whether a header of an extension's answer to a webhook reaches whoever called it:
+// what describes the answer, and the extension's own X- headers. The rest are dropped: the answer is served
+// from the server's origin, where a Set-Cookie or a CORS header would be the server's.
+func webhookAnswer(header string) bool {
+	h := http.CanonicalHeaderKey(header)
+	return strings.HasPrefix(h, "X-") || slices.Contains([]string{"Content-Type", "Content-Language", "Cache-Control", "Retry-After", "Location"}, h)
+}
+
+// webhookCredential reports whether a webhook's header says who its caller is to the server, not to the
+// extension: a browser signed in to the console sends its session to any path on the server's origin.
+func webhookCredential(header string) bool {
+	switch http.CanonicalHeaderKey(header) {
+	case "Cookie", "Authorization", "Proxy-Authorization", http.CanonicalHeaderKey(HeaderHostToken), http.CanonicalHeaderKey(HeaderApproval):
+		return true
+	}
+	return false
+}
+
 func (b *RemoteBinding) ForwardWebhook(w http.ResponseWriter, r *http.Request, org, path string) bool {
 	if !b.cfg.Manifest.HasFeature(FeatureWebhooks) && len(b.cfg.Manifest.Webhooks) == 0 {
 		return false
@@ -682,7 +710,9 @@ func (b *RemoteBinding) ForwardWebhook(w http.ResponseWriter, r *http.Request, o
 	cleanPath := "/" + strings.TrimPrefix(path, "/")
 	headers := map[string][]string{}
 	for k, v := range r.Header {
-		headers[k] = slices.Clone(v)
+		if !webhookCredential(k) {
+			headers[k] = slices.Clone(v)
+		}
 	}
 	status, data, err := b.do(r.Context(), org, http.MethodPost, "/webhook"+cleanPath, RemoteWebhookRequest{
 		Org:        org,
@@ -703,10 +733,16 @@ func (b *RemoteBinding) ForwardWebhook(w http.ResponseWriter, r *http.Request, o
 	var res RemoteWebhookResponse
 	if json.Unmarshal(data, &res) == nil && res.Status >= 100 && res.Status <= 599 {
 		for k, vs := range res.Headers {
+			if !webhookAnswer(k) {
+				continue
+			}
 			for _, v := range vs {
 				w.Header().Add(k, v)
 			}
 		}
+		// The answer is the extension's, served from the server's own origin: nothing in it runs there.
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(res.Status)
 		if res.BodyBase64 != "" {
 			if decoded, err := base64.StdEncoding.DecodeString(res.BodyBase64); err == nil {

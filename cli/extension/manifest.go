@@ -416,6 +416,13 @@ var (
 // ValidExtensionName reports whether name is a valid extension identifier.
 func ValidExtensionName(name string) bool { return extNameRE.MatchString(name) }
 
+// coreNames are the names the server's own approvals, commands and state go by. An extension an org adds
+// asks approval for "<its name>.<action>", so one named "mod" could ask an owner to approve "mod.deploy".
+var coreNames = []string{"mod", "mods", "machine", "machines", "agent", "agents", "extension", "extensions", "ext", "org", "orgs"}
+
+// CoreName reports whether name is one of the server's own, which no extension an org adds may take.
+func CoreName(name string) bool { return slices.Contains(coreNames, name) }
+
 // HasFeature reports whether m declares feature f.
 func (m Manifest) HasFeature(f Feature) bool { return slices.Contains(m.Features, f) }
 

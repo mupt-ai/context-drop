@@ -207,7 +207,12 @@ func (s *Server) handleExtHostApprovalCheck(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	// Namespace action under the extension name so an extension cannot forge core actions.
+	// Namespace action under the extension name so an extension cannot forge core actions, and refuse one
+	// whose name is the server's own (stored before such names were reserved): its namespace is a core one.
+	if extension.CoreName(g.Extension) {
+		writeError(w, http.StatusForbidden, "forbidden", "extension name \""+g.Extension+"\" is reserved")
+		return
+	}
 	action := g.Extension + "." + strings.TrimPrefix(in.Action, g.Extension+".")
 	cloned := r.Clone(r.Context())
 	if in.ApprovalHeader != "" {
@@ -350,7 +355,8 @@ func (s *Server) handleExtHostOnce(w http.ResponseWriter, r *http.Request, g ext
 	if !decode(w, r, &in) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"first": s.store.Once("ext:"+g.Extension, in.ID)})
+	// Per org: the same extension added to two orgs is two installs, and neither marks the other's IDs seen.
+	writeJSON(w, http.StatusOK, map[string]bool{"first": s.store.Once("ext:"+g.Extension+":"+g.Org, in.ID)})
 }
 
 func (s *Server) handleExtHostClaim(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
@@ -427,11 +433,16 @@ func (s *Server) handleExtHostEntriesConnection(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	name := in.Name
-	if name == "" {
-		name = g.Extension
+	// The entry is about this extension and nothing else, and who did it is the extension's word for it.
+	name := g.Extension
+	if b, ok := s.registry().Get(org, g.Extension); ok {
+		name = b.Manifest().DisplayTitle()
 	}
-	(host{s: s, ext: g.Extension}).Connection(r, org, in.By, name, in.Workspace, in.Connected)
+	by := name
+	if in.By != "" {
+		by = in.By + " (via " + name + ")"
+	}
+	(host{s: s, ext: g.Extension}).Connection(r, org, by, name, in.Workspace, in.Connected)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

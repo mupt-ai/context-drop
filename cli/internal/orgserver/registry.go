@@ -248,6 +248,9 @@ func (s *Server) RegisterRemoteExtension(url, extSecret string, m extension.Mani
 	if strings.TrimSpace(extSecret) == "" {
 		return errors.New("remote extension requires a signing secret")
 	}
+	if extension.CoreName(m.Name) {
+		return fmt.Errorf("extension name %q is reserved", m.Name)
+	}
 	rb := s.newRemoteBinding(url, extSecret, m, approvedNeeds)
 	return s.registry().Register("", rb)
 }
@@ -458,7 +461,7 @@ func (s *Server) handleExtensionsAdd(w http.ResponseWriter, r *http.Request, c c
 		writeError(w, http.StatusConflict, "exists", fmt.Sprintf("extension %q is already provided by this server", m.Name))
 		return
 	}
-	if slices.Contains(mods.Reserved, m.Name) {
+	if slices.Contains(mods.Reserved, m.Name) || extension.CoreName(m.Name) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("extension name %q is reserved", m.Name))
 		return
 	}
