@@ -289,12 +289,56 @@ func (r *runner) turn(ctx context.Context, j job, token string) (failed string, 
 	return res.Failed, nil
 }
 
-// transcript is what the worker reads of the persistent agent's conversation.
+// heard is the persistent agent's conversation as the worker last read it, and the place in its log it was read at.
+type heard struct {
+	seq  int64
+	msgs []agents.Message
+}
+
+// transcript is the persistent agent's conversation. A worker with no copy of the log, as after it scaled to
+// nothing, is sent the whole log and runs it, which takes seconds for a long conversation. So the runner keeps
+// the last transcript with the log's place it was read at, and asks the worker again only once the log has moved
+// on; reads that come at once wait for one and share it.
 func (r *runner) transcript(ctx context.Context, token string) ([]agents.Message, error) {
 	st, err := r.get()
 	if err != nil {
 		return nil, err
 	}
+	select {
+	case r.reading <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-r.reading }()
+	// The place is taken before the worker reads: it reads at least that far, so a transcript is never kept as
+	// newer than it is. A place that could not be taken keeps nothing, and the worker is asked.
+	head, headErr := r.e.host.Head(st.logName(), r.org)
+	if h := r.heard; headErr == nil && h != nil && h.seq == head {
+		return h.msgs, nil
+	}
+	msgs, err := r.readLog(ctx, st, token)
+	if err != nil {
+		return nil, err
+	}
+	if headErr == nil {
+		r.heard = &heard{seq: head, msgs: msgs}
+	}
+	return msgs, nil
+}
+
+// warm reads the conversation before anyone asks, so the next read is answered here: as this server takes the
+// persistent agent, and after each message, while the worker still has the log open.
+func (r *runner) warm(ctx context.Context) {
+	r.mu.Lock()
+	token := r.token
+	r.mu.Unlock()
+	if _, err := r.transcript(ctx, token); err != nil && ctx.Err() == nil {
+		r.log().Debug("persistent agent: its conversation was not read ahead", "err", err)
+	}
+}
+
+// readLog is what the worker reads of the persistent agent's conversation, from its log.
+func (r *runner) readLog(ctx context.Context, st persistent, token string) ([]agents.Message, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, pool.Errorf("failed", "%v", err)
