@@ -12,7 +12,6 @@ import (
 	"time"
 
 	contextdrop "contextdrop.dev/context-drop"
-	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -607,7 +606,7 @@ func (s *Server) handleWebMods(w http.ResponseWriter, r *http.Request, c webCall
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "can_edit": false, "mods": []mods.Detail{}})
 		return
 	}
-	list, err := s.Mods.Details(org)
+	list, err := s.Mods.Details(r.Context(), org)
 	if err != nil {
 		modError(w, err)
 		return
@@ -621,7 +620,7 @@ func (s *Server) handleWebMod(w http.ResponseWriter, r *http.Request, c webCalle
 	if !ok || !s.modsOn(w) {
 		return
 	}
-	h, err := s.Mods.History(org, r.PathValue("name"))
+	h, err := s.Mods.History(r.Context(), org, r.PathValue("name"))
 	if err != nil {
 		modError(w, err)
 		return
@@ -645,7 +644,7 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		return
 	}
 	name := r.PathValue("name")
-	meta, err := s.Mods.Describe(r.Context(), in.Source)
+	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilities())
 	if err != nil {
 		modError(w, err)
 		return
@@ -654,15 +653,16 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "bad_request", "this is the mod "+name+": its source names the mod "+meta.Name+". Deploy it from the CLI to add a mod")
 		return
 	}
-	if _, _, err := s.Mods.Get(org, name); err != nil {
+	if _, _, err := s.Mods.Get(r.Context(), org, name); err != nil {
 		modError(w, err)
 		return
 	}
-	res, err := s.Mods.Deploy(org, c.user.Name, in.Source, meta)
+	res, err := s.Mods.Put(r.Context(), org, c.user.Name, in.Source, meta)
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(org)
 	s.record(r, org, Event{Event: evModDeployed, Actor: c.user.Name, Target: name})
 	writeJSON(w, http.StatusOK, res)
 }
@@ -674,10 +674,11 @@ func (s *Server) handleWebRemoveMod(w http.ResponseWriter, r *http.Request, c we
 		return
 	}
 	name := r.PathValue("name")
-	if err := s.Mods.Remove(org, name); err != nil {
+	if err := s.Mods.Delete(r.Context(), org, name); err != nil {
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(org)
 	s.record(r, org, Event{Event: evModRemoved, Actor: c.user.Name, Target: name})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -758,11 +759,33 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 			}
 		}
 	}
-	var also []func(tx *db.Tx, org string) error
+	// Delete mods before removing the org row: Mods.DeleteOrg is idempotent, so if it fails
+	// the org still exists and the owner can retry cleanly without leaving orphaned mods behind.
 	if s.Mods != nil {
-		also = append(also, s.Mods.DeleteOrg)
+		var err error
+		for attempt := range 3 {
+			if err = s.Mods.DeleteOrg(r.Context(), org); err == nil {
+				break
+			}
+			var me *mods.Error
+			if errors.As(err, &me) && me.Code != "unavailable" {
+				break
+			}
+			if attempt < 2 {
+				select {
+				case <-r.Context().Done():
+					err = r.Context().Err()
+				case <-time.After(time.Duration(attempt+1) * 150 * time.Millisecond):
+				}
+			}
+		}
+		if err != nil {
+			modError(w, err)
+			return false
+		}
+		s.invalidateModsCache(org)
 	}
-	machines, err := s.store.DeleteOrg(org, also...)
+	machines, err := s.store.DeleteOrg(org)
 	if err != nil {
 		storeError(w, err)
 		return false

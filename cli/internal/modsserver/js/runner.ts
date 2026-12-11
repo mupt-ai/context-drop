@@ -7,7 +7,7 @@ type Invocation = {
   mode: "describe" | "run"
   input?: Record<string, unknown>
   caller?: ContextDrop["caller"]
-  api?: { base: string; org: string; token: string }
+  api?: { base: string; kv_base?: string; org: string; token: string }
 }
 
 const out = (v: unknown) => Deno.stdout.writeSync(new TextEncoder().encode("\n" + JSON.stringify(v) + "\n"))
@@ -18,8 +18,8 @@ for (const level of ["log", "info", "warn", "error", "debug"] as const) {
 
 function client(inv: Invocation): ContextDrop {
   const api = inv.api!
-  async function post(path: string, body: unknown) {
-    const r = await fetch(`${api.base}/v1/${api.org}/${path}`, {
+  async function postTo(base: string, path: string, body: unknown) {
+    const r = await fetch(`${base}/v1/${api.org}/${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${api.token}`, "content-type": "application/json" },
       body: JSON.stringify(body ?? {}),
@@ -28,6 +28,12 @@ function client(inv: Invocation): ContextDrop {
     if (!r.ok) throw new Error(data?.error?.message ?? `${path} failed: HTTP ${r.status}`)
     return data
   }
+  const post = (path: string, body: unknown) => postTo(api.base, path, body)
+  const kvPost = (body: unknown) => postTo(api.kv_base || api.base, "kv", body)
+  const ext = (name: string) => ({
+    call: <T = Record<string, unknown>>(method: string, input: Record<string, unknown> = {}) =>
+      post(`ext/${encodeURIComponent(name)}/${encodeURIComponent(method)}`, input) as Promise<T>,
+  })
   return {
     caller: inv.caller!,
     list: (selector = {}) => post("list", selector),
@@ -39,34 +45,35 @@ function client(inv: Invocation): ContextDrop {
           ? { to: target, text }
           : { target: typeof target === "string" ? { id: target } : target, text },
       ),
+    ext,
     slack: {
-      api: (method, args = {}) => post("slack/api", { method, args }),
-      read: (target, options = {}) => post("slack/read", { target, ...options }),
+      api: (method, args = {}) => ext("slack").call("api", { method, args }),
+      read: (target, options = {}) => ext("slack").call("read", { target, ...options }),
     },
     github: {
-      issue: input => post("github/issue", input),
-      comment: input => post("github/comment", input),
-      closePr: input => post("github/close_pr", input),
-      deleteBranch: input => post("github/delete_branch", input),
-      rebasePr: input => post("github/rebase_pr", input),
-      rerunFailedCi: input => post("github/rerun_failed_ci", input),
-      squashMergePr: input => post("github/squash_merge_pr", input),
-      list: input => post("github/list", input),
-      readPr: input => post("github/read_pr", input),
-      readIssue: input => post("github/read_issue", input),
-      readFile: input => post("github/read_file", input),
-      listRuns: input => post("github/list_runs", input),
-      readJobLog: input => post("github/read_job_log", input),
+      issue: input => ext("github").call("issue", input),
+      comment: input => ext("github").call("comment", input),
+      closePr: input => ext("github").call("close_pr", input),
+      deleteBranch: input => ext("github").call("delete_branch", input),
+      rebasePr: input => ext("github").call("rebase_pr", input),
+      rerunFailedCi: input => ext("github").call("rerun_failed_ci", input),
+      squashMergePr: input => ext("github").call("squash_merge_pr", input),
+      list: input => ext("github").call("list", input),
+      readPr: input => ext("github").call("read_pr", input),
+      readIssue: input => ext("github").call("read_issue", input),
+      readFile: input => ext("github").call("read_file", input),
+      listRuns: input => ext("github").call("list_runs", input),
+      readJobLog: input => ext("github").call("read_job_log", input),
     },
     linear: {
-      read: (target, options = {}) => post("linear/read", { target, ...options }),
-      api: (query, variables = {}) => post("linear/api", { query, variables }),
+      read: (target, options = {}) => ext("linear").call("read", { target, ...options }),
+      api: (query, variables = {}) => ext("linear").call("api", { query, variables }),
     },
     call: async (name, input = {}) => (await post(`mods/${name}/call`, { input })).output,
     kv: {
-      get: async (key) => (await post("kv", { op: "get", key })).value,
-      set: async (key, value) => void (await post("kv", { op: "set", key, value })),
-      cas: async (key, expected, value) => (await post("kv", { op: "cas", key, expected, value })).written,
+      get: async (key) => (await kvPost({ op: "get", key })).value,
+      set: async (key, value) => void (await kvPost({ op: "set", key, value })),
+      cas: async (key, expected, value) => (await kvPost({ op: "cas", key, expected, value })).written,
     },
   }
 }

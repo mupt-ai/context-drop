@@ -35,6 +35,17 @@ type Extension interface {
 	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error)
 }
 
+// Capable is an extension that declares the mod capabilities it accepts at deploy time.
+type Capable interface {
+	Capabilities() []string
+}
+
+// MethodHandler is an extension that handles generic extension method calls routed via
+// POST /v1/{org}/ext/{name}/{method}. It returns false when method is unknown.
+type MethodHandler interface {
+	HandleMethod(w http.ResponseWriter, r *http.Request, c Caller, method string) bool
+}
+
 // Publisher is an extension that services outside the org call, such as the webhooks its provider
 // delivers. On a server with no public endpoint of its own (one on a tailnet, with only Funnel open to
 // the internet), the routes Public adds are the only ones the internet reaches: every route an

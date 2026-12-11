@@ -188,7 +188,10 @@ func TestSignInIsOnForTheConfiguredApps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := newOrgServer(context.Background(), cfg, drops)
+		s, stopMods, err := newOrgServer(context.Background(), cfg, drops)
+		if stopMods != nil {
+			defer func() { _ = stopMods(context.Background()) }()
+		}
 		if err != nil {
 			return "", err
 		}
@@ -230,7 +233,10 @@ func TestASelfHostedServerTurnsSlackOnWithNoSecrets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := newOrgServer(context.Background(), cfg, drops)
+		s, stopMods, err := newOrgServer(context.Background(), cfg, drops)
+		if stopMods != nil {
+			t.Cleanup(func() { _ = stopMods(context.Background()) })
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

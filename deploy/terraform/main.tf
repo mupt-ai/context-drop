@@ -4,10 +4,13 @@
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
 # state. Every secret that exists is given to the servers it is for; Slack, Linear, sign-in with GitHub or
-# Google, the persistent agents' model and E2B keys, Dari Link, and the persistent agents' worker are on only when their secrets exist.
+# Google, the persistent agents' model and E2B keys, Dari Link, the persistent agents' worker, and the mods
+# service are on only when their secrets exist.
 
 locals {
   worker_token_secret = "context-drop-agents-worker-token"
+  mods_secret         = "context-drop-mods-secret"
+  mods_db_secret      = "context-drop-mods-db"
 
   # The secrets that are always given: the database and the admin token. Each is a variable's name to a
   # secret's ID.
@@ -26,6 +29,8 @@ locals {
     e2b       = { CONTEXT_DROP_E2B_KEY = "context-drop-e2b-key" }
     # The secret the server calls the persistent agents' worker with, and the worker takes calls with.
     worker = { CONTEXT_DROP_AGENTS_WORKER_TOKEN = local.worker_token_secret }
+    # The secret the server calls the mods service with, and the mods service takes calls with.
+    mods = { CONTEXT_DROP_MODS_SECRET = local.mods_secret }
     slack = {
       CONTEXT_DROP_SLACK_CLIENT_ID      = "context-drop-slack-client-id"
       CONTEXT_DROP_SLACK_CLIENT_SECRET  = "context-drop-slack-client-secret"
@@ -67,7 +72,6 @@ locals {
     CONTEXT_DROP_MAX_BYTES   = "26214400"
     CONTEXT_DROP_PROXY_HOPS  = "1" # Google's front end appends one hop
     CONTEXT_DROP_DATA_DIR    = "/tmp/data"
-    CONTEXT_DROP_MODS_DIR    = "/tmp/mods"
   }, var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {})
 }
 
@@ -130,6 +134,11 @@ resource "google_sql_database_instance" "main" {
 
   lifecycle {
     prevent_destroy = true
+
+    precondition {
+      condition     = local.peak_database_connections <= var.database_max_connections
+      error_message = "Peak Cloud SQL connections during a deploy (${local.peak_database_connections}) exceed database_max_connections (${var.database_max_connections}) for tier ${var.database_tier}. Lower max_instances, database_conns, mods_max_instances, or mods_database_conns, or raise database_tier and database_max_connections."
+    }
   }
 
   depends_on = [google_project_service.apis]
@@ -171,13 +180,27 @@ resource "google_artifact_registry_repository" "images" {
 
 # ── the servers ────────────────────────────────────────────────────────────
 
-# Each server holds up to DATABASE_CONNS connections plus one listening for relayed calls, and a deploy runs
-# old and new servers at once: 2 servers × (5 + 1), doubled while a deploy runs, is at most 24 connections,
-# under db-f1-micro's 25. More servers or connections need a larger database_tier.
+# Connection budget:
+# - Each org server holds up to database_conns pooled connections plus 1 LISTEN connection for relayed calls.
+# - Each mods instance holds up to mods_database_conns pooled connections (no LISTEN).
+# - A deploy can keep old and new Cloud Run revisions up at once, doubling each service's peak.
+# With defaults (max_instances = 2, database_conns = 3, mods_max_instances = 2, mods_database_conns = 1):
+#   org servers: 2 × (3 + 1) = 8 steady state, 16 during a deploy
+#   mods:        2 × 1       = 2 steady state,  4 during a deploy
+#   total peak:  20 <= 22 (db-f1-micro's 25 max_connections minus 3 superuser_reserved_connections).
+# Raising instance counts or pools above database_max_connections fails the precondition on
+# google_sql_database_instance.main; upgrade database_tier and raise database_max_connections together.
 
 locals {
   # The persistent agents' worker is deployed once its image is given and the secret it takes calls with exists.
   worker = var.worker_image != "" && contains(local.existing_secrets, local.worker_token_secret)
+  # The mods service is deployed once its image is given and both its shared secret and its DB DSN secret exist.
+  mods = var.mods_image != "" && contains(local.existing_secrets, local.mods_secret) && contains(local.existing_secrets, local.mods_db_secret)
+
+  peak_database_connections = (
+    2 * var.max_instances * (var.database_conns + 1)
+    + (local.mods ? 2 * var.mods_max_instances * var.mods_database_conns : 0)
+  )
 }
 
 module "public" {
@@ -191,9 +214,12 @@ module "public" {
   public            = true
   max_instances     = var.max_instances
   secrets           = local.secrets
-  env = merge(local.env, {
-    CONTEXT_DROP_DATABASE_CONNS = "5"
-  }, local.worker ? { CONTEXT_DROP_AGENTS_WORKER = module.worker[0].url } : {})
+  env = merge(
+    local.env,
+    { CONTEXT_DROP_DATABASE_CONNS = tostring(var.database_conns) },
+    local.worker ? { CONTEXT_DROP_AGENTS_WORKER = module.worker[0].url } : {},
+    local.mods ? { CONTEXT_DROP_MODS_URL = module.mods[0].url } : {},
+  )
 
   depends_on = [google_project_iam_member.server, google_storage_bucket_iam_member.server]
 }
@@ -211,6 +237,33 @@ module "worker" {
   caller        = google_service_account.server.member
   min_instances = var.worker_min_instances
   max_instances = var.worker_max_instances
+
+  depends_on = [google_project_service.apis]
+}
+
+# Mods run here in Deno, isolated from the org server's secrets and core database. Only the server may call it.
+module "mods" {
+  count  = local.mods ? 1 : 0
+  source = "./modules/mods"
+
+  project                   = var.project
+  name                      = var.mods_service_name
+  location                  = var.region
+  image                     = var.mods_image
+  secret_id                 = local.mods_secret
+  db_secret_id              = local.mods_db_secret
+  cloudsql_instance_name    = google_sql_database_instance.main.name
+  cloudsql_connection_name  = google_sql_database_instance.main.connection_name
+  database_name             = var.mods_database_name
+  database_user             = var.mods_database_user
+  database_password         = var.mods_database_password
+  database_password_version = var.mods_database_password_version
+  database_conns            = var.mods_database_conns
+  caller                    = google_service_account.server.member
+  min_instances             = var.mods_min_instances
+  max_instances             = var.mods_max_instances
+  concurrency               = var.mods_concurrency
+  memory                    = var.mods_memory
 
   depends_on = [google_project_service.apis]
 }

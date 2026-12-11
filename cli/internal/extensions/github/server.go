@@ -35,8 +35,9 @@ type install struct {
 	Since        time.Time
 }
 
-func (e *Ext) Name() string     { return Name }
-func (e *Ext) Owns(string) bool { return false }
+func (e *Ext) Name() string           { return Name }
+func (e *Ext) Capabilities() []string { return []string{"github:read", "github:write"} }
+func (e *Ext) Owns(string) bool       { return false }
 func (e *Ext) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "use a named GitHub tool")
 }
@@ -99,51 +100,64 @@ func (e *Ext) Register(m *http.ServeMux, h extensions.Host) error {
 	}))
 	for _, tool := range slices.Concat(Reads, Writes) {
 		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-			write := slices.Contains(Writes, tool)
-			capability := "github:read"
-			if write {
-				capability = "github:write"
-			}
-			if !extensions.Allowed(w, c, capability) {
-				return
-			}
-			var in Input
-			if !extensions.Decode(w, r, &in) {
-				return
-			}
-			machine := c.Machine
-			if c.Mod != "" {
-				machine = c.OriginMachine
-			}
-			scope := []string{"*"}
-			if pool.IsAgentMachine(machine) {
-				if e.AgentScope == nil {
-					fail(w, pool.Errorf("forbidden", "no GitHub repository grant"))
-					return
-				}
-				var err error
-				directTool := ""
-				if c.Mod == "" {
-					directTool = "github_" + tool
-				}
-				scope, err = e.AgentScope(c.Org, machine, c.OriginHost, directTool)
-				if err != nil {
-					fail(w, pool.Errorf("forbidden", "agent GitHub tool or repository grant unavailable"))
-					return
-				}
-			} else if write && c.Mod == "" {
-				fail(w, pool.Errorf("forbidden", "GitHub writes require a persistent agent or a write-capable Mod"))
-				return
-			}
-			out, err := e.execute(r.Context(), c.Org, scope, tool, in)
-			if err != nil {
-				fail(w, err)
-				return
-			}
-			extensions.WriteJSON(w, 200, out)
+			e.handleTool(w, r, c, tool)
 		}))
 	}
 	return nil
+}
+
+// HandleMethod implements extensions.MethodHandler.
+func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+	if !slices.Contains(Reads, method) && !slices.Contains(Writes, method) {
+		return false
+	}
+	e.handleTool(w, r, c, method)
+	return true
+}
+
+func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller, tool string) {
+	write := slices.Contains(Writes, tool)
+	capability := "github:read"
+	if write {
+		capability = "github:write"
+	}
+	if !extensions.Allowed(w, c, capability) {
+		return
+	}
+	var in Input
+	if !extensions.Decode(w, r, &in) {
+		return
+	}
+	machine := c.Machine
+	if c.Mod != "" {
+		machine = c.OriginMachine
+	}
+	scope := []string{"*"}
+	if pool.IsAgentMachine(machine) {
+		if e.AgentScope == nil {
+			fail(w, pool.Errorf("forbidden", "no GitHub repository grant"))
+			return
+		}
+		var err error
+		directTool := ""
+		if c.Mod == "" {
+			directTool = "github_" + tool
+		}
+		scope, err = e.AgentScope(c.Org, machine, c.OriginHost, directTool)
+		if err != nil {
+			fail(w, pool.Errorf("forbidden", "agent GitHub tool or repository grant unavailable"))
+			return
+		}
+	} else if write && c.Mod == "" {
+		fail(w, pool.Errorf("forbidden", "GitHub writes require a persistent agent or a write-capable Mod"))
+		return
+	}
+	out, err := e.execute(r.Context(), c.Org, scope, tool, in)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	extensions.WriteJSON(w, 200, out)
 }
 func (a App) Validate() error {
 	if a == (App{}) {

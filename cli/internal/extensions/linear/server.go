@@ -90,6 +90,22 @@ var ErrNotInstalled = errors.New("this org has not connected Linear; run `cdrop 
 // Name implements extensions.Extension.
 func (e *Ext) Name() string { return Name }
 
+// Capabilities implements extensions.Capable.
+func (e *Ext) Capabilities() []string { return []string{Name} }
+
+// HandleMethod implements extensions.MethodHandler.
+func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+	switch method {
+	case "read":
+		e.handleRead(w, r, c)
+		return true
+	case "api":
+		e.handleAPI(w, r, c)
+		return true
+	}
+	return false
+}
+
 // Owns reports whether a target is a Linear issue.
 func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, Prefix) }
 

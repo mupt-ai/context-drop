@@ -263,8 +263,21 @@ type ServerConfig struct {
 	Database string
 	// Deno is the Deno executable mods run in; empty looks it up on PATH. Without Deno, mods are off.
 	Deno string
-	// ModsDir holds deployed mods, their key-value data, and secrets.
+	// ModsDir holds legacy on-disk mods for one-time import.
 	ModsDir string
+	// ModsURL is the remote context-drop-mods service base URL. Unset runs mods in-process on
+	// loopback when Deno is available.
+	ModsURL string
+	// ModsSecret signs stateless cdx_ mod tokens and authenticates org-server <-> mods-service calls.
+	ModsSecret string
+	// ModsDB is the Postgres URL/DSN or SQLite file path for the in-process mods service
+	// (default: <data dir>/mods.db, or CONTEXT_DROP_DATABASE_URL on Postgres).
+	ModsDB string
+	// ModsAPI overrides the org-server callback URL mods use when running in a remote mods service
+	// (default: BaseURL).
+	ModsAPI string
+	// ModsIAMAuth controls Cloud Run IAM ID token auth for remote mods calls (nil = auto-detect .run.app).
+	ModsIAMAuth *bool
 	// TokenKey seals the tokens extensions store, such as Slack bot tokens and Linear API keys.
 	// Without it, Slack and Linear are off.
 	TokenKey string
@@ -339,6 +352,17 @@ func envBool(key string) bool {
 	return v == "true" || v == "1"
 }
 
+// envOptionalBool reads an optional tri-state switch: unset returns nil; true/1 returns *true;
+// false/0 returns *false.
+func envOptionalBool(key string) *bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return nil
+	}
+	b := v == "true" || v == "1"
+	return &b
+}
+
 func LoadServerConfig() (ServerConfig, error) {
 	cfg := ServerConfig{
 		Addr:        envString("CONTEXT_DROP_ADDR", ":8080"),
@@ -354,6 +378,11 @@ func LoadServerConfig() (ServerConfig, error) {
 		Database:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_DATABASE_URL")),
 		Deno:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_DENO")),
 		ModsDir:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DIR")),
+		ModsURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_URL")), "/"),
+		ModsSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_SECRET")),
+		ModsDB:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_DB")),
+		ModsAPI:     strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_MODS_API")), "/"),
+		ModsIAMAuth: envOptionalBool("CONTEXT_DROP_MODS_IAM_AUTH"),
 
 		AgentsKey:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_KEY")),
 		AgentsProvider: strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_PROVIDER")),

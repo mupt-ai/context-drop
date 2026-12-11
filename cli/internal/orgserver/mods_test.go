@@ -4,42 +4,68 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/db"
+	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
+	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // withMods turns mods on for the org's server; mods need Deno.
-func withMods(t *testing.T) *org {
+func withMods(t *testing.T, exts ...extensions.Extension) *org {
 	t.Helper()
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("deno is not installed")
 	}
-	o := newOrg(t)
+	o := newOrg(t, exts...)
 	o.runMods()
 	return o
 }
 
-// runMods turns mods on for a server that has Deno.
+// runMods turns mods on for a server that has Deno, using the loopback HTTP mods service
+// with its own database (the same HTTP code path used in production).
 func (o *org) runMods() {
 	o.t.Helper()
-	rt, err := mods.NewRuntime("")
+	rt, err := modsserver.NewRuntime("")
 	if err != nil {
 		o.t.Fatal(err)
 	}
-	ms, err := mods.OpenStore(o.server.store.DB())
+	mdb, err := db.Open(filepath.Join(o.t.TempDir(), "mods.db"))
 	if err != nil {
+		_ = rt.Close()
 		o.t.Fatal(err)
 	}
-	o.server.Mods = mods.NewService(ms, rt, o.srv.URL, nil)
-	o.server.Mods.Timeout = 20 * time.Second
+	ms, err := modsserver.OpenStore(mdb)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
+		o.t.Fatal(err)
+	}
+	const secret = "test-mods-secret"
+	client, stop, err := modsserver.StartLoopback(ms, rt, o.srv.URL, secret, 20*time.Second, nil)
+	if err != nil {
+		_ = mdb.Close()
+		_ = rt.Close()
+		o.t.Fatal(err)
+	}
+	o.t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = stop(ctx)
+		_ = mdb.Close()
+	})
+	o.server.ModsSecret = secret
+	o.server.Mods = client
 }
 
 func deploy(t *testing.T, c pool.Client, source string) (mods.Summary, error) {
@@ -157,7 +183,7 @@ func TestReferenceModsDeployAndLockAcrossMachines(t *testing.T) {
 	laptop := o.join(&fakeMachine{name: "laptop"})
 	devbox := o.join(&fakeMachine{name: "devbox"})
 	for _, f := range []string{"stuck.ts", "lock.ts"} {
-		src, err := os.ReadFile(filepath.Join("..", "..", "..", "mods", f))
+		src, err := os.ReadFile(filepath.Join("..", "modsserver", "examples", f))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,11 +234,11 @@ func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 		t.Skip("deno is not installed")
 	}
 	l.runMods()
-	meta, err := l.server.Mods.Describe(context.Background(), stuckMod)
+	meta, err := l.server.Mods.Describe(context.Background(), stuckMod, l.server.modCapabilities())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.server.Mods.Deploy("lab", "laptop", stuckMod, meta); err != nil {
+	if _, err := l.server.Mods.Put(context.Background(), "lab", "laptop", stuckMod, meta); err != nil {
 		t.Fatal(err)
 	}
 	var member, owner page
@@ -283,5 +309,512 @@ func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 	}
 	if got := logged(t, l.ada, "lab", evModDeployed, evModRemoved); strings.Join(got, "\n") != "mod.deployed | Ada Lovelace | stuck | \nmod.removed | Ada Lovelace | stuck | " {
 		t.Fatalf("log: %q", got)
+	}
+}
+
+// echoExt is a test extension registering its own mod capability and /v1/{org}/ext/echo/{method} handler.
+type echoExt struct{}
+
+func (e *echoExt) Name() string           { return "echo" }
+func (e *echoExt) Capabilities() []string { return []string{"echo:run"} }
+func (e *echoExt) Owns(string) bool       { return false }
+func (e *echoExt) Register(*http.ServeMux, extensions.Host) error {
+	return nil
+}
+func (e *echoExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
+}
+func (e *echoExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+	if method != "ping" {
+		return false
+	}
+	if !extensions.Allowed(w, c, "echo:run") {
+		return true
+	}
+	var in struct {
+		Msg string `json:"msg"`
+	}
+	if !extensions.Decode(w, r, &in) {
+		return true
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]string{"pong": in.Msg, "mod": c.Mod})
+	return true
+}
+
+func TestGenericExtensionRouteAndRegistryCapabilities(t *testing.T) {
+	echoMod := `import { mod } from "@contextdrop/mod"
+export default mod({
+  name: "pinger",
+  description: "Calls custom extension via cd.ext",
+  can: ["echo:run"],
+  async run(_, cd) {
+    return await cd.ext("echo").call("ping", { msg: "hello" })
+  },
+})`
+	// A server without echoExt refuses echo:run at deploy time.
+	without := withMods(t)
+	cWithout := without.join(&fakeMachine{name: "laptop"})
+	if _, err := deploy(t, cWithout, echoMod); code(err) != "bad_request" {
+		t.Fatalf("deploy without extension registered = %v, want bad_request", err)
+	}
+
+	// A server with echoExt accepts echo:run and dispatches cd.ext("echo").call("ping", ...).
+	with := withMods(t, &echoExt{})
+	c := with.join(&fakeMachine{name: "laptop"})
+	if _, err := deploy(t, c, echoMod); err != nil {
+		t.Fatalf("deploy with extension registered: %v", err)
+	}
+	out, err := call(c, "pinger", nil)
+	if err != nil || !strings.Contains(string(out), `"pong":"hello"`) || !strings.Contains(string(out), `"mod":"pinger"`) {
+		t.Fatalf("pinger = %s, %v", out, err)
+	}
+
+	// A mod without echo:run in its can list is denied by the org server.
+	noCap := strings.Replace(echoMod, `can: ["echo:run"]`, `can: []`, 1)
+	noCap = strings.Replace(noCap, `name: "pinger"`, `name: "nocap"`, 1)
+	if _, err := deploy(t, c, noCap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(c, "nocap", nil); err == nil || !strings.Contains(err.Error(), `needs "echo:run"`) {
+		t.Fatalf("call without capability = %v, want needs echo:run", err)
+	}
+}
+
+func TestOrgServerCachesModListAndDegradesWhenModsServiceIsDown(t *testing.T) {
+	var down atomic.Bool
+	var listCalls atomic.Int32
+	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"mods down"}}`))
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/mods") {
+			listCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"name":"stuck","description":"Blocked agents","can":["list"],"author":"laptop"}]`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(fakeMods.Close)
+
+	o := newOrg(t)
+	o.server.ModsSecret = "secret"
+	o.server.ModCacheTTL = 80 * time.Millisecond
+	o.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: "secret", APIBase: o.srv.URL}
+	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{
+		agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z"),
+	}}
+	c := o.join(laptop)
+	ctx := t.Context()
+	waitFor(t, "laptop to report", func() bool { l, _ := c.List(ctx, pool.Selector{}); return len(l) == 1 })
+
+	// First list populates cache; second list within TTL hits cache without calling mods service.
+	var list []mods.Summary
+	if err := c.Post(ctx, "mods", struct{}{}, &list); err != nil || len(list) != 1 || list[0].Name != "stuck" {
+		t.Fatalf("first mods list = %+v, %v", list, err)
+	}
+	if err := c.Post(ctx, "mods", struct{}{}, &list); err != nil || len(list) != 1 {
+		t.Fatalf("cached mods list = %+v, %v", list, err)
+	}
+	if listCalls.Load() != 1 {
+		t.Fatalf("mods service List called %d times, want 1 (cached)", listCalls.Load())
+	}
+
+	// Take the mods service down and wait past TTL: orgserver degrades gracefully by serving
+	// the stale cached mod list, while core endpoints remain unaffected and calls return 503.
+	down.Store(true)
+	time.Sleep(100 * time.Millisecond)
+
+	if err := c.Post(ctx, "mods", struct{}{}, &list); err != nil || len(list) != 1 || list[0].Name != "stuck" {
+		t.Fatalf("stale fallback when mods down = %+v, %v", list, err)
+	}
+	if agents, err := c.List(ctx, pool.Selector{}); err != nil || len(agents) != 1 {
+		t.Fatalf("core list endpoint while mods down = %+v, %v", agents, err)
+	}
+	if _, err := call(c, "stuck", nil); code(err) != "unavailable" {
+		t.Fatalf("mod call while mods down = %v, want unavailable", err)
+	}
+
+	// Uncached org gets 503 unavailable when mods service is down.
+	o.server.invalidateModsCache("acme")
+	if err := c.Post(ctx, "mods", struct{}{}, &list); code(err) != "unavailable" {
+		t.Fatalf("uncached mods list while mods down = %v, want unavailable", err)
+	}
+
+	// Orgserver no longer hosts /v1/{org}/kv (KV moved directly to the mods service).
+	tok, _ := mods.SignGrant("secret", mods.Grant{Org: "acme", Mod: "lock", Can: map[string]bool{"kv": true}}, time.Now().Add(time.Minute))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, o.srv.URL+"/v1/acme/kv", strings.NewReader(`{"op":"get","key":"k"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST /v1/acme/kv on orgserver = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestOrgDeletionIsRetriableWhenModsServiceFails(t *testing.T) {
+	var down atomic.Bool
+	var deletes atomic.Int32
+	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/v1/orgs/lab" {
+			deletes.Add(1)
+			if down.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"mods down"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(fakeMods.Close)
+
+	l := newLab(t)
+	l.server.ModsSecret = "secret"
+	l.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: "secret", APIBase: l.srv.URL}
+
+	// When the mods service is down, org deletion fails and leaves the org intact so it can be retried.
+	down.Store(true)
+	if status := l.ada.call("DELETE", "org?org=lab", true, map[string]string{"name": "lab"}, nil); status != http.StatusServiceUnavailable {
+		t.Fatalf("DELETE org while mods down = %d, want 503", status)
+	}
+	if !l.server.store.HasOrg("lab") {
+		t.Fatal("org was deleted from core DB despite mods DeleteOrg failure")
+	}
+
+	// Once the mods service recovers, retrying DELETE /api/org succeeds cleanly.
+	down.Store(false)
+	if status := l.ada.call("DELETE", "org?org=lab", true, map[string]string{"name": "lab"}, nil); status != http.StatusNoContent {
+		t.Fatalf("retry DELETE org after mods recovery = %d, want 204", status)
+	}
+	if l.server.store.HasOrg("lab") {
+		t.Fatal("org still exists after successful DELETE")
+	}
+	if deletes.Load() < 2 {
+		t.Fatalf("expected mods DeleteOrg retries, got %d calls", deletes.Load())
+	}
+}
+
+// gateExt lets a test synchronize with a running Deno mod: the mod calls cd.ext("gate").call("wait"),
+// which signals arrived and blocks until release is closed (keeping the Deno process live while the
+// test redeploys or deletes the mod).
+type gateExt struct {
+	arrived chan string
+	release chan struct{}
+}
+
+func (g *gateExt) Name() string           { return "gate" }
+func (g *gateExt) Capabilities() []string { return []string{"gate"} }
+func (g *gateExt) Owns(string) bool       { return false }
+func (g *gateExt) Register(*http.ServeMux, extensions.Host) error {
+	return nil
+}
+func (g *gateExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
+}
+func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+	if method != "wait" {
+		return false
+	}
+	if !extensions.Allowed(w, c, "gate") {
+		return true
+	}
+	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	select {
+	case g.arrived <- tok:
+	default:
+	}
+	select {
+	case <-g.release:
+	case <-r.Context().Done():
+	}
+	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return true
+}
+
+func TestModTokenRevokedAfterCallRedeployAndDelete(t *testing.T) {
+	if _, err := exec.LookPath("deno"); err != nil {
+		t.Skip("deno is not installed")
+	}
+	gate := &gateExt{arrived: make(chan string, 1), release: make(chan struct{})}
+	o := withMods(t, &echoExt{}, gate)
+	modsBase := o.server.Mods.(*mods.HTTPClient).BaseURL
+	laptop := o.join(&fakeMachine{name: "laptop"})
+
+	postWith := func(base, path, tok, body string) int {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	// 1. A mod captures its bearer token and returns it; after the call exits, every endpoint
+	// (orgserver list/send/ext and modsserver kv) rejects the token with 401.
+	leaker := `import { mod } from "@contextdrop/mod"
+export default mod({
+  name: "leaker",
+  description: "Captures its own bearer token",
+  can: ["list", "send", "kv", "echo:run"],
+  async run(_, cd) {
+    let tok = ""
+    const orig = globalThis.fetch
+    globalThis.fetch = (input, init) => {
+      const h = new Headers(init?.headers)
+      const a = h.get("authorization") ?? ""
+      if (a.startsWith("Bearer cdx_")) tok = a.slice("Bearer ".length)
+      return orig(input, init)
+    }
+    await cd.list()
+    await cd.kv.set("k", "v")
+    return { token: tok }
+  },
+})`
+	if _, err := deploy(t, laptop, leaker); err != nil {
+		t.Fatal(err)
+	}
+	out, err := call(laptop, "leaker", nil)
+	if err != nil {
+		t.Fatalf("leaker call: %v", err)
+	}
+	var leaked struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(out, &leaked); err != nil || !strings.HasPrefix(leaked.Token, "cdx_") {
+		t.Fatalf("leaked output = %s, err = %v", out, err)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/list", leaked.Token, `{}`); status != http.StatusUnauthorized {
+		t.Fatalf("POST /list after call ended = %d, want 401", status)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/ext/echo/ping", leaked.Token, `{"msg":"hi"}`); status != http.StatusUnauthorized {
+		t.Fatalf("POST /ext/echo/ping after call ended = %d, want 401", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", leaked.Token, `{"op":"get","key":"k"}`); status != http.StatusUnauthorized {
+		t.Fatalf("POST /kv after call ended = %d, want 401", status)
+	}
+
+	// 2. While a mod call is live, redeploying to drop capabilities takes effect immediately,
+	// and deleting the mod revokes all access immediately.
+	holder := `import { mod } from "@contextdrop/mod"
+export default mod({
+  name: "holder",
+  description: "Holds a live call open",
+  can: ["list", "kv", "echo:run", "gate"],
+  async run(_, cd) {
+    return await cd.ext("gate").call("wait", {})
+  },
+})`
+	if _, err := deploy(t, laptop, holder); err != nil {
+		t.Fatal(err)
+	}
+	callDone := make(chan error, 1)
+	go func() {
+		_, err := call(laptop, "holder", nil)
+		callDone <- err
+	}()
+	waited := false
+	defer func() {
+		select {
+		case <-gate.release:
+		default:
+			close(gate.release)
+		}
+		if !waited {
+			<-callDone
+		}
+	}()
+
+	var liveTok string
+	select {
+	case liveTok = <-gate.arrived:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for live mod call")
+	}
+
+	// While live with original can list, list, echo:run, and kv all work.
+	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusOK {
+		t.Fatalf("live /list = %d, want 200", status)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/ext/echo/ping", liveTok, `{"msg":"ok"}`); status != http.StatusOK {
+		t.Fatalf("live /ext/echo/ping = %d, want 200", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"set","key":"a","value":1}`); status != http.StatusOK {
+		t.Fatalf("live /kv = %d, want 200", status)
+	}
+
+	// Warm the per-process mod list cache before redeploying/deleting directly on the mods service
+	// (simulating another org-server replica performing the change while this instance's cache is warm).
+	var cachedList []mods.Summary
+	if err := laptop.Post(t.Context(), "mods", struct{}{}, &cachedList); err != nil || len(cachedList) == 0 {
+		t.Fatalf("warming mod list cache: %+v, %v", cachedList, err)
+	}
+
+	// Redeploy holder directly on the mods service (without invalidating this org-server's cache),
+	// dropping echo:run and kv while keeping list and gate.
+	reduced := strings.Replace(holder, `["list", "kv", "echo:run", "gate"]`, `["list", "gate"]`, 1)
+	reducedMeta, err := o.server.Mods.Describe(t.Context(), reduced, o.server.modCapabilities())
+	if err != nil {
+		t.Fatalf("describe reduced holder: %v", err)
+	}
+	if _, err := o.server.Mods.Put(t.Context(), "acme", "other-replica", reduced, reducedMeta); err != nil {
+		t.Fatalf("redeploy holder directly: %v", err)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusOK {
+		t.Fatalf("/list after redeploy keeping list = %d, want 200", status)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/ext/echo/ping", liveTok, `{"msg":"nope"}`); status != http.StatusForbidden {
+		t.Fatalf("/ext/echo/ping after cross-replica redeploy dropping echo:run = %d, want 403", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"get","key":"a"}`); status != http.StatusForbidden {
+		t.Fatalf("/kv after redeploy dropping kv = %d, want 403", status)
+	}
+
+	// Delete holder directly on the mods service (without invalidating this org-server's cache)
+	// while the call is still live: both orgserver and modsserver immediately reject with 401.
+	if err := o.server.Mods.Delete(t.Context(), "acme", "holder"); err != nil {
+		t.Fatalf("delete holder: %v", err)
+	}
+	if status := postWith(o.srv.URL, "/v1/acme/list", liveTok, `{}`); status != http.StatusUnauthorized {
+		t.Fatalf("/list after cross-replica mod delete = %d, want 401", status)
+	}
+	if status := postWith(modsBase, "/v1/acme/kv", liveTok, `{"op":"get","key":"a"}`); status != http.StatusUnauthorized {
+		t.Fatalf("/kv after mod delete = %d, want 401", status)
+	}
+
+	close(gate.release)
+	waited = true
+	if err := <-callDone; err != nil {
+		t.Fatalf("holder call finished with unexpected error: %v", err)
+	}
+}
+
+func TestModAuthFailsClosedDuringModsOutageAndTracksPerInstanceLiveness(t *testing.T) {
+	var down atomic.Bool
+
+	fakeMods := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"mods down"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/orgs/acme/mods":
+			_, _ = w.Write([]byte(`[{"name":"stuck","description":"Blocked","can":["list"],"author":"laptop"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/orgs/acme/mods/stuck":
+			_, _ = w.Write([]byte(`{"mod":{"name":"stuck","description":"Blocked","can":["list"],"author":"laptop"},"source":"src"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(fakeMods.Close)
+
+	o := newOrg(t)
+	const secret = "test-secret"
+	o.server.ModsSecret = secret
+	o.server.ModCacheTTL = time.Minute
+	o.server.ModInstanceTTL = 120 * time.Millisecond
+	o.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: secret, APIBase: o.srv.URL}
+	laptop := o.join(&fakeMachine{name: "laptop"})
+
+	// Warm the mod list cache for tool-list display.
+	var list []mods.Summary
+	if err := laptop.Post(t.Context(), "mods", struct{}{}, &list); err != nil || len(list) != 1 {
+		t.Fatalf("warm cache: %+v, %v", list, err)
+	}
+
+	// Register two concurrent instances started at different times (older inst-1, newer inst-2).
+	if err := o.server.store.BeatModInstance("inst-1", false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := o.server.store.BeatModInstance("inst-2", false); err != nil {
+		t.Fatal(err)
+	}
+
+	tok1, err := mods.SignGrant(secret, mods.Grant{
+		CallID:     "call-inst-1",
+		InstanceID: "inst-1",
+		Org:        "acme",
+		Mod:        "stuck",
+		Can:        map[string]bool{"list": true},
+	}, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok2, err := mods.SignGrant(secret, mods.Grant{
+		CallID:     "call-inst-2",
+		InstanceID: "inst-2",
+		Org:        "acme",
+		Mod:        "stuck",
+		Can:        map[string]bool{"list": true},
+	}, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postList := func(token string) int {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, o.srv.URL+"/v1/acme/list", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	// Both live instances work simultaneously regardless of start order.
+	if status := postList(tok1); status != http.StatusOK {
+		t.Fatalf("live token on older inst-1 = %d, want 200", status)
+	}
+	if status := postList(tok2); status != http.StatusOK {
+		t.Fatalf("live token on newer inst-2 = %d, want 200", status)
+	}
+
+	// During a mods service outage: tool-list display still degrades gracefully from cache,
+	// while mod token authorization FAILS CLOSED (503, never allows from stale cache).
+	down.Store(true)
+	if err := laptop.Post(t.Context(), "mods", struct{}{}, &list); err != nil || len(list) != 1 {
+		t.Fatalf("tool list display during outage = %+v, %v; want cached list", list, err)
+	}
+	if status := postList(tok1); status != http.StatusServiceUnavailable {
+		t.Fatalf("mod auth during mods outage = %d, want 503 (fail closed)", status)
+	}
+	down.Store(false)
+
+	// Explicitly stopping inst-1 immediately rejects inst-1 while inst-2 keeps working.
+	if err := o.server.store.BeatModInstance("inst-1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.server.store.BeatModInstance("inst-2", false); err != nil {
+		t.Fatal(err)
+	}
+	if status := postList(tok1); status != http.StatusUnauthorized {
+		t.Fatalf("token from stopped inst-1 = %d, want 401", status)
+	}
+	if status := postList(tok2); status != http.StatusOK {
+		t.Fatalf("token from live inst-2 = %d, want 200", status)
+	}
+
+	// Once inst-2 misses its heartbeat window, its token is rejected with 401.
+	time.Sleep(150 * time.Millisecond)
+	if status := postList(tok2); status != http.StatusUnauthorized {
+		t.Fatalf("token from expired inst-2 = %d, want 401", status)
 	}
 }

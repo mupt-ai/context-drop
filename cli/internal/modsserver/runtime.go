@@ -1,8 +1,7 @@
-// Package mods runs the commands an org adds to Context Drop. A mod is one TypeScript file that
-// exports `mod({ name, description, input, can, on, run })`; the server keeps its versions and runs it
-// in Deno with only the permissions its `can` list grants, calling back into the server for everything
-// it does with the org.
-package mods
+// Package modsserver implements the standalone Context Drop mods service: Deno sandboxed execution,
+// persistent storage (mods, mod_kv, mod_versions, mod_calls), one-time migration from a legacy core
+// database, and the HTTP API used both standalone (cmd/context-drop-mods) and in-process on loopback.
+package modsserver
 
 import (
 	"bytes"
@@ -17,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/internal/mods"
 )
 
 //go:embed js/mod.ts js/runner.ts
@@ -55,11 +56,20 @@ func NewRuntime(deno string) (*Runtime, error) {
 	return &Runtime{deno: deno, dir: dir, MemoryMB: 256}, nil
 }
 
-// API is how a running mod reaches the server.
+// Close removes the runtime's temporary directory.
+func (r *Runtime) Close() error {
+	if r == nil || r.dir == "" {
+		return nil
+	}
+	return os.RemoveAll(r.dir)
+}
+
+// API is how a running mod reaches the org server and the mods service's KV endpoint.
 type API struct {
-	Base  string `json:"base"`
-	Org   string `json:"org"`
-	Token string `json:"token"`
+	Base   string `json:"base"`
+	KVBase string `json:"kv_base,omitempty"`
+	Org    string `json:"org"`
+	Token  string `json:"token"`
 }
 
 type invocation struct {
@@ -80,9 +90,9 @@ type ErrMod struct{ Message string }
 
 func (e *ErrMod) Error() string { return e.Message }
 
-// exec runs one call and returns the mod's output. allowNet is the one host the mod may reach (the
-// server, for its own endpoints); empty means no network at all.
-func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allowNet string, timeout time.Duration) (json.RawMessage, error) {
+// exec runs one call and returns the mod's output. allowNet lists the only hosts the mod may reach
+// (the org server and the mods service for KV); empty means no network at all.
+func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allowNet []string, timeout time.Duration) (json.RawMessage, error) {
 	call, err := os.MkdirTemp(r.dir, "call-")
 	if err != nil {
 		return nil, err
@@ -98,8 +108,8 @@ func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allow
 	args := []string{"run", "--quiet", "--no-prompt", "--no-config", "--no-remote", "--no-npm",
 		"--import-map=" + filepath.Join(call, "import_map.json"),
 		"--v8-flags=--max-old-space-size=" + strconv.Itoa(r.MemoryMB)}
-	if allowNet != "" {
-		args = append(args, "--allow-net="+allowNet)
+	if hosts := dedupNonEmpty(allowNet); len(hosts) > 0 {
+		args = append(args, "--allow-net="+strings.Join(hosts, ","))
 	}
 	args = append(args, filepath.Join(call, "entry.ts"))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -132,6 +142,19 @@ func (r *Runtime) exec(ctx context.Context, source string, inv invocation, allow
 	return res.Output, nil
 }
 
+func dedupNonEmpty(items []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range items {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
 func tail(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -139,23 +162,15 @@ func tail(s string, n int) string {
 	return "…" + s[len(s)-n:]
 }
 
-// Meta is what a mod says about itself.
-type Meta struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Input       json.RawMessage `json:"input"`
-	Can         []string        `json:"can"`
-}
-
 // Describe loads source without running it and returns its metadata.
-func (r *Runtime) Describe(ctx context.Context, source string) (Meta, error) {
-	out, err := r.exec(ctx, source, invocation{Mode: "describe"}, "", 30*time.Second)
+func (r *Runtime) Describe(ctx context.Context, source string) (mods.Meta, error) {
+	out, err := r.exec(ctx, source, invocation{Mode: "describe"}, nil, 30*time.Second)
 	if err != nil {
-		return Meta{}, err
+		return mods.Meta{}, err
 	}
-	var m Meta
+	var m mods.Meta
 	if err := json.Unmarshal(out, &m); err != nil {
-		return Meta{}, err
+		return mods.Meta{}, err
 	}
 	return m, nil
 }

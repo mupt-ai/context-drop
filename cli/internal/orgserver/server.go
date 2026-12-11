@@ -34,7 +34,17 @@ type Server struct {
 	// CallTimeout bounds one relayed call to a machine (default 60s).
 	CallTimeout time.Duration
 	// Mods runs the org's mods; nil turns mods off.
-	Mods *mods.Service
+	Mods mods.ModsClient
+	// ModsSecret verifies stateless HMAC-signed cdx_ tokens minted by the mods service.
+	ModsSecret string
+	// ModCacheTTL is how long the org server caches each org's mod list (default 15s).
+	// On a mods service outage, a stale cached list is served instead of failing.
+	ModCacheTTL time.Duration
+	// ModInstanceTTL is how long a mods-service instance stays considered live after its last
+	// heartbeat (default 30s). Tokens from instances that stop or miss heartbeats are rejected.
+	ModInstanceTTL time.Duration
+	modsCacheMu    sync.Mutex
+	modsCache      map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
 	Extensions []extensions.Extension
 	// Model is the server's small language model, which names agents for their machines; nil leaves
@@ -261,7 +271,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
-	mux.HandleFunc("POST /v1/{org}/kv", s.authed(s.handleKV))
+	mux.HandleFunc("POST /v1/mods/revoke", s.handleModRevoke)
+	mux.HandleFunc("POST /v1/mods/heartbeat", s.handleModHeartbeat)
+	mux.HandleFunc("POST /v1/{org}/ext/{name}/{method}", s.authed(s.handleExt))
 	s.registerWeb(mux)
 	s.registerLogin(mux)
 	s.registerConnect(mux)
@@ -404,8 +416,45 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 			h(w, r, caller{org: k.org, machine: k.name, host: hash(tok)})
 			return
 		}
-		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil {
-			if g, ok := s.Mods.Grant(tok); ok && g.Org == r.PathValue("org") {
+		if strings.HasPrefix(tok, "cdx_") && s.Mods != nil && s.ModsSecret != "" {
+			if g, ok := mods.VerifyGrant(s.ModsSecret, tok, time.Now()); ok && g.Org == r.PathValue("org") && g.CallID != "" && g.InstanceID != "" {
+				revoked, err := s.store.IsModCallRevoked(g.CallID)
+				if err != nil {
+					s.log.Warn("checking mod call revocation", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this credential just now; try again")
+					return
+				}
+				if revoked {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod call has ended")
+					return
+				}
+				live, err := s.store.IsModInstanceLive(g.InstanceID, s.modInstanceTTL())
+				if err != nil {
+					s.log.Warn("checking mods service instance", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not verify this credential just now; try again")
+					return
+				}
+				if !live {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mods service instance is no longer live")
+					return
+				}
+				curCan, exists, err := s.currentModCan(r.Context(), g.Org, g.Mod)
+				if err != nil {
+					s.log.Warn("checking mod permissions", "org", g.Org, "mod", g.Mod, "err", err)
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this mod's permissions just now; try again")
+					return
+				}
+				if !exists {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "this mod no longer exists")
+					return
+				}
+				effective := make(map[string]bool, len(g.Can))
+				for c, allowed := range g.Can {
+					if allowed && curCan[c] {
+						effective[c] = true
+					}
+				}
+				g.Can = effective
 				h(w, r, caller{org: g.Org, mod: &g})
 				return
 			}
@@ -1284,22 +1333,195 @@ func (s *Server) modsOn(w http.ResponseWriter) bool {
 func modError(w http.ResponseWriter, err error) {
 	var e *mods.Error
 	if errors.As(err, &e) {
-		status := map[string]int{"not_found": http.StatusNotFound, "bad_request": http.StatusBadRequest,
-			"mod_failed": http.StatusUnprocessableEntity}[e.Code]
+		status := map[string]int{
+			"not_found":   http.StatusNotFound,
+			"bad_request": http.StatusBadRequest,
+			"mod_failed":  http.StatusUnprocessableEntity,
+			"unavailable": http.StatusServiceUnavailable,
+		}[e.Code]
 		if status == 0 {
 			status = http.StatusBadRequest
 		}
 		writeError(w, status, e.Code, e.Message)
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "failed", err.Error())
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "the mods service is unavailable: "+err.Error())
+}
+
+const defaultModCacheTTL = 15 * time.Second
+
+type cachedModList struct {
+	list []mods.Summary
+	at   time.Time
+}
+
+// listModsCached returns the org's mod tool list for display (handleMods), caching briefly and
+// serving a stale cached list if the mods service is temporarily unreachable.
+// Do NOT use this for authorization; use currentModCan instead.
+func (s *Server) listModsCached(ctx context.Context, org string) ([]mods.Summary, error) {
+	ttl := s.ModCacheTTL
+	if ttl == 0 {
+		ttl = defaultModCacheTTL
+	}
+	s.modsCacheMu.Lock()
+	entry, has := s.modsCache[org]
+	s.modsCacheMu.Unlock()
+	if has && ttl > 0 && time.Since(entry.at) < ttl {
+		return slices.Clone(entry.list), nil
+	}
+	list, err := s.Mods.List(ctx, org)
+	if err != nil {
+		if has {
+			s.log.Warn("mods service unavailable, serving cached mod list", "org", org, "err", err)
+			return slices.Clone(entry.list), nil
+		}
+		return nil, err
+	}
+	s.modsCacheMu.Lock()
+	if s.modsCache == nil {
+		s.modsCache = map[string]cachedModList{}
+	}
+	s.modsCache[org] = cachedModList{list: slices.Clone(list), at: time.Now()}
+	s.modsCacheMu.Unlock()
+	return list, nil
+}
+
+// currentModCan performs an authoritative, fail-closed lookup of a mod's live existence and
+// current capability set directly against the mods service. It bypasses s.modsCache so deletions,
+// redeploys on any org-server instance, and mods-service outages take effect immediately.
+func (s *Server) currentModCan(ctx context.Context, org, name string) (map[string]bool, bool, error) {
+	m, _, err := s.Mods.Get(ctx, org, name)
+	if err != nil {
+		var me *mods.Error
+		if errors.Is(err, mods.ErrNotFound) || (errors.As(err, &me) && me.Code == "not_found") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return normalizeModCan(m.Can), true, nil
+}
+
+func normalizeModCan(can []string) map[string]bool {
+	out := make(map[string]bool, len(can))
+	for _, c := range can {
+		if c == "github" {
+			c = "github:read"
+		}
+		out[c] = true
+	}
+	return out
+}
+
+// handleModRevoke records an ended mod call ID from the mods service so its signed cdx_ token
+// cannot be reused after the Deno process exits. It is idempotent.
+func (s *Server) handleModRevoke(w http.ResponseWriter, r *http.Request) {
+	got := strings.TrimSpace(r.Header.Get(mods.SecretHeader))
+	if s.ModsSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.ModsSecret)) != 1 {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid mods service secret")
+		return
+	}
+	var in struct {
+		CallID  string `json:"call_id"`
+		Expires int64  `json:"expires"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.CallID == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "call_id is required")
+		return
+	}
+	if in.Expires <= 0 {
+		in.Expires = time.Now().Add(mods.DefaultTimeout + time.Minute).UnixMilli()
+	}
+	if err := s.store.RevokeModCall(in.CallID, in.Expires); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+const defaultModInstanceTTL = 30 * time.Second
+
+func (s *Server) modInstanceTTL() time.Duration {
+	if s.ModInstanceTTL > 0 {
+		return s.ModInstanceTTL
+	}
+	return defaultModInstanceTTL
+}
+
+// handleModHeartbeat records a mods-service instance's heartbeat (or graceful stop).
+func (s *Server) handleModHeartbeat(w http.ResponseWriter, r *http.Request) {
+	got := strings.TrimSpace(r.Header.Get(mods.SecretHeader))
+	if s.ModsSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.ModsSecret)) != 1 {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid mods service secret")
+		return
+	}
+	var in struct {
+		InstanceID string `json:"instance_id"`
+		Stopped    bool   `json:"stopped"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "instance_id is required")
+		return
+	}
+	if err := s.store.BeatModInstance(in.InstanceID, in.Stopped); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) invalidateModsCache(org string) {
+	s.modsCacheMu.Lock()
+	delete(s.modsCache, org)
+	s.modsCacheMu.Unlock()
+}
+
+// modCapabilities returns the full set of capabilities a mod may request on this server:
+// core capabilities plus every capability supplied by the registered extensions.
+func (s *Server) modCapabilities() []string {
+	out := slices.Clone(mods.CoreCapabilities)
+	for _, e := range s.Extensions {
+		if cap, ok := e.(extensions.Capable); ok {
+			for _, c := range cap.Capabilities() {
+				if !slices.Contains(out, c) {
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// handleExt dispatches generic extension calls: POST /v1/{org}/ext/{name}/{method}.
+func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
+	name := r.PathValue("name")
+	method := r.PathValue("method")
+	for _, e := range s.Extensions {
+		if e.Name() != name {
+			continue
+		}
+		if mh, ok := e.(extensions.MethodHandler); ok && mh.HandleMethod(w, r, c.ext(), method) {
+			return
+		}
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
+		return
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
 }
 
 func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {
 	if !s.modsOn(w) || !machinesOnly(w, c) {
 		return
 	}
-	list, err := s.Mods.List(c.org)
+	list, err := s.listModsCached(r.Context(), c.org)
 	if err != nil {
 		modError(w, err)
 		return
@@ -1318,7 +1540,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := s.Mods.Describe(r.Context(), in.Source)
+	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilities())
 	if err != nil {
 		modError(w, err)
 		return
@@ -1331,11 +1553,12 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if in.Agent != "" {
 		author = c.machine + "/" + in.Agent
 	}
-	res, err := s.Mods.Deploy(c.org, author, in.Source, meta)
+	res, err := s.Mods.Put(r.Context(), c.org, author, in.Source, meta)
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	s.invalidateModsCache(c.org)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -1378,37 +1601,9 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 // allowLongWrite lets a response wait for a mod to finish: the HTTP server's
 // write timeout is far shorter than a mod's time limit.
 func (s *Server) allowLongWrite(w http.ResponseWriter) {
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.Mods.Timeout + time.Minute))
-}
-
-// handleKV is a running mod's own key-value store.
-func (s *Server) handleKV(w http.ResponseWriter, r *http.Request, c caller) {
-	if !s.modsOn(w) {
-		return
+	timeout := mods.DefaultTimeout
+	if t, ok := s.Mods.(interface{ CallTimeout() time.Duration }); ok && t.CallTimeout() > 0 {
+		timeout = t.CallTimeout()
 	}
-	if c.mod == nil {
-		writeError(w, http.StatusForbidden, "forbidden", "only a running mod has a key-value store")
-		return
-	}
-	if !allowed(w, c, "kv") {
-		return
-	}
-	var in struct {
-		Op       string          `json:"op"`
-		Key      string          `json:"key"`
-		Value    json.RawMessage `json:"value"`
-		Expected json.RawMessage `json:"expected"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	value, written, err := s.Mods.KV(*c.mod, in.Op, in.Key, in.Value, in.Expected)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	if value == nil {
-		value = json.RawMessage("null")
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"value": value, "written": written})
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + time.Minute))
 }

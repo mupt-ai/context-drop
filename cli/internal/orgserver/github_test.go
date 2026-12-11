@@ -65,11 +65,11 @@ export default mod({name:"delegate",description:"Call reader",can:["call"],async
 	}
 	// Older installed source still has the original capability in its stored metadata.
 	old := strings.Replace(inner, `name:"reader"`, `name:"legacy"`, 1)
-	if _, err := o.server.Mods.Deploy("acme", "old", old, mods.Meta{Name: "legacy", Can: []string{"github"}}); err != nil {
+	if _, err := o.server.Mods.Put(t.Context(), "acme", "old", old, mods.Meta{Name: "legacy", Can: []string{"github"}}); err != nil {
 		t.Fatal(err)
 	}
 	oldWriter := strings.NewReplacer(`name:"reader"`, `name:"legacy-write"`, `cd.github.readPr({repo:"octo/private",pr:1})`, `cd.github.comment({repo:"octo/docs",number:1,body:"hi"})`).Replace(inner)
-	if _, err := o.server.Mods.Deploy("acme", "old", oldWriter, mods.Meta{Name: "legacy-write", Can: []string{"github"}}); err != nil {
+	if _, err := o.server.Mods.Put(t.Context(), "acme", "old", oldWriter, mods.Meta{Name: "legacy-write", Can: []string{"github"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := call(machine, "legacy-write", nil); err == nil || !strings.Contains(err.Error(), `needs "github:write"`) {
@@ -158,7 +158,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	}
 	_, err = call(agent, "writer", nil)
 	check(err, "agent GitHub tool")
-	o := withMods(t)
+	o := withMods(t, &github.Ext{})
 	_, err = deploy(t, o.join(&fakeMachine{name: "desk"}), writer)
 	check(err, "claim ownership")
 }

@@ -87,6 +87,8 @@ The GCS backend uses normal Google Cloud authentication. Put production deployme
 
 ## Docker
 
+`cli/Dockerfile` builds the org server. Its default target, `selfhost`, includes Deno, so [mods](/mods) run in the same container with nothing else to start. The `server` target (`--target server`, what the Cloud Run deploy builds) leaves Deno out, so mod code never runs beside the server's credentials; it uses a separate mods service:
+
 ```sh
 docker build -t context-drop-server cli
 docker run --rm -p 8080:8080 \
@@ -97,6 +99,27 @@ docker run --rm -p 8080:8080 \
   -v "$PWD/.data:/data" \
   context-drop-server
 ```
+
+To run mods in a separate container instead, as the `server` target needs, build and run the mods image (`cli/Dockerfile.mods`, which ships Deno) alongside the server, sharing `CONTEXT_DROP_MODS_SECRET` and pointing the server at it with `CONTEXT_DROP_MODS_URL`:
+
+```sh
+docker network create context-drop
+docker build -f cli/Dockerfile.mods -t context-drop-mods cli
+docker run --rm --network context-drop --name mods \
+  -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
+  -e CONTEXT_DROP_MODS_DB=/data/mods.db \
+  -v "$PWD/.data-mods:/data" \
+  context-drop-mods
+
+docker run --rm --network context-drop -p 8080:8080 \
+  -e CONTEXT_DROP_ADMIN_TOKEN='replace-with-a-long-random-secret' \
+  -e CONTEXT_DROP_MODS_URL=http://mods:8081 \
+  -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
+  -v "$PWD/.data:/data" \
+  context-drop-server
+```
+
+For single-binary self-hosting outside Docker, `context-drop-server` still works on its own: when `CONTEXT_DROP_MODS_URL` is unset and `deno` is present on the host (or via `CONTEXT_DROP_DENO`), it starts the mods service in-process on loopback automatically.
 
 ## Server environment
 
@@ -120,8 +143,13 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_MESSAGE_DAYS` | no | `30` | Days the server keeps what agents said to each other, for the console's [Messages page](#the-messages-page); `0` keeps none. |
 | `CONTEXT_DROP_DATABASE_URL` | no | unset | Postgres URL or DSN. Servers sharing one database act as one server; unset uses SQLite (`CONTEXT_DROP_ORG_STATE`). `context-drop-server import ORGS_JSON [MODS_DIR]` copies an older server's state in. |
 | `CONTEXT_DROP_ORG_STATE` | no | `<data dir>/orgs.db` | SQLite database of orgs, joined machines (credentials stored as hashes), and extensions' state. An `orgs.json` beside it from an older server is imported once. With GCS storage it is copied to `state/` in the bucket every 5 minutes when it changed, and restored from there when the disk has none. |
-| `CONTEXT_DROP_DENO` | for mods | `deno` on PATH | Deno executable that runs [mods](/mods); without it, mods are off. |
-| `CONTEXT_DROP_MODS_DIR` | no | `<data dir>/mods` | Deployed mods and their key-value data. |
+| `CONTEXT_DROP_DENO` | for in-process mods | `deno` on PATH | Deno executable that runs [mods](/mods) when `CONTEXT_DROP_MODS_URL` is unset; without Deno or a remote mods URL, mods are off. |
+| `CONTEXT_DROP_MODS_URL` | for separate mods service | unset | Base URL of a standalone `context-drop-mods` service. Unset runs the mods service in-process on a loopback port when Deno is installed, so self-hosting stays one binary. |
+| `CONTEXT_DROP_MODS_SECRET` | with `CONTEXT_DROP_MODS_URL` | derived / ephemeral | Shared secret authenticating org-server requests to `context-drop-mods` (`X-Mods-Secret`) and HMAC-signing stateless `cdx_` mod callback tokens. |
+| `CONTEXT_DROP_MODS_DB` | no | `<data dir>/mods.db` (or `CONTEXT_DROP_DATABASE_URL` on Postgres) | Postgres URL/DSN or SQLite file path for the mods service's tables (`mods`, `mod_kv`, `mod_versions`, `mod_calls`). On first start with a separate database, existing mod tables in the core database are copied once. |
+| `CONTEXT_DROP_MODS_API` | no | `CONTEXT_DROP_BASE_URL` | Org-server callback URL passed to a remote `context-drop-mods` service so running mods can call back into the org server. |
+| `CONTEXT_DROP_MODS_IAM_AUTH` | no | auto (`*.run.app`) | `true` or `false` to force or disable Cloud Run IAM identity tokens (`Authorization: Bearer`) on calls to `CONTEXT_DROP_MODS_URL`. Unset enables it automatically for `*.run.app` hosts. |
+| `CONTEXT_DROP_MODS_DIR` | no | `<data dir>/mods` | Legacy on-disk mods directory imported once on startup. |
 | `CONTEXT_DROP_AGENTS_KEY`, `_PROVIDER`, `_MODEL`, `_BASE_URL` | no | unset | A model for the persistent agents of orgs that bring no key. See [the persistent agent guide](/persistent-agents#the-servers-side). |
 | `CONTEXT_DROP_AGENTS_WORKER`, `_WORKER_TOKEN`, `_API` | for persistent agents | unset | The persistent agents' worker, which runs [persistent agents](/persistent-agents#the-worker) on pi-durable, the secret this server calls it with, and the address it reaches this server at. Without a worker, this server runs no persistent agents. |
 | `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | no | unset, `base` | An [E2B](https://e2b.dev) account for persistent agents' computers, for orgs that bring no E2B key, and the template they are made from. |
@@ -142,6 +170,20 @@ docker run --rm -p 8080:8080 \
 | `CONTEXT_DROP_TAILSCALE_DIR` | no | `<data dir>/tailscale` | The server's tailnet device keys. Keep it with the database: without it, a restart is a new device. |
 | `CONTEXT_DROP_TAILSCALE_GRANTS_ONLY` | no | unset | `true` takes orgs' people only from the [tailnet policy's grants](#people-from-the-tailnet-policy). |
 | `CONTEXT_DROP_TAILSCALE_FUNNEL` | for Slack and Linear | unset | `true` also serves [Slack's and Linear's webhooks](#slack-and-linear-on-a-tailnet), and nothing else, to the internet through Tailscale Funnel. |
+
+### Standalone mods service (`context-drop-mods`)
+
+To isolate Deno execution from the org server, run the `context-drop-mods` binary as its own service (exposes `GET /health` and `GET /healthz`, serves mod KV directly, and stores mod tables in its own database):
+
+| Variable | Required | Default | Purpose |
+|---|---:|---|---|
+| `PORT` | no | `8081` | Listen port (`CONTEXT_DROP_MODS_ADDR` overrides with a full host:port). |
+| `CONTEXT_DROP_MODS_SECRET` | yes | — | Shared secret matching the org server's `CONTEXT_DROP_MODS_SECRET`. |
+| `CONTEXT_DROP_MODS_DB` | no | `<data dir>/mods.db` | Postgres URL/DSN or SQLite path for the mod tables (respects `CONTEXT_DROP_DATABASE_CONNS` on Postgres). |
+| `CONTEXT_DROP_DENO` | no | `deno` on PATH | Deno executable used to describe and run mods. |
+| `CONTEXT_DROP_MODS_MIGRATE_FROM` | no | unset | Optional Postgres URL/DSN or SQLite path of a legacy core database to copy `mods`, `mod_kv`, `mod_versions`, and `mod_calls` from once on startup. |
+| `CONTEXT_DROP_MODS_API_BASE` | no | unset | Optional pinned org-server callback URL; unset uses the `api_base` sent per call by the authenticated org server. |
+| `CONTEXT_DROP_MODS_TIMEOUT` | no | `15m` | Maximum duration for one mod call. |
 
 ## Orgs
 
@@ -273,4 +315,9 @@ Moving a server that already has orgs into a tailnet changes its address, so its
 
 ## Deploying on Google Cloud
 
-The repository includes a Terraform configuration in [`deploy/terraform`](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) that runs the server on Cloud Run backed by Cloud SQL (Postgres) and a GCS bucket for drops and console photos, with an optional internal Cloud Run service for the [persistent agents worker](/persistent-agents#the-worker). Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup and variables.
+The repository includes a Terraform configuration in [`deploy/terraform`](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) that runs the org server on Cloud Run backed by Cloud SQL (Postgres) and a GCS bucket for drops and console photos, with optional internal Cloud Run services for:
+
+- the [persistent agents worker](/persistent-agents#the-worker) (`context-drop-agents-worker`)
+- the [mods service](/mods) (`context-drop-mods`), which runs Deno in its own container with a separate database and role on the Cloud SQL instance, its own service account with no access to the core database or the server's secrets, and Cloud Run invoker IAM restricted to the org server's service account
+
+Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B, mods) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup, database role hardening, and variables.

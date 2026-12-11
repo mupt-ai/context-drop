@@ -127,6 +127,15 @@ CREATE TABLE IF NOT EXISTS relay (
 	done BOOLEAN NOT NULL DEFAULT FALSE,
 	taken BOOLEAN NOT NULL DEFAULT FALSE,
 	created BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS revoked_mod_calls (
+	call_id TEXT PRIMARY KEY,
+	expires BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mod_instances (
+	id TEXT PRIMARY KEY,
+	seen BIGINT NOT NULL,
+	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
 const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema
@@ -392,6 +401,63 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		s.changed.Store(true)
 	}
 	return err
+}
+
+// RevokeModCall records an ended mod call ID until its token expiry so its signed cdx_ token
+// cannot be reused on any server instance sharing this database. It is idempotent.
+func (s *Store) RevokeModCall(callID string, expiresMS int64) error {
+	if callID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO revoked_mod_calls VALUES (?, ?) ON CONFLICT (call_id) DO NOTHING`, callID, expiresMS)
+	return err
+}
+
+// IsModCallRevoked reports whether callID has been revoked.
+func (s *Store) IsModCallRevoked(callID string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM revoked_mod_calls WHERE call_id = ?`, callID).Scan(&one)
+	if db.NoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// BeatModInstance records a heartbeat (or graceful stop) for a mods-service instance. Once an
+// instance is marked stopped, subsequent out-of-order heartbeats cannot un-stop it.
+func (s *Store) BeatModInstance(instanceID string, stopped bool) error {
+	if instanceID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO mod_instances (id, seen, stopped) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET
+			seen = excluded.seen,
+			stopped = CASE WHEN mod_instances.stopped THEN mod_instances.stopped ELSE excluded.stopped END`,
+		instanceID, time.Now().UnixMilli(), stopped)
+	return err
+}
+
+// IsModInstanceLive reports whether instanceID is registered, not stopped, and heartbeated within ttl.
+func (s *Store) IsModInstanceLive(instanceID string, ttl time.Duration) (bool, error) {
+	if instanceID == "" {
+		return false, nil
+	}
+	var seen int64
+	var stopped bool
+	err := s.db.QueryRow(`SELECT seen, stopped FROM mod_instances WHERE id = ?`, instanceID).Scan(&seen, &stopped)
+	if db.NoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if stopped {
+		return false, nil
+	}
+	return time.Since(time.UnixMilli(seen)) <= ttl, nil
 }
 
 // SaveExtension writes an extension's state for one org.
