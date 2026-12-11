@@ -307,3 +307,50 @@ func TestLaunchKeepsStartupErrorAfterPaneExits(t *testing.T) {
 		}
 	})
 }
+
+// An agent updating itself is briefly missing from the PATH (npm moves the old `claude` aside while it
+// downloads the new one). A start then waits for it to be back rather than opening a pane that says
+// `command not found`, and starts a command that never comes back anyway once it has waited.
+func TestLaunchWaitsForAnAgentBeingReinstalled(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		back     time.Duration // when `claude` is on the PATH again; 0 is never
+		wantOpen time.Duration
+	}{
+		{"back in 20s", 20 * time.Second, 20 * time.Second},
+		{"never back", 0, commandWait},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newFakeHost(t)
+				start := time.Now()
+				var opened time.Duration
+				h.respond = func(args []string) ([]byte, error) {
+					if args[1] == "new-window" {
+						opened = time.Since(start)
+						return []byte("%5"), nil
+					}
+					return nil, nil
+				}
+				newEnv := func() (*Env, error) {
+					env := h.env()
+					env.LookPath = func(file string) (string, error) {
+						if file == "claude" && c.back > 0 && time.Since(start) >= c.back {
+							return "/opt/homebrew/bin/claude", nil
+						}
+						return "", fmt.Errorf("%s: not found", file)
+					}
+					return env, nil
+				}
+				if _, err := Launch(t.Context(), newEnv, []Provider{claudeProvider{}}, LaunchOptions{
+					Kind: Claude, Mux: MuxTmux, Dir: t.TempDir(), Name: "Test",
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if opened < c.wantOpen || opened > c.wantOpen+time.Second {
+					t.Fatalf("the pane opened %v after the start, want %v", opened, c.wantOpen)
+				}
+			})
+		})
+	}
+}

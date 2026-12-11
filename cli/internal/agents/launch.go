@@ -216,6 +216,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	if err != nil {
 		return LaunchResult{}, err
 	}
+	awaitCommand(ctx, env, argv[0])
 	provider, err := ProviderFor(providers, opts.Kind)
 	if err != nil {
 		return LaunchResult{}, err
@@ -345,6 +346,31 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 
 // launchSlack allows for clock and timestamp granularity around the launch time.
 const launchSlack = 5 * time.Second
+
+// commandWait is how long a start waits for the agent's command to be on the PATH again.
+const commandWait = time.Minute
+
+// awaitCommand waits, up to commandWait, for the command that starts an agent to be on the PATH. An agent
+// updating itself is missing for a moment: npm moves the old `claude` aside before it unpacks the new
+// one, which takes as long as the download, and a pane opened then says `command not found` and is gone.
+// A command still missing after the wait is started anyway, since the pane's shell may find it where
+// this process can't, and its pane says what went wrong.
+func awaitCommand(ctx context.Context, env *Env, name string) {
+	if env.LookPath == nil {
+		return
+	}
+	deadline := time.Now().Add(commandWait)
+	for {
+		if _, err := env.LookPath(name); err == nil || !time.Now().Before(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
 
 // pickLaunched finds the launched agent among sessions that are new since the
 // launch. A session running in the launched pane wins. Otherwise only a
