@@ -110,7 +110,7 @@ of a process per call matters (`list` runs every few seconds in the daemon).
 - `cli/internal/devin`: a `Backend` interface with two implementations: a small v3 client (`Client`:
   `Create`, `Get`, `Messages` with every page, `Send`, `Terminate`, and the credential loader; errors carry
   the status and a short body, never the key) and the Devin CLI's ACP relay (`CLI`, in `acp.go`).
-- `cli/internal/agents/devin.go`: the `devin` provider (ID prefix `dv-`, Delivery `devin api message`).
+- `cli/internal/agents/harness_devin.go`: the `devin` provider (ID prefix `dv-`, Delivery `devin api message`).
   - **Discover** lists the sessions this machine started, from `~/.context-drop/devin-sessions.json`,
     with their status from the backend (a `GET` each over REST, one `session/list` over the CLI). It does not list every session in the Devin org: only the ones
     Context Drop started belong to this machine. `exit`, `error`, and archived sessions are not live.
@@ -179,7 +179,7 @@ A Devin VM has no `cdrop`, so it cannot message anyone. The answer comes back by
    `cdrop start devin`), replaced by whoever sends it a message later (`SendOptions.ReplyTo`). It is
    `pending` from then until the answer has been relayed. The first prompt ends with a line saying it was
    started by that agent and that what it says at the end of each turn is carried back.
-2. **The daemon follows it.** `DevinRelay` (`agents/devin_relay.go`, started with the daemon next to the
+2. **The daemon follows it.** `DevinRelay` (`agents/harness_devin_relay.go`, started with the daemon next to the
    namer; `cdrop devin relay` runs it in the foreground) reads only the pending sessions, every ten
    seconds. With none pending it runs nothing, so no Devin CLI process is spawned.
 3. **A finished turn is relayed.** When a session is idle (or ended), what Devin said after the last
