@@ -187,6 +187,7 @@ const (
 	notBotInstalled   = "bot_not_installed"
 	notSubtype        = "subtype"
 	notThreadFollowed = "thread_not_followed"
+	notEditFollowed   = "edit_not_followed"
 	notArchived       = "bot_archived"
 	notNoAgent        = "bot_without_agent"
 	notSlackConnect   = "slack_connect"

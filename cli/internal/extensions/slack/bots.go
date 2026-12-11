@@ -1075,7 +1075,14 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		_ = e.withBot(org, appID, func(b *Bot) error { b.TokenSealed, b.BotUserID = "", ""; return nil })
 		return
 	}
+	if ev.Type == "message" && ev.Subtype == changed {
+		e.deliverEditToBot(ctx, org, b, env)
+		return
+	}
 	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID {
+		return
+	}
+	if e.editedMention(org, b, ev) {
 		return
 	}
 	if b.TokenSealed == "" {
