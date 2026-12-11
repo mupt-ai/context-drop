@@ -2046,7 +2046,9 @@ function renderIntegrations() {
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
   const box = $("integrations");
-  // A server with no extension built in has none until an org adds one.
+  // A server with no extension built in has none until an org adds one; one that left its own off for want
+  // of the key their tokens are sealed with says which setting turns them on.
+  if (!list.length && state.extensions_off) return fillEmpty("conn-empty", "off", el("h3", {}, "Connections Are Off"), el("p", {}, "Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on."));
   if (!list.length) return fillEmpty("conn-empty", "none", el("h3", {}, "No Connections Yet"), el("div", { class: "copies" }, copyRow("cdrop extension add URL")));
   const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.

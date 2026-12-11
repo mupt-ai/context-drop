@@ -868,7 +868,9 @@ type webState struct {
 	Machines     []pool.MachineInfo  `json:"machines"`
 	Agents       []pool.Agent        `json:"agents"`
 	Integrations []extension.Summary `json:"integrations"`
-	ModsOn       bool                `json:"mods_on"`
+	// ExtensionsOff is whether the server has extensions built in that it left off for want of a token key.
+	ExtensionsOff bool `json:"extensions_off,omitempty"`
+	ModsOn        bool `json:"mods_on"`
 	// OrgPhoto is where the page finds the org's photo; empty when it has none.
 	OrgPhoto string `json:"org_photo,omitempty"`
 	// OrgName is what the org is called: the name its owners gave it, else its ID.
@@ -909,7 +911,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		return
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
-		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extension.Summary{}, ModsOn: s.Mods != nil,
+		InstallCommand: installCommand(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []extension.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle}
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {

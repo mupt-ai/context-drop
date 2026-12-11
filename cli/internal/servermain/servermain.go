@@ -393,6 +393,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	if key == "" {
 		slog.Info("extensions that seal tokens are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
+		s.ExtensionsOff = len(extension.Registered()) > 0
 		return s, stopMods, nil
 	}
 	s.Extensions = append(s.Extensions, built...)

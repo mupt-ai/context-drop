@@ -47,6 +47,9 @@ type Server struct {
 	modsCache      map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
 	Extensions []extension.Extension
+	// ExtensionsOff is set where the server was built with extensions and runs none of them, for want of the
+	// key their tokens are sealed with (CONTEXT_DROP_TOKEN_KEY): the console says so where it would list them.
+	ExtensionsOff bool
 	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
 	Registry *extension.MemoryRegistry
 	// ExtSecret signs stateless `cde_` Host API tokens for remote extensions (derived from ModsSecret if unset).
