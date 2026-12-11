@@ -128,8 +128,13 @@ func (h host) deliver(ctx context.Context, org, agent, text, from string, files 
 	for i := range files {
 		files[i].Source = h.ext
 	}
-	// A person, not a machine, sent it: only a machine that accepts the whole org takes it.
-	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{}, Attachments: files})
+	// A person, not a machine, sent it: only a machine that accepts the whole org takes it. Who they are, when
+	// the extension knows, goes to a persistent agent, to bind to the turn the message starts.
+	origin := &pool.Origin{}
+	if pool.IsAgentMachine(machine) {
+		origin.Requester = extensions.RequesterOf(ctx)
+	}
+	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", perr)
 	var res pool.SendResult
 	if perr == nil {

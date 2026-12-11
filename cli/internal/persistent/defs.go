@@ -136,7 +136,7 @@ var toolDefs = map[string]toolSpec{
 		"blocked, offline), when it was last active, its folder, its name, and who started it when known.",
 		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it"),
 			"started_by": text("Only descendants of me, a current persistent agent name (agent-NAME), an exact agent ID, or a machine name")})},
-	"list_machines": {Name: "list_machines", Description: "List the machines you were given: whether they are online, how many shared agents are running, " +
+	"list_machines": {Name: "list_machines", Description: "List the machines you were given: who owns each, and which are owned by the person you are working for now, whether they are online, how many shared agents are running, " +
 		"and whether and where you can use start_agent, with each start folder's origin repo when known.", Schema: object(nil, map[string]any{})},
 	"peek_pane": {Name: "peek_pane", Description: "Read the last lines of a coding agent's terminal to see a startup error or an interactive prompt.",
 		Schema: object([]string{"id"}, map[string]any{"id": paneID, "lines": map[string]any{"type": "integer", "minimum": 1, "maximum": agents.MaxPeekLines, "default": agents.DefaultPeekLines}})},
@@ -157,6 +157,7 @@ var toolDefs = map[string]toolSpec{
 		Schema: object([]string{"id", "question"}, map[string]any{"id": agentID, "question": text("The question")})},
 	"start_agent": {Name: "start_agent", Description: "Start a new coding agent on one of the machines you were given, for work no running agent has. " +
 		"It works only on a machine whose owner let you start agents there, and only in the folders they gave you; a machine that refuses says why, and how its owner changes that. " +
+		"On a machine owned by someone other than the person you are working for, it first asks the owner to approve the start, and gives you a link to send them: call it again with the same arguments once they have decided. " +
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and to message you when it is done. " +
 		"It runs with that machine's permissions, in a new window of that machine's terminal multiplexer (Rex, tmux, or herdr). Which of the multiplexer's sessions gets the window is yours to pick: " +
 		"name it as session when the work belongs with one (list_sessions shows them), or leave session out and the machine picks, as the reply says. " +

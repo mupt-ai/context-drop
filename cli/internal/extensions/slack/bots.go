@@ -1219,7 +1219,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
+	if perr := e.host.DeliverWatched(e.asPerson(ctx, org, ev.User), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

@@ -353,8 +353,9 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 		bad(w, "the message is empty")
 		return
 	}
-	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes.
-	if perr := e.host.Deliver(r.Context(), c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
+	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes,
+	// and as who they signed in as, whose request the turn is.
+	if perr := e.host.Deliver(extensions.WithRequester(r.Context(), c.UserID), c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
 		extensions.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
 		return
 	}

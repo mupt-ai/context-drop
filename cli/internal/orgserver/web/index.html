@@ -171,15 +171,16 @@
       </div>
       <div>
         <div class="otp" id="approve-code"></div>
-        <p class="note">Check that this matches the code in the terminal.</p>
+        <p id="approve-note" class="note">Check that this matches the code in the terminal.</p>
       </div>
       <form id="approve-form" class="form">
-        <div class="rows">
+        <div class="rows" id="approve-rows">
           <div class="row"><span class="faint">Machine</span><strong id="approve-machine"></strong></div>
           <div class="row"><span class="faint">Org</span><strong id="approve-org"></strong></div>
-          <div class="row"><span class="faint">Requested From</span><strong id="approve-ip"></strong></div>
+          <div class="row" id="approve-ip-row"><span class="faint">Requested From</span><strong id="approve-ip"></strong></div>
           <div class="row"><span class="faint">Requested</span><strong id="approve-when"></strong></div>
         </div>
+        <div id="approve-prompt" class="code" hidden></div>
         <div id="approve-warning" class="notice warning" role="alert" hidden>This request came from a different network than you. Only approve a change you asked for, or that someone you trust says they did.</div>
         <div id="approve-owners" class="notice quiet" hidden></div>
         <div id="approve-error" class="notice error" role="alert" hidden></div>

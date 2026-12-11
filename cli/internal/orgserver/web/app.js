@@ -1940,7 +1940,7 @@ const CHANGES = {
   "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
   "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
-  "agents.remove": ["remove a persistent agent", " from "],
+  "agents.remove": ["remove a persistent agent", " from "], "agents.start": ["start an agent on ", " in "],
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.
@@ -2617,8 +2617,24 @@ async function approveView(code) {
     $("message-title").textContent = "Can't Find That Code";
     return fail(sentence(e.message) + ".");
   }
-  const owner = req.role === "owner";
+  const owner = req.can_decide;
+  // A persistent agent's start is its machine's owner's to decide, from what it would start.
+  const start = req.action === "agents.start" ? req.start || {} : null;
   $("approve-text").replaceChildren(req.machine, " wants to ", ...change(req.action, req.subject || "", req.org).filter(Boolean), ".");
+  show("approve-note", !start);
+  show("approve-ip-row", !start);
+  show("approve-prompt", !!start);
+  if (start) {
+    const row = (label, value) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value));
+    const rows = [row("For", start.requester || "Nobody known"), row("Agent", start.harness + (start.name ? " · " + start.name : ""))];
+    if (start.cwd) rows.push(row("Folder", start.cwd));
+    if (start.session) rows.push(row("Session", start.session));
+    if (start.worktree) rows.push(row("Worktree", start.worktree.branch || start.worktree.detach || ""));
+    if (start.launcher) rows.push(row("Launcher", [start.launcher, ...(start.words || [])].join(" ")));
+    else if (start.words && start.words.length) rows.push(row("Arguments", start.words.join(" ")));
+    $("approve-rows").append(...rows);
+    $("approve-prompt").textContent = start.prompt || "";
+  }
   $("approve-code").textContent = code.toUpperCase();
   $("approve-machine").textContent = req.machine;
   $("approve-org").textContent = req.org;
@@ -2627,7 +2643,7 @@ async function approveView(code) {
   // Someone else may have started it, hoping an owner approves without checking.
   show("approve-warning", owner && !!req.other_network);
   show("approve-owners", !owner);
-  $("approve-owners").textContent = "Only an owner of " + req.org + " can approve this: " + list(req.owners, "or") + ".";
+  $("approve-owners").textContent = "Only " + (start ? "the owner of " + req.subject : "an owner of " + req.org) + " can approve this: " + list(req.owners, "or") + ".";
   show("approve-yes", owner);
   show("approve-no", owner);
   document.title = "Approve a Change · context-drop";
@@ -2635,7 +2651,8 @@ async function approveView(code) {
   const decide = (button, approve) => working(button, async () => {
     try {
       await api("POST", "approval", { code, approve });
-      if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
+      if (start && approve) message("Start Approved", req.machine + " starts it on " + req.subject + " when it asks again.", "Open " + req.org, dashboard(req.org));
+      else if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
       else message("Request Turned Down", "Nothing was changed.", "Open " + req.org, dashboard(req.org));
     } catch (e) {
       if (e.status === 410) return gone();

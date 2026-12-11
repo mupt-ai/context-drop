@@ -119,12 +119,16 @@ func (s *Server) starterOf(org, machine, agent string) string {
 }
 
 // noteStarter records who started the agent a start call made, from the target machine's answer. asker
-// is the machine that asked, and agent the session on it, if any; target is where the agent started.
-func (s *Server) noteStarter(org, asker, agent, target string, began time.Time, res pool.StartResult) {
+// is the machine that asked, and agent the session on it, if any; requester, when set, is whose request it
+// was; target is where the agent started.
+func (s *Server) noteStarter(org, asker, agent, requester, target string, began time.Time, res pool.StartResult) {
 	if res.ID == "" && (res.Mux == "" || res.Pane == "") {
 		return
 	}
-	who := s.starterOf(org, asker, agent)
+	who := requester
+	if who == "" {
+		who = s.starterOf(org, asker, agent)
+	}
 	if who == "" {
 		return
 	}
