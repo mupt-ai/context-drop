@@ -237,6 +237,12 @@ Probe Two"` from an agent recorded that agent as `reply_to`; its answer, `RELAY-
 as a message about a minute later; `send --wait` printed `LIVE-SEND-TWO` in 10s; and `stop` cancelled the
 turn and took the session out of `list`.
 
+**A persistent agent, live.** With the branch's build as the machine's daemon, the org's persistent agent
+`avyay-cos` called `start_agent` with `harness: devin`. The org server passed the start to the machine, which
+recorded the persistent agent as `reply_to`. Devin's answer, `COS-DEVIN-OK`, reached the persistent agent
+through the org and the agents worker as a message from `Devin session dv-2ebcd063@avyays-mac-mini`, about 40s
+after the start.
+
 Not verified live:
 
 - **REST v3 with a key**, including the real request and response shapes, and the seconds-or-milliseconds
@@ -248,9 +254,6 @@ Not verified live:
 - Approval-gated sessions (`waiting_for_approval`): the relay's server requests are refused, so such a session
   would wait for a person in the Devin app.
 - Rate limits, and whether a process per `list` is acceptable in the daemon.
-- A persistent agent calling `start_agent` with `devin`. The end-to-end test covers the same path from a
-  machine's agent (org server, daemon, `ReplyTo`, relay, delivery through the org), but not the persistent
-  agent's own tool call or its answer arriving through the agents worker.
 - Slack bots reaching a `dv-` session.
 
 ## Gated
