@@ -101,7 +101,7 @@ Whoever heard the message, the agent's bot or the org's app, marks it: 📨 once
 
 An agent decides on its own when it needs a person. The `send` tool's description (one of Context Drop's tools, which `setup agents` offers) tells it when: a decision or approval only a person can give, access or information no agent has, being stuck after trying, or reporting back on something it was asked. It does not need to poll: the reply arrives as its next prompt.
 
-How it writes is yours to say. `cdrop style '...'`, or **Settings** in the console, tells every agent in the org how to write to people: how long, what tone, what format. See [`style`](/cli#cdrop-style-text----reset).
+How it writes is yours to say. `cdrop style '...'`, or **Settings** in the console, tells every agent in the org how to write to people: how long, what tone, what format. [Persistent agents](/persistent-agents) are not told it; they follow their own prompt. See [`style`](/cli#cdrop-style-text----reset).
 
 ## Targets
 
