@@ -114,8 +114,9 @@ func TestDevinDiscoverDropsEndedSessions(t *testing.T) {
 	api.SetStatus("devin-2", "error", "")
 	api.Forget("devin-3")
 	got := Discover(ctx, env, []Provider{devinProvider{}}).Sessions
-	if len(got) != 1 || got[0].NativeID != "devin-3" {
-		t.Fatalf("listed %+v, want only the new devin-3", got)
+	// Not finished, as far as anyone can tell: a wait for its reply goes on.
+	if len(got) != 1 || got[0].NativeID != "devin-3" || got[0].Status != StatusWorking {
+		t.Fatalf("listed %+v, want only the new devin-3, working", got)
 	}
 	records, _ := env.devinRecords()
 	if len(records) != 2 || records[0].ID != "devin-2" || records[1].ID != "devin-3" {
@@ -290,5 +291,33 @@ func TestDevinCLIIsFoundOffThePath(t *testing.T) {
 	env := &Env{Home: home, Getenv: func(string) string { return "" }}
 	if got, ok := env.DevinCLI(); !ok || got != bin {
 		t.Fatalf("DevinCLI = %q, %v; want %s", got, ok, bin)
+	}
+}
+
+// An answer is still awaited from a session too new to be on Devin's list, and given up on once it is old.
+func TestDevinRelayWaitsForASessionNotListedYet(t *testing.T) {
+	api := devintest.NewAPI(t)
+	newEnv := devinEnv(t, api)
+	env, _ := newEnv()
+	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x", ReplyTo: "cc-1"}); err != nil {
+		t.Fatal(err)
+	}
+	api.Forget("devin-1")
+	var got []delivery
+	relay := devinRelay(newEnv, &got)
+	if err := relay.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if records, _ := env.devinRecords(); len(records) != 1 || !records[0].Pending {
+		t.Fatalf("records = %+v, want the answer still awaited", records)
+	}
+	if err := env.updateDevin("devin-1", func(r *devinRecord) { r.Started = time.Now().Add(-time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := relay.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if records, _ := env.devinRecords(); len(records) != 1 || records[0].Pending || len(got) != 0 {
+		t.Fatalf("records = %+v, delivered %+v; want the answer given up on", records, got)
 	}
 }

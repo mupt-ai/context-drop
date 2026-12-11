@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,8 +53,22 @@ func devinAcrossTheOrg(t *testing.T, stopped func(id string) bool) {
 	// The daemon's relay, looking every 20ms rather than every 10s.
 	old := relayDevin
 	t.Cleanup(func() { relayDevin = old })
-	relayDevin = func(ctx context.Context, log *slog.Logger, m pool.Membership) {
-		(&agents.DevinRelay{NewEnv: newEnv, Deliver: deliverFromDevin(m), Machine: m.Machine, Log: log, Every: 20 * time.Millisecond}).Run(ctx)
+	// What the relay did, shown if the test fails.
+	relayLog := &lockedBuffer{}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the relay:\n%s", relayLog.String())
+		}
+	})
+	relayDevin = func(ctx context.Context, _ *slog.Logger, m pool.Membership) {
+		log := slog.New(slog.NewTextHandler(relayLog, nil))
+		deliver := deliverFromDevin(m)
+		(&agents.DevinRelay{NewEnv: newEnv, Machine: m.Machine, Log: log, Every: 20 * time.Millisecond,
+			Deliver: func(ctx context.Context, to, from, text string) error {
+				err := deliver(ctx, to, from, text)
+				log.Info("relayed", "to", to, "from", from, "err", err)
+				return err
+			}}).Run(ctx)
 	}
 	runDaemon(t)
 
@@ -134,6 +150,23 @@ func devinAcrossTheOrg(t *testing.T, stopped func(id string) bool) {
 	if !stopped("devin-1") {
 		t.Fatal("Devin was not told to stop the session")
 	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // waitFor waits up to ten seconds for cond.

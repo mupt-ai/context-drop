@@ -105,6 +105,8 @@ func (r *DevinRelay) Pass(ctx context.Context) error {
 	for _, rec := range awaited {
 		l, ok := found[rec.ID]
 		switch {
+		case !ok && time.Since(rec.Started) < devinListLag:
+			continue // too new to be listed yet: its answer is still to come
 		case !ok:
 			_ = env.updateDevin(rec.ID, func(x *devinRecord) { x.Pending = false }) // gone from Devin
 			continue
