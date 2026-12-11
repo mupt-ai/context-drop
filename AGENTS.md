@@ -44,9 +44,9 @@ session-start hooks, marked blocks) is in `harness_files.go`.
 ## Where an agent's code is
 
 `cli/internal/agents` is one package, and a file's name says which part it is. `harness_<kind>*.go` is
-one agent program (claude, codex, pi, opencode, muse, antigravity), `mux_*.go` the terminal multiplexers
-(tmux, herdr, rex), and `app_*.go` the desktop apps that run agents. `doc.go` there says what every other
-file is. A test sits beside the file it tests, under the same name, and what the tests share (`fakeHost`)
+one agent program (claude, codex, pi, opencode, muse, antigravity, and devin, whose sessions run on Devin's
+cloud), `mux_*.go` the terminal multiplexers (tmux, herdr, rex), and `app_*.go` the desktop apps that run
+agents. `doc.go` there says what every other file is. A test sits beside the file it tests, under the same name, and what the tests share (`fakeHost`)
 is in `testkit_test.go`. A new file keeps to these names.
 
 ## Core is extension-free
