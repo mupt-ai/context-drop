@@ -43,6 +43,8 @@ type Env struct {
 	Cwds func(ctx context.Context, pids []int) (map[int]string, error)
 	// Getenv reads configuration such as XDG_DATA_HOME and binary overrides.
 	Getenv func(string) string
+	// LookPath finds a command on the PATH agents are started with. Nil looks for none.
+	LookPath func(file string) (string, error)
 	// Signal sends a signal to a process.
 	Signal func(pid int, sig syscall.Signal) error
 	// Converse starts a command to exchange lines with, for the ones that
@@ -83,6 +85,7 @@ func NewEnv() (*Env, error) {
 		OpenFiles: lsofOpenFiles,
 		Cwds:      lsofCwds,
 		Getenv:    os.Getenv,
+		LookPath:  exec.LookPath,
 		Signal:    syscall.Kill,
 		Converse:  execDialog,
 
