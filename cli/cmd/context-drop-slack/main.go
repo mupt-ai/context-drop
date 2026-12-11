@@ -38,7 +38,7 @@ Configuration via environment variables:
   CONTEXT_DROP_SLACK_DATABASE_URL     Postgres URL/DSN or SQLite file path (default .data/slack.db)
   CONTEXT_DROP_SLACK_TOKEN_KEY        primary key sealing Slack tokens (auto-created beside SQLite DB if unset)
   CONTEXT_DROP_LEGACY_TOKEN_KEY       optional old CONTEXT_DROP_TOKEN_KEY during zero-interruption cutover
-  CONTEXT_DROP_SLACK_SECRET           HMAC signing secret shared with Context Drop core
+  CONTEXT_DROP_SLACK_SECRET           HMAC signing secret shared with Context Drop core (required)
   CONTEXT_DROP_BASE_URL               public HTTPS origin Slack reaches for webhooks, OAuth, and icons
   CONTEXT_DROP_HOST_URL               default Context Drop core Host API URL (optional; requests also carry it)
   CONTEXT_DROP_HOST_SECRET            optional core signing secret for minting cde_ Host API tokens on bot webhooks
@@ -54,6 +54,9 @@ func run() error {
 	primaryKey := strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_TOKEN_KEY"))
 	legacyKey := strings.TrimSpace(os.Getenv("CONTEXT_DROP_LEGACY_TOKEN_KEY"))
 	secret := strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SECRET"))
+	if secret == "" {
+		return fmt.Errorf("CONTEXT_DROP_SLACK_SECRET is required")
+	}
 	publicURL := strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_BASE_URL")), "/")
 	hostURL := strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_URL")), "/")
 	hostSecret := strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET"))

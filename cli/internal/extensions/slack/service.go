@@ -21,7 +21,7 @@ import (
 // speaking the Context Drop extension protocol (cli/internal/extensions/protocol.go).
 type ServiceConfig struct {
 	// Secret verifies incoming HMAC-SHA256 signed requests from core (X-ContextDrop-Timestamp,
-	// X-ContextDrop-Signature). When empty, signature verification is skipped (local/dev tests only).
+	// X-ContextDrop-Signature). Required; when empty, all signed endpoints fail closed with 401.
 	Secret string
 	// Now returns the current time for signature skew checks (defaults to time.Now).
 	Now func() time.Time
@@ -62,13 +62,11 @@ func (e *Ext) ServiceHandler(cfg ServiceConfig) http.Handler {
 				extensions.WriteError(w, http.StatusBadRequest, "bad_request", "could not read request body")
 				return
 			}
-			if cfg.Secret != "" {
-				ts := r.Header.Get(extensions.HeaderTimestamp)
-				sig := r.Header.Get(extensions.HeaderSignature)
-				if !extensions.VerifyRequest(cfg.Secret, r.Method, r.URL.Path, body, ts, sig, nowFn()) {
-					extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid extension request signature")
-					return
-				}
+			ts := r.Header.Get(extensions.HeaderTimestamp)
+			sig := r.Header.Get(extensions.HeaderSignature)
+			if !extensions.VerifyRequest(cfg.Secret, r.Method, r.URL.Path, body, ts, sig, nowFn()) {
+				extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid extension request signature")
+				return
 			}
 			// Propagate core's Host API URL, signed cde_ token, and any approval header into context
 			// for downstream SlackHost calls and async webhook goroutines.

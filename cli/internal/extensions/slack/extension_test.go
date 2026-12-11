@@ -682,3 +682,47 @@ func TestDBStoreClaimConflictAndOnceDedupe(t *testing.T) {
 		t.Fatalf("after PruneOnce: %+v", all)
 	}
 }
+
+func TestServiceHandlerRejectsEmptySecret(t *testing.T) {
+	st, err := OpenDBStore(filepath.Join(t.TempDir(), "slack.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	kr, err := NewKeyRing("test-primary-key", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := &Ext{Store: st, Sealer: kr, PublicURL: "https://core.test"}
+	if err := ext.Init(&HTTPHost{PublicBaseURL: "https://core.test"}); err != nil {
+		t.Fatal(err)
+	}
+	h := ext.ServiceHandler(ServiceConfig{})
+
+	// /healthz remains readable for liveness probes.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", rec.Code)
+	}
+
+	// All signed endpoints must fail closed with 401 when Secret is empty.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/manifest", ""},
+		{http.MethodPost, "/send", `{"org":"acme"}`},
+		{http.MethodPost, "/disconnect", `{"org":"acme"}`},
+		{http.MethodPost, "/command", `{"org":"acme","command":["status"]}`},
+		{http.MethodPost, "/admin/handover/export", `{"org":"acme"}`},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s with empty secret = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+}
