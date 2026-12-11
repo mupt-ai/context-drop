@@ -219,6 +219,7 @@ func TestRemindmeMessagesWhoWaitsWhenTheWatchedAgentIsDone(t *testing.T) {
 		agent("devbox", "cc-00000003", "/work/docs", "main", "", "2026-12-10T10:00:00Z"),
 	}}
 	devbox.agents[0].Name = "parser"
+	laptop.agents[0].Name, devbox.agents[1].Name = "lead", "lead"
 	devbox.agents[1].Status = "working"
 	lc, dc := o.join(laptop), o.join(devbox)
 	waitFor(t, "both machines to report", func() bool { l, _ := lc.List(t.Context(), pool.Selector{}); return len(l) == 3 })
@@ -286,6 +287,9 @@ func TestRemindmeMessagesWhoWaitsWhenTheWatchedAgentIsDone(t *testing.T) {
 	if rs := rows(call(dc, "remindme", map[string]any{"to": "parser"})); len(rs) != 1 || rs[0].ID != "r1" {
 		t.Fatalf("list on parser = %+v", rs)
 	}
+	if _, err := call(dc, "remindme", map[string]any{"notify": "lead"}); err == nil || !strings.Contains(err.Error(), "lead could be") {
+		t.Fatalf("list on a name two agents have: %v", err)
+	}
 
 	// A nudge asks only the idle one to close its reminder.
 	if rs := rows(call(lc, "remindme", map[string]any{"nudge": true})); len(rs) != 2 || rs[0].Did != "asked it to close the reminder" || rs[1].Did != "nothing: it is not idle" {
@@ -330,17 +334,27 @@ func TestRemindmeMessagesWhoWaitsWhenTheWatchedAgentIsDone(t *testing.T) {
 	if l, d := sent(laptop), sent(devbox); len(l) != 1 || len(d) != 4 {
 		t.Fatalf("a note messaged someone: laptop %q, devbox %q", l, d)
 	}
+	if _, err := call(lc, "remindme", map[string]any{"to": "devbox/cc-00000003", "about": "the tests", "notify": "devbox/cc-00000002"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// An agent that ends with a reminder open: a nudge closes it and tells whoever waited, and leaves notes alone.
 	devbox.mu.Lock()
 	devbox.agents = devbox.agents[:1]
 	devbox.mu.Unlock()
 	waitFor(t, "cc-00000003 to end", func() bool { l, _ := lc.List(t.Context(), pool.Selector{}); return len(l) == 2 })
-	if rs := rows(call(lc, "remindme", map[string]any{"nudge": true})); len(rs) != 1 || rs[0].Status != "gone" || rs[0].Did != "closed and told laptop/cc-00000001" {
+	if rs := rows(call(lc, "remindme", map[string]any{"nudge": true, "notify": "cc-00000001"})); len(rs) != 1 || rs[0].Status != "gone" || rs[0].Did != "closed and told laptop/cc-00000001" {
 		t.Fatalf("nudge on an ended agent = %+v", rs)
 	}
 	if got := sent(laptop); len(got) != 2 || got[1] != "cc-00000001: Reminder r2: devbox/cc-00000003 ended without saying it was done with: the docs." {
 		t.Fatalf("laptop got %q", got)
+	}
+	// Done on an agent that has ended still closes its reminders.
+	if out, err := call(lc, "remindme", map[string]any{"done": true, "to": "cc-00000003"}); err != nil || string(out) != `"r5: told devbox/cc-00000002"` {
+		t.Fatalf("done on an ended agent = %s, %v", out, err)
+	}
+	if got := sent(devbox); len(got) != 6 || got[5] != "cc-00000002: Reminder r5: devbox/cc-00000003 is done with: the tests (marked done by laptop)." {
+		t.Fatalf("devbox got %q", got)
 	}
 	if out, err := callAs(lc, "cc-00000001", map[string]any{"done": true, "id": "r4"}); err != nil || out != `"r4: done"` {
 		t.Fatalf("done with a note = %s, %v", out, err)

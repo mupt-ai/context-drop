@@ -33,27 +33,29 @@ async function update<T>(cd: ContextDrop, change: (book: Book) => T): Promise<T>
   }
 }
 
-// An agent by its full ID, or by a session ID or name that only one agent has.
-function find(agents: Agent[], ref: string): string {
-  const exact = agents.find((a) => a.id === ref)
-  if (exact) return ref
+// The live agent ref names, by its full ID or by a session ID or name that only one agent has; undefined if
+// none does, and an error if several could be meant.
+function lookup(agents: Agent[], ref: string): string | undefined {
+  if (agents.some((a) => a.id === ref)) return ref
   const matches = agents.filter((a) => String(a.id).endsWith(`/${ref}`) || a.name === ref)
-  if (matches.length === 1) return String(matches[0].id)
-  if (matches.length === 0) throw new Error(`no live agent ${ref}`)
-  throw new Error(`${ref} could be ${matches.map((a) => a.id).join(" or ")}; give the full ID`)
+  if (matches.length > 1) throw new Error(`${ref} could be ${matches.map((a) => a.id).join(" or ")}; give the full ID`)
+  return matches[0] ? String(matches[0].id) : undefined
 }
 
-// Whether a stored agent ID is the one ref names: as find resolves it for a live agent, or by its full or
+function find(agents: Agent[], ref: string): string {
+  const id = lookup(agents, ref)
+  if (!id) throw new Error(`no live agent ${ref}`)
+  return id
+}
+
+// Whether a stored agent ID is the one ref names: as lookup resolves it for a live agent, or by its full or
 // session ID for one that has ended.
 function names(agents: Agent[], ref: string): (id: string) => boolean {
-  let live = ""
-  try {
-    live = find(agents, ref)
-  } catch {
-    // Not one live agent: match the stored IDs as they are.
-  }
+  const live = lookup(agents, ref)
   return (id) => id !== "" && (id === live || id === ref || id.endsWith(`/${ref}`))
 }
+
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const closeHint = `run \`cdrop remindme --done --note "<what came of it>"\` (or the remindme tool with done: true)`
 
@@ -107,10 +109,11 @@ export default mod({
 
     if (done || cancel) {
       if (cancel && !id) throw new Error("say which reminder to cancel: id")
-      const on = id ? undefined : to ? find(agents, to) : me
+      // An agent that has ended can still have its reminders closed, so to need not be live.
+      const on = id ? undefined : names(agents, to ?? me)
       const closed = await update(cd, (book) => {
-        const picked = id ? [book.open[id]].filter(Boolean) : Object.values(book.open).filter((r) => r.to === on)
-        if (picked.length === 0) throw new Error(id ? `no open reminder ${id}` : `no open reminders on ${on}`)
+        const picked = id ? [book.open[id]].filter(Boolean) : Object.values(book.open).filter((r) => on!(r.to))
+        if (picked.length === 0) throw new Error(id ? `no open reminder ${id}` : `no open reminders on ${to ?? me}`)
         for (const r of picked) delete book.open[r.id]
         return picked
       })
@@ -126,7 +129,7 @@ export default mod({
           await cd.send(r.notify, `Reminder ${r.id}: ${r.to} is done with: ${r.about}${by}.${note ? ` Note: ${note}` : ""}`)
           out.push(`${r.id}: told ${r.notify}`)
         } catch (e) {
-          out.push(`${r.id}: closed, but ${r.notify} could not be messaged: ${e instanceof Error ? e.message : e}`)
+          out.push(`${r.id}: closed, but ${r.notify} could not be messaged: ${why(e)}`)
         }
       }
       return out.join("\n")
@@ -146,8 +149,12 @@ export default mod({
     for (const r of open.filter((r) => r.to)) {
       let did = "nothing: it is not idle"
       if (r.status === "idle") {
-        await cd.send(r.to, `${r.notify} is still waiting for you to finish: ${r.about}. If you have, ${closeHint}.`)
-        did = "asked it to close the reminder"
+        try {
+          await cd.send(r.to, `${r.notify} is still waiting for you to finish: ${r.about}. If you have, ${closeHint}.`)
+          did = "asked it to close the reminder"
+        } catch (e) {
+          did = `could not message it: ${why(e)}`
+        }
       } else if (r.status === "gone") {
         // Only the call that removes it tells whoever waited, so a done or another nudge in between sends nothing twice.
         const removed = await update(cd, (book) => book.open[r.id] !== undefined && delete book.open[r.id])
@@ -157,8 +164,8 @@ export default mod({
           try {
             await cd.send(r.notify, `Reminder ${r.id}: ${r.to} ended without saying it was done with: ${r.about}.`)
             did = `closed and told ${r.notify}`
-          } catch {
-            did = `closed; ${r.notify} has ended too`
+          } catch (e) {
+            did = `closed, but ${r.notify} could not be messaged: ${why(e)}`
           }
         }
       }
