@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -172,7 +173,8 @@ func loadOrCreateKey(path string) (string, error) {
 		if k := strings.TrimSpace(string(b)); k != "" {
 			return k, nil
 		}
-	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("token key file %s is empty", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read token key: %w", err)
 	}
 	buf := make([]byte, 32)
@@ -183,7 +185,16 @@ func loadOrCreateKey(path string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+	// Never write over a key that is there: it seals the tokens the database holds.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("save token key: %w", err)
+	}
+	if _, err := f.WriteString(key + "\n"); err != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("save token key: %w", err)
+	}
+	if err := f.Close(); err != nil {
 		return "", fmt.Errorf("save token key: %w", err)
 	}
 	slog.Info("created Slack extension token key; back it up with the Slack database", "path", path)
