@@ -2148,7 +2148,8 @@ function connection(i, owner, catalog) {
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
   const command = i.setup && !connect && !form ? copyRow(i.setup) : null;
   if (!i.connected) {
-    const setup = form && i.form_title ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
+    // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
+    const setup = form && i.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
     return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
   }
   // Connected, with something still to do: the server's sentence says what.
