@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -348,14 +349,23 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var (
-		event    = evChangeDenied
-		startRun *pendingStartRun
-		startCh  change
-		err      error
+		event     = evChangeDenied
+		startRun  *pendingStartRun
+		startCh   change
+		bgBase    context.Context
+		bgRelease func()
+		err       error
 	)
+	defer func() {
+		if bgRelease != nil {
+			bgRelease()
+		}
+	}()
 	switch {
 	case req.Action == actAgentStart && in.Approve:
-		if s.stopping() {
+		var ok bool
+		bgBase, bgRelease, ok = s.acquireBG()
+		if !ok {
 			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try approving again in a moment")
 			return
 		}
@@ -371,7 +381,7 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 			}
 		}
 		event = evChangeApproved
-		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID)
+		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID, s.ID)
 	case req.Action == actAgentStart:
 		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
 		startRun, err = s.store.denyStartRun(in.Code, c.user.ID)
@@ -393,7 +403,9 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 	s.record(r, req.Org, Event{Event: event, Actor: c.user.Name, Target: req.Machine, Detail: detail})
 	if startRun != nil {
 		if in.Approve {
-			s.startApprovedAsync(req.Org, req.Machine, c.user.ID, c.user.Name, startCh, startRun)
+			rel := bgRelease
+			bgRelease = nil
+			s.launchApprovedStart(bgBase, rel, req.Org, req.Machine, c.user.ID, c.user.Name, startCh, startRun)
 		} else {
 			s.notifyStartDeniedAsync(req.Org, c.user.Name, startRun)
 		}

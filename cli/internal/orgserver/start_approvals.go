@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
@@ -88,8 +89,9 @@ const (
 )
 
 // startClaimedPrefix marks an approvals.approved_by value that /approve claimed to execute automatically,
-// so concurrent approvals return 410 Gone and any waiting start_agent call knows the server is already
-// starting the agent rather than treating the row as expired.
+// encoded as "claimed:<serverID>:<userID>". Concurrent approvals return 410 Gone, waiting start_agent calls
+// see startClaimed while the claiming server is alive, and claims left by a crashed server stop blocking
+// retries once that server's heartbeat expires.
 const startClaimedPrefix = "claimed:"
 
 // startClaimedGrace is how long a claimed row remains visible after auto-start finishes so any polling
@@ -97,11 +99,22 @@ const startClaimedPrefix = "claimed:"
 // letting the same start be requested again shortly afterward.
 const startClaimedGrace = 5 * time.Second
 
+func (s *Store) serverLive(serverID string) bool {
+	if serverID == "" {
+		return false
+	}
+	var seen int64
+	if err := s.db.QueryRow(`SELECT seen FROM servers WHERE id = ?`, serverID).Scan(&seen); err != nil {
+		return false
+	}
+	return time.Since(time.UnixMilli(seen)) <= serverTTL
+}
+
 // startRequest finds where the live requests a persistent agent made for a start stand. There may be more
 // than one, such as two calls that asked at once: an approval of any of them, by someone who still owns the
-// machine, is the answer, then a claimed auto-start, then a refusal of any; one approved by someone who no
-// longer owns it is no answer. row names the approval to spend (its code_hash), and who is who approved it,
-// claimed it, or turned it down.
+// machine, is the answer, then a claimed auto-start on a live server, then a refusal of any; one approved
+// by someone who no longer owns it is no answer. row names the approval to spend (its code_hash), and who
+// is who approved it, claimed it, or turned it down.
 func (s *Store) startRequest(org, asker string, c change) (d startDecision, row, who string, err error) {
 	rows, err := s.db.Query(`SELECT a.code_hash, a.approved_by, a.denied_by,
 			(SELECT count(*) FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = a.approved_by)
@@ -112,6 +125,8 @@ func (s *Store) startRequest(org, asker string, c change) (d startDecision, row,
 	}
 	defer rows.Close()
 	d = startUnasked
+	type claimedRow struct{ code, srv, uid string }
+	var claimed []claimedRow
 	for rows.Next() {
 		var code, by, denier string
 		var owns int
@@ -122,14 +137,25 @@ func (s *Store) startRequest(org, asker string, c change) (d startDecision, row,
 		case denier == "" && by != "" && owns > 0:
 			return startApproved, code, by, nil
 		case denier == "" && strings.HasPrefix(by, startClaimedPrefix):
-			return startClaimed, code, strings.TrimPrefix(by, startClaimedPrefix), nil
+			if srv, uid, ok := strings.Cut(strings.TrimPrefix(by, startClaimedPrefix), ":"); ok && srv != "" && uid != "" {
+				claimed = append(claimed, claimedRow{code, srv, uid})
+			}
 		case denier != "" && d != startDenied:
 			d, who = startDenied, denier
 		case denier == "" && by == "" && d == startUnasked:
 			d = startWaiting
 		}
 	}
-	return d, "", who, rows.Err()
+	if err := rows.Err(); err != nil {
+		return startUnasked, "", "", err
+	}
+	rows.Close()
+	for _, cl := range claimed {
+		if s.serverLive(cl.srv) {
+			return startClaimed, cl.code, cl.uid, nil
+		}
+	}
+	return d, "", who, nil
 }
 
 // openStart asks a machine's owner to approve a start, and returns the code they approve it by.
@@ -156,10 +182,10 @@ func (s *Store) insertStart(org, asker string, c change, codeHash, approvedBy, d
 }
 
 // claimStart approves an agents.start request on behalf of the machine's owner. When the request carries
-// stored execution data (Run), claimStart atomically spends every pending row for the same start and returns
-// the run so the server can execute it once immediately. Legacy rows without Run are marked approved for the
-// agent's next start_agent call.
-func (s *Store) claimStart(code, userID string) (run *pendingStartRun, ch change, err error) {
+// stored execution data (Run), claimStart atomically marks every pending row for the same start as claimed
+// by serverID (bounded to the start execution timeout) and returns the run so the server can execute it
+// once immediately. Legacy rows without Run are marked approved for the agent's next start_agent call.
+func (s *Store) claimStart(code, userID, serverID string) (run *pendingStartRun, ch change, err error) {
 	now := time.Now().UnixMilli()
 	codeHash := hash(plainCode(code))
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
@@ -190,11 +216,12 @@ func (s *Store) claimStart(code, userID string) (run *pendingStartRun, ch change
 			}
 			return nil
 		}
+		claimTTL := min(approvalTTL, pool.StartWaitFor(stored.Run.Request.AppearWithin())+30*time.Second)
 		res, err := tx.Exec(`UPDATE approvals SET approved_by = ?, detail = '', expires = ?
 			WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by = '' AND denied_by = ''
 			AND EXISTS (SELECT 1 FROM approvals a WHERE a.code_hash = ? AND a.org = ? AND a.action = ? AND a.approved_by = '' AND a.denied_by = '' AND a.expires > ?
 				AND EXISTS (SELECT 1 FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = ?))`,
-			startClaimedPrefix+userID, time.Now().Add(approvalTTL).UnixMilli(), org, asker, actAgentStart, subject, binding, codeHash, org, actAgentStart, now, userID)
+			startClaimedPrefix+serverID+":"+userID, time.Now().Add(claimTTL).UnixMilli(), org, asker, actAgentStart, subject, binding, codeHash, org, actAgentStart, now, userID)
 		if err != nil {
 			return err
 		}
@@ -396,48 +423,41 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 	}
 }
 
-func (s *Server) stopping() bool {
-	s.mu.Lock()
-	stop := s.bgStopping
-	s.mu.Unlock()
-	return stop
-}
-
-// startBG runs fn in a tracked background goroutine bound to the server's lifetime, returning false without
-// running fn if the server is already shutting down.
-func (s *Server) startBG(fn func(ctx context.Context)) bool {
+// acquireBG reserves a background task slot bound to the server's lifetime. It returns ok=false if the
+// server is already shutting down, so callers can fail before mutating state. On ok=true, callers must
+// either hand release to a goroutine or invoke it before returning.
+func (s *Server) acquireBG() (base context.Context, release func(), ok bool) {
 	s.mu.Lock()
 	if s.bgStopping {
 		s.mu.Unlock()
-		return false
+		return nil, nil, false
 	}
-	base := s.bgCtx
+	base = s.bgCtx
 	if base == nil {
 		base = context.Background()
 	}
 	s.bgWG.Add(1)
 	s.mu.Unlock()
-	go func() {
-		defer s.bgWG.Done()
-		fn(base)
-	}()
-	return true
+	var once sync.Once
+	return base, func() { once.Do(s.bgWG.Done) }, true
 }
 
-// startApprovedAsync executes a start that the machine's owner just approved on /approve and delivers the
-// outcome to the requesting persistent agent as a message.
-func (s *Server) startApprovedAsync(org, asker, approverID, approverName string, ch change, run *pendingStartRun) {
+// launchApprovedStart runs an already-reserved background goroutine that executes the start the machine's
+// owner approved on /approve and delivers the outcome to the requesting persistent agent as a message.
+func (s *Server) launchApprovedStart(base context.Context, release func(), org, asker, approverID, approverName string, ch change, run *pendingStartRun) {
 	if run == nil {
+		release()
 		return
 	}
-	restored := false
-	restore := func() {
-		restored = true
-		if err := s.store.restoreStart(org, asker, ch, approverID); err != nil {
-			s.log.Warn("start approval not given back", "org", org, "machine", run.Request.Machine, "err", err)
+	go func() {
+		defer release()
+		restored := false
+		restore := func() {
+			restored = true
+			if err := s.store.restoreStart(org, asker, ch, approverID); err != nil {
+				s.log.Warn("start approval not given back", "org", org, "machine", run.Request.Machine, "err", err)
+			}
 		}
-	}
-	started := s.startBG(func(base context.Context) {
 		who := firstOf(approverName, "The machine's owner")
 		if _, _, _, err := s.resolveAgent(org, run.ReplyTo); err != nil {
 			var perr *pool.Error
@@ -485,10 +505,7 @@ func (s *Server) startApprovedAsync(org, asker, approverID, approverName string,
 			msg = fmt.Sprintf("%s approved your start of %s (%q) on %s.\n\n%s", who, run.Request.Kind, run.Request.Name, run.Request.Machine, text)
 		}
 		s.notifyStartAgent(base, org, run.ReplyTo, run.Requester, approverName, msg)
-	})
-	if !started {
-		restore()
-	}
+	}()
 }
 
 // notifyStartDeniedAsync tells the requesting persistent agent that the machine's owner turned down the start.
@@ -496,12 +513,17 @@ func (s *Server) notifyStartDeniedAsync(org, approverName string, run *pendingSt
 	if run == nil {
 		return
 	}
-	s.startBG(func(base context.Context) {
+	base, release, ok := s.acquireBG()
+	if !ok {
+		return
+	}
+	go func() {
+		defer release()
 		who := firstOf(approverName, "The machine's owner")
 		msg := fmt.Sprintf("%s turned down starting %s (%q) on %s, so nothing started. Tell whoever asked; start it on a machine of theirs instead, if one fits.",
 			who, run.Request.Kind, run.Request.Name, run.Request.Machine)
 		s.notifyStartAgent(base, org, run.ReplyTo, run.Requester, approverName, msg)
-	})
+	}()
 }
 
 // notifyStartAgent delivers an approval outcome message to the persistent agent that requested the start,
