@@ -474,6 +474,9 @@ func TestAPaidCheckoutWhoseSubscriptionIsNotKeptStaysOpen(t *testing.T) {
 	if b, _, _ := r.s.attemptOf(context.Background(), "acme"); b.state != attemptPaid {
 		t.Fatalf("the attempt: %+v", b)
 	}
+	if st, _ := r.s.Status(context.Background(), "acme"); st.CheckoutPlan != "" {
+		t.Fatalf("a paid checkout is shown as one to pay: %+v", st)
+	}
 	if !strings.Contains(r.logs.String(), "subscription was not kept") {
 		t.Fatal("not reported")
 	}

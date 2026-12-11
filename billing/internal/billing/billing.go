@@ -300,7 +300,7 @@ func (s *Service) Status(ctx context.Context, org string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	if found && a.state != attemptDone && s.now().Before(time.Unix(a.expires, 0)) {
+	if found && (a.state == attemptOpen || a.state == attemptCreating) && s.now().Before(time.Unix(a.expires, 0)) {
 		st.CheckoutPlan = a.plan
 	}
 	if _, err := s.customer(ctx, org); err == nil {
