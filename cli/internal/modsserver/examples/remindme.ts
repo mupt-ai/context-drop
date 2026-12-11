@@ -48,11 +48,14 @@ function find(agents: Agent[], ref: string): string {
   return id
 }
 
-// Whether a stored agent ID is the one ref names: as lookup resolves it for a live agent, or by its full or
-// session ID for one that has ended.
-function names(agents: Agent[], ref: string): (id: string) => boolean {
+// The one agent ID ref names among the live agents, or else among the stored ones (an agent that has ended),
+// by its full or session ID. Several is an error; none is ref itself, which matches nothing stored.
+function resolve(agents: Agent[], ref: string, stored: string[]): string {
   const live = lookup(agents, ref)
-  return (id) => id !== "" && (id === live || id === ref || id.endsWith(`/${ref}`))
+  if (live) return live
+  const ended = [...new Set(stored.filter((id) => id === ref || id.endsWith(`/${ref}`)))]
+  if (ended.length > 1) throw new Error(`${ref} could be ${ended.join(" or ")}; give the full ID`)
+  return ended[0] ?? ref
 }
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -85,6 +88,7 @@ export default mod({
     const agents = await cd.list()
 
     if (about !== undefined) {
+      if (!about.trim()) throw new Error("say what you are waiting on: about")
       if (!notify && cd.caller.kind !== "agent") throw new Error(to ? "say which agent to message when it is done: notify" : "say whose note it is: notify")
       const watched = to && to !== "self" ? find(agents, to) : ""
       const waiting = notify ? find(agents, notify) : me
@@ -110,10 +114,13 @@ export default mod({
     if (done || cancel) {
       if (cancel && !id) throw new Error("say which reminder to cancel: id")
       // An agent that has ended can still have its reminders closed, so to need not be live.
-      const on = id ? undefined : names(agents, to ?? me)
       const closed = await update(cd, (book) => {
-        const picked = id ? [book.open[id]].filter(Boolean) : Object.values(book.open).filter((r) => on!(r.to))
-        if (picked.length === 0) throw new Error(id ? `no open reminder ${id}` : `no open reminders on ${to ?? me}`)
+        const one = id ? book.open[id] : undefined
+        if (id && !one) throw new Error(`no open reminder ${id}`)
+        const all = Object.values(book.open)
+        const on = one ? undefined : to ? resolve(agents, to, all.map((r) => r.to)) : me
+        const picked = one ? [one] : all.filter((r) => r.to !== "" && r.to === on)
+        if (picked.length === 0) throw new Error(`no open reminders on ${on}`)
         for (const r of picked) delete book.open[r.id]
         return picked
       })
@@ -136,11 +143,11 @@ export default mod({
     }
 
     const status = new Map(agents.map((a) => [String(a.id), String(a.status)]))
-    const isTo = to && to !== "self" ? names(agents, to) : undefined
-    const isNotify = notify ? names(agents, notify) : undefined
-    const book = await update(cd, (book) => book)
-    const open = Object.values(book.open)
-      .filter((r) => (!to || (isTo ? isTo(r.to) : !r.to)) && (!isNotify || isNotify(r.notify)))
+    const all = Object.values((await update(cd, (book) => book)).open)
+    const onTo = to && to !== "self" ? resolve(agents, to, all.map((r) => r.to)) : to === "self" ? "" : undefined
+    const onNotify = notify ? resolve(agents, notify, all.map((r) => r.notify)) : undefined
+    const open = all
+      .filter((r) => (onTo === undefined || r.to === onTo) && (onNotify === undefined || r.notify === onNotify))
       .map((r) => ({ ...r, status: r.to ? status.get(r.to) ?? "gone" : "note" }))
 
     if (!nudge) return open.map(({ id, to, status, notify, about, at, expires }) => ({ id, to: to || "self", status, notify, about, since: at, expires }))

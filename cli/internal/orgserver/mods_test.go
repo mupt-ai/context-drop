@@ -267,6 +267,11 @@ func TestRemindmeMessagesWhoWaitsWhenTheWatchedAgentIsDone(t *testing.T) {
 		t.Fatalf("add on an agent that is not there: %v", err)
 	}
 
+	// Done with no id closes only the reminders on the exact agent that calls it: a machine has none.
+	if _, err := call(dc, "remindme", map[string]any{"done": true}); err == nil || !strings.Contains(err.Error(), "no open reminders on devbox") {
+		t.Fatalf("done from a machine: %v", err)
+	}
+
 	// The list shows each watched agent's status, and filters by to or notify.
 	type row struct{ ID, To, Status, Notify, About, Did string }
 	rows := func(out json.RawMessage, err error) []row {
