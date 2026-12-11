@@ -22,11 +22,19 @@ type fakeDari struct {
 	mu sync.Mutex
 	// approved are the codes people approved, with the PKCE challenge each was asked with.
 	approved map[string]string
-	// plans are what the grant shares, as Dari lists them; offline makes its computer offline.
-	plans   []map[string]any
-	offline bool
+	// plans are what the grant shares, as Dari lists them, and models what it serves any app. state and
+	// reason are the grant's, "ready" when empty; routes is whether Dari routes for it, true when nil.
+	plans         []map[string]any
+	models        []string
+	state, reason string
+	routes        *bool
+	// down makes the token endpoint fail as a server; rotate makes refreshes hand out a new refresh token.
+	down    bool
+	rotate  bool
 	minted  int
 	revoked []string
+	// refresh is the grant's refresh token now.
+	refresh string
 }
 
 const (
@@ -36,14 +44,21 @@ const (
 )
 
 func newFakeDari(t *testing.T) *fakeDari {
-	d := &fakeDari{approved: map[string]string{}, plans: []map[string]any{devicePlan()}}
+	d := &fakeDari{approved: map[string]string{}, plans: []map[string]any{keptPlan()}, models: []string{"dari/model/openai/gpt-5.5"}, refresh: dariRefresh}
 	d.Server = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.Close)
 	return d
 }
 
-func devicePlan() map[string]any {
-	return map[string]any{"kind": "anthropic_claude_code", "title": "Claude", "device": map[string]any{"name": "Mac mini", "online": true}}
+// keptPlan is a ChatGPT plan whose sign-in Dari keeps: it serves any app, at any hour.
+func keptPlan() map[string]any {
+	return map[string]any{"id": "p1", "kind": "openai_codex", "title": "ChatGPT", "kept_by": "dari", "client": nil, "state": "ready"}
+}
+
+// devicePlan is a plan on Ada's Mac mini, as where Dari no longer keeps that kind of plan.
+func devicePlan(online bool) map[string]any {
+	return map[string]any{"id": "p2", "kind": "xai_grok", "title": "Grok", "kept_by": "device", "client": nil,
+		"device": map[string]any{"name": "Mac mini", "online": online}}
 }
 
 // approve is the person approving at Dari: the code Dari sends back, for the challenge it was asked with.
@@ -57,6 +72,12 @@ func (d *fakeDari) set(fn func(d *fakeDari)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	fn(d)
+}
+
+func (d *fakeDari) wasRevoked(token string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Contains(d.revoked, token)
 }
 
 func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +102,10 @@ func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if d.down {
+		http.Error(w, "upstream connect error", http.StatusBadGateway)
+		return
+	}
 	switch r.FormValue("grant_type") {
 	case "authorization_code":
 		challenge, ok := d.approved[r.FormValue("code")]
@@ -90,24 +115,43 @@ func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(d.approved, r.FormValue("code"))
+		d.refresh = dariRefresh
 	case "refresh_token":
-		if r.FormValue("refresh_token") != dariRefresh || slices.Contains(d.revoked, dariRefresh) {
+		if r.FormValue("refresh_token") != d.refresh || slices.Contains(d.revoked, d.refresh) {
 			refuse("invalid_grant", "revoked")
 			return
+		}
+		if d.rotate {
+			d.refresh = fmt.Sprintf("dlk_rt_turned-%d", d.minted)
 		}
 	default:
 		refuse("unsupported_grant_type", "")
 		return
 	}
 	d.minted++
-	plans, state, reason := d.plans, "ready", ""
-	if d.offline {
-		plans = []map[string]any{{"kind": "anthropic_claude_code", "device": map[string]any{"name": "Mac mini", "online": false}}}
-		state, reason = "unavailable", "link_device_offline"
+	state := d.state
+	if state == "" {
+		state = "ready"
+	}
+	models := []map[string]any{}
+	for _, m := range d.models {
+		models = append(models, map[string]any{"id": m, "name": m, "client": nil})
+	}
+	routes := state == "ready"
+	if d.routes != nil {
+		routes = *d.routes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": fmt.Sprintf("dlk_at_%d", d.minted), "token_type": "Bearer", "expires_in": 3600,
-		"refresh_token": dariRefresh, "grant_id": "g1", "state": state, "reason": reason, "plans": plans, "routes": state == "ready"})
+		"refresh_token": d.refresh, "grant_id": "g1", "scope": "route", "state": state, "reason": nilIfEmpty(d.reason), "available_at": nil,
+		"plans": d.plans, "models": models, "routes": routes})
+}
+
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // linkLab is the lab, on a server with an app at a fake Dari Link, and the org's persistent agent ops on an
@@ -131,6 +175,28 @@ func connectDariLink(t *testing.T, b *browser, name string) (int, *url.URL) {
 	code := b.call("POST", "connections/agents/items/"+name+"/connect?org=lab", true, nil, &out)
 	u, _ := url.Parse(out.URL)
 	return code, u
+}
+
+// linkConnected is Ada connecting ops with Dari Link and approving at Dari, which sends her back with code.
+func linkConnected(t *testing.T, l lab, d *fakeDari, code string) string {
+	t.Helper()
+	_, at := connectDariLink(t, l.ada, "ops")
+	d.approve(code, at.Query().Get("code_challenge"))
+	return providerReturns(t, l.ada, l.srv.URL+"/v1/agents/dari-link", url.Values{"code": {code}, "state": {at.Query().Get("state")}}).Fragment
+}
+
+// say is Ada messaging ops.
+func say(t *testing.T, l lab, text string) {
+	t.Helper()
+	if code := l.ada.call("POST", "agents/ops/messages?org=lab", true, map[string]string{"text": text}, nil); code != http.StatusAccepted {
+		t.Fatalf("messaging ops: %d", code)
+	}
+}
+
+// failedWith waits for ops's last message to have failed for want.
+func failedWith(t *testing.T, l lab, want string) {
+	t.Helper()
+	waitFor(t, "ops to say "+want, func() bool { return strings.Contains(consoleAgents(t, l.ada)["ops"].Failed, want) })
 }
 
 func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
@@ -158,6 +224,11 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 		q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || !strings.HasPrefix(q.Get("state"), connectState) {
 		t.Fatalf("Connect with Dari Link: %d %s, want Dari's approval page with PKCE", code, at)
 	}
+	// Dari keeps the plans' sign-ins, or else they stay on the person's computer; it offers only plans that serve
+	// any app, so no Claude or Muse plan, and no API key.
+	if q.Get("keep") != "dari device" || q.Get("plans") != "openai_codex xai_grok opencode_go vercel_token_pass" {
+		t.Fatalf("Connect with Dari Link asks Dari to keep %q and offer %q", q.Get("keep"), q.Get("plans"))
+	}
 	d.approve("c1", q.Get("code_challenge"))
 	approved := url.Values{"code": {"c1"}, "state": {q.Get("state")}}
 	// Another browser with the link finishes nothing, and the one that started it finishes it once.
@@ -184,29 +255,19 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 	}
 
 	// Each message is served with a token made for it (the code's was the first), on Dari's own router.
-	say := func(text string) {
-		t.Helper()
-		if code := l.ada.call("POST", "agents/ops/messages?org=lab", true, map[string]string{"text": text}, nil); code != http.StatusAccepted {
-			t.Fatalf("messaging ops: %d", code)
-		}
-	}
-	failed := func() string { return consoleAgents(t, l.ada)["ops"].Failed }
-	say("what shipped today?")
+	say(t, l, "what shipped today?")
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
 	if got := w.given()[0]; got.Key != "dlk_at_2" || got.Model != (workerModel{Provider: "dari-link", Model: "dari/routing", BaseURL: d.URL + "/v1"}) {
 		t.Fatalf("the worker was given %+v", got)
 	}
 
-	// While the computer with the plans is offline, a message gets no answer and says why; nothing else serves it.
-	d.set(func(d *fakeDari) { d.offline = true })
-	say("and yesterday?")
-	waitFor(t, "ops to say its plans' computer is offline", func() bool { return strings.Contains(failed(), "Mac mini is offline") })
-	// Once the grant shares an API key, which Dari's servers would call a provider with, it is refused too.
+	// Once the grant shares an API key, which Dari's servers would call a provider with, it is refused, and
+	// nothing else serves the message.
 	d.set(func(d *fakeDari) {
-		d.offline, d.plans = false, append(d.plans, map[string]any{"kind": "api_key", "title": "OpenRouter"})
+		d.plans = append(d.plans, map[string]any{"kind": "api_key", "title": "OpenRouter", "client": nil})
 	})
-	say("and tomorrow?")
-	waitFor(t, "ops to refuse a grant with a key", func() bool { return strings.Contains(failed(), "shares an API key") })
+	say(t, l, "and tomorrow?")
+	failedWith(t, l, "shares an API key")
 	if n := len(w.given()); n != 1 {
 		t.Fatalf("the worker was given %d messages, want only the first", n)
 	}
@@ -219,63 +280,190 @@ func TestAPersistentAgentThinksWithAPersonsPlansThroughDariLink(t *testing.T) {
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusOK {
 		t.Fatalf("Ada giving ops a key: %d", code)
 	}
-	waitFor(t, "the grant to be revoked", func() bool {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return slices.Contains(d.revoked, dariRefresh)
-	})
+	waitFor(t, "the grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
 }
 
-func TestDariLinkTakesOnlyPlansOnPeoplesComputers(t *testing.T) {
+func TestDariLinkSaysWhyAGrantCantServeAMessage(t *testing.T) {
+	l, d, w := linkLab(t)
+	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	for _, c := range []struct {
+		name string
+		set  func(d *fakeDari)
+		want string
+	}{
+		// A plan left on a computer, as where Dari no longer keeps its kind, serves only while it is on.
+		{"its computer is offline", func(d *fakeDari) {
+			d.plans, d.state, d.reason = []map[string]any{devicePlan(false)}, "unavailable", "link_device_offline"
+		}, "Mac mini is offline"},
+		// Dari stopped keeping the plan where it was, or the provider ended the sign-in Dari kept: it is signed in again.
+		{"Dari moved the plan", func(d *fakeDari) {
+			p := keptPlan()
+			p["state"], p["reason"] = "unavailable", "plan_moved"
+			d.plans, d.state, d.reason = []map[string]any{p}, "unavailable", "plan_moved"
+		}, "ChatGPT must be signed in again"},
+		{"the provider ended the sign-in", func(d *fakeDari) {
+			p := keptPlan()
+			p["state"], p["reason"], p["needs_reconnect"] = "unavailable", "credentials_missing", true
+			d.plans, d.state, d.reason = []map[string]any{p}, "unavailable", "credentials_missing"
+		}, "ChatGPT must be signed in again"},
+		{"the plan is at its limit", func(d *fakeDari) {
+			d.plans, d.state, d.reason = []map[string]any{keptPlan()}, "unavailable", "subscription_exhausted"
+		}, "at their usage limits"},
+		{"the person's limit is used", func(d *fakeDari) {
+			d.plans, d.state, d.reason = []map[string]any{keptPlan()}, "unavailable", "grant_budget_exhausted"
+		}, "the most you allowed it"},
+		// A Claude plan serves only Claude Code's own requests, never a persistent agent's.
+		{"it shares only a Claude plan", func(d *fakeDari) {
+			d.plans, d.state, d.reason = []map[string]any{{"kind": "anthropic_claude_code", "title": "Claude", "client": "claude_code"}}, "", ""
+		}, "shares no plan it can use"},
+		{"Dari can't make a token", func(d *fakeDari) {
+			d.plans, d.state, d.reason, d.down = []map[string]any{keptPlan()}, "", "", true
+		}, "Dari Link refused: 502"},
+	} {
+		d.set(c.set)
+		say(t, l, c.name)
+		failedWith(t, l, c.want)
+	}
+	if n := len(w.given()); n != 0 {
+		t.Fatalf("the worker was given %d messages, want none", n)
+	}
+
+	// Back to serving, ops answers again, and what went wrong is no longer shown.
+	d.set(func(d *fakeDari) { d.plans, d.state, d.reason, d.down = []map[string]any{keptPlan()}, "", "", false })
+	say(t, l, "and now?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+}
+
+func TestDariLinkServesAPersonWithoutAutoroutingOnAModelOfTheirPlan(t *testing.T) {
+	l, d, w := linkLab(t)
+	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	// Dari won't route among the plan's models for Ada, so ops asks for the first it serves.
+	no := false
+	d.set(func(d *fakeDari) {
+		d.routes, d.models = &no, []string{"dari/model/openai/gpt-5.5", "dari/model/openai/gpt-5.5-mini"}
+	})
+	say(t, l, "what shipped today?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	if got := w.given()[0].Model; got != (workerModel{Provider: "dari-link", Model: "dari/model/openai/gpt-5.5", BaseURL: d.URL + "/v1"}) {
+		t.Fatalf("the worker was given %+v, want the plan's first model", got)
+	}
+	// One that serves no model at all says so.
+	d.set(func(d *fakeDari) { d.models = nil })
+	say(t, l, "and yesterday?")
+	failedWith(t, l, "serve no model now")
+	// The console still shows the agent on Dari's router: the model is Dari's to pick for each message.
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model != (persistent.Model{Provider: "dari-link", Model: "dari/routing"}) {
+		t.Fatalf("ops: %+v", ops.Model)
+	}
+}
+
+func TestDariLinkKeepsARefreshTokenThatTurnsOver(t *testing.T) {
+	l, d, w := linkLab(t)
+	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	d.set(func(d *fakeDari) { d.rotate = true })
+	for i, text := range []string{"one", "two", "three"} {
+		say(t, l, text)
+		waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == i+1 })
+	}
+	// Each refresh was made with the token the one before handed out: Dari would refuse an old one.
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Failed != "" || !ops.OwnKey {
+		t.Fatalf("ops after its token turned over: failed=%q connected=%v", ops.Failed, ops.OwnKey)
+	}
+}
+
+func TestDariLinkTakesOnlyPlansThatServeAPersistentAgent(t *testing.T) {
 	l, d, _ := linkLab(t)
 	callback := l.srv.URL + "/v1/agents/dari-link"
-	d.set(func(d *fakeDari) { d.plans = append(d.plans, map[string]any{"kind": "api_key", "title": "OpenRouter"}) })
+	for _, c := range []struct {
+		name  string
+		plans []map[string]any
+		want  string
+	}{
+		{"an API key", []map[string]any{keptPlan(), {"kind": "api_key", "title": "OpenRouter", "client": nil}}, "keys"},
+		{"only a Claude plan", []map[string]any{{"kind": "anthropic_claude_code", "title": "Claude", "client": "claude_code"}}, "noplans"},
+		{"nothing", []map[string]any{}, "noplans"},
+	} {
+		d.set(func(d *fakeDari) { d.plans, d.revoked = c.plans, nil })
+		if end := linkConnected(t, l, d, "c-"+c.want); end != "persistent/ops/model="+c.want {
+			t.Fatalf("a grant that shares %s: %s", c.name, end)
+		}
+		if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Provider != "anthropic" {
+			t.Fatalf("ops after a grant it refused: %+v, want its Anthropic key still", ops.Model)
+		}
+		waitFor(t, "the refused grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
+	}
+	// A code Dari won't trade, and Dari not answering, fail without changing ops.
 	_, at := connectDariLink(t, l.ada, "ops")
-	d.approve("c1", at.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "persistent/ops/model=keys" {
-		t.Fatalf("a grant that shares an API key: %s", end)
+	if end := providerReturns(t, l.ada, callback, url.Values{"code": {"never-approved"}, "state": {at.Query().Get("state")}}); end.Fragment != "persistent/ops/model=failed" {
+		t.Fatalf("a code Dari refuses: %s", end)
 	}
-	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Provider != "anthropic" {
-		t.Fatalf("ops after a grant it refused: %+v, want its Anthropic key still", ops.Model)
+	d.set(func(d *fakeDari) { d.plans, d.down = []map[string]any{keptPlan()}, true })
+	if end := linkConnected(t, l, d, "c-down"); end != "persistent/ops/model=failed" {
+		t.Fatalf("Dari down at the callback: %s", end)
 	}
-	waitFor(t, "the refused grant to be revoked", func() bool {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return slices.Contains(d.revoked, dariRefresh)
-	})
 	// Someone who said no at Dari is told so, and ops keeps what it had.
 	_, at = connectDariLink(t, l.ada, "ops")
 	if end := providerReturns(t, l.ada, callback, url.Values{"error": {"access_denied"}, "state": {at.Query().Get("state")}}); end.Fragment != "persistent/ops/model=cancelled" {
 		t.Fatalf("Ada saying no at Dari: %s", end)
 	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Provider != "anthropic" || !ops.OwnKey {
+		t.Fatalf("ops after connections that failed: %+v", ops.Model)
+	}
 }
 
 func TestAPersistentAgentDisconnectedAtDariIsNoLongerConnected(t *testing.T) {
 	l, d, w := linkLab(t)
-	_, at := connectDariLink(t, l.ada, "ops")
-	d.approve("c1", at.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, l.srv.URL+"/v1/agents/dari-link", url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}}); end.Fragment != "persistent/ops/model=connected" {
+	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
 		t.Fatalf("Ada back from Dari: %s", end)
 	}
 	// Ada disconnects Context Drop at Dari. The next message says so, and the console offers Connect With Dari again.
 	d.set(func(d *fakeDari) { d.revoked = append(d.revoked, dariRefresh) })
-	if code := l.ada.call("POST", "agents/ops/messages?org=lab", true, map[string]string{"text": "what shipped today?"}, nil); code != http.StatusAccepted {
-		t.Fatalf("messaging ops: %d", code)
-	}
-	waitFor(t, "ops to say its connection was ended", func() bool { return strings.Contains(consoleAgents(t, l.ada)["ops"].Failed, "ended at Dari") })
+	say(t, l, "what shipped today?")
+	failedWith(t, l, "ended at Dari")
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Provider != "dari-link" || ops.OwnKey {
 		t.Fatalf("ops after Dari ended its connection: %+v connected=%v, want Dari Link, not connected", ops.Model, ops.OwnKey)
 	}
+	// Until it is connected again, each message says it isn't, without asking Dari.
+	say(t, l, "and yesterday?")
+	failedWith(t, l, "isn't connected with Dari")
 	if n := len(w.given()); n != 0 {
 		t.Fatalf("the worker was given %d messages", n)
 	}
 	// Connected again, what went wrong before is no longer shown.
-	_, at = connectDariLink(t, l.ada, "ops")
-	d.approve("c2", at.Query().Get("code_challenge"))
-	if end := providerReturns(t, l.ada, l.srv.URL+"/v1/agents/dari-link", url.Values{"code": {"c2"}, "state": {at.Query().Get("state")}}); end.Fragment != "persistent/ops/model=connected" {
+	d.set(func(d *fakeDari) { d.revoked = nil })
+	if end := linkConnected(t, l, d, "c2"); end != "persistent/ops/model=connected" {
 		t.Fatalf("Ada back from Dari again: %s", end)
 	}
 	if ops := consoleAgents(t, l.ada)["ops"]; !ops.OwnKey || ops.Failed != "" {
 		t.Fatalf("ops connected again: connected=%v failed=%q", ops.OwnKey, ops.Failed)
+	}
+	// Removed, ops is done with its grant, and Dari is told.
+	if code := l.ada.call("DELETE", "agents/ops?org=lab", true, nil, nil); code != http.StatusOK {
+		t.Fatalf("Ada removing ops: %d", code)
+	}
+	waitFor(t, "the grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
+}
+
+func TestAServerWithoutADariLinkAppOffersNone(t *testing.T) {
+	l := newLab(t, newAgents(t, ""))
+	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "ops", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
+		t.Fatalf("Ada making ops: %d", code)
+	}
+	var page struct{ Providers []struct{ Link bool } }
+	l.ada.call("GET", "agents?org=lab", true, nil, &page)
+	if slices.ContainsFunc(page.Providers, func(p struct{ Link bool }) bool { return p.Link }) {
+		t.Fatalf("the console offers Dari Link on a server without an app there")
+	}
+	if code, _ := connectDariLink(t, l.ada, "ops"); code == http.StatusOK {
+		t.Fatalf("connecting with Dari Link on a server without an app: %d", code)
+	}
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari-link"}}, nil); code != http.StatusBadRequest {
+		t.Fatalf("choosing Dari Link on a server without an app: %d", code)
 	}
 }

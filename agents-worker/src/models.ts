@@ -35,7 +35,8 @@ export function openModels({ provider, model, base_url }: Model, key: string): M
 	if (provider === "dari" || provider === "dari-link") {
 		// A Dari router speaks OpenAI's API and picks the model for each request. Each request carries its
 		// conversation's session ID, as Dari's setup for coding agents sends it. On Dari Link the key is an
-		// access token the server made for this message, and Dari serves it from the person's own computer.
+		// access token the server made for this message, and the model the router or one of the person's
+		// plans' models, as Dari said; Dari serves it with the plan's sign-in, which it keeps.
 		return openAICompatible(provider, provider === "dari" ? "Dari" : "Dari Link", base_url || DARI_ROUTER, model, key, {
 			contextWindow: 1000000,
 			maxTokens: 32000,

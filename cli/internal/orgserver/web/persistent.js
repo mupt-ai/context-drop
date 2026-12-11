@@ -72,7 +72,7 @@
     cancelled: "It wasn't allowed at Dari, so the agent thinks with what it had.",
     expired: "That approval expired or was used already. Connect with Dari again.",
     keys: "That connection shares API keys. A persistent agent uses only the plans you share through Dari: connect again and share only plans.",
-    noplans: "That connection shares no plans. Connect again and choose a plan to share.",
+    noplans: "That connection shares no plan a persistent agent can use. Connect again and share a ChatGPT, Grok, OpenCode Go or Vercel plan.",
     forbidden: "You can no longer change this agent.",
     failed: "Dari couldn't be connected. Try again; if it keeps failing, the server's log says why.",
   };
@@ -354,16 +354,18 @@
       } else if (p.link) {
         // Dari Link takes no key and no model: the person approves at Dari, and the router picks.
         if (start.linked && start.provider === "dari-link") {
+          // Reconnect signs a plan in again, as when Dari says its sign-in ended; Dari ends the old connection.
+          const again = el("button", { type: "button", class: "btn ghost sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect");
           out.push(row("Shared Plans", el("span", { class: "pa-linked" },
             el("span", { class: "pa-ok" }, icon("check"), "Connected"),
-            el("a", { class: "btn ghost sm", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage")),
-          "You choose at Dari which plans it shares, and disconnect it there. A plan kept on your computer answers only while Dari runs there."));
+            el("a", { class: "btn ghost sm", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage"), again),
+          "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), linkError);
           // Why the last message got no answer, such as the computer with the plans being offline.
           if (start.failed) out.push(el("div", { class: "notice warning pa-note", role: "status" }, start.failed));
         } else {
           const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, "Connect With Dari");
           out.push(row("Share a plan you pay for", go,
-            "Dari asks which of your plans, such as Claude or ChatGPT, to share with Context Drop. A plan kept on your computer answers only while Dari runs there; a connection that shares an API key is refused."), linkError);
+            "Dari asks which of your plans, such as ChatGPT or Grok, to share with Context Drop. A plan Dari keeps answers while your computer is off; a connection that shares an API key is refused."), linkError);
         }
       } else if (p.router) {
         // A router picks the model for each request: what is chosen is which router.
