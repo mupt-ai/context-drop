@@ -32,8 +32,10 @@ func helperRecord(h *fakeHost) launchRecord {
 		StartedBy: "cc-boss", StarterPID: 50, StarterStarted: h.procs[50].Start}
 }
 
-func TestEndOrphansStopsOnlyIdleHelpersWhoseStarterEnded(t *testing.T) {
-	idleLong := Session{ID: "cc-helper", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Status: StatusIdle, UpdatedAt: time.Now().Add(-time.Hour)}
+func TestReaperStopsOnlyIdleHelpersWhoseStarterEnded(t *testing.T) {
+	t0 := time.Now()
+	later := t0.Add(OrphanIdle + time.Second)
+	idleLong := Session{ID: "cc-helper", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Status: StatusIdle, UpdatedAt: t0.Add(-time.Hour)}
 	cases := []struct {
 		name     string
 		edit     func(h *fakeHost, r *launchRecord)
@@ -73,7 +75,7 @@ func TestEndOrphansStopsOnlyIdleHelpersWhoseStarterEnded(t *testing.T) {
 			// Time to send what it found before its tab goes.
 			name:   "it only just finished",
 			edit:   func(h *fakeHost, _ *launchRecord) { delete(h.procs, 50) },
-			helper: Session{ID: "cc-helper", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Status: StatusIdle, UpdatedAt: time.Now()},
+			helper: Session{ID: "cc-helper", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Status: StatusIdle, UpdatedAt: later},
 		},
 		{
 			name: "an agent on another machine started it",
@@ -119,7 +121,14 @@ func TestEndOrphansStopsOnlyIdleHelpersWhoseStarterEnded(t *testing.T) {
 			if got := MayHaveOrphans(context.Background(), env); got != wantMay {
 				t.Errorf("may have orphans = %v, want %v", got, wantMay)
 			}
-			stopped, err := EndOrphans(context.Background(), env, idx, OrphanIdle)
+			// The first sweep only notes it; the one after the grace stops it.
+			now := t0
+			reaper := &Reaper{Idle: OrphanIdle, Now: func() time.Time { return now }}
+			if stopped, err := reaper.End(context.Background(), env, idx); err != nil || len(stopped) != 0 {
+				t.Fatalf("the first sweep stopped %+v, %v", stopped, err)
+			}
+			now = later
+			stopped, err := reaper.End(context.Background(), env, idx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +143,7 @@ func TestEndOrphansStopsOnlyIdleHelpersWhoseStarterEnded(t *testing.T) {
 	}
 }
 
-func TestEndOrphansStopsEachHelperOnce(t *testing.T) {
+func TestReaperStopsEachHelperOnce(t *testing.T) {
 	h := orphanHost(t)
 	env := h.env()
 	delete(h.procs, 50)
@@ -145,8 +154,65 @@ func TestEndOrphansStopsEachHelperOnce(t *testing.T) {
 		}
 	}
 	idx := Index{Sessions: []Session{{ID: "cc-helper", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Status: StatusIdle}}}
-	stopped, err := EndOrphans(context.Background(), env, idx, OrphanIdle)
+	stopped, err := (&Reaper{}).End(context.Background(), env, idx)
 	if err != nil || len(stopped) != 1 {
+		t.Fatalf("stopped %+v, %v", stopped, err)
+	}
+}
+
+func TestReaperGivesAnOrphanThatSaysNothingOfItsActivityItsGrace(t *testing.T) {
+	h := orphanHost(t)
+	env := h.env()
+	delete(h.procs, 50)
+	if err := env.saveLaunch(helperRecord(h)); err != nil {
+		t.Fatal(err)
+	}
+	// Most agents leave UpdatedAt unset: the grace runs from the first sweep that saw it idle.
+	helper := Session{ID: "cc-helper", Agent: Claude, PID: 10, TTY: "/dev/ttys010", Status: StatusIdle}
+	now := time.Now()
+	reaper := &Reaper{Idle: OrphanIdle, Now: func() time.Time { return now }}
+	sweep := func(status string) int {
+		t.Helper()
+		helper.Status = status
+		stopped, err := reaper.End(context.Background(), env, Index{Sessions: []Session{helper}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(stopped)
+	}
+	steps := []struct {
+		after  time.Duration
+		status string
+		want   int
+	}{
+		{0, StatusIdle, 0},
+		{OrphanIdle - time.Second, StatusIdle, 0},
+		{time.Second, StatusWorking, 0}, // back at work: its wait starts again
+		{time.Second, StatusIdle, 0},
+		{OrphanIdle - time.Second, StatusIdle, 0},
+		{time.Second, StatusIdle, 1},
+	}
+	for i, step := range steps {
+		now = now.Add(step.after)
+		if got := sweep(step.status); got != step.want {
+			t.Fatalf("step %d (%s after %s): stopped %d, want %d", i, step.status, step.after, got, step.want)
+		}
+	}
+}
+
+func TestReaperFollowsARenamedPiHelper(t *testing.T) {
+	h := orphanHost(t)
+	env := h.env()
+	delete(h.procs, 50)
+	r := helperRecord(h)
+	r.Session, r.Agent = "pi-pid-10", Pi
+	if err := env.saveLaunch(r); err != nil {
+		t.Fatal(err)
+	}
+	// Pi took its session file's ID; the process is the one started.
+	idx := Index{Sessions: []Session{{ID: "pi-file-id", Agent: Pi, PID: 10, TTY: "/dev/ttys010", Status: StatusIdle}}}
+	stopped, err := (&Reaper{}).End(context.Background(), env, idx)
+	if err != nil || len(stopped) != 1 || stopped[0].Session.ID != "pi-file-id" || stopped[0].How != "closed tmux pane %3" {
 		t.Fatalf("stopped %+v, %v", stopped, err)
 	}
 }

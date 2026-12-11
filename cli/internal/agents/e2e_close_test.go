@@ -332,7 +332,7 @@ func TestHelperTabsCloseEndToEnd(t *testing.T) {
 			endOrphans := func() []Orphan {
 				t.Helper()
 				env, _ := newEnv()
-				stopped, err := EndOrphans(ctx, env, Discover(ctx, env, []Provider{claudeProvider{}}), 0)
+				stopped, err := (&Reaper{}).End(ctx, env, Discover(ctx, env, []Provider{claudeProvider{}}))
 				if err != nil {
 					t.Fatalf("end orphans: %v", err)
 				}

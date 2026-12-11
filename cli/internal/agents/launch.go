@@ -47,7 +47,7 @@ type LaunchOptions struct {
 	// (ScreenTrust or ScreenSetup) that Launch will not get past by itself.
 	OnScreen func(screen string, at Location)
 	// StartedBy is the agent the start is for, when an agent asked for it. Its pane is then the agent's
-	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (EndOrphans).
+	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (Reaper).
 	StartedBy Starter
 	// Timeout bounds the wait for the new session to appear. Zero skips the wait.
 	Timeout  time.Duration

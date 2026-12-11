@@ -44,8 +44,9 @@ var nameAgents = func(ctx context.Context, log *slog.Logger, m pool.Membership) 
 const orphanSweep = 30 * time.Second
 
 // endOrphans stops, until ctx ends, the agents started here for an agent here that has since ended, once
-// they are idle (agents.EndOrphans); the daemon runs it. A seam for tests, which must not stop a real agent.
+// they are idle (agents.Reaper); the daemon runs it. A seam for tests, which must not stop a real agent.
 var endOrphans = func(ctx context.Context, log *slog.Logger) {
+	reaper := &agents.Reaper{Idle: agents.OrphanIdle}
 	for {
 		select {
 		case <-ctx.Done():
@@ -59,7 +60,7 @@ var endOrphans = func(ctx context.Context, log *slog.Logger) {
 		if err != nil {
 			continue
 		}
-		stopped, err := agents.EndOrphans(ctx, env, idx, agents.OrphanIdle)
+		stopped, err := reaper.End(ctx, env, idx)
 		for _, o := range stopped {
 			log.Info("stopped an agent whose starter has ended", "agent", o.Session.ID, "started_by", o.StartedBy, "how", o.How)
 		}

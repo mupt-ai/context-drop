@@ -29,7 +29,7 @@ type launchRecord struct {
 	At       time.Time `json:"at"`
 	// StartedBy is the agent the start was for, when an agent asked for it (Starter): a session here, or
 	// an org ID for one elsewhere. StarterPID and StarterStarted are that session's process here, which
-	// tells when the agent has outlived its starter (EndOrphans).
+	// tells when the agent has outlived its starter (Reaper).
 	StartedBy      string    `json:"started_by,omitempty"`
 	StarterPID     int       `json:"starter_pid,omitempty"`
 	StarterStarted time.Time `json:"starter_started,omitempty"`
