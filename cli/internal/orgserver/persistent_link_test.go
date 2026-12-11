@@ -150,7 +150,7 @@ func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": fmt.Sprintf("dlk_at_%d", d.minted), "token_type": "Bearer", "expires_in": 3600,
 		"refresh_token": d.refresh, "grant_id": "g1", "scope": "route", "state": state, "reason": nilIfEmpty(d.reason), "available_at": nil,
-		"plans": d.plans, "models": models, "routes": routes, "context_window": d.window})
+		"plans": d.plans, "models": models, "routes": routes, "routing_context_window": d.window})
 }
 
 func nilIfEmpty(s string) any {
@@ -522,6 +522,15 @@ func TestDariLinkOffersNoDeprecatedModelAndSaysHowLongAPromptItTakes(t *testing.
 	say(t, l, "and now?")
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 2 })
 	if got := w.given()[1].Model; got != (workerModel{Provider: "dari-link", Model: "dari/routing", BaseURL: d.URL + "/v1", ContextWindow: 400_000}) {
+		t.Fatalf("the worker was given %+v", got)
+	}
+
+	// Where Dari stops routing for Ada, ops is served the first model Dari offers, not the deprecated one listed first.
+	no := false
+	d.set(func(d *fakeDari) { d.routes = &no })
+	say(t, l, "and without the router?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 3 })
+	if got := w.given()[2].Model; got != (workerModel{Provider: "dari-link", Model: cur, BaseURL: d.URL + "/v1", ContextWindow: 272_000}) {
 		t.Fatalf("the worker was given %+v", got)
 	}
 }

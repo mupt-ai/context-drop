@@ -236,9 +236,9 @@ type linkGrant struct {
 	// absent, it routes.
 	Models []linkModel `json:"models"`
 	Routes *bool       `json:"routes"`
-	// ContextWindow is the largest prompt dari/routing takes for the grant: past it, Dari refuses the
+	// RoutingContextWindow is the largest prompt dari/routing takes for the grant: past it, Dari refuses the
 	// request (context_length_exceeded). Zero where Dari doesn't say.
-	ContextWindow int `json:"context_window"`
+	RoutingContextWindow int `json:"routing_context_window"`
 }
 
 // linkModel is a model a grant serves, by the ID a request names it with (dari/model/openai/gpt-5.5) and the
@@ -277,7 +277,8 @@ func (g linkGrant) serves(model string) bool {
 }
 
 // model is what a message asks Dari for: the model chosen, which the grant must still serve, or else Dari's
-// router, and where Dari won't route for the person, the first model the grant serves.
+// router, and where Dari won't route for the person, the first model it offers (one it deprecated only when it
+// serves no other).
 func (g linkGrant) model(chosen string) (string, error) {
 	switch {
 	case chosen != "" && chosen != dariRouter && g.serves(chosen):
@@ -286,6 +287,8 @@ func (g linkGrant) model(chosen string) (string, error) {
 		return "", fmt.Errorf("Dari: the plans this agent's connection shares no longer serve %s: choose another model on the persistent agent's Model tab", shortModel(chosen))
 	case g.serves(dariRouter):
 		return dariRouter, nil
+	case g.firstOffered() != "":
+		return g.firstOffered(), nil
 	case len(g.Models) > 0:
 		return g.Models[0].ID, nil
 	}
@@ -300,12 +303,18 @@ func (g linkGrant) firstModel(had Model, connected bool) string {
 	if had.Provider == dariLink && had.Model != "" && (had.Model != dariRouter || connected) && g.serves(had.Model) {
 		return had.Model
 	}
+	return firstOf(g.firstOffered(), dariRouter)
+}
+
+// firstOffered is the first of the plans' models the grant offers now, leaving out those Dari deprecated, or ""
+// for none.
+func (g linkGrant) firstOffered() string {
 	for _, c := range g.choices("") {
 		if c.ID != dariRouter {
 			return c.ID
 		}
 	}
-	return dariRouter
+	return ""
 }
 
 // LinkChoice is a model a persistent agent on Dari Link may think with, as the console offers it: Dari's
@@ -355,7 +364,7 @@ func (g linkGrant) choices(current string) []LinkChoice {
 // contextWindow is the largest prompt Dari takes for model on the grant, or zero where Dari doesn't say.
 func (g linkGrant) contextWindow(model string) int {
 	if model == dariRouter {
-		return g.ContextWindow
+		return g.RoutingContextWindow
 	}
 	window := 0
 	g.eachModel(func(m linkModel) {
