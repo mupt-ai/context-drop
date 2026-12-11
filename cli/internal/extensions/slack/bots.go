@@ -1075,9 +1075,6 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		_ = e.withBot(org, appID, func(b *Bot) error { b.TokenSealed, b.BotUserID = "", ""; return nil })
 		return
 	}
-	if editedMention(ev) {
-		return
-	}
 	if ev.Type == "message" && ev.Subtype == changed {
 		now, ok := ev.revised()
 		if !ok {
@@ -1128,6 +1125,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		return
 	}
 	cl := Client{Token: tok, Base: e.API}
+	if editedMention(ev) && toldOfEdits(ctx, cl, ev.Channel) {
+		return // the event that says the message changed is the one acted on
+	}
 	if overheard {
 		// The bot was invited to the channel, or Slack would not have told it: that is all its agent needs to
 		// hear what is its business there, with no install of the org's app, auto mode, or channel given. Not

@@ -8,7 +8,9 @@ package slack
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -179,12 +181,28 @@ func (e *Ext) deliverEditToBot(ctx context.Context, org string, b Bot, env envel
 	}
 }
 
-// editedMention says an app_mention is of a message a person edited. Slack tells of the edit as a message
-// that changed too, which says what the message said before, and that event alone is acted on (see
-// mentionedByEdit and deliverEditToBot): acting on both would hand the agent one edit twice. A bot is not
-// told when a message changes in a group DM, so there the mention is all it hears.
-func editedMention(ev event) bool {
-	return ev.Type == "app_mention" && ev.Edited != nil && ev.ChannelType != "mpim"
+// editedMention says an app_mention is of a message a person edited. Where the bot is told of messages
+// changing (see toldOfEdits), Slack tells of the edit as a message that changed too, which says what the
+// message said before, and that event alone is acted on (see mentionedByEdit and deliverEditToBot): acting
+// on both would hand the agent one edit twice.
+func editedMention(ev event) bool { return ev.Type == "app_mention" && ev.Edited != nil }
+
+// toldOfEdits says a bot hears of a message changing in a conversation: it does in a channel, public or
+// private, whose message events it gets. In a group DM it is told of mentions and nothing else, so an
+// edited mention there is all it hears of the edit; a conversation Slack won't describe is taken for one.
+func toldOfEdits(ctx context.Context, cl Client, channel string) bool {
+	raw, err := cl.Get(ctx, "conversations.info", url.Values{"channel": {channel}})
+	if err != nil {
+		return false
+	}
+	var out struct {
+		Channel struct {
+			ID     string `json:"id"`
+			IsMpim bool   `json:"is_mpim"`
+			IsIM   bool   `json:"is_im"`
+		} `json:"channel"`
+	}
+	return json.Unmarshal(raw, &out) == nil && out.Channel.ID != "" && !out.Channel.IsMpim && !out.Channel.IsIM
 }
 
 // mentionedByEdit says an edit put a mention of the bot into a message the bot never took to its agent:

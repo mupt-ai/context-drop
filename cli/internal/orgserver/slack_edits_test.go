@@ -416,4 +416,12 @@ func TestABotTakesItsAgentTheEditsOfWhatItTookIt(t *testing.T) {
 	if got := said(t, o.c, ops, "@Ops lunch after the deploy?"); strings.Contains(got, "already given") {
 		t.Fatalf("it was told %q, want a mention, not an edit of a message it never had", got)
 	}
+
+	// In a group DM a bot is told of mentions and of nothing that changed, and Slack does not say there what
+	// kind of conversation it is: an edited mention is all the bot hears, so its agent hears it.
+	send(map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> join the call?", "channel": "G0000MPIM", "ts": "1700000080.000000",
+		"edited": map[string]any{"user": "U0000ALX", "ts": "1700000970.000000"}})
+	if got := answers(10, "@Ops join the call?"); got["channel"] != "G0000MPIM" {
+		t.Fatalf("it answered an edited mention in a group DM with %v, want it there", got)
+	}
 }
