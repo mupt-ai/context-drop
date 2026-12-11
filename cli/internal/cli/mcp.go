@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -352,9 +351,6 @@ func (s *mcpServer) isExtensionTool(ctx context.Context, name string) bool {
 			return false
 		}
 		cat = &fetched
-	}
-	if slices.Contains(cat.AllToolNames, name) {
-		return true
 	}
 	for _, rt := range cat.Tools {
 		if rt.Tool.Name == name {

@@ -168,3 +168,74 @@ func TestAServerWithoutSlackOrLinearListsNeither(t *testing.T) {
 	c := &connections{t: t, s: s}
 	c.expect("a server with neither", false, false)
 }
+
+func TestDisconnectedExtensionToolDoesNotCaptureModCall(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	connected := false
+	modCalls := 0
+	extCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/acme/extensions/catalog":
+			cat := extensionCatalog{
+				AllToolNames: []string{"slack_read"},
+			}
+			if connected {
+				cat.Tools = []extensions.RegisteredTool{{
+					Extension: "slack",
+					Tool:      extensions.ToolSpec{Name: "slack_read", Description: "Read Slack"},
+				}}
+			}
+			_ = json.NewEncoder(w).Encode(cat)
+		case "/v1/acme/mods":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"name": "slack_read", "description": "Org mod sharing disconnected extension tool name"},
+			})
+		case "/v1/acme/mods/slack_read/call":
+			modCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"output": "from-mod"})
+		case "/v1/acme/extensions/tools/slack_read/call":
+			extCalls++
+			if !connected {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "not_connected", "message": "slack not connected"}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"text": "from-ext"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	s := &mcpServer{
+		client: pool.Client{
+			Membership: pool.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "tok"},
+		},
+	}
+
+	// Disconnected extension tool: mod is listed and calls must go to mods/slack_read/call.
+	names, _ := listed(t, s)
+	if !slices.Contains(names, "slack_read") {
+		t.Fatalf("expected mod slack_read in tools list, got %v", names)
+	}
+	got, err := s.call(context.Background(), "slack_read", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("call(slack_read) while disconnected failed: %v (modCalls=%d extCalls=%d)", err, modCalls, extCalls)
+	}
+	if got != "from-mod" || modCalls != 1 || extCalls != 0 {
+		t.Fatalf("disconnected call = %q (modCalls=%d extCalls=%d), want from-mod (1, 0)", got, modCalls, extCalls)
+	}
+
+	// Connected extension tool: extension takes precedence and calls go to extensions/tools/slack_read/call.
+	connected = true
+	_, _ = listed(t, s)
+	got, err = s.call(context.Background(), "slack_read", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("call(slack_read) while connected failed: %v", err)
+	}
+	if got != "from-ext" || modCalls != 1 || extCalls != 1 {
+		t.Fatalf("connected call = %q (modCalls=%d extCalls=%d), want from-ext (1, 1)", got, modCalls, extCalls)
+	}
+}
