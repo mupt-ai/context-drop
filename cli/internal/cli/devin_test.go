@@ -134,11 +134,16 @@ func devinAcrossTheOrg(t *testing.T, stopped func(id string) bool) {
 	if err != nil || !strings.HasPrefix(out, "dv-") || !strings.Contains(said, "Devin's cloud") || !strings.Contains(said, devintest.Answer("write the docs")) {
 		t.Fatalf("start devin: %v\n%s%s", err, out, said)
 	}
-	waitFor(t, "the answer in "+here+"'s pane", func() bool {
+	inPane := func() bool {
 		return slices.ContainsFunc(strings.Split(f.commands(), "\n"), func(c string) bool {
 			return strings.HasPrefix(c, "tmux send-keys -t %42 -l --") && strings.Contains(c, devintest.Answer("write the docs"))
 		})
-	})
+	}
+	for deadline := time.Now().Add(10 * time.Second); !inPane(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the answer never reached %s's pane; ran:\n%s", here, f.commands())
+		}
+	}
 	if out, said, err := executeRoot(t, "list"); err != nil || !strings.Contains(out, session) {
 		t.Fatalf("list: %v\n%s%s", err, out, said)
 	}
