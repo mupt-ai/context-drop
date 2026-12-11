@@ -467,20 +467,50 @@ func TestAPaidCheckoutWhoseSubscriptionIsNotKeptStaysOpen(t *testing.T) {
 	a, _, _ := r.s.attemptOf(context.Background(), "acme")
 	cs := r.stripe.Pay(a.session, "sub_1", r.clock.now().Add(30*24*time.Hour))
 	r.stripe.Forget("sub_1") // Stripe won't show it just now
-	if code := r.deliver(ev("evt_paid", "checkout.session.completed", cs)); code != http.StatusOK {
-		t.Fatal(code)
+	paid := ev("evt_paid", "checkout.session.completed", cs)
+	if code := r.deliver(paid); code != http.StatusServiceUnavailable {
+		t.Fatalf("the event was taken, so Stripe won't send it again: %d", code)
 	}
-	if b, _, _ := r.s.attemptOf(context.Background(), "acme"); b.state == attemptDone {
-		t.Fatal("the checkout was let go with its subscription not kept")
+	if b, _, _ := r.s.attemptOf(context.Background(), "acme"); b.state != attemptPaid {
+		t.Fatalf("the attempt: %+v", b)
 	}
 	if !strings.Contains(r.logs.String(), "subscription was not kept") {
 		t.Fatal("not reported")
 	}
-	// So no other plan is sold over it while that is so.
-	if _, err := r.checkout("pro"); !errors.Is(err, ErrCheckoutOpen) {
-		t.Fatalf("another plan: %v", err)
+	// Nobody is sent to the paid page again, and no plan is sold over it while that is so.
+	for _, plan := range []string{"team", "pro"} {
+		if link, err := r.checkout(plan); !errors.Is(err, ErrCheckoutOpen) {
+			t.Fatalf("%s: %q %v", plan, link, err)
+		}
 	}
 	if n := len(r.stripe.Sessions()); n != 1 {
 		t.Fatalf("%d sessions", n)
+	}
+	// Once Stripe shows it, the event sent again keeps it, and the attempt is let go.
+	r.stripe.Set("sub_1", a.customer, "active", "price_team", r.clock.now().Add(30*24*time.Hour), map[string]string{"context_drop_org": "acme"})
+	if code := r.deliver(paid); code != http.StatusOK {
+		t.Fatalf("sent again: %d", code)
+	}
+	if st, _ := r.s.Status(context.Background(), "acme"); !st.Active || st.CheckoutPlan != "" {
+		t.Fatalf("after: %+v", st)
+	}
+}
+
+func TestAPaidCheckoutIsSettledFromStripeWhenItsEventCantBe(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.checkout("team"); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := r.s.attemptOf(context.Background(), "acme")
+	cs := r.stripe.Pay(a.session, "sub_1", r.clock.now().Add(30*24*time.Hour))
+	r.stripe.Forget("sub_1")
+	r.deliver(ev("evt_paid", "checkout.session.completed", cs))
+	// Stripe shows it again before it sends the event again: the owner's next checkout keeps it.
+	r.stripe.Set("sub_1", a.customer, "active", "price_team", r.clock.now().Add(30*24*time.Hour), map[string]string{"context_drop_org": "acme"})
+	if _, err := r.checkout("team"); !errors.Is(err, ErrSubscribed) {
+		t.Fatalf("checkout once Stripe shows it: %v", err)
+	}
+	if e := r.entitled("acme"); !e.Active {
+		t.Fatalf("not kept: %+v", e)
 	}
 }

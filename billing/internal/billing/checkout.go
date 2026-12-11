@@ -37,6 +37,7 @@ const stripeMinTTL = 30*time.Minute + time.Minute
 const (
 	attemptCreating = "creating" // saved, and its session asked for; whether Stripe made it may be unknown
 	attemptOpen     = "open"     // Stripe made its session, which may still be paid
+	attemptPaid     = "paid"     // its session was paid, and the subscription it made is not kept yet
 	attemptDone     = "done"
 )
 
@@ -359,6 +360,18 @@ func (s *Service) sessionsOf(ctx context.Context, a attempt) ([]session, error) 
 
 // checkoutEnded is told by a webhook event that a checkout session was paid or expired. A paid one's
 // subscription is kept first, so the org is never without both.
+// checkoutPaid marks the attempt whose session was paid, while its subscription is not kept: nobody is
+// sent to its page again, and another checkout first reads the session from Stripe, keeping its
+// subscription if it can be by then.
+func (s *Service) checkoutPaid(ctx context.Context, sessionID, attemptID string) error {
+	if !strings.HasPrefix(sessionID, "cs_") || attemptID == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE billing_checkouts SET state = ?, session = ? WHERE attempt = ? AND state <> ?`,
+		attemptPaid, sessionID, attemptID, attemptDone)
+	return err
+}
+
 func (s *Service) checkoutEnded(ctx context.Context, sessionID, attemptID string) error {
 	if sessionID == "" && attemptID == "" {
 		return nil

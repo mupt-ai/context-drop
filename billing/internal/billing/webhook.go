@@ -122,8 +122,9 @@ func (s *Service) handle(ctx context.Context, ev event) error {
 		}
 	}
 	// A checkout that was paid or expired can't be paid through again. A paid one's attempt is let go
-	// only once its subscription is kept above, since that is what stops a second being sold; while
-	// it is not, the attempt stays, and settling it reads the session from Stripe again.
+	// only once its subscription is kept above, since that is what stops a second being sold. While it
+	// is not, the attempt is marked paid, so nobody is sent to its page and another checkout reads the
+	// session from Stripe again first, and Stripe is asked to send the event again.
 	var cs session
 	switch ev.Type {
 	case "checkout.session.expired":
@@ -136,7 +137,10 @@ func (s *Service) handle(ctx context.Context, ev event) error {
 		if json.Unmarshal(ev.Data.Object, &cs) == nil && cs.Metadata["context_drop_attempt"] != "" {
 			if !kept {
 				s.log.Error("billing: a paid checkout's subscription was not kept; its checkout stays open", "event", ev.ID, "subscription", subID)
-				break
+				if err := s.checkoutPaid(ctx, cs.ID, cs.Metadata["context_drop_attempt"]); err != nil {
+					return err
+				}
+				return errors.New("billing: a paid checkout's subscription was not kept")
 			}
 			if err := s.checkoutEnded(ctx, cs.ID, cs.Metadata["context_drop_attempt"]); err != nil {
 				return err
