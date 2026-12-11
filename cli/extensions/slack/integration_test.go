@@ -48,6 +48,8 @@ type fakeSlack struct {
 	files     map[string]map[string]any
 	downloads map[string]fakeDownload
 	noFiles   string
+	// noCustomize refuses a post with its own name or picture, as for an install without chat:write.customize.
+	noCustomize bool
 	// granted is the scope an install grants, as oauth.v2.access lists it: by default with files:read, as bots
 	// now ask for it; set, the grant of a bot made before they did.
 	granted string
@@ -156,6 +158,11 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
 	revoked, spent, missing, iconError, invited := f.revoked, f.spent, f.missing, f.iconError, slices.Clone(f.invited)
+	if _, named := args["username"]; method == "chat.postMessage" && f.noCustomize && named {
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "missing_scope", "needed": "chat:write.customize"})
+		return
+	}
 	if method == "apps.icon.set" && iconError != "" {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": iconError})
@@ -660,7 +667,7 @@ func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
 	for _, p := range fs.called("chat.postMessage") {
 		names = append(names, fmt.Sprint(p["username"]))
 	}
-	want := []string{"claude cc-00000001", "release checklist", "alex@laptop"}
+	want := []string{"claude cc-00000001 (laptop)", "release checklist (laptop)", "alex@laptop"}
 	if strings.Join(names, "|") != strings.Join(want, "|") {
 		t.Fatalf("posted as %q, want %q", names, want)
 	}
@@ -696,9 +703,10 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 	}
 }
 
-// An agent on a machine with a photo posts under that photo, as the console shows it, from an address
-// Slack can fetch without signing in. The address works only while the machine shows that photo.
-func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
+// An agent posts under its harness's picture even on a machine with a photo. A harness with no picture
+// here posts under its machine's photo, from an address Slack can fetch without signing in, which works
+// only while the machine shows that photo.
+func TestAnAgentPostsUnderItsHarnessBeforeItsMachinesPhoto(t *testing.T) {
 	o, fs, _, c := slackOrg(t)
 	o.Server.PublicURL = "https://ctx.example.com"
 	fetch := func(path string) (int, []byte) {
@@ -711,9 +719,9 @@ func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, body
 	}
-	post := func() string {
+	post := func(agent string) string {
 		t.Helper()
-		if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: agent}); err != nil {
 			t.Fatal(err)
 		}
 		posted := fs.called("chat.postMessage")
@@ -725,9 +733,12 @@ func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
 	if err := o.Server.Store().SetMachinePhotoBytes("acme", "laptop", p); err != nil {
 		t.Fatal(err)
 	}
-	photo := post()
+	if icon := post("cc-00000001"); !strings.HasPrefix(icon, "/v1/slack/icons/claude.png") {
+		t.Fatalf("Claude posted with icon %q, want Claude's", icon)
+	}
+	photo := post("zz-00000001")
 	if !strings.HasPrefix(photo, "/v1/photos/machines/") {
-		t.Fatalf("agent posted with icon %q, want its machine's photo", photo)
+		t.Fatalf("an agent of no known harness posted with icon %q, want its machine's photo", photo)
 	}
 	if code, body := fetch(photo); code != http.StatusOK || len(body) == 0 {
 		t.Fatalf("Slack fetching the photo: %d, %d bytes", code, len(body))
@@ -739,15 +750,35 @@ func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
 		t.Errorf("a forged address: %d", code)
 	}
 
-	// A machine back to its computer posts under its harness's picture, and its old photo is gone.
+	// A machine back to its computer has no photo to post under, and its old one is gone.
 	if err := o.Server.Store().RemoveMachinePhoto("acme", "laptop"); err != nil {
 		t.Fatal(err)
 	}
-	if icon := post(); !strings.HasPrefix(icon, "/v1/slack/icons/claude.png") {
-		t.Fatalf("agent posted with icon %q, want Claude's", icon)
+	if icon := post("zz-00000001"); icon != "" {
+		t.Fatalf("agent posted with icon %q, want the app's", icon)
 	}
 	if code, _ := fetch(photo); code != http.StatusNotFound {
 		t.Errorf("the photo the machine no longer shows: %d", code)
+	}
+}
+
+// An install from before the app asked for chat:write.customize still posts an agent's message, under the
+// app's own name and picture, with the footer naming the agent.
+func TestAnInstallThatMayNotCustomizePostsUnderTheAppsName(t *testing.T) {
+	o, fs, _, c := slackOrg(t)
+	o.Server.PublicURL = "https://ctx.example.com"
+	fs.mu.Lock()
+	fs.noCustomize = true
+	fs.mu.Unlock()
+	if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	posted := fs.called("chat.postMessage")
+	if len(posted) != 2 || posted[0]["username"] == nil || posted[0]["icon_url"] == nil {
+		t.Fatalf("posts: %v; want one refused with a name and picture, then one without", posted)
+	}
+	if last := posted[1]; last["username"] != nil || last["icon_url"] != nil || !strings.Contains(fmt.Sprint(last["text"]), "agent `laptop/cc-00000001`") {
+		t.Fatalf("posted again as %v", last)
 	}
 }
 
@@ -923,7 +954,7 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "which region?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": ts})
 	waitFor(t, "the answer in the thread", func() bool { return len(fs.called("chat.postMessage")) == 2 })
 	answer := fs.called("chat.postMessage")[1]
-	if answer["thread_ts"] != ts || answer["username"] != "claude cc-00000001" || !strings.Contains(answer["text"].(string), "which region?") {
+	if answer["thread_ts"] != ts || answer["username"] != "claude cc-00000001 (laptop)" || !strings.Contains(answer["text"].(string), "which region?") {
 		t.Fatalf("answer posted as %v", answer)
 	}
 	if laptop.AskedCount() != 1 || laptop.SentCount() != 0 {

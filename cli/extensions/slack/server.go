@@ -833,21 +833,21 @@ var icons embed.FS
 // iconVersion changes when the icons do, since Slack caches a picture by its URL.
 const iconVersion = "1"
 
-// iconURL is where Slack fetches the picture for an agent kind, or "" when there is none or Slack
-// could not reach this server.
-// agentIcon is the picture an agent posts under: its machine's photo, as in the console, or else its
-// harness's. It is "" for no agent.
+// agentIcon is the picture an agent posts under: its harness's, so people see at a glance which kind of
+// agent wrote, or its machine's photo for a harness with no picture here. It is "" for no agent.
 func (e *Ext) agentIcon(ctx context.Context, org, agent string) string {
 	machine, session, ok := pool.SplitID(agent)
 	if !ok {
 		return ""
 	}
-	if photo := e.shost.MachinePhoto(ctx, org, machine); photo != "" {
-		return photo
+	if icon := e.iconURL(agents.KindOf(session)); icon != "" {
+		return icon
 	}
-	return e.iconURL(agents.KindOf(session))
+	return e.shost.MachinePhoto(ctx, org, machine)
 }
 
+// iconURL is where Slack fetches the picture for an agent kind, or "" when there is none or Slack
+// could not reach this server.
 func (e *Ext) iconURL(kind string) string {
 	base := e.publicURL()
 	if kind == "" || !strings.HasPrefix(base, "https://") {
@@ -857,6 +857,52 @@ func (e *Ext) iconURL(kind string) string {
 		return ""
 	}
 	return base + "/v1/slack/icons/" + kind + ".png?v=" + iconVersion
+}
+
+// maxUsername is the longest name Slack shows a message under.
+const maxUsername = 80
+
+// agentUsername is the name an agent posts under through the org's app: its name and the machine it runs
+// on, "fix login (laptop)", so two agents of the same name on different machines can be told apart. An
+// agent with no name goes by its harness and session. A persistent agent's address already names it, so
+// it gets no machine.
+func agentUsername(name, agent string) string {
+	machine, session, ok := pool.SplitID(agent)
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		name = strings.TrimSpace(agents.KindOf(session) + " " + session)
+	}
+	if ok && !pool.IsAgentMachine(machine) && !strings.HasSuffix(name, "("+machine+")") {
+		suffix := " (" + machine + ")"
+		if r := []rune(name); len(r)+len([]rune(suffix)) > maxUsername {
+			name = strings.TrimSpace(string(r[:max(0, maxUsername-len([]rune(suffix)))]))
+		}
+		name += suffix
+	}
+	if r := []rune(name); len(r) > maxUsername {
+		name = string(r[:maxUsername])
+	}
+	return name
+}
+
+// customized says whether a post sets the name or picture it shows, which needs chat:write.customize.
+func customized(args map[string]any) bool {
+	_, named := args["username"]
+	_, pictured := args["icon_url"]
+	return named || pictured
+}
+
+// postMessage posts args. An install from before the app asked for chat:write.customize may be refused a
+// name or picture of the post's own: then the post goes under the app's, rather than not at all.
+func postMessage(ctx context.Context, cl Client, args map[string]any) (json.RawMessage, error) {
+	raw, err := cl.Call(ctx, "chat.postMessage", args)
+	var se *Error
+	if errors.As(err, &se) && se.Code == "missing_scope" && customized(args) {
+		delete(args, "username")
+		delete(args, "icon_url")
+		raw, err = cl.Call(ctx, "chat.postMessage", args)
+	}
+	return raw, err
 }
 
 func handleIcon(w http.ResponseWriter, r *http.Request) {
@@ -918,9 +964,12 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, target, text, from, 
 			text += "\n\n_— " + from + "_"
 		}
 		// Each sender posts under its own name, so several agents in one DM or thread can be told apart.
-		// An agent's name is the one it has as it posts, so it follows what the agent is doing. Without the
-		// chat:write.customize scope, Slack ignores it and the footer still names the sender.
+		// An agent's name is the one it has as it posts, so it follows what the agent is doing, with the
+		// machine it is on. Without the chat:write.customize scope the footer still names the sender.
 		args["text"], args["username"] = text, from
+		if replyTo != "" {
+			args["username"] = agentUsername(from, replyTo)
+		}
 		if icon := e.agentIcon(ctx, c.Org, replyTo); icon != "" {
 			args["icon_url"] = icon
 		}
@@ -928,12 +977,12 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, target, text, from, 
 	if conv.thread != "" {
 		args["thread_ts"] = conv.thread
 	}
-	raw, err := cl.Call(ctx, "chat.postMessage", args)
+	raw, err := postMessage(ctx, cl, args)
 	var se *Error
 	if errors.As(err, &se) && se.Code == "not_in_channel" && strings.HasPrefix(conv.channel, "C") {
 		// A public channel the app is not in yet: join it and try once more.
 		if _, jerr := cl.Call(ctx, "conversations.join", map[string]any{"channel": conv.channel}); jerr == nil {
-			raw, err = cl.Call(ctx, "chat.postMessage", args)
+			raw, err = postMessage(ctx, cl, args)
 		}
 	}
 	if err != nil {
@@ -1673,7 +1722,7 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 	if strings.TrimSpace(answer) == "" {
 		answer = "_(no answer)_"
 	}
-	args := map[string]any{"channel": ev.Channel, "username": name, "unfurl_links": false, "unfurl_media": false,
+	args := map[string]any{"channel": ev.Channel, "username": agentUsername(name, agent), "unfurl_links": false, "unfurl_media": false,
 		"text": answer + "\n\n_— a copy of agent `" + agent + "` answered; the agent itself didn't see your message_"}
 	if icon := e.agentIcon(ctx, org, agent); icon != "" {
 		args["icon_url"] = icon
@@ -1681,7 +1730,7 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 	if threaded {
 		args["thread_ts"] = ev.ThreadTS
 	}
-	raw, err := cl.Call(ctx, "chat.postMessage", args)
+	raw, err := postMessage(ctx, cl, args)
 	if err != nil || !threaded {
 		return err
 	}
