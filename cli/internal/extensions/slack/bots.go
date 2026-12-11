@@ -1082,7 +1082,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID {
 		return
 	}
-	if e.editedMention(org, b, ev) {
+	if e.followedMention(org, b, ev) {
 		return
 	}
 	if b.TokenSealed == "" {
@@ -1206,6 +1206,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
 		msg = pool.WithStyle(msg, e.host.Style(org))
 	}
+	if editedMention(ev) && !e.takeEdit(org, appID, ev) {
+		return // Slack told of this edit before, and it was handed over then
+	}
 	if !dm {
 		if err := e.botRoute(org, appID, ev.Channel, root, b.Agent); err != nil {
 			e.host.Log().Warn("slack bot route", "err", err)
@@ -1227,6 +1230,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
 	if perr := e.host.DeliverWatched(ctx, org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
+		if editedMention(ev) {
+			e.dropEdit(org, appID, ev)
+		}
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))

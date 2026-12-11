@@ -1044,8 +1044,9 @@ type event struct {
 	// (see edits.go).
 	Message         *event `json:"message"`
 	PreviousMessage *event `json:"previous_message"`
-	// was is what an edited message said before the edit (see revised).
-	was string
+	// was is what an edited message said before the edit, and attached that it came with files (see revised).
+	was      string
+	attached bool
 	// given are the files its agent is given with it (see give).
 	given []string
 }

@@ -76,6 +76,8 @@ type state struct {
 	Routes   []Route     `json:"routes,omitempty"`
 	// Relays count agents' messages in a row in a thread, since a person last spoke there (see hear.go).
 	Relays []Relay `json:"relays,omitempty"`
+	// Edits are the edits of messages lately handed to agents, so each is handed over once (see edits.go).
+	Edits []Handed `json:"edits,omitempty"`
 	// BotConfig and Bots are agents' own Slack apps (see bots.go).
 	BotConfig *BotConfig `json:"bot_config,omitempty"`
 	Bots      []Bot      `json:"bots,omitempty"`

@@ -111,6 +111,106 @@ func TestAnEditedDMReachesItsAgentOnceAsAnEdit(t *testing.T) {
 	})
 	o.slackEvent(t, "E4", again)
 	waitFor(t, "the second edit to reach the agent", func() bool { return laptop.sentCount() == 3 })
+
+	// The files a message came with are not told of again as files the agent can't open.
+	o.slackEvent(t, "E5", with(edit("U0000ALX", "see the chart", "see the chart of p99", "D0000ALX", "im", "1700000021.000000", ""), func(now map[string]any) {
+		now["subtype"], now["files"] = "file_share", []any{shot("F1", "chart.png", "image/png", 10)}
+	}))
+	waitFor(t, "the edit of a message with a file to reach the agent", func() bool { return laptop.sentCount() == 4 })
+	laptop.mu.Lock()
+	defer laptop.mu.Unlock()
+	if got := laptop.sent[3].Text; !strings.Contains(got, "The files it came with are as they were.") || strings.Contains(got, "can't open") {
+		t.Fatalf("agent got %q, want the files said to be as they were", got)
+	}
+}
+
+// An edit that reaches no agent, its agent being away, is not taken for handed over: Slack's next telling
+// of it reaches the agent once it is back.
+func TestAnEditThatReachedNoAgentIsHandedOverWhenSlackTellsOfItAgain(t *testing.T) {
+	o, _, laptop, c := slackOrg(t)
+	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	laptop.mu.Lock()
+	was := laptop.agents
+	laptop.agents = nil
+	laptop.mu.Unlock()
+	waitFor(t, "the agent to be gone", func() bool { return len(o.server.agents("acme")) == 0 })
+	ev := edit("U0000ALX", "us-east", "us-west", "D0000ALX", "im", "1700000020.000000", "")
+	o.slackEvent(t, "E1", ev)
+	time.Sleep(300 * time.Millisecond)
+	laptop.mu.Lock()
+	laptop.agents = was
+	laptop.mu.Unlock()
+	waitFor(t, "the agent to be back", func() bool { return len(o.server.agents("acme")) == 1 })
+	if n := laptop.sentCount(); n != 0 {
+		t.Fatalf("the agent got %d messages while it was away", n)
+	}
+	o.slackEvent(t, "E2", ev)
+	waitFor(t, "the edit to reach the agent", func() bool { return laptop.sentCount() == 1 })
+}
+
+// A person's edit in a thread is the person speaking there: agents that had stopped hearing each other,
+// three of their messages in a row gone by, hear each other again.
+func TestAnEditInAThreadLetsItsAgentsHearEachOtherAgain(t *testing.T) {
+	o, _, laptop, c := slackOrg(t)
+	ctx := context.Background()
+	laptop.mu.Lock()
+	laptop.agents = append(laptop.agents, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
+	laptop.mu.Unlock()
+	waitFor(t, "the second agent", func() bool { return len(o.server.agents("acme")) == 2 })
+	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := out.Results[0].ID
+	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "wait for QA", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": ts})
+	waitFor(t, "the reply to reach the agent", func() bool { return len(laptop.heard("cc-00000001", "wait for QA")) == 1 })
+	post := func(agent, text string) {
+		t.Helper()
+		if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: text, Agent: agent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"}
+	for i, agent := range []string{"cc-00000002", "cc-00000001", "cc-00000002"} {
+		text := "relay " + string(rune('1'+i))
+		post(agent, text)
+		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.heard(other[agent], text)) == 1 })
+	}
+	post("cc-00000001", "relay 4")
+	time.Sleep(300 * time.Millisecond)
+	if got := laptop.heard("cc-00000002", "relay 4"); len(got) != 0 {
+		t.Fatalf("the fourth agent message in a row was handed on: %v", got)
+	}
+	o.slackEvent(t, "E2", edit("U0000ALX", "wait for QA", "wait for QA and the freeze", "C0000DEP", "channel", "1700000011.000000", ts))
+	for _, agent := range []string{"cc-00000001", "cc-00000002"} {
+		waitFor(t, agent+" to hear the edit", func() bool { return len(laptop.heard(agent, "and the freeze")) == 1 })
+	}
+	post("cc-00000002", "relay 5")
+	waitFor(t, "the agents to hear each other again", func() bool { return len(laptop.heard("cc-00000001", "relay 5")) == 1 })
+}
+
+// With a front agent the DM is the front's: an edit there goes to it, told as the message was which agent
+// may be waiting on the answer.
+func TestAnEditedDMToTheAppGoesToThePersistentAgentToldWhoMayBeWaiting(t *testing.T) {
+	o := staffedOrg(t)
+	front := o.ops(t)
+	if _, err := o.c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	// The front agent has not answered in the DM since, which would make the DM its own.
+	o.slackEvent(t, "E1", edit("U0000ALX", "actually eu-west", "actually eu-central", "D0000ALX", "im", "1700000042.000000", ""))
+	got := said(t, o.c, front, "actually eu-central")
+	for _, want := range []string{"already given (ts 1700000042.000000)", "Agent laptop/cc-00000001 last messaged this person", "> actually eu-west\nIt now says:\n\nactually eu-central"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the persistent agent was told %q, want it to say %q", got, want)
+		}
+	}
+	if o.laptop.sentCount() != 0 {
+		t.Fatal("the edit reached the agent on a machine as well")
+	}
 }
 
 // An edit of a reply in a thread an agent is in reaches every agent there, with the thread to answer in.
