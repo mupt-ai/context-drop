@@ -8,11 +8,8 @@ package slack
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/internal/extensions"
@@ -51,58 +48,7 @@ func (ev event) revised() (event, bool) {
 	out.Type, out.Channel, out.ChannelType = "message", ev.Channel, ev.ChannelType
 	out.Message, out.PreviousMessage = nil, nil
 	out.was = was.Text
-	// An edit changes what a message says, not the files it came with, which its agent was told of or given
-	// with the message: they are not told of again as files it can't open.
-	out.attached = len(now.Files) > 0 || now.Subtype == "file_share"
-	out.Files, out.Subtype = nil, ""
 	return out, true
-}
-
-// editsTTL is how long an edit that was handed over is remembered: longer than Slack takes to tell of it
-// again.
-const editsTTL = 24 * time.Hour
-
-// Handed is an edit of a message that an app ("" for the org's app) took to its agents.
-type Handed struct {
-	App     string    `json:"app,omitempty"`
-	Channel string    `json:"channel"`
-	TS      string    `json:"ts"`
-	Edited  string    `json:"edited"`
-	At      time.Time `json:"at"`
-}
-
-func (h Handed) is(app string, ev event) bool {
-	return h.App == app && h.Channel == ev.Channel && h.TS == ev.TS && h.Edited == ev.Edited.TS
-}
-
-// takeEdit reports whether one edit of a message is this caller's to hand over through an app: it is the
-// first to take it. Slack names an edit by the message and when it was edited, whatever event tells of it,
-// and may tell of one twice, so an edit is handed over once. Whoever takes one and then hands it to no
-// agent gives it back with dropEdit, so the next telling of it is not lost.
-func (e *Ext) takeEdit(org, app string, ev event) bool {
-	err := e.update(org, func(st *state) error {
-		now := time.Now().UTC()
-		st.Edits = slices.DeleteFunc(st.Edits, func(h Handed) bool { return now.Sub(h.At) > editsTTL })
-		if slices.ContainsFunc(st.Edits, func(h Handed) bool { return h.is(app, ev) }) {
-			return errNoChange
-		}
-		st.Edits = append(st.Edits, Handed{App: app, Channel: ev.Channel, TS: ev.TS, Edited: ev.Edited.TS, At: now})
-		return nil
-	})
-	if err != nil && !errors.Is(err, errNoChange) {
-		e.host.Log().Warn("slack edit", "err", err)
-	}
-	return err == nil
-}
-
-// dropEdit gives back an edit that was taken and reached no agent.
-func (e *Ext) dropEdit(org, app string, ev event) {
-	if err := e.update(org, func(st *state) error {
-		st.Edits = slices.DeleteFunc(st.Edits, func(h Handed) bool { return h.is(app, ev) })
-		return nil
-	}); err != nil {
-		e.host.Log().Warn("slack edit", "err", err)
-	}
 }
 
 // editor is the person who edited a message, when what they say may reach the org's agents: someone linked
@@ -161,7 +107,7 @@ func (e *Ext) deliverEdit(ctx context.Context, from, team string, shared bool, t
 		return
 	}
 	member, ok := e.editor(ctx, cl, org, team, ev, inst.Restricted, shared)
-	if !ok || !e.takeEdit(org, "", ev) {
+	if !ok {
 		return
 	}
 	if threaded {
@@ -172,27 +118,20 @@ func (e *Ext) deliverEdit(ctx context.Context, from, team string, shared bool, t
 		where = "a thread in <#" + ev.Channel + ">"
 		note = e.elsewhere(ctx, cl, org, ev.Text, inst.BotUserID)
 	}
-	handed := false
 	for _, id := range agents {
 		e.host.Reached(org, id, ev.Channel)
 		// An agent that has ended is told of by the next message said here, not by an edit.
 		if perr := e.handEdit(ctx, org, id, member, opened, where, replyRef, note, ev); perr != nil {
 			e.host.Log().Info("slack edit not delivered", "org", org, "agent", id, "err", perr.Message)
-			continue
 		}
-		handed = true
-	}
-	if !handed {
-		e.dropEdit(org, "", ev)
 	}
 }
 
 // deliverEditToBot hands a person's edit of a message, heard by an agent's own bot, to that agent, when the
 // bot took the message to it: a DM with the bot, or anything in a thread the bot is in, which is where a
 // mention of it and a message its agent overheard put it.
-func (e *Ext) deliverEditToBot(ctx context.Context, org string, b Bot, env envelope) {
-	ev, ok := env.Event.revised()
-	if !ok || ev.User == b.BotUserID || b.TokenSealed == "" || b.Archived || b.Agent == "" {
+func (e *Ext) deliverEditToBot(ctx context.Context, org string, b Bot, env envelope, ev event) {
+	if ev.User == b.BotUserID || b.TokenSealed == "" || b.Archived || b.Agent == "" {
 		return
 	}
 	dm := ev.ChannelType == "im"
@@ -209,7 +148,7 @@ func (e *Ext) deliverEditToBot(ctx context.Context, org string, b Bot, env envel
 	cl := Client{Token: tok, Base: e.API}
 	team := cmp.Or(b.TeamID, env.TeamID)
 	member, ok := e.editor(ctx, cl, org, team, ev, e.restricted(org), env.ExtShared || env.TeamID != team)
-	if !ok || !e.takeEdit(org, b.AppID, ev) {
+	if !ok {
 		return
 	}
 	if threaded {
@@ -237,31 +176,38 @@ func (e *Ext) deliverEditToBot(ctx context.Context, org string, b Bot, env envel
 	}
 	if perr := e.handEdit(ctx, org, b.Agent, member, "", where, replyRef, note, ev); perr != nil {
 		e.host.Log().Info("slack edit not delivered", "org", org, "agent", b.Agent, "err", perr.Message)
-		e.dropEdit(org, b.AppID, ev)
 	}
 }
 
-// editedMention says an app_mention is of a message a person edited.
-func editedMention(ev event) bool { return ev.Type == "app_mention" && ev.Edited != nil }
+// editedMention says an app_mention is of a message a person edited. Slack tells of the edit as a message
+// that changed too, which says what the message said before, and that event alone is acted on (see
+// mentionedByEdit and deliverEditToBot): acting on both would hand the agent one edit twice. A bot is not
+// told when a message changes in a group DM, so there the mention is all it hears.
+func editedMention(ev event) bool {
+	return ev.Type == "app_mention" && ev.Edited != nil && ev.ChannelType != "mpim"
+}
 
-// followedMention says an edited mention is in a conversation the bot already takes to its agent. Slack
-// tells of such an edit as a message that changed too, which says what the message said before and is what
-// the agent is told of (see deliverEditToBot); telling it of the mention again would hand it the edit twice,
-// once as if it were new. A mention edited into a message the bot never took to its agent is still a
-// mention: it is taken as an edit is (see takeEdit) when it is handed over, since it puts the bot in the
-// thread, where the event that says the message changed would then find the edit followed.
-func (e *Ext) followedMention(org string, b Bot, ev event) bool {
-	return editedMention(ev) && (ev.ChannelType == "im" || e.botRouted(org, b.AppID, ev.Channel, cmp.Or(ev.ThreadTS, ev.TS)))
+// mentionedByEdit says an edit put a mention of the bot into a message the bot never took to its agent:
+// one in a channel, outside any thread the bot is in, that did not mention it before. That is a mention,
+// not a correction to anything the agent has, and is taken to the agent as one.
+func (e *Ext) mentionedByEdit(org string, b Bot, ev event) bool {
+	mention := "<@" + b.BotUserID + ">"
+	return ev.ChannelType != "im" && strings.Contains(ev.Text, mention) && !strings.Contains(ev.was, mention) &&
+		!e.botRouted(org, b.AppID, ev.Channel, cmp.Or(ev.ThreadTS, ev.TS))
 }
 
 // handEdit gives an agent a message as its author edited it. where is the conversation, as the agent was
 // told of it, replyRef what a reply there is sent to, and note says the message is addressed to someone
 // else. opened is the agent that last opened the DM, for the front agent that has the DM now.
 func (e *Ext) handEdit(ctx context.Context, org, agent string, m Member, opened, where, replyRef, note string, ev event) *pool.Error {
+	// An edit changes what a message says, not the files it came with, which the agent was told of or given
+	// with the message: they are not told of again as files it can't open.
+	attached := len(ev.Files) > 0 || ev.Subtype == "file_share"
+	ev.Files, ev.Subtype = nil, ""
 	var text string
 	if e.host.AsApp(org, agent) {
 		// A persistent agent answers with its own tools, and is given what they take (see frontText).
-		lines := editNote(ev)
+		lines := editNote(ev, attached)
 		if note != "" {
 			lines = note + "\n" + lines
 		}
@@ -274,7 +220,7 @@ func (e *Ext) handEdit(ctx context.Context, org, agent string, m Member, opened,
 		dm := ev.ChannelType == "im"
 		threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 		text = fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s, edited. %s\n\n%s\n\n%s",
-			m.Name, where, editNote(ev), said, replyLine(replyRef, dm && !threaded, ev))
+			m.Name, where, editNote(ev, attached), said, replyLine(replyRef, dm && !threaded, ev))
 		text = pool.WithStyle(text, e.host.Style(org))
 	}
 	return e.host.Deliver(ctx, org, agent, text, m.Name+" on Slack")
@@ -282,9 +228,9 @@ func (e *Ext) handEdit(ctx context.Context, org, agent string, m Member, opened,
 
 // editNote tells an agent that the message it is being given is one it was given before, since edited by
 // whoever said it, and what it said then. What it says now follows the note.
-func editNote(ev event) string {
+func editNote(ev event, attached bool) string {
 	note := fmt.Sprintf("They edited a message you were already given (ts %s): take this as a correction to that message, not a new one.", ev.TS)
-	if ev.attached {
+	if attached {
 		note += " The files it came with are as they were."
 	}
 	was := strings.TrimSpace(ev.was)

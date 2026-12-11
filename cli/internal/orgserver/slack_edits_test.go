@@ -74,10 +74,10 @@ func TestAnEditedDMReachesItsAgentOnceAsAnEdit(t *testing.T) {
 	waitFor(t, "the DM to be marked", func() bool { return len(fs.called("reactions.add")) == 1 })
 	posts := len(fs.called("chat.postMessage"))
 
-	// Slack retries the event, and tells of the same edit again in another.
+	// Slack retries the event.
 	ev := edit("U0000ALX", "us-east", "us-west, sorry", "D0000ALX", "im", "1700000020.000000", "")
-	for _, id := range []string{"E2", "E2", "E3"} {
-		if code := o.slackEvent(t, id, ev); code != http.StatusOK {
+	for range 2 {
+		if code := o.slackEvent(t, "E2", ev); code != http.StatusOK {
 			t.Fatalf("event status %d", code)
 		}
 	}
@@ -122,32 +122,6 @@ func TestAnEditedDMReachesItsAgentOnceAsAnEdit(t *testing.T) {
 	if got := laptop.sent[3].Text; !strings.Contains(got, "The files it came with are as they were.") || strings.Contains(got, "can't open") {
 		t.Fatalf("agent got %q, want the files said to be as they were", got)
 	}
-}
-
-// An edit that reaches no agent, its agent being away, is not taken for handed over: Slack's next telling
-// of it reaches the agent once it is back.
-func TestAnEditThatReachedNoAgentIsHandedOverWhenSlackTellsOfItAgain(t *testing.T) {
-	o, _, laptop, c := slackOrg(t)
-	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
-		t.Fatal(err)
-	}
-	laptop.mu.Lock()
-	was := laptop.agents
-	laptop.agents = nil
-	laptop.mu.Unlock()
-	waitFor(t, "the agent to be gone", func() bool { return len(o.server.agents("acme")) == 0 })
-	ev := edit("U0000ALX", "us-east", "us-west", "D0000ALX", "im", "1700000020.000000", "")
-	o.slackEvent(t, "E1", ev)
-	time.Sleep(300 * time.Millisecond)
-	laptop.mu.Lock()
-	laptop.agents = was
-	laptop.mu.Unlock()
-	waitFor(t, "the agent to be back", func() bool { return len(o.server.agents("acme")) == 1 })
-	if n := laptop.sentCount(); n != 0 {
-		t.Fatalf("the agent got %d messages while it was away", n)
-	}
-	o.slackEvent(t, "E2", ev)
-	waitFor(t, "the edit to reach the agent", func() bool { return laptop.sentCount() == 1 })
 }
 
 // A person's edit in a thread is the person speaking there: agents that had stopped hearing each other,
@@ -427,13 +401,19 @@ func TestABotTakesItsAgentTheEditsOfWhatItTookIt(t *testing.T) {
 		t.Fatalf("it answered an edit of what it overheard with %v, want it in the thread under the message", got)
 	}
 
-	// A mention edited into a message the bot never took to its agent is a mention, heard once.
+	// A mention edited into a message the bot never took to its agent is a mention, heard once, however
+	// Slack tells of it.
 	late := map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> lunch after the deploy?", "channel": "C0000DEP", "channel_type": "channel",
 		"ts": lunch, "edited": map[string]any{"user": "U0000ALX", "ts": "1700000960.000000"}}
 	send(late)
-	answers(9, "@Ops lunch after the deploy?")
 	send(with(edit("U0000ALX", "lunch after the deploy?", "<@U0000BOT> lunch after the deploy?", "C0000DEP", "channel", lunch, ""), func(now map[string]any) {
 		now["edited"] = map[string]any{"user": "U0000ALX", "ts": "1700000960.000000"}
 	}))
-	answers(9, "@Ops lunch after the deploy?")
+	send(late)
+	if got := answers(9, "@Ops lunch after the deploy?"); got["thread_ts"] != lunch {
+		t.Fatalf("it answered a mention an edit made with %v, want it in a thread under the message", got)
+	}
+	if got := said(t, o.c, ops, "@Ops lunch after the deploy?"); strings.Contains(got, "already given") {
+		t.Fatalf("it was told %q, want a mention, not an edit of a message it never had", got)
+	}
 }
