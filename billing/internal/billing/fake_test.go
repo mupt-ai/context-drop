@@ -83,6 +83,7 @@ func newRig(t *testing.T) *rig {
 	d := testDB(t)
 	f := stripetest.New(t)
 	c := &clock{t: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
+	f.Now = c.now
 	logs := &lockedWriter{}
 	orgs := &orgList{gone: map[string]bool{}}
 	s, err := New(d, Config{SecretKey: testKey, WebhookSecret: testSecret, Prices: map[string]string{"team": "price_team", "pro": "price_pro"},

@@ -90,9 +90,9 @@ func OrgExists(orgs identity.Orgs) func(ctx context.Context, key string) (bool, 
 // Register adds the routes to mux.
 func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/owner/status", s.owner(s.handleStatus))
-	mux.HandleFunc("OPTIONS /v1/owner/status", s.preflight)
 	mux.HandleFunc("POST /v1/owner/checkout", s.owner(s.handleCheckout))
 	mux.HandleFunc("POST /v1/owner/portal", s.owner(s.handlePortal))
+	mux.HandleFunc("OPTIONS /v1/owner/{route}", s.preflight)
 	mux.HandleFunc("POST "+billing.WebhookPath, s.billing.Webhook)
 	mux.HandleFunc("GET /v1/entitlements/{org}", s.handleEntitlement)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -187,7 +187,8 @@ func (s *Server) spend(ctx context.Context, o identity.Owner) (bool, error) {
 	return fresh, err
 }
 
-// cors lets the console's own page read an owner's status; nothing else is let in from a page.
+// cors lets the console's own page read the owner routes' answers (status, and the Stripe page to go
+// to); no other site's page is let in.
 func (s *Server) cors(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") == s.console {
 		w.Header().Set("Access-Control-Allow-Origin", s.console)

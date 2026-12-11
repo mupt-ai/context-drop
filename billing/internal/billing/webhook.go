@@ -114,17 +114,30 @@ func (s *Service) handle(ctx context.Context, ev event) error {
 		return nil
 	}
 	subID, customer, org, ok := about(ev)
+	kept := false
 	if ok && subID != "" {
-		if err := s.sync(ctx, subID, customer, org); err != nil {
+		var err error
+		if kept, err = s.sync(ctx, subID, customer, org); err != nil {
 			return err
 		}
 	}
-	// A checkout that was paid or expired can't be paid through again; a paid one's subscription is
-	// kept above, before the org's attempt is let go.
+	// A checkout that was paid or expired can't be paid through again. A paid one's attempt is let go
+	// only once its subscription is kept above, since that is what stops a second being sold; while
+	// it is not, the attempt stays, and settling it reads the session from Stripe again.
+	var cs session
 	switch ev.Type {
-	case "checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "checkout.session.expired":
-		var cs session
+	case "checkout.session.expired":
 		if json.Unmarshal(ev.Data.Object, &cs) == nil {
+			if err := s.checkoutEnded(ctx, cs.ID, cs.Metadata["context_drop_attempt"]); err != nil {
+				return err
+			}
+		}
+	case "checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed":
+		if json.Unmarshal(ev.Data.Object, &cs) == nil && cs.Metadata["context_drop_attempt"] != "" {
+			if !kept {
+				s.log.Error("billing: a paid checkout's subscription was not kept; its checkout stays open", "event", ev.ID, "subscription", subID)
+				break
+			}
 			if err := s.checkoutEnded(ctx, cs.ID, cs.Metadata["context_drop_attempt"]); err != nil {
 				return err
 			}
@@ -209,40 +222,45 @@ func about(ev event) (subID, customer, org string, ok bool) {
 // sync reads a subscription from Stripe and keeps it for the org whose customer it is. customer is the
 // customer the event named, and org the org it named, when it named one: a subscription whose
 // customer is not the one named, or is no org's, or whose org differs from one named, is not kept.
-// Two reads racing each other keep whichever started later, so an old answer never replaces a newer one.
-func (s *Service) sync(ctx context.Context, id, customer, org string) error {
+// Two reads racing each other keep whichever started later, so an old answer never replaces a newer one:
+// each takes a number from the database before it asks Stripe, so the order holds across servers
+// whatever their clocks say. kept is whether billing has the subscription for org's customer now.
+func (s *Service) sync(ctx context.Context, id, customer, org string) (kept bool, err error) {
 	if !strings.HasPrefix(id, "sub_") || strings.ContainsAny(id, "/?#%") {
 		s.log.Warn("billing: not a subscription ID", "subscription", id)
-		return nil
+		return false, nil
 	}
-	fetched := s.now().UnixNano()
+	seq, err := s.nextRead(ctx)
+	if err != nil {
+		return false, err
+	}
 	var x subscription
 	if err := s.stripe.get(ctx, "/v1/subscriptions/"+url.PathEscape(id), &x); err != nil {
 		if notFound(err) {
 			s.log.Warn("billing: no such subscription at Stripe", "subscription", id)
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	owner, known, err := s.orgOf(ctx, string(x.Customer))
 	if err != nil {
-		return err
+		return false, err
 	}
 	switch {
 	case x.ID != id || x.Object != "subscription":
 		s.log.Warn("billing: Stripe answered with another object", "subscription", id)
-		return nil
+		return false, nil
 	case x.Livemode != s.live:
 		s.log.Warn("billing: subscription ignored: its mode is not the key's", "subscription", id)
-		return nil
+		return false, nil
 	case !known:
 		s.log.Warn("billing: subscription ignored: its customer is no org's", "subscription", id)
-		return nil
+		return false, nil
 	case customer != "" && customer != string(x.Customer),
 		org != "" && org != owner,
 		x.Metadata["context_drop_org"] != "" && x.Metadata["context_drop_org"] != owner:
 		s.log.Warn("billing: subscription ignored: it names another customer or org", "subscription", id, "org", owner)
-		return nil
+		return false, nil
 	}
 	price := x.price()
 	if price != "" {
@@ -256,14 +274,14 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) error {
 	if x.CancelAtPeriodEnd {
 		cancel = 1
 	}
-	return s.db.InTx(ctx, func(tx *db.Tx) error {
+	err = s.db.InTx(ctx, func(tx *db.Tx) error {
 		var was string
 		var at int64
-		err := tx.QueryRow(`SELECT org, fetched FROM billing_subscriptions WHERE subscription = ?`+tx.ForUpdate(), id).Scan(&was, &at)
+		err := tx.QueryRow(`SELECT org, seq FROM billing_subscriptions WHERE subscription = ?`+tx.ForUpdate(), id).Scan(&was, &at)
 		switch {
 		case db.NoRows(err):
-			_, err = tx.Exec(`INSERT INTO billing_subscriptions (subscription, org, customer, status, price, period_end, cancel_at_period_end, fetched)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, owner, string(x.Customer), x.Status, price, x.periodEnd(), cancel, fetched)
+			_, err = tx.Exec(`INSERT INTO billing_subscriptions (subscription, org, customer, status, price, period_end, cancel_at_period_end, seq)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, owner, string(x.Customer), x.Status, price, x.periodEnd(), cancel, seq)
 			if db.Duplicate(err) {
 				return errors.New("billing: subscription saved at the same moment; try again")
 			}
@@ -271,15 +289,31 @@ func (s *Service) sync(ctx context.Context, id, customer, org string) error {
 		case was != owner:
 			s.log.Warn("billing: subscription ignored: it was another org's", "subscription", id, "org", owner)
 			return nil
-		case at >= fetched:
+		case at >= seq:
+			kept = true
 			return nil // a read that started later is kept already
 		default:
-			_, err = tx.Exec(`UPDATE billing_subscriptions SET customer = ?, status = ?, price = ?, period_end = ?, cancel_at_period_end = ?, fetched = ?
-				WHERE subscription = ?`, string(x.Customer), x.Status, price, x.periodEnd(), cancel, fetched, id)
+			_, err = tx.Exec(`UPDATE billing_subscriptions SET customer = ?, status = ?, price = ?, period_end = ?, cancel_at_period_end = ?, seq = ?
+				WHERE subscription = ?`, string(x.Customer), x.Status, price, x.periodEnd(), cancel, seq, id)
 		}
 		if err == nil {
+			kept = true
 			s.log.Info("billing: subscription", "org", owner, "subscription", id, "status", x.Status, "plan", s.plans[price])
 		}
 		return err
 	})
+	return kept && err == nil, err
+}
+
+// nextRead numbers a read of Stripe: each is numbered after every one taken before it, by any server
+// sharing the database.
+func (s *Service) nextRead(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.InTx(ctx, func(tx *db.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO billing_reads (id, n) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET n = billing_reads.n + 1`); err != nil {
+			return err
+		}
+		return tx.QueryRow(`SELECT n FROM billing_reads WHERE id = 1`).Scan(&n)
+	})
+	return n, err
 }

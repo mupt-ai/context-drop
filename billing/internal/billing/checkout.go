@@ -29,6 +29,10 @@ const CheckoutTTL = 40 * time.Minute
 // rather than to a new one.
 const checkoutReuse = 10 * time.Minute
 
+// stripeMinTTL is the least time Stripe lets a session have, from when it is asked for: an attempt
+// whose session may not have been made is asked for again only while its end is further off than that.
+const stripeMinTTL = 30*time.Minute + time.Minute
+
 // Attempt states. A done attempt made no session, or one that has expired or been paid.
 const (
 	attemptCreating = "creating" // saved, and its session asked for; whether Stripe made it may be unknown
@@ -95,10 +99,11 @@ func (s *Service) Checkout(ctx context.Context, org, plan, back string) (string,
 		}
 		now := s.now()
 		if found && a.state != attemptDone {
-			if a.plan == plan && now.Add(checkoutReuse).Before(time.Unix(a.expires, 0)) {
-				if a.state == attemptOpen {
-					return a.url, nil
-				}
+			ends := time.Unix(a.expires, 0)
+			if a.plan == plan && a.state == attemptOpen && now.Add(checkoutReuse).Before(ends) {
+				return a.url, nil
+			}
+			if a.plan == plan && a.state == attemptCreating && now.Add(stripeMinTTL).Before(ends) {
 				return s.create(ctx, a) // the same request again, which makes no second session
 			}
 			// Another plan, or a session nearly out of time: the one the attempt made must end first.
@@ -235,8 +240,9 @@ func (s *Service) settle(ctx context.Context, a attempt) error {
 	if a.state == attemptCreating {
 		var se *stripeError
 		var err error
-		if s.now().Before(time.Unix(a.expires, 0)) {
+		if s.now().Add(stripeMinTTL).Before(time.Unix(a.expires, 0)) {
 			// Whether Stripe made it is unknown: the same request again says, making nothing new.
+			// Nearer its end, Stripe would refuse a session it never made, so the list is read instead.
 			var cs session
 			if cs, err = s.requestSession(ctx, a); err == nil {
 				id = cs.ID
@@ -300,10 +306,7 @@ func (s *Service) endSession(ctx context.Context, a attempt, id string) error {
 			s.log.Warn("billing: a paid checkout with no subscription", "org", a.org)
 			return ErrCheckoutOpen
 		}
-		if err := s.sync(ctx, string(cs.Subscription), a.customer, a.org); err != nil {
-			return ErrCheckoutOpen
-		}
-		if subs, err := s.subs(ctx, a.org); err != nil || !hasSub(subs, string(cs.Subscription)) {
+		if kept, err := s.sync(ctx, string(cs.Subscription), a.customer, a.org); err != nil || !kept {
 			s.log.Warn("billing: a paid checkout's subscription could not be kept", "org", a.org)
 			return ErrCheckoutOpen
 		}
@@ -315,15 +318,6 @@ func (s *Service) endSession(ctx context.Context, a attempt, id string) error {
 func (s *Service) done(ctx context.Context, a attempt) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE billing_checkouts SET state = ? WHERE org = ? AND attempt = ?`, attemptDone, a.org, a.id)
 	return err
-}
-
-func hasSub(subs []sub, id string) bool {
-	for _, x := range subs {
-		if x.id == id {
-			return true
-		}
-	}
-	return false
 }
 
 // listPages is the most pages of a customer's checkouts read to find an attempt's; past it, the

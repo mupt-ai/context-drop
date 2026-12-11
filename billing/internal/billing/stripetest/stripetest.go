@@ -27,6 +27,9 @@ const (
 // subscriptions, which a test sets.
 type Fake struct {
 	URL string
+	// Now is Stripe's clock, by which a new session's expires_at must be 30 minutes to 24 hours off, as
+	// Stripe requires; nil checks nothing.
+	Now func() time.Time
 
 	mu        sync.Mutex
 	subs      map[string]map[string]any
@@ -158,6 +161,12 @@ func (f *Fake) answer(r *http.Request, c Call, hold chan chan struct{}) (int, []
 		f.customers++
 		return 200, jsonOf(map[string]any{"id": "cus_" + strconv.Itoa(f.customers), "object": "customer"})
 	case r.Method == "POST" && path == "/v1/checkout/sessions":
+		if f.Now != nil {
+			at, err := strconv.ParseInt(c.Form["expires_at"], 10, 64)
+			if left := time.Unix(at, 0).Sub(f.Now()); err != nil || left < 30*time.Minute || left > 24*time.Hour {
+				return 400, []byte(`{"error":{"type":"invalid_request_error","param":"expires_at"}}`)
+			}
+		}
 		id := "cs_test_" + strconv.Itoa(len(f.sessions)+1)
 		meta := map[string]string{}
 		for k, v := range c.Form {

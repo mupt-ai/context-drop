@@ -198,3 +198,37 @@ func TestNothingLogsOrAnswersWithASecret(t *testing.T) {
 		t.Fatalf("status shows a Stripe ID: %+v", st)
 	}
 }
+
+func TestReadsAreOrderedAcrossServersWhateverTheirClocks(t *testing.T) {
+	r := newRig(t)
+	r.paid("acme", "sub_1", "price_team")
+	// Another server shares the database, with a clock an hour ahead.
+	ahead := func() time.Time { return r.clock.now().Add(time.Hour) }
+	other, err := New(r.db, Config{SecretKey: testKey, WebhookSecret: testSecret, Prices: map[string]string{"team": "price_team"},
+		API: r.stripe.URL, Now: ahead, OrgExists: r.orgs.exists})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It reads the subscription while it is active, and is slow to save it.
+	hold := make(chan chan struct{})
+	r.stripe.Hold(hold)
+	slow := make(chan error)
+	go func() { _, err := other.sync(context.Background(), "sub_1", "", ""); slow <- err }()
+	letSlow := <-hold
+	// Meanwhile it is canceled, and this server reads and saves that.
+	r.stripe.Edit("sub_1", func(m map[string]any) { m["status"] = "canceled" })
+	fast := make(chan error)
+	go func() { _, err := r.s.sync(context.Background(), "sub_1", "", ""); fast <- err }()
+	close(<-hold)
+	if err := <-fast; err != nil {
+		t.Fatal(err)
+	}
+	close(letSlow)
+	if err := <-slow; err != nil {
+		t.Fatal(err)
+	}
+	r.stripe.Hold(nil)
+	if st, _ := r.s.Status(context.Background(), "acme"); st.Active || st.State == "active" {
+		t.Fatalf("the older read, from the server whose clock is ahead, won: %+v", st)
+	}
+}

@@ -161,7 +161,11 @@ CREATE TABLE IF NOT EXISTS billing_subscriptions (
 	price TEXT NOT NULL,
 	period_end BIGINT NOT NULL,
 	cancel_at_period_end INTEGER NOT NULL,
-	fetched BIGINT NOT NULL
+	seq BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS billing_reads (
+	id INTEGER PRIMARY KEY,
+	n BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS billing_subscriptions_org ON billing_subscriptions (org);
 CREATE TABLE IF NOT EXISTS billing_events (
@@ -207,7 +211,7 @@ type sub struct {
 	id, org, customer, status, price string
 	periodEnd                        int64
 	cancelAtEnd                      bool
-	fetched                          int64
+	seq                              int64
 }
 
 // paid reports whether a subscription counts for its org at now, and the plan it pays.
@@ -236,7 +240,7 @@ func (s *Service) Entitlement(ctx context.Context, org string) (Entitlement, err
 }
 
 func (s *Service) subs(ctx context.Context, org string) ([]sub, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT subscription, org, customer, status, price, period_end, cancel_at_period_end, fetched
+	rows, err := s.db.QueryContext(ctx, `SELECT subscription, org, customer, status, price, period_end, cancel_at_period_end, seq
 		FROM billing_subscriptions WHERE org = ? ORDER BY subscription`, org)
 	if err != nil {
 		return nil, err
@@ -246,7 +250,7 @@ func (s *Service) subs(ctx context.Context, org string) ([]sub, error) {
 	for rows.Next() {
 		var x sub
 		var cancel int
-		if err := rows.Scan(&x.id, &x.org, &x.customer, &x.status, &x.price, &x.periodEnd, &cancel, &x.fetched); err != nil {
+		if err := rows.Scan(&x.id, &x.org, &x.customer, &x.status, &x.price, &x.periodEnd, &cancel, &x.seq); err != nil {
 			return nil, err
 		}
 		x.cancelAtEnd = cancel != 0
@@ -473,7 +477,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	}
 	rows.Close()
 	for _, d := range list {
-		if err := s.sync(ctx, d.id, d.customer, ""); err != nil {
+		if _, err := s.sync(ctx, d.id, d.customer, ""); err != nil {
 			s.log.Warn("billing: reconcile", "subscription", d.id, "err", err)
 		}
 	}

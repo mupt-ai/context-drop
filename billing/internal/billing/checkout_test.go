@@ -436,3 +436,51 @@ func TestAPaidSessionWhoseSubscriptionCantBeReadKeepsTheAttempt(t *testing.T) {
 		t.Fatalf("a second session was made: %d", n)
 	}
 }
+
+func TestAnUnmadeSessionNearItsEndIsNotAskedForAgain(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.s.ensureCustomer(context.Background(), "acme"); err != nil {
+		t.Fatal(err)
+	}
+	r.stripe.Fail(1) // Stripe never made it
+	if _, err := r.checkout("team"); !errors.Is(err, ErrStripe) {
+		t.Fatalf("failing: %v", err)
+	}
+	// With less time left than Stripe lets a new session have, asking again would be refused: the list
+	// is read instead, and a new attempt made.
+	r.clock.add(CheckoutTTL - stripeMinTTL + time.Minute)
+	link, err := r.checkout("team")
+	if err != nil || link == "" {
+		t.Fatalf("near its end: %q %v", link, err)
+	}
+	r.payable(1)
+	if a, _, _ := r.s.attemptOf(context.Background(), "acme"); a.state != attemptOpen || time.Unix(a.expires, 0).Sub(r.clock.now()) < 30*time.Minute {
+		t.Fatalf("the new attempt: %+v", a)
+	}
+}
+
+func TestAPaidCheckoutWhoseSubscriptionIsNotKeptStaysOpen(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.checkout("team"); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := r.s.attemptOf(context.Background(), "acme")
+	cs := r.stripe.Pay(a.session, "sub_1", r.clock.now().Add(30*24*time.Hour))
+	r.stripe.Forget("sub_1") // Stripe won't show it just now
+	if code := r.deliver(ev("evt_paid", "checkout.session.completed", cs)); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if b, _, _ := r.s.attemptOf(context.Background(), "acme"); b.state == attemptDone {
+		t.Fatal("the checkout was let go with its subscription not kept")
+	}
+	if !strings.Contains(r.logs.String(), "subscription was not kept") {
+		t.Fatal("not reported")
+	}
+	// So no other plan is sold over it while that is so.
+	if _, err := r.checkout("pro"); !errors.Is(err, ErrCheckoutOpen) {
+		t.Fatalf("another plan: %v", err)
+	}
+	if n := len(r.stripe.Sessions()); n != 1 {
+		t.Fatalf("%d sessions", n)
+	}
+}

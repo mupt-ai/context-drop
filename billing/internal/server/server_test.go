@@ -252,18 +252,21 @@ func TestAnOrgThatIsGoneOrRemadeHasNoBilling(t *testing.T) {
 	}
 }
 
-func TestOnlyTheConsoleReadsStatusFromAPage(t *testing.T) {
+func TestOnlyTheConsoleCallsOwnerRoutesFromAPage(t *testing.T) {
 	l := newLab(t, true)
-	for origin, want := range map[string]int{console: http.StatusNoContent, "https://evil.test": http.StatusForbidden} {
-		req, _ := http.NewRequest("OPTIONS", l.url+"/v1/owner/status", nil)
-		req.Header.Set("Origin", origin)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Fatalf("preflight from %s: %d", origin, resp.StatusCode)
+	for _, route := range []string{"status", "checkout", "portal"} {
+		for origin, want := range map[string]int{console: http.StatusNoContent, "https://evil.test": http.StatusForbidden} {
+			req, _ := http.NewRequest("OPTIONS", l.url+"/v1/owner/"+route, nil)
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Access-Control-Request-Method", "POST")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != want || (want == http.StatusNoContent && resp.Header.Get("Access-Control-Allow-Origin") != console) {
+				t.Fatalf("preflight for %s from %s: %d %q", route, origin, resp.StatusCode, resp.Header.Get("Access-Control-Allow-Origin"))
+			}
 		}
 	}
 	resp, _ := l.post("/v1/owner/status", map[string]string{"assertion": l.who.vouch("s", "u_ada", acme, time.Minute)}, "Origin", "https://evil.test")
