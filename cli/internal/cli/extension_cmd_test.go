@@ -204,3 +204,104 @@ func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
 		t.Fatalf("remove output = %q", out)
 	}
 }
+
+func TestDeclarativeCommandContinuationsPreserveArgsAndFlags(t *testing.T) {
+	joinOrgWith(t)
+
+	extSecret := "cli-cont-secret"
+	manifest := extensions.Manifest{
+		Name:       "deployext",
+		APIVersion: extensions.ManifestAPIVersion,
+		Version:    "1.0.0",
+		Title:      "DeployExt",
+		Features:   []extensions.Feature{extensions.FeatureCommands},
+		Commands: []extensions.CommandSpec{
+			{
+				Name:  "push",
+				Short: "Push a service",
+				Args:  []extensions.ArgSpec{{Name: "service", Required: true}},
+				Flags: []extensions.FlagSpec{{Name: "env", Type: "string", Default: "staging"}},
+			},
+		},
+	}
+
+	var formArgs []string
+	var formEnv any
+	var pollArgs []string
+	var pollEnv any
+
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path != "/manifest" {
+			if !extensions.VerifyRequest(extSecret, r.Method, r.URL.Path, body, r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), time.Now()) {
+				extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad sig")
+				return
+			}
+		}
+		switch r.URL.Path {
+		case "/manifest":
+			extensions.WriteJSON(w, http.StatusOK, manifest)
+		case "/command/push":
+			var req struct {
+				Args         []string          `json:"args"`
+				Flags        map[string]any    `json:"flags"`
+				FormValues   map[string]string `json:"form_values"`
+				Continuation string            `json:"continuation"`
+				Poll         bool              `json:"poll"`
+			}
+			_ = json.Unmarshal(body, &req)
+			switch {
+			case req.Continuation == "":
+				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+					Steps: []extensions.CommandStep{{
+						Kind:         extensions.StepForm,
+						Continuation: "step-form",
+						Fields:       []extensions.Field{{Name: "token", Label: "Token"}},
+					}},
+				})
+			case !req.Poll:
+				formArgs = req.Args
+				formEnv = req.Flags["env"]
+				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+					Steps: []extensions.CommandStep{{
+						Kind:         extensions.StepOpenAndWait,
+						URL:          "https://deployext.example/approve",
+						Continuation: "step-wait",
+						PollSeconds:  1,
+						TimeoutSec:   10,
+					}},
+				})
+			default:
+				pollArgs = req.Args
+				pollEnv = req.Flags["env"]
+				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+					Done:  true,
+					Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: "pushed"}},
+				})
+			}
+		default:
+			extensions.WriteError(w, http.StatusNotFound, "unknown_method", "nope")
+		}
+	}))
+	defer remote.Close()
+
+	if out, stderr, err := executeRoot(t, "extension", "add", remote.URL, "--secret", extSecret); err != nil {
+		t.Fatalf("extension add: %v\n%s%s", err, out, stderr)
+	}
+
+	cmd := NewRootCommand(BuildInfo{})
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.SetOut(&stdoutBuf)
+	cmd.SetErr(&stderrBuf)
+	cmd.SetIn(strings.NewReader("tok-1\n"))
+	cmd.SetArgs([]string{"extension", "run", "deployext", "push", "api-svc", "--env", "prod"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("extension run push: %v\n%s%s", err, stdoutBuf.String(), stderrBuf.String())
+	}
+	if len(formArgs) != 1 || formArgs[0] != "api-svc" || formEnv != "prod" {
+		t.Fatalf("form continuation lost args/flags: args=%v env=%v", formArgs, formEnv)
+	}
+	if len(pollArgs) != 1 || pollArgs[0] != "api-svc" || pollEnv != "prod" {
+		t.Fatalf("poll continuation lost args/flags: args=%v env=%v", pollArgs, pollEnv)
+	}
+}

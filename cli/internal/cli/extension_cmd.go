@@ -302,6 +302,8 @@ func runDeclarativeExtensionCommand(cmd *cobra.Command, c pool.Client, ext orgse
 
 func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, cmdPath []string, payload map[string]any, in *bufio.Reader) error {
 	endpoint := "extensions/" + url.PathEscape(extName) + "/command"
+	origArgs := payload["args"]
+	origFlags := payload["flags"]
 	for {
 		var resp extensions.CommandResponse
 		if err := c.Post(cmd.Context(), endpoint, payload, &resp); err != nil {
@@ -387,6 +389,8 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 			}
 			payload = map[string]any{
 				"command":      cmdPath,
+				"args":         origArgs,
+				"flags":        origFlags,
 				"form_values":  values,
 				"continuation": nextForm.Continuation,
 			}
@@ -423,6 +427,8 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				var pollResp extensions.CommandResponse
 				if err := c.Post(cmd.Context(), endpoint, map[string]any{
 					"command":      cmdPath,
+					"args":         origArgs,
+					"flags":        origFlags,
 					"continuation": cont,
 					"poll":         true,
 				}, &pollResp); err != nil {
