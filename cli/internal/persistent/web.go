@@ -367,7 +367,7 @@ func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c exte
 		extension.WriteError(w, http.StatusBadGateway, "dari", err.Error())
 		return
 	}
-	extension.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices()})
+	extension.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices(cur.Model.Model)})
 }
 
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {

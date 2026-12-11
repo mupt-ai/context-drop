@@ -45,6 +45,8 @@ type modelSpec struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	BaseURL  string `json:"base_url,omitempty"`
+	// ContextWindow is the largest prompt the model's endpoint takes, where the server knows it.
+	ContextWindow int `json:"context_window,omitempty"`
 }
 
 type turnRequest struct {

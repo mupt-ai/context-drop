@@ -339,7 +339,7 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 		}
 		if !g.serves(model.Model) {
 			ids := []string{}
-			for _, c := range g.choices() {
+			for _, c := range g.choices(was.Model.Model) {
 				ids = append(ids, c.ID)
 			}
 			bad(w, "the plans this agent shares through Dari don't serve %s now; they serve %s", model.Model, firstOf(strings.Join(ids, ", "), "nothing"))

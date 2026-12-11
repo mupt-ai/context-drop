@@ -447,11 +447,11 @@ func (e *Ext) config(ctx context.Context, org string, c persistent) (Model, stri
 		return Model{}, "", err
 	case c.Provider == dariLink:
 		// Dari says whether the grant still serves the model chosen, or its router.
-		model, key, err := e.linkAccess(ctx, org, c)
+		model, window, key, err := e.linkAccess(ctx, org, c)
 		if err != nil {
 			return Model{}, "", err
 		}
-		m.Model = model
+		m.Model, m.ContextWindow = model, window
 		return m, key, nil
 	case c.KeySealed != "":
 		key, err := e.host.Unseal(c.KeySealed)

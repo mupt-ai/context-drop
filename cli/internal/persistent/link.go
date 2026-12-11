@@ -236,13 +236,19 @@ type linkGrant struct {
 	// absent, it routes.
 	Models []linkModel `json:"models"`
 	Routes *bool       `json:"routes"`
+	// ContextWindow is the largest prompt dari/routing takes for the grant: past it, Dari refuses the
+	// request (context_length_exceeded). Zero where Dari doesn't say.
+	ContextWindow int `json:"context_window"`
 }
 
 // linkModel is a model a grant serves, by the ID a request names it with (dari/model/openai/gpt-5.5) and the
-// name people know it by.
+// name people know it by. ContextWindow is the largest prompt Dari takes for it, where Dari says. Deprecated is
+// a model Dari still serves but no longer offers, such as one a newer version replaced.
 type linkModel struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	ContextWindow int    `json:"context_window"`
+	Deprecated    bool   `json:"deprecated"`
 }
 
 // refused is why a persistent agent won't think with the grant: it shares an API key, which Dari's servers
@@ -294,7 +300,7 @@ func (g linkGrant) firstModel(had Model, connected bool) string {
 	if had.Provider == dariLink && had.Model != "" && (had.Model != dariRouter || connected) && g.serves(had.Model) {
 		return had.Model
 	}
-	for _, c := range g.choices() {
+	for _, c := range g.choices("") {
 		if c.ID != dariRouter {
 			return c.ID
 		}
@@ -311,13 +317,21 @@ type LinkChoice struct {
 }
 
 // choices are the models the grant serves a persistent agent now: Dari's router first, where Dari routes for
-// the person, then each plan's models under it.
-func (g linkGrant) choices() []LinkChoice {
+// the person, then each plan's models under it. A model Dari deprecated is offered only as current, the one the
+// agent thinks with.
+func (g linkGrant) choices(current string) []LinkChoice {
 	out := []LinkChoice{}
 	if g.serves(dariRouter) {
 		out = append(out, LinkChoice{ID: dariRouter, Name: "Dari Router"})
 	}
+	// A deprecated model counts as already offered, so it is left out: deprecated wherever Dari lists it so, under a
+	// plan or among what any app can name.
 	seen := map[string]bool{}
+	g.eachModel(func(m linkModel) {
+		if m.Deprecated && m.ID != current {
+			seen[m.ID] = true
+		}
+	})
 	add := func(m linkModel, plan string) {
 		if seen[m.ID] || !g.serves(m.ID) {
 			return
@@ -336,6 +350,32 @@ func (g linkGrant) choices() []LinkChoice {
 		add(m, "")
 	}
 	return out
+}
+
+// contextWindow is the largest prompt Dari takes for model on the grant, or zero where Dari doesn't say.
+func (g linkGrant) contextWindow(model string) int {
+	if model == dariRouter {
+		return g.ContextWindow
+	}
+	window := 0
+	g.eachModel(func(m linkModel) {
+		if m.ID == model && window == 0 {
+			window = m.ContextWindow
+		}
+	})
+	return window
+}
+
+// eachModel calls fn with each model the grant lists, under its plans and among what any app can name.
+func (g linkGrant) eachModel(fn func(linkModel)) {
+	for _, p := range g.Plans {
+		for _, m := range p.Models {
+			fn(m)
+		}
+	}
+	for _, m := range g.Models {
+		fn(m)
+	}
 }
 
 // shortModel is a model's ID without Dari's prefix: gpt-5.5 for dari/model/openai/gpt-5.5.
@@ -466,26 +506,26 @@ func (e *Ext) linkRefresh(ctx context.Context, org string, c persistent) (linkGr
 }
 
 // linkAccess makes the access token one message of a persistent agent's is served with, once Dari says the
-// grant still shares only plans and can serve it now, and the model the message asks Dari for. Anything else
-// is why the message gets no answer, worded for the person.
-func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (model, token string, err error) {
+// grant still shares only plans and can serve it now, and the model the message asks Dari for, with the largest
+// prompt Dari takes for it where Dari says. Anything else is why the message gets no answer, worded for the person.
+func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (model string, window int, token string, err error) {
 	g, err := e.linkRefresh(ctx, org, c)
 	if err != nil {
-		return "", "", err
+		return "", 0, "", err
 	}
 	switch g.refused() {
 	case linkKeys:
-		return "", "", errors.New("Dari: this agent's connection now shares an API key, and a persistent agent uses only the plans you share. Stop sharing the key at link.dari.dev")
+		return "", 0, "", errors.New("Dari: this agent's connection now shares an API key, and a persistent agent uses only the plans you share. Stop sharing the key at link.dari.dev")
 	case linkNoPlans:
-		return "", "", errors.New("Dari: this agent's connection shares no plan it can use now, such as a ChatGPT plan. Share one at link.dari.dev")
+		return "", 0, "", errors.New("Dari: this agent's connection shares no plan it can use now, such as a ChatGPT plan. Share one at link.dari.dev")
 	}
 	if why := g.unavailable(); why != "" {
-		return "", "", errors.New(why)
+		return "", 0, "", errors.New(why)
 	}
 	if model, err = g.model(c.Model.Model); err != nil {
-		return "", "", err
+		return "", 0, "", err
 	}
-	return model, g.AccessToken, nil
+	return model, g.contextWindow(model), g.AccessToken, nil
 }
 
 // revokeSealed ends the Dari Link grant a persistent agent had, if it had one, as when it is removed or

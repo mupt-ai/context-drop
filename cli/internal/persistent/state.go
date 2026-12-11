@@ -26,6 +26,9 @@ type Model struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	BaseURL  string `json:"base_url,omitempty"`
+	// ContextWindow is the largest prompt the model's endpoint takes, as Dari Link says it for one message. It is
+	// the worker's to compact against, never saved.
+	ContextWindow int `json:"-"`
 }
 
 // orgState is what the extension saves for an org: its persistent agents, by name.
