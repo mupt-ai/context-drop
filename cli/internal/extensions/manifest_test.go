@@ -18,14 +18,14 @@ type stubExt struct {
 	name string
 }
 
-func (s *stubExt) Name() string                      { return s.name }
-func (s *stubExt) Owns(target string) bool           { return target == s.name+":1" }
+func (s *stubExt) Name() string                        { return s.name }
+func (s *stubExt) Owns(target string) bool             { return target == s.name+":1" }
 func (s *stubExt) Register(*http.ServeMux, Host) error { return nil }
 func (s *stubExt) Send(context.Context, Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{ID: s.name + ":1", Via: s.name}, nil
 }
-func (s *stubExt) Capabilities() []string          { return []string{s.name} }
-func (s *stubExt) Public(*http.ServeMux)           {}
+func (s *stubExt) Capabilities() []string { return []string{s.name} }
+func (s *stubExt) Public(*http.ServeMux)  {}
 func (s *stubExt) Summary(context.Context, string) Summary {
 	return Summary{Title: "Stub", Connected: true}
 }

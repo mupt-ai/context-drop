@@ -122,7 +122,7 @@ func (b *bridgeSlackHost) Connection(_ context.Context, _ *http.Request, org, _,
 	b.api.connections = append(b.api.connections, org+":"+ws)
 	b.api.mu.Unlock()
 }
-func (b *bridgeSlackHost) PublicURL() string                           { return b.publicURL }
+func (b *bridgeSlackHost) PublicURL() string                               { return b.publicURL }
 func (b *bridgeSlackHost) HandOff(http.ResponseWriter, *http.Request) bool { return false }
 func (b *bridgeSlackHost) Log() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -646,11 +646,11 @@ func TestHandoverEventsDuringFlipNoDropsOrDuplicates(t *testing.T) {
 }
 
 // TestHandoverRemoteRollbackWithoutTargetSealerAndStatusForwarding proves:
-// 1. When core has TargetSealer == nil (separate process without CONTEXT_DROP_SLACK_TOKEN_KEY),
-//    Rollback requests reseal_to_legacy from the remote Slack service so post-flip routes survive
-//    and secrets remain readable under core's legacy CONTEXT_DROP_TOKEN_KEY.
-// 2. Legacy org HTTP routes (/v1/{org}/slack/status) on CutoverRouter forward to the remote
-//    Target when flipped instead of falling back to Legacy.
+//  1. When core has TargetSealer == nil (separate process without CONTEXT_DROP_SLACK_TOKEN_KEY),
+//     Rollback requests reseal_to_legacy from the remote Slack service so post-flip routes survive
+//     and secrets remain readable under core's legacy CONTEXT_DROP_TOKEN_KEY.
+//  2. Legacy org HTTP routes (/v1/{org}/slack/status) on CutoverRouter forward to the remote
+//     Target when flipped instead of falling back to Legacy.
 func TestHandoverRemoteRollbackWithoutTargetSealerAndStatusForwarding(t *testing.T) {
 	f := newCutoverFixture(t)
 	ctx := context.Background()

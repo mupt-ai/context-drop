@@ -336,12 +336,12 @@ func (h *HTTPHost) Deliver(ctx context.Context, org, agent, text, from string) *
 
 func (h *HTTPHost) DeliverWatched(ctx context.Context, org, agent, text, from string, w extensions.Watch, files ...pool.Attachment) *pool.Error {
 	_, _, err := h.post(ctx, org, "deliver", map[string]any{
-		"org":          org,
-		"agent":        agent,
-		"text":         text,
-		"from":         from,
-		"watch":        map[string]string{"message": w.Message, "conversation": w.Conversation},
-		"attachments":  files,
+		"org":         org,
+		"agent":       agent,
+		"text":        text,
+		"from":        from,
+		"watch":       map[string]string{"message": w.Message, "conversation": w.Conversation},
+		"attachments": files,
 	}, nil)
 	return asHostPoolErr(err)
 }

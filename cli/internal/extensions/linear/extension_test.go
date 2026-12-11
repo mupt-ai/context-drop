@@ -70,9 +70,9 @@ func (f *fakeLinearAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	issueObj := func(ident string) map[string]any {
 		return map[string]any{
 			"id": "issue-uuid", "identifier": ident, "title": "Flaky deploy",
-			"url": "https://linear.app/acme/issue/" + ident,
-			"state": map[string]any{"name": "Todo"},
-			"team":  map[string]any{"id": "team-1", "key": "ENG"},
+			"url":           "https://linear.app/acme/issue/" + ident,
+			"state":         map[string]any{"name": "Todo"},
+			"team":          map[string]any{"id": "team-1", "key": "ENG"},
 			"priorityLabel": "High",
 		}
 	}
@@ -726,12 +726,12 @@ func (m *memoryCoreHost) Owner(name, key string) (string, bool, error) {
 	}
 	return org, err == nil, err
 }
-func (m *memoryCoreHost) Once(_, _ string) bool                  { return true }
-func (m *memoryCoreHost) Seal(plain string) (string, error)      { return m.sealer.Seal(plain) }
-func (m *memoryCoreHost) Unseal(sealed string) (string, error)   { return m.sealer.Unseal(sealed) }
-func (m *memoryCoreHost) PublicURL() string                      { return "https://core.example" }
-func (m *memoryCoreHost) Style(string) string                    { return "" }
-func (m *memoryCoreHost) HandOff(http.ResponseWriter, *http.Request) bool { return false }
+func (m *memoryCoreHost) Once(_, _ string) bool                                          { return true }
+func (m *memoryCoreHost) Seal(plain string) (string, error)                              { return m.sealer.Seal(plain) }
+func (m *memoryCoreHost) Unseal(sealed string) (string, error)                           { return m.sealer.Unseal(sealed) }
+func (m *memoryCoreHost) PublicURL() string                                              { return "https://core.example" }
+func (m *memoryCoreHost) Style(string) string                                            { return "" }
+func (m *memoryCoreHost) HandOff(http.ResponseWriter, *http.Request) bool                { return false }
 func (m *memoryCoreHost) Connection(*http.Request, string, string, string, string, bool) {}
 func (m *memoryCoreHost) Deliver(_ context.Context, org, agent, text, from string) *pool.Error {
 	m.mu.Lock()

@@ -424,7 +424,9 @@ func (e *Ext) routed(org, channel, ts string) []string {
 }
 
 // Connect installs a workspace for an org without the OAuth round trip, for tests and tools.
-func (e *Ext) Connect(w Workspace, token string) error { return e.install(context.Background(), w, token) }
+func (e *Ext) Connect(w Workspace, token string) error {
+	return e.install(context.Background(), w, token)
+}
 
 // setRestricted turns the linked-members-only rule on or off for an org's workspace.
 func (e *Ext) setRestricted(org string, on bool) error {
