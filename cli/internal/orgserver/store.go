@@ -20,8 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/storage"
 )
 
@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
-const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema
+const allSchema = schema + ";" + webSchema + ";" + inviteSchema + ";" + accountsSchema + ";" + auditSchema + ";" + approvalSchema + ";" + chatSchema + ";" + photoSchema + ";" + orgPhotoSchema + ";" + agentPhotoSchema + ";" + orgNameSchema + ";" + receiptSchema + ";" + styleSchema + ";" + trendSchema + ";" + starterSchema + ";" + pendingStartSchema + ";" + orgExtensionsSchema
 
 // addedColumns are the columns later versions added to tables earlier ones made. Every insert into
 // these tables names its columns, so a database from either version takes it.
@@ -241,10 +241,6 @@ type legacyState struct {
 	Orgs       []Org                      `json:"orgs"`
 	Machines   []Machine                  `json:"machines"`
 	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
-	// Slack's state from before Slack became an extension.
-	SlackInstalls json.RawMessage `json:"slack_installs,omitempty"`
-	SlackMembers  json.RawMessage `json:"slack_members,omitempty"`
-	SlackRoutes   json.RawMessage `json:"slack_routes,omitempty"`
 }
 
 // ImportJSON copies the JSON state file older servers kept into the database. Orgs, machines, and
@@ -257,18 +253,6 @@ func (s *Store) ImportJSON(path string) error {
 	var st legacyState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
-	}
-	if st.SlackInstalls != nil || st.SlackMembers != nil || st.SlackRoutes != nil {
-		if _, ok := st.Extensions["slack"]; !ok {
-			b, err := json.Marshal(map[string]json.RawMessage{"installs": st.SlackInstalls, "members": st.SlackMembers, "routes": st.SlackRoutes})
-			if err != nil {
-				return err
-			}
-			if st.Extensions == nil {
-				st.Extensions = map[string]json.RawMessage{}
-			}
-			st.Extensions["slack"] = b
-		}
 	}
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		for _, o := range st.Orgs {
@@ -510,7 +494,7 @@ var ErrWritten = errors.New("the log has an entry there")
 
 // AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
 // the log has one there, so of two servers writing one log, one finds out.
-func (s *Store) AppendLog(name, org string, e extensions.Entry) error {
+func (s *Store) AppendLog(name, org string, e extension.Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
@@ -525,15 +509,15 @@ func (s *Store) AppendLog(name, org string, e extensions.Entry) error {
 }
 
 // LogEntries returns a log's entries at from and after, in order.
-func (s *Store) LogEntries(name, org string, from int64) ([]extensions.Entry, error) {
+func (s *Store) LogEntries(name, org string, from int64) ([]extension.Entry, error) {
 	rows, err := s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []extensions.Entry
+	var out []extension.Entry
 	for rows.Next() {
-		var e extensions.Entry
+		var e extension.Entry
 		if err := rows.Scan(&e.Seq, &e.ID, &e.Data); err != nil {
 			return nil, err
 		}

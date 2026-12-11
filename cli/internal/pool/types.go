@@ -5,10 +5,11 @@ package pool
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/extension"
 )
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
@@ -129,70 +130,26 @@ type SendRequest struct {
 	From   string   `json:"from,omitempty"`
 	// Agent is the sending agent's session on the calling machine, if an agent sends.
 	Agent string `json:"agent,omitempty"`
-	// To sends to people through one of the org's extensions instead of to agents: on Slack,
-	// "#channel", "@person", or "slack:CHANNEL/TS"; on Linear, "linear:ENG-123". Replies to the
-	// sending agent's message come back to it as prompts.
+	// To sends to people through one of the org's extensions instead of to agents, such as "#channel",
+	// "@person", or "scheme:target". Replies to the sending agent's message come back to it as prompts.
 	To string `json:"to,omitempty"`
-	// Slack is the older name for To, still accepted from clients that predate extensions.
-	Slack string `json:"slack,omitempty"`
 }
 
 // PeopleTarget returns where the request sends to people, or "" when it sends to agents.
 func (r SendRequest) PeopleTarget() string {
-	if r.To != "" {
-		return r.To
-	}
-	return r.Slack
+	return r.To
 }
 
-var scheme = regexp.MustCompile(`^[a-z][a-z0-9]*:`)
+var scheme = regexp.MustCompile(`^[a-z][a-z0-9-]*:`)
 
 // IsPeopleTarget reports whether a send target names people through an extension rather than an
-// agent: "#channel", "@person", or "scheme:…" such as "slack:C1/TS" or "linear:ENG-123".
+// agent: "#channel", "@person", or "scheme:…".
 func IsPeopleTarget(t string) bool {
 	return strings.HasPrefix(t, "#") || strings.HasPrefix(t, "@") || scheme.MatchString(t)
 }
 
-// SlackReadRequest pulls messages from a Slack conversation.
-type SlackReadRequest struct {
-	// Target is "#channel", "@person" (their DM with the app), a channel ID, or "slack:CHANNEL/TS" for a thread.
-	Target string `json:"target"`
-	Limit  int    `json:"limit,omitempty"`
-	// Oldest keeps messages after this Slack timestamp.
-	Oldest string `json:"oldest,omitempty"`
-}
-
-// SlackMessage is one message read from Slack.
-type SlackMessage struct {
-	TS       string `json:"ts"`
-	User     string `json:"user,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Bot      bool   `json:"bot,omitempty"`
-	Text     string `json:"text"`
-	ThreadTS string `json:"thread_ts,omitempty"`
-	Replies  int    `json:"replies,omitempty"`
-	// Ref is the message's thread as a send target, "slack:CHANNEL/TS".
-	Ref string `json:"ref"`
-}
-
-// SlackReadResult is what a Slack read returns, oldest message first.
-type SlackReadResult struct {
-	Channel  string         `json:"channel"`
-	Messages []SlackMessage `json:"messages"`
-}
-
 // SendResult is one target's outcome.
-type SendResult struct {
-	ID        string `json:"id"`
-	Delivered bool   `json:"delivered"`
-	Via       string `json:"via,omitempty"`
-	// TS is the Slack timestamp of the posted message, for a send to Slack.
-	TS string `json:"ts,omitempty"`
-	// At is when an agent's machine delivered the message, in Unix milliseconds by its clock. A machine
-	// that sets it answers "seen" calls, which say when the agent took the message in.
-	At    int64  `json:"at,omitempty"`
-	Error *Error `json:"error,omitempty"`
-}
+type SendResult = extension.SendResult
 
 // SendResponse is what `send` returns.
 type SendResponse struct {
@@ -215,22 +172,11 @@ type SentReport struct {
 }
 
 // Error is a command failure.
-type Error struct {
-	Code    string `json:"code"` // offline, not_found, ended, unsupported, timeout, ...
-	Message string `json:"message"`
-	// Approval comes with approval_required, when the caller asked for one (ApprovalAsk).
-	Approval *Approval `json:"approval,omitempty"`
-	// Mux and Pane come with a start_failed whose agent was opened but did not appear in time: where
-	// it was opened, so the server can tell who asked for it if it shows up later.
-	Mux  string `json:"mux,omitempty"`
-	Pane string `json:"pane,omitempty"`
-}
-
-func (e *Error) Error() string { return e.Message }
+type Error = extension.Error
 
 // Errorf builds an Error.
 func Errorf(code, format string, args ...any) *Error {
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+	return extension.Errorf(code, format, args...)
 }
 
 // Frame is one message on a daemon's connection to the server.
@@ -269,16 +215,8 @@ type LocalSend struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
-// Attachment is a file a person's message came with, as the extension that took the message names it: Source
-// is the extension, and Ref says to it alone which file, in which message, through which install. It is
-// not where the file is kept. Name, Type and Size are what the event said of it, for notes.
-type Attachment struct {
-	Source string `json:"source"`
-	Ref    string `json:"ref"`
-	Name   string `json:"name,omitempty"`
-	Type   string `json:"type,omitempty"`
-	Size   int64  `json:"size,omitempty"`
-}
+// Attachment is a file a person's message came with, as the extension that took the message names it.
+type Attachment = extension.Attachment
 
 // LocalSeen is the input of a "seen" call: whether an agent has taken in messages delivered to it, which
 // it has once they are in its transcript.

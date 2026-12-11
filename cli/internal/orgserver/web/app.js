@@ -105,14 +105,6 @@ const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).m
 const DOCS = "https://docs.contextdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
-// Each connection's mark and docs, beside what the server says of its state. The page lists them in this
-// order.
-const CONNECTIONS = {
-  Slack: { logo: "slack", docs: DOCS + "slack" },
-  Linear: { logo: "linear", docs: DOCS + "linear" },
-  GitHub: { logo: "github", docs: DOCS + "github" },
-};
-
 const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };
 
 // The Messages page lives in chat.js, which fills these in: render runs when the org is redrawn, page
@@ -1935,17 +1927,25 @@ const who = (name) => (name.includes("/") ? el("span", { class: "id" }, name) : 
 
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
-  "slack.connect": ["connect Slack", " to "], "slack.disconnect": ["disconnect Slack", " from "],
-  "github.connect": ["connect GitHub", " to "], "github.disconnect": ["disconnect GitHub", " from "],
-  "linear.connect": ["connect Linear", " to "], "linear.disconnect": ["disconnect Linear", " from "],
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],
   "agents.create": ["make a persistent agent", " for "], "agents.edit": ["change a persistent agent", " for "],
   "agents.remove": ["remove a persistent agent", " from "], "agents.start": ["start an agent on ", " in "],
+  "extension.add": ["add extension ", " to "], "extension.remove": ["remove extension ", " from "],
 };
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.
 function change(action, subject, where) {
-  const [words, to] = CHANGES[action] || [action + " ", " in "];
+  let pair = CHANGES[action];
+  if (!pair && action.endsWith(".connect")) {
+    const ext = action.slice(0, -".connect".length);
+    const title = ((state && state.integrations) || []).find((i) => i.name === ext)?.title || (ext.charAt(0).toUpperCase() + ext.slice(1));
+    pair = ["connect " + title, " to "];
+  } else if (!pair && action.endsWith(".disconnect")) {
+    const ext = action.slice(0, -".disconnect".length);
+    const title = ((state && state.integrations) || []).find((i) => i.name === ext)?.title || (ext.charAt(0).toUpperCase() + ext.slice(1));
+    pair = ["disconnect " + title, " from "];
+  }
+  const [words, to] = pair || [action + " ", " in "];
   const what = action === "mod.deploy" ? el("code", {}, subject) : subject;
   return [words, subject ? what : null, where && to ? to + where : null];
 }
@@ -2002,7 +2002,7 @@ function describe(e) {
   return [a, " ", e.event, " ", t];
 }
 
-// openConnection is the connection the address names (#connections/slack), else the first.
+// openConnection is the connection the address names (#connections/NAME), else the first.
 function openConnection(list) {
   const named = (location.hash.slice(1).split("/")[1] || "").split("=")[0];
   return list.find((i) => encodeURIComponent(i.name) === named) || list[0];
@@ -2010,25 +2010,25 @@ function openConnection(list) {
 
 // Fetch the live catalog only while a screen using it is open. Bind it to the
 // installation and org so switching either immediately discards the old names.
-let githubCatalog;
+let repoCatalog;
 function repositories(connection) {
-  if (!connection?.connected) {
-    githubCatalog = undefined;
+  if (!connection?.connected || !connection?.repos_endpoint) {
+    repoCatalog = undefined;
     return { repos: [], connected: false };
   }
-  const key = JSON.stringify([state.org, org, connection.since, connection.detail]);
-  if (githubCatalog?.key !== key) githubCatalog = { key, at: 0 };
-  const current = githubCatalog;
+  const key = JSON.stringify([state.org, org, connection.name, connection.since, connection.detail]);
+  if (repoCatalog?.key !== key) repoCatalog = { key, at: 0 };
+  const current = repoCatalog;
   if (!current.loading && Date.now() - current.at > 30000) {
     current.loading = true;
-    api("GET", inOrg("github/repos")).then(out => {
+    api("GET", inOrg(connection.repos_endpoint)).then(out => {
       Object.assign(current, out, { error: "" });
     }).catch(err => {
       current.error = err.message;
     }).finally(() => {
       current.loading = false;
       current.at = Date.now();
-      if (current !== githubCatalog || !state) return;
+      if (current !== repoCatalog || !state) return;
       if (page() === "connections") renderIntegrations();
       if (page() === "persistent") persistentHooks.redraw?.();
     });
@@ -2036,19 +2036,23 @@ function repositories(connection) {
   return current;
 }
 
+// connections are the org's connections in the order each asks for, then the rest as the server listed them.
+const connections = () => [...((state && state.integrations) || [])].sort((a, b) => (a.order || 1e9) - (b.order || 1e9));
+
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
-  // In the order above, with any this page does not know after them, as the server listed them.
-  const place = (i) => (Object.keys(CONNECTIONS).indexOf(i.title) + 1) || Infinity;
-  const list = [...state.integrations].sort((a, b) => place(a) - place(b));
+  const list = connections();
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
   const box = $("integrations");
-  if (!list.length) return;
+  // A server with no extension built in has none until an org adds one; one that left its own off for want
+  // of the key their tokens are sealed with says which setting turns them on.
+  if (!list.length && state.extensions_off) return fillEmpty("conn-empty", "off", el("h3", {}, "Connections Are Off"), el("p", {}, "Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on."));
+  if (!list.length) return fillEmpty("conn-empty", "none", el("h3", {}, "No Connections Yet"), el("div", { class: "copies" }, copyRow("cdrop extension add URL")));
   const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
-  const catalog = at.name === "github" && page() === "connections" ? repositories(at) : null;
+  const catalog = at.repos_endpoint && page() === "connections" ? repositories(at) : null;
   const key = JSON.stringify([list, state.role, at.name, catalog?.repos, catalog?.error]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
@@ -2063,10 +2067,9 @@ function renderIntegrations() {
   box.replaceChildren(picks, connection(at, owner, catalog));
 }
 
-// connMark is a connection's mark: the product's logo.
+// connMark is a connection's mark: the icon named by the extension's summary.
 function connMark(i) {
-  const known = CONNECTIONS[i.title] || {};
-  return known.logo ? icon(known.logo, "conn-logo") : null;
+  return i.icon ? icon(i.icon, "conn-logo") : null;
 }
 
 const connState = (i) => (i.connected ? "Connected" : "Not Connected");
@@ -2084,8 +2087,8 @@ function connLine(i) {
   return ["Connected", ...named].join(" · ");
 }
 
-// answersPicker is where an owner picks which of the org's agents answers what people say to the org's own
-// Slack app, when no other agent is waiting on them: one agent, or nobody.
+// answersPicker is where an owner picks which of the org's agents answers what people say to the org's
+// messaging app, when no other agent is waiting on them: one agent, or nobody.
 function answersPicker(i) {
   const app = ((i.facts || []).find((f) => f.label === "App") || {}).value || i.title;
   const select = el("select", { "aria-label": "Who answers @" + app });
@@ -2127,18 +2130,18 @@ function answersPicker(i) {
 // connection is one connection's controls: what the person looking can change or do there, and nothing
 // to read but its status.
 function connection(i, owner, catalog) {
-  const known = CONNECTIONS[i.title] || {};
+  const docsURL = i.docs ? (/^https?:\/\//.test(i.docs) ? i.docs : DOCS + i.docs) : "";
   const out = (href, text) => el("a", { class: "btn outline sm", href, target: "_blank", rel: "noopener noreferrer" }, text, icon("out"));
   const block = (label, ...nodes) => el("div", { class: "conn-block" }, label ? el("h3", { class: "conn-label" }, label) : null, ...nodes);
   // An owner signed in changes the icon of the org's own app here; the page beside it is for the rest.
   const iconError = el("div", { class: "notice error icon-error", role: "alert", hidden: "" });
   const changeIcon = owner && me && me.user && i.icon_app ? iconButton(i.name, i.icon_app, i.link, i.title, iconError) : null;
-  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.name === "github" ? "Install GitHub App" : i.connected ? "Install App" : "Connect " + i.title) : null;
+  const connect = oneClick(i) ? el("button", { type: "button", class: "btn primary sm", onclick: () => connectIntegration(i, connect) }, i.connect_label || (i.connected ? "Install App" : "Connect " + i.title)) : null;
   const top = el("div", { class: "conn-top" },
     connMark(i) ? el("span", { class: "conn-mark" }, connMark(i)) : null,
     el("div", { class: "conn-name" }, el("h2", {}, i.title), status(i.connected ? "online" : "offline", connLine(i))),
     el("div", { class: "conn-acts" },
-      known.docs ? out(known.docs, "Docs") : null,
+      docsURL ? out(docsURL, "Docs") : null,
       changeIcon,
       i.link ? out(i.link, i.link_text || "Open") : null,
       i.connected ? null : connect));
@@ -2147,7 +2150,8 @@ function connection(i, owner, catalog) {
   // The command is for whoever has no button for it: it asks an owner where the person isn't one.
   const command = i.setup && !connect && !form ? copyRow(i.setup) : null;
   if (!i.connected) {
-    const setup = form && i.name === "github" ? el("details", { class: "conn-block" }, el("summary", {}, "Use a Fine-Grained Token Instead"), form) : form;
+    // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
+    const setup = form && i.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, i.form_title), form) : form;
     return el("div", { class: "conn-open" }, top, iconError, setup, command ? block("Connect From a Terminal", command) : null);
   }
   // Connected, with something still to do: the server's sentence says what.
@@ -2156,13 +2160,13 @@ function connection(i, owner, catalog) {
     catalog ? block("Repositories", catalog.error ? el("p", {role:"alert"}, catalog.error)
       : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
       : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
-    i.name === "slack" && owner ? answersPicker(i) : null,
+    i.front_picker && owner ? answersPicker(i) : null,
     form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
     owner ? el("div", { class: "conn-off" },
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
 }
 
-// ICON_SIDES are how large an app's icon is sent: Slack takes 512 to 2000 pixels a side.
+// ICON_SIDES are how large an app's icon is sent.
 const ICON_SIDES = { min: 512, max: 1024 };
 
 // iconButton is an owner's Change Icon for one of the org's apps, by its ID, at the connection named kind
@@ -2182,7 +2186,7 @@ function iconButton(kind, app, link, where, error) {
 }
 
 // changeIcon has the person pick and crop a picture from button, and sends it as the app's icon; done is
-// given the picture once it is. Slack refusing shows in error, with a link to change it on the app's page
+// given the picture once it is. Provider refusals show in error, with a link to change it on the app's page
 // instead.
 function changeIcon(button, kind, app, link, where, error, done) {
   const path = inOrg("connections/" + encodeURIComponent(kind) + "/apps/" + encodeURIComponent(app) + "/icon");
@@ -2208,8 +2212,7 @@ function changeIcon(button, kind, app, link, where, error, done) {
 const canSetUp = (i) => !!(i.form && i.form.length) && !!state && state.role === "owner" && !!(me && me.user);
 
 // setupForm is the form an owner fills in to set a connection up from here, where the server asks for
-// more than a click: for Slack, a name for the org's app and its configuration token. Set up, it is
-// connected the way any is, so sending the form goes straight on to the provider's approval.
+// more than a click. Set up, it either refreshes or goes straight on to the provider's approval.
 function setupForm(i) {
   // Where what it asks for comes from is behind a "?" on the secret's label, with the page that makes it.
   const secret = i.form.find((f) => f.secret);
@@ -2240,7 +2243,7 @@ function setupForm(i) {
         error.hidden = false;
         return;
       }
-      if (i.name === "github") { form.reset(); await refresh(); }
+      if (i.form_refreshes) { form.reset(); await refresh(); }
       else await connectIntegration(i, go);
     });
   } },
@@ -2955,15 +2958,14 @@ const CAPABILITIES = [
   { icon: "eye", title: "Read Any Agent", command: "cdrop read TARGET" },
   { icon: "file", title: "Send Files", command: "cdrop send TARGET \"…\" --file PATH" },
   { icon: "play", title: "Start Agents", command: "cdrop start claude --in tmux" },
-  { icon: "hash", title: "Reach Your Team", command: () => slackCommand() },
+  { icon: "hash", title: "Reach Your Team", command: () => teamCommand() },
   { icon: "terminal", title: "Add Commands", command: "cdrop deploy FILE", mods: true },
 ];
 
-// slackCommand is how the org reaches its team on Slack: the command that connects it, as the server
-// says it, and once connected the one that posts.
-function slackCommand() {
-  const slack = (state.integrations || []).find((i) => i.name === "slack") || {};
-  return slack.connected ? "cdrop reply '#channel' \"…\"" : slack.setup || "cdrop slack setup";
+// teamCommand is how the org reaches its team through a connected extension.
+function teamCommand() {
+  const conn = (state.integrations || []).find((i) => i.front_picker) || (state.integrations || [])[0] || {};
+  return conn.connected ? "cdrop reply '#channel' \"…\"" : conn.setup || "cdrop extension list";
 }
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.

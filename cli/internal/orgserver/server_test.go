@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -51,6 +51,12 @@ func (f *fakeMachine) takeIn(session, text string) {
 		f.taken = map[string][]string{}
 	}
 	f.taken[session] = append(f.taken[session], text)
+}
+
+func (f *fakeMachine) sentCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sent)
 }
 
 func (f *fakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
@@ -182,19 +188,19 @@ func testDatabase(t *testing.T) string {
 	return u.String()
 }
 
-func newOrg(t *testing.T, exts ...extensions.Extension) *org {
+func newOrg(t *testing.T, exts ...extension.Extension) *org {
 	t.Helper()
 	return newOrgOn(t, testStore(t), exts...)
 }
 
 // newOrgOn serves an org from a store, which another server may share.
-func newOrgOn(t *testing.T, store *Store, exts ...extensions.Extension) *org {
+func newOrgOn(t *testing.T, store *Store, exts ...extension.Extension) *org {
 	t.Helper()
 	return builtOn(t, store, "", exts...)
 }
 
 // builtOn is newOrgOn for a server of a named build, as a deploy starts beside the ones it replaces.
-func builtOn(t *testing.T, store *Store, build string, exts ...extensions.Extension) *org {
+func builtOn(t *testing.T, store *Store, build string, exts ...extension.Extension) *org {
 	t.Helper()
 	s := New(store, "admin-secret", nil)
 	s.Build = build
@@ -506,5 +512,32 @@ func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
 	}
 	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: pool.StartOptions{Timeout: &hour}}); code(err) != "bad_request" {
 		t.Fatalf("start with an hour to appear: %v", err)
+	}
+}
+
+func TestSnapshotCopiesTheDatabaseWhenItChanged(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.CreateOrg("acme"); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "copy.db")
+	if wrote, err := store.Snapshot(out, false); err != nil || !wrote {
+		t.Fatalf("first snapshot: %v %v", wrote, err)
+	}
+	if wrote, _ := store.Snapshot(out, false); wrote {
+		t.Fatal("snapshot with nothing changed")
+	}
+	copyStore, err := OpenStore(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyStore.Close()
+	if !copyStore.HasOrg("acme") {
+		t.Fatal("the copy lost the org")
 	}
 }

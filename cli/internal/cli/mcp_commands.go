@@ -115,16 +115,21 @@ func machineRows(self string, list []pool.MachineInfo) []map[string]any {
 	return rows
 }
 
-// callable is the mods an agent can call as tools: all but one named like a built-in tool, which wins.
-func callable(list []mods.Summary) []mods.Summary {
-	return slices.DeleteFunc(slices.Clone(list), func(m mods.Summary) bool { return slices.Contains(builtinNames(), m.Name) })
+// callable is the mods an agent can call as tools: all but one named like a built-in or extension tool, which wins.
+func callable(list []mods.Summary, extraTaken []string) []mods.Summary {
+	taken := append(builtinNames(), extraTaken...)
+	return slices.DeleteFunc(slices.Clone(list), func(m mods.Summary) bool { return slices.Contains(taken, m.Name) })
 }
 
 // modRows is the org's mods as the mods tool gives them.
 func modRows(list []mods.Summary) []map[string]any {
 	rows := make([]map[string]any, len(list))
 	for i, m := range list {
-		rows[i] = map[string]any{"name": m.Name, "author": m.Author, "can": append([]string{}, m.Can...), "description": m.Description}
+		row := map[string]any{"name": m.Name, "author": m.Author, "can": append([]string{}, m.Can...), "description": m.Description}
+		if len(m.Requires) > 0 {
+			row["requires"] = m.Requires
+		}
+		rows[i] = row
 	}
 	return rows
 }
@@ -151,7 +156,7 @@ func modFacts(m mods.Summary) string {
 func (s *mcpServer) sawMods(list []mods.Summary) {
 	s.modsMu.Lock()
 	defer s.modsMu.Unlock()
-	s.modsNow = callable(list)
+	s.modsNow = callable(list, nil)
 }
 
 // listedMods records the mods a tools/list answer gave the harness (none, when they could not be
@@ -163,9 +168,9 @@ func (s *mcpServer) listedMods(list []mods.Summary, err error) {
 	s.modsMu.Lock()
 	defer s.modsMu.Unlock()
 	if s.modsTold == nil {
-		s.modsTold = modsByName(callable(list))
+		s.modsTold = modsByName(callable(list, nil))
 		if err == nil {
-			s.modsNow = callable(list)
+			s.modsNow = callable(list, nil)
 		}
 	}
 }

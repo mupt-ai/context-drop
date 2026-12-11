@@ -9,12 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -30,9 +29,9 @@ type tool struct {
 	Turn string `json:"turn,omitempty"`
 }
 
-func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extension.Caller) {
 	if !pool.IsAgentMachine(c.Machine) {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
+		extension.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
 		return
 	}
 	ch, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
@@ -40,23 +39,23 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		err = errNoAgent
 	}
 	if err != nil {
-		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		extension.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
 	var in tool
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	if len(in.Args) == 0 || string(in.Args) == "null" {
 		in.Args = json.RawMessage("{}")
 	}
-	if !ch.has(in.Tool) {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
+	if !e.agentHas(r.Context(), c.Org, ch, in.Tool) {
+		extension.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
 	// An app's message gives the persistent agent only what its key was given (see api.go).
 	if why := ch.mayCallNow(in.Tool, in.Turn); why != "" {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", why)
+		extension.WriteError(w, http.StatusForbidden, "forbidden", why)
 		return
 	}
 	// A tool may wait on a machine for longer than the server gives a request to answer: an ask, a
@@ -64,42 +63,24 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(e.host.ToolWait()))
 	text, err := e.call(r.Context(), r.Header.Get("Authorization"), c.Org, ch, in)
 	if err != nil {
-		extensions.WriteError(w, http.StatusUnprocessableEntity, "tool", err.Error())
+		extension.WriteError(w, http.StatusUnprocessableEntity, "tool", err.Error())
 		return
 	}
-	extensions.WriteJSON(w, http.StatusOK, map[string]string{"text": text})
+	extension.WriteJSON(w, http.StatusOK, map[string]string{"text": text})
 }
 
 // call runs one tool call for a persistent agent. auth is the persistent agent's own credential, for the calls it makes to the
 // server as the persistent agent.
 func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool) (string, error) {
-	if strings.HasPrefix(in.Tool, "github_") {
-		var res json.RawMessage
-		if err := e.server(ctx, auth, org, "github/"+strings.TrimPrefix(in.Tool, "github_"), in.Args, &res); err != nil {
-			return "", err
-		}
-		return pretty(res), nil
-	}
 	var a struct {
 		ID       string          `json:"id"`
 		Text     string          `json:"text"`
 		Question string          `json:"question"`
-		To       string          `json:"to"`
-		Thread   string          `json:"thread"`
-		Channel  string          `json:"channel"`
-		Limit    int             `json:"limit"`
-		Issue    string          `json:"issue"`
 		Name     string          `json:"name"`
 		Input    json.RawMessage `json:"input"`
-		Command  string          `json:"command"`
-		Timeout  int             `json:"timeout_seconds"`
-		Cwd      string          `json:"cwd"`
-		Path     string          `json:"path"`
-		Content  string          `json:"content"`
 	}
-	if err := json.Unmarshal(in.Args, &a); err != nil {
-		return "", fmt.Errorf("the arguments are not what %s takes: %v", in.Tool, err)
-	}
+	// Core tools decode into a; extension tools pass raw in.Args straight through the registry.
+	_ = json.Unmarshal(in.Args, &a)
 	server := func(path string, body, out any) error { return e.server(ctx, auth, org, path, body, out) }
 	// What it sends names it by its session; the server puts its machine in front.
 	me := ch.session(org)
@@ -126,38 +107,6 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 			return "", err
 		}
 		return "Delivered to " + id + ". What it sends back comes to you as a message.", nil
-	case "message_slack":
-		target, err := slackTarget(a.To, a.Thread)
-		if err != nil {
-			return "", err
-		}
-		var res pool.SendResponse
-		if err := server("send", map[string]any{"to": target, "text": a.Text, "agent": me}, &res); err != nil {
-			return "", err
-		}
-		return sent(res)
-	case "read_slack":
-		target, err := slackTarget(a.Channel, a.Thread)
-		if err != nil {
-			return "", err
-		}
-		var res pool.SlackReadResult
-		if err := server("slack/read", map[string]any{"target": target, "limit": max(a.Limit, 0)}, &res); err != nil {
-			return "", err
-		}
-		return slackLines(res), nil
-	case "message_linear":
-		var res pool.SendResponse
-		if err := server("send", map[string]any{"to": "linear:" + strings.TrimPrefix(strings.TrimSpace(a.Issue), "linear:"), "text": a.Text, "agent": me}, &res); err != nil {
-			return "", err
-		}
-		return sent(res)
-	case "read_linear":
-		var res json.RawMessage
-		if err := server("linear/read", map[string]any{"target": "linear:" + strings.TrimPrefix(strings.TrimSpace(a.Issue), "linear:"), "limit": a.Limit}, &res); err != nil {
-			return "", err
-		}
-		return pretty(res), nil
 	case appTool:
 		return e.appReply(org, ch, a.Text)
 	case "list_mods":
@@ -179,6 +128,13 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 	case "bash", "read", "write", "edit":
 		// These run on the persistent agent's computer, which the worker reaches itself (worker.go).
 		return "", errors.New("your computer is not reached through the server")
+	default:
+		if e.host != nil {
+			caller := extension.NewCaller(org, Machine(ch.Name), "", nil)
+			caller.OriginHost = hostOf(auth)
+			caller.ReplyTo = ch.id(org)
+			return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
+		}
 	}
 	return "", fmt.Errorf("no tool named %s", in.Tool)
 }
@@ -206,9 +162,9 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, te
 
 // toolCaller is a persistent agent as the org's tools know it: the machines it was given, whom it speaks for, and
 // whether it messages agents.
-func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
+func (e *Ext) toolCaller(org string, ch persistent) extension.ToolCaller {
 	send := ch.has("message_agent")
-	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", ByName: ch.Session == ""}
+	tc := extension.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", ByName: ch.Session == ""}
 	if send {
 		tc.Access = "send"
 	}
@@ -265,76 +221,6 @@ func (e *Ext) server(ctx context.Context, auth, org, path string, body, out any)
 		return json.Unmarshal(data, out)
 	}
 	return nil
-}
-
-var (
-	slackChannel = regexp.MustCompile(`^[CGD][A-Z0-9]{6,}$`)
-	slackUser    = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
-	slackRef     = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
-)
-
-// slackTarget turns what message_slack and read_slack are given into a send target.
-func slackTarget(to, thread string) (string, error) {
-	to, thread = strings.TrimSpace(to), strings.TrimSpace(thread)
-	switch {
-	case strings.HasPrefix(to, "slack:"):
-		return to, nil
-	case slackChannel.MatchString(to) && thread != "":
-		return "slack:" + to + "/" + thread, nil
-	case slackChannel.MatchString(to):
-		return "slack:" + to, nil
-	case thread != "":
-		return "", fmt.Errorf("a thread needs the channel's ID (like C0123ABCD or D0123ABCD), not %s", to)
-	case slackUser.MatchString(to):
-		return "@" + to, nil
-	case strings.HasPrefix(to, "#"), strings.HasPrefix(to, "@"):
-		return to, nil
-	}
-	return "", fmt.Errorf("%s is not a Slack channel ID, user ID, #channel, or @person", to)
-}
-
-// sent says where a message went, so the next one can go to the same conversation.
-func sent(res pool.SendResponse) (string, error) {
-	if len(res.Results) == 0 {
-		return "sent", nil
-	}
-	r := res.Results[0]
-	if r.Error != nil {
-		return "", errors.New(r.Error.Message)
-	}
-	if m := slackRef.FindStringSubmatch(r.ID); m != nil {
-		if strings.HasPrefix(m[1], "D") && m[2] != "" && m[2] == r.TS {
-			// A post at the top of a DM: the next one goes there too, not into a thread under this one.
-			return "sent to channel " + m[1] + ", at the top of the DM", nil
-		}
-		if m[2] != "" {
-			return "sent to channel " + m[1] + ", thread " + m[2], nil
-		}
-		return "sent to channel " + m[1], nil
-	}
-	return "sent to " + r.ID, nil
-}
-
-func slackLines(res pool.SlackReadResult) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "channel %s\n", res.Channel)
-	if len(res.Messages) == 0 {
-		b.WriteString("\n(no messages)")
-	}
-	for _, m := range res.Messages {
-		who := firstOf(m.Name, m.User, "someone")
-		if m.Bot {
-			who = firstOf(m.Name, "app") + " (app)"
-		} else if m.User != "" {
-			who += " (" + m.User + ")"
-		}
-		replies := ""
-		if m.Replies > 0 {
-			replies = fmt.Sprintf(" [%d replies in thread %s]", m.Replies, firstOf(m.ThreadTS, m.TS))
-		}
-		fmt.Fprintf(&b, "\nts %s · %s%s\n%s\n", m.TS, who, replies, m.Text)
-	}
-	return clip(b.String())
 }
 
 // budget is what one tool result may hold; a transcript or a channel can be far longer. The end is kept,

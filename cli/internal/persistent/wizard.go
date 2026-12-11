@@ -11,13 +11,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // The pages `cdrop agent create` and `cdrop agent edit` ask with when a person runs them at a terminal and
-// leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, an E2B key for its
-// computer where the server has no account, and how people reach it on Slack.
+// leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, and an E2B key for its
+// computer where the server has no account.
 // Each is a list to choose from, so nobody needs to know a flag or a model's ID. Flags still say all of it
 // for a script, and a command given flags asks nothing.
 
@@ -33,7 +33,7 @@ func given(what string) func(string) error {
 // askModel asks which model a persistent agent thinks with, and for the key it takes. It returns the model
 // and key to send: both empty for the server's own model, or to keep what the agent has. was is the
 // agent being changed, nil for a new one.
-func askModel(w extensions.Wizard, serverModel bool, was *Status) (model Model, key, summary string, err error) {
+func askModel(w clikit.Wizard, serverModel bool, was *Status) (model Model, key, summary string, err error) {
 	const (
 		keep = iota
 		server
@@ -130,7 +130,7 @@ func askModel(w extensions.Wizard, serverModel bool, was *Status) (model Model, 
 
 // askRouter asks which Dari router an agent thinks with, by its endpoint, and for the key to it. A router
 // picks the model itself, so no model is asked for.
-func askRouter(w extensions.Wizard, was *Status) (Model, string, string, error) {
+func askRouter(w clikit.Wizard, was *Status) (Model, string, string, error) {
 	var i int
 	base, err := w.Ask("Which Router?", "Its endpoint, from the dashboard or `dari router get`. Leave it empty for your account's default router.", "", func(v string) error {
 		if v = strings.TrimSpace(v); v == "" {
@@ -159,7 +159,7 @@ func askRouter(w extensions.Wizard, was *Status) (Model, string, string, error) 
 
 // settled says in the checklist what some pages came to, in place of their own lines: a few words under a
 // label, where each page would leave its question and its answer.
-func settled(w extensions.Wizard, label, value string, pages ...string) {
+func settled(w clikit.Wizard, label, value string, pages ...string) {
 	w.Forget(pages...)
 	w.Done(label, value)
 }
@@ -176,7 +176,7 @@ func reaches(machines []string) string {
 }
 
 // askMachines asks which machines' agents it reads and messages.
-func askMachines(ctx context.Context, w extensions.Wizard, c pool.Client, personal bool) ([]string, error) {
+func askMachines(ctx context.Context, w clikit.Wizard, c pool.Client, personal bool) ([]string, error) {
 	// Only a personal agent has machines of its own; the org's is given every machine, or named ones.
 	options, answers, def := []string{"Every machine in the org"}, [][]string{{All}}, 0
 	if personal {
@@ -223,7 +223,7 @@ const (
 
 // askE2B asks for the E2B key its computer runs with. Every persistent agent has a computer, so there is no
 // asking whether.
-func askE2B(w extensions.Wizard, desc string) (string, error) {
+func askE2B(w clikit.Wizard, desc string) (string, error) {
 	key, err := w.Secret("E2B API Key", desc, given("a key"))
 	return strings.TrimSpace(key), err
 }
@@ -234,15 +234,25 @@ func needsComputer(err error) bool {
 	return errors.As(err, &perr) && perr.Code == "e2b_required"
 }
 
+// openLink opens a browser URL; tests replace it so nothing opens a real browser.
+var openLink = clikit.OpenBrowser
+
+func approval(say func(...string)) func(string, pool.Approval) {
+	return func(_ string, a pool.Approval) {
+		say("An owner has to approve this. The page is open in your browser, or open it yourself:", "  "+a.URL, "It shows the code "+a.Code+".")
+		_ = openLink(a.URL)
+	}
+}
+
 // send makes or changes the agent under a spinner. A change that waits for an owner says where they
 // approve it, on the page, in place of printing over it.
-func send(w extensions.Wizard, c pool.Client, title, path string, in Settings) (Status, error) {
+func send(w clikit.Wizard, c pool.Client, title, path string, in Settings) (Status, error) {
 	var st Status
 	err := w.Work(title, func(ctx context.Context, say func(...string)) error {
 		c.AskOwner = approval(say)
 		return c.Post(ctx, path, in, &st)
 	})
-	if errors.Is(err, extensions.ErrAborted) {
+	if errors.Is(err, clikit.ErrAborted) {
 		err = errLeft
 	}
 	return st, err
@@ -255,7 +265,7 @@ var errLeft = errors.New("you left before the server answered; `cdrop agent list
 // pages take the first one's out of the checklist, which would otherwise name a provider and a key that
 // were not used.
 type modelPages struct {
-	w           extensions.Wizard
+	w           clikit.Wizard
 	serverModel bool
 	was         *Status
 }
@@ -273,7 +283,7 @@ func (m *modelPages) ask() (Model, string, error) {
 
 // recorder is a wizard that remembers the titles of what it asked.
 type recorder struct {
-	extensions.Wizard
+	clikit.Wizard
 	titles []string
 }
 
@@ -313,7 +323,7 @@ func modelFailed(err error) bool {
 }
 
 // wizardFor opens the wizard for a command, or returns nil where there is no terminal for one.
-func wizardFor(env extensions.CLI, cmd *cobra.Command) extensions.Wizard {
+func wizardFor(env clikit.CLI, cmd *cobra.Command) clikit.Wizard {
 	if env.Wizard == nil {
 		return nil
 	}
@@ -323,7 +333,7 @@ func wizardFor(env extensions.CLI, cmd *cobra.Command) extensions.Wizard {
 // sendAsking sends in, and asks for what the server says is missing or wrong before sending again: an E2B
 // key for its computer, a model where the server has none, or another model where the one picked was
 // refused.
-func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Settings, model *modelPages) (Status, error) {
+func sendAsking(w clikit.Wizard, c pool.Client, title, path string, in Settings, model *modelPages) (Status, error) {
 	const failed = "That Model Did Not Work"
 	for {
 		st, err := send(w, c, title, path, in)
@@ -335,7 +345,7 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 			if in.E2BKey != "" {
 				const refused = "That E2B Key Did Not Work"
 				if i, cerr := w.Choose(refused, why(err), []string{"Try another", "Cancel"}, 0); cerr != nil || i == 1 {
-					return st, extensions.ErrAborted
+					return st, clikit.ErrAborted
 				}
 				w.Forget(refused)
 			}
@@ -348,7 +358,7 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 			return st, err
 		case perr.Code != "key_required":
 			if i, cerr := w.Choose(failed, why(err), []string{"Choose another", "Cancel"}, 0); cerr != nil || i == 1 {
-				return st, extensions.ErrAborted
+				return st, clikit.ErrAborted
 			}
 			w.Forget(failed)
 		}
@@ -358,9 +368,9 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 	}
 }
 
-// createWizard asks for everything a new persistent agent needs that was not said, makes it, and with
-// slack, sets up how people reach it there. in holds the settings the command's flags gave.
-func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c pool.Client, in Settings, askPersonal, slack, startHere bool) (Status, error) {
+// createWizard asks for everything a new persistent agent needs that was not said and makes it.
+// in holds the settings the command's flags gave.
+func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Client, in Settings, askPersonal, startHere, noOpen bool) (Status, error) {
 	// starts is set where the person, on its page or by --start-here, lets it start agents on this machine.
 	// starts are the folders it may start agents in on this machine, where the person, on its pages or
 	// by --start-here, lets it.
@@ -386,21 +396,29 @@ func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c
 		return st, err
 	}
 	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop agent list`.", st.Name, st.Agent))
+	for _, a := range st.Apps {
+		if a.InstallURL == "" {
+			continue
+		}
+		where := firstOf(a.Title, a.Kind)
+		if !noOpen && openLink(a.InstallURL) == nil {
+			w.Note(fmt.Sprintf("\nApprove %s on %s (opened in your browser):\n  %s", a.Name, where, a.InstallURL))
+		} else {
+			w.Note(fmt.Sprintf("\nApprove %s on %s:\n  %s", a.Name, where, a.InstallURL))
+		}
+	}
 	if starts != nil {
 		// The agent is made first: a machine lets in only one there is.
 		if _, err := h.let(st, starts); err != nil {
 			w.Note(fmt.Sprintf("\n%s does not let it start agents yet: %v\nLet it with:\n  cdrop agent start-here %s", c.Machine, err, st.Name))
 		}
 	}
-	if slack {
-		slackPages(cmd.Context(), w, c, st.Name)
-	}
 	return st, nil
 }
 
 // makeWithWizard asks for what in lacks and makes the agent. more, where not nil, asks whatever else
 // the command wants to know once the agent's name and machines are settled, before it is made.
-func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in Settings, askPersonal bool, more func(Settings) error) (Status, error) {
+func makeWithWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, in Settings, askPersonal bool, more func(Settings) error) (Status, error) {
 	ctx := cmd.Context()
 	var l List
 	if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {
@@ -412,7 +430,7 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 		if len(l.Agents) == 0 {
 			def = "ops"
 		}
-		if in.Name, err = w.Ask("Name It", "A short name, like ops. People see it on Slack and in `cdrop list`.", def, func(v string) error {
+		if in.Name, err = w.Ask("Name It", "A short name, like ops. People see it in `cdrop list` and the console.", def, func(v string) error {
 			v = strings.TrimSpace(v)
 			if !persistentName.MatchString(v) {
 				return errors.New("lowercase letters, digits, and dashes, starting with a letter or digit")
@@ -483,7 +501,7 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 }
 
 // editWizard asks what to change about a persistent agent, and changes it.
-func editWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, name string) (Status, error) {
+func editWizard(cmd *cobra.Command, w clikit.Wizard, c pool.Client, name string) (Status, error) {
 	ctx := cmd.Context()
 	var l List
 	if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {

@@ -10,8 +10,7 @@ import (
 // and agents often run with every permission, so each machine chooses. The daemon decides, on the machine, so nobody else
 // in the org can change it.
 const (
-	// AcceptOrg accepts messages from anyone in the org: every machine, mods, and people replying on
-	// Slack or Linear.
+	// AcceptOrg accepts messages from anyone in the org: every machine, mods, and people via extensions.
 	AcceptOrg = "org"
 	// AcceptMine accepts messages only from this machine, the machines added by the person who added
 	// it, and that person's own personal agents. A machine nobody added accepts only its own.
@@ -30,7 +29,7 @@ const AcceptHeader = "X-Context-Drop-Accept"
 // Origin is where a message comes from, as the server vouches for it: the server takes the sending
 // machine from its credential, so no machine can claim to be another.
 type Origin struct {
-	// Machine is the machine that sent it; empty when a person on Slack or Linear, or a mod, did.
+	// Machine is the machine that sent it; empty when a person via an extension, or a mod, did.
 	Machine string `json:"machine,omitempty"`
 	// Person names the person whose personal agent sent it, signed in to the org as them.
 	Person string `json:"person,omitempty"`

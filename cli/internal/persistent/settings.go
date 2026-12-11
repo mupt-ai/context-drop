@@ -15,8 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/github"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -62,7 +61,7 @@ var persistentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 const None = "none"
 
 func bad(w http.ResponseWriter, format string, args ...any) {
-	extensions.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf(format, args...))
+	extension.WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf(format, args...))
 }
 
 // binding is what an owner's approval of a change is for: the settings, with keys as hashes.
@@ -128,7 +127,7 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		default:
 			names := make([]string, 0, len(in.Repos))
 			for _, raw := range in.Repos {
-				n, err := github.RepoName(raw)
+				n, err := e.normalizeRepo(raw)
 				if err != nil {
 					return err
 				}
@@ -145,16 +144,24 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		case slices.Contains(in.Channels, All):
 			c.Channels, c.ChannelNames = []string{All}, []string{"all"}
 		default:
-			c.Channels, c.ChannelNames = slices.Clone(in.Channels), slices.Clone(in.ChannelNames)
-			if len(c.ChannelNames) != len(c.Channels) {
-				c.ChannelNames = slices.Clone(in.Channels)
+			if len(in.ChannelNames) == 0 && e.host != nil && slices.ContainsFunc(in.Channels, func(s string) bool { return strings.HasPrefix(s, "#") }) {
+				ids, err := e.host.Places(context.Background(), "", org, in.Channels)
+				if err != nil {
+					return err
+				}
+				c.Channels, c.ChannelNames = ids, slices.Clone(in.Channels)
+			} else {
+				c.Channels, c.ChannelNames = slices.Clone(in.Channels), slices.Clone(in.ChannelNames)
+				if len(c.ChannelNames) != len(c.Channels) {
+					c.ChannelNames = slices.Clone(in.Channels)
+				}
 			}
 		}
 	}
-	if unknown := checkTools(append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
-		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(Tools, ", "))
+	if unknown := e.checkTools(context.Background(), org, append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
+		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(e.allTools(context.Background(), org), ", "))
 	}
-	c.applyToolChanges(in)
+	applyToolChanges(c, in, e.defaultDeniedTools(context.Background(), org))
 	if in.Prompt != nil {
 		p := strings.TrimSpace(*in.Prompt)
 		if n := utf8.RuneCountInString(p); n > MaxPrompt {
@@ -191,10 +198,10 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 	return nil
 }
 
-func (c *persistent) applyToolChanges(in Settings) {
+func applyToolChanges(c *persistent, in Settings, defDenied map[string]bool) {
 	c.EnabledWrites = slices.Clone(c.EnabledWrites)
 	for _, t := range in.Allow {
-		if githubWrite(t) && !slices.Contains(c.EnabledWrites, t) {
+		if defDenied[t] && !slices.Contains(c.EnabledWrites, t) {
 			c.EnabledWrites = append(c.EnabledWrites, t)
 		}
 	}
@@ -203,7 +210,7 @@ func (c *persistent) applyToolChanges(in Settings) {
 	c.Denied = slices.Clone(c.Denied)
 	c.Denied = slices.DeleteFunc(c.Denied, func(t string) bool { return slices.Contains(in.Allow, t) })
 	for _, t := range in.Deny {
-		if !githubWrite(t) && !slices.Contains(c.Denied, t) {
+		if !defDenied[t] && !slices.Contains(c.Denied, t) {
 			c.Denied = append(c.Denied, t)
 		}
 	}
@@ -224,17 +231,17 @@ func (e *Ext) computerKeyWorks(w http.ResponseWriter, r *http.Request, in Settin
 	switch refused, err := e.checkComputer(r.Context(), key); {
 	case err != nil:
 		// The worker did not answer: nothing is known of the key, so no other is asked for.
-		extensions.WriteError(w, http.StatusBadGateway, "failed", fmt.Sprintf("could not try the E2B key: %v", err))
+		extension.WriteError(w, http.StatusBadGateway, "failed", fmt.Sprintf("could not try the E2B key: %v", err))
 		return false
 	case refused != "":
-		extensions.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: "+refused)
+		extension.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: "+refused)
 		return false
 	}
 	return true
 }
 
 func noWorker(w http.ResponseWriter) {
-	extensions.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run persistent agents; set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
+	extension.WriteError(w, http.StatusServiceUnavailable, "no_worker", "this server has no worker to run persistent agents; set CONTEXT_DROP_AGENTS_WORKER to the address of one (see agents-worker)")
 }
 
 // errNeedsComputer is a persistent agent with no E2B account to have its computer in.
@@ -244,7 +251,7 @@ var errNeedsComputer = errors.New("a persistent agent has a computer of its own,
 // its own, so a person at a terminal is asked for the key.
 func refused(w http.ResponseWriter, err error) {
 	if errors.Is(err, errNeedsComputer) {
-		extensions.WriteError(w, http.StatusBadRequest, "e2b_required", err.Error())
+		extension.WriteError(w, http.StatusBadRequest, "e2b_required", err.Error())
 		return
 	}
 	bad(w, "%v", err)
@@ -275,14 +282,14 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 		return was.Model, wasKey, true
 	case key == "" && wasKey != "":
 		if key, err = e.host.Unseal(wasKey); err != nil {
-			extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 			return Model{}, "", false
 		}
 	case key == "" && named:
 		bad(w, "choosing a model takes a key of your own for it: add --key")
 		return Model{}, "", false
 	case key == "":
-		extensions.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key")
+		extension.WriteError(w, http.StatusBadRequest, "key_required", "this server has no model of its own for persistent agents, so you bring one: give a key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari with --key")
 		return Model{}, "", false
 	}
 	if !named && was.Provider != dariLink {
@@ -299,12 +306,12 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 	if err := e.check(r.Context(), model, key); err != nil {
-		extensions.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
+		extension.WriteError(w, http.StatusBadGateway, "model", fmt.Sprintf("%s did not answer as %s: %v", model.Provider, model.Model, err))
 		return Model{}, "", false
 	}
 	sealed, err := e.host.Seal(key)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return Model{}, "", false
 	}
 	return model, sealed, true
@@ -327,7 +334,7 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 	case model.Model != "" && model.Model != was.Model.Model && connected:
 		g, err := e.linkRefresh(r.Context(), org, was)
 		if err != nil {
-			extensions.WriteError(w, http.StatusBadGateway, "model", err.Error())
+			extension.WriteError(w, http.StatusBadGateway, "model", err.Error())
 			return Model{}, "", false
 		}
 		if !g.serves(model.Model) {
@@ -350,10 +357,10 @@ func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, mode
 // mayChange reports whether the caller may make a change to a persistent agent, and when not, has answered: a
 // person's own persistent agent is theirs to change, and the org's waits for an owner's approval once the org has
 // an owner.
-func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensions.Caller, ch persistent, action string, in Settings) bool {
+func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extension.Caller, ch persistent, action string, in Settings) bool {
 	if ch.Personal {
 		if user, _ := e.host.Person(c.Org, c.Machine); user == "" || user != ch.Owner {
-			extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's persistent agent; only they change it, from a machine they added", ch.Name, firstOf(ch.OwnerName, "someone else")))
+			extension.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's persistent agent; only they change it, from a machine they added", ch.Name, firstOf(ch.OwnerName, "someone else")))
 			return false
 		}
 		return true
@@ -361,23 +368,31 @@ func (e *Ext) mayChange(w http.ResponseWriter, r *http.Request, c extensions.Cal
 	return e.host.Approved(w, r, c, Name+"."+action, binding(action, in))
 }
 
-func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) {
+func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	if !extension.MachinesOnly(w, c) {
 		return
 	}
 	var in Settings
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	user, person := e.host.Person(c.Org, c.Machine)
 	if in.Personal && user == "" {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `cdrop web`, or make the org's with no --personal")
+		extension.WriteError(w, http.StatusForbidden, "forbidden", "a personal persistent agent works for the person who added this machine, and this machine was added before the org knew people; sign in with `cdrop web`, or make the org's with no --personal")
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	by := maker{user: user, name: firstOf(person, c.Machine), by: c.Machine}
 	if e.create(w, r, c.Org, in, by, func(draft persistent) bool { return e.mayChange(w, r, c, draft, "create", in) }) {
-		e.answer(w, c.Org, in.Name)
+		cur, err := e.get(c.Org, in.Name)
+		if err != nil {
+			extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			return
+		}
+		apps := e.addApps(r.Context(), c.Org, by.name, cur)
+		st := e.status(c.Org, cur)
+		st.Apps = apps
+		extension.WriteJSON(w, http.StatusOK, st)
 	}
 }
 
@@ -399,10 +414,10 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return false
 	}
 	if cur, err := e.get(org, in.Name); err == nil {
-		extensions.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a persistent agent named %s already (%s); change it with `cdrop agent edit %s`", in.Name, Machine(cur.Name), in.Name))
+		extension.WriteError(w, http.StatusConflict, "exists", fmt.Sprintf("the org has a persistent agent named %s already (%s); change it with `cdrop agent edit %s`", in.Name, Machine(cur.Name), in.Name))
 		return false
 	} else if !errors.Is(err, errNoAgent) {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
 	draft := &persistent{Name: in.Name, Session: newSession(), Personal: in.Personal, Owner: m.user, OwnerName: m.name, By: m.by, At: time.Now().UTC()}
@@ -441,7 +456,7 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 		return nil
 	})
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
 	e.forget(org)
@@ -452,35 +467,47 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	return true
 }
 
-// addApps gives a new agent an app of its own at each source where the org can make one, such as its Slack
-// bot: people give it a channel by inviting the bot there. One that fails leaves the agent made all the
-// same, and its Messaging tab offers to make it. `agent create` makes the bot itself, unless --no-bot.
-func (e *Ext) addApps(ctx context.Context, org, by string, c persistent) {
+// addApps gives a new agent an app of its own at each source where the org can make one: people give it a
+// channel by inviting the app there. One that fails leaves the agent made all the same, and its Messaging tab
+// offers to make it.
+func (e *Ext) addApps(ctx context.Context, org, by string, c persistent) []StatusApp {
 	agent, name := c.id(org), c.Name
+	var pending []StatusApp
 	for _, s := range e.host.Sources(ctx, org, agent) {
 		if !s.Ready || len(s.Apps) > 0 {
 			continue
 		}
-		if _, err := e.host.AddApp(ctx, s.Kind, org, by, agent, name); err != nil {
+		app, err := e.host.AddApp(ctx, s.Kind, org, by, agent, name)
+		if err != nil {
 			e.host.Log().Warn("persistent agent: its app was not made", "org", org, "agent", name, "source", s.Kind, "err", err)
+			continue
+		}
+		if !app.Installed && app.InstallURL != "" {
+			pending = append(pending, StatusApp{
+				Kind:       s.Kind,
+				Title:      firstOf(s.Title, s.Kind),
+				Name:       firstOf(app.Name, name),
+				InstallURL: app.InstallURL,
+			})
 		}
 	}
+	return pending
 }
 
-func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) {
+func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	if !extension.MachinesOnly(w, c) {
 		return
 	}
 	var in Settings
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	cur, err := e.get(c.Org, in.Name)
 	if errors.Is(err, errNoAgent) {
-		extensions.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no persistent agent named %s (`cdrop agent list`)", in.Name))
+		extension.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no persistent agent named %s (`cdrop agent list`)", in.Name))
 		return
 	} else if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	if e.edit(w, r, c.Org, cur, in, func() bool { return e.mayChange(w, r, c, cur, "edit", in) }) {
@@ -515,6 +542,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 			draft.E2BSealed = cur.E2BSealed
 		}
 	}
+	defDenied := e.defaultDeniedTools(r.Context(), org)
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	err := e.update(org, cur.Name, func(ch *persistent) error {
@@ -532,7 +560,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		if in.Repos == nil {
 			draft.Repos = ch.Repos
 		}
-		ch.applyToolChanges(in)
+		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
@@ -549,8 +577,8 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		}
 		return nil
 	})
-	if err == nil && e.GitHub != nil && in.Repos != nil {
-		e.GitHub.ForgetAgent(org, cur.workerKey())
+	if err == nil && in.Repos != nil {
+		e.host.ForgetRepoAgent(org, cur.workerKey())
 	}
 	if err == nil && sealed != cur.KeySealed {
 		// Given another model, it is done with the Dari Link grant it had.
@@ -568,37 +596,37 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		})
 	}
 	if errors.Is(err, errRemade) {
-		extensions.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was removed and made again while it was being changed; change the new one")
+		extension.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was removed and made again while it was being changed; change the new one")
 		return false
 	}
 	if errors.Is(err, errModelMoved) {
-		extensions.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was given another model while it was being changed; try again")
+		extension.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was given another model while it was being changed; try again")
 		return false
 	}
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return false
 	}
 	e.forget(org)
 	return true
 }
 
-func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) {
+func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	if !extension.MachinesOnly(w, c) {
 		return
 	}
 	var in struct {
 		Name string `json:"name"`
 	}
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	cur, err := e.get(c.Org, in.Name)
 	if errors.Is(err, errNoAgent) {
-		extensions.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no persistent agent named %s", in.Name))
+		extension.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("the org has no persistent agent named %s", in.Name))
 		return
 	} else if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	if !e.mayChange(w, r, c, cur, "remove", Settings{Name: in.Name}) {
@@ -606,11 +634,11 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c extensions.
 	}
 	_, apps, err := e.remove(r.Context(), c.Org, in.Name)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.host.Connection(r, c.Org, c.Machine, "Persistent agent "+in.Name, "", false)
-	extensions.WriteJSON(w, http.StatusOK, removedAnswer(in.Name, apps))
+	extension.WriteJSON(w, http.StatusOK, removedAnswer(in.Name, apps))
 }
 
 // removedAnswer says a persistent agent was removed and, when an app of its would not go, which is left: it
@@ -627,10 +655,10 @@ func removedAnswer(name string, apps error) map[string]string {
 func (e *Ext) answer(w http.ResponseWriter, org, name string) {
 	cur, err := e.get(org, name)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	extensions.WriteJSON(w, http.StatusOK, e.status(org, cur))
+	extension.WriteJSON(w, http.StatusOK, e.status(org, cur))
 }
 
 func mapValues[K comparable, V any](m map[K]V) []V {

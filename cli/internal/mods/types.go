@@ -13,8 +13,7 @@ import (
 )
 
 // CoreCapabilities are the built-in capabilities any org server supports.
-// Extension capabilities (such as slack, linear, github:read, github:write) are supplied by the
-// org server's extension registry at deploy time.
+// Extension capabilities are supplied by the org server's extension registry at deploy time.
 var CoreCapabilities = []string{"list", "read", "send", "call", "kv"}
 
 // Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a
@@ -32,10 +31,11 @@ func ValidName(name string) bool { return nameRE.MatchString(name) }
 
 // Meta is what a mod says about itself.
 type Meta struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Input       json.RawMessage `json:"input"`
-	Can         []string        `json:"can"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Input       json.RawMessage   `json:"input"`
+	Can         []string          `json:"can"`
+	Requires    map[string]string `json:"requires,omitempty"`
 }
 
 // Mod is a deployed mod. Deploying again replaces it.
@@ -47,12 +47,13 @@ type Mod struct {
 
 // Summary is one row of `cdrop mods`.
 type Summary struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Can         []string        `json:"can"`
-	Input       json.RawMessage `json:"input"`
-	Author      string          `json:"author"`
-	Deployed    time.Time       `json:"deployed"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Can         []string          `json:"can"`
+	Requires    map[string]string `json:"requires,omitempty"`
+	Input       json.RawMessage   `json:"input"`
+	Author      string            `json:"author"`
+	Deployed    time.Time         `json:"deployed"`
 }
 
 // Version is one source a mod has run, and who deployed it when.
@@ -84,13 +85,13 @@ type History struct {
 
 // Caller is who a mod call is for.
 type Caller struct {
-	OriginHost       string `json:"-"`
-	OriginMachine    string `json:"-"`
-	BlockGitHubWrite bool   `json:"-"`
-	Kind             string `json:"kind"` // "machine", "agent", or "mod"
-	Machine          string `json:"machine,omitempty"`
-	Agent            string `json:"agent,omitempty"`
-	Mod              string `json:"mod,omitempty"`
+	OriginHost    string   `json:"-"`
+	OriginMachine string   `json:"-"`
+	BlockedCaps   []string `json:"-"`
+	Kind          string   `json:"kind"` // "machine", "agent", or "mod"
+	Machine       string   `json:"machine,omitempty"`
+	Agent         string   `json:"agent,omitempty"`
+	Mod           string   `json:"mod,omitempty"`
 }
 
 // Grant is what a running mod's token allows.

@@ -40,3 +40,21 @@ What setup gives a harness and what `uninstall` takes back sit side by side in
 paths and file formats. `harnesses` in `harness.go` lists them in setup's order. A change to one of the
 pair goes with a change to the other. Editing shared by several harnesses (JSON settings, allow lists,
 session-start hooks, marked blocks) is in `harness_files.go`.
+
+## Core is extension-free
+
+The core (`cli/internal/...`, `cli/cmd/cdrop`, `cli/cmd/context-drop-server`,
+`cli/cmd/context-drop-mods`) must contain no Slack, Linear, or GitHub extension
+code and must never import `contextdrop.dev/context-drop/extensions/...`
+(enforced by `TestCoreDoesNotDependOnExtensions` in `cli/internal/orgserver/purity_test.go`).
+
+- Public extension contract & SDK: `cli/extension` and `cli/extension/sdk`.
+- Public server entrypoint: `cli/server` (`contextdrop.dev/context-drop/server`, `server.Main()`) — importable from external Go modules alongside a blank import of any extension package.
+- First-party extensions: `cli/extensions/{slack,linear,github}` (plus `cli/extensions/example`).
+  Each registers itself in `init()` via `extension.Register` and owns its own manifest,
+  tools, capabilities, declarative CLI commands, send wording, and console setup metadata.
+- Server builds call `server.Main()` (implemented in `cli/internal/servermain`):
+  - `cli/cmd/context-drop-server` is pure (no first-party extensions compiled in; `Dockerfile` `selfhost` target).
+  - `cli/cmd/context-drop-managed` blank-imports `extensions/{github,linear,slack}` (`make build-managed`; `Dockerfile` `server` target installed at `/context-drop-server`).
+- `cdrop` discovers extension commands dynamically from the org server's manifests (`cdrop <ext> ...`
+  and `cdrop extension run <ext> ...`); do not add compiled-in extension subcommands to `cdrop`.

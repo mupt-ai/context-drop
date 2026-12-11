@@ -2,21 +2,15 @@
 
 // Persistent Agents: the org's persistent agents in a list, and a page for each. A page has tabs: its
 // conversation, which people message it in too, then its prompt, its model and computer, each place it
-// hears people (Slack, and whatever the server adds), and what it may reach. Everything `cdrop agent`
+// hears people (whatever messaging extensions the server loads), and what it may reach. Everything `cdrop agent`
 // does is done here too: an agent is made, changed, and removed. Whoever an agent belongs to changes it
 // (an owner the org's, a person their own); everyone else reads it. This loads after app.js and fills in
 // persistentHooks.
 (() => {
   const DOCS_PAGE = DOCS + "persistent-agents";
-  // What each tool lets an agent do, in a word or two under what it does it to. A tool this page does not know goes last,
-  // by the name its model calls it.
+  // Core tool labels grouped by domain; extension tools and their labels come dynamically from list.extension_tools.
   const TOOLS = [
-    ["Slack", { message_slack: "Post", read_slack: "Read" }],
     ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", list_sessions: "List Machines' Sessions" }],
-    ["GitHub", { github_list:"List", github_read_pr:"Read PRs", github_read_issue:"Read Issues", github_read_file:"Read Files", github_list_runs:"List Runs", github_read_job_log:"Read Job Logs",
-      github_issue:"Manage Issues", github_comment:"Comment", github_close_pr:"Close PRs", github_delete_branch:"Delete Branches",
-      github_rebase_pr:"Rebase PRs", github_rerun_failed_ci:"Rerun Failed CI", github_squash_merge_pr:"Squash-Merge PRs" }],
-    ["Linear", { message_linear: "Comment", read_linear: "Read" }],
     ["Mods", { list_mods: "List", call_mod: "Run" }],
     ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
   ];
@@ -44,7 +38,7 @@
   const keyOf = (data) => JSON.stringify(data, (k, v) => (k === "install_url" ? undefined : v));
   const named = (name) => list.agents.find((a) => a.name === name);
   const provider = (id) => list.providers.find((p) => p.id === id) || { id, name: id, models: [] };
-  // Every place people message an agent (Slack, and later others) is a card on its one Messaging tab. The
+  // Every place people message an agent is a card on its one Messaging tab. The
   // apps that message it over the API have a tab of their own, which only whoever changes it sees.
   const tabsOf = (a) => [...FIRST, ...(a.sources.length ? [["messaging", "Messaging"]] : []), ...(a.can_edit ? [["api", "API"]] : []), ...LAST];
   const linked = (a) => a.provider === "dari-link" && a.own_key;
@@ -864,7 +858,7 @@
       let picture = app.icon ? el("img", { class: "pa-bot-icon", src: app.icon, alt: "" }) : glyph();
       const actions = [];
       if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, (sent) => {
-        // The picture just sent shows at once (as data: the page loads no other kind), until Slack's comes.
+        // The picture just sent shows at once (as data: the page loads no other kind), until the provider's comes.
         const read = new FileReader();
         read.onload = () => {
           const shown = el("img", { class: "pa-bot-icon", src: read.result, alt: "" });
@@ -1037,18 +1031,20 @@
 
   persistentHooks.redraw = () => { if (list && onPage()) draw(); };
 
-  function repoCard(a, catalog) {
-    if (!catalog.connected && !catalog.key) return card("GitHub Repositories", {},
-      row("Repositories", "GitHub isn't connected"),
-      el("a", {class:"btn outline sm", href:"#connections/github"}, "Connect GitHub"));
-    if (catalog.error || !catalog.repos) return card("GitHub Repositories", {},
+  function repoCard(a, connection, catalog) {
+    const title = connection.title || connection.name;
+    const heading = title + " Repositories";
+    if (!catalog.connected && !catalog.key) return card(heading, {},
+      row("Repositories", title + " isn't connected"),
+      el("a", {class:"btn outline sm", href:"#connections/" + encodeURIComponent(connection.name)}, "Connect " + title));
+    if (catalog.error || !catalog.repos) return card(heading, {},
       el("p", {role:catalog.error ? "alert" : "status"}, catalog.error || "Loading repositories…"));
     const saved = a.repos || [];
     const was = saved.includes("*") ? "*" : saved.length ? "pick" : "none";
     const options = [["none","None"], ["pick","Picked"], ["*","Every Repository"]];
     const copy = selected => !selected.length ? "None" : !a.sandbox || !a.tools.some(t => list.sandbox_tools.includes(t)) ? "Computer tools unavailable"
-      : catalog.app ? selected.map(r => "~/repos/"+r).join(", ") : "Needs the GitHub App";
-    if (!a.can_edit) return card("GitHub Repositories", {},
+      : catalog.app ? selected.map(r => "~/repos/"+r).join(", ") : "Needs the " + title + " App";
+    if (!a.can_edit) return card(heading, {},
       row("Repositories", was === "pick" ? saved.join(", ") : options.find(([v]) => v === was)[1]),
       row("Copy on Its Computer", copy(was === "*" ? catalog.repos : saved)));
     const which = choice("Repositories it reads", options, was);
@@ -1075,20 +1071,26 @@
     which.onchange(update);
     for (const box of ticks) box.onchange = update;
     update();
-    return card("GitHub Repositories", { form: () => edit(a,foot.save,foot.error,{repos:grant()}) },
+    return card(heading, { form: () => edit(a,foot.save,foot.error,{repos:grant()}) },
       row("Repositories", which.node), ...picks, row("Copy on Its Computer", paths), ...foot.nodes);
   }
 
   function permissions(a) {
-    const connection = state.integrations.find(i => i.name === "github");
-    const catalog = repositories(connection);
+    const connection = (state.integrations || []).find(i => i.repos_endpoint);
+    const catalog = connection ? repositories(connection) : null;
     const tools = list.tools;
-    const githubReady = Boolean(connection?.connected && a.repos?.length);
-    const available = t => (!t.startsWith("github_") || githubReady) && (a.sandbox || !list.sandbox_tools.includes(t));
+    const extTools = list.extension_tools || [];
+    const extByName = new Map(extTools.map(et => [et.name, et]));
+    const reposReady = Boolean(connection?.connected && a.repos?.length);
+    const available = t => {
+      const et = extByName.get(t);
+      if (et && et.requires_repos && !reposReady) return false;
+      return a.sandbox || !list.sandbox_tools.includes(t);
+    };
     // The machines people added: a persistent agent's own is the server's.
     const machines = [...new Set([...state.machines.map((m) => m.name), ...a.machines.filter((m) => m !== "*" && m !== "mine")])]
       .filter((m) => !m.startsWith("agent-")).sort();
-    return [part(a, "reach", [a.machines, a.people, a.personal, a.owner, a.can_edit, machines], () => {
+    const cards = [part(a, "reach", [a.machines, a.people, a.personal, a.owner, a.can_edit, machines], () => {
       const all = a.machines.includes("*"), mine = a.machines.includes("mine");
       const peopleWas = a.people === "org" ? "org" : "owner", was = all ? "*" : mine ? "mine" : "pick";
       const peopleWords = [["org", "Anyone in the Org"], ["owner", "Only " + person(a)]];
@@ -1126,11 +1128,24 @@
       return card("Reach", { form: () => edit(a, foot.save, foot.error, { people: people.value, machines: which.value === "pick" ? chosen() : [which.value] }) },
         row("People", people.node, "Who it messages and hears from."), row("Agents On", which.node, "The machines whose agents it reads and messages."),
         ...picks, none, ...foot.nodes);
-    }), part(a, "github-repos", [catalog.key,catalog.repos,catalog.error,catalog.app,a.repos,a.tools,a.sandbox,a.can_edit], () => repoCard(a,catalog)),
-    part(a, "tools", [a.denied, a.sandbox, a.can_edit, githubReady, tools, list.sandbox_tools], () => {
+    })];
+    if (connection && catalog) {
+      cards.push(part(a, "repos", [connection.name, catalog.key, catalog.repos, catalog.error, catalog.app, a.repos, a.tools, a.sandbox, a.can_edit], () => repoCard(a, connection, catalog)));
+    }
+    cards.push(part(a, "tools", [a.denied, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools], () => {
       const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
-      const known = new Set(TOOLS.flatMap(([, words]) => Object.keys(words)));
-      const groups = [...TOOLS, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
+      // An extension's tools go under its connection's title, in the order the Connections page lists them.
+      const titles = new Map(connections().map((i) => [i.name, i.title]));
+      const place = (et) => { const at = [...titles.keys()].indexOf(et.extension); return at < 0 ? 1e9 : at; };
+      const extGroups = new Map();
+      for (const et of [...extTools].sort((a, b) => place(a) - place(b))) {
+        const g = titles.get(et.extension) || et.extension || "Other";
+        if (!extGroups.has(g)) extGroups.set(g, {});
+        extGroups.get(g)[et.name] = et.label || et.name;
+      }
+      const allGroups = [...TOOLS, ...extGroups.entries()];
+      const known = new Set(allGroups.flatMap(([, words]) => Object.keys(words)));
+      const groups = [...allGroups, ["Other", Object.fromEntries(tools.filter((t) => !known.has(t)).map((t) => [t, t]))]];
       // Each tool is pressed in or out, and saved as it is pressed.
       const one = (t, words, group) => {
         const on = available(t) && !a.denied.includes(t);
@@ -1148,7 +1163,8 @@
           const has = Object.entries(words).filter(([t]) => tools.includes(t));
           return has.length ? [row(title, el("div", { class: "pa-tools" }, has.map(([t, w]) => one(t, w, title))))] : [];
         }), error);
-    })];
+    }));
+    return cards;
   }
 
   // ———— A new agent ————

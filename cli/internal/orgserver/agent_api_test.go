@@ -269,12 +269,12 @@ func TestAnAppsKeyReachesOnlyItsOwnConversationsAndTools(t *testing.T) {
 	a.done("tools", s.Message)
 	_, s = a.send("tools", "r4", "force list agents")
 	a.done("tools", s.Message)
-	_, s = a.send("tools", "r5", "force post in #general: from the app")
+	_, s = a.send("tools", "r5", "force tell laptop/cc-00000001: from the app")
 	a.done("tools", s.Message)
 	tr := agentSaid(t, o.c, agent)
 	if !strings.Contains(tr, "tool list_agents: no such tool") ||
 		!strings.Contains(tr, "refused: while you answer an app, message_app is your only tool, and list_agents is not it") ||
-		!strings.Contains(tr, "and message_slack is not it") || len(o.posts()) != 0 {
+		!strings.Contains(tr, "and message_agent is not it") || o.laptop.sentCount() != 0 {
 		t.Fatalf("an app's message used other tools:\n%s", tr)
 	}
 

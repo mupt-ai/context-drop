@@ -1,22 +1,27 @@
 CLI_BINARY := cdrop
 SERVER_BINARY := context-drop-server
+MANAGED_BINARY := context-drop-managed
 MODS_BINARY := context-drop-mods
 CLI_CMD := ./cmd/cdrop
 SERVER_CMD := ./cmd/context-drop-server
+MANAGED_CMD := ./cmd/context-drop-managed
 MODS_CMD := ./cmd/context-drop-mods
 PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
 
-.PHONY: build build-cli build-server build-mods install run run-server run-mods test e2e race validate coverage fmt tidy clean
+.PHONY: build build-cli build-server build-managed build-mods install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
 
-build: build-cli build-server build-mods
+build: build-cli build-server build-managed build-mods
 
 build-cli:
 	go build -o bin/$(CLI_BINARY) $(CLI_CMD)
 
 build-server:
 	go build -o bin/$(SERVER_BINARY) $(SERVER_CMD)
+
+build-managed:
+	go build -o bin/$(MANAGED_BINARY) $(MANAGED_CMD)
 
 build-mods:
 	go build -o bin/$(MODS_BINARY) $(MODS_CMD)
@@ -31,6 +36,9 @@ run:
 run-server:
 	go run $(SERVER_CMD)
 
+run-managed:
+	go run $(MANAGED_CMD)
+
 run-mods:
 	go run $(MODS_CMD)
 
@@ -42,6 +50,11 @@ test:
 e2e:
 	CONTEXT_DROP_E2E=1 go test ./internal/agents -run EndToEnd -count=1 -v
 
+# Runs the full multi-binary stack end-to-end (context-drop-server + mods + cdrop + Deno)
+# on loopback ports with temp SQLite DBs; skipped when deno is not installed.
+e2e-stack:
+	go test -count=1 -v ./internal/e2e
+
 race:
 	go test -race ./...
 
@@ -52,7 +65,7 @@ coverage:
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w cmd internal
+	gofmt -s -w cmd extension extensions internal server
 
 tidy:
 	go mod tidy

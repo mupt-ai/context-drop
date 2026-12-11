@@ -56,6 +56,9 @@ type Service struct {
 	Secret string
 	// Timeout bounds one call (default mods.DefaultTimeout).
 	Timeout time.Duration
+	// ExtensionTypes optionally supplies per-org extension TypeScript declarations when Service
+	// is used directly in-process.
+	ExtensionTypes func(org string) map[string]string
 	// HTTP is used for outbound control notifications (e.g. token revocation and heartbeats).
 	HTTP *http.Client
 
@@ -66,6 +69,18 @@ type Service struct {
 
 	beatMu   sync.Mutex
 	lastBeat map[string]time.Time
+}
+
+// SetExtensionTypesProvider registers a provider of per-org extension TypeScript modules for the mod import map.
+func (s *Service) SetExtensionTypesProvider(fn func(org string) map[string]string) {
+	s.ExtensionTypes = fn
+}
+
+func (s *Service) extTypesFor(org string) map[string]string {
+	if s.ExtensionTypes == nil {
+		return nil
+	}
+	return s.ExtensionTypes(org)
 }
 
 var _ mods.ModsClient = (*Service)(nil)
@@ -371,10 +386,16 @@ func (s *Service) CallTimeout() time.Duration {
 
 // Describe checks a mod's source against capabilities and returns its metadata.
 func (s *Service) Describe(ctx context.Context, source string, capabilities []string) (mods.Meta, error) {
+	return s.DescribeWithTypes(ctx, source, capabilities, s.extTypesFor(""))
+}
+
+// DescribeWithTypes checks a mod's source against capabilities with extension TypeScript declarations
+// exposed via "@contextdrop/ext/<name>" in the Deno import map.
+func (s *Service) DescribeWithTypes(ctx context.Context, source string, capabilities []string, extTypes map[string]string) (mods.Meta, error) {
 	if len(source) > 1<<20 {
 		return mods.Meta{}, mods.Errorf("bad_request", "a mod is one file of at most 1 MB")
 	}
-	meta, err := s.rt.Describe(ctx, source)
+	meta, err := s.rt.Describe(ctx, source, extTypes)
 	if err != nil {
 		return mods.Meta{}, mods.Errorf("bad_request", "%v", err)
 	}
@@ -454,7 +475,7 @@ func (s *Service) Details(_ context.Context, org string) ([]mods.Detail, error) 
 }
 
 func summaryOf(m *mods.Mod) mods.Summary {
-	return mods.Summary{Name: m.Name, Description: m.Description, Can: m.Can, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
+	return mods.Summary{Name: m.Name, Description: m.Description, Can: m.Can, Requires: m.Requires, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
 }
 
 // DeleteOrg removes every mod an org has and all of their data. It is idempotent.
@@ -481,7 +502,7 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 }
 
 // CallWithAPIBase runs a mod, resolving the org server callback URL from s.APIBase (if pinned) or apiBase.
-func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string) (json.RawMessage, error) {
+func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string, extTypes ...map[string]string) (json.RawMessage, error) {
 	if depth > 4 {
 		return nil, mods.Errorf("bad_request", "mods called each other more than 4 deep")
 	}
@@ -492,12 +513,13 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if err != nil {
 		return nil, err
 	}
+	blocked := map[string]bool{}
+	for _, b := range caller.BlockedCaps {
+		blocked[b] = true
+	}
 	can := map[string]bool{}
 	for _, c := range m.Can {
-		if c == "github" {
-			c = "github:read"
-		} // Grants stored before the split were read-only.
-		if c != "github:write" || !caller.BlockGitHubWrite {
+		if !blocked[c] {
 			can[c] = true
 		}
 	}
@@ -527,6 +549,12 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if u, err := url.Parse(kvBase); err == nil && u.Host != "" {
 		allowNet = append(allowNet, u.Host)
 	}
+	var types map[string]string
+	if len(extTypes) > 0 && len(extTypes[0]) > 0 {
+		types = extTypes[0]
+	} else {
+		types = s.extTypesFor(org)
+	}
 	if s.isShuttingDown() {
 		return nil, mods.Errorf("unavailable", "the mods service is shutting down")
 	}
@@ -552,7 +580,7 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 		Input:  input,
 		Caller: caller,
 		API:    &API{Base: base, KVBase: kvBase, Org: org, Token: tok},
-	}, allowNet, timeout)
+	}, allowNet, timeout, types)
 	// Every run counts, however it ends; a count that cannot be kept never fails the call.
 	if cerr := s.store.Count(org, name, err != nil); cerr != nil {
 		s.log.Warn("counting a mod call", "org", org, "mod", name, "err", cerr)

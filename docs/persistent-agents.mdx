@@ -97,8 +97,8 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 
 | Tool | What it does |
 | --- | --- |
-| `message_slack(to, text, thread)` | Posts as the org's Slack app: a channel ID, a user ID or `@person` for a DM, or `#channel` |
-| `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread |
+| `message_slack(to, text, thread)` | Posts as the org's Slack app (provided by the Slack [extension](/extensions)): a channel ID, a user ID or `@person` for a DM, or `#channel` |
+| `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread (provided by the Slack [extension](/extensions)) |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
 | `list_machines()` | Who owns each of its machines, which are owned by the person it is working for now, which are online, how many shared agents are running, and where it can start agents, with folder repos when known |
 | `message_agent(id, text)` | Sends an agent its next prompt; the agent's answer comes back to the persistent agent |

@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -326,9 +326,9 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	case strings.HasPrefix(said, "run: "):
 		name, args = "bash", map[string]any{"command": strings.TrimPrefix(said, "run: ")}
 	case m != nil:
-		name, args = "message_slack", map[string]any{"to": m[1], "text": m[2]}
+		name, args = "message_ext", map[string]any{"to": m[1], "text": m[2]}
 	case readRE.MatchString(said):
-		name, args = "read_slack", map[string]any{"channel": readRE.FindStringSubmatch(said)[1]}
+		name, args = "read_ext", map[string]any{"channel": readRE.FindStringSubmatch(said)[1]}
 	case startRE.MatchString(said):
 		m := startRE.FindStringSubmatch(said)
 		name, args = "start_agent", map[string]any{"harness": m[1], "machine": m[2], "prompt": m[5]}
@@ -353,7 +353,7 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 		m := tellRE.FindStringSubmatch(said)
 		name, args = "message_agent", map[string]any{"id": m[1], "text": m[2]}
 	case channelRE.MatchString(text):
-		name, args = "message_slack", map[string]any{"to": channelRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
+		name, args = "message_ext", map[string]any{"to": channelRE.FindStringSubmatch(text)[1], "text": "you said: " + said}
 		if m := threadRE.FindStringSubmatch(text); m != nil {
 			args["thread"] = m[1]
 		}
@@ -413,11 +413,9 @@ func (f *fakeWorker) turn(ctx context.Context, log *logAt, id, text string, tool
 	return done(entry{Role: "assistant", Text: "tool " + name + ": " + result.Result})
 }
 
-// staffed is an org on Slack whose server can run persistent agents, with one laptop agent.
+// staffed is an org whose server can run persistent agents, with one laptop agent.
 type staffed struct {
 	*org
-	slack  *fakeSlack
-	ext    *slack.Ext
 	laptop *fakeMachine
 	c      pool.Client
 }
@@ -443,31 +441,15 @@ func fakeWorkerOf(t *testing.T, ext *persistent.Ext) *fakeWorker {
 
 func staffedOrg(t *testing.T, exts ...*persistent.Ext) *staffed {
 	t.Helper()
-	return newStaffed(t, true, exts...)
-}
-
-// newStaffed is staffedOrg, with the org's app installed in the workspace only when installed is set.
-func newStaffed(t *testing.T, installed bool, exts ...*persistent.Ext) *staffed {
-	t.Helper()
-	fs := &fakeSlack{}
-	api := httptest.NewServer(fs)
-	t.Cleanup(api.Close)
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "csecret", SigningSecret: "signing", API: api.URL}
-	dir := t.TempDir()
-	ch := newAgents(t, dir)
+	ch := newAgents(t, t.TempDir())
 	if len(exts) > 0 {
 		ch = exts[0]
 	}
-	o := newOrg(t, ext, ch)
-	if installed {
-		if err := ext.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-			t.Fatal(err)
-		}
-	}
+	o := newOrg(t, ch)
 	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
-	return &staffed{org: o, slack: fs, ext: ext, laptop: laptop, c: c}
+	return &staffed{org: o, laptop: laptop, c: c}
 }
 
 // create makes a persistent agent from c, with a key of the org's own unless the settings name one, and
@@ -493,14 +475,6 @@ func (o *staffed) create(t *testing.T, c pool.Client, in persistent.Settings) st
 // ops makes the org's persistent agent, ops, from the laptop.
 func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, persistent.Settings{Name: "ops"}) }
 
-// posts are the messages the app posted on Slack.
-func (o *staffed) posts() []map[string]any { return o.slack.called("chat.postMessage") }
-
-func (o *staffed) dm(t *testing.T, id, text, ts string) {
-	t.Helper()
-	o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX", "channel_type": "im", "ts": ts})
-}
-
 // said returns the persistent agent's transcript entry that starts with prefix, once there is one.
 func said(t *testing.T, c pool.Client, agent, prefix string) string {
 	t.Helper()
@@ -520,80 +494,6 @@ func said(t *testing.T, c pool.Client, agent, prefix string) string {
 	return got
 }
 
-func TestADMToTheAppIsAnsweredByThePersistentAgentAsTheApp(t *testing.T) {
-	o := staffedOrg(t)
-	o.ops(t)
-	o.dm(t, "E1", "what is everyone doing?", "1700000020.000000")
-	waitFor(t, "the persistent agent's answer on Slack", func() bool { return len(o.posts()) == 1 })
-	got := o.posts()[0]
-	if got["channel"] != "D0000ALX" || got["text"] != "you said: what is everyone doing?" || got["thread_ts"] != nil {
-		t.Fatalf("it posted %v, want its answer in the DM and nothing added to it", got)
-	}
-	// An agent posts under its own name; a persistent agent is the app, so it posts as the app.
-	if got["username"] != nil || got["icon_url"] != nil {
-		t.Fatalf("it posted under %v, want the app's own name and picture", got["username"])
-	}
-	if o.laptop.sentCount() != 0 {
-		t.Fatal("the DM also went to an agent on a machine")
-	}
-}
-
-func TestAMentionIsAnsweredInAThreadThatStaysThePersistentAgents(t *testing.T) {
-	o := staffedOrg(t)
-	o.ops(t)
-	// A channel message that does not name the app is still nobody's.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOT> who has the login bug?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000"})
-	waitFor(t, "the answer to the mention", func() bool { return len(o.posts()) == 1 })
-	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000031.000000" {
-		t.Fatalf("it posted %v, want a reply in a thread under the mention", got)
-	}
-	// A reply in that thread needs no second mention. (The thread is the persistent agent's once its answer is
-	// routed, a moment after Slack has it.)
-	waitFor(t, "the thread to be routed to the persistent agent", func() bool {
-		var st struct{ Routes []struct{ TS string } }
-		ok, _ := o.server.store.GetExtension("slack", "acme", &st)
-		return ok && slices.ContainsFunc(st.Routes, func(r struct{ TS string }) bool { return r.TS == "1700000031.000000" })
-	})
-	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
-	waitFor(t, "the answer in the thread", func() bool { return len(o.posts()) == 2 })
-	if got := o.posts()[1]; got["text"] != "you said: and the signup one?" || got["thread_ts"] != "1700000031.000000" {
-		t.Fatalf("it posted %v, want the thread's next answer", got)
-	}
-}
-
-func TestAnAgentsThreadStaysItsOwnWhileTheDMGoesToThePersistentAgent(t *testing.T) {
-	o := staffedOrg(t)
-	front := o.ops(t)
-	ctx := context.Background()
-	out, err := o.c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
-	// The answer in the agent's thread is the agent's.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000041.000000", "thread_ts": ts})
-	waitFor(t, "the thread reply to reach the agent", func() bool { return o.laptop.sentCount() == 1 })
-	// Outside the thread, the DM is with the app: the persistent agent gets it, told who may be waiting.
-	o.dm(t, "E2", "actually eu-west", "1700000042.000000")
-	got := said(t, o.c, front, "Slack message from")
-	if !strings.Contains(got, "actually eu-west") || !strings.Contains(got, "Agent laptop/cc-00000001 last messaged this person") {
-		t.Fatalf("the persistent agent was told %q, want the message and the agent that may be waiting on the answer", got)
-	}
-	if o.laptop.sentCount() != 1 {
-		t.Fatal("the DM outside the agent's thread reached the agent as well")
-	}
-}
-
-func TestWithNoPersistentAgentAMentionNobodyWaitsOnIsToldSo(t *testing.T) {
-	o := staffedOrg(t)
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000050.000000"})
-	waitFor(t, "a reply to the mention", func() bool { return len(o.posts()) == 1 })
-	if got := o.posts()[0]; !strings.Contains(got["text"].(string), "No agent is waiting") {
-		t.Fatalf("the mention got %v, want to be told nobody is waiting", got)
-	}
-}
-
 func TestAnAgentAndThePersistentAgentMessageEachOther(t *testing.T) {
 	o := staffedOrg(t)
 	front := o.ops(t)
@@ -609,68 +509,7 @@ func TestAnAgentAndThePersistentAgentMessageEachOther(t *testing.T) {
 	}
 }
 
-func TestATakenAwayToolIsNotThePersistentAgentsToUse(t *testing.T) {
-	o := staffedOrg(t)
-	front := o.create(t, o.c, persistent.Settings{Name: "ops", Deny: []string{"message_agent"}})
-	ctx := context.Background()
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: front}, Text: "ping", Agent: "cc-00000001"}); err != nil {
-		t.Fatal(err)
-	}
-	// It still answers on Slack, which was not taken away; by then the agent's message is behind it.
-	o.dm(t, "E1", "still there?", "1700000060.000000")
-	waitFor(t, "the persistent agent's answer on Slack", func() bool { return len(o.posts()) == 1 })
-	if o.laptop.sentCount() != 0 {
-		t.Fatal("it messaged an agent without the tool for it")
-	}
-}
-
-func TestAPersistentAgentPostsOnlyInTheChannelsItWasGiven(t *testing.T) {
-	o := staffedOrg(t)
-	front := o.ops(t)
-	ctx := context.Background()
-	send := func(text string) {
-		t.Helper()
-		if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: front}, Text: text}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	send("post in C0000DEP: the deploy is out")
-	if got := said(t, o.c, front, "tool message_slack:"); !strings.Contains(got, "refused") || !strings.Contains(got, "was not given Slack channel C0000DEP") {
-		t.Fatalf("posting in a channel it was not given said %q, want it refused", got)
-	}
-	if len(o.posts()) != 0 {
-		t.Fatalf("it posted %v in a channel it was not given", o.posts())
-	}
-	// Given the channel, it posts there.
-	if err := o.c.Post(ctx, "agents/edit", persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	send("post in C0000DEP: now it is out")
-	waitFor(t, "the post in the channel it was given", func() bool { return len(o.posts()) == 1 })
-	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["text"] != "now it is out" {
-		t.Fatalf("it posted %v", got)
-	}
-}
-
-func TestTrafficInAChannelDoesNotGiveAPersistentAgentThatChannel(t *testing.T) {
-	o := staffedOrg(t)
-	front := o.ops(t)
-	// Messages the app does not take for the persistent agent: nobody is addressing it in this channel.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"})
-	time.Sleep(300 * time.Millisecond)
-	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: front}, Text: "post in C0000DEP: hello"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := said(t, o.c, front, "tool message_slack:"); !strings.Contains(got, "refused") {
-		t.Fatalf("posting in a channel that only had traffic said %q, want it refused", got)
-	}
-	if len(o.posts()) != 0 {
-		t.Fatalf("it posted %v", o.posts())
-	}
-}
-
-// people gives the laptop to Ada and a desk to Bob, each linked to their Slack account from their own
-// machine, and returns the desk's client.
+// people gives the laptop to Ada and a desk to Bob, and returns the desk's client.
 func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 	t.Helper()
 	desk = &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
@@ -684,70 +523,8 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 			t.Fatal(err)
 		}
 	}
-	ctx := context.Background()
-	if err := o.c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@bob"}, nil); err != nil {
-		t.Fatal(err)
-	}
 	waitFor(t, "the desk's agents", func() bool { return len(o.server.agents("acme")) == 2 })
 	return desk, c
-}
-
-func TestAPersonsDMGoesToTheirOwnPersistentAgentAndEveryoneElsesToTheOrgs(t *testing.T) {
-	o := staffedOrg(t)
-	o.people(t)
-	org := o.ops(t)
-	mine := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
-	o.dm(t, "E1", "what am I on today?", "1700000070.000000")
-	if got := said(t, o.c, mine, "Slack message from"); !strings.Contains(got, "what am I on today?") {
-		t.Fatalf("Ada's persistent agent was told %q", got)
-	}
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000BOB", "text": "who is on call?", "channel": "D0000BOB", "channel_type": "im", "ts": "1700000071.000000"})
-	if got := said(t, o.c, org, "Slack message from"); !strings.Contains(got, "who is on call?") {
-		t.Fatalf("the org's persistent agent was told %q", got)
-	}
-	res, err := o.c.Read(context.Background(), org, pool.ReadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "what am I on today?") }) {
-		t.Fatal("Ada's DM reached the org's persistent agent too")
-	}
-}
-
-func TestAPersonalPersistentAgentReachesOnlyItsPersonAndTheirMachines(t *testing.T) {
-	o := staffedOrg(t)
-	_, desk := o.people(t)
-	mine := o.create(t, o.c, persistent.Settings{Name: "ada", Personal: true})
-	ctx := context.Background()
-	send := func(c pool.Client, text string) error {
-		_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: mine}, Text: text})
-		return err
-	}
-	// It reads the agents on Ada's machines, not Bob's.
-	if err := send(o.c, "list agents"); err != nil {
-		t.Fatal(err)
-	}
-	if got := said(t, o.c, mine, "tool list_agents:"); !strings.Contains(got, "laptop/cc-00000001") || strings.Contains(got, "desk/") {
-		t.Fatalf("Ada's persistent agent listed %q, want her laptop's agent and none of Bob's", got)
-	}
-	// It DMs Ada, and not Bob.
-	if err := send(o.c, "post in @bob: hello"); err != nil {
-		t.Fatal(err)
-	}
-	if got := said(t, o.c, mine, "tool message_slack:"); !strings.Contains(got, "messages only Ada directly") {
-		t.Fatalf("DMing Bob said %q, want it refused", got)
-	}
-	if err := send(o.c, "post in @alex: hello"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the DM to Ada", func() bool { return len(o.posts()) == 1 })
-	// Bob's machines do not message it.
-	if err := send(desk, "do this for me"); code(err) != "forbidden" {
-		t.Fatalf("a message from Bob's machine: %v, want it refused", err)
-	}
 }
 
 func TestAPersonalPersistentAgentIsItsPersonsToChange(t *testing.T) {
@@ -1571,4 +1348,54 @@ func TestAPersistentAgentStartsAnAgentThroughALauncher(t *testing.T) {
 
 	// A machine that cannot start it as asked refuses before anything runs, and ops is told why.
 	refused(`{"machine": "old", "harness": "pi", "name": "Plan My Week", "prompt": "plan my week", "launcher": "dari", "launcher_args": ["--private"]}`, "too old to start an agent through a launcher")
+}
+
+// Machine/CLI `agents/create` calls AddApp on every ready source extension (just as the console
+// does) and returns only the apps that still need approval/installation at their provider.
+func TestMachineCreateAddsSourceAppsAndReturnsPendingInstallURLs(t *testing.T) {
+	pendingSrc := newFakeExt("chat", "TeamChat")
+	pendingSrc.connected["acme"] = true
+	pendingSrc.ready = true
+	pendingSrc.addAppFn = func(_, _, _, name string) (extension.App, error) {
+		return extension.App{ID: "A1", Name: name, Installed: false, InstallURL: "https://chat.example/approve/" + name}, nil
+	}
+
+	readyInstalled := newFakeExt("desk", "HelpDesk")
+	readyInstalled.connected["acme"] = true
+	readyInstalled.ready = true
+	readyInstalled.addAppFn = func(_, _, _, name string) (extension.App, error) {
+		return extension.App{ID: "A2", Name: name, Installed: true, InstallURL: "https://desk.example/already"}, nil
+	}
+
+	unreadySrc := newFakeExt("pager", "Pager")
+	unreadySrc.connected["acme"] = true
+	unreadySrc.ready = false
+
+	ch := newAgents(t, t.TempDir())
+	o := newOrg(t, ch, pendingSrc, readyInstalled, unreadySrc)
+	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	c := o.join(laptop)
+
+	var st persistent.Status
+	if err := c.Post(context.Background(), "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+		t.Fatalf("agents/create: %v", err)
+	}
+	if len(pendingSrc.addedApps) != 1 || pendingSrc.addedApps[0] != "ops" {
+		t.Fatalf("pendingSrc.addedApps = %v, want [ops]", pendingSrc.addedApps)
+	}
+	if len(readyInstalled.addedApps) != 1 || readyInstalled.addedApps[0] != "ops" {
+		t.Fatalf("readyInstalled.addedApps = %v, want [ops]", readyInstalled.addedApps)
+	}
+	if len(unreadySrc.addedApps) != 0 {
+		t.Fatalf("unreadySrc.addedApps = %v, want none", unreadySrc.addedApps)
+	}
+	want := []persistent.StatusApp{{
+		Kind:       "chat",
+		Title:      "TeamChat",
+		Name:       "ops",
+		InstallURL: "https://chat.example/approve/ops",
+	}}
+	if !reflect.DeepEqual(st.Apps, want) {
+		t.Fatalf("Status.Apps = %+v, want %+v", st.Apps, want)
+	}
 }

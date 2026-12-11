@@ -12,23 +12,23 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // Command is `cdrop agent`.
-func Command(env extensions.CLI) *cobra.Command {
+func Command(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Give the org, or yourself, a persistent agent: always on, with its own Slack bot",
-		Long: "A persistent agent is an agent the org's server keeps running, with a Slack bot of its own: it remembers its\n" +
-			"conversation. It reads and messages the org's agents, answers people on Slack, and can have a computer of its own\n" +
+		Short: "Give the org, or yourself, a persistent agent: always on, remembers its conversation",
+		Long: "A persistent agent is an agent the org's server keeps running: it remembers its conversation. It reads and\n" +
+			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Make one for the org, or one that works only for you (--personal), and choose\n" +
-			"what it is given: its machines, who it messages, its Slack channels, and its tools.\n\n" +
+			"what it is given: its machines, who it messages, its channels, and its tools.\n\n" +
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
-			"`cdrop send agent-NAME \"…\"` messages it. People reach it by @mentioning or DMing its own Slack bot.",
+			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
-	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), slackCommand(env), startHereCommand(env), keyCommand(env), removeCommand(env))
+	cmd.AddCommand(createCommand(env), editCommand(env), listCommand(env), startHereCommand(env), keyCommand(env), removeCommand(env))
 	return cmd
 }
 
@@ -46,13 +46,13 @@ func (f *flags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.provider, "provider", "", "whose key it is: anthropic, openai, google, xai, meta, openrouter, or dari for a Dari router (default: told from the key)")
 	fs.StringVar(&f.model, "model", "", "the model (default: the provider's usual one)")
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
-	fs.StringSliceVar(&f.repos, "repos", nil, "GitHub repositories its tools may access: owner/repo names, all, or none")
+	fs.StringSliceVar(&f.repos, "repos", nil, "repositories its tools may access: owner/repo names, all, or none")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or mine (default: yours for --personal, else all)")
 	fs.StringVar(&f.people, "people", "", "who it messages directly and hears from: owner (only you) or org (anyone) (default: owner for --personal, else org)")
-	fs.StringSliceVar(&f.channels, "channels", nil, "Slack channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
+	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(Tools, ", "))
-	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable (GitHub writes start off)")
-	fs.BoolVar(&f.front, "front", false, "take what people say to the org's Slack app (default: the org's first persistent agent does)")
+	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable (default-denied extension write tools start off)")
+	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app (default: the org's first persistent agent does)")
 	promptHelp := "what it is told to do and be, added to its system prompt"
 	if edit {
 		promptHelp += " (empty takes it away)"
@@ -107,17 +107,8 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 				in.Channels = []string{All}
 			case ch == None:
 				in.Channels = []string{None}
-			case slackChannel.MatchString(ch):
-				in.Channels, in.ChannelNames = append(in.Channels, ch), append(in.ChannelNames, ch)
-			default:
-				if !strings.HasPrefix(ch, "#") {
-					ch = "#" + ch
-				}
-				var res pool.SlackReadResult
-				if err := c.Post(cmd.Context(), "slack/read", map[string]any{"target": ch, "limit": 1}, &res); err != nil {
-					return in, fmt.Errorf("channel %s on Slack: %w", ch, err)
-				}
-				in.Channels, in.ChannelNames = append(in.Channels, res.Channel), append(in.ChannelNames, ch)
+			case ch != "":
+				in.Channels = append(in.Channels, ch)
 			}
 		}
 	}
@@ -127,7 +118,7 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 // post sends a create or edit. What the server lacks and only the org can give, a model's key and an E2B
 // key for its computer, a person at a terminal is asked for: on the wizard's pages where there is a
 // terminal to draw them on, and at a prompt otherwise.
-func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in Settings) (Status, error) {
+func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Settings) (Status, error) {
 	var st Status
 	err := c.Post(cmd.Context(), path, in, &st)
 	if !modelFailed(err) && !needsComputer(err) {
@@ -137,7 +128,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 		defer w.Close()
 		return sendAsking(w, c, "Setting Up "+in.Name, path, in, &modelPages{w: w})
 	}
-	if !extensions.StdinIsTerminal(cmd) {
+	if !clikit.StdinIsTerminal(cmd) {
 		return st, err
 	}
 	stdin := bufio.NewReader(cmd.InOrStdin())
@@ -147,7 +138,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 		switch {
 		case needsComputer(err):
 			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev).")
-			if in.E2BKey, err = extensions.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
+			if in.E2BKey, err = clikit.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
 				return st, err
 			}
 			if in.E2BKey == "" {
@@ -155,7 +146,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 			}
 		case perr != nil && perr.Code == "key_required":
 			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari.")
-			if in.Key, err = extensions.ReadSecret(cmd, stdin, "API key: "); err != nil {
+			if in.Key, err = clikit.ReadSecret(cmd, stdin, "API key: "); err != nil {
 				return st, err
 			}
 			if in.Key == "" {
@@ -171,25 +162,22 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 	return st, err
 }
 
-func createCommand(env extensions.CLI) *cobra.Command {
+func createCommand(env clikit.CLI) *cobra.Command {
 	var f flags
-	var personal, noBot, noOpen, startHere bool
+	var personal, startHere, noOpen bool
 	cmd := &cobra.Command{
 		Use:   "create [NAME]",
 		Short: "Make a persistent agent for the org, or for yourself",
-		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, whether it\n" +
-			"may start agents on this machine, and how people reach it on Slack, which it then sets up. Each is a list to\n" +
-			"pick from. With a NAME it asks nothing but a model, where the server has none, and takes the rest from flags.\n\n" +
+		Long: "With no NAME, at a terminal, it asks: a name, whom it is for, which model, the machines it reaches, and whether it\n" +
+			"may start agents on this machine. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
+			"server has none, and takes the rest from flags.\n\n" +
 			"Makes a persistent agent named NAME. With --personal it works for you: it hears from you, messages only you\n" +
 			"directly, and reads and messages the agents on your machines. Without it, it works for the org: anyone may message\n" +
 			"it, and it reads every machine. Every flag narrows or widens that.\n\n" +
 			"On a server with a model of its own for persistent agents, that is all. Otherwise you bring the model: an API key from\n" +
 			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), a Dari router (a Routing --key, and\n" +
 			"--base-url for a router other than the account's default), or any OpenAI-compatible endpoint (--base-url, --model,\n" +
-			"--key). The server tries the model first, and keeps the key sealed.\n\n" +
-			"On Slack it answers as the org's app: people DM the app or @mention it. Where the org has its own Slack app\n" +
-			"(`cdrop slack setup`), it also gets a bot of its own named NAME, which people @mention, DM, and invite to\n" +
-			"channels: approve its install in Slack with one click (--no-bot for none).",
+			"--key). The server tries the model first, and keeps the key sealed.",
 		Example: "  cdrop agent create ops\n" +
 			"  cdrop agent create sam --personal\n" +
 			"  cdrop agent create releases --channels '#deploys,#releases' --machines ci-runner --deny message_agent\n" +
@@ -214,9 +202,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 			if name != "" {
 				st, err = post(cmd, env, c, "agents/create", in)
 			} else if w := wizardFor(env, cmd); w != nil {
-				// Its pages set Slack up too, so there is no bot left to make after them.
-				// Its pages say what was made and set Slack up, so nothing is printed or made after them.
-				_, err = createWizard(cmd, env, w, c, in, !cmd.Flags().Changed("personal"), !noBot, startHere)
+				_, err = createWizard(cmd, env, w, c, in, !cmd.Flags().Changed("personal"), startHere, noOpen)
 				w.Close()
 				return err
 			} else {
@@ -240,78 +226,33 @@ func createCommand(env extensions.CLI) *cobra.Command {
 				}
 			}
 			describe(cmd.ErrOrStderr(), st, h.row(st))
-			if !noBot {
-				makeBot(cmd, c, st.Name, !noOpen)
-			}
+			showPendingApps(cmd, st.Apps, !noOpen)
 			return nil
 		},
 	}
 	f.add(cmd, false)
 	cmd.Flags().BoolVar(&personal, "personal", false, "make it yours: it works for you, not the org")
-	cmd.Flags().BoolVar(&noBot, "no-bot", false, "make it without a Slack bot of its own")
-	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the bot's install link without opening it")
 	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine, in the folder this is run in (`cdrop agent start-here` names others, on any machine)")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print app approval links without opening them in a browser")
 	return cmd
 }
 
-// bot is a Slack bot as `slack/bots` returns it. The slack extension speaks for persistent agents, so this
-// package names its fields rather than importing it.
-type bot struct {
-	AppID      string `json:"app_id"`
-	Name       string `json:"name"`
-	Agent      string `json:"agent"`
-	Installed  bool   `json:"installed"`
-	Archived   bool   `json:"archived"`
-	InstallURL string `json:"install_url"`
-	// Outdated is set for an installed bot made before bots asked for what they do now (files:read, to open the
-	// images people send): it is approved again with InstallURL.
-	Outdated bool `json:"outdated"`
-}
-
-// makeBot gives a persistent agent its own Slack bot, named for it, and opens its install link, where the
-// org has its own Slack app to make bots with. Where it does not, it says how people reach the agent as
-// things are, and how to give it a bot later; a bot that can't be made doesn't undo the agent.
-func makeBot(cmd *cobra.Command, c pool.Client, name string, open bool) {
-	errOut := cmd.ErrOrStderr()
-	later := fmt.Sprintf("For a bot of its own that people @mention, run `cdrop slack setup` once, then `cdrop agent slack %s`.", name)
-	var slack struct {
-		// Configured says there is an app to install: the org's own, or the server's shared one.
-		Configured bool `json:"configured"`
-		Installed  bool `json:"installed"`
-		BotsReady  bool `json:"bots_ready"`
-	}
-	if err := c.Post(cmd.Context(), "slack/status", struct{}{}, &slack); err == nil && !slack.BotsReady {
-		switch {
-		case slack.Installed:
-			fmt.Fprintf(errOut, "On Slack it answers as the org's app: people DM the app or @mention it. %s\n", later)
-		case slack.Configured:
-			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack setup` connects it. %s\n", later)
-		default:
-			fmt.Fprintf(errOut, "The org is not on Slack yet: `cdrop slack setup` connects it with an app of its own. Then give this agent its bot with `cdrop agent slack %s`.\n", name)
+func showPendingApps(cmd *cobra.Command, apps []StatusApp, open bool) {
+	for _, a := range apps {
+		if a.InstallURL == "" {
+			continue
 		}
-		return
+		where := firstOf(a.Title, a.Kind)
+		fmt.Fprintf(cmd.OutOrStdout(), "\nApprove %s on %s:\n%s\n", a.Name, where, a.InstallURL)
+		if open {
+			if err := openLink(a.InstallURL); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Open the link above yourself: %v\n", err)
+			}
+		}
 	}
-	var out struct{ Bots []bot }
-	err := c.Post(cmd.Context(), "slack/bots", map[string]string{"op": "create", "name": name, "persistent": name}, &out)
-	switch {
-	case tokenLost(err):
-		// The server says what to run first.
-		fmt.Fprintf(errOut, "Its Slack bot could not be made: %v. Then make the bot with `cdrop agent slack %s`.\n", err, name)
-		return
-	case err != nil || len(out.Bots) == 0:
-		fmt.Fprintf(errOut, "Its Slack bot could not be made (%v). Make it later with `cdrop agent slack %s`.\n", err, name)
-		return
-	}
-	b := out.Bots[0]
-	if b.Installed {
-		fmt.Fprintf(errOut, "Its Slack bot %q is installed: people @mention or DM it.\n", b.Name)
-		return
-	}
-	fmt.Fprintf(errOut, "Approve its Slack bot %q in Slack (the link expires in 30 minutes):\n", b.Name)
-	extensions.ShowLink(cmd, b.InstallURL, open)
 }
 
-func editCommand(env extensions.CLI) *cobra.Command {
+func editCommand(env clikit.CLI) *cobra.Command {
 	var f flags
 	cmd := &cobra.Command{
 		Use:   "edit NAME",
@@ -352,7 +293,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-func listCommand(env extensions.CLI) *cobra.Command {
+func listCommand(env clikit.CLI) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -395,12 +336,12 @@ func listCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-func removeCommand(env extensions.CLI) *cobra.Command {
+func removeCommand(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "remove NAME",
 		Aliases: []string{"rm"},
 		Short:   "Remove a persistent agent, and throw its computer away",
-		Long:    "Removes a persistent agent, deletes its Slack bot, and throws its computer and conversation away. One made again under the same name is a new agent: nothing meant for this one reaches it.",
+		Long:    "Removes a persistent agent, deletes its extension apps, and throws its computer and conversation away. One made again under the same name is a new agent: nothing meant for this one reaches it.",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, _, err := env.Client(cmd)
@@ -413,7 +354,7 @@ func removeCommand(env extensions.CLI) *cobra.Command {
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Removed persistent agent %s.\n", args[0])
 			if out.Apps != "" {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Its Slack bot is still there (%s); `cdrop slack bots` deletes it.\n", out.Apps)
+				fmt.Fprintf(cmd.ErrOrStderr(), "Its messaging app is still there (%s).\n", out.Apps)
 			}
 			// This machine stops letting it start agents: another made under the name is not the one it let in.
 			if said := hereOf(cmd.Context(), env, c).forget(args[0]); said != "" {
@@ -500,9 +441,9 @@ func describe(w io.Writer, st Status, starts string) {
 		rows = append(rows, [2]string{"prompt", promptSummary(st.Prompt)})
 	}
 	if st.Front {
-		rows = append(rows, [2]string{"slack", "takes what people say to the org's Slack app"})
+		rows = append(rows, [2]string{"messaging", "takes what people say to the org's messaging app"})
 	} else if st.Personal {
-		rows = append(rows, [2]string{"slack", "takes " + st.Owner + "'s DMs to the org's Slack app"})
+		rows = append(rows, [2]string{"messaging", "takes " + st.Owner + "'s DMs to the org's messaging app"})
 	}
 	if st.Waiting > 0 {
 		rows = append(rows, [2]string{"waiting", fmt.Sprintf("%d messages", st.Waiting)})

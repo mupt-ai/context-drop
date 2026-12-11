@@ -21,7 +21,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -46,7 +46,16 @@ type Server struct {
 	modsCacheMu    sync.Mutex
 	modsCache      map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
-	Extensions []extensions.Extension
+	Extensions []extension.Extension
+	// ExtensionsOff is set where the server was built with extensions and runs none of them, for want of the
+	// key their tokens are sealed with (CONTEXT_DROP_TOKEN_KEY): the console says so where it would list them.
+	ExtensionsOff bool
+	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
+	Registry *extension.MemoryRegistry
+	// ExtSecret signs stateless `cde_` Host API tokens for remote extensions (derived from ModsSecret if unset).
+	ExtSecret string
+	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
+	ExtHTTP *http.Client
 	// Model is the server's small language model, which names agents for their machines; nil leaves
 	// each machine to name its own.
 	Model *llm.Client
@@ -146,7 +155,7 @@ func (s *Server) Run(ctx context.Context) {
 	var background sync.WaitGroup
 	defer background.Wait()
 	for _, e := range s.Extensions {
-		if b, ok := e.(extensions.Background); ok {
+		if b, ok := e.(extension.Background); ok {
 			background.Go(func() { b.Run(ctx) })
 		}
 	}
@@ -283,11 +292,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 		return
 	}
 	s.registerTailnet(mux)
-	for _, e := range s.Extensions {
-		if err := e.Register(mux, host{s: s, ext: e.Name()}); err != nil {
-			s.log.Error("extension is off", "extension", e.Name(), "err", err)
-		}
-	}
+	s.registerExtensions(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1204,13 +1209,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Posting to people needs only the extension's capability; messaging agents needs send.
 	to := in.PeopleTarget()
-	var ext extensions.Extension
+	var ext extension.Binding
 	if to != "" {
-		if ext = s.extension(to); ext == nil {
+		s.syncOrgExtensions(c.org)
+		var ok bool
+		if ext, ok = s.registry().Owns(c.org, to); !ok {
 			writeError(w, http.StatusBadRequest, "unsupported", fmt.Sprintf("no extension on this server sends to %q", to))
 			return
 		}
-		if !allowed(w, c, ext.Name()) {
+		if !allowed(w, c, ext.Manifest().Name) {
 			return
 		}
 	} else if !allowed(w, c, "send") {
@@ -1333,6 +1340,7 @@ func (s *Server) modsOn(w http.ResponseWriter) bool {
 		writeError(w, http.StatusNotImplemented, "unsupported", "this server does not run mods")
 		return false
 	}
+	s.wireModTypes()
 	return true
 }
 
@@ -1413,9 +1421,6 @@ func (s *Server) currentModCan(ctx context.Context, org, name string) (map[strin
 func normalizeModCan(can []string) map[string]bool {
 	out := make(map[string]bool, len(can))
 	for _, c := range can {
-		if c == "github" {
-			c = "github:read"
-		}
 		out[c] = true
 	}
 	return out
@@ -1493,34 +1498,23 @@ func (s *Server) invalidateModsCache(org string) {
 // modCapabilities returns the full set of capabilities a mod may request on this server:
 // core capabilities plus every capability supplied by the registered extensions.
 func (s *Server) modCapabilities() []string {
-	out := slices.Clone(mods.CoreCapabilities)
-	for _, e := range s.Extensions {
-		if cap, ok := e.(extensions.Capable); ok {
-			for _, c := range cap.Capabilities() {
-				if !slices.Contains(out, c) {
-					out = append(out, c)
-				}
-			}
-		}
-	}
-	return out
+	return s.modCapabilitiesFor("")
 }
 
 // handleExt dispatches generic extension calls: POST /v1/{org}/ext/{name}/{method}.
 func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, c caller) {
 	name := r.PathValue("name")
 	method := r.PathValue("method")
-	for _, e := range s.Extensions {
-		if e.Name() != name {
-			continue
-		}
-		if mh, ok := e.(extensions.MethodHandler); ok && mh.HandleMethod(w, r, c.ext(), method) {
-			return
-		}
-		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
+	s.syncOrgExtensions(c.org)
+	b, ok := s.registry().Get(c.org, name)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
 		return
 	}
-	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no extension named %q", name))
+	if b.CallMethod(w, r, c.ext(), method) {
+		return
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("extension %q has no method %q", name, method))
 }
 
 func (s *Server) handleMods(w http.ResponseWriter, r *http.Request, c caller) {
@@ -1546,13 +1540,18 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := s.Mods.Describe(r.Context(), in.Source, s.modCapabilities())
+	meta, err := s.describeModForOrg(r.Context(), c.org, in.Source)
 	if err != nil {
 		modError(w, err)
 		return
 	}
+	if err := s.checkModRequires(r.Context(), c.org, meta.Requires); err != nil {
+		modError(w, err)
+		return
+	}
+	ownerCap, _ := s.capabilityRequiresOwner(c.org, meta.Can)
 	// An owner approves this mod by name, and this source: another file under the same name asks again.
-	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, slices.Contains(meta.Can, "github:write")) {
+	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, ownerCap) {
 		return
 	}
 	author := c.machine
@@ -1591,7 +1590,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.mod != nil {
 		who.OriginHost = c.mod.OriginHost
 		who.OriginMachine = c.mod.OriginMachine
-		who.BlockGitHubWrite = !c.mod.Can["github:write"]
+		for _, spec := range s.registry().Capabilities(c.org) {
+			if spec.RequiresOwner && !c.mod.Can[spec.Name] {
+				who.BlockedCaps = append(who.BlockedCaps, spec.Name)
+			}
+		}
 	} else if pool.IsAgentMachine(c.machine) {
 		who.OriginHost = c.host
 		who.OriginMachine = c.machine

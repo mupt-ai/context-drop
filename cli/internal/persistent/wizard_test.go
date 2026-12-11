@@ -19,7 +19,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -101,7 +102,7 @@ func (s *script) Pick(title, _ string, items []string, _ []bool) ([]bool, error)
 func (s *script) Work(title string, work func(context.Context, func(...string)) error) error {
 	err := work(context.Background(), func(lines ...string) { s.said = append(s.said, lines...) })
 	if title == s.leaves {
-		return extensions.ErrAborted
+		return clikit.ErrAborted
 	}
 	return err
 }
@@ -126,19 +127,6 @@ type agentsServer struct {
 	url    string
 	// by is the machine the server records as having made an agent.
 	by string
-	// slack is the org's Slack as the server says it, nil for a server without Slack; slackCalls are what
-	// was asked of it.
-	slack      *slackStatus
-	slackCalls []string
-	// tokenLost says Slack has revoked the configuration token the server holds, which the next bot finds out.
-	tokenLost bool
-	// botStuck leaves the agent's bot never approved in Slack.
-	botStuck bool
-	// bot is the Slack bot an agent has, as the server lists it, nil for none; what is asked of it is
-	// among slackCalls. botKept has Slack refuse to delete it.
-	bot      *bot
-	botKept  bool
-	moreBots []bot // others the same agent has
 	// letStart, where set, changes this machine's list of who may start agents on it, which is starters.
 	letStart func(who string, on bool) (bool, error)
 	starters []string
@@ -149,6 +137,8 @@ type agentsServer struct {
 	shared  []string
 	// args are the agents that may give the agents they start on the laptop arguments of their own.
 	args []string
+	// apps are pending source apps returned by /agents/create.
+	apps []StatusApp
 }
 
 // keepsList gives the machine a list of who may start agents on it that the commands change, as the
@@ -171,30 +161,6 @@ func (a *agentsServer) keepsList(fail error, who ...string) {
 	}
 }
 
-// TestMain keeps the wizard's links out of a real browser, and its waits short.
-func TestMain(m *testing.M) {
-	openLink = func(link string) error {
-		opened.Lock()
-		defer opened.Unlock()
-		opened.links = append(opened.links, link)
-		return nil
-	}
-	slackEvery = time.Millisecond
-	os.Exit(m.Run())
-}
-
-// opened are the links the wizard opened in the browser.
-var opened struct {
-	sync.Mutex
-	links []string
-}
-
-func openedSince(n int) []string {
-	opened.Lock()
-	defer opened.Unlock()
-	return slices.Clone(opened.links[n:])
-}
-
 func newAgentsServer(t *testing.T, list List) *agentsServer {
 	a := &agentsServer{list: list, by: "laptop"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,18 +179,18 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			a.sent = append(a.sent, in)
 			// As the server does: a computer first, then anything the test has it refuse.
 			if strings.HasSuffix(r.URL.Path, "/create") && !a.list.ServerSandbox && in.E2BKey == "" {
-				extensions.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
+				extension.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
 				return
 			}
 			if in.E2BKey == "e2b_wrong" {
-				extensions.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: 401: Invalid API key")
+				extension.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: 401: Invalid API key")
 				return
 			}
 			if len(a.refuse) > 0 {
 				e := a.refuse[0]
 				a.refuse = a.refuse[1:]
 				if e != nil {
-					extensions.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
+					extension.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
 					return
 				}
 			}
@@ -234,56 +200,10 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			}
 			st := Status{Name: in.Name, Agent: Machine(in.Name) + "/pi-0a1b2c3d", Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
 			if strings.HasSuffix(r.URL.Path, "/create") {
+				st.Apps = slices.Clone(a.apps)
 				a.list.Agents = append(a.list.Agents, st)
 			}
 			_ = json.NewEncoder(w).Encode(st)
-		case "/v1/acme/slack/status":
-			if a.slack == nil {
-				http.NotFound(w, r)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(a.slack)
-		case "/v1/acme/slack/install":
-			a.slackCalls = append(a.slackCalls, "install")
-			a.slack.Installed = true // approved as soon as it is asked
-			_ = json.NewEncoder(w).Encode(map[string]string{"url": "https://slack.example/install"})
-		case "/v1/acme/slack/setup":
-			var in map[string]string
-			_ = json.NewDecoder(r.Body).Decode(&in)
-			a.slackCalls = append(a.slackCalls, "setup "+in["refresh_token"])
-			kept := a.slack.AppID != ""
-			a.slack.BotsReady, a.slack.Installed, a.slack.InstalledAppID = true, true, "A0ORG"
-			_ = json.NewEncoder(w).Encode(map[string]any{"app_id": "A0ORG", "install_url": "https://slack.example/org-app", "kept": kept})
-		case "/v1/acme/slack/bots":
-			var in map[string]string
-			_ = json.NewDecoder(r.Body).Decode(&in)
-			if !a.slack.BotsReady {
-				extensions.WriteError(w, http.StatusBadRequest, "bad_request", "no configuration token")
-				return
-			}
-			if a.tokenLost {
-				// Slack no longer takes the token: the server forgets it, and says so.
-				a.tokenLost, a.slack.BotsReady = false, false
-				extensions.WriteError(w, http.StatusBadGateway, "slack_token", "Slack no longer takes the configuration token")
-				return
-			}
-			if in["op"] == "create" {
-				a.slackCalls = append(a.slackCalls, "bot "+in["name"]+" for "+in["persistent"])
-				_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: in["name"], InstallURL: "https://slack.example/bot"}}})
-				return
-			}
-			if a.bot != nil {
-				if in["op"] != "list" {
-					a.slackCalls = append(a.slackCalls, strings.TrimSpace("bot "+in["op"]+" "+in["name"]+" "+in["new_name"]))
-				}
-				if in["op"] == "delete" && a.botKept {
-					extensions.WriteError(w, http.StatusBadGateway, "slack", "slack apps.manifest.delete: ratelimited")
-					return
-				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"bots": append([]bot{*a.bot}, a.moreBots...)})
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"bots": []bot{{AppID: "A0BOT", Name: "ops", Installed: !a.botStuck}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -297,11 +217,11 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, error) {
 	t.Helper()
 	s.t = t
-	env := extensions.CLI{
+	env := clikit.CLI{
 		Org: func() (pool.Membership, error) {
 			return pool.Membership{Server: a.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
 		},
-		Wizard:       func(*cobra.Command, string) extensions.Wizard { return s },
+		Wizard:       func(*cobra.Command, string) clikit.Wizard { return s },
 		LetStart:     a.letStart,
 		Starters:     func() ([]string, bool) { return a.starters, a.letStart != nil },
 		StartFolders: func(who string) ([]string, []string) { return a.folders[who], a.shared },
@@ -343,7 +263,7 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 		"Which Machines?":            {[]string{}, []string{"laptop", "devbox"}}, // none at first: asked again
 		"E2B API Key":                {"e2b_org_key"},
 	}}
-	out, err := srv.run(t, s, "create", "--no-bot")
+	out, err := srv.run(t, s, "create")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -393,7 +313,7 @@ func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 		"Which Agents Can It Reach?": {"Only my machines"},
 		"That Model Did Not Work":    {"Choose another"},
 	}}
-	out, err := srv.run(t, s, "create", "--no-bot")
+	out, err := srv.run(t, s, "create")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -434,142 +354,22 @@ func onServerModel() map[string][]any {
 func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
 	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
 	s := &script{leaves: "Making ops", answers: onServerModel()}
-	out, err := srv.run(t, s, "create", "--no-bot")
+	out, err := srv.run(t, s, "create")
 	if err != nil || !s.running("ops") {
 		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
 	}
 	// One another machine made under the name meanwhile is not this command's.
 	srv.list.Agents, srv.by = nil, "someone-elses"
 	s = &script{leaves: "Making ops", answers: onServerModel()}
-	if out, err := srv.run(t, s, "create", "--no-bot"); err == nil || s.running("ops") {
+	if out, err := srv.run(t, s, "create"); err == nil || s.running("ops") {
 		t.Fatalf("another machine's agent was reported as made here: %v\n%s", err, out)
 	}
 	// Where it was not made, they are told to look, not that nothing happened.
 	srv.list.Agents, srv.by = nil, "laptop"
 	srv.refuse = []*pool.Error{{Code: "failed", Message: "the database is down"}}
 	s = &script{leaves: "Making ops", answers: onServerModel()}
-	if _, err := srv.run(t, s, "create", "--no-bot"); err == nil || !strings.Contains(err.Error(), "cdrop agent list") {
+	if _, err := srv.run(t, s, "create"); err == nil || !strings.Contains(err.Error(), "cdrop agent list") {
 		t.Fatalf("left with nothing made: %v, want a pointer to `cdrop agent list`", err)
-	}
-}
-
-// The wizard ends by asking how people reach the agent on Slack, and does all of what is picked. A bot
-// of its own, in an org on the shared app, takes the one token Slack wants: then the org's app and the
-// bot are made, and each approval is opened and waited for.
-func TestTheWizardSetsUpTheAgentsOwnSlackBot(t *testing.T) {
-	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.slack = &slackStatus{Configured: true, Installed: true} // on the shared app
-	before := len(openedSince(0))
-	answers := onServerModel()
-	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
-	answers["Name the Org's Slack App"] = []any{"Acme Agents"}
-	answers["Slack Configuration Token"] = []any{"xoxe-refresh"}
-	s := &script{answers: answers}
-	out, err := srv.run(t, s, "create")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if want := []string{"setup xoxe-refresh", "bot ops for ops"}; !reflect.DeepEqual(srv.slackCalls, want) {
-		t.Fatalf("asked Slack for %v, want %v", srv.slackCalls, want)
-	}
-	// The page to make the token on, then each approval.
-	if got, want := openedSince(before), []string{slackTokens, "https://slack.example/org-app", "https://slack.example/bot"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("opened %v, want %v", got, want)
-	}
-	if o := s.options["How Do People Reach It on Slack?"]; !reflect.DeepEqual(o, []string{
-		"As the org's app, which is connected", "Its own bot, @ops  (takes a token from Slack, once for the org)", "Not on Slack for now"}) {
-		t.Fatalf("offered %v", o)
-	}
-	if !slices.ContainsFunc(s.notes, func(n string) bool { return strings.Contains(n, "@mention or DM @ops") }) {
-		t.Fatalf("notes %v, want how people reach it", s.notes)
-	}
-}
-
-// An org not on Slack yet connects with one click from the wizard; Slack going wrong leaves the agent
-// made, with how to finish.
-func TestTheWizardConnectsSlackAndAFailureLeavesTheAgentMade(t *testing.T) {
-	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.slack = &slackStatus{Configured: true}
-	answers := onServerModel()
-	answers["How Do People Reach It on Slack?"] = []any{"As the org's app: connect Slack"}
-	s := &script{answers: answers}
-	if out, err := srv.run(t, s, "create"); err != nil || !reflect.DeepEqual(srv.slackCalls, []string{"install"}) {
-		t.Fatalf("%v, asked Slack for %v\n%s", err, srv.slackCalls, out)
-	}
-
-	// A token Slack will not take: the agent is made all the same, and the person is told how to finish.
-	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.slack = &slackStatus{} // no shared app, nothing set up
-	answers = onServerModel()
-	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
-	answers["Name the Org's Slack App"] = []any{"Acme Agents"}
-	answers["Slack Configuration Token"] = []any{"xoxe-refresh"}
-	s = &script{answers: answers, leaves: "Making the Org's Slack App"}
-	out, err := srv.run(t, s, "create")
-	if err != nil || !s.running("ops") {
-		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
-	}
-	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "Slack is not finished") && strings.Contains(n, "cdrop agent slack ops")
-	}) {
-		t.Fatalf("notes %v, want how to finish Slack", s.notes)
-	}
-}
-
-// The server may hold a configuration token Slack has since revoked, which it finds out only when it makes
-// the bot. The wizard then asks for a new token, and nothing else, since the org keeps its app, and makes
-// the bot with it.
-func TestTheWizardAsksForANewTokenWhenSlackRevokedTheServers(t *testing.T) {
-	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.slack = &slackStatus{Configured: true, Installed: true, InstalledAppID: "A0ORG", AppID: "A0ORG", BotsReady: true}
-	srv.tokenLost = true
-	answers := onServerModel()
-	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
-	answers["Slack Configuration Token"] = []any{"xoxe-new"}
-	s := &script{answers: answers}
-	out, err := srv.run(t, s, "create")
-	if err != nil || !reflect.DeepEqual(srv.slackCalls, []string{"setup xoxe-new", "bot ops for ops"}) {
-		t.Fatalf("%v, asked Slack for %v\n%s", err, srv.slackCalls, out)
-	}
-	if slices.ContainsFunc(s.notes, func(n string) bool { return strings.Contains(n, "Slack is not finished") }) {
-		t.Fatalf("notes %v, want Slack finished", s.notes)
-	}
-}
-
-// A bot that was made and never approved is finished by installing it, not by making it again, which is
-// refused; and the approval that was open is kept. Leaving the Slack page says how to do it later.
-func TestSlackLeftUnfinishedSaysWhatIsLeft(t *testing.T) {
-	defer func(d time.Duration) { slackWait = d }(slackWait)
-	slackWait = 20 * time.Millisecond
-	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.slack = &slackStatus{Configured: true, Installed: true, BotsReady: true}
-	srv.botStuck = true
-	answers := onServerModel()
-	answers["How Do People Reach It on Slack?"] = []any{"Its own bot, @ops"}
-	s := &script{answers: answers}
-	if out, err := srv.run(t, s, "create"); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "  cdrop agent slack ops") && strings.Contains(n, "https://slack.example/bot") && !strings.Contains(n, "cdrop slack setup")
-	}) {
-		t.Fatalf("notes %v, want installing the bot that was made, and its link", s.notes)
-	}
-
-	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
-	srv.slack = &slackStatus{Configured: true}
-	answers = onServerModel()
-	answers["How Do People Reach It on Slack?"] = []any{extensions.ErrAborted}
-	s = &script{answers: answers}
-	out, err := srv.run(t, s, "create")
-	if err != nil || !s.running("ops") {
-		t.Fatalf("%v, notes %v\n%s", err, s.notes, out)
-	}
-	// Not on Slack yet: setup connects the org, and then the agent gets its bot.
-	if !slices.ContainsFunc(s.notes, func(n string) bool {
-		return strings.Contains(n, "  cdrop slack setup\n  cdrop agent slack ops")
-	}) {
-		t.Fatalf("notes %v, want how to put it on Slack later", s.notes)
 	}
 }
 
@@ -630,7 +430,7 @@ func TestAnE2BKeyThatIsRefusedIsAskedForAgain(t *testing.T) {
 	answers["E2B API Key"] = []any{"e2b_wrong", "e2b_right"}
 	answers["That E2B Key Did Not Work"] = []any{"Try another"}
 	s := &script{answers: answers}
-	out, err := srv.run(t, s, "create", "--no-bot")
+	out, err := srv.run(t, s, "create")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -649,7 +449,7 @@ func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 		"Which Google Model?": {"Gemini 4 Neon"},
 		"Google API Key":      {"AIza-key"},
 	}}
-	out, err := srv.run(t, s, "create", "ops", "--no-bot")
+	out, err := srv.run(t, s, "create", "ops")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -708,18 +508,6 @@ func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
 	}
 }
 
-// The name offered for the org's Slack app is one Slack takes, and a longer one is refused on the page
-// that asks for it, before the token, which Slack takes only once, is pasted.
-func TestTheOrgsSlackAppNameFitsSlack(t *testing.T) {
-	long := strings.Repeat("a", 40)
-	if appNamed(appName) != nil {
-		t.Fatalf("the name offered, %q, is one Slack refuses", appName)
-	}
-	if appNamed(long) == nil || appNamed(" ") == nil || appNamed("Acme Agents") != nil {
-		t.Fatal("want a name of 1 to 35 characters")
-	}
-}
-
 // opsID is the full ID of the persistent agent ops the stand-in server makes.
 const opsID = "agent-ops/pi-0a1b2c3d"
 
@@ -773,7 +561,7 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 			}
 			maps.Copy(answers, tc.answers)
 			s := &script{answers: answers}
-			if out, err := srv.run(t, s, append([]string{"create", "--no-bot"}, tc.args...)...); err != nil {
+			if out, err := srv.run(t, s, append([]string{"create"}, tc.args...)...); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			if !slices.Equal(let, tc.let) || !slices.Equal(srv.folders[opsID], tc.folders) {
@@ -889,57 +677,88 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 	}
 }
 
-// `agent slack NAME` is a persistent agent's Slack bot from the one command: it makes the bot, named for
-// the agent unless told otherwise, finishes one that was made and never approved, and renames or removes
-// the one it has. Nobody says the agent's name twice.
-func TestAgentSlackGivesFinishesRenamesAndRemovesAnAgentsBot(t *testing.T) {
-	ops := Status{Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Tools: Tools, Machines: []string{All}}
-	its := func(installed bool) *bot {
-		return &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: installed, InstallURL: "https://slack.example/bot"}
+func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
+	app := StatusApp{
+		Kind:       "chat",
+		Title:      "TeamChat",
+		Name:       "ops",
+		InstallURL: "https://chat.example/approve/ops",
 	}
-	for _, tc := range []struct {
-		name  string
-		bot   *bot
-		kept  bool // Slack refuses to delete the bot
-		more  bool // the agent has a second bot, Ops2
-		args  []string
-		calls []string
-		says  string
-	}{
-		{name: "no bot yet", args: []string{"slack", "ops"}, calls: []string{"bot ops for ops"}, says: "https://slack.example/bot"},
-		{name: "with another name in Slack", args: []string{"slack", "ops", "--as", "Operations"}, calls: []string{"bot Operations for ops"}, says: "Approve @Operations"},
-		{name: "made and never approved", bot: its(false), args: []string{"slack", "ops"}, calls: []string{"bot install ops"}, says: "https://slack.example/bot"},
-		{name: "already on Slack", bot: its(true), args: []string{"slack", "ops"}, says: "ops is on Slack as @ops"},
-		{name: "on Slack, made before bots could open files", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: true, Outdated: true, InstallURL: "https://slack.example/bot"},
-			args: []string{"slack", "ops"}, calls: []string{"bot install ops"}, says: "Approve @ops again in Slack, so it can open the images people send ops"},
-		{name: "renamed", bot: its(true), args: []string{"slack", "ops", "--rename", "Ops2"}, calls: []string{"bot rename ops Ops2"}, says: "now @Ops2"},
-		{name: "removed", bot: its(true), args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "Deleted ops's Slack bot @ops"},
-		{name: "not removed", bot: its(true), kept: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops"}, says: "ops still has its Slack bot @ops"},
-		{name: "another name for a bot it has", bot: its(true), args: []string{"slack", "ops", "--as", "Operations"}, says: "--rename"},
-		{name: "archived", bot: &bot{AppID: "A0BOT", Name: "ops", Agent: "agent-ops/pi-0a1b2c3d", Installed: true, Archived: true}, args: []string{"slack", "ops"},
-			calls: []string{"bot restart ops"}, says: "delivers to ops again"},
-		{name: "removed, with a second bot", bot: its(true), more: true, args: []string{"slack", "ops", "--remove"}, calls: []string{"bot delete ops", "bot delete Ops2"},
-			says: "Deleted ops's Slack bot @Ops2"},
-		{name: "two bots", bot: its(true), more: true, args: []string{"slack", "ops", "--rename", "Ops3"}, says: "ops has 2 Slack bots (@ops, @Ops2)"},
-		{name: "nothing to remove", args: []string{"slack", "ops", "--remove"}, says: "ops has no Slack bot"},
-		{name: "no such agent", args: []string{"slack", "sam"}, says: "no persistent agent named sam"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := newAgentsServer(t, List{Agents: []Status{ops}})
-			srv.slack, srv.bot, srv.botStuck, srv.botKept = &slackStatus{Configured: true, Installed: true, BotsReady: true, AppID: "A0ORG"}, tc.bot, true, tc.kept
-			if tc.more {
-				srv.moreBots = []bot{{AppID: "A0BOT2", Name: "Ops2", Agent: "agent-ops/pi-0a1b2c3d", Installed: true}}
-			}
-			out, err := srv.run(t, &script{}, append(tc.args, "--no-open")...)
-			if err != nil {
-				out += err.Error()
-			}
-			if failed := slices.Contains([]string{"not removed", "another name for a bot it has", "no such agent", "two bots"}, tc.name); failed != (err != nil) {
-				t.Fatalf("it ended with %v", err)
-			}
-			if !strings.Contains(out, tc.says) || !slices.Equal(srv.slackCalls, tc.calls) {
-				t.Fatalf("it said %q and asked Slack for %v, want %q and %v", out, srv.slackCalls, tc.says, tc.calls)
-			}
-		})
+
+	var opened []string
+	oldOpen := openLink
+	openLink = func(link string) error {
+		opened = append(opened, link)
+		return nil
+	}
+	t.Cleanup(func() { openLink = oldOpen })
+
+	// 1. Flag path (`cdrop agent create ops`): prints and opens the link.
+	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.apps = []StatusApp{app}
+	out, err := srv.run(t, &script{}, "create", "ops")
+	if err != nil {
+		t.Fatalf("create ops: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Approve ops on TeamChat:") || !strings.Contains(out, app.InstallURL) {
+		t.Fatalf("create ops output missing install link:\n%s", out)
+	}
+	if !slices.Equal(opened, []string{app.InstallURL}) {
+		t.Fatalf("opened = %v, want [%s]", opened, app.InstallURL)
+	}
+
+	// 2. Flag path with --no-open: prints the link and does not open a browser.
+	opened = nil
+	out, err = srv.run(t, &script{}, "create", "ops", "--no-open")
+	if err != nil {
+		t.Fatalf("create ops --no-open: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Approve ops on TeamChat:") || !strings.Contains(out, app.InstallURL) {
+		t.Fatalf("create ops --no-open output missing install link:\n%s", out)
+	}
+	if len(opened) != 0 {
+		t.Fatalf("--no-open opened browser: %v", opened)
+	}
+
+	// 3. Interactive wizard path (`cdrop agent create`): notes and opens the link.
+	opened = nil
+	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.apps = []StatusApp{app}
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {0},
+		"Which Model?":               {0},
+		"Which Agents Can It Reach?": {0},
+	}}
+	if _, err := srv.run(t, s, "create"); err != nil {
+		t.Fatalf("wizard create: %v", err)
+	}
+	notes := strings.Join(s.notes, "\n")
+	if !strings.Contains(notes, "Approve ops on TeamChat") || !strings.Contains(notes, app.InstallURL) {
+		t.Fatalf("wizard notes missing install link:\n%s", notes)
+	}
+	if !slices.Equal(opened, []string{app.InstallURL}) {
+		t.Fatalf("wizard opened = %v, want [%s]", opened, app.InstallURL)
+	}
+
+	// 4. Interactive wizard path with --no-open: notes the link and does not open a browser.
+	opened = nil
+	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.apps = []StatusApp{app}
+	s = &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {0},
+		"Which Model?":               {0},
+		"Which Agents Can It Reach?": {0},
+	}}
+	if _, err := srv.run(t, s, "create", "--no-open"); err != nil {
+		t.Fatalf("wizard create --no-open: %v", err)
+	}
+	notes = strings.Join(s.notes, "\n")
+	if !strings.Contains(notes, "Approve ops on TeamChat") || !strings.Contains(notes, app.InstallURL) {
+		t.Fatalf("wizard --no-open notes missing install link:\n%s", notes)
+	}
+	if len(opened) != 0 {
+		t.Fatalf("wizard --no-open opened browser: %v", opened)
 	}
 }

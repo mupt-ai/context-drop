@@ -208,7 +208,7 @@ var capabilities = [][2]string{
 	{"Read", "what any agent is doing"},
 	{"Send files", "to agents or people"},
 	{"Start", "agents in tmux, herdr, Rex, or an app"},
-	{"Reach people", "on Slack and Linear"},
+	{"Reach people", "through connected extensions"},
 	{"Mods", "your org's own commands, as tools"},
 }
 
@@ -625,7 +625,7 @@ func (s *setupPages) accept(first bool) (nav, error) {
 	page := &choicePage{title: "Who Can Message Your Agents?", esc: escFor(first), cursor: max(slices.Index(choices, p.share.acceptance()), 0),
 		details: []string{"A message arrives as the agent's next prompt."},
 		options: []option{
-			{label: "Anyone in the Org", desc: "including Slack and Linear"},
+			{label: "Anyone in the Org", desc: "including connected extensions"},
 			{label: "Only My Machines"},
 			{label: "Nobody", desc: "read-only"},
 		}}
@@ -985,14 +985,7 @@ func (s *setupPages) next(bool) (nav, error) {
 	m := s.p.state.member
 	c := pool.Client{Membership: m}
 	ctx, cancel := context.WithTimeout(s.cmd.Context(), 5*time.Second)
-	var slack struct {
-		// Configured says there is an app to install with one command: the org's own, or the server's shared one.
-		Configured bool `json:"configured"`
-		// AppID is the org's own app, "" when the app to install is the server's shared one.
-		AppID     string `json:"app_id"`
-		Installed bool   `json:"installed"`
-	}
-	noSlack := c.Post(ctx, "slack/status", struct{}{}, &slack) == nil && !slack.Installed
+	exts, _ := listExtensions(ctx, c)
 	cancel()
 	type action struct {
 		option
@@ -1021,15 +1014,26 @@ func (s *setupPages) next(bool) (nav, error) {
 		}},
 		{option: option{label: "Finish"}},
 	}
-	if noSlack {
-		actions = slices.Insert(actions, 0, action{option{label: "Connect Slack"}, func() (string, string) {
-			connect := "cdrop slack setup"
-			if slack.Configured && slack.AppID == "" {
-				// The app to install is the server's shared one: setup would make another.
-				connect = "cdrop slack install"
+	for i := len(exts) - 1; i >= 0; i-- {
+		e := exts[i]
+		if e.Connected {
+			continue
+		}
+		var sub string
+		for _, c := range e.Commands {
+			if c.Name == "setup" || c.Name == "install" {
+				sub = c.Name
+				break
 			}
+		}
+		if sub == "" {
+			continue
+		}
+		title := firstNonEmptyString(e.Title, e.Name)
+		connect := "cdrop " + e.Name + " " + sub
+		actions = slices.Insert(actions, 0, action{option{label: "Connect " + title}, func() (string, string) {
 			return "Run `" + connect + "` after this.",
-				"Connect Slack:\n    " + connect
+				"Connect " + title + ":\n    " + connect
 		}})
 	}
 	page := &choicePage{title: "This Machine Is Set Up", esc: "finish", cursor: len(actions) - 1}

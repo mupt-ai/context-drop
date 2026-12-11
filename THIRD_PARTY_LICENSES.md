@@ -41,4 +41,4 @@ SOFTWARE.
 ```
 
 ### Third-Party Trademarks
-Product names, logos, and brand marks bundled in `cli/internal/orgserver/web/logos/`, `cli/internal/cli/icons/`, `cli/internal/extensions/slack/icons/`, and inline SVG symbols (including Claude, OpenAI/Codex, OpenCode, Pi, Muse Code, Antigravity, Slack, Linear, GitHub, Google, tmux, herdr, and Rex) are the trademarks or registered trademarks of their respective owners. They are included solely to identify supported tools and integrations and are not covered by the MIT License grant in `LICENSE`.
+Product names, logos, and brand marks bundled in `cli/internal/orgserver/web/logos/`, `cli/internal/cli/icons/`, `cli/extensions/slack/icons/`, and inline SVG symbols (including Claude, OpenAI/Codex, OpenCode, Pi, Muse Code, Antigravity, Slack, Linear, GitHub, Google, tmux, herdr, and Rex) are the trademarks or registered trademarks of their respective owners. They are included solely to identify supported tools and integrations and are not covered by the MIT License grant in `LICENSE`.

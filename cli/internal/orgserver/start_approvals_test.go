@@ -7,10 +7,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -18,8 +18,8 @@ import (
 // approvalCodeRE finds the code start_agent asks a machine's owner to approve by.
 var approvalCodeRE = regexp.MustCompile(`/approve\?code=([A-Z0-9]{4}-[A-Z0-9]{4})`)
 
-// ownedMini is a staffed org with people in it (Ada, whose laptop linked Alex's Slack account, and Bob, whose
-// desk linked his), its persistent agent ops, and a machine mini, Ada's, that lets ops start agents on it.
+// ownedMini is a staffed org with people in it (Ada, whose machine is the laptop, and Bob, whose
+// is the desk), its persistent agent ops, and a machine mini, Ada's, that lets ops start agents on it.
 func ownedMini(t *testing.T) (o *staffed, ops string, mini *startingMachine) {
 	t.Helper()
 	o = staffedOrg(t)
@@ -37,15 +37,23 @@ func ownedMini(t *testing.T) (o *staffed, ops string, mini *startingMachine) {
 	return o, ops, mini
 }
 
-// slackDM has a Slack user DM the org's app, which hands it to ops.
-func (o *staffed) slackDM(t *testing.T, user, text string) {
+// personDM has a person the org knows message ops through an extension, which tells the server who they
+// are from how they signed in or linked their account there.
+func (o *staffed) personDM(t *testing.T, userID, text string) {
 	t.Helper()
-	n := dmEvents.Add(1)
-	o.slackEvent(t, fmt.Sprintf("EV%d", n), map[string]any{"type": "message", "user": user, "text": text, "channel": "D" + user[1:], "channel_type": "im",
-		"ts": fmt.Sprintf("17000009%02d.000000", n)})
+	var ops string
+	for _, a := range o.server.agents("acme") {
+		if machine, _, ok := pool.SplitID(a.ID); ok && machine == persistent.Machine("ops") {
+			ops = a.ID
+		}
+	}
+	if ops == "" {
+		t.Fatal("the org has no ops to message")
+	}
+	if perr := (host{s: o.server, ext: "chat"}).Deliver(extension.WithRequester(context.Background(), userID), "acme", ops, text, "a person on Chat"); perr != nil {
+		t.Fatal(perr)
+	}
 }
-
-var dmEvents atomic.Int64
 
 // toolSaid waits for the persistent agent's nth answer from a tool, counting from 1, and returns it.
 func toolSaid(t *testing.T, o *staffed, agent, tool string, n int) string {
@@ -69,13 +77,13 @@ func toolSaid(t *testing.T, o *staffed, agent, tool string, n int) string {
 
 // The person who owns a machine has a persistent agent start agents there at once. Anyone else's start
 // waits for the owner: approved, it starts, once, as theirs; turned down, it does not. Who asked is what
-// the server bound to the turn from how they reached it, here the Slack account each linked.
+// the server bound to the turn from how they reached it, here the account each linked at an extension.
 func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T) {
 	o, ops, mini := ownedMini(t)
 	store := o.server.store
 
 	// Ada asks: mini is hers, so it starts, and the agent is hers.
-	o.slackDM(t, "U0000ALX", "start claude on mini as Fix Build: fix the build")
+	o.personDM(t, "u_ada", "start claude on mini as Fix Build: fix the build")
 	if got := toolSaid(t, o, ops, "start_agent", 1); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 1 {
 		t.Fatalf("Ada's start on her machine said %q, and mini started %d agents", got, mini.starts())
 	}
@@ -85,7 +93,7 @@ func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t
 
 	// Bob asks: nothing starts, and ops is given the link to send Ada.
 	bobs := "start claude on mini as Fix Login: fix the login"
-	o.slackDM(t, "U0000BOB", bobs)
+	o.personDM(t, "u_bob", bobs)
 	asked := toolSaid(t, o, ops, "start_agent", 2)
 	m := approvalCodeRE.FindStringSubmatch(asked)
 	if m == nil || !strings.Contains(asked, "mini is Ada's machine and Bob asked for it, so Ada approves this start first") || mini.starts() != 1 {
@@ -95,7 +103,7 @@ func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t
 	if err := store.Approve(m[1], "u_ada"); err != nil {
 		t.Fatal(err)
 	}
-	o.slackDM(t, "U0000BOB", bobs)
+	o.personDM(t, "u_bob", bobs)
 	if got := toolSaid(t, o, ops, "start_agent", 3); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 2 {
 		t.Fatalf("Bob's approved start said %q, and mini started %d agents", got, mini.starts())
 	}
@@ -103,7 +111,7 @@ func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t
 		t.Fatalf("the agent started for Bob is %q's", who)
 	}
 	// The approval was for that one start: the same again asks Ada again.
-	o.slackDM(t, "U0000BOB", bobs)
+	o.personDM(t, "u_bob", bobs)
 	again := toolSaid(t, o, ops, "start_agent", 4)
 	next := approvalCodeRE.FindStringSubmatch(again)
 	if next == nil || next[1] == m[1] || mini.starts() != 2 {
@@ -111,7 +119,7 @@ func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t
 	}
 
 	// Asked again while Ada has yet to decide, start_agent waits for her, and starts it when she approves.
-	o.slackDM(t, "U0000BOB", bobs)
+	o.personDM(t, "u_bob", bobs)
 	time.Sleep(100 * time.Millisecond)
 	if err := store.Approve(next[1], "u_ada"); err != nil {
 		t.Fatal(err)
@@ -122,7 +130,7 @@ func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t
 
 	// Turned down, it does not start, and ops hears who turned it down.
 	other := "start codex on mini as Clean Up: delete the old branches"
-	o.slackDM(t, "U0000BOB", other)
+	o.personDM(t, "u_bob", other)
 	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 6))
 	if denied == nil {
 		t.Fatal("Bob's other start asked nobody")
@@ -130,7 +138,7 @@ func TestAPersistentAgentStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t
 	if err := store.denyStart(denied[1], "u_ada"); err != nil {
 		t.Fatal(err)
 	}
-	o.slackDM(t, "U0000BOB", other)
+	o.personDM(t, "u_bob", other)
 	if got := toolSaid(t, o, ops, "start_agent", 7); !strings.Contains(got, "Ada turned down starting this agent on mini, so nothing started") || mini.starts() != 3 {
 		t.Fatalf("Bob's turned-down start said %q, and mini started %d agents", got, mini.starts())
 	}
@@ -192,7 +200,7 @@ func TestWhoAPersistentAgentWorksForIsWhoTheServerKnowsSentTheMessage(t *testing
 // list_machines says whose each machine is, and which are the person's the agent is working for now.
 func TestListMachinesSaysWhoseEachMachineIs(t *testing.T) {
 	o, ops, _ := ownedMini(t)
-	o.slackDM(t, "U0000ALX", "call list_machines {}")
+	o.personDM(t, "u_ada", "call list_machines {}")
 	got := toolSaid(t, o, ops, "list_machines", 1)
 	for _, want := range []string{"\nmini: owned by Ada, who you are working for now, online,", "desk: owned by Bob, online,",
 		"laptop: owned by Ada, who you are working for now, online,"} {
@@ -200,7 +208,7 @@ func TestListMachinesSaysWhoseEachMachineIs(t *testing.T) {
 			t.Fatalf("for Ada, list_machines said %q, want %q in it", got, want)
 		}
 	}
-	o.slackDM(t, "U0000BOB", "call list_machines {}")
+	o.personDM(t, "u_bob", "call list_machines {}")
 	got = toolSaid(t, o, ops, "list_machines", 2)
 	for _, want := range []string{"\nmini: owned by Ada, online,", "desk: owned by Bob, who you are working for now, online,"} {
 		if !strings.Contains(got, want) {
@@ -332,7 +340,7 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 		return err == nil && slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return m.Name == "shed" && m.Online })
 	})
 	start := "start claude on shed as Fix Shed: fix the shed"
-	o.slackDM(t, "U0000BOB", start)
+	o.personDM(t, "u_bob", start)
 	m := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 1))
 	if m == nil {
 		t.Fatal("Bob's start on Ada's shed asked nobody")
@@ -340,11 +348,11 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 	if err := o.server.store.Approve(m[1], "u_ada"); err != nil {
 		t.Fatal(err)
 	}
-	o.slackDM(t, "U0000BOB", start)
+	o.personDM(t, "u_bob", start)
 	if got := toolSaid(t, o, ops, "start_agent", 2); strings.Contains(got, "Started") || approvalCodeRE.MatchString(got) {
 		t.Fatalf("an approved start shed cannot make said %q", got)
 	}
-	o.slackDM(t, "U0000BOB", start)
+	o.personDM(t, "u_bob", start)
 	if got := toolSaid(t, o, ops, "start_agent", 3); approvalCodeRE.MatchString(got) {
 		t.Fatalf("the same start again asked Ada again: %q", got)
 	}

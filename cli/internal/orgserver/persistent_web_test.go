@@ -3,16 +3,13 @@ package orgserver
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/github"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -20,21 +17,18 @@ import (
 // consoleAgent is a persistent agent as the console's page gets it.
 type consoleAgent struct {
 	persistent.Status
-	CanEdit    bool                     `json:"can_edit"`
-	CanRemove  bool                     `json:"can_remove"`
-	CanMessage bool                     `json:"can_message"`
-	Sources    []extensions.AgentSource `json:"sources"`
-	Photo      string                   `json:"photo"`
+	CanEdit    bool                    `json:"can_edit"`
+	CanRemove  bool                    `json:"can_remove"`
+	CanMessage bool                    `json:"can_message"`
+	Sources    []extension.AgentSource `json:"sources"`
+	Photo      string                  `json:"photo"`
 }
 
-// staffedLab is the lab with Slack and persistent agents on its server, a machine of Ada's and one of
-// Bob's, the org's persistent agent ops, and Bob's own, bob.
-func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, desk daemon) {
+// staffedLab is the lab with a messaging extension and persistent agents on its server, a machine of Ada's
+// and one of Bob's, the org's persistent agent ops, and Bob's own, bob.
+func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk daemon) {
 	t.Helper()
-	fs = &fakeSlack{}
-	api := httptest.NewServer(fs)
-	t.Cleanup(api.Close)
-	ext = &slack.Ext{API: api.URL}
+	ext = newFakeExt("chat", "TeamChat")
 	l = newLab(t, ext, newAgents(t, ""))
 	ctx := context.Background()
 	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
@@ -52,7 +46,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	if err := desk.Post(ctx, "agents/create", persistent.Settings{Name: "bob", Personal: true, Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	return l, ext, fs, laptop, desk
+	return l, ext, struct{}{}, laptop, desk
 }
 
 // consoleAgents is the persistent agents page as b sees it, by agent name.
@@ -76,11 +70,8 @@ func consoleAgents(t *testing.T, b *browser) map[string]consoleAgent {
 // nothing to approve, and a person's own is theirs. What is changed there is what the agent runs with, as
 // its machines list it.
 func TestPersistentAgentsAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
-	l, ext, _, laptop, _ := staffedLab(t)
+	l, _, _, laptop, _ := staffedLab(t)
 	ctx := context.Background()
-	if err := ext.Connect(slack.Workspace{Org: "lab", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-		t.Fatal(err)
-	}
 	for _, i := range l.state(l.ada).Integrations {
 		if i.Name == persistent.Name {
 			t.Fatalf("persistent agents are still among the connections: %+v", i)
@@ -149,10 +140,6 @@ func TestPersistentAgentsAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *t
 		switch a.Name {
 		case "ops":
 			denied := []string{"bash"}
-			for _, write := range github.Writes {
-				denied = append(denied, "github_"+write)
-			}
-			slices.Sort(denied)
 			if a.Prompt != told || !slices.Equal(a.Denied, denied) || slices.Contains(a.Tools, "bash") || !slices.Equal(a.Channels, []string{"#deploys"}) {
 				t.Fatalf("ops after the console's change: prompt %q, denied %v, channels %v", a.Prompt, a.Denied, a.Channels)
 			}
@@ -185,154 +172,6 @@ func TestPersistentAgentsAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *t
 	}
 }
 
-// An agent's Slack bot is made and removed on its page, once the org has a Slack app of its own to make
-// bots with, and goes when the agent does.
-func TestAPersistentAgentsSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
-	l, _, fs, laptop, _ := staffedLab(t)
-	slackOf := func(a consoleAgent) extensions.AgentSource {
-		t.Helper()
-		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
-			t.Fatalf("%s's sources: %+v, want Slack", a.Name, a.Sources)
-		}
-		return a.Sources[0]
-	}
-	if s := slackOf(consoleAgents(t, l.ada)["ops"]); s.Ready || s.Setup != "cdrop slack setup" || len(s.Apps) != 0 {
-		t.Fatalf("before the org has an app of its own: %+v, want the command that gives it one", s)
-	}
-	if code := l.ada.call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusBadRequest {
-		t.Fatalf("a bot with no app to make it with: %d, want it refused", code)
-	}
-	if code := l.ada.call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
-	if code := l.bob.call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusForbidden {
-		t.Fatalf("a member making the org's agent a bot: %d, want it refused", code)
-	}
-	made := len(fs.called("apps.manifest.create"))
-	if code := l.ada.call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("making ops a bot: %d", code)
-	}
-	s := slackOf(consoleAgents(t, l.ada)["ops"])
-	if !s.Ready || len(s.Apps) != 1 || s.Apps[0].Name != "ops" || s.Apps[0].Installed || approvalOf(t, s.Apps[0].InstallURL).Query().Get("client_id") != "own-cid" {
-		t.Fatalf("ops's bot: %+v, want one named for it, waiting to be approved in Slack", s)
-	}
-	if got := len(fs.called("apps.manifest.create")); got != made+1 {
-		t.Fatalf("Slack made %d apps for it, want 1", got-made)
-	}
-	if s := slackOf(consoleAgents(t, l.ada)["bob"]); len(s.Apps) != 0 {
-		t.Fatalf("bob has ops's bot: %+v", s)
-	}
-	// A bot is removed by its name: another the agent was given at a terminal stays, and so does one
-	// that is another agent's.
-	ctx := context.Background()
-	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "bob"} {
-		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Persistent: agent}, nil); err != nil {
-			t.Fatalf("making %s the bot %s at a terminal: %v", agent, name, err)
-		}
-	}
-	if code := l.ada.call("DELETE", "agents/ops/apps/slack/Scout?org=lab", true, nil, nil); code != http.StatusNotFound {
-		t.Fatalf("removing bob's bot from ops's page: %d, want it refused", code)
-	}
-	if code := l.ada.call("DELETE", "agents/ops/apps/slack/ops?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("removing the bot ops: %d", code)
-	}
-	if s := slackOf(consoleAgents(t, l.ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
-		t.Fatalf("after removing the bot ops, the agent has %+v, want Deployer left", s.Apps)
-	}
-	if gone := fs.called("apps.manifest.delete"); len(gone) != 1 {
-		t.Fatalf("Slack was asked to delete %d apps, want the one bot", len(gone))
-	}
-	// The name is the bot's name and nothing else: a bot called what Slack calls another bot's app is
-	// the one removed, and that other bot stays.
-	var bots slack.BotsResult
-	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "list"}, &bots); err != nil {
-		t.Fatal(err)
-	}
-	deployer := bots.Bots[slices.IndexFunc(bots.Bots, func(b slack.BotView) bool { return b.Name == "Deployer" })].AppID
-	if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: deployer, Persistent: "ops"}, nil); err != nil {
-		t.Fatalf("making ops a bot named %s: %v", deployer, err)
-	}
-	if code := l.ada.call("DELETE", "agents/ops/apps/slack/"+deployer+"?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("removing the bot named %s: %d", deployer, code)
-	}
-	if s := slackOf(consoleAgents(t, l.ada)["ops"]); len(s.Apps) != 1 || s.Apps[0].Name != "Deployer" {
-		t.Fatalf("after removing the bot named %s, the agent has %+v, want Deployer left", deployer, s.Apps)
-	}
-	// Removing the agent deletes the bots it has left from Slack, and no other agent's.
-	if code := l.ada.call("DELETE", "agents/ops?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("removing ops: %d", code)
-	}
-	if gone := fs.called("apps.manifest.delete"); len(gone) != 3 {
-		t.Fatalf("Slack was asked to delete %d apps, want the three bots ops had", len(gone))
-	}
-	if s := slackOf(consoleAgents(t, l.ada)["bob"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
-		t.Fatalf("after ops is removed, bob has %+v, want his bot Scout", s.Apps)
-	}
-}
-
-// An agent's Slack tab says whether people reach it there at all, and whether it hears what people say in
-// its channels without tagging anyone, with what is missing first: the org connected to Slack, then auto
-// mode, which a machine turns on, then a model on the server to tell what is the agent's business.
-func TestAPersistentAgentsSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
-	l, ext, _, laptop, _ := staffedLab(t)
-	slackOf := func() extensions.AgentSource {
-		t.Helper()
-		a := consoleAgents(t, l.bob)["ops"]
-		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
-			t.Fatalf("ops's sources: %+v, want Slack", a.Sources)
-		}
-		return a.Sources[0]
-	}
-	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Slack Not Connected" || s.OverhearSetup != "" {
-		t.Fatalf("before Slack is connected: %+v, want it said that nobody reaches the agent there", s)
-	}
-	if err := ext.Connect(slack.Workspace{Org: "lab", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
-		t.Fatal(err)
-	}
-	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Auto Mode Off" || s.OverhearSetup != "cdrop slack mode auto" {
-		t.Fatalf("connected, with messages queued: %+v, want the command that turns auto mode on", s)
-	}
-	slackMode(t, laptop.Client, slack.ModeAuto)
-	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
-		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
-	}
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
-	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
-		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
-	}
-}
-
-// An agent with an installed bot of its own hears what nobody tagged wherever the bot was invited, so its
-// Slack tab says so with the org's app not installed and not in auto mode: only a model is needed.
-func TestAnAgentWithItsOwnBotHearsWhatNobodyTaggedWithoutTheOrgsApp(t *testing.T) {
-	l, ext, _, _, _ := staffedLab(t)
-	if code := l.ada.call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
-	if code := l.ada.call("POST", "agents/ops/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("making ops a bot: %d", code)
-	}
-	slackOf := func() extensions.AgentSource {
-		t.Helper()
-		return consoleAgents(t, l.ada)["ops"].Sources[0]
-	}
-	s := slackOf()
-	if s.Connected || s.Overhears || s.OverhearOff != "Slack Not Connected" {
-		t.Fatalf("with its bot not installed yet: %+v, want it heard by nothing", s)
-	}
-	u, _ := url.Parse(s.Apps[0].InstallURL)
-	if code, page := get(t, l.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
-		t.Fatalf("install %d: %s", code, page)
-	}
-	if s := slackOf(); s.Connected || s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
-		t.Fatalf("its bot installed, with no model: %+v, want only the model said to be missing", s)
-	}
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
-	if s := slackOf(); s.Connected || !s.Overhears || s.OverhearOff != "" {
-		t.Fatalf("its bot installed, with a model: %+v, want it heard without the org's app or auto mode", s)
-	}
-}
-
 // Who starts agents on a machine is that machine's to say, from its own terminal, so the console only
 // shows it: every machine in the org, whether the agent was given it, whether it lets the agent in, and
 // the folders it starts agents in there, which the machine says when asked. A machine that lets its
@@ -358,13 +197,13 @@ func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
 	}
 	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{opsID: {"/src/app"}}, opsID)
 	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartMine)
-	machines := func(name string) map[string]extensions.AgentMachine {
+	machines := func(name string) map[string]corehost.AgentMachine {
 		t.Helper()
-		var list []extensions.AgentMachine
+		var list []corehost.AgentMachine
 		if code := l.ada.call("GET", "agents/"+name+"/machines?org=lab", true, nil, &list); code != http.StatusOK {
 			t.Fatalf("the machines of %s: %d", name, code)
 		}
-		out := map[string]extensions.AgentMachine{}
+		out := map[string]corehost.AgentMachine{}
 		for _, m := range list {
 			out[m.Name] = m
 		}
@@ -429,39 +268,5 @@ func TestAPersistentAgentIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing
 		if strings.Contains(e.Text, "what is Bob doing?") {
 			t.Fatalf("Bob's own agent was given Ada's message: %q", e.Text)
 		}
-	}
-}
-
-// A persistent agent made in the console, where the org can make bots, gets one of its own named for it,
-// as `agent create` gives one: people give it a channel by inviting the bot there. Slack refusing to make
-// the bot leaves the agent made all the same, with none.
-func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
-	l, _, fs, _, _ := staffedLab(t)
-	if code := l.ada.call("POST", "connections/slack/setup?org=lab", true, map[string]any{"values": map[string]string{"name": "Lab Agents", "refresh_token": "xoxe-refresh-1"}}, nil); code != http.StatusOK {
-		t.Fatalf("setting Slack up: %d", code)
-	}
-	apps := func(name string) []extensions.App {
-		t.Helper()
-		a := consoleAgents(t, l.ada)[name]
-		if len(a.Sources) != 1 || a.Sources[0].Kind != slack.Name {
-			t.Fatalf("%s's sources: %+v, want Slack", name, a.Sources)
-		}
-		return a.Sources[0].Apps
-	}
-	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "triage", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
-		t.Fatalf("making triage: %d", code)
-	}
-	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || approvalOf(t, got[0].InstallURL).Query().Get("client_id") != "own-cid" {
-		t.Fatalf("triage's bots: %+v, want one named for it, waiting to be approved in Slack", got)
-	}
-
-	fs.mu.Lock()
-	fs.revoked, fs.spent = "xoxe.xoxp-rotated", true
-	fs.mu.Unlock()
-	if code := l.ada.call("POST", "agents?org=lab", true, persistent.Settings{Name: "scout", Key: "sk-ant-right"}, nil); code != http.StatusCreated {
-		t.Fatalf("making scout with Slack refusing apps: %d, want it made", code)
-	}
-	if got := apps("scout"); len(got) != 0 {
-		t.Fatalf("scout's bots: %+v, want none: Slack made it none", got)
 	}
 }

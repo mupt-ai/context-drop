@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -253,30 +254,134 @@ func (e *Ext) forgetSession(org string, c persistent) error {
 	return e.host.Trim(c.logName(), org, math.MaxInt64)
 }
 
-// Tools are what a persistent agent can do, by the names its model calls them. Each is one kind of reach,
-// so any of them can be taken away.
-var Tools = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "github_issue", "github_comment", "github_close_pr", "github_delete_branch", "github_rebase_pr", "github_rerun_failed_ci", "github_squash_merge_pr", "message_slack", "read_slack", "list_agents", "list_machines", "read_agent", "message_agent", "ask_agent",
-	"start_agent", "stop_agent", "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_linear", "read_linear", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
+// Tools are the core tools a persistent agent can do, by the names its model calls them.
+// Extension tools are added dynamically from the org server's extension registry.
+var Tools = []string{"list_agents", "list_machines", "read_agent", "message_agent", "ask_agent",
+	"start_agent", "stop_agent", "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
 // sandboxTools are the tools that run on its computer, which a persistent agent without one does not have. They are
 // pi-durable's own, which the worker has: the server only says which of them the agent may use.
 var sandboxTools = []string{"bash", "read", "write", "edit"}
 
-// checkTools returns the names that are not tools.
-func checkTools(names []string) (unknown []string) {
+// allTools returns every tool name available in org: core tools plus all registry-declared
+// persistent-agent extension tools.
+func (e *Ext) allTools(ctx context.Context, org string) []string {
+	out := slices.Clone(Tools)
+	if e != nil && e.host != nil {
+		for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
+			if !slices.Contains(out, rt.Tool.Name) {
+				out = append(out, rt.Tool.Name)
+			}
+		}
+	}
+	return out
+}
+
+// checkTools returns the names that are not known tools in org.
+func (e *Ext) checkTools(ctx context.Context, org string, names []string) (unknown []string) {
+	known := e.allTools(ctx, org)
 	for _, n := range names {
-		if !slices.Contains(Tools, n) {
+		if !slices.Contains(known, n) {
 			unknown = append(unknown, n)
 		}
 	}
 	return unknown
 }
 
-// tools are the tools a persistent agent has: the ones not taken away, and those of a computer only with one.
+// agentTools returns the tools a persistent agent is allowed to use in org (core tools plus
+// connected registry extension tools, filtered by Deny/Allow/Sandbox/Repos/APIKeys).
+// An extension that provides per-agent apps (Source, e.g. an agent's own Slack bot) is also
+// active for this agent when the agent has an installed app of its own at that source.
+func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string {
+	out := c.tools()
+	if e == nil || e.host == nil {
+		return out
+	}
+	extTools := e.host.ExtensionTools(ctx, org, extension.AudiencePersistent)
+	extByName := make(map[string]extension.RegisteredTool, len(extTools))
+	for _, rt := range extTools {
+		extByName[rt.Tool.Name] = rt
+	}
+	var sourceApps map[string]bool
+	hasSourceApp := func(extName string) bool {
+		if sourceApps == nil {
+			sourceApps = map[string]bool{}
+			for _, src := range e.host.Sources(ctx, org, c.id(org)) {
+				for _, app := range src.Apps {
+					if app.Installed {
+						sourceApps[src.Kind] = true
+						break
+					}
+				}
+			}
+		}
+		return sourceApps[extName]
+	}
+	extActive := func(rt extension.RegisteredTool) bool {
+		return rt.Connected || hasSourceApp(rt.Extension)
+	}
+	// Drop any tool owned by a registered extension that is currently disconnected,
+	// or gated by DefaultDenied/RequiresRepos.
+	filtered := out[:0]
+	for _, name := range out {
+		if rt, managed := extByName[name]; managed {
+			if !extActive(rt) || (rt.Tool.RequiresRepos && len(c.Repos) == 0) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
+				continue
+			}
+		}
+		filtered = append(filtered, name)
+	}
+	out = filtered
+	// Append connected extension tools not already in core Tools.
+	for _, rt := range extTools {
+		name := rt.Tool.Name
+		if slices.Contains(out, name) || !extActive(rt) {
+			continue
+		}
+		if (rt.Tool.RequiresRepos && len(c.Repos) == 0) || slices.Contains(c.Denied, name) || (rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, name)) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+func (e *Ext) agentHas(ctx context.Context, org string, c persistent, tool string) bool {
+	return slices.Contains(e.agentTools(ctx, org, c), tool)
+}
+
+// agentPermits reports whether c's configured policy permits tool, independent of whether the owning
+// extension is currently connected in org.
+func (e *Ext) agentPermits(ctx context.Context, org string, c persistent, tool string) bool {
+	if c.has(tool) {
+		return true
+	}
+	if e == nil || e.host == nil {
+		return false
+	}
+	for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
+		if rt.Tool.Name != tool {
+			continue
+		}
+		if rt.Tool.RequiresRepos && len(c.Repos) == 0 {
+			return false
+		}
+		if slices.Contains(c.Denied, tool) {
+			return false
+		}
+		if rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, tool) {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// tools are the core tools a persistent agent has: the ones not taken away, and those of a computer only with one.
 func (c persistent) tools() []string {
 	out := []string{}
 	for _, t := range Tools {
-		if (len(c.Repos) == 0 && strings.HasPrefix(t, "github_")) || c.toolDenied(t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
+		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
 			continue
 		}
 		out = append(out, t)

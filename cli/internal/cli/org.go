@@ -331,8 +331,8 @@ func newDaemonCommand() *cobra.Command {
 			"transcript. By default those are the agents and folders you add with `cdrop share`, which the\n" +
 			"daemon picks up as you add them. --share-all shares every agent here.\n\n" +
 			"A message becomes the agent's next prompt, which it may act on with its permissions, so --accept chooses\n" +
-			"who may send one: org (the default) takes messages from anyone in the org, including people replying on\n" +
-			"Slack or Linear and mods; mine takes them only from this machine and the machines added by whoever added\n" +
+			"who may send one: org (the default) takes messages from anyone in the org, including people via\n" +
+			"extensions and mods; mine takes them only from this machine and the machines added by whoever added\n" +
 			"it; none takes none. This machine decides, so nobody else in the org can change it.\n\n" +
 			"--allow-start says who may start new agents here with `cdrop start AGENT --machine THIS`: org\n" +
 			"(any machine in the org), mine (this machine's owner's machines), a machine's name, or a person's ID\n" +

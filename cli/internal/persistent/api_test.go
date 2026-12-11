@@ -19,7 +19,7 @@ func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 		t.Fatal("an agent with API keys is not told of apps")
 	}
 	other, _ := turnTools(keyed, job{ID: "j0"})
-	if slices.Contains(other, appTool) || !slices.Contains(other, "message_slack") || !slices.Contains(other, "bash") {
+	if slices.Contains(other, appTool) || !slices.Contains(other, "list_agents") || !slices.Contains(other, "bash") {
 		t.Fatalf("a message from no app: %v", other)
 	}
 	if got, refused := turnTools(keyed, job{ID: "j1", API: &apiRef{Key: "k1"}}); refused != "" || !slices.Equal(got, []string{appTool}) {
@@ -37,13 +37,13 @@ func TestAnAppsMessageGivesOnlyMessageApp(t *testing.T) {
 
 // The server checks each call against the message the agent is on now, and the one the worker made it for.
 func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
-	c := persistent{Name: "ops", APIKeys: []apiKey{{ID: "k1"}}, Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "slack1"}}, Turn: "app1"}
+	c := persistent{Name: "ops", APIKeys: []apiKey{{ID: "k1"}}, Pending: []job{{ID: "app1", API: &apiRef{Key: "k1"}}, {ID: "msg1"}}, Turn: "app1"}
 	switch {
 	case c.mayCallNow(appTool, "app1") != "":
 		t.Fatal("message_app refused while answering its app")
 	case c.mayCallNow(appTool, "") == "":
 		t.Fatal("message_app let through from a worker that names no message")
-	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_slack", "") == "", c.mayCallNow("list_agents", "") == "":
+	case c.mayCallNow("list_agents", "app1") == "", c.mayCallNow("message_ext", "") == "", c.mayCallNow("list_agents", "") == "":
 		// "" is a worker from before calls named their message: none of its calls run during an app's message.
 		t.Fatal("another tool let through while answering an app")
 	}
@@ -55,13 +55,13 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 	}
 	// The agent has moved on: a call made for the app's message, still in flight, does nothing, whatever the
 	// tool, and message_app answers no app while the agent is on another message.
-	c.Turn = "slack1"
+	c.Turn = "msg1"
 	switch {
-	case c.mayCallNow(appTool, "app1") == "", c.mayCallNow("message_slack", "app1") == "":
+	case c.mayCallNow(appTool, "app1") == "", c.mayCallNow("message_ext", "app1") == "":
 		t.Fatal("a call made for a message the agent finished was let through")
-	case c.mayCallNow(appTool, "slack1") == "":
+	case c.mayCallNow(appTool, "msg1") == "":
 		t.Fatal("message_app let through outside an app's message")
-	case c.mayCallNow("message_slack", "slack1") != "", c.mayCallNow("message_slack", "") != "":
+	case c.mayCallNow("message_ext", "msg1") != "", c.mayCallNow("message_ext", "") != "":
 		t.Fatal("a call for the message the agent is on was refused")
 	}
 	// A message the agent gave up on is off the record: a late call for it does nothing.
@@ -74,13 +74,13 @@ func TestAToolCallIsBoundToTheMessageItWasMadeFor(t *testing.T) {
 // Messages are answered in the order they came in, whichever server took them: an app's message another
 // server queued is not passed by one sent here after it.
 func TestAMessageAnotherServerQueuedIsNotPassed(t *testing.T) {
-	app, slack, late := job{ID: "app1", API: &apiRef{Key: "k1"}}, job{ID: "slack1"}, job{ID: "slack2"}
-	got := inOrder([]job{app, slack}, []job{slack, late})
+	app, first, late := job{ID: "app1", API: &apiRef{Key: "k1"}}, job{ID: "msg1"}, job{ID: "msg2"}
+	got := inOrder([]job{app, first}, []job{first, late})
 	ids := []string{}
 	for _, j := range got {
 		ids = append(ids, j.ID)
 	}
-	if !slices.Equal(ids, []string{"app1", "slack1", "slack2"}) {
+	if !slices.Equal(ids, []string{"app1", "msg1", "msg2"}) {
 		t.Fatalf("the queue is %v, want the app's message first, then those sent here", ids)
 	}
 }

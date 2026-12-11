@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -213,7 +213,7 @@ func (s *Server) keepSent(org string, m ChatMessage, res pool.SendResult) string
 		m.Receipt = chatWaiting
 	}
 	id := s.keepMessage(org, m)
-	if watched && id != "" && !s.watch(org, m.To.ID, m.Text, res, "", extensions.Watch{}, id) {
+	if watched && id != "" && !s.watch(org, m.To.ID, m.Text, res, "", extension.Watch{}, id) {
 		_, _ = s.store.db.Exec(`UPDATE chat_messages SET receipt = '' WHERE org = ? AND id = ?`, org, id)
 	}
 	return id

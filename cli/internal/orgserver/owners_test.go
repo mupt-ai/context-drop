@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os/exec"
 	"path"
 	"strings"
@@ -15,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions/linear"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -269,37 +266,35 @@ func post(t *testing.T, c pool.Client, path, approval string, in any) (int, pool
 	return resp.StatusCode, out.Error
 }
 
-// Once an org has an owner, its machines connect and disconnect Slack and Linear only with an owner's
-// approval. Orgs with no people in them, as in the Slack and Linear tests, make these changes directly.
+// Once an org has an owner, its machines connect and disconnect extensions only with an owner's
+// approval. Orgs with no people in them make these changes directly.
 func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
-	fs, fl := &fakeSlack{}, &fakeLinear{}
-	slackAPI, linearAPI := httptest.NewServer(fs), httptest.NewServer(fl)
-	t.Cleanup(slackAPI.Close)
-	t.Cleanup(linearAPI.Close)
-	l := newLab(t, &slack.Ext{API: slackAPI.URL}, &linear.Ext{API: linearAPI.URL})
+	chat := newFakeExt("chat", "TeamChat")
+	tracker := newFakeExt("tracker", "Tracker")
+	l := newLab(t, chat, tracker)
 	ctx := context.Background()
 	l.server.ClientIP = func(r *http.Request) string { host, _, _ := net.SplitHostPort(r.RemoteAddr); return host }
 	laptop := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, pool.AcceptOrg).Client
-	linearOn := func() bool {
-		var st linear.Status
-		if err := laptop.Post(ctx, "linear/status", struct{}{}, &st); err != nil {
+	trackerOn := func() bool {
+		var st struct{ Installed bool }
+		if err := laptop.Post(ctx, "tracker/status", struct{}{}, &st); err != nil {
 			t.Fatal(err)
 		}
 		return st.Installed
 	}
 
-	// `slack setup` makes the org's Slack app only once an owner says so. A member can see the request,
-	// and who can approve it, but not approve it.
+	// `chat setup` runs only once an owner approves. A member can see the request, and who can approve
+	// it, but not approve it.
 	setup := func(c pool.Client) error {
-		return c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Lab Agents"}, nil)
+		return c.Post(ctx, "chat/setup", map[string]any{"key": "tok-1"}, nil)
 	}
 	ask, done := asking(t, laptop, setup)
-	if ask.why != "connecting Slack needs approval from an owner of lab" || ask.URL != l.srv.URL+"/approve?code="+ask.Code {
+	if ask.why != "connecting chat needs approval from an owner of lab" || ask.URL != l.srv.URL+"/approve?code="+ask.Code {
 		t.Fatalf("the CLI is shown %+v", ask)
 	}
 	var page webApproval
 	if code := l.bob.call("GET", "approval?code="+ask.Code, true, nil, &page); code != http.StatusOK || page.Machine != "laptop" || page.Org != "lab" ||
-		page.Action != "slack.connect" || page.IP != "127.0.0.1" || page.Requested == 0 || page.OtherNetwork || page.Role != roleMember || strings.Join(page.Owners, ",") != "Ada Lovelace" {
+		page.Action != "chat.connect" || page.IP != "127.0.0.1" || page.Requested == 0 || page.OtherNetwork || page.Role != roleMember || strings.Join(page.Owners, ",") != "Ada Lovelace" {
 		t.Fatalf("the request, as a member sees it: %d %+v", code, page)
 	}
 	outsider, _ := signInAs(t, l.org, l.p, mallory)
@@ -312,33 +307,33 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	if code := decide(l.bob, ask, true); code != http.StatusForbidden {
 		t.Fatalf("a member approving: %d", code)
 	}
-	if made := fs.called("apps.manifest.create"); len(made) != 0 {
-		t.Fatalf("the Slack app was made before an owner approved: %v", made)
+	if chat.setups() != 0 {
+		t.Fatalf("chat setup ran before an owner approved")
 	}
 	if code := decide(l.ada, ask, true); code != http.StatusNoContent {
 		t.Fatalf("an owner approving: %d", code)
 	}
-	if err := finished(t, "slack setup", done); err != nil || len(fs.called("apps.manifest.create")) != 1 {
-		t.Fatalf("slack setup after approval: %v, apps made %v", err, fs.called("apps.manifest.create"))
+	if err := finished(t, "chat setup", done); err != nil || chat.setups() != 1 {
+		t.Fatalf("chat setup after approval: %v, setups %d", err, chat.setups())
 	}
 	if code := decide(l.ada, ask, true); code != http.StatusGone {
 		t.Fatalf("approving twice: %d", code)
 	}
 
-	// What could not go ahead anyway asks nobody: this server has no Linear app, so it takes a key.
-	if status, e := post(t, laptop, "linear/install", pool.ApprovalAsk, nil); status != http.StatusBadRequest || e.Code != "bad_request" {
-		t.Fatalf("linear install with no key: %d %+v", status, e)
+	// What could not go ahead anyway asks nobody.
+	if status, e := post(t, laptop, "tracker/setup", pool.ApprovalAsk, map[string]any{}); status != http.StatusBadRequest || e.Code != "bad_request" {
+		t.Fatalf("tracker setup with no key: %d %+v", status, e)
 	}
 	// A request an owner turns down changes nothing.
 	connect := func(c pool.Client) error {
-		return c.Post(ctx, "linear/install", map[string]string{"key": "lin_api_x"}, nil)
+		return c.Post(ctx, "tracker/setup", map[string]string{"key": "trk_api_x"}, nil)
 	}
 	ask, done = asking(t, laptop, connect)
 	if code := decide(l.ada, ask, false); code != http.StatusNoContent {
 		t.Fatalf("an owner turning it down: %d", code)
 	}
-	if err := finished(t, "linear install", done); code(err) != "expired" || linearOn() || len(fl.auth) != 0 {
-		t.Fatalf("linear install after a no: %v, connected %t, calls to Linear %v", err, linearOn(), fl.auth)
+	if err := finished(t, "tracker setup", done); code(err) != "expired" || trackerOn() || tracker.setups() != 0 {
+		t.Fatalf("tracker setup after a no: %v, connected %t, setups %d", err, trackerOn(), tracker.setups())
 	}
 	// The wait outlasts a connection that drops, as when the server restarts under it.
 	var polls atomic.Int32
@@ -352,40 +347,39 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	ask, done = asking(t, dropping, connect)
 	waitFor(t, "the first poll to be dropped", func() bool { return polls.Load() >= 1 })
 	decide(l.ada, ask, true)
-	if err := finished(t, "linear install", done); err != nil || !linearOn() || polls.Load() < 2 {
-		t.Fatalf("linear install after approval: %v, connected %t, %d polls", err, linearOn(), polls.Load())
+	if err := finished(t, "tracker setup", done); err != nil || !trackerOn() || polls.Load() < 2 {
+		t.Fatalf("tracker setup after approval: %v, connected %t, %d polls", err, trackerOn(), polls.Load())
 	}
 
 	// A CLI from before approvals is told to update, and no request is made for it.
-	if status, e := post(t, laptop, "linear/uninstall", "", nil); status != http.StatusForbidden || e.Code != "approval_required" || e.Approval != nil ||
-		e.Message != "disconnecting Linear needs approval from an owner of lab; update cdrop (`cdrop update`), which asks for it" {
-		t.Fatalf("an older CLI disconnecting Linear: %d %+v", status, e)
+	if status, e := post(t, laptop, "tracker/uninstall", "", nil); status != http.StatusForbidden || e.Code != "approval_required" || e.Approval != nil ||
+		e.Message != "disconnecting tracker needs approval from an owner of lab; update cdrop (`cdrop update`), which asks for it" {
+		t.Fatalf("an older CLI disconnecting tracker: %d %+v", status, e)
 	}
 	// An approval is for the one change it was asked for, once.
-	status, e := post(t, laptop, "slack/uninstall", pool.ApprovalAsk, nil)
+	status, e := post(t, laptop, "chat/uninstall", pool.ApprovalAsk, nil)
 	if status != http.StatusForbidden || e.Code != "approval_required" || e.Approval == nil {
-		t.Fatalf("asking to disconnect Slack: %d %+v", status, e)
+		t.Fatalf("asking to disconnect chat: %d %+v", status, e)
 	}
 	poll := e.Approval.Poll
-	if status, _ := post(t, laptop, "slack/uninstall", poll, nil); status != http.StatusGone {
+	if status, _ := post(t, laptop, "chat/uninstall", poll, nil); status != http.StatusGone {
 		t.Fatalf("using an approval nobody has given: %d", status)
 	}
 	decide(l.ada, shown{Approval: *e.Approval}, true)
-	if status, _ := post(t, laptop, "linear/uninstall", poll, nil); status != http.StatusGone || !linearOn() {
-		t.Fatalf("an approval to disconnect Slack, used to disconnect Linear: %d, Linear connected %t", status, linearOn())
+	if status, _ := post(t, laptop, "tracker/uninstall", poll, nil); status != http.StatusGone || !trackerOn() {
+		t.Fatalf("an approval to disconnect chat, used to disconnect tracker: %d, tracker connected %t", status, trackerOn())
 	}
-	if status, e := post(t, laptop, "slack/uninstall", poll, nil); status != http.StatusOK {
-		t.Fatalf("disconnecting Slack with its approval: %d %+v", status, e)
+	if status, e := post(t, laptop, "chat/uninstall", poll, nil); status != http.StatusOK {
+		t.Fatalf("disconnecting chat with its approval: %d %+v", status, e)
 	}
-	if status, _ := post(t, laptop, "slack/uninstall", poll, nil); status != http.StatusGone {
+	if status, _ := post(t, laptop, "chat/uninstall", poll, nil); status != http.StatusGone {
 		t.Fatalf("using an approval twice: %d", status)
 	}
 
-	// An approval stands only while whoever gave it is an owner. An approval to connect is for the
-	// request that asked: here, to install the org's Slack app, not to make it another.
-	status, e = post(t, laptop, "slack/install", pool.ApprovalAsk, nil)
+	// An approval stands only while whoever gave it is an owner, and only for the bound request.
+	status, e = post(t, laptop, "chat/install", pool.ApprovalAsk, nil)
 	if status != http.StatusForbidden || e.Approval == nil {
-		t.Fatalf("asking to install the Slack app: %d %+v", status, e)
+		t.Fatalf("asking to install chat: %d %+v", status, e)
 	}
 	var bobID string
 	for _, p := range l.state(l.ada).People {
@@ -397,35 +391,36 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	if code := decide(l.bob, shown{Approval: *e.Approval}, true); code != http.StatusNoContent {
 		t.Fatalf("a new owner approving: %d", code)
 	}
-	if status, _ := post(t, laptop, "slack/setup", e.Approval.Poll, slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Another", New: true}); status != http.StatusGone || len(fs.called("apps.manifest.create")) != 1 {
-		t.Fatalf("an approval to install, used to make another app: %d, %d apps made", status, len(fs.called("apps.manifest.create")))
+	if status, _ := post(t, laptop, "chat/setup", e.Approval.Poll, map[string]any{"key": "tok-1", "new": true}); status != http.StatusGone || chat.setups() != 1 {
+		t.Fatalf("an approval to install, used for a different setup: %d, %d setups", status, chat.setups())
 	}
 	l.ada.call("POST", "people/"+bobID+"/role?org=lab", true, map[string]string{"role": "member"}, nil)
-	if status, _ := post(t, laptop, "slack/install", e.Approval.Poll, nil); status != http.StatusGone {
+	if status, _ := post(t, laptop, "chat/install", e.Approval.Poll, nil); status != http.StatusGone {
 		t.Fatalf("using the approval of someone who is no longer an owner: %d", status)
 	}
 
 	// An owner disconnects in the console, with nobody to ask.
-	if code := l.bob.call("DELETE", "connections/linear?org=lab", true, nil, nil); code != http.StatusForbidden {
-		t.Fatalf("a member disconnecting Linear: %d", code)
+	if code := l.bob.call("DELETE", "connections/tracker?org=lab", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("a member disconnecting tracker: %d", code)
 	}
-	if code := l.ada.call("DELETE", "connections/linear?org=lab", true, nil, nil); code != http.StatusNoContent || linearOn() {
-		t.Fatalf("an owner disconnecting Linear: %d, connected %t", code, linearOn())
+	if code := l.ada.call("DELETE", "connections/tracker?org=lab", true, nil, nil); code != http.StatusNoContent || trackerOn() {
+		t.Fatalf("an owner disconnecting tracker: %d, connected %t", code, trackerOn())
 	}
-	if code := l.ada.call("DELETE", "connections/linear?org=lab", true, nil, nil); code != http.StatusNotFound {
+	if code := l.ada.call("DELETE", "connections/tracker?org=lab", true, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("disconnecting what is not connected: %d", code)
 	}
 
 	// Activity keeps who asked and who answered, and who connected and disconnected what.
 	want := []string{
-		"change.approved | Ada Lovelace | laptop | slack.connect",
-		"change.denied | Ada Lovelace | laptop | linear.connect",
-		"change.approved | Ada Lovelace | laptop | linear.connect",
-		"connection.added | laptop | Linear | Acme",
-		"change.approved | Ada Lovelace | laptop | slack.disconnect",
-		"connection.removed | laptop | Slack | ",
-		"change.approved | Bob | laptop | slack.connect",
-		"connection.removed | Ada Lovelace | Linear | ",
+		"change.approved | Ada Lovelace | laptop | chat.connect",
+		"connection.added | laptop | TeamChat | Acme",
+		"change.denied | Ada Lovelace | laptop | tracker.connect",
+		"change.approved | Ada Lovelace | laptop | tracker.connect",
+		"connection.added | laptop | Tracker | Acme",
+		"change.approved | Ada Lovelace | laptop | chat.disconnect",
+		"connection.removed | laptop | TeamChat | ",
+		"change.approved | Bob | laptop | chat.connect",
+		"connection.removed | Ada Lovelace | Tracker | ",
 	}
 	if got := logged(t, l.ada, "lab", evChangeApproved, evChangeDenied, evConnected, evDisconnected); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

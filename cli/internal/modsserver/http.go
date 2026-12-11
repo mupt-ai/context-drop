@@ -65,13 +65,14 @@ func (h *handler) authed(next http.HandlerFunc) http.HandlerFunc {
 
 func (h *handler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Source       string   `json:"source"`
-		Capabilities []string `json:"capabilities"`
+		Source         string            `json:"source"`
+		Capabilities   []string          `json:"capabilities"`
+		ExtensionTypes map[string]string `json:"extension_types"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	meta, err := h.svc.Describe(r.Context(), in.Source, in.Capabilities)
+	meta, err := h.svc.DescribeWithTypes(r.Context(), in.Source, in.Capabilities, in.ExtensionTypes)
 	if err != nil {
 		writeModError(w, err)
 		return
@@ -140,8 +141,8 @@ func (h *handler) handleCall(w http.ResponseWriter, r *http.Request) {
 	caller := in.Caller
 	caller.OriginHost = in.OriginHost
 	caller.OriginMachine = in.OriginMachine
-	caller.BlockGitHubWrite = in.BlockGitHubWrite
-	out, err := h.svc.CallWithAPIBase(r.Context(), r.PathValue("org"), r.PathValue("name"), in.Input, caller, in.Depth, in.APIBase)
+	caller.BlockedCaps = in.BlockedCaps
+	out, err := h.svc.CallWithAPIBase(r.Context(), r.PathValue("org"), r.PathValue("name"), in.Input, caller, in.Depth, in.APIBase, in.ExtensionTypes)
 	if err != nil {
 		writeModError(w, err)
 		return

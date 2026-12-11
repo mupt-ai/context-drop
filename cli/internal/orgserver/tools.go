@@ -13,7 +13,7 @@ import (
 	"unicode"
 
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -153,20 +153,20 @@ const startsInWait = 5 * time.Second
 // reaches them: whether it was given each, whether each lets it start agents (from the list the
 // machine last gave the server), and where, which each machine that lets it and is connected is asked.
 // A machine that refuses when asked no longer lets it.
-func (s *Server) AgentMachines(ctx context.Context, c Caller) []extensions.AgentMachine {
+func (s *Server) AgentMachines(ctx context.Context, c Caller) []corehost.AgentMachine {
 	return s.agentMachines(ctx, c, nil)
 }
 
 // agentMachines with a reads filter limits which machines are even asked. The Console passes nil:
 // it also shows whether a machine would let an agent in if it were given that machine.
-func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string) bool) []extensions.AgentMachine {
+func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string) bool) []corehost.AgentMachine {
 	asker, _, _ := pool.SplitID(c.ReplyTo)
 	machines, err := s.store.Machines(c.Org)
 	if asker == "" || err != nil {
-		return []extensions.AgentMachine{}
+		return []corehost.AgentMachine{}
 	}
 	// Room for every one from the start: the asks below write into the list as it grows.
-	out := make([]extensions.AgentMachine, 0, len(machines))
+	out := make([]corehost.AgentMachine, 0, len(machines))
 	given := s.given(c)
 	var wg sync.WaitGroup
 	for _, m := range machines {
@@ -174,7 +174,7 @@ func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string)
 			continue
 		}
 		origin := s.startOrigin(c, asker, m.Name)
-		out = append(out, extensions.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, AddedByID: m.AddedByID, Online: m.Online, Given: reads != nil || given(m.Name),
+		out = append(out, corehost.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, AddedByID: m.AddedByID, Online: m.Online, Given: reads != nil || given(m.Name),
 			Lets: (reads == nil || c.Starts) && pool.MayStart(m.AllowStart, m.Name, origin)})
 		at := &out[len(out)-1]
 		if !at.Lets || !at.Online {
@@ -849,7 +849,7 @@ func refusedBeforeStart(perr *pool.Error) bool {
 
 // ownedBy says whose a machine is, for list_machines, and whether that is who the persistent agent's turn
 // is for: a start there needs nobody's approval, where on another person's machine it needs theirs.
-func ownedBy(m extensions.AgentMachine, requester string) string {
+func ownedBy(m corehost.AgentMachine, requester string) string {
 	switch {
 	case m.AddedByID == "":
 		return ""
