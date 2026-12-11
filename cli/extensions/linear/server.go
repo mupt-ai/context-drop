@@ -833,7 +833,7 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	if !ok {
 		// With the server's Linear app, an owner connects it from the dashboard; without one, the CLI
 		// asks for an API key.
-		return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Setup: "cdrop linear install", Connect: e.oauth()}
+		return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Setup: "cdrop linear install", Connect: e.oauth()}
 	}
 	detail := in.Name
 	if in.UserName != "" {
@@ -843,5 +843,5 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	if in.UserName != "" {
 		facts = append(facts, extension.Fact{Label: "Comments As", Value: in.UserName})
 	}
-	return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
+	return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
 }

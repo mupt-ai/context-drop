@@ -2036,9 +2036,12 @@ function repositories(connection) {
   return current;
 }
 
+// connections are the org's connections in the order each asks for, then the rest as the server listed them.
+const connections = () => [...((state && state.integrations) || [])].sort((a, b) => (a.order || 1e9) - (b.order || 1e9));
+
 // The Connections page: every connection on the left, the open one on the right.
 function renderIntegrations() {
-  const list = [...state.integrations];
+  const list = connections();
   show("integrations", list.length > 0);
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";

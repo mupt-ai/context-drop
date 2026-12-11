@@ -341,6 +341,9 @@ type Summary struct {
 	FormRefreshes bool    `json:"form_refreshes,omitempty"`
 	// ReposEndpoint is an optional console API path (relative to /api/) listing connected repositories.
 	ReposEndpoint string `json:"repos_endpoint,omitempty"`
+	// Order places the connection in the console's list: lower first, and ones with none after the rest in
+	// the order the server lists them.
+	Order int `json:"order,omitempty"`
 	// FrontPicker tells the console to show the org front-agent picker on this integration's page.
 	FrontPicker bool `json:"front_picker,omitempty"`
 	// Facts are what the dashboard lists about a connection that is on, such as its workspace; Since

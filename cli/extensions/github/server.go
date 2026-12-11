@@ -310,6 +310,7 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 		Title:         "GitHub",
 		Icon:          "github",
 		Docs:          "github",
+		Order:         3,
 		Connected:     i.Account != "",
 		Since:         i.Since,
 		By:            i.By,

@@ -1727,7 +1727,7 @@ func frontText(m Member, opened, note string, ev event) string {
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
 func (e *Ext) Summary(ctx context.Context, org string) extension.Summary {
-	out := extension.Summary{Title: "Slack", Icon: "slack", Docs: "slack", FrontPicker: true}
+	out := extension.Summary{Title: "Slack", Icon: "slack", Docs: "slack", Order: 1, FrontPicker: true}
 	gone := e.forgetGoneApp(ctx, org, false)
 	st, err := e.get(org)
 	if err != nil {

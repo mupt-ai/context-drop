@@ -1107,9 +1107,12 @@
     }
     cards.push(part(a, "tools", [a.denied, a.sandbox, a.can_edit, reposReady, tools, extTools, list.sandbox_tools], () => {
       const error = el("div", { class: "notice error pa-note", role: "alert", hidden: "" });
+      // An extension's tools go under its connection's title, in the order the Connections page lists them.
+      const titles = new Map(connections().map((i) => [i.name, i.title]));
+      const place = (et) => { const at = [...titles.keys()].indexOf(et.extension); return at < 0 ? 1e9 : at; };
       const extGroups = new Map();
-      for (const et of extTools) {
-        const g = et.group || et.extension || "Other";
+      for (const et of [...extTools].sort((a, b) => place(a) - place(b))) {
+        const g = titles.get(et.extension) || et.extension || "Other";
         if (!extGroups.has(g)) extGroups.set(g, {});
         extGroups.get(g)[et.name] = et.label || et.name;
       }
