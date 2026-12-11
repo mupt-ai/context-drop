@@ -523,7 +523,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		}
 		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
 		// the checks above.
-		pending, convos, failed, host := ch.Pending, ch.Convos, ch.Failed, ch.Host
+		pending, convos, failed, host, keyNow := ch.Pending, ch.Convos, ch.Failed, ch.Host, ch.KeySealed
 		turn, keys, done := ch.Turn, ch.APIKeys, ch.APIDone
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		if in.Repos == nil {
@@ -535,6 +535,11 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
 		ch.KeySealed = sealed
+		if model.Provider == dariLink && cur.Provider == dariLink && sealed == cur.KeySealed {
+			// The same Dari Link grant, whose refresh token may have turned over since cur was read, as when Dari
+			// was asked whether it serves the model picked: the row's is the one Dari takes now.
+			ch.KeySealed = keyNow
+		}
 		ch.Model = Model{}
 		if sealed != "" || model.Provider == dariLink {
 			ch.Model = model

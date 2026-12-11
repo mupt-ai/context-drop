@@ -373,8 +373,16 @@ func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.
 	chatgpt["models"] = []map[string]any{{"id": gpt, "name": "GPT-5.5"}, {"id": mini, "name": "GPT-5.5 Mini"}}
 	grokPlan["models"] = []map[string]any{{"id": grok, "name": "Grok 4.7"}}
 	d.set(func(d *fakeDari) { d.plans, d.models = []map[string]any{chatgpt, grokPlan}, []string{gpt, mini, grok} })
+	// Put on Dari Link before it is connected, ops starts on the first model of the plans once it is: Dari's
+	// router is for Ada to pick.
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari-link"}}, nil); code != http.StatusOK {
+		t.Fatalf("Ada choosing Dari Link for ops: %d", code)
+	}
 	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
 		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Model != gpt {
+		t.Fatalf("ops once connected: %+v, want the plan's first model", ops.Model)
 	}
 
 	// The console offers Dari's router and each plan's models, as Dari says the grant serves them now.
@@ -392,6 +400,8 @@ func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.
 	}
 
 	// Ada picks Grok's model, naming only the model as `cdrop agent edit --model` does, and ops asks Dari for it.
+	// Asking Dari whether the grant serves it turns the refresh token over, and the one Dari handed out is kept.
+	d.set(func(d *fakeDari) { d.rotate = true })
 	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Model: grok}}, nil); code != http.StatusOK {
 		t.Fatalf("Ada picking %s: %d", grok, code)
 	}
@@ -408,10 +418,15 @@ func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.
 	}
 
 	// Signing the plans in again keeps the model while the new grant serves it.
+	d.set(func(d *fakeDari) { d.rotate = false })
 	if end := linkConnected(t, l, d, "c2"); end != "persistent/ops/model=connected" {
 		t.Fatalf("Ada reconnecting: %s", end)
 	}
-	waitFor(t, "the old grant to be revoked", func() bool { return d.wasRevoked(dariRefresh) })
+	waitFor(t, "the old grant to be revoked", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return len(d.revoked) == 1
+	})
 	d.set(func(d *fakeDari) { d.revoked = nil })
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Model != grok {
 		t.Fatalf("ops after reconnecting: %+v", ops.Model)

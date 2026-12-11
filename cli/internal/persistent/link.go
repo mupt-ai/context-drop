@@ -184,7 +184,7 @@ func (e *Ext) FinishItem(r *http.Request, c extensions.WebCaller, name, state, c
 	var was persistent
 	err = e.update(c.Org, name, func(p *persistent) error {
 		was = *p
-		p.Model, p.KeySealed = Model{Provider: dariLink, Model: g.firstModel(p.Model)}, sealed
+		p.Model, p.KeySealed = Model{Provider: dariLink, Model: g.firstModel(p.Model, p.KeySealed != "")}, sealed
 		// Why its last message failed was before this connection.
 		p.Failed = ""
 		return nil
@@ -286,11 +286,12 @@ func (g linkGrant) model(chosen string) (string, error) {
 	return "", errors.New("Dari: the plans this agent's connection shares serve no model now")
 }
 
-// firstModel is what an agent newly connected asks Dari for: the model it had, such as when a plan is signed in
-// again, while the grant serves it; else the first model of the plans it shares. Dari's router is what the
-// person picks, not where an agent starts, and only where the grant serves no model it names.
-func (g linkGrant) firstModel(had Model) string {
-	if had.Provider == dariLink && had.Model != "" && g.serves(had.Model) {
+// firstModel is what an agent newly connected asks Dari for: the model picked while it was connected before,
+// such as when a plan is signed in again, while the grant serves it; else the first model of the plans it
+// shares. Dari's router is what the person picks, not where an agent starts (one put on Dari Link before it
+// was connected has it only as a placeholder), and only where the grant serves no model it names.
+func (g linkGrant) firstModel(had Model, connected bool) string {
+	if connected && had.Provider == dariLink && had.Model != "" && g.serves(had.Model) {
 		return had.Model
 	}
 	for _, c := range g.choices() {
