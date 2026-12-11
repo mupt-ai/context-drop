@@ -26,7 +26,7 @@ func systemPrompt(org string, c persistent, clonePaths ...bool) string {
 	}
 	if c.has("message_agent") {
 		// A persistent agent's machine is nobody's, so the machines it was given do not keep it from the others.
-		reach.WriteString("- The org's other persistent agents: message_agent reaches them as agent-NAME or by full ID, whichever machines you were given. Each takes or refuses your message by its own rules, and you read none of them.\n")
+		reach.WriteString("- The org's other persistent agents: message_agent reaches them as agent-NAME or by full ID, whichever machines you were given. Each takes or refuses your message by its own rules.\n")
 	}
 	if c.People == PeopleOwner {
 		fmt.Fprintf(&reach, "- People: you hear from %s and message only them directly. Others' messages do not reach you.\n", firstOf(c.OwnerName, "the person who made you"))
