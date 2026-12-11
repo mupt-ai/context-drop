@@ -6,13 +6,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // extensionCLI is what commands get from the CLI.
-func extensionCLI() extensions.CLI {
-	return extensions.CLI{
+func extensionCLI() clikit.CLI {
+	return clikit.CLI{
 		Org: orgMembership,
 		Server: func() string {
 			if m, ok, _ := joined(); ok {

@@ -12,7 +12,7 @@ import (
 
 	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -102,7 +102,7 @@ func (r *runner) run(ctx context.Context) {
 			h, err := r.e.host.HostMachine(hctx, r.org, Machine(r.name), r)
 			if err == nil {
 				r.serve(hctx, h)
-			} else if !errors.Is(err, extensions.ErrHeld) {
+			} else if !errors.Is(err, corehost.ErrHeld) {
 				r.e.host.Log().Warn("persistent agent", "org", r.org, "agent", r.name, "err", err)
 			}
 		}
@@ -115,7 +115,7 @@ func (r *runner) run(ctx context.Context) {
 }
 
 // serve works through the persistent agent's messages while this server hosts it.
-func (r *runner) serve(ctx context.Context, h extensions.Hosting) {
+func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 	log := r.log()
 	// Its worker acts as this persistent agent with this hosting's credential, and no earlier one.
 	err := r.update(func(c *persistent) error {
@@ -462,7 +462,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	return pool.SendResult{ID: r.id(), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
 }
 
-// Idle implements extensions.Movable, from the persistent agent's own record, which the server running it
+// Idle implements corehost.Movable, from the persistent agent's own record, which the server running it
 // writes each message to as it arrives and takes it off when it is finished.
 func (r *runner) Idle() bool {
 	c, err := r.get()

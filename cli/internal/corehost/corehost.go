@@ -1,4 +1,6 @@
-package extensions
+// Package corehost defines internal server hosting hooks used by core components
+// such as persistent agents.
+package corehost
 
 import (
 	"context"

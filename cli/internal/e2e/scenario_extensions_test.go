@@ -24,7 +24,7 @@ func runScenarioExtensions(t *testing.T, s *e2eStack) {
 	inv := owner.createOrgAndMachineInvite("ext-org")
 	laptop, laptopLocal := s.joinMachine(t, inv, "laptop", "cc-22222222")
 
-	// Build a remote extension using the Go extension SDK (`cli/internal/extensions/sdk`).
+	// Build a remote extension using the Go extension SDK (`cli/extension/sdk`).
 	// It requests ONLY deliver, agent_name, state (explicitly NOT ask or entries).
 	const extSecret = "incident-ext-hmac-secret"
 	var connected atomic.Bool

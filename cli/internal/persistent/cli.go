@@ -12,12 +12,12 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // Command is `cdrop agent`.
-func Command(env extensions.CLI) *cobra.Command {
+func Command(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Give the org, or yourself, a persistent agent: always on, remembers its conversation",
@@ -118,7 +118,7 @@ func (f *flags) settings(cmd *cobra.Command, c pool.Client, name string) (Settin
 // post sends a create or edit. What the server lacks and only the org can give, a model's key and an E2B
 // key for its computer, a person at a terminal is asked for: on the wizard's pages where there is a
 // terminal to draw them on, and at a prompt otherwise.
-func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in Settings) (Status, error) {
+func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Settings) (Status, error) {
 	var st Status
 	err := c.Post(cmd.Context(), path, in, &st)
 	if !modelFailed(err) && !needsComputer(err) {
@@ -128,7 +128,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 		defer w.Close()
 		return sendAsking(w, c, "Setting Up "+in.Name, path, in, &modelPages{w: w})
 	}
-	if !extensions.StdinIsTerminal(cmd) {
+	if !clikit.StdinIsTerminal(cmd) {
 		return st, err
 	}
 	stdin := bufio.NewReader(cmd.InOrStdin())
@@ -138,7 +138,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 		switch {
 		case needsComputer(err):
 			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev).")
-			if in.E2BKey, err = extensions.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
+			if in.E2BKey, err = clikit.ReadSecret(cmd, stdin, "E2B API key: "); err != nil {
 				return st, err
 			}
 			if in.E2BKey == "" {
@@ -146,7 +146,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 			}
 		case perr != nil && perr.Code == "key_required":
 			fmt.Fprintln(cmd.ErrOrStderr(), "A persistent agent needs a model. Paste an API key from Anthropic, OpenAI, Google, xAI, Meta, OpenRouter, or Dari.")
-			if in.Key, err = extensions.ReadSecret(cmd, stdin, "API key: "); err != nil {
+			if in.Key, err = clikit.ReadSecret(cmd, stdin, "API key: "); err != nil {
 				return st, err
 			}
 			if in.Key == "" {
@@ -162,7 +162,7 @@ func post(cmd *cobra.Command, env extensions.CLI, c pool.Client, path string, in
 	return st, err
 }
 
-func createCommand(env extensions.CLI) *cobra.Command {
+func createCommand(env clikit.CLI) *cobra.Command {
 	var f flags
 	var personal, startHere bool
 	cmd := &cobra.Command{
@@ -235,7 +235,7 @@ func createCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-func editCommand(env extensions.CLI) *cobra.Command {
+func editCommand(env clikit.CLI) *cobra.Command {
 	var f flags
 	cmd := &cobra.Command{
 		Use:   "edit NAME",
@@ -276,7 +276,7 @@ func editCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-func listCommand(env extensions.CLI) *cobra.Command {
+func listCommand(env clikit.CLI) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -319,7 +319,7 @@ func listCommand(env extensions.CLI) *cobra.Command {
 	return cmd
 }
 
-func removeCommand(env extensions.CLI) *cobra.Command {
+func removeCommand(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "remove NAME",
 		Aliases: []string{"rm"},

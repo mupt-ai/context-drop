@@ -1,4 +1,4 @@
-// Context Drop Extension SDK types — matches Manifest API v1 (cli/internal/extensions/manifest.go).
+// Context Drop Extension SDK types — matches Manifest API v1 (cli/extension/manifest.go).
 
 export const MANIFEST_API_VERSION = "v1" as const
 

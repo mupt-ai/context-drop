@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -197,13 +197,13 @@ func TestTheConsoleShowsWhereAPersistentAgentStartsAgents(t *testing.T) {
 	}
 	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{opsID: {"/src/app"}}, opsID)
 	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartMine)
-	machines := func(name string) map[string]extensions.AgentMachine {
+	machines := func(name string) map[string]corehost.AgentMachine {
 		t.Helper()
-		var list []extensions.AgentMachine
+		var list []corehost.AgentMachine
 		if code := l.ada.call("GET", "agents/"+name+"/machines?org=lab", true, nil, &list); code != http.StatusOK {
 			t.Fatalf("the machines of %s: %d", name, code)
 		}
-		out := map[string]extensions.AgentMachine{}
+		out := map[string]corehost.AgentMachine{}
 		for _, m := range list {
 			out[m.Name] = m
 		}

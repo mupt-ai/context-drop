@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -66,7 +66,7 @@ type Ext struct {
 	// (default 10 seconds).
 	Every time.Duration
 
-	host  extensions.CoreHost
+	host  corehost.CoreHost
 	ready bool
 	kick  chan struct{}
 
@@ -100,7 +100,7 @@ func (e *Ext) Send(context.Context, extension.Caller, string, string, string, st
 
 // Register implements extension.Extension.
 func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
-	ch, ok := h.(extensions.CoreHost)
+	ch, ok := h.(corehost.CoreHost)
 	if !ok {
 		return errors.New("persistent extension requires CoreHost")
 	}

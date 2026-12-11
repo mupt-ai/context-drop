@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -113,7 +113,7 @@ func newExtensionListCommand() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			if len(list) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no extensions.\n", m.Org)
+				fmt.Fprintf(cmd.OutOrStdout(), "Org %s has no clikit.\n", m.Org)
 				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
@@ -341,7 +341,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				if step.Label != "" {
 					fmt.Fprintln(cmd.ErrOrStderr(), step.Label)
 				}
-				extensions.ShowLink(cmd, step.URL, step.Open)
+				clikit.ShowLink(cmd, step.URL, step.Open)
 			case extension.StepOpenAndWait:
 				nextWait = &resp.Steps[i]
 			case extension.StepForm:
@@ -371,7 +371,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				var val string
 				var err error
 				if f.Secret {
-					val, err = extensions.ReadSecret(cmd, in, prompt)
+					val, err = clikit.ReadSecret(cmd, in, prompt)
 				} else {
 					fmt.Fprint(cmd.ErrOrStderr(), prompt)
 					val, err = in.ReadString('\n')
@@ -403,7 +403,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 				fmt.Fprintln(cmd.ErrOrStderr(), nextWait.Label)
 			}
 			if nextWait.URL != "" {
-				extensions.ShowLink(cmd, nextWait.URL, nextWait.Open)
+				clikit.ShowLink(cmd, nextWait.URL, nextWait.Open)
 			}
 			pollEvery := time.Duration(nextWait.PollSeconds) * time.Second
 			if pollEvery <= 0 {
@@ -454,7 +454,7 @@ func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, 
 							if st.Label != "" {
 								fmt.Fprintln(cmd.ErrOrStderr(), st.Label)
 							}
-							extensions.ShowLink(cmd, st.URL, st.Open)
+							clikit.ShowLink(cmd, st.URL, st.Open)
 							lastURL = st.URL
 						}
 						if st.Continuation != "" {

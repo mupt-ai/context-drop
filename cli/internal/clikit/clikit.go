@@ -1,4 +1,6 @@
-package extensions
+// Package clikit provides shared CLI helpers (org client wiring, terminal prompts,
+// browser links, and interactive wizard interface) used by cdrop commands.
+package clikit
 
 import (
 	"bufio"
@@ -17,7 +19,7 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// CLI is what the cdrop command gives an extension's subcommands.
+// CLI is what the cdrop command gives subcommand packages.
 type CLI struct {
 	// Org is this machine's org membership, or an error saying how to join one.
 	Org func() (pool.Membership, error)
@@ -49,7 +51,7 @@ type CLI struct {
 	SetStartArgs func(who string, on bool) error
 }
 
-// Wizard is the full-screen pages `cdrop setup` asks its questions with, for a command of an extension:
+// Wizard is the full-screen pages `cdrop setup` asks its questions with:
 // one question a page, each answer left in a checklist when it closes. A question the person leaves
 // (esc, or ctrl+c) returns ErrAborted, and the command changes nothing.
 type Wizard interface {

@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 )
 
 // An API key lets one app message one persistent agent (see api.go). It is made and revoked by whoever changes
@@ -266,7 +266,7 @@ func (e *Ext) handleWebRevokeKey(w http.ResponseWriter, r *http.Request, c exten
 }
 
 // keyCommand is `cdrop agent key`.
-func keyCommand(env extensions.CLI) *cobra.Command {
+func keyCommand(env clikit.CLI) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "key",
 		Short: "Make, list, and revoke the API keys apps message a persistent agent with",

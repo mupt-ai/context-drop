@@ -20,7 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/clikit"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -102,7 +102,7 @@ func (s *script) Pick(title, _ string, items []string, _ []bool) ([]bool, error)
 func (s *script) Work(title string, work func(context.Context, func(...string)) error) error {
 	err := work(context.Background(), func(lines ...string) { s.said = append(s.said, lines...) })
 	if title == s.leaves {
-		return extensions.ErrAborted
+		return clikit.ErrAborted
 	}
 	return err
 }
@@ -214,11 +214,11 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 func (a *agentsServer) run(t *testing.T, s *script, args ...string) (string, error) {
 	t.Helper()
 	s.t = t
-	env := extensions.CLI{
+	env := clikit.CLI{
 		Org: func() (pool.Membership, error) {
 			return pool.Membership{Server: a.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
 		},
-		Wizard:       func(*cobra.Command, string) extensions.Wizard { return s },
+		Wizard:       func(*cobra.Command, string) clikit.Wizard { return s },
 		LetStart:     a.letStart,
 		Starters:     func() ([]string, bool) { return a.starters, a.letStart != nil },
 		StartFolders: func(who string) ([]string, []string) { return a.folders[who], a.shared },

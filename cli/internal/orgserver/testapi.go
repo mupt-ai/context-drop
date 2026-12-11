@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -19,7 +19,7 @@ func (s *Server) AgentStatus(org, agent string) string { return s.agentStatus(or
 func (s *Server) PublicMachinePhoto(org, machine string) string {
 	return s.publicMachinePhoto(org, machine)
 }
-func (s *Server) HostMachine(ctx context.Context, org, name string, local pool.Local) (extensions.Hosting, error) {
+func (s *Server) HostMachine(ctx context.Context, org, name string, local pool.Local) (corehost.Hosting, error) {
 	return s.hostMachine(ctx, org, name, local)
 }
 

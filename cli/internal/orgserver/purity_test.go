@@ -28,6 +28,10 @@ func TestCoreDoesNotDependOnExtensions(t *testing.T) {
 		dir = parent
 	}
 
+	if _, err := os.Stat(filepath.Join(dir, "internal", "extensions")); !os.IsNotExist(err) {
+		t.Fatalf("cli/internal/extensions must not exist")
+	}
+
 	const forbidden = "contextdrop.dev/context-drop/extensions/"
 	pkgs := []string{
 		"./internal/...",

@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/internal/corehost"
 )
 
 type fakeRepoHost struct {
-	extensions.CoreHost
+	corehost.CoreHost
 	connected bool
 	tools     []extension.RegisteredTool
 }
