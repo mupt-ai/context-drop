@@ -685,3 +685,103 @@ func TestHandoverRemoteRollbackWithoutTargetSealerAndStatusForwarding(t *testing
 		t.Fatalf("legacy workspace after remote rollback: tok=%q err=%v", tok, err)
 	}
 }
+
+func TestRollbackFailsClosedWithoutLegacyKeyOrFailedImport(t *testing.T) {
+	f := newCutoverFixture(t)
+	ctx := context.Background()
+	f.handover.TargetSealer = nil
+	f.seedOwnAppOrg(t, "acme", "A_ACME", "T_ACME", "Acme", "ssec-acme", "xoxb-acme-tok", "laptop/cc-acme")
+
+	if _, err := f.handover.Flip(ctx, "acme", ImportOptions{Reseal: true}); err != nil {
+		t.Fatalf("Flip(acme): %v", err)
+	}
+	// Add post-flip route on Target.
+	if err := f.target.route("acme", "C0123ABCD", "1700000888.000888", "laptop/cc-postflip"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate remote Slack service running without CONTEXT_DROP_LEGACY_TOKEN_KEY.
+	f.target.sealer = f.pureNew
+
+	// ExportOrgForRollback must fail rather than returning HTTP 200 with new-key secrets.
+	if _, err := f.router.TargetExtra.ExportOrgForRollback(ctx, "acme"); err == nil {
+		t.Fatal("ExportOrgForRollback succeeded without LegacySealer configured")
+	}
+
+	// Rollback must fail, record LastError, and keep acme in PhaseFlipped so Target keeps serving it.
+	rec, err := f.handover.Rollback(ctx, "acme", false)
+	if err == nil {
+		t.Fatalf("Rollback succeeded without legacy key; rec=%+v", rec)
+	}
+	status, err := f.handover.Status("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Phase != PhaseFlipped || status.LastError == "" {
+		t.Fatalf("after failed rollback: status=%+v, want PhaseFlipped with LastError", status)
+	}
+	if !f.handover.IsFlipped("acme") {
+		t.Fatal("acme should remain flipped after failed rollback")
+	}
+
+	// Confirm with purgeLegacy=true, then force-rollback while legacy key is still missing:
+	// must NOT transition to PhaseLegacy (which would leave acme with nothing serving Slack).
+	if _, _, err := f.handover.Confirm(ctx, "acme", true); err != nil {
+		t.Fatalf("Confirm(acme, purgeLegacy=true): %v", err)
+	}
+	if _, err := f.handover.Rollback(ctx, "acme", true); err == nil {
+		t.Fatal("forced Rollback after purgeLegacy succeeded without legacy key")
+	}
+	status, err = f.handover.Status("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Phase != PhaseConfirmed || status.LastError == "" {
+		t.Fatalf("after failed forced rollback: status=%+v, want PhaseConfirmed with LastError", status)
+	}
+
+	// Once legacy key is restored on Target, retrying Rollback succeeds and restores post-flip state to Legacy.
+	f.target.sealer = f.newKey
+	rolled, err := f.handover.Rollback(ctx, "acme", true)
+	if err != nil {
+		t.Fatalf("retry Rollback after restoring legacy key: %v", err)
+	}
+	if rolled.Phase != PhaseLegacy || rolled.LastError != "" {
+		t.Fatalf("rolled = %+v, want PhaseLegacy with empty LastError", rolled)
+	}
+	if routed := f.legacy.routed("acme", "C0123ABCD", "1700000888.000888"); len(routed) != 1 || routed[0] != "laptop/cc-postflip" {
+		t.Fatalf("post-flip route missing after retried rollback: %v", routed)
+	}
+	if _, tok, err := f.legacy.workspace("acme"); err != nil || tok != "xoxb-acme-tok" {
+		t.Fatalf("legacy workspace after retried rollback: tok=%q err=%v", tok, err)
+	}
+}
+
+func TestRollbackFailsClosedWhenLegacyImportFails(t *testing.T) {
+	f := newCutoverFixture(t)
+	ctx := context.Background()
+	f.handover.TargetSealer = nil
+	f.seedOwnAppOrg(t, "acme", "A_ACME", "T_ACME", "Acme", "ssec-acme", "xoxb-acme-tok", "laptop/cc-acme")
+
+	if _, err := f.handover.Flip(ctx, "acme", ImportOptions{Reseal: true}); err != nil {
+		t.Fatalf("Flip(acme): %v", err)
+	}
+	// Simulate another org claiming T_ACME in legacy DB so Legacy.ImportOrg fails on key claim conflict.
+	if err := f.legacyDB.DeleteOrg("acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.legacyDB.Claim(Name, "T_ACME", "other-org"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.handover.Rollback(ctx, "acme", false); err == nil {
+		t.Fatal("Rollback succeeded even though Legacy.ImportOrg failed")
+	}
+	status, err := f.handover.Status("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Phase != PhaseFlipped || status.LastError == "" {
+		t.Fatalf("after failed legacy import: status=%+v, want PhaseFlipped with LastError", status)
+	}
+}

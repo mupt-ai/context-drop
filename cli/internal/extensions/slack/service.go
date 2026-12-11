@@ -463,6 +463,10 @@ func (e *Ext) ServiceHandler(cfg ServiceConfig) http.Handler {
 			if kr, ok := e.sealer.(*KeyRing); ok {
 				targetSealer = kr.LegacySealer()
 			}
+			if targetSealer == nil {
+				extensions.WriteError(w, http.StatusPreconditionFailed, "missing_legacy_key", "cannot re-seal snapshot to legacy key: CONTEXT_DROP_LEGACY_TOKEN_KEY is not configured")
+				return
+			}
 		}
 		snap, err := e.ExportOrg(r.Context(), req.Org, targetSealer)
 		if err != nil {

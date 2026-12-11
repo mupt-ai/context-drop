@@ -716,11 +716,11 @@ func (c *HandoverCoordinator) Flip(ctx context.Context, org string, opts ImportO
 	return rec, nil
 }
 
-// Rollback reverts an org from PhaseCopying or PhaseFlipped back to PhaseLegacy.
-// Unless force is true, refuses to roll back an org already in PhaseConfirmed.
-// Under the per-org cutover lock, attempts to sync any state changes made while flipped back into
-// Legacy (re-sealing secrets back under Legacy's key when TargetSealer is set); if Target is
-// unreachable during an emergency rollback, falls back to Legacy's preserved pre-flip snapshot.
+// Rollback reverts an org from PhaseCopying, PhaseFlipped, or (when force is true) PhaseConfirmed
+// back to PhaseLegacy. Under the per-org cutover lock, any flipped/confirmed org's live state is
+// exported from Target (re-sealed back under Legacy's key) and verified-imported into Legacy BEFORE
+// changing the handover phase. If export, re-sealing, or import fails, Rollback records LastError,
+// leaves the current phase unchanged so Target keeps serving the live org, and returns the error.
 func (c *HandoverCoordinator) Rollback(ctx context.Context, org string, force bool) (HandoverRecord, error) {
 	lock := c.orgLock(org)
 	lock.Lock()
@@ -737,44 +737,14 @@ func (c *HandoverCoordinator) Rollback(ctx context.Context, org string, force bo
 		return rec, ErrConfirmed
 	}
 
-	// If the org was live on Target, best-effort sync back any routes/members/rotated tokens
-	// created while flipped so zero post-flip mutations are lost.
+	// If the org was live on Target, require a verified export + import back into Legacy before
+	// switching traffic back so post-flip routes, rotated tokens, or purged legacy state are never dropped.
 	if rec.Phase == PhaseFlipped || rec.Phase == PhaseConfirmed {
-		type rollbackExporter interface {
-			ExportOrgForRollback(ctx context.Context, org string) (OrgSnapshot, error)
-		}
-		var (
-			snap     OrgSnapshot
-			expErr   error
-			resealed bool
-		)
-		if c.TargetSealer == nil {
-			if re, ok := c.Target.(rollbackExporter); ok {
-				snap, expErr = re.ExportOrgForRollback(ctx, org)
-				resealed = expErr == nil
-			} else {
-				snap, expErr = c.Target.ExportOrg(ctx, org)
-			}
-		} else {
-			snap, expErr = c.Target.ExportOrg(ctx, org)
-		}
-		if expErr == nil && len(snap.State) > 0 {
-			var st state
-			if json.Unmarshal(snap.State, &st) == nil {
-				ok := true
-				if !resealed && c.TargetSealer != nil && c.Legacy.sealer != nil {
-					if err := transcodeStateSecrets(&st, c.TargetSealer, c.Legacy.sealer); err != nil {
-						ok = false
-					}
-				}
-				if ok {
-					if reencoded, err := json.Marshal(&st); err == nil {
-						snap.State = reencoded
-						snap.SHA256 = snapshotHash(reencoded)
-						_, _ = c.Legacy.ImportOrg(ctx, snap, ImportOptions{Reseal: false})
-					}
-				}
-			}
+		if err := c.syncBackToLegacy(ctx, org); err != nil {
+			rec.LastError = err.Error()
+			rec.UpdatedAt = time.Now().UTC()
+			_ = c.Store.Put(rec)
+			return rec, err
 		}
 	}
 
@@ -784,6 +754,55 @@ func (c *HandoverCoordinator) Rollback(ctx context.Context, org string, force bo
 	rec.LastError = ""
 	rec.UpdatedAt = time.Now().UTC()
 	return rec, c.Store.Put(rec)
+}
+
+func (c *HandoverCoordinator) syncBackToLegacy(ctx context.Context, org string) error {
+	type rollbackExporter interface {
+		ExportOrgForRollback(ctx context.Context, org string) (OrgSnapshot, error)
+	}
+	var (
+		snap     OrgSnapshot
+		err      error
+		resealed bool
+	)
+	if c.TargetSealer == nil {
+		if re, ok := c.Target.(rollbackExporter); ok {
+			snap, err = re.ExportOrgForRollback(ctx, org)
+			resealed = true
+		} else {
+			snap, err = c.Target.ExportOrg(ctx, org)
+		}
+	} else {
+		snap, err = c.Target.ExportOrg(ctx, org)
+	}
+	if err != nil {
+		return fmt.Errorf("export org %s from extension for rollback: %w", org, err)
+	}
+	if len(snap.State) == 0 {
+		return fmt.Errorf("rollback export for org %s returned empty state", org)
+	}
+	if snap.SHA256 != "" && snapshotHash(snap.State) != snap.SHA256 {
+		return fmt.Errorf("rollback snapshot checksum mismatch for org %s", org)
+	}
+	if !resealed && c.TargetSealer != nil && c.Legacy.sealer != nil {
+		var st state
+		if err := json.Unmarshal(snap.State, &st); err != nil {
+			return fmt.Errorf("decode rollback state for org %s: %w", org, err)
+		}
+		if err := transcodeStateSecrets(&st, c.TargetSealer, c.Legacy.sealer); err != nil {
+			return fmt.Errorf("re-seal rollback secrets for org %s: %w", org, err)
+		}
+		reencoded, err := json.Marshal(&st)
+		if err != nil {
+			return fmt.Errorf("encode rollback state for org %s: %w", org, err)
+		}
+		snap.State = reencoded
+		snap.SHA256 = snapshotHash(reencoded)
+	}
+	if _, err := c.Legacy.ImportOrg(ctx, snap, ImportOptions{Reseal: false}); err != nil {
+		return fmt.Errorf("import org %s back into legacy: %w", org, err)
+	}
+	return nil
 }
 
 // Confirm verifies Target holds valid, readable state for org and transitions PhaseFlipped to
