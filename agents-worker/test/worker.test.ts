@@ -191,6 +191,25 @@ test("on Dari Link a message is served with the token it came with, and Dari's w
 	forget("acme-link", "ops");
 });
 
+test("on Dari Link a message names the model Dari serves the grant, and a sign-in Dari kept that the provider ended is why it got no answer", async (t) => {
+	const org = await orgServer({});
+	const moved = "The ChatGPT plan's sign-in was revoked at the provider; reconnect it.";
+	const dari = await scriptedModel([
+		{ say: "OK" },
+		{ refuse: [424, { error: { message: moved, type: "invalid_request_error", code: "credentials_missing", plans: ["p1"] } }] },
+	]);
+	t.after(() => (org.server.close(), dari.server.close()));
+	const model = { provider: "dari-link", model: "dari/model/openai/gpt-5.5", base_url: dari.url };
+	const ok = await post("/v1/turn", request(org, dari, { org: "acme-link-kept", model, key: "dlk_at_1" }));
+	assert.equal(ok.body.failed, "");
+	assert.equal(dari.seen[0].model, "dari/model/openai/gpt-5.5");
+	assert.equal(dari.headers[0].authorization, "Bearer dlk_at_1");
+	const res = await post("/v1/turn", request(org, dari, { org: "acme-link-kept", id: "m2", model, key: "dlk_at_2" }));
+	assert.equal(dari.headers[1].authorization, "Bearer dlk_at_2");
+	assert.match(res.body.failed, /sign-in was revoked at the provider/);
+	forget("acme-link-kept", "ops");
+});
+
 test("a call without the shared secret is refused, and a tool the server refuses is the model's to see", async (t) => {
 	assert.equal((await post("/v1/check", {}, "wrong")).status, 401);
 	const org = await orgServer({});
