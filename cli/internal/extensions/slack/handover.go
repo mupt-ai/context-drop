@@ -164,10 +164,14 @@ func (e *Ext) ImportOrg(_ context.Context, snap OrgSnapshot, opts ImportOptions)
 	}
 
 	// Release any stale keys previously held by this org that are no longer present in the snapshot.
-	if existing, err := e.store.KeysForOrg(snap.Org); err == nil {
-		for _, prev := range existing {
-			if _, stillWanted := wantKeys[prev.Namespace+"\x00"+prev.Key]; !stillWanted {
-				_ = e.store.Release(prev.Namespace, prev.Key, snap.Org)
+	existing, err := e.store.KeysForOrg(snap.Org)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("list existing keys for org %s: %w", snap.Org, err)
+	}
+	for _, prev := range existing {
+		if _, stillWanted := wantKeys[prev.Namespace+"\x00"+prev.Key]; !stillWanted {
+			if err := e.store.Release(prev.Namespace, prev.Key, snap.Org); err != nil {
+				return ImportResult{}, fmt.Errorf("release stale key %s/%s for org %s: %w", prev.Namespace, prev.Key, snap.Org, err)
 			}
 		}
 	}
@@ -597,7 +601,11 @@ func (c *HandoverCoordinator) exportLegacySnapshot(ctx context.Context, org stri
 		return OrgSnapshot{}, err
 	}
 	if c.CoreDB != nil {
-		if recent, err := ExportLegacyOnce(c.CoreDB, time.Now().Add(-handoverOnceWindow).UnixMilli()); err == nil && len(recent) > 0 {
+		recent, err := ExportLegacyOnce(c.CoreDB, time.Now().Add(-handoverOnceWindow).UnixMilli())
+		if err != nil {
+			return OrgSnapshot{}, fmt.Errorf("export legacy once ids: %w", err)
+		}
+		if len(recent) > 0 {
 			seen := map[string]bool{}
 			for _, o := range snap.RecentOnce {
 				seen[o.ID] = true
@@ -809,6 +817,10 @@ func (c *HandoverCoordinator) syncBackToLegacy(ctx context.Context, org string) 
 // PhaseConfirmed (the point of no return). When purgeLegacy is true, deletes Legacy's old rows
 // for org after confirmation succeeds.
 func (c *HandoverCoordinator) Confirm(ctx context.Context, org string, purgeLegacy bool) (HandoverRecord, VerifyResult, error) {
+	lock := c.orgLock(org)
+	lock.Lock()
+	defer lock.Unlock()
+
 	rec, err := c.Store.Get(org)
 	if err != nil {
 		return HandoverRecord{}, VerifyResult{}, err
@@ -819,6 +831,9 @@ func (c *HandoverCoordinator) Confirm(ctx context.Context, org string, purgeLega
 	vr, err := c.Target.VerifyOrg(ctx, org)
 	if err != nil {
 		return rec, vr, fmt.Errorf("verify org %s on extension: %w", org, err)
+	}
+	if !vr.Present {
+		return rec, vr, fmt.Errorf("cannot confirm org %s: state not present on extension", org)
 	}
 	now := time.Now().UTC()
 	rec.Phase = PhaseConfirmed
@@ -831,7 +846,12 @@ func (c *HandoverCoordinator) Confirm(ctx context.Context, org string, purgeLega
 		return rec, vr, err
 	}
 	if purgeLegacy {
-		_ = c.Legacy.store.DeleteOrg(org)
+		if err := c.Legacy.store.DeleteOrg(org); err != nil {
+			rec.LastError = err.Error()
+			rec.UpdatedAt = time.Now().UTC()
+			_ = c.Store.Put(rec)
+			return rec, vr, fmt.Errorf("purge legacy state for org %s: %w", org, err)
+		}
 	}
 	return rec, vr, nil
 }

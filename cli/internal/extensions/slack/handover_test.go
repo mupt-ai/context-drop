@@ -785,3 +785,31 @@ func TestRollbackFailsClosedWhenLegacyImportFails(t *testing.T) {
 		t.Fatalf("after failed legacy import: status=%+v, want PhaseFlipped with LastError", status)
 	}
 }
+
+func TestConfirmRejectsMissingTargetStateAndPreservesLegacy(t *testing.T) {
+	f := newCutoverFixture(t)
+	ctx := context.Background()
+	f.seedOwnAppOrg(t, "acme", "A_ACME", "T_ACME", "Acme", "ssec-acme", "xoxb-acme-tok", "laptop/cc-acme")
+
+	if _, err := f.handover.Flip(ctx, "acme", ImportOptions{Reseal: true}); err != nil {
+		t.Fatalf("Flip(acme): %v", err)
+	}
+	// Simulate target state missing for acme before Confirm(..., purgeLegacy=true).
+	if err := f.targetDB.DeleteOrg("acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.handover.Confirm(ctx, "acme", true); err == nil {
+		t.Fatal("Confirm succeeded when org state was absent on Target")
+	}
+	// Phase must not advance to PhaseConfirmed, and Legacy state must NOT be deleted.
+	status, err := f.handover.Status("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Phase != PhaseFlipped {
+		t.Fatalf("status.Phase = %q, want %q", status.Phase, PhaseFlipped)
+	}
+	if _, ok, err := f.legacyDB.GetRaw("acme"); err != nil || !ok {
+		t.Fatalf("legacy state was deleted despite missing target state: ok=%v err=%v", ok, err)
+	}
+}
