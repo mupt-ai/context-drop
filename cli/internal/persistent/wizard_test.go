@@ -476,10 +476,10 @@ func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
 func TestTheModelsOfferedAreTheCatalogsWithTheUsualOneFirst(t *testing.T) {
 	want := map[string][]string{
 		"anthropic":  {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"},
-		"openai":     {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"},
+		"openai":     {"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"},
 		"google":     {"gemini-flash-latest", "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"},
 		"xai":        {"grok-4.7"},
-		"meta":       {"muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.0"},
+		"meta":       {"muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.1"},
 		"openrouter": nil,
 		"dari":       {"dari/routing"},
 	}

@@ -90,6 +90,7 @@ type workerImage struct {
 type workerModel struct {
 	Provider, Model string
 	BaseURL         string `json:"base_url"`
+	ContextWindow   int    `json:"context_window"`
 }
 
 // given is the messages the worker was given so far.

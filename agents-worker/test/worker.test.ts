@@ -179,6 +179,29 @@ test("a Dari router is asked for its own model with the key, and to keep a conve
 	assert.ok(router.headers[0]["x-session-affinity"], "no session affinity header");
 });
 
+// Dari refuses a prompt over a model's standard-price context range (272k tokens for GPT-5.6 and later, 200k for
+// Grok), far short of the models' windows, and an overflow's own compaction then sends Dari almost as much. So an agent
+// on Dari compacts against that range, or the one the server says Dari gave, before Dari refuses.
+for (const { name, model, context_window, prompt, compacts } of [
+	{ name: "Dari's router, past 272k", model: "dari/routing", prompt: 260_000, compacts: true },
+	{ name: "Dari's router, under 272k", model: "dari/routing", prompt: 190_000, compacts: false },
+	{ name: "Grok, past 200k", model: "dari/model/xai/grok-4.7", prompt: 180_000, compacts: true },
+	{ name: "the range Dari gave", model: "dari/model/openai/gpt-6.3-astra", context_window: 100_000, prompt: 80_000, compacts: true },
+]) {
+	test(`an agent on Dari Link compacts before Dari's context range: ${name}`, async (t) => {
+		const org = await orgServer({});
+		const summary = (body: Body) => /context summarization assistant/.test(JSON.stringify(body.messages[0]));
+		const dari = await scriptedModel([{ say: "noted", prompt }, (body) => ({ say: summary(body) ? "the summary" : "done" })]);
+		t.after(() => (org.server.close(), dari.server.close()));
+		const agent = `window-${model.replaceAll("/", "-")}-${prompt}`;
+		const req = request(org, dari, { org: "acme-window", agent, text: "a".repeat(100_000), model: { provider: "dari-link", model, base_url: dari.url, context_window }, key: "dlk_at_x" });
+		assert.equal((await post("/v1/turn", req)).body.failed, "");
+		assert.equal((await post("/v1/turn", { ...req, id: "job-2", text: "b".repeat(100_000) })).body.failed, "");
+		assert.equal(dari.seen.some(summary), compacts, compacts ? "it sent Dari a prompt past its range" : "it compacted well within Dari's range");
+		forget("acme-window", agent);
+	});
+}
+
 test("on Dari Link a message is served with the token it came with, and Dari's word that the computer is offline is why it got no answer", async (t) => {
 	const org = await orgServer({});
 	const offline = "Mac mini is offline; open Dari on it to serve this Dari Link grant's plans.";

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,12 +23,15 @@ type fakeDari struct {
 	mu sync.Mutex
 	// approved are the codes people approved, with the PKCE challenge each was asked with.
 	approved map[string]string
-	// plans are what the grant shares, as Dari lists them, and models what it serves any app. state and
-	// reason are the grant's, "ready" when empty; routes is whether Dari routes for it, true when nil.
+	// plans are what the grant shares, as Dari lists them, and models what it serves any app, with what Dari
+	// says of some of them (deprecated, context_window) in about. state and reason are the grant's, "ready" when
+	// empty; routes is whether Dari routes for it, true when nil, and window the largest prompt routing takes.
 	plans         []map[string]any
 	models        []string
+	about         map[string]map[string]any
 	state, reason string
 	routes        *bool
+	window        int
 	// down makes the token endpoint fail as a server; rotate makes refreshes hand out a new refresh token.
 	down    bool
 	rotate  bool
@@ -135,7 +139,9 @@ func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	models := []map[string]any{}
 	for _, m := range d.models {
-		models = append(models, map[string]any{"id": m, "name": m, "client": nil})
+		model := map[string]any{"id": m, "name": m, "client": nil}
+		maps.Copy(model, d.about[m])
+		models = append(models, model)
 	}
 	routes := state == "ready"
 	if d.routes != nil {
@@ -144,7 +150,7 @@ func (d *fakeDari) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": fmt.Sprintf("dlk_at_%d", d.minted), "token_type": "Bearer", "expires_in": 3600,
 		"refresh_token": d.refresh, "grant_id": "g1", "scope": "route", "state": state, "reason": nilIfEmpty(d.reason), "available_at": nil,
-		"plans": d.plans, "models": models, "routes": routes})
+		"plans": d.plans, "models": models, "routes": routes, "routing_context_window": d.window})
 }
 
 func nilIfEmpty(s string) any {
@@ -459,6 +465,73 @@ func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.
 	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 2 })
 	if got := w.given()[1].Model.Model; got != "dari/routing" {
 		t.Fatalf("the worker was asked for %s, want Dari's router", got)
+	}
+}
+
+// Dari keeps serving a model it deprecated, such as one a newer version replaced, but no longer offers it; and it
+// says the largest prompt it takes for each model and for its router, which the worker compacts against.
+func TestDariLinkOffersNoDeprecatedModelAndSaysHowLongAPromptItTakes(t *testing.T) {
+	l, d, w := linkLab(t)
+	old, cur := "dari/model/openai/gpt-6.2-astra", "dari/model/openai/gpt-6.3-astra"
+	chatgpt := keptPlan()
+	chatgpt["models"] = []map[string]any{{"id": old, "name": "GPT-6.2 Astra", "deprecated": true, "context_window": 272_000},
+		{"id": cur, "name": "GPT-6.3 Astra", "context_window": 272_000}}
+	d.set(func(d *fakeDari) {
+		d.plans, d.models, d.window = []map[string]any{chatgpt}, []string{old, cur}, 400_000
+		d.about = map[string]map[string]any{old: {"deprecated": true, "context_window": 272_000}, cur: {"context_window": 272_000}}
+	})
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Provider: "dari-link"}}, nil); code != http.StatusOK {
+		t.Fatalf("Ada choosing Dari Link for ops: %d", code)
+	}
+	if end := linkConnected(t, l, d, "c1"); end != "persistent/ops/model=connected" {
+		t.Fatalf("Ada back from Dari: %s", end)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Model != cur {
+		t.Fatalf("ops once connected: %+v, want the first model Dari still offers", ops.Model)
+	}
+	offered := func() []persistent.LinkChoice {
+		t.Helper()
+		var out struct{ Models []persistent.LinkChoice }
+		if code := l.ada.call("GET", "agents/ops/link-models?org=lab", true, nil, &out); code != http.StatusOK {
+			t.Fatalf("the models ops may think with: %d", code)
+		}
+		return out.Models
+	}
+	router := persistent.LinkChoice{ID: "dari/routing", Name: "Dari Router"}
+	if got, want := offered(), []persistent.LinkChoice{router, {ID: cur, Name: "GPT-6.3 Astra", Plan: "ChatGPT"}}; !slices.Equal(got, want) {
+		t.Fatalf("the models ops may think with: %+v, want %+v", got, want)
+	}
+	say(t, l, "what shipped today?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 1 })
+	if got := w.given()[0].Model; got != (workerModel{Provider: "dari-link", Model: cur, BaseURL: d.URL + "/v1", ContextWindow: 272_000}) {
+		t.Fatalf("the worker was given %+v", got)
+	}
+
+	// Named anyway, as `cdrop agent edit --model` does, the deprecated model is served, and offered while ops has it.
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Model: old}}, nil); code != http.StatusOK {
+		t.Fatalf("Ada naming %s: %d", old, code)
+	}
+	if got, want := offered(), []persistent.LinkChoice{router, {ID: old, Name: "GPT-6.2 Astra", Plan: "ChatGPT"}, {ID: cur, Name: "GPT-6.3 Astra", Plan: "ChatGPT"}}; !slices.Equal(got, want) {
+		t.Fatalf("the models ops may think with on %s: %+v, want %+v", old, got, want)
+	}
+
+	// On Dari's router, the worker compacts against the largest prompt the router takes.
+	if code := l.ada.call("PUT", "agents/ops?org=lab", true, persistent.Settings{Name: "ops", Model: persistent.Model{Model: "dari/routing"}}, nil); code != http.StatusOK {
+		t.Fatalf("Ada picking Dari's router: %d", code)
+	}
+	say(t, l, "and now?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 2 })
+	if got := w.given()[1].Model; got != (workerModel{Provider: "dari-link", Model: "dari/routing", BaseURL: d.URL + "/v1", ContextWindow: 400_000}) {
+		t.Fatalf("the worker was given %+v", got)
+	}
+
+	// Where Dari stops routing for Ada, ops is served the first model Dari offers, not the deprecated one listed first.
+	no := false
+	d.set(func(d *fakeDari) { d.routes = &no })
+	say(t, l, "and without the router?")
+	waitFor(t, "ops to be given the message", func() bool { return len(w.given()) == 3 })
+	if got := w.given()[2].Model; got != (workerModel{Provider: "dari-link", Model: cur, BaseURL: d.URL + "/v1", ContextWindow: 272_000}) {
+		t.Fatalf("the worker was given %+v", got)
 	}
 }
 
