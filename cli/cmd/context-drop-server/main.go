@@ -290,6 +290,9 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		s.ExtSecret = cfg.HostSecret
 	}
 	if cfg.LinearURL != "" {
+		if cfg.LinearSecret == "" {
+			return nil, nil, fmt.Errorf("CONTEXT_DROP_LINEAR_URL requires CONTEXT_DROP_LINEAR_SECRET")
+		}
 		m, err := extensions.FetchManifest(ctx, nil, cfg.LinearURL, cfg.LinearSecret)
 		if err != nil {
 			return nil, nil, fmt.Errorf("connect standalone linear extension at %s: %w", cfg.LinearURL, err)
@@ -425,6 +428,9 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1",
 	}
 	if cfg.SlackURL != "" {
+		if cfg.SlackSecret == "" {
+			return nil, stopMods, fmt.Errorf("CONTEXT_DROP_SLACK_URL requires CONTEXT_DROP_SLACK_SECRET")
+		}
 		if err := s.WireSlackCutover(ctx, legacySlack, cfg.SlackURL, cfg.SlackSecret); err != nil {
 			return nil, stopMods, fmt.Errorf("wire standalone slack cutover: %w", err)
 		}

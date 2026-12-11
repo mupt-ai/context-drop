@@ -528,11 +528,12 @@ func (c *RemoteServiceClient) do(ctx context.Context, org, path string, payload,
 			req.Header.Set(extensions.HeaderHostToken, tok)
 		}
 	}
-	if c.Secret != "" {
-		ts := time.Now().Unix()
-		req.Header.Set(extensions.HeaderTimestamp, fmt.Sprintf("%d", ts))
-		req.Header.Set(extensions.HeaderSignature, extensions.SignRequest(c.Secret, http.MethodPost, path, body, ts))
+	if strings.TrimSpace(c.Secret) == "" {
+		return errors.New("remote slack service signing secret is empty")
 	}
+	ts := time.Now().Unix()
+	req.Header.Set(extensions.HeaderTimestamp, fmt.Sprintf("%d", ts))
+	req.Header.Set(extensions.HeaderSignature, extensions.SignRequest(c.Secret, http.MethodPost, path, body, ts))
 	cl := c.Client
 	if cl == nil {
 		cl = &http.Client{Timeout: 30 * time.Second}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/extensions"
@@ -18,6 +19,9 @@ import (
 func (s *Server) WireSlackCutover(ctx context.Context, legacy *slack.Ext, targetURL, targetSecret string) error {
 	if legacy == nil {
 		return errors.New("legacy slack extension is nil")
+	}
+	if strings.TrimSpace(targetSecret) == "" {
+		return errors.New("standalone slack extension requires a signing secret")
 	}
 	m, err := extensions.FetchManifest(ctx, s.ExtHTTP, targetURL, targetSecret)
 	if err != nil {

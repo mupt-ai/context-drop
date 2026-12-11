@@ -258,3 +258,47 @@ func TestASelfHostedServerTurnsSlackOnWithNoSecrets(t *testing.T) {
 		t.Fatalf("token keys %q then %q, want one kept key", keys[0], keys[1])
 	}
 }
+
+func TestNewOrgServerRequiresRemoteExtensionSecrets(t *testing.T) {
+	manifestSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/manifest" {
+			_, _ = w.Write([]byte(`{"api_version":"v1","name":"linear","version":"1.0.0"}`))
+			return
+		}
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer manifestSrv.Close()
+
+	drops, err := newStore(context.Background(), config.ServerConfig{Storage: "local", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Remote Linear without signing secret must fail startup rather than registering a broken binding.
+	cfgLin := config.ServerConfig{
+		Storage:   "local",
+		DataDir:   t.TempDir(),
+		LinearURL: manifestSrv.URL,
+	}
+	_, stopMods, err := newOrgServer(context.Background(), cfgLin, drops)
+	if stopMods != nil {
+		_ = stopMods(context.Background())
+	}
+	if err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_LINEAR_SECRET") {
+		t.Fatalf("newOrgServer(LinearURL without secret) err = %v, want CONTEXT_DROP_LINEAR_SECRET error", err)
+	}
+
+	// Remote Slack without signing secret must also fail startup.
+	cfgSlack := config.ServerConfig{
+		Storage:  "local",
+		DataDir:  t.TempDir(),
+		SlackURL: manifestSrv.URL,
+	}
+	_, stopMods, err = newOrgServer(context.Background(), cfgSlack, drops)
+	if stopMods != nil {
+		_ = stopMods(context.Background())
+	}
+	if err == nil || !strings.Contains(err.Error(), "CONTEXT_DROP_SLACK_SECRET") {
+		t.Fatalf("newOrgServer(SlackURL without secret) err = %v, want CONTEXT_DROP_SLACK_SECRET error", err)
+	}
+}

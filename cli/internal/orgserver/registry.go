@@ -246,6 +246,9 @@ func (s *Server) newRemoteBinding(url, extSecret string, m extensions.Manifest, 
 // context-drop-linear) in the extension registry. Call before Register so its legacy/webhook routes
 // are mounted on the server mux and PublicHandler.
 func (s *Server) RegisterRemoteExtension(url, extSecret string, m extensions.Manifest, approvedNeeds []extensions.Need) error {
+	if strings.TrimSpace(extSecret) == "" {
+		return errors.New("remote extension requires a signing secret")
+	}
 	rb := s.newRemoteBinding(url, extSecret, m, approvedNeeds)
 	return s.registry().Register("", rb)
 }

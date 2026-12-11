@@ -387,11 +387,12 @@ func (b *RemoteBinding) do(ctx context.Context, org, method, path string, payloa
 	if hdr := ApprovalHeader(ctx); hdr != "" {
 		req.Header.Set(pool.ApprovalHeader, hdr)
 	}
-	if b.cfg.Secret != "" {
-		ts := time.Now().Unix()
-		req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
-		req.Header.Set(HeaderSignature, SignRequest(b.cfg.Secret, method, path, body, ts))
+	if strings.TrimSpace(b.cfg.Secret) == "" {
+		return 0, nil, errors.New("remote extension signing secret is empty")
 	}
+	ts := time.Now().Unix()
+	req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
+	req.Header.Set(HeaderSignature, SignRequest(b.cfg.Secret, method, path, body, ts))
 	resp, err := b.client.Do(req)
 	if err != nil {
 		return 0, nil, err

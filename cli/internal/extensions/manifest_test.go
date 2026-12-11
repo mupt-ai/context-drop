@@ -367,3 +367,25 @@ func TestRemoteBindingHTTPProtocol(t *testing.T) {
 		t.Fatalf("Disconnect = %v, %v", was, err)
 	}
 }
+
+func TestRemoteBindingRejectsEmptySecret(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		WriteJSON(w, http.StatusOK, pool.SendResult{Via: "demo"})
+	}))
+	defer srv.Close()
+
+	rb := NewRemoteBinding(RemoteConfig{
+		URL:      srv.URL,
+		Manifest: Manifest{APIVersion: ManifestAPIVersion, Name: "demo", Version: "1.0.0"},
+		Client:   srv.Client(),
+	})
+	_, perr := rb.Send(context.Background(), NewCaller("acme", "laptop", "", nil), "demo:1", "hi", "bot", "")
+	if perr == nil {
+		t.Fatal("RemoteBinding.Send succeeded with empty signing secret")
+	}
+	if called {
+		t.Fatal("RemoteBinding sent an unsigned HTTP request when Secret was empty")
+	}
+}
