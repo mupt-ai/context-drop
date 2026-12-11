@@ -236,6 +236,8 @@ type Sender struct {
 	// Invited is set when an agent's own bot heard it: the agent alone may hear it, the invitation
 	// standing for the channel it was not otherwise given.
 	Invited string
+	// ReadTool, when set, names the read tool a listener must be permitted to use to overhear Channel.
+	ReadTool string
 }
 
 // Limiter is an extension that limits where some of the org's machines reach people.

@@ -5,70 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
-
-// TestSlackStateFromBeforeExtensionsStillWorks opens an org file in the shape the server wrote before
-// Slack became an extension, and checks Slack still knows the org's workspace and people.
-func TestSlackStateFromBeforeExtensionsStillWorks(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "orgs.json")
-	sealer, _ := orgserver.OpenStore(filepath.Join(t.TempDir(), "x.json"))
-	sealer.SetSealKey("token-key")
-	sealed, err := sealer.Seal("xoxb-old")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := map[string]any{
-		"orgs":           []any{map[string]any{"id": "acme", "join_token_hash": "h"}},
-		"machines":       []any{},
-		"slack_installs": []any{map[string]any{"org": "acme", "team_id": "T1", "team_name": "Acme", "bot_user_id": "U0000BOT", "token_sealed": sealed}},
-		"slack_members":  []any{map[string]any{"org": "acme", "user_id": "U0000ALX", "name": "Alex"}},
-		"slack_routes":   []any{map[string]any{"org": "acme", "channel": "D1", "agents": []string{"laptop/cc-00000001"}, "at": time.Now()}},
-	}
-	raw, _ := json.Marshal(old)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	store, err := orgserver.OpenStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.SetSealKey("token-key")
-	ext := &slack.Ext{ClientID: "cid", ClientSecret: "cs", SigningSecret: "ss"}
-	s := orgserver.New(store, "", nil)
-	s.Extensions = append(s.Extensions, ext)
-	s.Register(http.NewServeMux())
-	if m, ok := ext.Member("acme", "U0000ALX"); !ok || m.Name != "Alex" {
-		t.Fatalf("member %+v %v, want Alex carried over", m, ok)
-	}
-	if !store.HasOrg("acme") {
-		t.Fatal("org lost")
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("old file still in place: %v", err)
-	}
-	store.Close()
-	again, err := orgserver.OpenStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again.SetSealKey("token-key")
-	ext2 := &slack.Ext{ClientID: "cid", ClientSecret: "cs", SigningSecret: "ss"}
-	s2 := orgserver.New(again, "", nil)
-	s2.Extensions = append(s2.Extensions, ext2)
-	s2.Register(http.NewServeMux())
-	if m, ok := ext2.Member("acme", "U0000ALX"); !ok || m.Name != "Alex" || len(again.Orgs()) != 1 {
-		t.Fatalf("after restart: member %+v %v, orgs %v", m, ok, again.Orgs())
-	}
-}
 
 // TestEachOrgsExtensionStateIsSavedApart checks that one org's change writes only its own row, and
 // that a restart brings every org's state back.

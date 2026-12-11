@@ -92,7 +92,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		e.count(org, via, notSender)
 		return
 	}
-	from := extension.Sender{Machine: member.AddedBy, Channel: ev.Channel}
+	from := extension.Sender{Machine: member.AddedBy, Channel: ev.Channel, ReadTool: "read_slack"}
 	if bot != nil {
 		from.Invited = bot.Agent
 	}

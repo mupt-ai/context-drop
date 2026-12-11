@@ -262,7 +262,7 @@ func (e *Ext) Listeners(org string, from extension.Sender) []extension.Listener 
 	for _, n := range names {
 		c := st.Agents[n]
 		switch {
-		case strings.TrimSpace(c.Prompt) == "", !e.agentHas(context.Background(), org, *c, "read_slack"):
+		case strings.TrimSpace(c.Prompt) == "", from.ReadTool != "" && !e.agentHas(context.Background(), org, *c, from.ReadTool):
 		case from.Invited == "" && !slices.Contains(c.Channels, All) && !slices.Contains(c.Channels, from.Channel):
 		case c.People == PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
 		default:

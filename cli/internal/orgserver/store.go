@@ -239,10 +239,6 @@ type legacyState struct {
 	Orgs       []Org                      `json:"orgs"`
 	Machines   []Machine                  `json:"machines"`
 	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
-	// Slack's state from before Slack became an extension.
-	SlackInstalls json.RawMessage `json:"slack_installs,omitempty"`
-	SlackMembers  json.RawMessage `json:"slack_members,omitempty"`
-	SlackRoutes   json.RawMessage `json:"slack_routes,omitempty"`
 }
 
 // ImportJSON copies the JSON state file older servers kept into the database. Orgs, machines, and
@@ -255,18 +251,6 @@ func (s *Store) ImportJSON(path string) error {
 	var st legacyState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
-	}
-	if st.SlackInstalls != nil || st.SlackMembers != nil || st.SlackRoutes != nil {
-		if _, ok := st.Extensions["slack"]; !ok {
-			b, err := json.Marshal(map[string]json.RawMessage{"installs": st.SlackInstalls, "members": st.SlackMembers, "routes": st.SlackRoutes})
-			if err != nil {
-				return err
-			}
-			if st.Extensions == nil {
-				st.Extensions = map[string]json.RawMessage{}
-			}
-			st.Extensions["slack"] = b
-		}
 	}
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		for _, o := range st.Orgs {

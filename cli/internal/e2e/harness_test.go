@@ -29,11 +29,12 @@ import (
 // ── Shared binary build cache (built once per `go test` run) ────────────────
 
 type builtBinaries struct {
-	dir    string
-	stub   string // directory containing no-op open / xdg-open scripts
-	cdrop  string
-	server string
-	mods   string
+	dir     string
+	stub    string // directory containing no-op open / xdg-open scripts
+	cdrop   string
+	server  string
+	managed string
+	mods    string
 }
 
 var (
@@ -96,6 +97,7 @@ func requireDenoAndBinaries(t *testing.T) builtBinaries {
 		}{
 			{&binSet.cdrop, "cdrop", "./cmd/cdrop"},
 			{&binSet.server, "context-drop-server", "./cmd/context-drop-server"},
+			{&binSet.managed, "context-drop-managed", "./cmd/context-drop-managed"},
 			{&binSet.mods, "context-drop-mods", "./cmd/context-drop-mods"},
 		}
 		for _, tg := range targets {
@@ -313,17 +315,21 @@ type e2eStack struct {
 	coreProc *managedProc
 }
 
-func startStack(t *testing.T) *e2eStack {
+func startStack(t *testing.T, managed bool) *e2eStack {
 	t.Helper()
 	bins := requireDenoAndBinaries(t)
 	dir := t.TempDir()
 
 	gh := logintest.New()
 	t.Cleanup(gh.Close)
-	fSlack := newFakeSlackAPI()
-	t.Cleanup(fSlack.Close)
-	fLinear := newFakeLinearAPI()
-	t.Cleanup(fLinear.Close)
+	var fSlack *fakeSlackAPI
+	var fLinear *fakeLinearAPI
+	if managed {
+		fSlack = newFakeSlackAPI()
+		t.Cleanup(fSlack.Close)
+		fLinear = newFakeLinearAPI()
+		t.Cleanup(fLinear.Close)
+	}
 	fWorker := newFakeAgentsWorker(testWorkerSecret)
 	t.Cleanup(fWorker.Close)
 
@@ -346,7 +352,8 @@ func startStack(t *testing.T) *e2eStack {
 		"CONTEXT_DROP_MODS_API_BASE=" + coreURL,
 	}, modsURL+"/healthz")
 
-	coreProc := startManagedProc(t, "context-drop-server", bins.server, []string{
+	serverName, serverBin := "context-drop-server", bins.server
+	serverEnv := []string{
 		"CONTEXT_DROP_ADDR=" + coreAddr,
 		"CONTEXT_DROP_BASE_URL=" + coreURL,
 		"CONTEXT_DROP_DATA_DIR=" + filepath.Join(dir, "data"),
@@ -357,15 +364,6 @@ func startStack(t *testing.T) *e2eStack {
 		"CONTEXT_DROP_MODS_URL=" + modsURL,
 		"CONTEXT_DROP_MODS_SECRET=" + testModsSecret,
 		"CONTEXT_DROP_MODS_API=" + coreURL,
-		"CONTEXT_DROP_LINEAR_CLIENT_ID=lin-e2e-cid",
-		"CONTEXT_DROP_LINEAR_CLIENT_SECRET=lin-e2e-csec",
-		"CONTEXT_DROP_LINEAR_WEBHOOK_SECRET=" + testLinearWebhook,
-		"CONTEXT_DROP_LINEAR_API_URL=" + fLinear.URL + "/graphql",
-		"CONTEXT_DROP_LINEAR_TOKEN_URL=" + fLinear.URL + "/oauth/token",
-		"CONTEXT_DROP_SLACK_API_URL=" + fSlack.URL,
-		"CONTEXT_DROP_SLACK_CLIENT_ID=" + testSharedSlackID,
-		"CONTEXT_DROP_SLACK_CLIENT_SECRET=" + testSharedSlackCS,
-		"CONTEXT_DROP_SLACK_SIGNING_SECRET=" + testSharedSlackSS,
 		"CONTEXT_DROP_GITHUB_CLIENT_ID=" + gh.ClientID,
 		"CONTEXT_DROP_GITHUB_CLIENT_SECRET=" + gh.ClientSecret,
 		"CONTEXT_DROP_GITHUB_URL=" + gh.URL,
@@ -377,7 +375,22 @@ func startStack(t *testing.T) *e2eStack {
 		"CONTEXT_DROP_AGENTS_PROVIDER=openai",
 		"CONTEXT_DROP_AGENTS_MODEL=gpt-4o-mini",
 		"CONTEXT_DROP_E2B_KEY=e2b-e2e-test-key",
-	}, coreURL+"/healthz")
+	}
+	if managed {
+		serverName, serverBin = "context-drop-managed", bins.managed
+		serverEnv = append(serverEnv,
+			"CONTEXT_DROP_LINEAR_CLIENT_ID=lin-e2e-cid",
+			"CONTEXT_DROP_LINEAR_CLIENT_SECRET=lin-e2e-csec",
+			"CONTEXT_DROP_LINEAR_WEBHOOK_SECRET="+testLinearWebhook,
+			"CONTEXT_DROP_LINEAR_API_URL="+fLinear.URL+"/graphql",
+			"CONTEXT_DROP_LINEAR_TOKEN_URL="+fLinear.URL+"/oauth/token",
+			"CONTEXT_DROP_SLACK_API_URL="+fSlack.URL,
+			"CONTEXT_DROP_SLACK_CLIENT_ID="+testSharedSlackID,
+			"CONTEXT_DROP_SLACK_CLIENT_SECRET="+testSharedSlackCS,
+			"CONTEXT_DROP_SLACK_SIGNING_SECRET="+testSharedSlackSS,
+		)
+	}
+	coreProc := startManagedProc(t, serverName, serverBin, serverEnv, coreURL+"/healthz")
 
 	return &e2eStack{
 		t:        t,

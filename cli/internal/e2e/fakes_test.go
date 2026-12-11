@@ -384,6 +384,26 @@ func (f *fakeSlackAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"ok":   true,
 			"user": map[string]any{"id": uid, "name": handle, "real_name": name, "profile": map[string]any{"display_name": name}},
 		})
+	case "apps.manifest.create":
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":     true,
+			"app_id": "A0E2EORG",
+			"credentials": map[string]any{
+				"client_id":          "e2e-slack-org-cid",
+				"client_secret":      "e2e-slack-org-csec",
+				"signing_secret":     "e2e-slack-org-ssec",
+				"verification_token": "v",
+			},
+		})
+	case "tooling.tokens.rotate":
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":            true,
+			"token":         "xoxe.xoxp-e2e-rotated",
+			"refresh_token": "xoxe-e2e-refresh-2",
+			"team_id":       "T_ACME",
+			"user_id":       "U0000ALX",
+			"exp":           time.Now().Add(12 * time.Hour).Unix(),
+		})
 	case "reactions.add", "reactions.remove":
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	case "auth.test":
@@ -409,6 +429,24 @@ func (f *fakeSlackAPI) callCount(method string) int {
 		}
 	}
 	return n
+}
+
+func (f *fakeSlackAPI) signEvent(secret, eventID string, event map[string]any) ([]byte, http.Header) {
+	raw, _ := json.Marshal(map[string]any{
+		"type":     "event_callback",
+		"team_id":  "T_ACME",
+		"event_id": eventID,
+		"event":    event,
+	})
+	ts := fmt.Sprintf("%d", time.Now().Unix())
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("v0:" + ts + ":"))
+	mac.Write(raw)
+	hdr := make(http.Header)
+	hdr.Set("Content-Type", "application/json")
+	hdr.Set("X-Slack-Request-Timestamp", ts)
+	hdr.Set("X-Slack-Signature", "v0="+hex.EncodeToString(mac.Sum(nil)))
+	return raw, hdr
 }
 
 // ── Fake Persistent Agents Worker ───────────────────────────────────────────
