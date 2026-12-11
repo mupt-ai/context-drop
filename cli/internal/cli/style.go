@@ -23,7 +23,7 @@ func newStyleCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "style [TEXT... | --reset]",
 		Short: "Say how the org's agents write to people",
-		Long: "Print how the org's agents are told to write when they message a person, on Slack or Linear, or say it\n" +
+		Long: "Print how the org's agents are told to write when they message a person, or say it\n" +
 			"yourself: the length, the tone, the format, what to lead with, what to leave out. Use - as TEXT to read\n" +
 			"it from stdin. --reset goes back to what agents are told otherwise.\n\n" +
 			"Agents are told it where they write to people: in the `send` tool's description, and under each message\n" +

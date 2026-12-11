@@ -973,11 +973,39 @@ type message struct {
 	ReplyCount int    `json:"reply_count"`
 }
 
+// ReadRequest pulls messages from a Slack conversation.
+type ReadRequest struct {
+	// Target is "#channel", "@person" (their DM with the app), a channel ID, or "slack:CHANNEL/TS" for a thread.
+	Target string `json:"target"`
+	Limit  int    `json:"limit,omitempty"`
+	// Oldest keeps messages after this Slack timestamp.
+	Oldest string `json:"oldest,omitempty"`
+}
+
+// ReadMessage is one message read from Slack.
+type ReadMessage struct {
+	TS       string `json:"ts"`
+	User     string `json:"user,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Bot      bool   `json:"bot,omitempty"`
+	Text     string `json:"text"`
+	ThreadTS string `json:"thread_ts,omitempty"`
+	Replies  int    `json:"replies,omitempty"`
+	// Ref is the message's thread as a send target, "slack:CHANNEL/TS".
+	Ref string `json:"ref"`
+}
+
+// ReadResult is what a Slack read returns, oldest message first.
+type ReadResult struct {
+	Channel  string        `json:"channel"`
+	Messages []ReadMessage `json:"messages"`
+}
+
 func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extension.Caller) {
 	if !extension.Allowed(w, c, Name) {
 		return
 	}
-	var in pool.SlackReadRequest
+	var in ReadRequest
 	if !extension.Decode(w, r, &in) {
 		return
 	}
@@ -1006,7 +1034,7 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c extension.Cal
 // read reads a conversation with cl, or, for a channel the caller's agent's own bot is in, with bot: the
 // bot finds the private channels it was invited to, reads where the org's app is not, and its being there
 // lets the agent read the channel.
-func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extension.Caller, in pool.SlackReadRequest, bot *Client) (pool.SlackReadResult, error) {
+func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extension.Caller, in ReadRequest, bot *Client) (ReadResult, error) {
 	org := c.Org
 	conv, err := e.resolve(ctx, cl, org, in.Target)
 	member := false
@@ -1017,12 +1045,12 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extension.C
 		}
 	}
 	if err != nil {
-		return pool.SlackReadResult{}, err
+		return ReadResult{}, err
 	}
 	reach := e.reachOf(org, conv, true)
 	reach.Member = member
 	if err := e.shost.MayReach(ctx, org, c.Machine, reach); err != nil {
-		return pool.SlackReadResult{}, pool.Errorf("forbidden", "%v", err)
+		return ReadResult{}, pool.Errorf("forbidden", "%v", err)
 	}
 	limit := in.Limit
 	if limit <= 0 || limit > 200 {
@@ -1039,21 +1067,21 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extension.C
 	}
 	raw, err := cl.Get(ctx, method, q)
 	if err != nil {
-		return pool.SlackReadResult{}, err
+		return ReadResult{}, err
 	}
 	var page struct {
 		Messages []message `json:"messages"`
 	}
 	if err := json.Unmarshal(raw, &page); err != nil {
-		return pool.SlackReadResult{}, err
+		return ReadResult{}, err
 	}
-	msgs := make([]pool.SlackMessage, 0, len(page.Messages))
+	msgs := make([]ReadMessage, 0, len(page.Messages))
 	for _, m := range page.Messages {
 		root := m.ThreadTS
 		if root == "" {
 			root = m.TS
 		}
-		sm := pool.SlackMessage{TS: m.TS, User: m.User, Text: m.Text, ThreadTS: m.ThreadTS, Replies: m.ReplyCount, Ref: ref(conv.channel, root),
+		sm := ReadMessage{TS: m.TS, User: m.User, Text: m.Text, ThreadTS: m.ThreadTS, Replies: m.ReplyCount, Ref: ref(conv.channel, root),
 			Bot: m.BotID != "" || (m.User != "" && m.User == inst.BotUserID)}
 		if m.User != "" {
 			sm.Name = e.userName(ctx, cl, org, m.User)
@@ -1061,7 +1089,7 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c extension.C
 		msgs = append(msgs, sm)
 	}
 	sort.Slice(msgs, func(i, j int) bool { return tsValue(msgs[i].TS) < tsValue(msgs[j].TS) })
-	return pool.SlackReadResult{Channel: conv.channel, Messages: msgs}, nil
+	return ReadResult{Channel: conv.channel, Messages: msgs}, nil
 }
 
 func tsValue(ts string) float64 {

@@ -1,4 +1,4 @@
-package orgserver
+package slack_test
 
 import (
 	"bytes"
@@ -14,7 +14,7 @@ import (
 // picture, sent to Slack's apps.icon.set with the configuration token. An app the org keeps or brings, and
 // an agent's bot, keep the picture they have: setup gives none of them one.
 func TestSetupGivesTheAppItMakesTheDariMark(t *testing.T) {
-	mark, err := os.ReadFile("../../extensions/slack/dari.png")
+	mark, err := os.ReadFile("dari.png")
 	if err != nil {
 		t.Fatal(err)
 	}

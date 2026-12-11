@@ -513,12 +513,13 @@ func (s *Service) CallWithAPIBase(ctx context.Context, org, name string, input j
 	if err != nil {
 		return nil, err
 	}
+	blocked := map[string]bool{}
+	for _, b := range caller.BlockedCaps {
+		blocked[b] = true
+	}
 	can := map[string]bool{}
 	for _, c := range m.Can {
-		if c == "github" {
-			c = "github:read"
-		} // Grants stored before the split were read-only.
-		if c != "github:write" || !caller.BlockGitHubWrite {
+		if !blocked[c] {
 			can[c] = true
 		}
 	}

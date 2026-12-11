@@ -297,14 +297,14 @@ func (c *HTTPClient) Delete(ctx context.Context, org, name string) error {
 
 // CallRequest is the wire payload for POST /v1/orgs/{org}/mods/{name}/call.
 type CallRequest struct {
-	Input            json.RawMessage   `json:"input"`
-	Caller           Caller            `json:"caller"`
-	OriginHost       string            `json:"origin_host,omitempty"`
-	OriginMachine    string            `json:"origin_machine,omitempty"`
-	BlockGitHubWrite bool              `json:"block_github_write,omitempty"`
-	Depth            int               `json:"depth,omitempty"`
-	APIBase          string            `json:"api_base,omitempty"`
-	ExtensionTypes   map[string]string `json:"extension_types,omitempty"`
+	Input          json.RawMessage   `json:"input"`
+	Caller         Caller            `json:"caller"`
+	OriginHost     string            `json:"origin_host,omitempty"`
+	OriginMachine  string            `json:"origin_machine,omitempty"`
+	BlockedCaps    []string          `json:"blocked_caps,omitempty"`
+	Depth          int               `json:"depth,omitempty"`
+	APIBase        string            `json:"api_base,omitempty"`
+	ExtensionTypes map[string]string `json:"extension_types,omitempty"`
 }
 
 // Call executes a mod on the mods service.
@@ -313,14 +313,14 @@ func (c *HTTPClient) Call(ctx context.Context, org, name string, input json.RawM
 		Output json.RawMessage `json:"output"`
 	}
 	err := c.do(ctx, c.callRequestTimeout(), http.MethodPost, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/call", CallRequest{
-		Input:            input,
-		Caller:           caller,
-		OriginHost:       caller.OriginHost,
-		OriginMachine:    caller.OriginMachine,
-		BlockGitHubWrite: caller.BlockGitHubWrite,
-		Depth:            depth,
-		APIBase:          c.APIBase,
-		ExtensionTypes:   c.extTypesFor(org),
+		Input:          input,
+		Caller:         caller,
+		OriginHost:     caller.OriginHost,
+		OriginMachine:  caller.OriginMachine,
+		BlockedCaps:    caller.BlockedCaps,
+		Depth:          depth,
+		APIBase:        c.APIBase,
+		ExtensionTypes: c.extTypesFor(org),
 	}, &out)
 	return out.Output, err
 }

@@ -224,7 +224,7 @@ func TestSignInIsOnForTheConfiguredApps(t *testing.T) {
 	}
 }
 
-func TestASelfHostedServerTurnsSlackOnWithNoSecrets(t *testing.T) {
+func TestASelfHostedServerKeepsItsTokenKeyWithNoFirstPartyExtensions(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.ServerConfig{Storage: "local", DataDir: dir}
 	keys := make([]string, 2)
@@ -244,8 +244,8 @@ func TestASelfHostedServerTurnsSlackOnWithNoSecrets(t *testing.T) {
 		for _, e := range s.Extensions {
 			names = append(names, e.Name())
 		}
-		if !slices.Contains(names, "slack") || !slices.Contains(names, "linear") {
-			t.Fatalf("extensions %v, want slack and linear on", names)
+		if !slices.Equal(names, []string{"agents"}) {
+			t.Fatalf("pure server extensions = %v, want [agents] only", names)
 		}
 		b, err := os.ReadFile(filepath.Join(dir, "token.key"))
 		if err != nil {

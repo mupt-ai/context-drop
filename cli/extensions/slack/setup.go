@@ -1,7 +1,6 @@
 package slack
 
 import (
-	"bufio"
 	"context"
 	_ "embed"
 	"errors"
@@ -13,10 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/spf13/cobra"
-
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -321,145 +317,4 @@ func setupHint(err error, base string) string {
 		}
 	}
 	return err.Error()
-}
-
-func setupCommand(env extensions.CLI) *cobra.Command {
-	var name, refresh, oldToken string
-	var again, noOpen bool
-	var brought broughtApp
-	cmd := &cobra.Command{
-		Use:   "setup",
-		Short: "Connect the org to Slack, or finish connecting it",
-		Long: "The org's one Slack setup. You generate an app configuration token at https://api.slack.com/apps and\n" +
-			"paste its refresh token; the server keeps it (sealed, renewed before it expires) and makes every Slack\n" +
-			"app the org has with it: the org's own app, which this makes (--name) or takes from one you already\n" +
-			"have (--app), and each persistent agent's bot (`cdrop agent slack`). Then it opens Slack to install the app.\n\n" +
-			"Run again, it does what is left: it installs an app that was made and never approved, and otherwise takes\n" +
-			"a fresh token for the app the org keeps, as when the server says Slack no longer takes the one it has.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if oldToken != "" {
-				return errors.New("setup takes the configuration token's refresh token now: pass it with --refresh")
-			}
-			c, m, err := env.Client(cmd)
-			if err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
-			var before Status
-			if err := c.Post(ctx, "slack/status", struct{}{}, &before); err != nil {
-				return err
-			}
-			keep := before.AppID != "" && !again && brought.app == ""
-			uninstalled := !before.Installed || before.InstalledAppID != before.AppID
-			if keep && before.BotsReady && uninstalled && refresh == "" {
-				// The app is made and the server has its token: approving it in Slack is all that is left.
-				return installApp(cmd, c, m, before, !noOpen)
-			}
-			// With something left to ask and a terminal to ask on, it asks on pages.
-			asks := refresh == "" || (brought.app != "" && (brought.clientID == "" || brought.clientSecret == "" || brought.signingSecret == ""))
-			if env.Wizard != nil && asks {
-				if w := env.Wizard(cmd, "Slack for "+m.Org); w != nil {
-					req := SetupRequest{Refresh: refresh, Name: name, New: again, App: strings.TrimSpace(brought.app),
-						ClientID: brought.clientID, ClientSecret: brought.clientSecret, SigningSecret: brought.signingSecret}
-					return setupPages(cmd, w, c, m, before, req, keep, !noOpen)
-				}
-			}
-			in := bufio.NewReader(cmd.InOrStdin())
-			interactive := refresh == "" && extensions.StdinIsTerminal(cmd)
-			if refresh == "" && !interactive {
-				return errors.New("pass the configuration token's refresh token with --refresh, or run this in a terminal")
-			}
-			if keep {
-				fmt.Fprintf(errOut, "Org %s keeps its Slack app %q; this gives the server a fresh configuration token.\n", m.Org, before.AppName)
-			} else if name == "" && brought.app == "" && interactive {
-				fmt.Fprintf(errOut, "Name the app in Slack [%s]: ", DefaultAppName)
-				name, _ = in.ReadString('\n')
-			}
-			if refresh == "" {
-				fmt.Fprintf(errOut, "\nSlack makes apps from a configuration token only you can create:\n"+
-					"  1. At %s, under \"Your App Configuration Tokens\", choose Generate Token.\n"+
-					"  2. Pick the workspace to connect, then copy the Refresh Token (xoxe-…).\n"+
-					"The server keeps it to make and remove the org's Slack apps, and renews it itself.\n", configTokensPage)
-				if !noOpen {
-					_ = extensions.OpenBrowser(configTokensPage)
-				}
-				if refresh, err = extensions.ReadSecret(cmd, in, "Paste the refresh token: "); err != nil {
-					return err
-				}
-			}
-			req := SetupRequest{Refresh: refresh, Name: name, New: again}
-			if err := brought.fill(cmd, &req.App, &req.ClientID, &req.ClientSecret, &req.SigningSecret); err != nil {
-				return err
-			}
-			var made SetupResult
-			if err := c.Post(ctx, "slack/setup", req, &made); err != nil {
-				return err
-			}
-			if made.Kept {
-				fmt.Fprintf(out, "Slack is set up for org %s: its app %q, and a configuration token the server renews.\n", m.Org, made.Name)
-				if !before.Installed || before.InstalledAppID != made.AppID {
-					return installApp(cmd, c, m, before, !noOpen)
-				}
-				return nil
-			}
-			verb := "Created"
-			if req.App != "" {
-				verb = "Connected"
-			}
-			fmt.Fprintf(errOut, "\n%s the Slack app %q. Approve installing it in your browser:\n", verb, made.Name)
-			extensions.ShowLink(cmd, made.InstallURL, !noOpen)
-			st, err := waitForInstall(ctx, c, made.AppID, before.InstalledAt)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(out, "Connected org %s to the Slack workspace %s as %q. Anyone there can now answer agents.\n", m.Org, st.Team, made.Name)
-			if req.App == "" && !made.Icon {
-				fmt.Fprintf(out, "Give the app a picture with Change Icon on the console's Slack page, or at %s → Display Information → App icon\n", made.SettingsURL)
-			}
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&name, "name", "", "the app's name in Slack (default \""+DefaultAppName+"\")")
-	cmd.Flags().StringVar(&refresh, "refresh", "", "the refresh token of a configuration token from https://api.slack.com/apps (default: asks)")
-	cmd.Flags().StringVar(&oldToken, "token", "", "")
-	_ = cmd.Flags().MarkHidden("token")
-	cmd.Flags().BoolVar(&again, "new", false, "make a new app even though the org has one")
-	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print links without opening a browser")
-	brought.flags(cmd)
-	return cmd
-}
-
-// installApp has the org's app approved in its workspace: it opens Slack's page for that, and waits.
-func installApp(cmd *cobra.Command, c pool.Client, m pool.Membership, before Status, open bool) error {
-	var link struct{ URL string }
-	if err := c.Post(cmd.Context(), "slack/install", struct{}{}, &link); err != nil {
-		return err
-	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "Approve installing the org's Slack app %q in your browser (the link expires in 30 minutes):\n", before.AppName)
-	extensions.ShowLink(cmd, link.URL, open)
-	st, err := waitForInstall(cmd.Context(), c, before.AppID, before.InstalledAt)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Connected org %s to the Slack workspace %s as %q. Anyone there can now answer agents.\n", m.Org, st.Team, before.AppName)
-	return nil
-}
-
-// waitForInstall waits until the org's app is installed later than since.
-func waitForInstall(ctx context.Context, c pool.Client, appID string, since time.Time) (Status, error) {
-	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	for {
-		var st Status
-		if err := c.Post(ctx, "slack/status", struct{}{}, &st); err == nil && st.Installed && st.InstalledAppID == appID && st.InstalledAt.After(since) {
-			return st, nil
-		}
-		select {
-		case <-ctx.Done():
-			return Status{}, fmt.Errorf("timed out after %s waiting for the install; run `cdrop slack setup` to try again", connectTimeout)
-		case <-time.After(connectEvery):
-		}
-	}
 }

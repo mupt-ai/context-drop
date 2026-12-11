@@ -745,7 +745,7 @@ func (e *Ext) cmdRead(ctx context.Context, org string, req extension.CommandRequ
 	if len(req.Args) != 1 {
 		return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack read TARGET")
 	}
-	in := pool.SlackReadRequest{
+	in := ReadRequest{
 		Target: req.Args[0],
 		Limit:  flagInt(req.Flags, "limit", 20),
 		Oldest: flagString(req.Flags, "oldest"),
@@ -1107,4 +1107,22 @@ func mapBotErr(err error) error {
 		return pool.Errorf("slack", "%v", err)
 	}
 	return pool.Errorf("bad_request", "%v", err)
+}
+
+func modeLine(mode string, classifier bool) string {
+	switch mode {
+	case ModeAuto:
+		if !classifier {
+			return "Messages to agents are in auto mode, but the server has no OPENAI_API_KEY, so every one is queued (`slack mode`)."
+		}
+		return "Questions to agents are answered right away by a copy of the agent; anything else is queued for the agent. Persistent agents without a bot of their own hear what is their business in the channels they were given (`slack mode`)."
+	}
+	return "Messages to agents are queued as their next prompt (`slack mode` can answer questions right away instead)."
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(no agent)"
+	}
+	return s
 }

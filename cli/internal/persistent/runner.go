@@ -515,8 +515,8 @@ func (r *runner) reads(o *pool.Origin) error {
 }
 
 // admits refuses a message from someone a persistent agent that hears only from its person does not hear from: an
-// agent on a machine they did not add, or another person's agent. A person on Slack has been told
-// apart already, by whom the app hands their message to.
+// agent on a machine they did not add, or another person's agent. People arriving through a messaging
+// extension have already been routed to the appropriate agent.
 func (r *runner) admits(o *pool.Origin) error {
 	c, err := r.get()
 	if err != nil || c.People != PeopleOwner || o == nil {

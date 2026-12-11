@@ -16,8 +16,8 @@ import (
 )
 
 // The pages `cdrop agent create` and `cdrop agent edit` ask with when a person runs them at a terminal and
-// leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, an E2B key for its
-// computer where the server has no account, and how people reach it on Slack.
+// leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, and an E2B key for its
+// computer where the server has no account.
 // Each is a list to choose from, so nobody needs to know a flag or a model's ID. Flags still say all of it
 // for a script, and a command given flags asks nothing.
 
@@ -234,6 +234,16 @@ func needsComputer(err error) bool {
 	return errors.As(err, &perr) && perr.Code == "e2b_required"
 }
 
+// openLink opens a browser URL; tests replace it so nothing opens a real browser.
+var openLink = extensions.OpenBrowser
+
+func approval(say func(...string)) func(string, pool.Approval) {
+	return func(_ string, a pool.Approval) {
+		say("An owner has to approve this. The page is open in your browser, or open it yourself:", "  "+a.URL, "It shows the code "+a.Code+".")
+		_ = openLink(a.URL)
+	}
+}
+
 // send makes or changes the agent under a spinner. A change that waits for an owner says where they
 // approve it, on the page, in place of printing over it.
 func send(w extensions.Wizard, c pool.Client, title, path string, in Settings) (Status, error) {
@@ -358,9 +368,9 @@ func sendAsking(w extensions.Wizard, c pool.Client, title, path string, in Setti
 	}
 }
 
-// createWizard asks for everything a new persistent agent needs that was not said, makes it, and with
-// slack, sets up how people reach it there. in holds the settings the command's flags gave.
-func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c pool.Client, in Settings, askPersonal, slack, startHere bool) (Status, error) {
+// createWizard asks for everything a new persistent agent needs that was not said and makes it.
+// in holds the settings the command's flags gave.
+func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c pool.Client, in Settings, askPersonal, startHere bool) (Status, error) {
 	// starts is set where the person, on its page or by --start-here, lets it start agents on this machine.
 	// starts are the folders it may start agents in on this machine, where the person, on its pages or
 	// by --start-here, lets it.
@@ -392,9 +402,6 @@ func createWizard(cmd *cobra.Command, env extensions.CLI, w extensions.Wizard, c
 			w.Note(fmt.Sprintf("\n%s does not let it start agents yet: %v\nLet it with:\n  cdrop agent start-here %s", c.Machine, err, st.Name))
 		}
 	}
-	if slack {
-		slackPages(cmd.Context(), w, c, st.Name)
-	}
 	return st, nil
 }
 
@@ -412,7 +419,7 @@ func makeWithWizard(cmd *cobra.Command, w extensions.Wizard, c pool.Client, in S
 		if len(l.Agents) == 0 {
 			def = "ops"
 		}
-		if in.Name, err = w.Ask("Name It", "A short name, like ops. People see it on Slack and in `cdrop list`.", def, func(v string) error {
+		if in.Name, err = w.Ask("Name It", "A short name, like ops. People see it in `cdrop list` and the console.", def, func(v string) error {
 			v = strings.TrimSpace(v)
 			if !persistentName.MatchString(v) {
 				return errors.New("lowercase letters, digits, and dashes, starting with a letter or digit")

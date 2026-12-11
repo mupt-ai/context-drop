@@ -86,13 +86,13 @@ type History struct {
 
 // Caller is who a mod call is for.
 type Caller struct {
-	OriginHost       string `json:"-"`
-	OriginMachine    string `json:"-"`
-	BlockGitHubWrite bool   `json:"-"`
-	Kind             string `json:"kind"` // "machine", "agent", or "mod"
-	Machine          string `json:"machine,omitempty"`
-	Agent            string `json:"agent,omitempty"`
-	Mod              string `json:"mod,omitempty"`
+	OriginHost    string   `json:"-"`
+	OriginMachine string   `json:"-"`
+	BlockedCaps   []string `json:"-"`
+	Kind          string   `json:"kind"` // "machine", "agent", or "mod"
+	Machine       string   `json:"machine,omitempty"`
+	Agent         string   `json:"agent,omitempty"`
+	Mod           string   `json:"mod,omitempty"`
 }
 
 // Grant is what a running mod's token allows.

@@ -1,4 +1,4 @@
-package orgserver
+package slack_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -22,10 +23,10 @@ func stallingStaff(t *testing.T, installed bool) (o *staffed, w *fakeWorker, res
 	t.Helper()
 	ext := newAgents(t, "")
 	w = fakeWorkerOf(t, ext)
-	w.stall, w.stalled, w.resume = true, make(chan struct{}), make(chan struct{})
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
 	o = newStaffed(t, installed, ext)
 	var once sync.Once
-	resume = func() { once.Do(func() { close(w.resume) }) }
+	resume = func() { once.Do(func() { close(w.Resume) }) }
 	t.Cleanup(resume)
 	return o, w, resume
 }
@@ -37,7 +38,7 @@ func (o *staffed) busy(t *testing.T, w *fakeWorker, agent string) {
 		t.Fatal(err)
 	}
 	select {
-	case <-w.stalled:
+	case <-w.Stalled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the agent never started on the message it hangs on")
 	}
@@ -93,7 +94,7 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 	}
 	n := weighed.Load()
 	event("E4", "the deploy is failing", ts) // Slack sends it again
-	time.Sleep(3 * readSlow)
+	time.Sleep(3 * orgserver.ReadSlow())
 	if weighed.Load() != n {
 		t.Fatalf("an event Slack sent again was weighed again")
 	}
@@ -107,7 +108,7 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 		t.Fatalf("told the channel %q about an agent slow on what it overheard, want nothing", got)
 	}
 	var slow int
-	if err := o.server.store.db.QueryRow(`SELECT count(*) FROM receipts WHERE message = ? AND slow = 1`, "C0000DEP/"+ts).Scan(&slow); err != nil || slow != 0 {
+	if err := o.Server.Store().DB().QueryRow(`SELECT count(*) FROM receipts WHERE message = ? AND slow = 1`, "C0000DEP/"+ts).Scan(&slow); err != nil || slow != 0 {
 		t.Fatalf("%d receipts marked slow (%v), want none: the server has no one to tell", slow, err)
 	}
 	for _, s := range skipped {
@@ -135,7 +136,7 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 	marked := len(o.slack.reactions("add", ts))
 	resume()
 	waitFor(t, "ops to take it in", func() bool { return len(o.slack.reactions("add", ts)) == marked+1 })
-	time.Sleep(3 * readSlow)
+	time.Sleep(3 * orgserver.ReadSlow())
 	if got := o.slack.reactions("add", ts); got[len(got)-1] != "eyes" || slices.Index(got, "incoming_envelope") != 0 || slices.Index(got[1:], "incoming_envelope") >= 0 {
 		t.Fatalf("reactions %v, want delivered once and seen", got)
 	}
@@ -186,9 +187,9 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	none := slackTS(2)
 	event("E2", "remove watch, the deploy is failing", none)
 	waitFor(t, "watch to be removed", func() bool {
-		return !slices.ContainsFunc(o.server.agents("acme"), func(a pool.Agent) bool { return a.Machine == persistent.Machine("watch") })
+		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.Machine == persistent.Machine("watch") })
 	})
-	time.Sleep(3 * readSlow)
+	time.Sleep(3 * orgserver.ReadSlow())
 	if got := append(o.slack.reactions("add", none), o.slack.reactions("remove", none)...); len(got) != 0 {
 		t.Fatalf("reactions %v on a message no agent could be handed, want none", got)
 	}
@@ -220,7 +221,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *test
 	first := slackTS(2)
 	hear("E2", "the deploy is failing", first)
 	waitFor(t, "seen", func() bool { return slices.Contains(o.slack.reactions("add", first), "eyes") })
-	time.Sleep(3 * readSlow)
+	time.Sleep(3 * orgserver.ReadSlow())
 	if add, remove := o.slack.reactions("add", first), o.slack.reactions("remove", first); !slices.Equal(add, []string{"incoming_envelope", "eyes"}) || len(remove) != 0 {
 		t.Fatalf("added %v and took off %v, want seen beside delivered", add, remove)
 	}
@@ -233,7 +234,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *test
 	next := slackTS(3)
 	hear("E3", "the deploy is failing again", next)
 	waitFor(t, "the next to be marked delivered", func() bool { return len(o.slack.reactions("add", next)) == 1 })
-	time.Sleep(3 * readSlow)
+	time.Sleep(3 * orgserver.ReadSlow())
 	if got := o.slack.reactions("add", next); got[0] != "incoming_envelope" || len(got) != 1 {
 		t.Fatalf("reactions %v while the agent is busy, want delivered alone", got)
 	}
@@ -247,9 +248,9 @@ func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *test
 		t.Fatal(err)
 	}
 	waitFor(t, "the agent to be gone", func() bool {
-		return !slices.ContainsFunc(o.server.agents("acme"), func(a pool.Agent) bool { return a.ID == ops })
+		return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == ops })
 	})
-	time.Sleep(3 * readSlow)
+	time.Sleep(3 * orgserver.ReadSlow())
 	if len(o.posts()) != posts {
 		t.Fatalf("the bot posted %v after its agent ended, want nothing", o.posts()[posts:])
 	}

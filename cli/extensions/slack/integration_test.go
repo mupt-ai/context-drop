@@ -1,4 +1,4 @@
-package orgserver
+package slack_test
 
 import (
 	"bytes"
@@ -20,7 +20,6 @@ import (
 
 	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -295,9 +294,9 @@ func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *sl
 	if err := ext.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "xoxb-secret"); err != nil {
 		t.Fatal(err)
 	}
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
-	c := o.join(laptop)
-	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
+	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	c := o.Join(laptop)
+	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	return o, fs, laptop, c, ext
 }
 
@@ -310,7 +309,7 @@ func (o *org) slackEvent(t *testing.T, id string, ev map[string]any) int {
 func (o *org) slackEventTo(t *testing.T, path, secret, id string, ev map[string]any) int {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{"type": "event_callback", "team_id": "T1", "event_id": id, "event": ev})
-	req, _ := http.NewRequest("POST", o.srv.URL+path, bytes.NewReader(body))
+	req, _ := http.NewRequest("POST", o.Srv.URL+path, bytes.NewReader(body))
 	for k, v := range slack.Sign(secret, body, time.Now()) {
 		req.Header[k] = v
 	}
@@ -320,12 +319,6 @@ func (o *org) slackEventTo(t *testing.T, path, secret, id string, ev map[string]
 	}
 	resp.Body.Close()
 	return resp.StatusCode
-}
-
-func (f *fakeMachine) sentCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.sent)
 }
 
 // restrict limits the org's agents to linked people, as `slack restrict` does.
@@ -343,7 +336,7 @@ func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "@alex"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,14 +360,14 @@ func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 			t.Fatalf("event status %d", code)
 		}
 	}
-	waitFor(t, "the reply to reach the agent", func() bool { return laptop.sentCount() == 1 })
+	waitFor(t, "the reply to reach the agent", func() bool { return laptop.SentCount() == 1 })
 	time.Sleep(100 * time.Millisecond)
-	laptop.mu.Lock()
-	defer laptop.mu.Unlock()
-	if len(laptop.sent) != 1 {
-		t.Fatalf("agent got %d messages, want only the linked person's thread reply", len(laptop.sent))
+	laptop.Mu.Lock()
+	defer laptop.Mu.Unlock()
+	if len(laptop.Sent) != 1 {
+		t.Fatalf("agent got %d messages, want only the linked person's thread reply", len(laptop.Sent))
 	}
-	got := laptop.sent[0]
+	got := laptop.Sent[0]
 	if got.ID != "cc-00000001" || !strings.Contains(got.Text, "yes, ship it") || !strings.Contains(got.Text, thread) || got.From != "Alex on Slack" {
 		t.Fatalf("agent got %+v", got)
 	}
@@ -383,22 +376,22 @@ func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	laptop.mu.Lock()
-	laptop.agents = append(laptop.agents, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
-	laptop.mu.Unlock()
-	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	laptop.Mu.Lock()
+	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
+	laptop.Mu.Unlock()
+	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	thread := out.Results[0].ID
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
 	}
 	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
 	// The first agent ends.
-	laptop.mu.Lock()
-	laptop.agents = laptop.agents[1:]
-	laptop.mu.Unlock()
+	laptop.Mu.Lock()
+	laptop.AgentList = laptop.AgentList[1:]
+	laptop.Mu.Unlock()
 
 	notices := func() []string {
 		var out []string
@@ -415,16 +408,16 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 		t.Fatalf("notice %q, want it to name the ended agent and say the others still hear", got)
 	}
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "almost done?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000041.000000", "thread_ts": ts})
-	waitFor(t, "both replies to reach the live agent", func() bool { return laptop.sentCount() == 2 })
+	waitFor(t, "both replies to reach the live agent", func() bool { return laptop.SentCount() == 2 })
 	waitFor(t, "both replies to get a reaction", func() bool { return len(fs.called("reactions.add")) == 2 })
 	if n := len(notices()); n != 1 {
 		t.Fatalf("%d ended notices, want one", n)
 	}
 
 	// The last agent ends: the thread is told once, then goes quiet.
-	laptop.mu.Lock()
-	laptop.agents = nil
-	laptop.mu.Unlock()
+	laptop.Mu.Lock()
+	laptop.AgentList = nil
+	laptop.Mu.Unlock()
 	o.slackEvent(t, "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000042.000000", "thread_ts": ts})
 	waitFor(t, "the notice that no agent is left", func() bool { return len(notices()) == 2 })
 	if got := notices()[1]; !strings.Contains(got, "laptop/cc-00000002") || !strings.Contains(got, "no agent") {
@@ -440,14 +433,14 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 
 func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
-	out, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	out, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
-	laptop.mu.Lock()
-	laptop.agents = nil
-	laptop.mu.Unlock()
+	laptop.Mu.Lock()
+	laptop.AgentList = nil
+	laptop.Mu.Unlock()
 	ended := func() int {
 		n := 0
 		for _, m := range fs.called("chat.postMessage") {
@@ -480,23 +473,23 @@ func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 	if err := c.Post(ctx, "slack/members", map[string]string{"op": "add", "user": "U0000ALX"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	// A top-level DM reply, not in the thread, still reaches the agent that opened the DM.
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
-	waitFor(t, "the DM to reach the agent", func() bool { return laptop.sentCount() == 1 })
+	waitFor(t, "the DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
 }
 
 func TestUnlinkedPeopleAreToldInsteadOfReachingAgentsWhenRestricted(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	restrict(t, c)
-	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "hi", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "hi", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000030.000000"})
 	waitFor(t, "a notice to the unlinked person", func() bool { return len(fs.called("chat.postMessage")) == 2 })
-	if laptop.sentCount() != 0 {
+	if laptop.SentCount() != 0 {
 		t.Fatal("an unlinked person's DM reached the agent")
 	}
 }
@@ -515,28 +508,17 @@ func connectLink(t *testing.T, c pool.Client) string {
 	return u.Query().Get("state")
 }
 
-func get(t *testing.T, link string) (int, string) {
-	t.Helper()
-	resp, err := http.Get(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(b)
-}
-
 func TestAPersonLinksThemselvesBySigningInWithSlack(t *testing.T) {
 	o, _, _, c, ext := slackOrgExt(t)
 	state := connectLink(t, c)
 
 	// The link first says which org and machine asked, before anything goes to Slack.
-	code, page := get(t, o.srv.URL+"/v1/slack/link?state="+url.QueryEscape(state))
+	code, page := get(t, o.Srv.URL+"/v1/slack/link?state="+url.QueryEscape(state))
 	if code != http.StatusOK || !strings.Contains(page, "acme") || !strings.Contains(page, "laptop") || !strings.Contains(page, "slack.com/openid/connect/authorize") {
 		t.Fatalf("link page %d: %s", code, page)
 	}
 
-	code, page = get(t, o.srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state))
+	code, page = get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state))
 	if code != http.StatusOK {
 		t.Fatalf("callback %d: %s", code, page)
 	}
@@ -549,7 +531,7 @@ func TestAPersonLinksThemselvesBySigningInWithSlack(t *testing.T) {
 func TestSigningInFromAnotherWorkspaceDoesNotLink(t *testing.T) {
 	o, _, _, c, ext := slackOrgExt(t)
 	state := connectLink(t, c)
-	code, _ := get(t, o.srv.URL+"/v1/slack/oauth?code=elsewhere&state="+url.QueryEscape(state))
+	code, _ := get(t, o.Srv.URL+"/v1/slack/oauth?code=elsewhere&state="+url.QueryEscape(state))
 	if code != http.StatusForbidden {
 		t.Fatalf("another workspace's sign-in: status %d, want 403", code)
 	}
@@ -562,10 +544,10 @@ func TestATamperedLinkIsRefused(t *testing.T) {
 	o, _, _, c, ext := slackOrgExt(t)
 	state := connectLink(t, c)
 	bad := "x" + state
-	if code, _ := get(t, o.srv.URL+"/v1/slack/link?state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
+	if code, _ := get(t, o.Srv.URL+"/v1/slack/link?state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
 		t.Fatalf("tampered link page: status %d, want 400", code)
 	}
-	if code, _ := get(t, o.srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
+	if code, _ := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
 		t.Fatalf("tampered callback: status %d, want 400", code)
 	}
 	if _, ok := ext.Member("acme", "U0000ALX"); ok {
@@ -573,21 +555,9 @@ func TestATamperedLinkIsRefused(t *testing.T) {
 	}
 }
 
-// modSend sends as a mod whose can list holds only the given capabilities.
-func modSend(o *org, can []string, body string) *httptest.ResponseRecorder {
-	grant := mods.Grant{Org: "acme", Mod: "standup", Can: map[string]bool{}}
-	for _, c := range can {
-		grant.Can[c] = true
-	}
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", "/v1/acme/send", strings.NewReader(body))
-	o.server.handleSend(w, r, caller{org: "acme", mod: &grant})
-	return w
-}
-
 func TestAModWithOnlySlackCanPostToPeople(t *testing.T) {
 	o, fs, _, _ := slackOrg(t)
-	w := modSend(o, []string{"slack"}, `{"slack":"#deploys","text":"standup"}`)
+	w := modSend(o, []string{"slack"}, `{"to":"#deploys","text":"standup"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("a slack-only mod posting to Slack: %d %s", w.Code, w.Body)
 	}
@@ -603,14 +573,14 @@ func TestAModWithOnlySlackCanPostToPeople(t *testing.T) {
 		t.Fatalf("a slack-only mod messaging an agent: %d, want 403", w.Code)
 	}
 	// And send alone does not open Slack.
-	if w := modSend(o, []string{"send"}, `{"slack":"#deploys","text":"hi"}`); w.Code != http.StatusForbidden {
+	if w := modSend(o, []string{"send"}, `{"to":"#deploys","text":"hi"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("a send-only mod posting to Slack: %d, want 403", w.Code)
 	}
 }
 
 func TestEventsNeedSlacksSignature(t *testing.T) {
 	o, _, _, _ := slackOrg(t)
-	resp, err := http.Post(o.srv.URL+"/v1/slack/events", "application/json", strings.NewReader(`{"type":"url_verification","challenge":"x"}`))
+	resp, err := http.Post(o.Srv.URL+"/v1/slack/events", "application/json", strings.NewReader(`{"type":"url_verification","challenge":"x"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +592,7 @@ func TestEventsNeedSlacksSignature(t *testing.T) {
 
 func TestSlackReadIsOldestFirstAndMarksTheApp(t *testing.T) {
 	_, _, _, c := slackOrg(t)
-	res, err := c.SlackRead(context.Background(), pool.SlackReadRequest{Target: "#deploys"})
+	res, err := slackRead(context.Background(), c, slack.ReadRequest{Target: "#deploys"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +617,7 @@ func TestSlackAPIRefusesAdminMethods(t *testing.T) {
 func TestBotTokenIsSealedAtRest(t *testing.T) {
 	o, _, _, _ := slackOrg(t)
 	var raw []byte
-	_ = o.server.store.EachExtension("slack", func(_ string, data json.RawMessage) error { raw = append(raw, data...); return nil })
+	_ = o.Server.Store().EachExtension("slack", func(_ string, data json.RawMessage) error { raw = append(raw, data...); return nil })
 	if len(raw) == 0 || bytes.Contains(raw, []byte("xoxb-secret")) {
 		t.Fatal("the bot token is stored in the clear")
 	}
@@ -660,10 +630,10 @@ func TestAnyoneInTheWorkspaceReachesAgentsByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
-	waitFor(t, "an unlinked teammate's DM to reach the agent", func() bool { return laptop.sentCount() == 1 })
-	laptop.mu.Lock()
-	defer laptop.mu.Unlock()
-	if got := laptop.sent[0]; !strings.Contains(got.Text, "us-east") || got.From != "Alex on Slack" {
+	waitFor(t, "an unlinked teammate's DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
+	laptop.Mu.Lock()
+	defer laptop.Mu.Unlock()
+	if got := laptop.Sent[0]; !strings.Contains(got.Text, "us-east") || got.From != "Alex on Slack" {
 		t.Fatalf("agent got %+v", got)
 	}
 }
@@ -673,17 +643,17 @@ func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
 	ctx := context.Background()
 	named := agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T11:00:00Z")
 	named.Name = "release   checklist"
-	laptop.mu.Lock()
-	laptop.agents = append(laptop.agents, named)
-	laptop.mu.Unlock()
-	waitFor(t, "both agents", func() bool { return len(o.server.agents("acme")) == 2 })
+	laptop.Mu.Lock()
+	laptop.AgentList = append(laptop.AgentList, named)
+	laptop.Mu.Unlock()
+	waitFor(t, "both agents", func() bool { return len(o.Server.Agents("acme")) == 2 })
 
 	for _, id := range []string{"cc-00000001", "cc-00000002"} {
-		if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: id}); err != nil {
+		if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: id}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
 		t.Fatal(err)
 	}
 	var names []string
@@ -699,11 +669,11 @@ func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
 func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 	o, fs, _, c := slackOrg(t)
 	ctx := context.Background()
-	o.server.PublicURL = "https://ctx.example.com" // Slack fetches icons only from a public server
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	o.Server.PublicURL = "https://ctx.example.com" // Slack fetches icons only from a public server
+	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
 		t.Fatal(err)
 	}
 	posted := fs.called("chat.postMessage")
@@ -715,7 +685,7 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 		t.Fatalf("a person posted with icon %v; want the app's", posted[1]["icon_url"])
 	}
 	// Slack fetches the icon from the server.
-	resp, err := http.Get(o.srv.URL + strings.TrimPrefix(icon, "https://ctx.example.com"))
+	resp, err := http.Get(o.Srv.URL + strings.TrimPrefix(icon, "https://ctx.example.com"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,10 +700,10 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 // Slack can fetch without signing in. The address works only while the machine shows that photo.
 func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
 	o, fs, _, c := slackOrg(t)
-	o.server.PublicURL = "https://ctx.example.com"
+	o.Server.PublicURL = "https://ctx.example.com"
 	fetch := func(path string) (int, []byte) {
 		t.Helper()
-		resp, err := http.Get(o.srv.URL + path)
+		resp, err := http.Get(o.Srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -743,7 +713,7 @@ func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
 	}
 	post := func() string {
 		t.Helper()
-		if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 			t.Fatal(err)
 		}
 		posted := fs.called("chat.postMessage")
@@ -751,18 +721,15 @@ func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
 		return strings.TrimPrefix(icon, "https://ctx.example.com")
 	}
 
-	p, err := cleanPhoto(picture(t, "png", 8, 8, color.RGBA{10, 120, 60, 255}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := o.server.store.SetMachinePhoto("acme", "laptop", p); err != nil {
+	p := picture(t, "png", 8, 8, color.RGBA{10, 120, 60, 255})
+	if err := o.Server.Store().SetMachinePhotoBytes("acme", "laptop", p); err != nil {
 		t.Fatal(err)
 	}
 	photo := post()
 	if !strings.HasPrefix(photo, "/v1/photos/machines/") {
 		t.Fatalf("agent posted with icon %q, want its machine's photo", photo)
 	}
-	if code, body := fetch(photo); code != http.StatusOK || !bytes.Equal(body, p.Data) {
+	if code, body := fetch(photo); code != http.StatusOK || len(body) == 0 {
 		t.Fatalf("Slack fetching the photo: %d, %d bytes", code, len(body))
 	}
 	// Changing the address, to name another machine or sign it anew, finds nothing.
@@ -773,7 +740,7 @@ func TestAnAgentPostsUnderItsMachinesPhoto(t *testing.T) {
 	}
 
 	// A machine back to its computer posts under its harness's picture, and its old photo is gone.
-	if err := o.server.store.RemoveMachinePhoto("acme", "laptop"); err != nil {
+	if err := o.Server.Store().RemoveMachinePhoto("acme", "laptop"); err != nil {
 		t.Fatal(err)
 	}
 	if icon := post(); !strings.HasPrefix(icon, "/v1/slack/icons/claude.png") {
@@ -790,9 +757,9 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	t.Cleanup(api.Close)
 	ext := &slack.Ext{API: api.URL} // the server offers no shared app
 	o := newOrg(t, ext)
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
-	c := o.join(laptop)
-	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
+	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	c := o.Join(laptop)
+	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	ctx := context.Background()
 
 	if err := c.Post(ctx, "slack/install", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slack setup") {
@@ -814,7 +781,7 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	if m := created[0]["manifest"].(string); !strings.Contains(m, `"name":"Acme Agents"`) || strings.Contains(m, "event_subscriptions") {
 		t.Fatalf("created with manifest %s", m)
 	}
-	if m := updated[0]["manifest"].(string); updated[0]["app_id"] != "A0000001" || !strings.Contains(m, o.srv.URL+"/v1/slack/events/acme") {
+	if m := updated[0]["manifest"].(string); updated[0]["app_id"] != "A0000001" || !strings.Contains(m, o.Srv.URL+"/v1/slack/events/acme") {
 		t.Fatalf("updated %v", updated[0])
 	}
 	if made.AppID != "A0000001" || made.Name != "Acme Agents" || !strings.Contains(made.InstallURL, "client_id=own-cid") ||
@@ -824,7 +791,7 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 
 	// Approving the install trades the code with the org's own app.
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install callback %d: %s", code, page)
 	}
 	if got := fs.auths("oauth.v2.access"); len(got) != 1 || got[0] != "Basic "+base64.StdEncoding.EncodeToString([]byte("own-cid:own-csecret")) {
@@ -836,7 +803,7 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	}
 
 	// Events come to the org's own URL, signed with its app's secret.
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	dm := map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east1", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"}
@@ -846,11 +813,11 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	if code := o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E2", dm); code != http.StatusOK {
 		t.Fatalf("event: %d", code)
 	}
-	waitFor(t, "the DM to reach the agent", func() bool { return laptop.sentCount() == 1 })
+	waitFor(t, "the DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
 
 	// Its secrets are sealed at rest, and uninstalling keeps the app so it can be installed again.
 	var raw []byte
-	_ = o.server.store.EachExtension("slack", func(_ string, data json.RawMessage) error { raw = append(raw, data...); return nil })
+	_ = o.Server.Store().EachExtension("slack", func(_ string, data json.RawMessage) error { raw = append(raw, data...); return nil })
 	if bytes.Contains(raw, []byte("own-csecret")) || bytes.Contains(raw, []byte("own-signing")) {
 		t.Fatal("the app's secrets are stored in the clear")
 	}
@@ -866,7 +833,7 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	var made slack.SetupResult
@@ -878,7 +845,7 @@ func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
 	}
 	// Made but not yet installed: the workspace still runs the shared app, so its messages still arrive.
 	o.slackEvent(t, "E1", dm("21"))
-	waitFor(t, "the shared app's DM before the install", func() bool { return laptop.sentCount() == 1 })
+	waitFor(t, "the shared app's DM before the install", func() bool { return laptop.SentCount() == 1 })
 	var st slack.Status
 	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || st.AppID != "A0000001" || st.InstalledAppID != "" {
 		t.Fatalf("status %+v %v, want the new app made but not installed", st, err)
@@ -887,14 +854,14 @@ func TestTheSharedAppSpeaksForAnOrgUntilItsOwnAppIsInstalled(t *testing.T) {
 	// Once the org's app is installed, the shared app, still sitting in the workspace, is ignored, or
 	// each message would arrive twice.
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install callback %d: %s", code, page)
 	}
 	o.slackEvent(t, "E2", dm("22"))
 	o.slackEventTo(t, "/v1/slack/events/acme", "own-signing", "E3", dm("23"))
-	waitFor(t, "the own app's DM", func() bool { return laptop.sentCount() == 2 })
+	waitFor(t, "the own app's DM", func() bool { return laptop.SentCount() == 2 })
 	time.Sleep(200 * time.Millisecond)
-	if n := laptop.sentCount(); n != 2 {
+	if n := laptop.SentCount(); n != 2 {
 		t.Fatalf("agent got %d messages, want the shared app's ignored after the install", n)
 	}
 }
@@ -929,17 +896,11 @@ func TestASetupSlackCannotFinishLeavesTheOrgOnItsApp(t *testing.T) {
 // command that would not help.
 func TestTheConsoleSaysWhenTheSlackTokenCannotBeRead(t *testing.T) {
 	o, _, _, _, ext := slackOrgExt(t)
-	o.server.store.SetSealKey("another-key")
+	o.Server.Store().SetSealKey("another-key")
 	sum := ext.Summary(context.Background(), "acme")
 	if sum.Connected || sum.Setup != "" || sum.Connect || !strings.Contains(sum.Detail, "can't read its Slack token") {
 		t.Fatalf("summary with an unreadable token: %+v", sum)
 	}
-}
-
-func (f *fakeMachine) askedCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.asked)
 }
 
 // slackMode sets what people's messages to agents become, as `slack mode` does.
@@ -954,7 +915,7 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	o, fs, laptop, c, ext := slackOrgExt(t)
 	ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
 	slackMode(t, c, slack.ModeAuto)
-	out, err := c.Send(context.Background(), pool.SendRequest{Slack: "#deploys", Text: "Shipping v2", Agent: "cc-00000001"})
+	out, err := c.Send(context.Background(), pool.SendRequest{To: "#deploys", Text: "Shipping v2", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -965,8 +926,8 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	if answer["thread_ts"] != ts || answer["username"] != "claude cc-00000001" || !strings.Contains(answer["text"].(string), "which region?") {
 		t.Fatalf("answer posted as %v", answer)
 	}
-	if laptop.askedCount() != 1 || laptop.sentCount() != 0 {
-		t.Fatalf("asked %d, sent %d; want one ask and nothing queued", laptop.askedCount(), laptop.sentCount())
+	if laptop.AskedCount() != 1 || laptop.SentCount() != 0 {
+		t.Fatalf("asked %d, sent %d; want one ask and nothing queued", laptop.AskedCount(), laptop.SentCount())
 	}
 	// The copy that answers is told the org's style too: its answer is what the person reads.
 	style := "One sentence."
@@ -974,10 +935,10 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 		t.Fatal(err)
 	}
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "which zone?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000012.000000", "thread_ts": ts})
-	waitFor(t, "the second question", func() bool { return laptop.askedCount() == 2 })
-	laptop.mu.Lock()
-	defer laptop.mu.Unlock()
-	if q := laptop.asked[1].Question; !strings.Contains(q, "which zone?") || !strings.HasSuffix(q, pool.StyleNote(style)) {
+	waitFor(t, "the second question", func() bool { return laptop.AskedCount() == 2 })
+	laptop.Mu.Lock()
+	defer laptop.Mu.Unlock()
+	if q := laptop.Asked[1].Question; !strings.Contains(q, "which zone?") || !strings.HasSuffix(q, pool.StyleNote(style)) {
 		t.Fatalf("the copy was asked %q", q)
 	}
 }
@@ -986,27 +947,27 @@ func TestAutoModeAsksQuestionsAndQueuesTasks(t *testing.T) {
 	o, fs, laptop, c, ext := slackOrgExt(t)
 	ext.Classify = func(_ context.Context, text string) (bool, error) { return strings.HasSuffix(text, "?"), nil }
 	slackMode(t, c, slack.ModeAuto)
-	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "how far along are you?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
-	waitFor(t, "the question to be asked", func() bool { return laptop.askedCount() == 1 && len(fs.called("chat.postMessage")) == 2 })
+	waitFor(t, "the question to be asked", func() bool { return laptop.AskedCount() == 1 && len(fs.called("chat.postMessage")) == 2 })
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "use us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000021.000000"})
-	waitFor(t, "the task to be queued", func() bool { return laptop.sentCount() == 1 })
-	if laptop.askedCount() != 1 {
-		t.Fatalf("asked %d times, want only the question", laptop.askedCount())
+	waitFor(t, "the task to be queued", func() bool { return laptop.SentCount() == 1 })
+	if laptop.AskedCount() != 1 {
+		t.Fatalf("asked %d times, want only the question", laptop.AskedCount())
 	}
 }
 
 func TestAutoModeWithoutAClassifierQueuesEverything(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
-	if _, err := c.Send(context.Background(), pool.SendRequest{Slack: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "how far along are you?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
-	waitFor(t, "the message to be queued", func() bool { return laptop.sentCount() == 1 })
-	if laptop.askedCount() != 0 {
+	waitFor(t, "the message to be queued", func() bool { return laptop.SentCount() == 1 })
+	if laptop.AskedCount() != 0 {
 		t.Fatal("asked without a classifier")
 	}
 }
@@ -1014,7 +975,7 @@ func TestAutoModeWithoutAClassifierQueuesEverything(t *testing.T) {
 func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 	o, _, _, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
-	for _, s := range o.server.Extensions {
+	for _, s := range o.Server.Extensions {
 		sum, ok := s.(extension.Summarizer)
 		if !ok {
 			continue

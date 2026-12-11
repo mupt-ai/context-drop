@@ -20,6 +20,8 @@ const Name = "github"
 
 type Ext struct {
 	App App
+	// API overrides GitHub's REST API base URL (empty means https://api.github.com).
+	API string
 	// AgentScope checks current repository grants and, on direct calls, the named tool.
 	AgentScope  func(org, machine, host, tool string) ([]string, error)
 	host        extension.Host
@@ -53,7 +55,11 @@ func (e *Ext) Register(m *http.ServeMux, h extension.Host) error {
 	e.host = h
 	e.tokens = make(map[tokenKey]cachedToken)
 	if e.base == "" {
-		e.base = apiBase
+		if e.API != "" {
+			e.base = strings.TrimRight(e.API, "/")
+		} else {
+			e.base = apiBase
+		}
 	}
 	if e.login == "" {
 		e.login = "https://github.com"
@@ -117,11 +123,12 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extension.C
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extension.Caller, tool string) {
 	write := slices.Contains(Writes, tool)
-	capability := "github:read"
 	if write {
-		capability = "github:write"
-	}
-	if !extension.Allowed(w, c, capability) {
+		if !extension.Allowed(w, c, "github:write") {
+			return
+		}
+	} else if !c.May("github:read") && !c.May("github") {
+		extension.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", c.Mod, "github:read"))
 		return
 	}
 	var in Input

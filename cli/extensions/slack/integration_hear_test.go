@@ -1,4 +1,4 @@
-package orgserver
+package slack_test
 
 import (
 	"context"
@@ -18,37 +18,24 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// heard returns what the laptop's agent was handed that holds text.
-func (f *fakeMachine) heard(agent, text string) []pool.LocalSend {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []pool.LocalSend
-	for _, s := range f.sent {
-		if s.ID == agent && strings.Contains(s.Text, text) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // Agents in a thread hear each other there, as they hear the people in it, until three of their messages
 // in a row have gone by with no person speaking. Every reply in the thread reaches every agent in it, and
 // one meant for someone else says so.
 func TestAgentsInAThreadHearEachOtherUntilAPersonHasToSpeak(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	laptop.mu.Lock()
-	laptop.agents = append(laptop.agents, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
-	laptop.mu.Unlock()
-	waitFor(t, "the second agent", func() bool { return len(o.server.agents("acme")) == 2 })
-	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	laptop.Mu.Lock()
+	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
+	laptop.Mu.Unlock()
+	waitFor(t, "the second agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
+	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	thread := out.Results[0].ID
 	post := func(agent, text string) {
 		t.Helper()
-		if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: text, Agent: agent}); err != nil {
+		if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: text, Agent: agent}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,15 +44,15 @@ func TestAgentsInAThreadHearEachOtherUntilAPersonHasToSpeak(t *testing.T) {
 	for i, agent := range []string{"cc-00000002", "cc-00000001", "cc-00000002"} {
 		text := "relay " + string(rune('1'+i))
 		post(agent, text)
-		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.heard(other[agent], text)) == 1 })
-		if got := laptop.heard(other[agent], text)[0].Text; !strings.Contains(got, "from agent") || !strings.Contains(got, "cdrop reply "+thread) {
+		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.Heard(other[agent], text)) == 1 })
+		if got := laptop.Heard(other[agent], text)[0].Text; !strings.Contains(got, "from agent") || !strings.Contains(got, "cdrop reply "+thread) {
 			t.Fatalf("%s was handed %q, want who said it and how to answer in the thread", other[agent], got)
 		}
 	}
 	// The fourth is not handed on: agents answering each other stop until a person speaks.
 	post("cc-00000001", "relay 4")
 	time.Sleep(300 * time.Millisecond)
-	if got := laptop.heard("cc-00000002", "relay 4"); len(got) != 0 {
+	if got := laptop.Heard("cc-00000002", "relay 4"); len(got) != 0 {
 		t.Fatalf("the fourth agent message in a row was handed on: %v", got)
 	}
 
@@ -73,14 +60,14 @@ func TestAgentsInAThreadHearEachOtherUntilAPersonHasToSpeak(t *testing.T) {
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOB> can you approve?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000050.000000", "thread_ts": strings.TrimPrefix(thread, "slack:C0000DEP/")})
 	for _, agent := range []string{"cc-00000001", "cc-00000002"} {
-		waitFor(t, agent+" to hear the person", func() bool { return len(laptop.heard(agent, "can you approve?")) == 1 })
-		if got := laptop.heard(agent, "can you approve?")[0].Text; !strings.Contains(got, "not to you") {
+		waitFor(t, agent+" to hear the person", func() bool { return len(laptop.Heard(agent, "can you approve?")) == 1 })
+		if got := laptop.Heard(agent, "can you approve?")[0].Text; !strings.Contains(got, "not to you") {
 			t.Fatalf("%s was handed %q, want it told the reply is for someone else", agent, got)
 		}
 	}
 	// And the agents hear each other again.
 	post("cc-00000002", "relay 5")
-	waitFor(t, "the agents to hear each other again", func() bool { return len(laptop.heard("cc-00000001", "relay 5")) == 1 })
+	waitFor(t, "the agents to hear each other again", func() bool { return len(laptop.Heard("cc-00000001", "relay 5")) == 1 })
 }
 
 // In auto mode a copy of each agent in a thread answers a person's question there, and each agent hears
@@ -88,16 +75,16 @@ func TestAgentsInAThreadHearEachOtherUntilAPersonHasToSpeak(t *testing.T) {
 func TestAgentsInAThreadHearTheAnswersTheirCopiesGave(t *testing.T) {
 	o, _, laptop, c, ext := slackOrgExt(t)
 	ctx := context.Background()
-	laptop.mu.Lock()
-	laptop.agents = append(laptop.agents, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
-	laptop.mu.Unlock()
-	waitFor(t, "the second agent", func() bool { return len(o.server.agents("acme")) == 2 })
-	out, err := c.Send(ctx, pool.SendRequest{Slack: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	laptop.Mu.Lock()
+	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
+	laptop.Mu.Unlock()
+	waitFor(t, "the second agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
+	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	thread := out.Results[0].ID
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
 	}
 	ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
@@ -106,8 +93,8 @@ func TestAgentsInAThreadHearTheAnswersTheirCopiesGave(t *testing.T) {
 		"ts": "1700000060.000000", "thread_ts": strings.TrimPrefix(thread, "slack:C0000DEP/")})
 	other := map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"}
 	for agent, them := range other {
-		waitFor(t, agent+" to hear the other's copy", func() bool { return len(laptop.heard(agent, "a copy of "+them+" says: ")) == 1 })
-		if got := laptop.heard(agent, "a copy of "+them+" says: ")[0].Text; !strings.Contains(got, `answered a person's question in the thread, "which region?"`) {
+		waitFor(t, agent+" to hear the other's copy", func() bool { return len(laptop.Heard(agent, "a copy of "+them+" says: ")) == 1 })
+		if got := laptop.Heard(agent, "a copy of "+them+" says: ")[0].Text; !strings.Contains(got, `answered a person's question in the thread, "which region?"`) {
 			t.Fatalf("%s was handed %q, want it told a copy answered the person's question", agent, got)
 		}
 	}
@@ -115,10 +102,10 @@ func TestAgentsInAThreadHearTheAnswersTheirCopiesGave(t *testing.T) {
 	// their three messages in a row.
 	for i, agent := range []string{"cc-00000001", "cc-00000002", "cc-00000001"} {
 		text := "after " + string(rune('1'+i))
-		if _, err := c.Send(ctx, pool.SendRequest{Slack: thread, Text: text, Agent: agent}); err != nil {
+		if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: text, Agent: agent}); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.heard(other[agent], text)) == 1 })
+		waitFor(t, "the other agent to hear "+text, func() bool { return len(laptop.Heard(other[agent], text)) == 1 })
 	}
 }
 
@@ -179,7 +166,7 @@ func (o *staffed) ownBot(t *testing.T, agent string) string {
 	}
 	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: agent}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	return made.AppID
@@ -357,7 +344,7 @@ func TestASessionsBotIsNotSaidToOverhear(t *testing.T) {
 	}
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	var got string
@@ -563,7 +550,7 @@ func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 	}
 	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deploy Watcher", Persistent: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "deploy watcher, is the rollout done", "channel": "C0000DEP", "channel_type": "channel", "ts": slackTS(1)})

@@ -28,7 +28,7 @@ type webAgent struct {
 	// hears only from its person, that person.
 	CanMessage bool `json:"can_message"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
-	// as its Slack bot.
+	// as an agent's messaging app.
 	Sources []extension.AgentSource `json:"sources"`
 	// Photo is where the page finds the picture it was given, if any (see photo.go).
 	Photo string `json:"photo,omitempty"`
@@ -199,9 +199,8 @@ func webMine(w http.ResponseWriter, c extension.WebCaller, a persistent) bool {
 	return false
 }
 
-// webSettings reads the settings a console call sends. Its Slack channels come as a person names them
-// ("#deploys", all, none), where a terminal has turned them into IDs already; when they will not do, it
-// has answered.
+// webSettings reads the settings a console call sends. Channel names ("#deploys", all, none) are
+// resolved through the server's messaging source extension; when they will not do, it has answered.
 func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c extension.WebCaller) (Settings, bool) {
 	var in Settings
 	if !extension.Decode(w, r, &in) {
@@ -222,7 +221,7 @@ func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c extension.We
 	case slices.Contains(names, "all"), slices.Contains(names, All):
 		in.Channels, in.ChannelNames = []string{All}, nil
 	default:
-		ids, err := e.host.Places(r.Context(), "slack", c.Org, names)
+		ids, err := e.host.Places(r.Context(), "", c.Org, names)
 		if err != nil {
 			bad(w, "%v", err)
 			return in, false
@@ -298,8 +297,7 @@ func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extensio
 	extension.WriteJSON(w, http.StatusOK, removedAnswer(cur.Name, apps))
 }
 
-// handleWebAddApp gives a persistent agent an app of its own at one of its sources, named for it: on
-// Slack, its bot.
+// handleWebAddApp gives a persistent agent an app of its own at one of its sources, named for it.
 func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
@@ -312,7 +310,7 @@ func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extensio
 	e.webAnswer(w, r, c, cur.Name)
 }
 
-// handleWebRemoveApp deletes one of a persistent agent's apps at a source, by its name: on Slack, one bot.
+// handleWebRemoveApp deletes one of a persistent agent's apps at a source, by its name.
 func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
@@ -340,8 +338,8 @@ func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c extension.WebC
 	extension.WriteJSON(w, http.StatusOK, e.webAgent(r, c, cur))
 }
 
-// handleWebMessage gives a persistent agent a message from the person in the console, which it takes like
-// one from Slack. Its answer is in its conversation, which the console shows beside the box it was typed in.
+// handleWebMessage gives a persistent agent a message from the person in the console. Its answer is in
+// its conversation, which the console shows beside the box it was typed in.
 // handleWebMachines is the org's machines as an agent reaches them and starts agents on them, for anyone
 // who sees the agent.
 func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {

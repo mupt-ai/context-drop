@@ -1412,9 +1412,6 @@ func (s *Server) currentModCan(ctx context.Context, org, name string) (map[strin
 func normalizeModCan(can []string) map[string]bool {
 	out := make(map[string]bool, len(can))
 	for _, c := range can {
-		if c == "github" {
-			c = "github:read"
-		}
 		out[c] = true
 	}
 	return out
@@ -1543,9 +1540,9 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		modError(w, err)
 		return
 	}
-	_, needsOwner := s.capabilityRequiresOwner(c.org, meta.Can)
+	ownerCap, _ := s.capabilityRequiresOwner(c.org, meta.Can)
 	// An owner approves this mod by name, and this source: another file under the same name asks again.
-	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, needsOwner) {
+	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, ownerCap) {
 		return
 	}
 	author := c.machine
@@ -1584,7 +1581,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.mod != nil {
 		who.OriginHost = c.mod.OriginHost
 		who.OriginMachine = c.mod.OriginMachine
-		who.BlockGitHubWrite = !c.mod.Can["github:write"]
+		for _, spec := range s.registry().Capabilities(c.org) {
+			if spec.RequiresOwner && !c.mod.Can[spec.Name] {
+				who.BlockedCaps = append(who.BlockedCaps, spec.Name)
+			}
+		}
 	} else if pool.IsAgentMachine(c.machine) {
 		who.OriginHost = c.host
 		who.OriginMachine = c.machine

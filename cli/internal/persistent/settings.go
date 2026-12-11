@@ -144,9 +144,17 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		case slices.Contains(in.Channels, All):
 			c.Channels, c.ChannelNames = []string{All}, []string{"all"}
 		default:
-			c.Channels, c.ChannelNames = slices.Clone(in.Channels), slices.Clone(in.ChannelNames)
-			if len(c.ChannelNames) != len(c.Channels) {
-				c.ChannelNames = slices.Clone(in.Channels)
+			if len(in.ChannelNames) == 0 && e.host != nil && slices.ContainsFunc(in.Channels, func(s string) bool { return strings.HasPrefix(s, "#") }) {
+				ids, err := e.host.Places(context.Background(), "", org, in.Channels)
+				if err != nil {
+					return err
+				}
+				c.Channels, c.ChannelNames = ids, slices.Clone(in.Channels)
+			} else {
+				c.Channels, c.ChannelNames = slices.Clone(in.Channels), slices.Clone(in.ChannelNames)
+				if len(c.ChannelNames) != len(c.Channels) {
+					c.ChannelNames = slices.Clone(in.Channels)
+				}
 			}
 		}
 	}
@@ -428,9 +436,9 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 	return true
 }
 
-// addApps gives a new agent an app of its own at each source where the org can make one, such as its Slack
-// bot: people give it a channel by inviting the bot there. One that fails leaves the agent made all the
-// same, and its Messaging tab offers to make it. `agent create` makes the bot itself, unless --no-bot.
+// addApps gives a new agent an app of its own at each source where the org can make one: people give it a
+// channel by inviting the app there. One that fails leaves the agent made all the same, and its Messaging tab
+// offers to make it.
 func (e *Ext) addApps(ctx context.Context, org, by string, c persistent) {
 	agent, name := c.id(org), c.Name
 	for _, s := range e.host.Sources(ctx, org, agent) {

@@ -3,6 +3,7 @@ package orgserver
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/internal/db"
@@ -38,14 +39,10 @@ CREATE TABLE IF NOT EXISTS approvals (
 	approved_by TEXT NOT NULL DEFAULT ''
 )`
 
-// The changes an owner approves.
+// The changes an owner approves. Extensions also ask approval with "<ext>.connect" and "<ext>.disconnect".
 const (
-	actSlackConnect     = "slack.connect"
-	actSlackDisconnect  = "slack.disconnect"
-	actLinearConnect    = "linear.connect"
-	actLinearDisconnect = "linear.disconnect"
-	actModDeploy        = "mod.deploy"     // subject is the mod's name, binding a hash of its source
-	actMachineRemove    = "machine.remove" // subject is the machine
+	actModDeploy     = "mod.deploy"     // subject is the mod's name, binding a hash of its source
+	actMachineRemove = "machine.remove" // subject is the machine
 	// A persistent agent's, which its package names: persistent.Name and what is done to it.
 	actAgentCreate = "agents.create"
 	actAgentEdit   = "agents.edit"
@@ -63,18 +60,6 @@ type change struct{ action, subject, binding string }
 // phrase says a change as the refusal an older CLI prints: "deploying the mod standup".
 func (c change) phrase() string {
 	switch c.action {
-	case actSlackConnect:
-		return "connecting Slack"
-	case actSlackDisconnect:
-		return "disconnecting Slack"
-	case "github.connect":
-		return "connecting GitHub"
-	case "github.disconnect":
-		return "disconnecting GitHub"
-	case actLinearConnect:
-		return "connecting Linear"
-	case actLinearDisconnect:
-		return "disconnecting Linear"
 	case actModDeploy:
 		return "deploying the mod " + c.subject
 	case actMachineRemove:
@@ -91,6 +76,12 @@ func (c change) phrase() string {
 		return "adding extension " + c.subject
 	case actExtensionRemove:
 		return "removing extension " + c.subject
+	}
+	if ext, ok := strings.CutSuffix(c.action, ".connect"); ok && ext != "" {
+		return "connecting " + ext
+	}
+	if ext, ok := strings.CutSuffix(c.action, ".disconnect"); ok && ext != "" {
+		return "disconnecting " + ext
 	}
 	return "this change"
 }
@@ -174,18 +165,18 @@ func (s *Store) TakeApproval(poll, org, machine string, c change) error {
 // it may not. In an org with an owner, the machine's CLI asks for approval (pool.ApprovalAsk), waits
 // for an owner, and sends the request again with the approval it got.
 func (s *Server) approved(w http.ResponseWriter, r *http.Request, org, machine string, c change) bool {
-	return s.approveChange(w, r, org, machine, c, false)
+	return s.approveChange(w, r, org, machine, c, "")
 }
 
-func (s *Server) approveChange(w http.ResponseWriter, r *http.Request, org, machine string, c change, requiresOwner bool) bool {
+func (s *Server) approveChange(w http.ResponseWriter, r *http.Request, org, machine string, c change, ownerCap string) bool {
 	owned, err := s.store.HasOwner(org)
 	if err != nil { // not knowing is no reason to let the change through
 		storeError(w, err)
 		return false
 	}
 	if !owned {
-		if requiresOwner {
-			writeError(w, http.StatusForbidden, "forbidden", "claim ownership of this org before deploying a github:write Mod")
+		if ownerCap != "" {
+			writeError(w, http.StatusForbidden, "forbidden", "claim ownership of this org before deploying a "+ownerCap+" Mod")
 			return false
 		}
 		return true

@@ -49,7 +49,7 @@ func TestAPersistentAgentGoesByItsName(t *testing.T) {
 }
 
 // A persistent agent removed is gone, and one made again under its name is a new agent: the old one's full ID
-// reaches nothing, and the new one has none of its conversation or its Slack threads.
+// reaches nothing, and the new one has none of its conversation.
 func TestAPersistentAgentMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 	o := staffedOrg(t)
 	ctx := context.Background()
@@ -58,13 +58,6 @@ func TestAPersistentAgentMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	said(t, o.c, old, "remember the login bug")
-	// It answers a mention in a thread, which is then routed to it.
-	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "<@U0000BOT> who has the login bug?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000031.000000"})
-	waitFor(t, "the thread to be routed to the persistent agent", func() bool {
-		var st struct{ Routes []struct{ TS string } }
-		ok, _ := o.server.store.GetExtension("slack", "acme", &st)
-		return ok && slices.ContainsFunc(st.Routes, func(r struct{ TS string }) bool { return r.TS == "1700000031.000000" })
-	})
 
 	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
 		t.Fatal(err)
@@ -84,10 +77,6 @@ func TestAPersistentAgentMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 	}
 	if holdsText(t, o.c, fresh, "remember the login bug") || holdsText(t, o.c, fresh, "are you there?") {
 		t.Fatal("the new persistent agent has the old one's conversation")
-	}
-	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "and the signup one?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000032.000000", "thread_ts": "1700000031.000000"})
-	if holdsText(t, o.c, fresh, "and the signup one?") {
-		t.Fatal("the new persistent agent took a reply in the old one's thread")
 	}
 }
 

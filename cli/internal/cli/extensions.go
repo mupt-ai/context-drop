@@ -3,19 +3,14 @@ package cli
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/extensions/github"
-	"contextdrop.dev/context-drop/extensions/linear"
-	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// extensionCLI is what extensions' commands get from the CLI.
+// extensionCLI is what commands get from the CLI.
 func extensionCLI() extensions.CLI {
 	return extensions.CLI{
 		Org: orgMembership,
@@ -55,55 +50,15 @@ func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
 	}
 }
 
-// extensionCommands are `cdrop slack` (declarative), `cdrop linear`, `cdrop github`, and `cdrop extension`.
+// extensionCommands returns the extension management CLI command; individual extensions' own
+// commands come dynamically from the org server's extension manifests.
 func extensionCommands() []*cobra.Command {
-	env := extensionCLI()
-	return []*cobra.Command{newDeclarativeSlackCommand(), linear.Command(env), github.Command(env), newExtensionCommand()}
+	return []*cobra.Command{newExtensionCommand()}
 }
 
-// newDeclarativeSlackCommand renders and runs `cdrop slack` via the server's declarative
-// extension command protocol (POST /v1/{org}/extensions/slack/command), replacing the compiled-in
-// cobra subcommand tree while falling back to the local Slack manifest for offline `--help`.
-func newDeclarativeSlackCommand() *cobra.Command {
-	m := slack.ExtensionManifest()
-	return &cobra.Command{
-		Use:                "slack",
-		Short:              "Connect the org to Slack so agents can message people",
-		Long:               m.Description,
-		DisableFlagParsing: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-				printExtensionCommandsHelp(cmd.OutOrStdout(), orgserver.ExtensionInfo{
-					Name: m.Name, Title: m.Title, Description: m.Description, Commands: m.Commands,
-				})
-				return nil
-			}
-			membership, err := orgMembership()
-			if err != nil {
-				return err
-			}
-			client := orgClient(cmd, membership)
-			ext, ok, err := findExtension(cmd.Context(), client, slack.Name)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return fmt.Errorf("extension %q is not registered on org %s", slack.Name, membership.Org)
-			}
-			return runDeclarativeExtensionCommand(cmd, client, ext, args)
-		},
-	}
-}
-
-// sendToPeople sends to a person-facing target through the extension that owns it.
-func sendToPeople(cmd *cobra.Command, target, text, from string, wait bool, timeout time.Duration) error {
+// sendToPeople sends to a person-facing target through the extension that owns it on the org server.
+func sendToPeople(cmd *cobra.Command, target, text, from string) error {
 	env := extensionCLI()
-	if slack.IsTarget(target) {
-		return slack.Send(cmd, env, target, text, from, wait, timeout)
-	}
-	if wait {
-		return fmt.Errorf("--wait works for Slack only; a reply on %s comes back to the sending agent as its next prompt", target)
-	}
 	c, _, err := env.Client(cmd)
 	if err != nil {
 		return err

@@ -17,9 +17,6 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
-	_ "contextdrop.dev/context-drop/extensions/github"
-	_ "contextdrop.dev/context-drop/extensions/linear"
-	_ "contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
@@ -83,7 +80,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_MODS_API              org-server callback URL mods call in remote mode (default: CONTEXT_DROP_BASE_URL)
   CONTEXT_DROP_MODS_IAM_AUTH         true/false to force or disable Cloud Run IAM ID tokens to CONTEXT_DROP_MODS_URL (default: auto for *.run.app)
   CONTEXT_DROP_MODS_DIR              legacy on-disk mods directory imported once on startup (default <data dir>/mods)
-  CONTEXT_DROP_TOKEN_KEY             seals stored Slack and Linear tokens (default: made once, in token.key beside the SQLite database)
+  CONTEXT_DROP_TOKEN_KEY             seals stored extension secrets (default: made once, in token.key beside the SQLite database)
   CONTEXT_DROP_HOST_SECRET           optional signing secret for remote extensions' cde_ Host API tokens
   CONTEXT_DROP_GITHUB_CLIENT_ID      GitHub OAuth app people sign in to the dashboard with, and its
   CONTEXT_DROP_GITHUB_CLIENT_SECRET    secret (callback: <console URL>/auth/github/callback)
@@ -101,7 +98,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_TAILSCALE_HOSTNAME    the server's name in the tailnet (default context-drop)
   CONTEXT_DROP_TAILSCALE_DIR         where its tailnet device keys are kept (default <data dir>/tailscale)
   CONTEXT_DROP_TAILSCALE_GRANTS_ONLY true takes orgs' people only from the tailnet policy's grants
-  CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves Slack's and Linear's webhooks, and nothing else, to
+  CONTEXT_DROP_TAILSCALE_FUNNEL      true also serves extension webhooks, and nothing else, to
                                      the internet through Tailscale Funnel
   CONTEXT_DROP_AGENTS_WORKER          the address of the persistent agents' worker (agents-worker), which runs them
                                      on pi-durable; unset, this server runs no persistent agents
@@ -198,7 +195,7 @@ type listening struct {
 
 // listenOnTailnet opens the server's listeners in its tailnet. HTTPS there serves everything, to
 // requests that each carry the device they came from. Port 80 only sends people on to HTTPS. With
-// Funnel, the public internet reaches the webhooks Slack and Linear deliver, and nothing else.
+// Funnel, the public internet reaches extension webhooks, and nothing else.
 func listenOnTailnet(node *tsnode.Node, cfg config.ServerConfig, h http.Handler, orgs *orgserver.Server) ([]listening, error) {
 	tls, err := node.ListenTLS()
 	if err != nil {
@@ -276,7 +273,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	}
 	key := cfg.TokenKey
 	if key == "" && cfg.Database == "" && backup == nil {
-		// One server on its own disk: keep the key beside the database, so Slack and Linear work with no setup.
+		// One server on its own disk: keep the key beside the database, so extensions work with no setup.
 		if key, err = loadOrCreateKey(filepath.Join(filepath.Dir(path), "token.key")); err != nil {
 			return nil, nil, err
 		}
@@ -469,7 +466,7 @@ func loadOrCreateKey(path string) (string, error) {
 	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("save the token key: %w", err)
 	}
-	slog.Info("made a token key for Slack and Linear tokens; back it up with the database", "path", path)
+	slog.Info("made a token key for extension tokens; back it up with the database", "path", path)
 	return key, nil
 }
 

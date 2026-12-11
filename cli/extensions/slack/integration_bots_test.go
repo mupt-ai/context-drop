@@ -1,4 +1,4 @@
-package orgserver
+package slack_test
 
 import (
 	"bytes"
@@ -33,7 +33,7 @@ func (o *org) botEvent(t *testing.T, app, secret, id string, ev map[string]any) 
 func (o *org) botEventFrom(t *testing.T, app, secret string, env map[string]any) int {
 	t.Helper()
 	body, _ := json.Marshal(env)
-	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/slack/bots/events/"+app, bytes.NewReader(body))
+	req, _ := http.NewRequest("POST", o.Srv.URL+"/v1/slack/bots/events/"+app, bytes.NewReader(body))
 	for k, v := range slack.Sign(secret, body, time.Now()) {
 		req.Header[k] = v
 	}
@@ -76,20 +76,20 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 		t.Fatal("not made with the rotated configuration token")
 	}
 	upd := fs.called("apps.manifest.update")
-	if len(upd) != 2 || !strings.Contains(upd[1]["manifest"].(string), o.srv.URL+"/v1/slack/bots/events/A0000002") {
+	if len(upd) != 2 || !strings.Contains(upd[1]["manifest"].(string), o.Srv.URL+"/v1/slack/bots/events/A0000002") {
 		t.Fatalf("update %v", upd)
 	}
 
 	// One click in Slack installs it.
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	if l := bots(t, c, slack.BotsRequest{Op: "list"}); len(l.Bots) != 1 || !l.Bots[0].Installed {
 		t.Fatalf("list %+v", l)
 	}
 	var raw []byte
-	_ = o.server.store.EachExtension("slack", func(_ string, d json.RawMessage) error { raw = append(raw, d...); return nil })
+	_ = o.Server.Store().EachExtension("slack", func(_ string, d json.RawMessage) error { raw = append(raw, d...); return nil })
 	for _, secret := range []string{"xoxb-own", "own-signing", "xoxe.xoxp-rotated", "xoxe-refresh-2"} {
 		if bytes.Contains(raw, []byte(secret)) {
 			t.Fatalf("%s stored in the clear", secret)
@@ -97,7 +97,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 
 	// The agent posts as its bot: the bot's token, no borrowed name.
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	posts := fs.called("chat.postMessage")
@@ -112,15 +112,15 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 		t.Fatalf("signed by another app: %d", code)
 	}
 	o.botEvent(t, "A0000002", "own-signing", "E2", dm)
-	waitFor(t, "the DM", func() bool { return laptop.sentCount() == 1 })
+	waitFor(t, "the DM", func() bool { return laptop.SentCount() == 1 })
 	mention := map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> status?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000030.000000"}
 	o.botEvent(t, "A0000002", "own-signing", "E3", mention)
-	waitFor(t, "the mention", func() bool { return laptop.sentCount() == 2 })
+	waitFor(t, "the mention", func() bool { return laptop.SentCount() == 2 })
 	// A DM at the top is answered at the top, with a thread under it the agent's to choose; a mention is
 	// answered in a thread under it.
-	laptop.mu.Lock()
-	dmText, mentionText := laptop.sent[0].Text, laptop.sent[1].Text
-	laptop.mu.Unlock()
+	laptop.Mu.Lock()
+	dmText, mentionText := laptop.Sent[0].Text, laptop.Sent[1].Text
+	laptop.Mu.Unlock()
 	if !strings.Contains(dmText, `cdrop reply slack:D0000ALX "..." (or cdrop reply slack:D0000ALX/1700000020.000000 "..." to answer in a thread`) {
 		t.Fatalf("the DM was handed over as %q, want it answered at the top of the DM", dmText)
 	}
@@ -130,7 +130,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	// A reply in that thread, without a mention, reaches it too; channel chatter does not.
 	o.botEvent(t, "A0000002", "own-signing", "E4", map[string]any{"type": "message", "user": "U0000ALX", "text": "and?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000031.000000", "thread_ts": "1700000030.000000"})
-	waitFor(t, "the thread reply", func() bool { return laptop.sentCount() == 3 })
+	waitFor(t, "the thread reply", func() bool { return laptop.SentCount() == 3 })
 	o.botEvent(t, "A0000002", "own-signing", "E5", map[string]any{"type": "message", "user": "U0000ALX", "text": "lunch?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000032.000000"})
 
@@ -147,11 +147,11 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	})
 	bots(t, c, slack.BotsRequest{Op: "restart", Name: "Shipper"})
 	o.botEvent(t, "A0000002", "own-signing", "E7", dm)
-	waitFor(t, "the DM after restart", func() bool { return laptop.sentCount() == 4 })
+	waitFor(t, "the DM after restart", func() bool { return laptop.SentCount() == 4 })
 	// Brought back for the same agent, it still hears the thread it was in.
 	o.botEvent(t, "A0000002", "own-signing", "E7b", map[string]any{"type": "message", "user": "U0000ALX", "text": "still there?", "channel": "C0000DEP",
 		"channel_type": "channel", "ts": "1700000033.000000", "thread_ts": "1700000030.000000"})
-	waitFor(t, "the thread reply after restart", func() bool { return laptop.sentCount() == 5 })
+	waitFor(t, "the thread reply after restart", func() bool { return laptop.SentCount() == 5 })
 
 	// Delete removes the app from Slack, and its events stop.
 	bots(t, c, slack.BotsRequest{Op: "delete", Name: "Shipper"})
@@ -161,11 +161,11 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	if code := o.botEvent(t, "A0000002", "own-signing", "E8", dm); code != http.StatusNotFound {
 		t.Fatalf("event after delete: %d", code)
 	}
-	if laptop.sentCount() != 5 {
-		t.Fatalf("delivered %d, want 5", laptop.sentCount())
+	if laptop.SentCount() != 5 {
+		t.Fatalf("delivered %d, want 5", laptop.SentCount())
 	}
 	// Without a bot, the agent posts through the org app again.
-	if _, err := c.Send(ctx, pool.SendRequest{Slack: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	if a := fs.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-secret" {
@@ -196,26 +196,26 @@ func TestABotCanSpeakForAPersistentAgentByName(t *testing.T) {
 func TestAMessageToABotIsMarkedSeenByTheBotOnceItsAgentTakesItIn(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	laptop.mu.Lock()
-	laptop.confirms = true
-	laptop.mu.Unlock()
+	laptop.Mu.Lock()
+	laptop.Confirms = true
+	laptop.Mu.Unlock()
 	if err := c.Post(ctx, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	made := bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	const ts = "1700000020.000000"
 	o.botEvent(t, made.AppID, "own-signing", "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "ship it", "channel": "D0000ALX", "channel_type": "im", "ts": ts})
-	waitFor(t, "the DM to reach the agent", func() bool { return laptop.sentCount() == 1 })
+	waitFor(t, "the DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
 	time.Sleep(100 * time.Millisecond)
 	if got := fs.reactions("add", ts); len(got) != 1 || got[0] != "incoming_envelope" {
 		t.Fatalf("reactions %v before the agent took it in, want only delivered", got)
 	}
 
-	laptop.takeIn("cc-00000001", "ship it")
+	laptop.TakeIn("cc-00000001", "ship it")
 	waitFor(t, "delivered to give way to seen", func() bool { return len(fs.reactions("add", ts)) == 2 && len(fs.reactions("remove", ts)) == 1 })
 	if add, remove := fs.reactions("add", ts), fs.reactions("remove", ts); add[1] != "eyes" || remove[0] != "incoming_envelope" {
 		t.Fatalf("added %v and took off %v, want seen in place of delivered", add, remove)
@@ -235,10 +235,10 @@ func TestAMessageToABotIsMarkedSeenByTheBotOnceItsAgentTakesItIn(t *testing.T) {
 		o.botEvent(t, made.AppID, "own-signing", fmt.Sprintf("E%d", i+2), map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX",
 			"channel_type": "im", "ts": fmt.Sprintf("17000000%d.000000", 30+i)})
 	}
-	waitFor(t, "both to reach the agent", func() bool { return laptop.sentCount() == 3 })
-	laptop.mu.Lock()
-	laptop.agents = nil
-	laptop.mu.Unlock()
+	waitFor(t, "both to reach the agent", func() bool { return laptop.SentCount() == 3 })
+	laptop.Mu.Lock()
+	laptop.AgentList = nil
+	laptop.Mu.Unlock()
 	waitFor(t, "the DM to hear the agent ended", func() bool { return len(fs.posted("ended before it saw your message")) > 0 })
 	time.Sleep(300 * time.Millisecond)
 	if said := fs.posted("ended before it saw your message"); len(said) != 1 || !strings.Contains(said[0], `cdrop slack bots restart "Deployer"`) {
@@ -310,7 +310,7 @@ func TestAPersistentAgentsBotAnswersADMAtTheTopAndAThreadInTheThread(t *testing.
 	}
 	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	answer := func(text string) map[string]any {
@@ -417,7 +417,7 @@ func turnOf(t *testing.T, w *fakeWorker, marker string) workerTurn {
 	t.Helper()
 	var got workerTurn
 	waitFor(t, "the message with "+marker, func() bool {
-		for _, turn := range w.given() {
+		for _, turn := range w.Given() {
 			if strings.Contains(turn.Text, marker) {
 				got = turn
 				return true
@@ -462,7 +462,7 @@ func botFor(t *testing.T) (*staffed, slack.BotView, *fakeWorker) {
 	}
 	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	return o, made, fakeWorkerOf(t, agents)
@@ -607,7 +607,7 @@ func TestTheAppsFrontAgentIsToldOfTheFilesItCantOpenAndNoMoreThanTenByName(t *te
 // bot may be gone, and nothing is fetched through it.
 func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.T) {
 	slow := newFakeWorker(t)
-	slow.stall, slow.stalled, slow.resume = true, make(chan struct{}), make(chan struct{})
+	slow.Stall, slow.Stalled, slow.Resume = true, make(chan struct{}), make(chan struct{})
 	agents := newAgents(t, "")
 	agents.Worker = slow.URL
 	o := staffedOrg(t, agents)
@@ -617,7 +617,7 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	}
 	made := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Ops", Persistent: "ops"}).Bots[0]
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install %d: %s", code, page)
 	}
 	shotPNG := pngBytes(t)
@@ -627,7 +627,7 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	}
 	dm("E1", "stall once", "1700000100.000000")
 	select {
-	case <-slow.stalled:
+	case <-slow.Stalled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the model was never asked")
 	}
@@ -639,7 +639,7 @@ func TestAScreenshotIsNotFetchedThroughABotUninstalledSinceItWasSent(t *testing.
 	waitFor(t, "the bot to be uninstalled", func() bool {
 		return !bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0].Installed
 	})
-	close(slow.resume)
+	close(slow.Resume)
 	got := turnOf(t, slow, "ts: 1700000101.000000")
 	if len(got.Images) != 0 || !strings.Contains(got.Text, "could not be opened: shot.png (the Slack app that took the message is no longer installed)") {
 		t.Fatalf("after the bot was uninstalled it was given %q with %d images, want it told the bot is gone", got.Text, len(got.Images))
@@ -665,7 +665,7 @@ func TestABotMadeBeforeBotsCouldReadFilesIsApprovedAgainOnceAndThenGivesItsAgent
 		if !slices.Contains(strings.Split(u.Query().Get("scope"), ","), "files:read") {
 			t.Fatalf("the link asks for %q, want files:read among them", u.Query().Get("scope"))
 		}
-		if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+		if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 			t.Fatalf("install %d: %s", code, page)
 		}
 	}
@@ -680,7 +680,7 @@ func TestABotMadeBeforeBotsCouldReadFilesIsApprovedAgainOnceAndThenGivesItsAgent
 
 	// The bot as one made before bots asked for files:read was kept: its app's manifest and its grant lack it.
 	var st map[string]any
-	if err := o.server.store.UpdateExtension(context.Background(), "slack", "acme", &st, func() error {
+	if err := o.Server.Store().UpdateExtension(context.Background(), "slack", "acme", &st, func() error {
 		for _, b := range st["bots"].([]any) {
 			delete(b.(map[string]any), "scopes")
 			delete(b.(map[string]any), "asks")

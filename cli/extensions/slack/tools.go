@@ -20,7 +20,7 @@ var (
 var slackRefPattern = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
 
 // readForCaller executes a Slack read on behalf of c, including persistent-agent bot fallback.
-func (e *Ext) readForCaller(ctx context.Context, c extension.Caller, in pool.SlackReadRequest) (pool.SlackReadResult, *pool.Error) {
+func (e *Ext) readForCaller(ctx context.Context, c extension.Caller, in ReadRequest) (ReadResult, *pool.Error) {
 	cl, inst, perr := e.client(c.Org)
 	var bot *Client
 	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
@@ -30,11 +30,11 @@ func (e *Ext) readForCaller(ctx context.Context, c extension.Caller, in pool.Sla
 		}
 	}
 	if perr != nil {
-		return pool.SlackReadResult{}, perr
+		return ReadResult{}, perr
 	}
 	out, err := e.read(ctx, cl, inst, c, in, bot)
 	if err != nil {
-		return pool.SlackReadResult{}, asPoolError(err)
+		return ReadResult{}, asPoolError(err)
 	}
 	return out, nil
 }
@@ -50,7 +50,7 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 		if !c.May(Name) {
 			return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 		}
-		var in pool.SlackReadRequest
+		var in ReadRequest
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", pool.Errorf("bad_request", "invalid arguments for slack_read: %v", err)
 		}
@@ -129,7 +129,7 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 		if limit <= 0 {
 			limit = 30
 		}
-		res, perr := e.readForCaller(ctx, c, pool.SlackReadRequest{Target: target, Limit: limit})
+		res, perr := e.readForCaller(ctx, c, ReadRequest{Target: target, Limit: limit})
 		if perr != nil {
 			return "", perr
 		}
@@ -192,7 +192,7 @@ func formatPersistentSent(r pool.SendResult) string {
 const persistentToolBudget = 24_000
 
 // formatPersistentSlackLines mirrors persistent.slackLines for read_slack results.
-func formatPersistentSlackLines(res pool.SlackReadResult) string {
+func formatPersistentSlackLines(res ReadResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "channel %s\n", res.Channel)
 	if len(res.Messages) == 0 {

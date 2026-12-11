@@ -3,6 +3,9 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/extensions/linear"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -162,7 +164,12 @@ func (f *fakeLinearAPI) signCommentEvent(secret, commentID, actorName, body stri
 			"issueId": "issue-uuid-1",
 		},
 	})
-	return raw, linear.Sign(secret, raw)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(raw)
+	hdr := make(http.Header)
+	hdr.Set("Content-Type", "application/json")
+	hdr.Set("Linear-Signature", hex.EncodeToString(mac.Sum(nil)))
+	return raw, hdr
 }
 
 // ── Fake Slack HTTP API (OAuth, chat.postMessage, conversations.*, users.*) ─

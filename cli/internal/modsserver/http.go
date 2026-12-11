@@ -141,7 +141,7 @@ func (h *handler) handleCall(w http.ResponseWriter, r *http.Request) {
 	caller := in.Caller
 	caller.OriginHost = in.OriginHost
 	caller.OriginMachine = in.OriginMachine
-	caller.BlockGitHubWrite = in.BlockGitHubWrite
+	caller.BlockedCaps = in.BlockedCaps
 	out, err := h.svc.CallWithAPIBase(r.Context(), r.PathValue("org"), r.PathValue("name"), in.Input, caller, in.Depth, in.APIBase, in.ExtensionTypes)
 	if err != nil {
 		writeModError(w, err)

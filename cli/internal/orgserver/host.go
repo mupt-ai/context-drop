@@ -200,12 +200,16 @@ func (h host) Sources(ctx context.Context, org, agent string) []extension.AgentS
 	return out
 }
 
-// source is the extension named kind that persistent agents hear people through.
+// source is the extension named kind that persistent agents hear people through, or the first
+// registered Source when kind is empty.
 func (h host) source(kind string) (extension.Source, error) {
 	for _, e := range h.s.Extensions {
-		if src, ok := e.(extension.Source); ok && e.Name() == kind {
+		if src, ok := e.(extension.Source); ok && (kind == "" || e.Name() == kind) {
 			return src, nil
 		}
+	}
+	if kind == "" {
+		return nil, errors.New("this server has no messaging source extension")
 	}
 	return nil, fmt.Errorf("this server reaches nobody on %s", kind)
 }

@@ -130,56 +130,22 @@ type SendRequest struct {
 	From   string   `json:"from,omitempty"`
 	// Agent is the sending agent's session on the calling machine, if an agent sends.
 	Agent string `json:"agent,omitempty"`
-	// To sends to people through one of the org's extensions instead of to agents: on Slack,
-	// "#channel", "@person", or "slack:CHANNEL/TS"; on Linear, "linear:ENG-123". Replies to the
-	// sending agent's message come back to it as prompts.
+	// To sends to people through one of the org's extensions instead of to agents, such as "#channel",
+	// "@person", or "scheme:target". Replies to the sending agent's message come back to it as prompts.
 	To string `json:"to,omitempty"`
-	// Slack is the older name for To, still accepted from clients that predate extensions.
-	Slack string `json:"slack,omitempty"`
 }
 
 // PeopleTarget returns where the request sends to people, or "" when it sends to agents.
 func (r SendRequest) PeopleTarget() string {
-	if r.To != "" {
-		return r.To
-	}
-	return r.Slack
+	return r.To
 }
 
 var scheme = regexp.MustCompile(`^[a-z][a-z0-9-]*:`)
 
 // IsPeopleTarget reports whether a send target names people through an extension rather than an
-// agent: "#channel", "@person", or "scheme:…" such as "slack:C1/TS" or "linear:ENG-123".
+// agent: "#channel", "@person", or "scheme:…".
 func IsPeopleTarget(t string) bool {
 	return strings.HasPrefix(t, "#") || strings.HasPrefix(t, "@") || scheme.MatchString(t)
-}
-
-// SlackReadRequest pulls messages from a Slack conversation.
-type SlackReadRequest struct {
-	// Target is "#channel", "@person" (their DM with the app), a channel ID, or "slack:CHANNEL/TS" for a thread.
-	Target string `json:"target"`
-	Limit  int    `json:"limit,omitempty"`
-	// Oldest keeps messages after this Slack timestamp.
-	Oldest string `json:"oldest,omitempty"`
-}
-
-// SlackMessage is one message read from Slack.
-type SlackMessage struct {
-	TS       string `json:"ts"`
-	User     string `json:"user,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Bot      bool   `json:"bot,omitempty"`
-	Text     string `json:"text"`
-	ThreadTS string `json:"thread_ts,omitempty"`
-	Replies  int    `json:"replies,omitempty"`
-	// Ref is the message's thread as a send target, "slack:CHANNEL/TS".
-	Ref string `json:"ref"`
-}
-
-// SlackReadResult is what a Slack read returns, oldest message first.
-type SlackReadResult struct {
-	Channel  string         `json:"channel"`
-	Messages []SlackMessage `json:"messages"`
 }
 
 // SendResult is one target's outcome.

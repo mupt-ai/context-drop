@@ -46,7 +46,7 @@ func newMCPCommand() *cobra.Command {
 // mcpInstructions is what every harness that runs the server tells its agent about it. It says when
 // these tools are the ones to use: an agent that only knows what they do reaches for a subagent.
 const mcpInstructions = "Context Drop reaches coding-agent sessions that are already running on the org's machines, this one " +
-	"included, and people on Slack and Linear. Those sessions have their own work and context; a subagent you start has " +
+	"included, and people through the org's connected extensions. Those sessions have their own work and context; a subagent you start has " +
 	"neither. When your user mentions another agent or session, or asks you to coordinate with, hand off to, or check on one, " +
 	"use these tools: list finds them, read shows what one is doing, ask gets an answer from a copy of it without interrupting " +
 	"it (for what it knows or has done), and send messages it (for anything it must act on or agree to). " +

@@ -53,6 +53,12 @@ func (f *fakeMachine) takeIn(session, text string) {
 	f.taken[session] = append(f.taken[session], text)
 }
 
+func (f *fakeMachine) sentCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sent)
+}
+
 func (f *fakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -506,5 +512,32 @@ func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
 	}
 	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: pool.StartOptions{Timeout: &hour}}); code(err) != "bad_request" {
 		t.Fatalf("start with an hour to appear: %v", err)
+	}
+}
+
+func TestSnapshotCopiesTheDatabaseWhenItChanged(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.CreateOrg("acme"); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "copy.db")
+	if wrote, err := store.Snapshot(out, false); err != nil || !wrote {
+		t.Fatalf("first snapshot: %v %v", wrote, err)
+	}
+	if wrote, _ := store.Snapshot(out, false); wrote {
+		t.Fatal("snapshot with nothing changed")
+	}
+	copyStore, err := OpenStore(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyStore.Close()
+	if !copyStore.HasOrg("acme") {
+		t.Fatal("the copy lost the org")
 	}
 }

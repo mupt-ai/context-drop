@@ -278,12 +278,6 @@ func (c Client) ReportSent(ctx context.Context, report SentReport) error {
 	return c.call(ctx, "messages", report, nil)
 }
 
-// SlackRead pulls messages from a conversation on the org's Slack.
-func (c Client) SlackRead(ctx context.Context, req SlackReadRequest) (SlackReadResult, error) {
-	var out SlackReadResult
-	return out, c.call(ctx, "slack/read", req, &out)
-}
-
 // Ask has a copy of one agent answer a question, without interrupting it. An answer can take
 // minutes to answer, so it waits as long as Post.
 func (c Client) Ask(ctx context.Context, req AskRequest) (AskResult, error) {

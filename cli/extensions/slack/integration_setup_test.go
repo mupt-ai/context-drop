@@ -1,4 +1,4 @@
-package orgserver
+package slack_test
 
 import (
 	"context"
@@ -65,7 +65,7 @@ func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 		t.Fatalf("update %v", upd)
 	}
 	m := upd[0]["manifest"].(string)
-	for _, want := range []string{`"name":"Their App"`, "files:read", "chat:write", "reaction_added", "message.im", o.srv.URL + "/v1/slack/events/acme"} {
+	for _, want := range []string{`"name":"Their App"`, "files:read", "chat:write", "reaction_added", "message.im", o.Srv.URL + "/v1/slack/events/acme"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("manifest lacks %s: %s", want, m)
 		}
@@ -77,7 +77,7 @@ func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {
 		t.Fatalf("setup returned %+v", made)
 	}
 	u, _ := url.Parse(made.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install callback %d: %s", code, page)
 	}
 	if got := fs.auths("oauth.v2.access"); len(got) != 1 || got[0] != "Basic "+base64.StdEncoding.EncodeToString([]byte("their-cid:their-csecret")) {
@@ -172,7 +172,7 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 		t.Fatal(err)
 	}
 	u, _ := url.Parse(first.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install callback %d: %s", code, page)
 	}
 	var st slack.Status
@@ -205,7 +205,7 @@ func TestAnInstalledAppDeletedInSlackIsUninstalledAndSetupSeesItAtOnce(t *testin
 	}
 	// Installing the new app brings back who may reach agents, which the deleted app's install held.
 	u, _ = url.Parse(second.InstallURL)
-	if code, page := get(t, o.srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
+	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 		t.Fatalf("install callback %d: %s", code, page)
 	}
 	if err := c.Post(ctx, "slack/status", struct{}{}, &st); err != nil || !st.Installed || !st.Restricted {
