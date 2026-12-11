@@ -214,7 +214,7 @@ func runHandover(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stdout, "org=%s imported=%v purged=%v\n", org, imported, purge)
+		fmt.Fprintf(os.Stdout, "org=%s imported=%v purged=%v\n", org, imported, purge && imported)
 		return nil
 	}
 	res, err := store.TakeOverAll(ctx, coreDB, legacyKey, purge)

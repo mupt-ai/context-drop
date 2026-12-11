@@ -910,3 +910,139 @@ func TestStateHandoverFromCoreDBWithNoReconnect(t *testing.T) {
 		t.Fatalf("beta delivery = %+v", got)
 	}
 }
+
+func TestHandoverPurgeNeverDropsUncopiedState(t *testing.T) {
+	coreDB, err := db.Open(filepath.Join(t.TempDir(), "orgs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coreDB.Close()
+	if err := coreDB.Migrate(`
+		CREATE TABLE IF NOT EXISTS extension_state (name TEXT NOT NULL, org TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (name, org));
+		CREATE TABLE IF NOT EXISTS extension_keys (name TEXT NOT NULL, key TEXT NOT NULL, org TEXT NOT NULL, PRIMARY KEY (name, key));
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyKey := "old-core-token-key"
+	newKey := "new-linear-extension-key"
+	legacySealer := NewSealer(legacyKey)
+	seedCore := func(org, linearOrg, rawTok string) {
+		t.Helper()
+		sealed, err := legacySealer.Seal(rawTok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(state{
+			Installs: []Install{{Org: org, LinearOrg: linearOrg, TokenSealed: sealed}},
+			Routes:   []Route{{Org: org, IssueID: "iss-" + org, Identifier: "ENG-1", Agents: []string{"laptop/cc-1"}, At: time.Now().UTC()}},
+		})
+		if _, err := coreDB.Exec(`INSERT INTO extension_state VALUES (?, ?, ?)`, Name, org, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := coreDB.Exec(`INSERT INTO extension_keys VALUES (?, ?, ?)`, Name, linearOrg, org); err != nil {
+			t.Fatal(err)
+		}
+	}
+	coreCount := func(org string) int {
+		t.Helper()
+		var n int
+		if err := coreDB.QueryRow(`SELECT count(*) FROM extension_state WHERE name = ? AND org = ?`, Name, org).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	seedCore("acme", "lin-acme", "tok-acme")
+	seedCore("beta", "lin-beta", "tok-beta")
+	seedCore("gamma", "lin-gamma", "tok-gamma")
+
+	ownStore := openTestStore(t, newKey)
+	ctx := context.Background()
+
+	// Pre-existing non-handed-over row (e.g. empty row created by Store.Update with handed_over_at=0).
+	if err := ownStore.Update(ctx, "acme", func(*state) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	// PurgeCoreOrg must refuse to delete core rows for an org that was never handed over.
+	if err := ownStore.PurgeCoreOrg(ctx, coreDB, "acme"); err == nil {
+		t.Fatal("PurgeCoreOrg succeeded for org with non-handed-over row in linear_state")
+	}
+	if coreCount("acme") != 1 {
+		t.Fatal("PurgeCoreOrg deleted core state for non-handed-over org acme")
+	}
+
+	// TakeOverOrg with purge=true must not purge core when ImportOrgFromCore skipped the org.
+	imported, err := ownStore.TakeOverOrg(ctx, coreDB, legacyKey, "acme", true)
+	if err != nil || imported {
+		t.Fatalf("TakeOverOrg(acme) = %v, %v; want false, nil", imported, err)
+	}
+	if coreCount("acme") != 1 {
+		t.Fatal("TakeOverOrg purged uncopied core state for acme")
+	}
+
+	// Pre-import gamma without purge, then run TakeOverAll with purge=true:
+	// - acme (pre-existing, not handed over): skipped, MUST NOT be purged.
+	// - gamma (already imported earlier, skipped now): skipped, MUST NOT be purged by TakeOverAll.
+	// - beta (newly imported now): imported AND purged.
+	if ok, err := ownStore.ImportOrgFromCore(ctx, coreDB, legacyKey, "gamma"); err != nil || !ok {
+		t.Fatalf("ImportOrgFromCore(gamma) = %v, %v", ok, err)
+	}
+	res, err := ownStore.TakeOverAll(ctx, coreDB, legacyKey, true)
+	if err != nil {
+		t.Fatalf("TakeOverAll: %v", err)
+	}
+	if !slices.Equal(res.Imported, []string{"beta"}) {
+		t.Fatalf("TakeOverAll Imported = %v, want [beta]", res.Imported)
+	}
+	if !slices.Equal(res.Skipped, []string{"acme", "gamma"}) {
+		t.Fatalf("TakeOverAll Skipped = %v, want [acme gamma]", res.Skipped)
+	}
+	if !slices.Equal(res.Purged, []string{"beta"}) {
+		t.Fatalf("TakeOverAll Purged = %v, want [beta]", res.Purged)
+	}
+	if coreCount("acme") != 1 {
+		t.Fatal("TakeOverAll purged uncopied core state for acme")
+	}
+	if coreCount("gamma") != 1 {
+		t.Fatal("TakeOverAll purged skipped org gamma")
+	}
+	if coreCount("beta") != 0 {
+		t.Fatal("TakeOverAll did not purge newly imported org beta")
+	}
+
+	// Explicit PurgeCoreOrg still succeeds for gamma because gamma was handed over.
+	if err := ownStore.PurgeCoreOrg(ctx, coreDB, "gamma"); err != nil {
+		t.Fatalf("PurgeCoreOrg(gamma) failed after verified handover: %v", err)
+	}
+	if coreCount("gamma") != 0 {
+		t.Fatal("PurgeCoreOrg did not remove gamma from core DB")
+	}
+
+	// Concurrent ImportOrgFromCore calls on the same org must report imported=true at most once.
+	seedCore("raceorg", "lin-race", "tok-race")
+	var wg sync.WaitGroup
+	var trueCount int
+	var mu sync.Mutex
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := ownStore.ImportOrgFromCore(ctx, coreDB, legacyKey, "raceorg")
+			if err != nil {
+				t.Errorf("concurrent ImportOrgFromCore: %v", err)
+				return
+			}
+			if ok {
+				mu.Lock()
+				trueCount++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if trueCount != 1 {
+		t.Fatalf("concurrent ImportOrgFromCore reported imported=true %d times, want 1", trueCount)
+	}
+}

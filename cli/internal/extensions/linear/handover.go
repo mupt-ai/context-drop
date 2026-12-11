@@ -73,7 +73,22 @@ func (s *Store) ImportOrgFromCore(ctx context.Context, coreDB *db.DB, legacyKey,
 		return false, err
 	}
 
+	var inserted bool
 	err = s.db.InTx(ctx, func(tx *db.Tx) error {
+		res, err := tx.Exec(
+			`INSERT INTO linear_state (org, data, handed_over_at) VALUES (?, ?, ?) ON CONFLICT (org) DO NOTHING`,
+			org, string(encoded), now.UnixMilli(),
+		)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
 		for _, in := range st.Installs {
 			if in.LinearOrg == "" {
 				continue
@@ -89,16 +104,13 @@ func (s *Store) ImportOrgFromCore(ctx context.Context, coreDB *db.DB, legacyKey,
 				return fmt.Errorf("workspace %s: %w", in.LinearOrg, extensions.ErrTaken)
 			}
 		}
-		_, err := tx.Exec(
-			`INSERT INTO linear_state (org, data, handed_over_at) VALUES (?, ?, ?) ON CONFLICT (org) DO NOTHING`,
-			org, string(encoded), now.UnixMilli(),
-		)
-		return err
+		inserted = true
+		return nil
 	})
 	if err != nil {
 		return false, fmt.Errorf("write handed-over linear state for %s: %w", org, err)
 	}
-	return true, nil
+	return inserted, nil
 }
 
 // ImportAllFromCore imports every org present in coreDB's extension_state for "linear" into this store.
@@ -140,17 +152,18 @@ func (s *Store) ImportAllFromCore(ctx context.Context, coreDB *db.DB, legacyKey 
 }
 
 // PurgeCoreOrg removes org's legacy Linear rows from coreDB after verifying that this store
-// already holds org's state. It refuses to delete core state unless this store owns the org.
+// already holds handed-over state for org. It refuses to delete core state unless this store
+// received the org via handover.
 func (s *Store) PurgeCoreOrg(ctx context.Context, coreDB *db.DB, org string) error {
 	if coreDB == nil {
 		return errors.New("nil core database")
 	}
-	has, err := s.HasOrgRow(org)
+	handedOver, err := s.IsHandedOver(org)
 	if err != nil {
 		return err
 	}
-	if !has {
-		return fmt.Errorf("refusing to remove core linear state for %s: not present in linear store", org)
+	if !handedOver {
+		return fmt.Errorf("refusing to remove core linear state for %s: not handed over to linear store", org)
 	}
 	return coreDB.InTx(ctx, func(tx *db.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM extension_state WHERE name = ? AND org = ?`, Name, org); err != nil {
@@ -164,28 +177,22 @@ func (s *Store) PurgeCoreOrg(ctx context.Context, coreDB *db.DB, org string) err
 }
 
 // TakeOverOrg imports org from coreDB into this store and, when purgeCore is true, removes
-// the legacy rows from coreDB once the extension's store has durably committed the org's state.
+// the legacy rows from coreDB only if this call actually imported org's state.
 func (s *Store) TakeOverOrg(ctx context.Context, coreDB *db.DB, legacyKey, org string, purgeCore bool) (bool, error) {
 	imported, err := s.ImportOrgFromCore(ctx, coreDB, legacyKey, org)
 	if err != nil {
 		return false, err
 	}
-	if purgeCore {
-		has, err := s.HasOrgRow(org)
-		if err != nil {
+	if purgeCore && imported {
+		if err := s.PurgeCoreOrg(ctx, coreDB, org); err != nil {
 			return imported, err
-		}
-		if has {
-			if err := s.PurgeCoreOrg(ctx, coreDB, org); err != nil {
-				return imported, err
-			}
 		}
 	}
 	return imported, nil
 }
 
-// TakeOverAll imports every org from coreDB and, when purgeCore is true, purges their legacy
-// coreDB rows after every org is durably stored in this store.
+// TakeOverAll imports every org from coreDB and, when purgeCore is true, purges legacy
+// coreDB rows only for orgs actually imported by this call.
 func (s *Store) TakeOverAll(ctx context.Context, coreDB *db.DB, legacyKey string, purgeCore bool) (HandoverResult, error) {
 	res, err := s.ImportAllFromCore(ctx, coreDB, legacyKey)
 	if err != nil {
@@ -194,8 +201,7 @@ func (s *Store) TakeOverAll(ctx context.Context, coreDB *db.DB, legacyKey string
 	if !purgeCore {
 		return res, nil
 	}
-	orgs := append(slices.Clone(res.Imported), res.Skipped...)
-	for _, org := range orgs {
+	for _, org := range res.Imported {
 		if err := s.PurgeCoreOrg(ctx, coreDB, org); err != nil {
 			return res, err
 		}
