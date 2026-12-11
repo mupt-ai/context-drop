@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 

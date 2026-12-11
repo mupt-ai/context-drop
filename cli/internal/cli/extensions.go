@@ -7,10 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"contextdrop.dev/context-drop/extensions/github"
+	"contextdrop.dev/context-drop/extensions/linear"
+	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/github"
-	"contextdrop.dev/context-drop/internal/extensions/linear"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )

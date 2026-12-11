@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )

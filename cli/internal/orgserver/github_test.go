@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions/github"
+	"contextdrop.dev/context-drop/extensions/github"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -99,7 +99,7 @@ func TestGitHubModWriteBoundary(t *testing.T) {
 		t.Skip("needs Deno")
 	}
 	p := &persistent.Ext{}
-	gh := &github.Ext{AgentScope: p.GitHubScope}
+	gh := &github.Ext{}
 	l := newLab(t, p, gh)
 	l.runMods()
 	laptop := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg).Client

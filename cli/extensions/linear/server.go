@@ -23,6 +23,33 @@ import (
 // Name is the extension's name and the capability a mod needs to use it.
 const Name = "linear"
 
+func init() {
+	extension.Register(Name, Build)
+}
+
+// Build constructs the in-process Linear extension from environment configuration.
+func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, error) {
+	clientID := strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_CLIENT_ID"))
+	clientSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_CLIENT_SECRET"))
+	webhookSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_WEBHOOK_SECRET"))
+	if !cfg.HasTokenKey {
+		if clientID != "" {
+			return nil, errors.New("linear needs CONTEXT_DROP_TOKEN_KEY to store tokens")
+		}
+		return nil, nil
+	}
+	if clientID != "" && (clientSecret == "" || webhookSecret == "") {
+		return nil, errors.New("a Linear app needs CONTEXT_DROP_LINEAR_CLIENT_SECRET and CONTEXT_DROP_LINEAR_WEBHOOK_SECRET with CONTEXT_DROP_LINEAR_CLIENT_ID")
+	}
+	return &Ext{
+		ClientID:      clientID,
+		ClientSecret:  clientSecret,
+		WebhookSecret: webhookSecret,
+		API:           strings.TrimRight(strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_API_URL")), "/"),
+		TokenURL:      strings.TrimRight(strings.TrimSpace(cfg.Env("CONTEXT_DROP_LINEAR_TOKEN_URL")), "/"),
+	}, nil
+}
+
 // Prefix starts every Linear send target: "linear:ENG-123".
 const Prefix = "linear:"
 
@@ -806,7 +833,7 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	if !ok {
 		// With the server's Linear app, an owner connects it from the dashboard; without one, the CLI
 		// asks for an API key.
-		return extension.Summary{Title: "Linear", Setup: "cdrop linear install", Connect: e.oauth()}
+		return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Setup: "cdrop linear install", Connect: e.oauth()}
 	}
 	detail := in.Name
 	if in.UserName != "" {
@@ -816,5 +843,5 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	if in.UserName != "" {
 		facts = append(facts, extension.Fact{Label: "Comments As", Value: in.UserName})
 	}
-	return extension.Summary{Title: "Linear", Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
+	return extension.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
 }

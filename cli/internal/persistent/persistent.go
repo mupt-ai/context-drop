@@ -29,7 +29,6 @@ import (
 
 	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -42,7 +41,6 @@ func Machine(name string) string { return pool.AgentPrefix + name }
 
 // Ext runs the persistent agents of every org.
 type Ext struct {
-	GitHub *github.Ext
 	// Default is the model for persistent agents whose org brings no key of its own, and Key its key. Without a
 	// key, every org brings its own.
 	Default Model
@@ -314,7 +312,7 @@ func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
 // or someone invited its own bot to, the conversations people reached it in, and DMs with the people it may
 // message, and posts in the thread under a message its own bot overheard.
 func (e *Ext) MayReach(org, machine string, r extension.Reach) error {
-	if !e.ready || !pool.IsAgentMachine(machine) || r.Kind != "slack" {
+	if !e.ready || !pool.IsAgentMachine(machine) || r.Kind == "" {
 		return nil
 	}
 	name := strings.TrimPrefix(machine, pool.AgentPrefix)
@@ -322,9 +320,13 @@ func (e *Ext) MayReach(org, machine string, r extension.Reach) error {
 	if err != nil {
 		return fmt.Errorf("%s is not a persistent agent here", name)
 	}
-	tool := "message_slack"
-	if r.Read {
-		tool = "read_slack"
+	tool := r.Tool
+	if tool == "" {
+		if r.Read {
+			tool = "read_" + r.Kind
+		} else {
+			tool = "message_" + r.Kind
+		}
 	}
 	switch {
 	case !e.agentHas(context.Background(), org, c, tool):
@@ -340,9 +342,9 @@ func (e *Ext) MayReach(org, machine string, r extension.Reach) error {
 	case r.User != "" && r.UserMachine != "" && c.Owner != "" && e.host.Owns(org, c.Owner, r.UserMachine):
 		return nil
 	case r.User != "":
-		return fmt.Errorf("%s messages only %s directly, and Slack user %s is not them", name, firstOf(c.OwnerName, "the person it works for"), r.User)
+		return fmt.Errorf("%s messages only %s directly, and user %s is not them", name, firstOf(c.OwnerName, "the person it works for"), r.User)
 	}
-	return fmt.Errorf("%s was not given Slack channel %s: it posts and reads only in the channels it was given or its bot was invited to, and where people messaged it", name, r.Channel)
+	return fmt.Errorf("%s was not given channel %s: it posts and reads only in the channels it was given or its bot was invited to, and where people messaged it", name, r.Channel)
 }
 
 // Run implements extension.Background: it runs every persistent agent of every org, on whichever server gets to
@@ -512,7 +514,7 @@ type List struct {
 func (e *Ext) status(org string, c persistent) Status {
 	out := Status{Name: c.Name, Agent: c.id(org), ByName: c.Session == "", Personal: c.Personal, Owner: c.OwnerName, Model: c.Model,
 		OwnKey: c.KeySealed != "", Machines: c.Machines, People: c.People, Channels: c.ChannelNames, Repos: c.Repos, Tools: e.availableTools(org, c),
-		Denied: c.deniedTools(), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
+		Denied: e.deniedTools(context.Background(), org, c), Prompt: c.Prompt, Front: c.Front, Sandbox: c.Sandbox, OwnE2B: c.E2BSealed != "",
 		Waiting: len(c.Pending), By: c.By, At: c.At}
 	if out.Machines == nil {
 		out.Machines = []string{All}

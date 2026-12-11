@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extensions/slack"
 )
 
 // An owner gives the org's own Slack app, and an agent's bot, a new icon from the console: the picture goes

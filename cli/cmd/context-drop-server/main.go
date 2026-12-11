@@ -16,14 +16,14 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/llm"
-
+	"contextdrop.dev/context-drop/extension"
+	_ "contextdrop.dev/context-drop/extensions/github"
+	_ "contextdrop.dev/context-drop/extensions/linear"
+	_ "contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/api"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions/github"
-	"contextdrop.dev/context-drop/internal/extensions/linear"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/internal/llm"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
@@ -376,49 +376,29 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 			return err
 		}
 	}
-	app := github.App{Slug: cfg.GitHubSlug, ClientID: cfg.GitHubAppClientID, ClientSecret: cfg.GitHubAppClientSecret, PrivateKey: cfg.GitHubPrivateKey}
-	if err := app.Validate(); err != nil {
+	if key != "" {
+		st.SetSealKey(key)
+	}
+	var model extension.Model
+	if s.Model != nil {
+		model = s.Model
+	}
+	built, err := extension.BuildAll(ctx, extension.BuildContext{
+		Getenv:      os.Getenv,
+		Log:         slog.Default(),
+		Model:       model,
+		HasTokenKey: key != "",
+	})
+	if err != nil {
 		return nil, stopMods, err
 	}
 	if key == "" {
-		if app.Slug != "" {
-			return nil, stopMods, fmt.Errorf("the GitHub App needs CONTEXT_DROP_TOKEN_KEY")
-		}
-		if cfg.SlackClientID != "" || cfg.LinearClientID != "" {
-			return nil, stopMods, fmt.Errorf("the Slack and Linear apps need CONTEXT_DROP_TOKEN_KEY to store tokens")
-		}
-		slog.Info("slack and linear are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
+		slog.Info("extensions that seal tokens are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
 		return s, stopMods, nil
 	}
-	st.SetSealKey(key)
-	if cfg.LinearClientID != "" && (cfg.LinearClientSecret == "" || cfg.LinearWebhookSecret == "") {
-		return nil, stopMods, fmt.Errorf("a Linear app needs CONTEXT_DROP_LINEAR_CLIENT_SECRET and CONTEXT_DROP_LINEAR_WEBHOOK_SECRET with CONTEXT_DROP_LINEAR_CLIENT_ID")
-	}
-	s.Extensions = append(s.Extensions, &linear.Ext{
-		ClientID:      cfg.LinearClientID,
-		ClientSecret:  cfg.LinearClientSecret,
-		WebhookSecret: cfg.LinearWebhookSecret,
-		API:           cfg.LinearAPIURL,
-		TokenURL:      cfg.LinearTokenURL,
-	})
-	if cfg.SlackClientID != "" && (cfg.SlackClientSecret == "" || cfg.SlackSigningSecret == "") {
-		return nil, stopMods, fmt.Errorf("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
-	}
-	// Orgs make their own Slack apps with `slack setup`; the client ID, if set, is a shared app as well.
-	s.Extensions = append(s.Extensions, &slack.Ext{
-		ClientID:       cfg.SlackClientID,
-		ClientSecret:   cfg.SlackClientSecret,
-		SigningSecret:  cfg.SlackSigningSecret,
-		API:            cfg.SlackAPIURL,
-		Classify:       slack.NewClassifier(s.Model),
-		Relevant:       slack.NewRelevance(s.Model),
-		ManagedInstall: os.Getenv("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1",
-	})
+	s.Extensions = append(s.Extensions, built...)
 	s.Loopback = loopback(cfg.Addr)
-	p := newAgents(cfg)
-	gh := &github.Ext{App: app, AgentScope: p.GitHubScope}
-	p.GitHub = gh
-	s.Extensions = append(s.Extensions, gh, p)
+	s.Extensions = append(s.Extensions, newAgents(cfg))
 	return s, stopMods, nil
 }
 

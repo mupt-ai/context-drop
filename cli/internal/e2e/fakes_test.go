@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions/linear"
+	"contextdrop.dev/context-drop/extensions/linear"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 

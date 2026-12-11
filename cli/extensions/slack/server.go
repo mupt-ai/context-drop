@@ -28,6 +28,35 @@ import (
 // Name is the extension's name and the capability a mod needs to use it.
 const Name = "slack"
 
+func init() {
+	extension.Register(Name, Build)
+}
+
+// Build constructs the in-process Slack extension from environment configuration.
+func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, error) {
+	clientID := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_CLIENT_ID"))
+	clientSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_CLIENT_SECRET"))
+	signingSecret := strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_SIGNING_SECRET"))
+	if !cfg.HasTokenKey {
+		if clientID != "" {
+			return nil, errors.New("slack needs CONTEXT_DROP_TOKEN_KEY to store tokens")
+		}
+		return nil, nil
+	}
+	if clientID != "" && (clientSecret == "" || signingSecret == "") {
+		return nil, errors.New("slack needs CONTEXT_DROP_SLACK_CLIENT_SECRET and CONTEXT_DROP_SLACK_SIGNING_SECRET with CONTEXT_DROP_SLACK_CLIENT_ID")
+	}
+	return &Ext{
+		ClientID:       clientID,
+		ClientSecret:   clientSecret,
+		SigningSecret:  signingSecret,
+		API:            strings.TrimRight(strings.TrimSpace(cfg.Env("CONTEXT_DROP_SLACK_API_URL")), "/"),
+		Classify:       NewClassifier(cfg.Model),
+		Relevant:       NewRelevance(cfg.Model),
+		ManagedInstall: cfg.Env("CONTEXT_DROP_SLACK_MANAGED_INSTALL") == "1",
+	}, nil
+}
+
 // Ext is the server's Slack extension. Each org has a Slack app of its own, which `slack setup` makes
 // from a configuration token: it is the org's, with the name it chose, and each agent's bot is made with
 // the same token. A server may still hold a shared app (ClientID, ClientSecret, SigningSecret) for orgs
@@ -738,7 +767,11 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 
 // reachOf is a conversation as an extension that limits where machines reach is told of it.
 func (e *Ext) reachOf(org string, conv conversation, read bool) extension.Reach {
-	r := extension.Reach{Kind: Name, Channel: conv.channel, User: conv.user, Read: read}
+	tool := "message_slack"
+	if read {
+		tool = "read_slack"
+	}
+	r := extension.Reach{Kind: Name, Tool: tool, Channel: conv.channel, User: conv.user, Read: read}
 	if m, ok := e.Member(org, conv.user); ok && conv.user != "" {
 		r.UserMachine = m.AddedBy
 	}
@@ -1666,7 +1699,7 @@ func frontText(m Member, opened, note string, ev event) string {
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
 func (e *Ext) Summary(ctx context.Context, org string) extension.Summary {
-	out := extension.Summary{Title: "Slack"}
+	out := extension.Summary{Title: "Slack", Icon: "slack", Docs: "slack", FrontPicker: true}
 	gone := e.forgetGoneApp(ctx, org, false)
 	st, err := e.get(org)
 	if err != nil {
@@ -1680,6 +1713,9 @@ func (e *Ext) Summary(ctx context.Context, org string) extension.Summary {
 	app := "" // the app the workspace has, as the dashboard names it
 	// An owner installs the org's app from the dashboard, as `slack install` does.
 	out.Connect = e.canInstall(org)
+	if out.Connect && (werr == nil || st.App != nil) {
+		out.ConnectLabel = "Install App"
+	}
 	switch {
 	case werr != nil && !errors.Is(werr, ErrNotInstalled):
 		// Installed, but the token can't be read: agents can't reach Slack, and installing again won't

@@ -261,7 +261,7 @@ func (s *Server) registerExtensions(mux *http.ServeMux) {
 			s.log.Error("extension is off", "extension", e.Name(), "err", err)
 			continue
 		}
-		b := s.wrapInProcess(mux, e)
+		b := extension.NewLocalBinding(e, nil)
 		if err := reg.Register("", b); err != nil {
 			s.log.Error("extension manifest invalid", "extension", e.Name(), "err", err)
 		}

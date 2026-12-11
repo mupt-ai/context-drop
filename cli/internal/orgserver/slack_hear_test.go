@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -283,9 +283,9 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	}
 	// A channel its bot is not in, it was not given: posting there and reading it are refused.
 	ask("E10", "post in C0000OTH: hello", 10)
-	toolSaid("posting where the bot is not refused", "message_slack", "was not given Slack channel C0000OTH")
+	toolSaid("posting where the bot is not refused", "message_slack", "was not given channel C0000OTH")
 	ask("E11", "read C0000OTH", 11)
-	toolSaid("reading where the bot is not refused", "read_slack", "was not given Slack channel C0000OTH")
+	toolSaid("reading where the bot is not refused", "read_slack", "was not given channel C0000OTH")
 	if len(o.posts()) != 3 || len(o.slack.called("conversations.history")) != 1 {
 		t.Fatalf("it posted %v and read %d times, want nothing in C0000OTH", o.posts(), len(o.slack.called("conversations.history")))
 	}

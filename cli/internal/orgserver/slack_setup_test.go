@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extensions/slack"
 )
 
 // No org installs the server's shared app new; one that has it keeps it until it runs setup.

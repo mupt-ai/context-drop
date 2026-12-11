@@ -252,6 +252,7 @@ func linearToolSpecs() []extension.ToolSpec {
 		},
 		{
 			Name:        "message_linear",
+			Label:       "Comment",
 			Description: "Comment on a Linear issue, if the org connected Linear. Later comments on it come back to you.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",
@@ -266,6 +267,7 @@ func linearToolSpecs() []extension.ToolSpec {
 		},
 		{
 			Name:        "read_linear",
+			Label:       "Read",
 			Description: "Read a Linear issue and its latest comments, oldest first, if the org connected Linear.",
 			InputSchema: mustSchema(map[string]any{
 				"type":     "object",

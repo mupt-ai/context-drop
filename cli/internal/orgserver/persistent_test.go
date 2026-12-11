@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -635,7 +635,7 @@ func TestAPersistentAgentPostsOnlyInTheChannelsItWasGiven(t *testing.T) {
 		}
 	}
 	send("post in C0000DEP: the deploy is out")
-	if got := said(t, o.c, front, "tool message_slack:"); !strings.Contains(got, "refused") || !strings.Contains(got, "was not given Slack channel C0000DEP") {
+	if got := said(t, o.c, front, "tool message_slack:"); !strings.Contains(got, "refused") || !strings.Contains(got, "was not given channel C0000DEP") {
 		t.Fatalf("posting in a channel it was not given said %q, want it refused", got)
 	}
 	if len(o.posts()) != 0 {

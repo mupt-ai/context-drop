@@ -239,10 +239,7 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 	return out.Token, nil
 }
 
-type Clone struct {
-	Repos []string `json:"repos"`
-	Token string   `json:"token"`
-}
+type Clone = extension.RepoClone
 
 func (e *Ext) Clone(ctx context.Context, org, agent string, scope []string) ([]Clone, error) {
 	i, err := e.load(org)

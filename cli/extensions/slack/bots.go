@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -488,7 +487,7 @@ func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, 
 // or a persistent agent, by its name, as the one that has the name now.
 func (e *Ext) agentID(ctx context.Context, c extension.Caller, a, persistentName string) (string, error) {
 	if persistentName = strings.TrimSpace(persistentName); persistentName != "" {
-		a = persistent.Machine(persistentName)
+		a = pool.AgentPrefix + persistentName
 	}
 	a = strings.TrimSpace(a)
 	if a == "" {

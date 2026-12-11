@@ -248,6 +248,8 @@ type Limiter interface {
 type Reach struct {
 	// Kind is the extension's name.
 	Kind string
+	// Tool is the persistent-agent tool name being checked (e.g. "message_slack" or "read_slack").
+	Tool string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
 	// UserMachine is the machine that person linked their account from, which says who they are in the
 	// org; empty when they never linked one.
@@ -259,6 +261,32 @@ type Reach struct {
 	Overheard bool
 	// Member is set when the machine's agent's own bot is a member of the channel.
 	Member bool
+}
+
+// RepoClone is a scoped repository clone credential minted for a persistent agent's sandbox.
+type RepoClone struct {
+	Repos []string `json:"repos"`
+	Token string   `json:"token"`
+}
+
+// RepoProvider is an extension that provides repository-scoped git access and read-only clone
+// credentials for persistent agents.
+type RepoProvider interface {
+	// Connected reports whether org currently has a repository connection (and whether it supports clones).
+	Connected(org string) (connected, supportsClone bool)
+	// Clone mints read-only clone credentials for agent over the granted repository scope.
+	Clone(ctx context.Context, org, agent string, scope []string) ([]RepoClone, error)
+	// ForgetAgent invalidates cached repository credentials for agent in org.
+	ForgetAgent(org, agent string)
+	// NormalizeRepo validates and normalizes a repository identifier (such as "owner/repo").
+	NormalizeRepo(raw string) (string, error)
+}
+
+// RepoScoper is an extension that enforces per-agent repository grants and tool access policies
+// when a RepoProvider handles a call on behalf of a persistent agent.
+type RepoScoper interface {
+	// AgentRepoScope returns the repositories agent (on machine/host) is allowed to access for tool.
+	AgentRepoScope(org, machine, host, directTool string) ([]string, error)
 }
 
 // ToolCaller is who calls the org's tools (list_agents, read_agent, ask_agent, send_to_agent,
@@ -287,23 +315,32 @@ type Summary struct {
 	// Name is the extension's name, which the server fills in.
 	Name      string `json:"name"`
 	Title     string `json:"title"`
+	Icon      string `json:"icon,omitempty"`
+	Docs      string `json:"docs,omitempty"`
 	Connected bool   `json:"connected"`
 	Detail    string `json:"detail,omitempty"`
 	// Setup is the command that finishes connecting it, when something is left to do.
 	Setup string `json:"setup,omitempty"`
 	// Connect is set when an owner can do what Setup does from the dashboard instead (see Connecter).
-	Connect  bool   `json:"connect,omitempty"`
-	Link     string `json:"link,omitempty"`
-	LinkText string `json:"link_text,omitempty"`
+	Connect      bool   `json:"connect,omitempty"`
+	ConnectLabel string `json:"connect_label,omitempty"`
+	Link         string `json:"link,omitempty"`
+	LinkText     string `json:"link_text,omitempty"`
 	// IconApp is the org's own app, whose icon an owner changes from the dashboard (see Iconer).
 	IconApp string `json:"icon_app,omitempty"`
 	// SetupNote says in a sentence what Setup is for, when Connected alone doesn't.
 	SetupNote string `json:"setup_note,omitempty"`
 	// Form is what an owner fills in on the dashboard to do what Setup does (see Former), with FormNote
 	// saying where what it asks for comes from and FormLink the page that is.
-	Form     []Field `json:"form,omitempty"`
-	FormNote string  `json:"form_note,omitempty"`
-	FormLink string  `json:"form_link,omitempty"`
+	Form          []Field `json:"form,omitempty"`
+	FormTitle     string  `json:"form_title,omitempty"`
+	FormNote      string  `json:"form_note,omitempty"`
+	FormLink      string  `json:"form_link,omitempty"`
+	FormRefreshes bool    `json:"form_refreshes,omitempty"`
+	// ReposEndpoint is an optional console API path (relative to /api/) listing connected repositories.
+	ReposEndpoint string `json:"repos_endpoint,omitempty"`
+	// FrontPicker tells the console to show the org front-agent picker on this integration's page.
+	FrontPicker bool `json:"front_picker,omitempty"`
 	// Facts are what the dashboard lists about a connection that is on, such as its workspace; Since
 	// and By are when it was connected and by whom, a person or a machine.
 	Facts []Fact    `json:"facts,omitempty"`
@@ -482,6 +519,12 @@ type Host interface {
 	RemoveApp(ctx context.Context, kind, org, agent, name string) error
 	RemoveApps(ctx context.Context, org, agent string) error
 	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
+	// Repository provider & scoping hooks (implemented generically across registered RepoProvider/RepoScoper extensions).
+	AgentRepoScope(org, machine, host, directTool string) ([]string, error)
+	RepoConnected(org string) (connected, supportsClone bool)
+	RepoClone(ctx context.Context, org, agent string, scope []string) ([]RepoClone, error)
+	ForgetRepoAgent(org, agent string)
+	NormalizeRepo(raw string) (string, error)
 	// Style is how the org's owners said agents write to people; empty when they haven't.
 	Style(org string) string
 	// HasOrg reports whether an org exists.

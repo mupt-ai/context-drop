@@ -71,7 +71,8 @@ func ExtensionManifest() extension.Manifest {
 				Safe:        true,
 			},
 			{
-				Name: "message_slack",
+				Name:  "message_slack",
+				Label: "Post",
 				Description: "Post a message on the org's Slack, as the org's app. This is the only way anyone on Slack hears from you: " +
 					"what you write outside a tool call is shown to no one. To answer a Slack message, use the channel and " +
 					"thread it came with. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
@@ -83,7 +84,8 @@ func ExtensionManifest() extension.Manifest {
 				Safe:        false,
 			},
 			{
-				Name: "read_slack",
+				Name:  "read_slack",
+				Label: "Read",
 				Description: "Read messages from the org's Slack, oldest first: a channel, a DM, or one thread. A channel " +
 					"message nobody addressed to you reaches you only where your own bot was invited (with none, where the org lets agents " +
 					"overhear: Slack's auto mode) and when it looked like your business; read the rest here when it matters. You read " +

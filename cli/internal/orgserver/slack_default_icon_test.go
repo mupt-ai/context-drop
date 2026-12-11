@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions/slack"
+	"contextdrop.dev/context-drop/extensions/slack"
 )
 
 // An app setup makes is named Drop unless the org names it, and starts with the Dari mark for its
 // picture, sent to Slack's apps.icon.set with the configuration token. An app the org keeps or brings, and
 // an agent's bot, keep the picture they have: setup gives none of them one.
 func TestSetupGivesTheAppItMakesTheDariMark(t *testing.T) {
-	mark, err := os.ReadFile("../extensions/slack/dari.png")
+	mark, err := os.ReadFile("../../extensions/slack/dari.png")
 	if err != nil {
 		t.Fatal(err)
 	}

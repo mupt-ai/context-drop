@@ -248,9 +248,8 @@ func (e *Ext) forgetSession(org string, c persistent) error {
 }
 
 // Tools are the core tools a persistent agent can do, by the names its model calls them.
-// Extension tools (such as Slack, Linear, or remote extensions) are added dynamically from the
-// org server's extension registry.
-var Tools = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "github_issue", "github_comment", "github_close_pr", "github_delete_branch", "github_rebase_pr", "github_rerun_failed_ci", "github_squash_merge_pr", "list_agents", "list_machines", "read_agent", "message_agent", "ask_agent",
+// Extension tools are added dynamically from the org server's extension registry.
+var Tools = []string{"list_agents", "list_machines", "read_agent", "message_agent", "ask_agent",
 	"start_agent", "stop_agent", "peek_pane", "send_keys", "list_sessions", "agent_messages", "message_app", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
 // sandboxTools are the tools that run on its computer, which a persistent agent without one does not have. They are
@@ -344,11 +343,38 @@ func (e *Ext) agentHas(ctx context.Context, org string, c persistent, tool strin
 	return slices.Contains(e.agentTools(ctx, org, c), tool)
 }
 
-// tools are the tools a persistent agent has: the ones not taken away, and those of a computer only with one.
+// agentPermits reports whether c's configured policy permits tool, independent of whether the owning
+// extension is currently connected in org.
+func (e *Ext) agentPermits(ctx context.Context, org string, c persistent, tool string) bool {
+	if c.has(tool) {
+		return true
+	}
+	if e == nil || e.host == nil {
+		return false
+	}
+	for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
+		if rt.Tool.Name != tool {
+			continue
+		}
+		if rt.Tool.RequiresRepos && len(c.Repos) == 0 {
+			return false
+		}
+		if slices.Contains(c.Denied, tool) {
+			return false
+		}
+		if rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, tool) {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// tools are the core tools a persistent agent has: the ones not taken away, and those of a computer only with one.
 func (c persistent) tools() []string {
 	out := []string{}
 	for _, t := range Tools {
-		if (len(c.Repos) == 0 && strings.HasPrefix(t, "github_")) || c.toolDenied(t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
+		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
 			continue
 		}
 		out = append(out, t)

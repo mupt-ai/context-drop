@@ -134,16 +134,16 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extension.Cal
 	}
 	scope := []string{"*"}
 	if pool.IsAgentMachine(machine) {
-		if e.AgentScope == nil {
-			fail(w, pool.Errorf("forbidden", "no GitHub repository grant"))
-			return
-		}
 		var err error
 		directTool := ""
 		if c.Mod == "" {
 			directTool = "github_" + tool
 		}
-		scope, err = e.AgentScope(c.Org, machine, c.OriginHost, directTool)
+		if e.AgentScope != nil {
+			scope, err = e.AgentScope(c.Org, machine, c.OriginHost, directTool)
+		} else {
+			scope, err = e.host.AgentRepoScope(c.Org, machine, c.OriginHost, directTool)
+		}
 		if err != nil {
 			fail(w, pool.Errorf("forbidden", "agent GitHub tool or repository grant unavailable"))
 			return
@@ -293,9 +293,26 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extension.
 	}
 	extension.WriteJSON(w, 200, map[string]string{"url": link})
 }
+
+// NormalizeRepo implements extension.RepoProvider.
+func (e *Ext) NormalizeRepo(raw string) (string, error) { return RepoName(raw) }
+
 func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	i, _ := e.load(org)
-	s := extension.Summary{Title: "GitHub", Connected: i.Account != "", Since: i.Since, By: i.By, Connect: e.App.Slug != "" && i.ID == 0, Setup: "cdrop github install"}
+	s := extension.Summary{
+		Title:         "GitHub",
+		Icon:          "github",
+		Docs:          "github",
+		Connected:     i.Account != "",
+		Since:         i.Since,
+		By:            i.By,
+		Connect:       e.App.Slug != "" && i.ID == 0,
+		ConnectLabel:  "Install GitHub App",
+		Setup:         "cdrop github install",
+		FormTitle:     "Use a Fine-Grained Token Instead",
+		FormRefreshes: true,
+		ReposEndpoint: "github/repos",
+	}
 	if !s.Connected {
 		s.Form = []extension.Field{{Name: "token", Label: "Fine-Grained Token", Secret: true, Hint: "github_pat_..."}}
 		s.FormLink = "https://github.com/settings/personal-access-tokens/new"

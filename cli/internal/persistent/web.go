@@ -47,11 +47,21 @@ type webList struct {
 	CanMakeOrgs bool `json:"can_make_orgs"`
 	// Tools are every tool an agent can be given, SandboxTools the ones that run on its computer, and
 	// Providers whose keys it can think with, each with the models offered for it.
-	Tools        []string      `json:"tools"`
-	SandboxTools []string      `json:"sandbox_tools"`
-	Providers    []webProvider `json:"providers"`
-	MaxPrompt    int           `json:"max_prompt"`
-	Agents       []webAgent    `json:"agents"`
+	Tools          []string      `json:"tools"`
+	ExtensionTools []webExtTool  `json:"extension_tools,omitempty"`
+	SandboxTools   []string      `json:"sandbox_tools"`
+	Providers      []webProvider `json:"providers"`
+	MaxPrompt      int           `json:"max_prompt"`
+	Agents         []webAgent    `json:"agents"`
+}
+
+type webExtTool struct {
+	Extension     string `json:"extension"`
+	Name          string `json:"name"`
+	Label         string `json:"label,omitempty"`
+	RequiresRepos bool   `json:"requires_repos,omitempty"`
+	DefaultDenied bool   `json:"default_denied,omitempty"`
+	Connected     bool   `json:"connected"`
 }
 
 // webProvider is a provider as the console offers it. One with no models is asked for a model's ID; Custom
@@ -142,8 +152,20 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extension.
 		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
+	extTools := e.host.ExtensionTools(r.Context(), c.Org, extension.AudiencePersistent)
+	webTools := make([]webExtTool, 0, len(extTools))
+	for _, rt := range extTools {
+		webTools = append(webTools, webExtTool{
+			Extension:     rt.Extension,
+			Name:          rt.Tool.Name,
+			Label:         rt.Tool.Label,
+			RequiresRepos: rt.Tool.RequiresRepos,
+			DefaultDenied: rt.Tool.DefaultDenied,
+			Connected:     rt.Connected,
+		})
+	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
-		Tools: e.allTools(r.Context(), c.Org), SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
+		Tools: e.allTools(r.Context(), c.Org), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: webProviders(e.linkOn()), MaxPrompt: MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a))
 	}

@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -240,6 +242,57 @@ func (h host) Places(ctx context.Context, kind, org string, names []string) ([]s
 		return nil, err
 	}
 	return src.Places(ctx, org, names)
+}
+
+func (h host) repoProvider() extension.RepoProvider {
+	for _, e := range h.s.Extensions {
+		if rp, ok := e.(extension.RepoProvider); ok {
+			return rp
+		}
+	}
+	return nil
+}
+
+func (h host) AgentRepoScope(org, machine, hostFP, directTool string) ([]string, error) {
+	for _, e := range h.s.Extensions {
+		if rs, ok := e.(extension.RepoScoper); ok {
+			return rs.AgentRepoScope(org, machine, hostFP, directTool)
+		}
+	}
+	return nil, pool.Errorf("forbidden", "no repository grant")
+}
+
+func (h host) RepoConnected(org string) (bool, bool) {
+	if rp := h.repoProvider(); rp != nil {
+		return rp.Connected(org)
+	}
+	return false, false
+}
+
+func (h host) RepoClone(ctx context.Context, org, agent string, scope []string) ([]extension.RepoClone, error) {
+	if rp := h.repoProvider(); rp != nil {
+		return rp.Clone(ctx, org, agent, scope)
+	}
+	return nil, nil
+}
+
+func (h host) ForgetRepoAgent(org, agent string) {
+	if rp := h.repoProvider(); rp != nil {
+		rp.ForgetAgent(org, agent)
+	}
+}
+
+var defaultRepoNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+func (h host) NormalizeRepo(raw string) (string, error) {
+	if rp := h.repoProvider(); rp != nil {
+		return rp.NormalizeRepo(raw)
+	}
+	n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), ".git"))
+	if !defaultRepoNameRE.MatchString(n) || strings.Contains(n, "..") {
+		return "", fmt.Errorf("use owner/repo, got %q", raw)
+	}
+	return n, nil
 }
 
 func (h host) ExtensionTools(ctx context.Context, org string, audience extension.ToolAudience) []extension.RegisteredTool {

@@ -11,9 +11,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/github"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -150,10 +149,6 @@ func TestPersistentAgentsAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *t
 		switch a.Name {
 		case "ops":
 			denied := []string{"bash"}
-			for _, write := range github.Writes {
-				denied = append(denied, "github_"+write)
-			}
-			slices.Sort(denied)
 			if a.Prompt != told || !slices.Equal(a.Denied, denied) || slices.Contains(a.Tools, "bash") || !slices.Equal(a.Channels, []string{"#deploys"}) {
 				t.Fatalf("ops after the console's change: prompt %q, denied %v, channels %v", a.Prompt, a.Denied, a.Channels)
 			}

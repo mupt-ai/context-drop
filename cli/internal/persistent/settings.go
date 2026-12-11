@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/extension"
-	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -128,7 +127,7 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 		default:
 			names := make([]string, 0, len(in.Repos))
 			for _, raw := range in.Repos {
-				n, err := github.RepoName(raw)
+				n, err := e.normalizeRepo(raw)
 				if err != nil {
 					return err
 				}
@@ -154,7 +153,7 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 	if unknown := e.checkTools(context.Background(), org, append(slices.Clone(in.Allow), in.Deny...)); len(unknown) > 0 {
 		return fmt.Errorf("no tool named %s (the tools are %s)", strings.Join(unknown, ", "), strings.Join(e.allTools(context.Background(), org), ", "))
 	}
-	c.applyToolChanges(in)
+	applyToolChanges(c, in, e.defaultDeniedTools(context.Background(), org))
 	if in.Prompt != nil {
 		p := strings.TrimSpace(*in.Prompt)
 		if n := utf8.RuneCountInString(p); n > MaxPrompt {
@@ -191,10 +190,10 @@ func (e *Ext) apply(org string, c *persistent, in Settings, fresh bool) error {
 	return nil
 }
 
-func (c *persistent) applyToolChanges(in Settings) {
+func applyToolChanges(c *persistent, in Settings, defDenied map[string]bool) {
 	c.EnabledWrites = slices.Clone(c.EnabledWrites)
 	for _, t := range in.Allow {
-		if githubWrite(t) && !slices.Contains(c.EnabledWrites, t) {
+		if defDenied[t] && !slices.Contains(c.EnabledWrites, t) {
 			c.EnabledWrites = append(c.EnabledWrites, t)
 		}
 	}
@@ -203,7 +202,7 @@ func (c *persistent) applyToolChanges(in Settings) {
 	c.Denied = slices.Clone(c.Denied)
 	c.Denied = slices.DeleteFunc(c.Denied, func(t string) bool { return slices.Contains(in.Allow, t) })
 	for _, t := range in.Deny {
-		if !githubWrite(t) && !slices.Contains(c.Denied, t) {
+		if !defDenied[t] && !slices.Contains(c.Denied, t) {
 			c.Denied = append(c.Denied, t)
 		}
 	}
@@ -492,6 +491,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 			draft.E2BSealed = cur.E2BSealed
 		}
 	}
+	defDenied := e.defaultDeniedTools(r.Context(), org)
 	// A computer taken away, or moved to another E2B account, is thrown away.
 	drop := false
 	err := e.update(org, cur.Name, func(ch *persistent) error {
@@ -506,7 +506,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		if in.Repos == nil {
 			draft.Repos = ch.Repos
 		}
-		ch.applyToolChanges(in)
+		applyToolChanges(ch, in, defDenied)
 		draft.Denied, draft.EnabledWrites = ch.Denied, ch.EnabledWrites
 		*ch = draft
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
@@ -518,8 +518,8 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		}
 		return nil
 	})
-	if err == nil && e.GitHub != nil && in.Repos != nil {
-		e.GitHub.ForgetAgent(org, cur.workerKey())
+	if err == nil && in.Repos != nil {
+		e.host.ForgetRepoAgent(org, cur.workerKey())
 	}
 	if err == nil && sealed != cur.KeySealed {
 		// Given another model, it is done with the Dari Link grant it had.

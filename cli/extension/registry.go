@@ -318,11 +318,6 @@ func (r *MemoryRegistry) ModTypes(org string) map[string]string {
 type LocalBinding struct {
 	ext      Extension
 	manifest Manifest
-	// MethodOverride, if set, handles methods or tools not yet implemented directly on ext
-	// (used by compatibility shims for bundled extensions before migration).
-	MethodOverride func(w http.ResponseWriter, r *http.Request, c Caller, method string) bool
-	// ToolOverride, if set, handles direct tool calls for unmigrated bundled extensions.
-	ToolOverride func(ctx context.Context, c Caller, tool string, args json.RawMessage) (string, error)
 }
 
 var _ Binding = (*LocalBinding)(nil)
@@ -371,18 +366,12 @@ func (b *LocalBinding) CallMethod(w http.ResponseWriter, r *http.Request, c Call
 	if mh, ok := b.ext.(MethodHandler); ok && mh.HandleMethod(w, r, c, method) {
 		return true
 	}
-	if b.MethodOverride != nil && b.MethodOverride(w, r, c, method) {
-		return true
-	}
 	return false
 }
 
 func (b *LocalBinding) CallTool(ctx context.Context, c Caller, tool string, args json.RawMessage) (string, error) {
 	if th, ok := b.ext.(ToolHandler); ok {
 		return th.CallTool(ctx, c, tool, args)
-	}
-	if b.ToolOverride != nil {
-		return b.ToolOverride(ctx, c, tool, args)
 	}
 	// Fall back to invoking the tool's mapped method via CallMethod.
 	method := tool

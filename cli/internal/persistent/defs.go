@@ -32,94 +32,8 @@ var (
 	agentID = text("The agent's ID, like laptop/cc-1234abcd or agent-ops")
 )
 
-// toolDefs are the tools a persistent agent may have, by name.
+// toolDefs are the core tools a persistent agent may have, by name.
 var toolDefs = map[string]toolSpec{
-	"github_list": {Name: "github_list", Description: "List PRs, issues, commits or branches in an attached repository.",
-		Schema: object([]string{"repo", "kind"}, map[string]any{
-			"repo":   text("owner/repo"),
-			"kind":   map[string]any{"type": "string", "enum": []string{"prs", "issues", "commits", "branches"}},
-			"state":  text("PR or issue state"),
-			"head":   text("PR head"),
-			"base":   text("PR base"),
-			"label":  text("Issue or PR label"),
-			"ref":    text("Commit ref"),
-			"prefix": text("Branch prefix"),
-			"limit":  number("1 to 100"),
-		})},
-	"github_read_pr": {Name: "github_read_pr", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
-		Schema: object([]string{"repo", "pr"}, map[string]any{
-			"repo":   text("owner/repo"),
-			"pr":     number("PR number"),
-			"view":   text("summary, metadata, commits, diff, comments, review_comments, reviews, threads or checks"),
-			"cursor": text("Cursor from the previous page of this view"),
-		})},
-	"github_read_issue": {Name: "github_read_issue", Description: "Read an issue and its comments.",
-		Schema: object([]string{"repo", "issue"}, map[string]any{
-			"repo":  text("owner/repo"),
-			"issue": number("Issue number"),
-		})},
-	"github_read_file": {Name: "github_read_file", Description: "Read a file or list a directory.",
-		Schema: object([]string{"repo", "path"}, map[string]any{
-			"repo": text("owner/repo"),
-			"path": text("Repository-relative path, empty for root"),
-			"ref":  text("Branch, tag or commit"),
-		})},
-	"github_list_runs": {Name: "github_list_runs", Description: "List Actions runs and optionally their jobs.",
-		Schema: object([]string{"repo"}, map[string]any{
-			"repo":         text("owner/repo"),
-			"ref":          text("Branch or commit SHA"),
-			"run_id":       number("One run ID"),
-			"include_jobs": map[string]any{"type": "boolean"},
-		})},
-	"github_read_job_log": {Name: "github_read_job_log", Description: "Read the end of an Actions job log.",
-		Schema: object([]string{"repo", "job_id"}, map[string]any{
-			"repo":   text("owner/repo"),
-			"job_id": number("Actions job ID"),
-			"tail":   number("Last 1 to 2000 lines (default 100)"),
-		})},
-	"github_issue": {Name: "github_issue", Description: "Create, update or close an issue.",
-		Schema: object([]string{"repo", "action"}, map[string]any{
-			"repo":   text("owner/repo"),
-			"action": map[string]any{"type": "string", "enum": []string{"create", "update", "close"}},
-			"issue":  number("Issue number to update or close"),
-			"title":  text("Issue title"),
-			"body":   text("Issue body"),
-		})},
-	"github_comment": {Name: "github_comment", Description: "Comment on an issue or PR.",
-		Schema: object([]string{"repo", "number", "body"}, map[string]any{
-			"repo":   text("owner/repo"),
-			"number": number("Issue or PR number"),
-			"body":   text("Comment text"),
-		})},
-	"github_close_pr": {Name: "github_close_pr", Description: "Close an open PR.",
-		Schema: object([]string{"repo", "pr"}, map[string]any{
-			"repo": text("owner/repo"),
-			"pr":   number("PR number"),
-		})},
-	"github_delete_branch": {Name: "github_delete_branch", Description: "Delete a branch with no open PR. The default branch, main and master are protected.",
-		Schema: object([]string{"repo", "branch"}, map[string]any{
-			"repo":   text("owner/repo"),
-			"branch": text("Branch name"),
-		})},
-	"github_rebase_pr": {Name: "github_rebase_pr", Description: "Request a rebase of the PR head onto its base.",
-		Schema: object([]string{"repo", "pr"}, map[string]any{
-			"repo":     text("owner/repo"),
-			"pr":       number("PR number"),
-			"head_sha": text("Expected full PR head SHA"),
-		})},
-	"github_rerun_failed_ci": {Name: "github_rerun_failed_ci", Description: "Rerun failed jobs of one Actions run.",
-		Schema: object([]string{"repo", "run_id"}, map[string]any{
-			"repo":   text("owner/repo"),
-			"run_id": number("Workflow run ID"),
-		})},
-	"github_squash_merge_pr": {Name: "github_squash_merge_pr", Description: "Squash-merge a ready PR after verifying its head, review threads and checks.",
-		Schema: object([]string{"repo", "pr", "head_sha"}, map[string]any{
-			"repo":     text("owner/repo"),
-			"pr":       number("PR number"),
-			"head_sha": text("Expected full PR head SHA"),
-			"subject":  text("Squash commit title"),
-			"body":     text("Squash commit message"),
-		})},
 	"list_agents": {Name: "list_agents", Description: "List the coding agents on the machines you were given: each one's ID, harness, status (working, idle, " +
 		"blocked, offline), when it was last active, its folder, its name, and who started it when known.",
 		Schema: object(nil, map[string]any{"machine": text("Only agents on this machine"), "cwd": text("Only agents working in this folder or below it"),
@@ -182,7 +96,7 @@ var toolDefs = map[string]toolSpec{
 
 // safeToRepeat are the core tools that change nothing, so a call cut off by a restart is made again.
 // Extension tools declare their own Safe flag in their Manifest.
-var safeToRepeat = []string{"github_list", "github_read_pr", "github_read_issue", "github_read_file", "github_list_runs", "github_read_job_log", "list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "list_mods"}
+var safeToRepeat = []string{"list_agents", "list_machines", "read_agent", "peek_pane", "ask_agent", "list_sessions", "agent_messages", "list_mods"}
 
 func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 

@@ -205,6 +205,7 @@ type SendWording struct {
 // ToolSpec declares an MCP and/or persistent-agent tool provided by an extension.
 type ToolSpec struct {
 	Name        string          `json:"name"`
+	Label       string          `json:"label,omitempty"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema"`
 	// Audience is who sees this tool: "agents", "persistent", or both. Empty defaults to ["agents"].
