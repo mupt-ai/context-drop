@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -162,5 +163,62 @@ func TestAPersistentAgentReachesOnlyThePersistentAgentsThatTakeItsMessages(t *te
 	}
 	if holds(t, o.c, ada, "are you free?") || holds(t, desk, bob, "From agent "+ada) {
 		t.Fatal("a refused message was delivered")
+	}
+}
+
+// A persistent agent given only some of the people's machines messages the org's other persistent agents, by ID
+// or by name, as one given every machine does: the machines it was given are people's, and an agent-* machine is
+// nobody's. It still reads none of them, reaches no agent on a people's machine it was not given, and an agent
+// that hears only its person still refuses it. An agent in another org reaches none of them.
+func TestAPersistentAgentGivenSomeMachinesMessagesTheOrgsPersistentAgents(t *testing.T) {
+	o := staffedOrg(t)
+	_, desk := o.people(t)
+	ops := o.ops(t)
+	bob := o.create(t, desk, persistent.Settings{Name: "bob", Personal: true})
+	qa := o.create(t, o.c, persistent.Settings{Name: "qa", Machines: []string{"laptop"}})
+	cos := o.create(t, o.c, persistent.Settings{Name: "ada-cos", Personal: true, Machines: []string{"laptop"}})
+
+	tell(t, o.c, qa, "tell "+ops+": is the build green?")
+	if got := said(t, o.c, ops, "is the build green?"); !strings.Contains(got, "From agent "+qa+".") {
+		t.Fatalf("ops was told %q, want it from qa, which was given only the laptop", got)
+	}
+	if got := said(t, o.c, qa, "you said: is the build green?"); !strings.Contains(got, "From agent "+ops+".") {
+		t.Fatalf("qa was told %q, want ops's answer", got)
+	}
+	tell(t, o.c, cos, "tell "+persistent.Machine("ops")+": is the deploy done?")
+	if got := said(t, o.c, ops, "is the deploy done?"); !strings.Contains(got, "From agent "+cos+".") {
+		t.Fatalf("ops was told %q by name, want it from Ada's agent, which was given only the laptop", got)
+	}
+
+	for _, from := range []string{qa, cos} {
+		tell(t, o.c, from, "tell "+bob+": are you free?")
+		if got := said(t, o.c, from, "did not take the message"); !strings.Contains(got, bob) {
+			t.Fatalf("%s messaging Bob's agent: %q, want it refused", from, got)
+		}
+		tell(t, o.c, from, `call read_agent {"id":"`+ops+`"}`)
+		if got := said(t, o.c, from, "tool read_agent:"); !strings.Contains(got, "was not given machine agent-ops") {
+			t.Fatalf("%s reading ops: %q, want it refused", from, got)
+		}
+		tell(t, o.c, from, `call ask_agent {"id":"`+ops+`","question":"what are you on?"}`)
+		if got := said(t, o.c, from, "tool ask_agent:"); !strings.Contains(got, "was not given machine agent-ops") {
+			t.Fatalf("%s asking about ops: %q, want it refused", from, got)
+		}
+		tell(t, o.c, from, "tell desk/cc-00000002: hi from "+from)
+		if got := said(t, o.c, from, "was not given machine desk"); !strings.HasPrefix(got, "tool message_agent: refused") {
+			t.Fatalf("%s messaging an agent on Bob's desk: %q, want it refused", from, got)
+		}
+	}
+	if holds(t, desk, bob, "are you free?") {
+		t.Fatal("a refused message reached Bob's agent")
+	}
+
+	// The same agent's caller, in an org where ops is not, reaches nothing.
+	other := Caller{Org: "globex", Name: "qa", Machine: persistent.Machine("qa"), ReplyTo: persistent.Machine("qa") + "/pi-0badc0de",
+		Access: AccessSend, Machines: []string{"laptop"}}
+	if _, _, err := o.server.CallTool(context.Background(), other, "send_to_agent", json.RawMessage(`{"id":"`+ops+`","text":"from another org"}`)); err == nil {
+		t.Fatal("an agent in another org messaged ops")
+	}
+	if holds(t, o.c, ops, "from another org") {
+		t.Fatal("a message from another org reached ops")
 	}
 }
