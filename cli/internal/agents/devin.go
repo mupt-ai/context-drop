@@ -219,7 +219,8 @@ func (devinProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 		l, ok := found[r.ID]
 		switch {
 		case !ok && time.Since(r.Started) < devinListLag:
-			sessions = append(sessions, devinSession(r, devin.Session{})) // too new to be listed yet
+			// Too new to be listed yet: it is taken as still working on its first prompt.
+			sessions = append(sessions, devinSession(r, devin.Session{ID: r.ID, Status: devin.StatusNew}))
 		case !ok:
 			_ = env.forgetDevin(r.ID) // gone from Devin: nothing left to reach
 		case l.Err != nil:
