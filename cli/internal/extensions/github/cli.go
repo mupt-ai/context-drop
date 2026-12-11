@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -23,7 +24,7 @@ func Command(env extensions.CLI) *cobra.Command {
 			return err
 		}
 		var status struct {
-			extensions.Summary
+			extension.Summary
 			AppAvailable bool `json:"app_available"`
 		}
 		if err = c.Post(cmd.Context(), "github/status", struct{}{}, &status); err != nil {
@@ -70,7 +71,7 @@ func Command(env extensions.CLI) *cobra.Command {
 				case <-ctx.Done():
 					return fmt.Errorf("waiting for GitHub approval: %w", ctx.Err())
 				case <-tick.C:
-					var now extensions.Summary
+					var now extension.Summary
 					if err := c.Post(ctx, "github/status", struct{}{}, &now); err != nil {
 						return err
 					}

@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -1015,7 +1015,7 @@ func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 	o, _, _, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
 	for _, s := range o.server.Extensions {
-		sum, ok := s.(extensions.Summarizer)
+		sum, ok := s.(extension.Summarizer)
 		if !ok {
 			continue
 		}

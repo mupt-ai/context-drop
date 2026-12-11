@@ -1,4 +1,4 @@
-package extensions
+package extension
 
 import (
 	"bytes"
@@ -12,8 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // Binding is the unified contract for a registered extension, whether bundled in-process
@@ -29,7 +27,7 @@ type Binding interface {
 	Owns(target string) bool
 
 	// Core extension calls (carry org in Caller or as parameter):
-	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error)
+	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (SendResult, *Error)
 	CallMethod(w http.ResponseWriter, r *http.Request, c Caller, method string) bool
 	CallTool(ctx context.Context, c Caller, tool string, args json.RawMessage) (string, error)
 	RunCommand(ctx context.Context, req CommandRequest) (CommandResponse, error)
@@ -365,7 +363,7 @@ func (b *LocalBinding) Owns(target string) bool {
 	return b.manifest.MatchesTarget(target)
 }
 
-func (b *LocalBinding) Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
+func (b *LocalBinding) Send(ctx context.Context, c Caller, target, text, from, replyTo string) (SendResult, *Error) {
 	return b.ext.Send(ctx, c, target, text, from, replyTo)
 }
 
@@ -413,7 +411,7 @@ func (b *LocalBinding) RunCommand(ctx context.Context, req CommandRequest) (Comm
 	if ch, ok := b.ext.(CommandHandler); ok {
 		return ch.HandleCommand(ctx, req)
 	}
-	return CommandResponse{}, pool.Errorf("unsupported", "extension %q does not support declarative commands", b.manifest.Name)
+	return CommandResponse{}, Errorf("unsupported", "extension %q does not support declarative commands", b.manifest.Name)
 }
 
 func (b *LocalBinding) Summary(ctx context.Context, org string) (Summary, bool) {
@@ -448,7 +446,7 @@ func (b *LocalBinding) ConnectURL(_ context.Context, org, state string) (string,
 func (b *LocalBinding) FinishConnect(r *http.Request, org, by, code, _ string) error {
 	c, ok := b.ext.(Connecter)
 	if !ok {
-		return pool.Errorf("unsupported", "extension %q does not support console connect", b.manifest.Name)
+		return Errorf("unsupported", "extension %q does not support console connect", b.manifest.Name)
 	}
 	return c.FinishConnect(r, org, by, code)
 }
@@ -456,7 +454,7 @@ func (b *LocalBinding) FinishConnect(r *http.Request, org, by, code, _ string) e
 func (b *LocalBinding) SetupForm(ctx context.Context, org, by string, values map[string]string) error {
 	f, ok := b.ext.(Former)
 	if !ok {
-		return pool.Errorf("unsupported", "extension %q does not support form setup", b.manifest.Name)
+		return Errorf("unsupported", "extension %q does not support form setup", b.manifest.Name)
 	}
 	return f.SetupForm(ctx, org, by, values)
 }
@@ -464,7 +462,7 @@ func (b *LocalBinding) SetupForm(ctx context.Context, org, by string, values map
 func (b *LocalBinding) SetIcon(ctx context.Context, org, app string, image []byte) error {
 	ic, ok := b.ext.(Iconer)
 	if !ok {
-		return pool.Errorf("unsupported", "extension %q does not support app icons", b.manifest.Name)
+		return Errorf("unsupported", "extension %q does not support app icons", b.manifest.Name)
 	}
 	return ic.SetIcon(ctx, org, app, image)
 }
@@ -472,7 +470,7 @@ func (b *LocalBinding) SetIcon(ctx context.Context, org, app string, image []byt
 func (b *LocalBinding) SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error {
 	ic, ok := b.ext.(AgentIconer)
 	if !ok {
-		return pool.Errorf("unsupported", "extension %q does not support agent app icons", b.manifest.Name)
+		return Errorf("unsupported", "extension %q does not support agent app icons", b.manifest.Name)
 	}
 	return ic.SetAgentIcon(ctx, org, agent, app, image)
 }
@@ -486,7 +484,7 @@ func (b *LocalBinding) ForwardWebhook(_ http.ResponseWriter, _ *http.Request, _,
 func decodeMethodResponse(status int, body []byte) (string, error) {
 	if status >= 300 {
 		var fail struct {
-			Error *pool.Error `json:"error"`
+			Error *Error `json:"error"`
 		}
 		if json.Unmarshal(body, &fail) == nil && fail.Error != nil && fail.Error.Message != "" {
 			return "", fail.Error

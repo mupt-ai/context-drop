@@ -11,7 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -115,7 +115,7 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	add := func(e entry) {
 		seq++
 		data, _ := json.Marshal(e)
-		if err := l.server.store.AppendLog(logName, "lab", extensions.Entry{Seq: seq, ID: fmt.Sprintf("big%d", seq), Data: string(data)}); err != nil {
+		if err := l.server.store.AppendLog(logName, "lab", extension.Entry{Seq: seq, ID: fmt.Sprintf("big%d", seq), Data: string(data)}); err != nil {
 			t.Fatal(err)
 		}
 	}

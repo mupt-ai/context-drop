@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -29,9 +29,9 @@ type tool struct {
 	Turn string `json:"turn,omitempty"`
 }
 
-func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extension.Caller) {
 	if !pool.IsAgentMachine(c.Machine) {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
+		extension.WriteError(w, http.StatusForbidden, "forbidden", "only a persistent agent calls its tools")
 		return
 	}
 	ch, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
@@ -39,23 +39,23 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		err = errNoAgent
 	}
 	if err != nil {
-		extensions.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		extension.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
 	var in tool
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	if len(in.Args) == 0 || string(in.Args) == "null" {
 		in.Args = json.RawMessage("{}")
 	}
 	if !e.agentHas(r.Context(), c.Org, ch, in.Tool) {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
+		extension.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
 	// An app's message gives the persistent agent only what its key was given (see api.go).
 	if why := ch.mayCallNow(in.Tool, in.Turn); why != "" {
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", why)
+		extension.WriteError(w, http.StatusForbidden, "forbidden", why)
 		return
 	}
 	// A tool may wait on a machine for longer than the server gives a request to answer: an ask, a
@@ -63,10 +63,10 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(e.host.ToolWait()))
 	text, err := e.call(r.Context(), r.Header.Get("Authorization"), c.Org, ch, in)
 	if err != nil {
-		extensions.WriteError(w, http.StatusUnprocessableEntity, "tool", err.Error())
+		extension.WriteError(w, http.StatusUnprocessableEntity, "tool", err.Error())
 		return
 	}
-	extensions.WriteJSON(w, http.StatusOK, map[string]string{"text": text})
+	extension.WriteJSON(w, http.StatusOK, map[string]string{"text": text})
 }
 
 // call runs one tool call for a persistent agent. auth is the persistent agent's own credential, for the calls it makes to the
@@ -130,7 +130,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch persistent, in tool
 		return "", errors.New("your computer is not reached through the server")
 	default:
 		if e.host != nil {
-			caller := extensions.NewCaller(org, Machine(ch.Name), "", nil)
+			caller := extension.NewCaller(org, Machine(ch.Name), "", nil)
 			caller.OriginHost = hostOf(auth)
 			caller.ReplyTo = ch.id(org)
 			return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
@@ -162,9 +162,9 @@ func (e *Ext) messagePeer(ctx context.Context, org string, ch persistent, id, te
 
 // toolCaller is a persistent agent as the org's tools know it: the machines it was given, whom it speaks for, and
 // whether it messages agents.
-func (e *Ext) toolCaller(org string, ch persistent) extensions.ToolCaller {
+func (e *Ext) toolCaller(org string, ch persistent) extension.ToolCaller {
 	send := ch.has("message_agent")
-	tc := extensions.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", ByName: ch.Session == ""}
+	tc := extension.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), Access: "read", ByName: ch.Session == ""}
 	if send {
 		tc.Access = "send"
 	}

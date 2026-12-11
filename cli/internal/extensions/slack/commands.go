@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-var _ extensions.CommandHandler = (*Ext)(nil)
+var _ extension.CommandHandler = (*Ext)(nil)
 
 // continuationTTL is how long a declarative command's signed continuation token stays valid.
 const continuationTTL = 30 * time.Minute
@@ -126,17 +126,17 @@ func flagInt(flags map[string]any, key string, def int) int {
 	return def
 }
 
-func textResp(lines ...string) extensions.CommandResponse {
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: strings.Join(lines, "\n")}},
+func textResp(lines ...string) extension.CommandResponse {
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{{Kind: extension.StepText, Text: strings.Join(lines, "\n")}},
 		Done:  true,
 	}
 }
 
-// HandleCommand implements extensions.CommandHandler for declarative `cdrop slack ...` CLI commands.
-func (e *Ext) HandleCommand(ctx context.Context, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+// HandleCommand implements extension.CommandHandler for declarative `cdrop slack ...` CLI commands.
+func (e *Ext) HandleCommand(ctx context.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
 	if req.Caller.Mod != "" {
-		return extensions.CommandResponse{}, pool.Errorf("forbidden", "mods cannot run CLI commands")
+		return extension.CommandResponse{}, pool.Errorf("forbidden", "mods cannot run CLI commands")
 	}
 	org := req.Org
 	if org == "" {
@@ -150,7 +150,7 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensions.CommandRequest) 
 		cmd = cmd[1:]
 	}
 	if len(cmd) == 0 {
-		return extensions.CommandResponse{}, pool.Errorf("bad_request", "specify a slack subcommand (setup, status, access, connect, mode, read, disconnect, bots)")
+		return extension.CommandResponse{}, pool.Errorf("bad_request", "specify a slack subcommand (setup, status, access, connect, mode, read, disconnect, bots)")
 	}
 	switch cmd[0] {
 	case "setup":
@@ -182,7 +182,7 @@ func (e *Ext) HandleCommand(ctx context.Context, req extensions.CommandRequest) 
 	case "bots":
 		return e.cmdBots(ctx, org, cmd[1:], req)
 	default:
-		return extensions.CommandResponse{}, pool.Errorf("not_found", "unknown slack command %q", strings.Join(cmd, " "))
+		return extension.CommandResponse{}, pool.Errorf("not_found", "unknown slack command %q", strings.Join(cmd, " "))
 	}
 }
 
@@ -212,11 +212,11 @@ func (e *Ext) statusFor(ctx context.Context, org string, freshAppCheck bool) (St
 
 // ── setup (form + approval + open-and-wait install) ─────────────────────────
 
-func (e *Ext) cmdSetup(ctx context.Context, org string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdSetup(ctx context.Context, org string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	if req.Continuation != "" {
 		cont, err := e.openContinuation(req.Continuation, org)
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
 		switch cont.Kind {
 		case "setup_install":
@@ -245,17 +245,17 @@ func (e *Ext) cmdSetup(ctx context.Context, org string, req extensions.CommandRe
 			}
 			before, err := e.statusFor(ctx, org, false)
 			if err != nil {
-				return extensions.CommandResponse{}, err
+				return extension.CommandResponse{}, err
 			}
 			return e.executeSetup(ctx, org, req.Caller, before, in, cont.NoOpen)
 		default:
-			return extensions.CommandResponse{}, pool.Errorf("bad_request", "unknown setup continuation %q", cont.Kind)
+			return extension.CommandResponse{}, pool.Errorf("bad_request", "unknown setup continuation %q", cont.Kind)
 		}
 	}
 
 	before, err := e.statusFor(ctx, org, true)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	in := SetupRequest{
 		Refresh:       strings.TrimSpace(flagString(req.Flags, "refresh")),
@@ -275,22 +275,22 @@ func (e *Ext) cmdSetup(ctx context.Context, org string, req extensions.CommandRe
 	}
 
 	// Build form if required inputs are missing.
-	var fields []extensions.Field
+	var fields []extension.Field
 	if in.App != "" {
 		if in.ClientID == "" {
-			fields = append(fields, extensions.Field{Name: "client_id", Label: "Client ID"})
+			fields = append(fields, extension.Field{Name: "client_id", Label: "Client ID"})
 		}
 		if in.ClientSecret == "" {
-			fields = append(fields, extensions.Field{Name: "client_secret", Label: "Client Secret", Secret: true})
+			fields = append(fields, extension.Field{Name: "client_secret", Label: "Client Secret", Secret: true})
 		}
 		if in.SigningSecret == "" {
-			fields = append(fields, extensions.Field{Name: "signing_secret", Label: "Signing Secret", Secret: true})
+			fields = append(fields, extension.Field{Name: "signing_secret", Label: "Signing Secret", Secret: true})
 		}
 	} else if !keep && in.Name == "" {
-		fields = append(fields, extensions.Field{Name: "name", Label: "App Name", Value: DefaultAppName})
+		fields = append(fields, extension.Field{Name: "name", Label: "App Name", Value: DefaultAppName})
 	}
 	if in.Refresh == "" {
-		fields = append(fields, extensions.Field{Name: "refresh_token", Label: "Refresh Token", Hint: "xoxe-…", Secret: true})
+		fields = append(fields, extension.Field{Name: "refresh_token", Label: "Refresh Token", Hint: "xoxe-…", Secret: true})
 	}
 	if len(fields) > 0 {
 		contTok, err := e.sealContinuation(cmdContinuation{
@@ -301,15 +301,15 @@ func (e *Ext) cmdSetup(ctx context.Context, org string, req extensions.CommandRe
 			NoOpen:  noOpen,
 		})
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
 		note := "Generate an app configuration token at " + configTokensPage + " (under Your App Configuration Tokens) and copy its Refresh Token (xoxe-…)."
 		if in.App != "" {
 			note = fmt.Sprintf("App credentials come from https://api.slack.com/apps/%s/general (Basic Information). ", in.App) + note
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:         extensions.StepForm,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:         extension.StepForm,
 				Title:        "Slack setup for " + org,
 				Note:         note,
 				URL:          configTokensPage,
@@ -323,14 +323,14 @@ func (e *Ext) cmdSetup(ctx context.Context, org string, req extensions.CommandRe
 	return e.executeSetup(ctx, org, req.Caller, before, in, noOpen)
 }
 
-func (e *Ext) executeSetup(ctx context.Context, org string, caller extensions.Caller, before Status, in SetupRequest, noOpen bool) (extensions.CommandResponse, error) {
+func (e *Ext) executeSetup(ctx context.Context, org string, caller extension.Caller, before Status, in SetupRequest, noOpen bool) (extension.CommandResponse, error) {
 	plan, perr := e.planSetup(org, in)
 	if perr != nil {
-		return extensions.CommandResponse{}, perr
+		return extension.CommandResponse{}, perr
 	}
 	ch, err := e.shost.CheckApproval(ctx, caller, Name+".connect", plan.subject)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	if ch != nil {
 		contTok, err := e.sealContinuation(cmdContinuation{
@@ -344,11 +344,11 @@ func (e *Ext) executeSetup(ctx context.Context, org string, caller extensions.Ca
 			Since:   before.InstalledAt.UnixNano(),
 		})
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:         extensions.StepOpenAndWait,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:         extension.StepOpenAndWait,
 				Label:        fmt.Sprintf("Approve on the console (code %s)", ch.Code),
 				URL:          ch.URL,
 				Open:         !noOpen,
@@ -360,7 +360,7 @@ func (e *Ext) executeSetup(ctx context.Context, org string, caller extensions.Ca
 	}
 	res, perr := e.setUp(ctx, org, caller.Machine, plan)
 	if perr != nil {
-		return extensions.CommandResponse{}, perr
+		return extension.CommandResponse{}, perr
 	}
 	if res.Kept {
 		installed := before.Installed && before.InstalledAppID == res.AppID
@@ -387,13 +387,13 @@ func (e *Ext) executeSetup(ctx context.Context, org string, caller extensions.Ca
 		NoOpen:      noOpen,
 	})
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{
-			{Kind: extensions.StepText, Text: fmt.Sprintf("%s the Slack app %q. Approve installing it in your browser:", verb, res.Name)},
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{
+			{Kind: extension.StepText, Text: fmt.Sprintf("%s the Slack app %q. Approve installing it in your browser:", verb, res.Name)},
 			{
-				Kind:         extensions.StepOpenAndWait,
+				Kind:         extension.StepOpenAndWait,
 				Label:        "Approve installing " + res.Name + " in Slack",
 				URL:          res.InstallURL,
 				Open:         !noOpen,
@@ -405,10 +405,10 @@ func (e *Ext) executeSetup(ctx context.Context, org string, caller extensions.Ca
 	}, nil
 }
 
-func (e *Ext) startInstallWait(ctx context.Context, org string, caller extensions.Caller, before Status, noOpen bool) (extensions.CommandResponse, error) {
+func (e *Ext) startInstallWait(ctx context.Context, org string, caller extension.Caller, before Status, noOpen bool) (extension.CommandResponse, error) {
 	ch, err := e.shost.CheckApproval(ctx, caller, Name+".connect", "install")
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	if ch != nil {
 		contTok, err := e.sealContinuation(cmdContinuation{
@@ -423,11 +423,11 @@ func (e *Ext) startInstallWait(ctx context.Context, org string, caller extension
 			Since:   before.InstalledAt.UnixNano(),
 		})
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:         extensions.StepOpenAndWait,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:         extension.StepOpenAndWait,
 				Label:        fmt.Sprintf("Approve on the console (code %s)", ch.Code),
 				URL:          ch.URL,
 				Open:         !noOpen,
@@ -439,7 +439,7 @@ func (e *Ext) startInstallWait(ctx context.Context, org string, caller extension
 	}
 	link, perr := e.installURL(org, caller.Machine)
 	if perr != nil {
-		return extensions.CommandResponse{}, perr
+		return extension.CommandResponse{}, perr
 	}
 	contTok, err := e.sealContinuation(cmdContinuation{
 		Kind:        "setup_install",
@@ -452,11 +452,11 @@ func (e *Ext) startInstallWait(ctx context.Context, org string, caller extension
 		NoOpen:      noOpen,
 	})
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{{
-			Kind:         extensions.StepOpenAndWait,
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{{
+			Kind:         extension.StepOpenAndWait,
 			Label:        fmt.Sprintf("Approve installing the org's Slack app %q in your browser (expires in 30 minutes)", before.AppName),
 			URL:          link,
 			Open:         !noOpen,
@@ -467,19 +467,19 @@ func (e *Ext) startInstallWait(ctx context.Context, org string, caller extension
 	}, nil
 }
 
-func (e *Ext) pollSetupApproval(ctx context.Context, org string, caller extensions.Caller, cont cmdContinuation) (extensions.CommandResponse, error) {
+func (e *Ext) pollSetupApproval(ctx context.Context, org string, caller extension.Caller, cont cmdContinuation) (extension.CommandResponse, error) {
 	ch, err := e.shost.CheckApproval(ctx, caller, cont.Action, cont.What)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	if ch != nil {
 		contTok, err := e.sealContinuation(cont)
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:         extensions.StepOpenAndWait,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:         extension.StepOpenAndWait,
 				Label:        fmt.Sprintf("Waiting for owner approval (code %s)", ch.Code),
 				URL:          ch.URL,
 				Continuation: contTok,
@@ -490,7 +490,7 @@ func (e *Ext) pollSetupApproval(ctx context.Context, org string, caller extensio
 	}
 	before, err := e.statusFor(ctx, org, false)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	if cont.Setup == nil {
 		return e.startInstallWait(ctx, org, caller, before, cont.NoOpen)
@@ -498,10 +498,10 @@ func (e *Ext) pollSetupApproval(ctx context.Context, org string, caller extensio
 	return e.executeSetup(ctx, org, caller, before, *cont.Setup, cont.NoOpen)
 }
 
-func (e *Ext) pollSetupInstall(ctx context.Context, org string, cont cmdContinuation) (extensions.CommandResponse, error) {
+func (e *Ext) pollSetupInstall(ctx context.Context, org string, cont cmdContinuation) (extension.CommandResponse, error) {
 	st, err := e.statusFor(ctx, org, false)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	since := time.Unix(0, cont.Since)
 	if st.Installed && st.InstalledAppID == cont.AppID && st.InstalledAt.After(since) {
@@ -515,11 +515,11 @@ func (e *Ext) pollSetupInstall(ctx context.Context, org string, cont cmdContinua
 	}
 	contTok, err := e.sealContinuation(cont)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{{
-			Kind:         extensions.StepOpenAndWait,
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{{
+			Kind:         extension.StepOpenAndWait,
 			Label:        "Waiting for Slack install approval…",
 			Continuation: contTok,
 			PollSeconds:  2,
@@ -530,15 +530,15 @@ func (e *Ext) pollSetupInstall(ctx context.Context, org string, cont cmdContinua
 
 // ── status ──────────────────────────────────────────────────────────────────
 
-func (e *Ext) cmdStatus(ctx context.Context, org string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdStatus(ctx context.Context, org string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	st, err := e.statusFor(ctx, org, false)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	if flagBool(req.Flags, "json") {
 		raw, _ := json.MarshalIndent(st, "", "  ")
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{Kind: extensions.StepJSON, JSON: raw}},
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{Kind: extension.StepJSON, JSON: raw}},
 			Done:  true,
 		}, nil
 	}
@@ -564,11 +564,11 @@ func (e *Ext) cmdStatus(ctx context.Context, org string, req extensions.CommandR
 
 // ── access & members ────────────────────────────────────────────────────────
 
-func (e *Ext) cmdAccess(ctx context.Context, org string, sub []string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdAccess(ctx context.Context, org string, sub []string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	if len(sub) == 0 {
 		st, err := e.statusFor(ctx, org, false)
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
 		if !st.Installed {
 			return textResp(fmt.Sprintf("Org %s is not connected to Slack; `cdrop slack status` says what is left.", org)), nil
@@ -585,11 +585,11 @@ func (e *Ext) cmdAccess(ctx context.Context, org string, sub []string, req exten
 	case "remove":
 		return e.cmdMembers(ctx, org, req.Caller, "remove", req.Args)
 	default:
-		return extensions.CommandResponse{}, pool.Errorf("not_found", "unknown slack access subcommand %q", sub[0])
+		return extension.CommandResponse{}, pool.Errorf("not_found", "unknown slack access subcommand %q", sub[0])
 	}
 }
 
-func accessSteps(prefix []string, restricted bool, linked []Member) extensions.CommandResponse {
+func accessSteps(prefix []string, restricted bool, linked []Member) extension.CommandResponse {
 	lines := append([]string(nil), prefix...)
 	if restricted {
 		lines = append(lines, "Only linked people can reach agents (`cdrop slack access open` opens it to the whole workspace).")
@@ -606,10 +606,10 @@ func accessSteps(prefix []string, restricted bool, linked []Member) extensions.C
 	for _, p := range linked {
 		rows = append(rows, []string{p.Name, p.UserID, p.AddedBy, p.AddedAt.Format("Jan 2 2006")})
 	}
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{
-			{Kind: extensions.StepText, Text: strings.Join(lines, "\n")},
-			{Kind: extensions.StepTable, Table: &extensions.TableData{
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{
+			{Kind: extension.StepText, Text: strings.Join(lines, "\n")},
+			{Kind: extension.StepTable, Table: &extension.TableData{
 				Columns: []string{"PERSON", "SLACK ID", "ADDED BY", "ADDED"},
 				Rows:    rows,
 			}},
@@ -618,9 +618,9 @@ func accessSteps(prefix []string, restricted bool, linked []Member) extensions.C
 	}
 }
 
-func (e *Ext) cmdRestrict(org string, on bool) (extensions.CommandResponse, error) {
+func (e *Ext) cmdRestrict(org string, on bool) (extension.CommandResponse, error) {
 	if err := e.setRestricted(org, on); err != nil {
-		return extensions.CommandResponse{}, pool.Errorf("not_found", "%v", err)
+		return extension.CommandResponse{}, pool.Errorf("not_found", "%v", err)
 	}
 	if on {
 		return textResp(fmt.Sprintf("Org %s: only linked people reach agents now.", org)), nil
@@ -628,34 +628,34 @@ func (e *Ext) cmdRestrict(org string, on bool) (extensions.CommandResponse, erro
 	return textResp(fmt.Sprintf("Org %s: anyone in the Slack workspace can reach agents.", org)), nil
 }
 
-func (e *Ext) cmdMembers(ctx context.Context, org string, caller extensions.Caller, op string, args []string) (extensions.CommandResponse, error) {
+func (e *Ext) cmdMembers(ctx context.Context, org string, caller extension.Caller, op string, args []string) (extension.CommandResponse, error) {
 	if len(args) == 0 {
-		return extensions.CommandResponse{}, pool.Errorf("bad_request", "name at least one Slack user: @handle, @email, or a user ID")
+		return extension.CommandResponse{}, pool.Errorf("bad_request", "name at least one Slack user: @handle, @email, or a user ID")
 	}
 	cl, _, perr := e.client(org)
 	if perr != nil {
-		return extensions.CommandResponse{}, perr
+		return extension.CommandResponse{}, perr
 	}
 	var lines []string
 	for _, who := range args {
 		id, name, err := e.findUser(ctx, cl, org, who)
 		if err != nil {
-			return extensions.CommandResponse{}, asPoolError(err)
+			return extension.CommandResponse{}, asPoolError(err)
 		}
 		switch op {
 		case "add":
 			m := Member{Org: org, UserID: id, Name: name, AddedBy: caller.Machine}
 			if err := e.addMember(m); err != nil {
-				return extensions.CommandResponse{}, err
+				return extension.CommandResponse{}, err
 			}
 			lines = append(lines, fmt.Sprintf("linked %s (%s)", name, id))
 		case "remove":
 			ok, err := e.removeMember(org, id)
 			if err != nil {
-				return extensions.CommandResponse{}, err
+				return extension.CommandResponse{}, err
 			}
 			if !ok {
-				return extensions.CommandResponse{}, pool.Errorf("not_found", "%s is not linked to this org", name)
+				return extension.CommandResponse{}, pool.Errorf("not_found", "%s is not linked to this org", name)
 			}
 			lines = append(lines, fmt.Sprintf("unlinked %s (%s)", name, id))
 		}
@@ -665,11 +665,11 @@ func (e *Ext) cmdMembers(ctx context.Context, org string, caller extensions.Call
 
 // ── connect (open-and-wait user sign-in) ────────────────────────────────────
 
-func (e *Ext) cmdConnect(_ context.Context, org string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdConnect(_ context.Context, org string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	if req.Continuation != "" {
 		cont, err := e.openContinuation(req.Continuation, org)
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
 		for _, p := range e.members(org) {
 			prev := cont.Members[p.UserID]
@@ -679,11 +679,11 @@ func (e *Ext) cmdConnect(_ context.Context, org string, req extensions.CommandRe
 		}
 		contTok, err := e.sealContinuation(cont)
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:         extensions.StepOpenAndWait,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:         extension.StepOpenAndWait,
 				Label:        "Waiting for Slack sign-in…",
 				Continuation: contTok,
 				PollSeconds:  2,
@@ -692,11 +692,11 @@ func (e *Ext) cmdConnect(_ context.Context, org string, req extensions.CommandRe
 		}, nil
 	}
 	if _, _, err := e.workspace(org); err != nil {
-		return extensions.CommandResponse{}, pool.Errorf("not_found", "%v", err)
+		return extension.CommandResponse{}, pool.Errorf("not_found", "%v", err)
 	}
 	state, err := e.state("connect", org, req.Caller.Machine, time.Now().Add(connectTTL))
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	before := map[string]int64{}
 	for _, p := range e.members(org) {
@@ -709,12 +709,12 @@ func (e *Ext) cmdConnect(_ context.Context, org string, req extensions.CommandRe
 		Members: before,
 	})
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	link := e.publicURL() + "/v1/slack/link?state=" + url.QueryEscape(state)
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{{
-			Kind:         extensions.StepOpenAndWait,
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{{
+			Kind:         extension.StepOpenAndWait,
 			Label:        fmt.Sprintf("Sign in with Slack to link your account to org %s", org),
 			URL:          link,
 			Open:         !flagBool(req.Flags, "no-open"),
@@ -727,23 +727,23 @@ func (e *Ext) cmdConnect(_ context.Context, org string, req extensions.CommandRe
 
 // ── mode, read, disconnect, install, manifest ───────────────────────────────
 
-func (e *Ext) cmdMode(_ context.Context, org string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdMode(_ context.Context, org string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	if len(req.Args) != 1 {
-		return extensions.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack mode send|auto")
+		return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack mode send|auto")
 	}
 	mode := strings.TrimSpace(req.Args[0])
 	if !ValidMode(mode) {
-		return extensions.CommandResponse{}, pool.Errorf("bad_request", "mode %q is not send or auto", mode)
+		return extension.CommandResponse{}, pool.Errorf("bad_request", "mode %q is not send or auto", mode)
 	}
 	if err := e.setMode(org, mode); err != nil {
-		return extensions.CommandResponse{}, pool.Errorf("not_found", "%v", err)
+		return extension.CommandResponse{}, pool.Errorf("not_found", "%v", err)
 	}
 	return textResp(fmt.Sprintf("Org %s: %s", org, modeLine(mode, e.Classify != nil))), nil
 }
 
-func (e *Ext) cmdRead(ctx context.Context, org string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdRead(ctx context.Context, org string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	if len(req.Args) != 1 {
-		return extensions.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack read TARGET")
+		return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack read TARGET")
 	}
 	in := pool.SlackReadRequest{
 		Target: req.Args[0],
@@ -752,12 +752,12 @@ func (e *Ext) cmdRead(ctx context.Context, org string, req extensions.CommandReq
 	}
 	res, perr := e.readForCaller(ctx, req.Caller, in)
 	if perr != nil {
-		return extensions.CommandResponse{}, perr
+		return extension.CommandResponse{}, perr
 	}
 	if flagBool(req.Flags, "json") {
 		raw, _ := json.MarshalIndent(res, "", "  ")
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{Kind: extensions.StepJSON, JSON: raw}},
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{Kind: extension.StepJSON, JSON: raw}},
 			Done:  true,
 		}, nil
 	}
@@ -786,12 +786,12 @@ func (e *Ext) cmdRead(ctx context.Context, org string, req extensions.CommandReq
 	return textResp(strings.TrimRight(b.String(), "\n")), nil
 }
 
-func (e *Ext) cmdDisconnect(ctx context.Context, org string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdDisconnect(ctx context.Context, org string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	dropApp := flagBool(req.Flags, "app")
 	if req.Continuation != "" {
 		cont, err := e.openContinuation(req.Continuation, org)
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
 		dropApp = cont.DropApp
 	}
@@ -801,7 +801,7 @@ func (e *Ext) cmdDisconnect(ctx context.Context, org string, req extensions.Comm
 	}
 	ch, err := e.shost.CheckApproval(ctx, req.Caller, Name+".disconnect", binding)
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	if ch != nil {
 		contTok, err := e.sealContinuation(cmdContinuation{
@@ -811,11 +811,11 @@ func (e *Ext) cmdDisconnect(ctx context.Context, org string, req extensions.Comm
 			DropApp: dropApp,
 		})
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:         extensions.StepOpenAndWait,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:         extension.StepOpenAndWait,
 				Label:        fmt.Sprintf("Approve on the console (code %s)", ch.Code),
 				URL:          ch.URL,
 				Open:         true,
@@ -826,20 +826,20 @@ func (e *Ext) cmdDisconnect(ctx context.Context, org string, req extensions.Comm
 		}, nil
 	}
 	if err := e.uninstall(org, dropApp); err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	e.shost.Connection(ctx, nil, org, req.Caller.Machine, "Slack", "", false)
 	return textResp(fmt.Sprintf("Org %s is disconnected from Slack. Remove the app in Slack too to revoke its token.", org)), nil
 }
 
-func (e *Ext) cmdInstall(ctx context.Context, org string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdInstall(ctx context.Context, org string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	link, perr := e.installURL(org, req.Caller.Machine)
 	if perr != nil {
-		return extensions.CommandResponse{}, perr
+		return extension.CommandResponse{}, perr
 	}
 	ch, err := e.shost.CheckApproval(ctx, req.Caller, Name+".connect", "install")
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
 	if ch != nil {
 		contTok, err := e.sealContinuation(cmdContinuation{
@@ -848,11 +848,11 @@ func (e *Ext) cmdInstall(ctx context.Context, org string, req extensions.Command
 			Machine: req.Caller.Machine,
 		})
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:         extensions.StepOpenAndWait,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:         extension.StepOpenAndWait,
 				Label:        fmt.Sprintf("Approve on the console (code %s)", ch.Code),
 				URL:          ch.URL,
 				Open:         true,
@@ -862,9 +862,9 @@ func (e *Ext) cmdInstall(ctx context.Context, org string, req extensions.Command
 			}},
 		}, nil
 	}
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{{
-			Kind:  extensions.StepLink,
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{{
+			Kind:  extension.StepLink,
 			Label: fmt.Sprintf("Connect org %s to Slack (expires in 30 minutes)", org),
 			URL:   link,
 			Open:  true,
@@ -873,7 +873,7 @@ func (e *Ext) cmdInstall(ctx context.Context, org string, req extensions.Command
 	}, nil
 }
 
-func (e *Ext) cmdManifest(req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdManifest(req extension.CommandRequest) (extension.CommandResponse, error) {
 	server := strings.TrimRight(flagString(req.Flags, "server"), "/")
 	if server == "" {
 		server = e.publicURL()
@@ -884,30 +884,30 @@ func (e *Ext) cmdManifest(req extensions.CommandRequest) (extensions.CommandResp
 	}
 	raw, err := json.MarshalIndent(Manifest(name, server, server+"/v1/slack/events"), "", "  ")
 	if err != nil {
-		return extensions.CommandResponse{}, err
+		return extension.CommandResponse{}, err
 	}
-	return extensions.CommandResponse{
-		Steps: []extensions.CommandStep{{Kind: extensions.StepJSON, JSON: raw}},
+	return extension.CommandResponse{
+		Steps: []extension.CommandStep{{Kind: extension.StepJSON, JSON: raw}},
 		Done:  true,
 	}, nil
 }
 
 // ── bots ────────────────────────────────────────────────────────────────────
 
-func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extension.CommandRequest) (extension.CommandResponse, error) {
 	if len(sub) == 0 {
-		return extensions.CommandResponse{}, pool.Errorf("bad_request", "specify a bots subcommand (create, list, install, rename, restart, archive, delete)")
+		return extension.CommandResponse{}, pool.Errorf("bad_request", "specify a bots subcommand (create, list, install, rename, restart, archive, delete)")
 	}
 	switch sub[0] {
 	case "list":
 		st, err := e.get(org)
 		if err != nil {
-			return extensions.CommandResponse{}, err
+			return extension.CommandResponse{}, err
 		}
-		var steps []extensions.CommandStep
+		var steps []extension.CommandStep
 		if st.BotConfig == nil {
-			steps = append(steps, extensions.CommandStep{
-				Kind: extensions.StepText,
+			steps = append(steps, extension.CommandStep{
+				Kind: extension.StepText,
 				Text: "Agents get their own Slack bots only with the org's own Slack app: run `cdrop slack setup`, which makes it and shows where to get the token Slack asks for.",
 			})
 		}
@@ -925,14 +925,14 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			}
 			rows = append(rows, []string{v.Name, v.AppID, orNone(v.Agent), state})
 		}
-		steps = append(steps, extensions.CommandStep{
-			Kind: extensions.StepTable,
-			Table: &extensions.TableData{
+		steps = append(steps, extension.CommandStep{
+			Kind: extension.StepTable,
+			Table: &extension.TableData{
 				Columns: []string{"NAME", "APP", "AGENT", "STATE"},
 				Rows:    rows,
 			},
 		})
-		return extensions.CommandResponse{Steps: steps, Done: true}, nil
+		return extension.CommandResponse{Steps: steps, Done: true}, nil
 
 	case "create":
 		var in BotsRequest
@@ -940,7 +940,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 		if req.Continuation != "" {
 			cont, err := e.openContinuation(req.Continuation, org)
 			if err != nil {
-				return extensions.CommandResponse{}, err
+				return extension.CommandResponse{}, err
 			}
 			if cont.BotCreate != nil {
 				in = *cont.BotCreate
@@ -962,7 +962,7 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				name = req.Args[0]
 			}
 			if name == "" {
-				return extensions.CommandResponse{}, pool.Errorf("bad_request", "name the bot: `cdrop slack bots create NAME`")
+				return extension.CommandResponse{}, pool.Errorf("bad_request", "name the bot: `cdrop slack bots create NAME`")
 			}
 			in = BotsRequest{
 				Op:            "create",
@@ -976,15 +976,15 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			}
 		}
 		if in.App != "" && (in.ClientID == "" || in.ClientSecret == "" || in.SigningSecret == "") {
-			var fields []extensions.Field
+			var fields []extension.Field
 			if in.ClientID == "" {
-				fields = append(fields, extensions.Field{Name: "client_id", Label: "Client ID"})
+				fields = append(fields, extension.Field{Name: "client_id", Label: "Client ID"})
 			}
 			if in.ClientSecret == "" {
-				fields = append(fields, extensions.Field{Name: "client_secret", Label: "Client Secret", Secret: true})
+				fields = append(fields, extension.Field{Name: "client_secret", Label: "Client Secret", Secret: true})
 			}
 			if in.SigningSecret == "" {
-				fields = append(fields, extensions.Field{Name: "signing_secret", Label: "Signing Secret", Secret: true})
+				fields = append(fields, extension.Field{Name: "signing_secret", Label: "Signing Secret", Secret: true})
 			}
 			contTok, err := e.sealContinuation(cmdContinuation{
 				Kind:      "bots_create_form",
@@ -994,11 +994,11 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 				NoOpen:    noOpen,
 			})
 			if err != nil {
-				return extensions.CommandResponse{}, err
+				return extension.CommandResponse{}, err
 			}
-			return extensions.CommandResponse{
-				Steps: []extensions.CommandStep{{
-					Kind:         extensions.StepForm,
+			return extension.CommandResponse{
+				Steps: []extension.CommandStep{{
+					Kind:         extension.StepForm,
 					Title:        "App credentials for " + in.App,
 					Note:         fmt.Sprintf("From https://api.slack.com/apps/%s/general (App Credentials)", in.App),
 					Fields:       fields,
@@ -1012,38 +1012,38 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 			return err
 		})
 		if err != nil {
-			return extensions.CommandResponse{}, mapBotErr(err)
+			return extension.CommandResponse{}, mapBotErr(err)
 		}
 		lines := []string{fmt.Sprintf("Made the Slack app %q (%s) for %s.", v.Name, v.AppID, orNone(v.Agent))}
 		if v.Managed != "" {
 			lines = append(lines, "Managed install: "+v.Managed)
 		}
-		steps := []extensions.CommandStep{{Kind: extensions.StepText, Text: strings.Join(lines, "\n")}}
+		steps := []extension.CommandStep{{Kind: extension.StepText, Text: strings.Join(lines, "\n")}}
 		if !v.Installed && v.InstallURL != "" {
-			steps = append(steps, extensions.CommandStep{
-				Kind:  extensions.StepLink,
+			steps = append(steps, extension.CommandStep{
+				Kind:  extension.StepLink,
 				Label: "Approve installing it in Slack (expires in 30 minutes)",
 				URL:   v.InstallURL,
 				Open:  !noOpen,
 			})
 		}
-		steps = append(steps, extensions.CommandStep{
-			Kind: extensions.StepText,
+		steps = append(steps, extension.CommandStep{
+			Kind: extension.StepText,
 			Text: fmt.Sprintf("Give it a picture at %s → Display Information → App icon", v.SettingsURL),
 		})
-		return extensions.CommandResponse{Steps: steps, Done: true}, nil
+		return extension.CommandResponse{Steps: steps, Done: true}, nil
 
 	case "install":
 		if len(req.Args) != 1 {
-			return extensions.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots install NAME")
+			return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots install NAME")
 		}
 		v, err := e.botView(org, req.Args[0])
 		if err != nil {
-			return extensions.CommandResponse{}, mapBotErr(err)
+			return extension.CommandResponse{}, mapBotErr(err)
 		}
-		return extensions.CommandResponse{
-			Steps: []extensions.CommandStep{{
-				Kind:  extensions.StepLink,
+		return extension.CommandResponse{
+			Steps: []extension.CommandStep{{
+				Kind:  extension.StepLink,
 				Label: fmt.Sprintf("Install bot %q in Slack", v.Name),
 				URL:   v.InstallURL,
 				Open:  !flagBool(req.Flags, "no-open"),
@@ -1053,47 +1053,47 @@ func (e *Ext) cmdBots(ctx context.Context, org string, sub []string, req extensi
 
 	case "rename":
 		if len(req.Args) != 2 {
-			return extensions.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots rename NAME NEW")
+			return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots rename NAME NEW")
 		}
 		if err := e.renewing(ctx, org, func() error { return e.renameBot(ctx, org, req.Args[0], req.Args[1]) }); err != nil {
-			return extensions.CommandResponse{}, mapBotErr(err)
+			return extension.CommandResponse{}, mapBotErr(err)
 		}
 		return textResp(fmt.Sprintf("Renamed %s.", req.Args[0])), nil
 
 	case "restart":
 		if len(req.Args) != 1 {
-			return extensions.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots restart NAME")
+			return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots restart NAME")
 		}
 		if err := e.restartBot(ctx, req.Caller, BotsRequest{
 			Name:       req.Args[0],
 			Agent:      flagString(req.Flags, "agent"),
 			Persistent: flagString(req.Flags, "persistent"),
 		}); err != nil {
-			return extensions.CommandResponse{}, mapBotErr(err)
+			return extension.CommandResponse{}, mapBotErr(err)
 		}
 		return textResp(fmt.Sprintf("Restarted %s.", req.Args[0])), nil
 
 	case "archive":
 		if len(req.Args) != 1 {
-			return extensions.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots archive NAME")
+			return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots archive NAME")
 		}
 		if err := e.withBot(org, req.Args[0], func(b *Bot) error { b.Archived = true; return nil }); err != nil {
-			return extensions.CommandResponse{}, mapBotErr(err)
+			return extension.CommandResponse{}, mapBotErr(err)
 		}
 		return textResp(fmt.Sprintf("Archived %s.", req.Args[0])), nil
 
 	case "delete":
 		if len(req.Args) != 1 {
-			return extensions.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots delete NAME")
+			return extension.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots delete NAME")
 		}
 		dropApp := flagBool(req.Flags, "delete-app")
 		if err := e.renewing(ctx, org, func() error { return e.deleteBot(ctx, org, req.Args[0], dropApp) }); err != nil {
-			return extensions.CommandResponse{}, mapBotErr(err)
+			return extension.CommandResponse{}, mapBotErr(err)
 		}
 		return textResp(fmt.Sprintf("Deleted %s.", req.Args[0])), nil
 
 	default:
-		return extensions.CommandResponse{}, pool.Errorf("not_found", "unknown slack bots subcommand %q", sub[0])
+		return extension.CommandResponse{}, pool.Errorf("not_found", "unknown slack bots subcommand %q", sub[0])
 	}
 }
 

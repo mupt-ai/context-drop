@@ -11,23 +11,23 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // wrapInProcess wraps a bundled in-process Extension into a Binding for the extension registry.
-// If e implements extensions.Manifested, its own Manifest is used directly.
+// If e implements extension.Manifested, its own Manifest is used directly.
 // Otherwise, a manifest is derived from e's implemented interfaces (and, for bundled first-party
 // extensions that have not yet been migrated to Manifested, their current tools/targets/webhooks).
-func (s *Server) wrapInProcess(mux *http.ServeMux, e extensions.Extension) extensions.Binding {
-	if _, ok := e.(extensions.Manifested); ok {
-		return extensions.NewLocalBinding(e, nil)
+func (s *Server) wrapInProcess(mux *http.ServeMux, e extension.Extension) extension.Binding {
+	if _, ok := e.(extension.Manifested); ok {
+		return extension.NewLocalBinding(e, nil)
 	}
 	switch e.Name() {
 	case "github":
 		return s.compatGitHubBinding(e)
 	default:
-		return extensions.NewLocalBinding(e, nil)
+		return extension.NewLocalBinding(e, nil)
 	}
 }
 
@@ -57,23 +57,23 @@ func schemaNum(desc string) map[string]any {
 
 // compatGitHubBinding wraps the bundled GitHub extension unchanged into the registry,
 // deriving its manifest (capabilities, persistent-agent tools, public OAuth callback, and TS types).
-func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding {
+func (s *Server) compatGitHubBinding(e extension.Extension) extension.Binding {
 	reads := []string{"list", "read_pr", "read_issue", "read_file", "list_runs", "read_job_log"}
 	writes := []string{"issue", "comment", "close_pr", "delete_branch", "rebase_pr", "rerun_failed_ci", "squash_merge_pr"}
-	m := extensions.Manifest{
+	m := extension.Manifest{
 		Name:        "github",
-		APIVersion:  extensions.ManifestAPIVersion,
+		APIVersion:  extension.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "GitHub",
 		Description: "Repository-scoped GitHub read and bounded write access for persistent agents and mods.",
-		Capabilities: []extensions.CapabilitySpec{
+		Capabilities: []extension.CapabilitySpec{
 			{Name: "github:read", Description: "Read attached GitHub repositories", Methods: reads},
 			{Name: "github:write", Description: "Bounded write operations on attached GitHub repositories", Methods: writes, RequiresOwner: true},
 		},
-		Webhooks: []extensions.WebhookSpec{
+		Webhooks: []extension.WebhookSpec{
 			{Path: "/v1/github/oauth", Methods: []string{"GET"}, Public: true},
 		},
-		Tools: []extensions.ToolSpec{
+		Tools: []extension.ToolSpec{
 			{
 				Name: "github_list", Description: "List PRs, issues, commits or branches in an attached repository.",
 				InputSchema: schemaObj([]string{"repo", "kind"}, map[string]any{
@@ -87,7 +87,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"prefix": schemaStr("Branch prefix"),
 					"limit":  schemaNum("1 to 100"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "list", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_pr", Description: "Read a pull request and its checks or reviews. Continue a view at the same head with cursor.",
@@ -97,7 +97,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"view":   schemaStr("summary, metadata, commits, diff, comments, review_comments, reviews, threads or checks"),
 					"cursor": schemaStr("Cursor from the previous page of this view"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_issue", Description: "Read an issue and its comments.",
@@ -105,7 +105,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"repo":  schemaStr("owner/repo"),
 					"issue": schemaNum("Issue number"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_issue", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_file", Description: "Read a file or list a directory.",
@@ -114,7 +114,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"path": schemaStr("Repository-relative path, empty for root"),
 					"ref":  schemaStr("Branch, tag or commit"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_file", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_list_runs", Description: "List Actions runs and optionally their jobs.",
@@ -124,7 +124,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"run_id":       schemaNum("One run ID"),
 					"include_jobs": map[string]any{"type": "boolean"},
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "list_runs", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_read_job_log", Description: "Read the end of an Actions job log.",
@@ -133,7 +133,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"job_id": schemaNum("Actions job ID"),
 					"tail":   schemaNum("Last 1 to 2000 lines (default 100)"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_job_log", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
 				Name: "github_issue", Description: "Create, update or close an issue.",
@@ -144,7 +144,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"title":  schemaStr("Issue title"),
 					"body":   schemaStr("Issue body"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "issue", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_comment", Description: "Comment on an issue or PR.",
@@ -153,7 +153,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"number": schemaNum("Issue or PR number"),
 					"body":   schemaStr("Comment text"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "comment", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_close_pr", Description: "Close an open PR.",
@@ -161,7 +161,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"repo": schemaStr("owner/repo"),
 					"pr":   schemaNum("PR number"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "close_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_delete_branch", Description: "Delete a branch with no open PR. The default branch, main and master are protected.",
@@ -169,7 +169,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"repo":   schemaStr("owner/repo"),
 					"branch": schemaStr("Branch name"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "delete_branch", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rebase_pr", Description: "Request a rebase of the PR head onto its base.",
@@ -178,7 +178,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"pr":       schemaNum("PR number"),
 					"head_sha": schemaStr("Expected full PR head SHA"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "rebase_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_rerun_failed_ci", Description: "Rerun failed jobs of one Actions run.",
@@ -186,7 +186,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"repo":   schemaStr("owner/repo"),
 					"run_id": schemaNum("Workflow run ID"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "rerun_failed_ci", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 			{
 				Name: "github_squash_merge_pr", Description: "Squash-merge a ready PR after verifying its head, review threads and checks.",
@@ -197,14 +197,14 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 					"subject":  schemaStr("Squash commit title"),
 					"body":     schemaStr("Squash commit message"),
 				}),
-				Audience: []extensions.ToolAudience{extensions.AudiencePersistent}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
+				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "squash_merge_pr", DefaultDenied: true, Capability: "github:write", RequiresRepos: true,
 			},
 		},
-		Summary: &extensions.SummaryDescriptor{Title: "GitHub"},
-		Connect: &extensions.ConnectDescriptor{Kind: "oauth", CallbackPath: "/v1/github/oauth"},
+		Summary: &extension.SummaryDescriptor{Title: "GitHub"},
+		Connect: &extension.ConnectDescriptor{Kind: "oauth", CallbackPath: "/v1/github/oauth"},
 	}
-	b := extensions.NewLocalBinding(e, &m)
-	b.ToolOverride = func(ctx context.Context, c extensions.Caller, tool string, args json.RawMessage) (string, error) {
+	b := extension.NewLocalBinding(e, &m)
+	b.ToolOverride = func(ctx context.Context, c extension.Caller, tool string, args json.RawMessage) (string, error) {
 		method, ok := strings.CutPrefix(tool, "github_")
 		if !ok || (!slices.Contains(reads, method) && !slices.Contains(writes, method)) {
 			return "", fmt.Errorf("github: unknown tool %q", tool)
@@ -218,7 +218,7 @@ func (s *Server) compatGitHubBinding(e extensions.Extension) extensions.Binding 
 	return b
 }
 
-func callLocalMethod(ctx context.Context, b *extensions.LocalBinding, c extensions.Caller, method string, body []byte) ([]byte, error) {
+func callLocalMethod(ctx context.Context, b *extension.LocalBinding, c extension.Caller, method string, body []byte) ([]byte, error) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		body = []byte("{}")
 	}

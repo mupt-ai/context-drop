@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -132,7 +132,7 @@ func TestAPersistentAgentOverhearsOnlyItsBusinessInItsChannels(t *testing.T) {
 	o := staffedOrg(t)
 	var mu sync.Mutex
 	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, l extension.Listener, text string) (bool, string, error) {
 		mu.Lock()
 		weighed = append(weighed, l.Name+": "+l.Prompt)
 		mu.Unlock()
@@ -195,7 +195,7 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 	o := newStaffed(t, false)
 	var mu sync.Mutex
 	var weighed []string
-	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, l extension.Listener, text string) (bool, string, error) {
 		mu.Lock()
 		weighed = append(weighed, l.Name)
 		mu.Unlock()
@@ -311,7 +311,7 @@ func TestAnAgentsOwnBotInvitedToAChannelLetsItAloneOverhearIt(t *testing.T) {
 // nothing.
 func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
+	o.ext.Relevant = func(context.Context, extension.Listener, string) (bool, string, error) { return true, "", nil }
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	app := o.ownBot(t, "ops")
@@ -351,7 +351,7 @@ func TestWhatAnAgentsOwnBotOverhearsIsOnlyFromWhoMayReachIt(t *testing.T) {
 // hear channels when only such bots are in.
 func TestASessionsBotIsNotSaidToOverhear(t *testing.T) {
 	o, _, _, c, ext := slackOrgExt(t)
-	ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return true, "", nil }
+	ext.Relevant = func(context.Context, extension.Listener, string) (bool, string, error) { return true, "", nil }
 	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestWhyAnAgentsBotDidNotHearAMessageIsCountedByReasonAlone(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(was) })
 	o := newStaffed(t, true)
 	o.ext.HeardEvery = time.Nanosecond // every count logged as it comes
-	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, _ extension.Listener, text string) (bool, string, error) {
 		if strings.Contains(text, "boom") {
 			return false, "", fmt.Errorf("the model is down")
 		}
@@ -519,7 +519,7 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 	slog.SetDefault(slog.New(log))
 	t.Cleanup(func() { slog.SetDefault(was) })
 	o := newStaffed(t, true)
-	o.ext.Relevant = func(context.Context, extensions.Listener, string) (bool, string, error) { return false, "", nil }
+	o.ext.Relevant = func(context.Context, extension.Listener, string) (bool, string, error) { return false, "", nil }
 	prompt := "You watch deploys."
 	o.create(t, o.c, persistent.Settings{Name: "ops", Prompt: &prompt})
 	app := o.ownBot(t, "ops")
@@ -541,14 +541,14 @@ func TestWhyAMessageWasNotHeardIsLoggedAtMostOnceAMinute(t *testing.T) {
 func TestTheModelKnowsTheNameOfTheBotThatOverheard(t *testing.T) {
 	o := newStaffed(t, true)
 	var mu sync.Mutex
-	weighed := map[string]extensions.Listener{}
-	o.ext.Relevant = func(_ context.Context, l extensions.Listener, text string) (bool, string, error) {
+	weighed := map[string]extension.Listener{}
+	o.ext.Relevant = func(_ context.Context, l extension.Listener, text string) (bool, string, error) {
 		mu.Lock()
 		weighed[text] = l
 		mu.Unlock()
 		return false, "", nil
 	}
-	heard := func(text string) (extensions.Listener, bool) {
+	heard := func(text string) (extension.Listener, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		l, ok := weighed[text]

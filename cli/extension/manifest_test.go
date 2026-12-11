@@ -1,4 +1,4 @@
-package extensions
+package extension
 
 import (
 	"context"
@@ -10,8 +10,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
 type stubExt struct {
@@ -21,8 +19,8 @@ type stubExt struct {
 func (s *stubExt) Name() string                        { return s.name }
 func (s *stubExt) Owns(target string) bool             { return target == s.name+":1" }
 func (s *stubExt) Register(*http.ServeMux, Host) error { return nil }
-func (s *stubExt) Send(context.Context, Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{ID: s.name + ":1", Via: s.name}, nil
+func (s *stubExt) Send(context.Context, Caller, string, string, string, string) (SendResult, *Error) {
+	return SendResult{ID: s.name + ":1", Via: s.name}, nil
 }
 func (s *stubExt) Capabilities() []string { return []string{s.name} }
 func (s *stubExt) Public(*http.ServeMux)  {}
@@ -38,7 +36,7 @@ func (s *stubExt) SetupForm(context.Context, string, string, map[string]string) 
 func (s *stubExt) SetIcon(context.Context, string, string, []byte) error              { return nil }
 func (s *stubExt) SetAgentIcon(context.Context, string, string, string, []byte) error { return nil }
 func (s *stubExt) Run(context.Context)                                                {}
-func (s *stubExt) Attachment(context.Context, string, string, pool.Attachment) (File, error) {
+func (s *stubExt) Attachment(context.Context, string, string, Attachment) (File, error) {
 	return File{}, nil
 }
 func (s *stubExt) Receipts(context.Context, string, []Receipt) {}
@@ -280,7 +278,7 @@ func TestRemoteBindingHTTPProtocol(t *testing.T) {
 		case "/send":
 			var in RemoteSendRequest
 			_ = json.Unmarshal(body, &in)
-			WriteJSON(w, http.StatusOK, pool.SendResult{ID: in.Target, Via: "demo"})
+			WriteJSON(w, http.StatusOK, SendResult{ID: in.Target, Via: "demo"})
 		case "/call/echo":
 			var in RemoteCallRequest
 			_ = json.Unmarshal(body, &in)
@@ -372,7 +370,7 @@ func TestRemoteBindingRejectsEmptySecret(t *testing.T) {
 	called := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		WriteJSON(w, http.StatusOK, pool.SendResult{Via: "demo"})
+		WriteJSON(w, http.StatusOK, SendResult{Via: "demo"})
 	}))
 	defer srv.Close()
 

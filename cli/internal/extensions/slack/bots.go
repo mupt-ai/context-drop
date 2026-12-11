@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -279,27 +279,27 @@ func (e *Ext) keep(org string, cfg BotConfig) error {
 
 // ── the API ─────────────────────────────────────────────────────────────────
 
-func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) {
+func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	if !extension.MachinesOnly(w, c) {
 		return
 	}
 	var in BotsRequest
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	ctx := r.Context()
 	fail := func(err error) {
 		var pe *pool.Error
 		if errors.As(err, &pe) {
-			extensions.Fail(w, pe)
+			extension.Fail(w, pe)
 			return
 		}
 		var se *Error
 		if errors.As(err, &se) {
-			extensions.WriteError(w, http.StatusBadGateway, "slack", err.Error())
+			extension.WriteError(w, http.StatusBadGateway, "slack", err.Error())
 			return
 		}
-		extensions.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		extension.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 	}
 	renewing := func(do func() error) error { return e.renewing(ctx, c.Org, do) }
 	var err error
@@ -343,7 +343,7 @@ func (e *Ext) handleBots(w http.ResponseWriter, r *http.Request, c extensions.Ca
 			out.Bots = append(out.Bots, e.view(c.Org, b, false))
 		}
 	}
-	extensions.WriteJSON(w, http.StatusOK, out)
+	extension.WriteJSON(w, http.StatusOK, out)
 }
 
 // renewing makes a change to one of the org's apps at Slack, which takes the org's configuration token.
@@ -360,10 +360,10 @@ func (e *Ext) renewing(ctx context.Context, org string, do func() error) error {
 	return do()
 }
 
-// Apps implements extensions.Source: an agent's apps on Slack are its bots, which the org makes once it
+// Apps implements extension.Source: an agent's apps on Slack are its bots, which the org makes once it
 // has an app of its own.
-func (e *Ext) Apps(ctx context.Context, org, agent string) extensions.AgentSource {
-	out := extensions.AgentSource{Title: "Slack", Setup: "cdrop slack setup"}
+func (e *Ext) Apps(ctx context.Context, org, agent string) extension.AgentSource {
+	out := extension.AgentSource{Title: "Slack", Setup: "cdrop slack setup"}
 	st, err := e.get(org)
 	if err != nil {
 		return out
@@ -405,21 +405,21 @@ func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup,
 	return true, "", ""
 }
 
-func appOf(v BotView) extensions.App {
-	return extensions.App{Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
+func appOf(v BotView) extension.App {
+	return extension.App{Name: v.Name, Installed: v.Installed, Outdated: v.Outdated, InstallURL: v.InstallURL, SettingsURL: v.SettingsURL, ID: v.AppID}
 }
 
-// AddApp implements extensions.Source: it makes the agent a bot, as `slack bots create` does.
-func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensions.App, error) {
+// AddApp implements extension.Source: it makes the agent a bot, as `slack bots create` does.
+func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extension.App, error) {
 	var v BotView
 	err := e.renewing(ctx, org, func() (err error) {
-		v, err = e.createBot(ctx, extensions.NewCaller(org, by, "", nil), BotsRequest{Name: name, Agent: agent})
+		v, err = e.createBot(ctx, extension.NewCaller(org, by, "", nil), BotsRequest{Name: name, Agent: agent})
 		return err
 	})
 	return appOf(v), err
 }
 
-// RemoveApp implements extensions.Source: it deletes the agent's bot called name, as `slack bots delete`
+// RemoveApp implements extension.Source: it deletes the agent's bot called name, as `slack bots delete`
 // does. Only the agent's own bots are looked through, by their names, so a bot that is another agent's is
 // not this agent's to delete.
 func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
@@ -435,7 +435,7 @@ func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
 	return pool.Errorf("not_found", "this agent has no bot named %q", name)
 }
 
-// RemoveApps implements extensions.Source: it deletes every bot the agent has.
+// RemoveApps implements extension.Source: it deletes every bot the agent has.
 func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	st, err := e.get(org)
 	if err != nil {
@@ -450,7 +450,7 @@ func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
 	return errors.Join(errs...)
 }
 
-// Places implements extensions.Source: the places an agent is given on Slack are channels, named as
+// Places implements extension.Source: the places an agent is given on Slack are channels, named as
 // "#deploys" or by ID.
 func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
 	cl, _, perr := e.client(org)
@@ -486,7 +486,7 @@ func (e *Ext) keepConfig(ctx context.Context, org, by, refresh string) (string, 
 
 // agentID turns a request's agent into an org agent's full ID: machine/session, a session on the caller's machine,
 // or a persistent agent, by its name, as the one that has the name now.
-func (e *Ext) agentID(ctx context.Context, c extensions.Caller, a, persistentName string) (string, error) {
+func (e *Ext) agentID(ctx context.Context, c extension.Caller, a, persistentName string) (string, error) {
 	if persistentName = strings.TrimSpace(persistentName); persistentName != "" {
 		a = persistent.Machine(persistentName)
 	}
@@ -520,7 +520,7 @@ func validBotName(name string) (string, error) {
 	return name, nil
 }
 
-func (e *Ext) createBot(ctx context.Context, c extensions.Caller, in BotsRequest) (BotView, error) {
+func (e *Ext) createBot(ctx context.Context, c extension.Caller, in BotsRequest) (BotView, error) {
 	name, err := validBotName(in.Name)
 	if err != nil {
 		return BotView{}, err
@@ -634,12 +634,12 @@ func (e *Ext) handleBotApprove(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	kind, org, appID, ok := e.checkState(state)
 	if !ok || kind != "bot" {
-		extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Run the command again for a fresh link.</p>")
+		extension.Page(w, http.StatusBadRequest, "Link expired", "<p>Run the command again for a fresh link.</p>")
 		return
 	}
 	b, err := e.botNamed(org, appID)
 	if err != nil || b.AppID != appID {
-		extensions.Page(w, http.StatusNotFound, "No such bot", "<p>The bot is gone.</p>")
+		extension.Page(w, http.StatusNotFound, "No such bot", "<p>The bot is gone.</p>")
 		return
 	}
 	if lacks(b.Asks) {
@@ -743,7 +743,7 @@ func (e *Ext) botView(org, name string) (BotView, error) {
 	return e.view(org, b, true), nil
 }
 
-func (e *Ext) restartBot(ctx context.Context, c extensions.Caller, in BotsRequest) error {
+func (e *Ext) restartBot(ctx context.Context, c extension.Caller, in BotsRequest) error {
 	agent, err := e.agentID(ctx, c, in.Agent, in.Persistent)
 	if err != nil {
 		return err
@@ -824,7 +824,7 @@ func (e *Ext) saveBotInstall(org, appID string, got Install) error {
 // finishBotInstall is the OAuth callback for a bot's install link.
 func (e *Ext) finishBotInstall(w http.ResponseWriter, r *http.Request, org, appID string) {
 	page := func(status int, title, body string) {
-		extensions.Page(w, status, title, "<p>"+html.EscapeString(body)+"</p>")
+		extension.Page(w, status, title, "<p>"+html.EscapeString(body)+"</p>")
 	}
 	b, err := e.botNamed(org, appID)
 	if err != nil {
@@ -1038,17 +1038,17 @@ func (e *Ext) handleBotEvents(w http.ResponseWriter, r *http.Request) {
 	appID := r.PathValue("app")
 	org, ok, err := e.host.Owner(appKey, appID)
 	if err != nil || !ok {
-		extensions.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
+		extension.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
 		return
 	}
 	b, err := e.botNamed(org, appID)
 	if err != nil {
-		extensions.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
+		extension.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
 		return
 	}
 	secret, err := e.unseal(b.SigningSecretSealed)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	env, ok := e.verified(w, r, secret)
@@ -1212,7 +1212,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm {
 		thread = "" // a notice in a DM is not threaded, as above
 	}
-	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
+	watch := extension.Watch{Message: watched(ev.Channel, ev.TS, appID), Conversation: watched(ev.Channel, thread, appID)}
 	// A persistent agent may answer where it was asked. That is so before the message is handed over: it can
 	// be answering before the hand-over returns, and its answer must not be refused. A reply in a thread it
 	// is in only because it overheard the top asks it nothing: it may answer in that thread, as it could

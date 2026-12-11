@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -213,18 +214,18 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			a.sent = append(a.sent, in)
 			// As the server does: a computer first, then anything the test has it refuse.
 			if strings.HasSuffix(r.URL.Path, "/create") && !a.list.ServerSandbox && in.E2BKey == "" {
-				extensions.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
+				extension.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
 				return
 			}
 			if in.E2BKey == "e2b_wrong" {
-				extensions.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: 401: Invalid API key")
+				extension.WriteError(w, http.StatusBadRequest, "e2b_required", "E2B did not take that key: 401: Invalid API key")
 				return
 			}
 			if len(a.refuse) > 0 {
 				e := a.refuse[0]
 				a.refuse = a.refuse[1:]
 				if e != nil {
-					extensions.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
+					extension.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
 					return
 				}
 			}
@@ -258,13 +259,13 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			var in map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			if !a.slack.BotsReady {
-				extensions.WriteError(w, http.StatusBadRequest, "bad_request", "no configuration token")
+				extension.WriteError(w, http.StatusBadRequest, "bad_request", "no configuration token")
 				return
 			}
 			if a.tokenLost {
 				// Slack no longer takes the token: the server forgets it, and says so.
 				a.tokenLost, a.slack.BotsReady = false, false
-				extensions.WriteError(w, http.StatusBadGateway, "slack_token", "Slack no longer takes the configuration token")
+				extension.WriteError(w, http.StatusBadGateway, "slack_token", "Slack no longer takes the configuration token")
 				return
 			}
 			if in["op"] == "create" {
@@ -277,7 +278,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 					a.slackCalls = append(a.slackCalls, strings.TrimSpace("bot "+in["op"]+" "+in["name"]+" "+in["new_name"]))
 				}
 				if in["op"] == "delete" && a.botKept {
-					extensions.WriteError(w, http.StatusBadGateway, "slack", "slack apps.manifest.delete: ratelimited")
+					extension.WriteError(w, http.StatusBadGateway, "slack", "slack apps.manifest.delete: ratelimited")
 					return
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"bots": append([]bot{*a.bot}, a.moreBots...)})

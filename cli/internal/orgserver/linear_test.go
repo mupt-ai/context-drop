@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -99,12 +99,12 @@ func linearIssue(id string) map[string]any {
 
 // linearOrg is an org connected to a fake Linear workspace, with one laptop agent, and the other extensions
 // given.
-func linearOrg(t *testing.T, more ...extensions.Extension) (*org, *fakeLinear, *fakeMachine, pool.Client) {
+func linearOrg(t *testing.T, more ...extension.Extension) (*org, *fakeLinear, *fakeMachine, pool.Client) {
 	t.Helper()
 	fl := &fakeLinear{}
 	api := httptest.NewServer(fl)
 	t.Cleanup(api.Close)
-	o := newOrg(t, append([]extensions.Extension{&linear.Ext{API: api.URL}}, more...)...)
+	o := newOrg(t, append([]extension.Extension{&linear.Ext{API: api.URL}}, more...)...)
 	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })

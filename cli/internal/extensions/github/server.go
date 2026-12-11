@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -22,7 +22,7 @@ type Ext struct {
 	App App
 	// AgentScope checks current repository grants and, on direct calls, the named tool.
 	AgentScope  func(org, machine, host, tool string) ([]string, error)
-	host        extensions.Host
+	host        extension.Host
 	base, login string
 	mu          sync.Mutex
 	tokens      map[tokenKey]cachedToken
@@ -38,7 +38,7 @@ type install struct {
 func (e *Ext) Name() string           { return Name }
 func (e *Ext) Capabilities() []string { return []string{"github:read", "github:write"} }
 func (e *Ext) Owns(string) bool       { return false }
-func (e *Ext) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+func (e *Ext) Send(context.Context, extension.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "use a named GitHub tool")
 }
 func (e *Ext) Public(m *http.ServeMux) {
@@ -46,7 +46,7 @@ func (e *Ext) Public(m *http.ServeMux) {
 		m.HandleFunc("GET /v1/github/oauth", e.callback)
 	}
 }
-func (e *Ext) Register(m *http.ServeMux, h extensions.Host) error {
+func (e *Ext) Register(m *http.ServeMux, h extension.Host) error {
 	if err := e.App.Validate(); err != nil {
 		return err
 	}
@@ -60,16 +60,16 @@ func (e *Ext) Register(m *http.ServeMux, h extensions.Host) error {
 	}
 	e.Public(m)
 	m.HandleFunc("POST /v1/{org}/github/install", h.Authed(e.handleInstall))
-	m.HandleFunc("POST /v1/{org}/github/status", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-		if extensions.MachinesOnly(w, c) {
-			extensions.WriteJSON(w, 200, struct {
-				extensions.Summary
+	m.HandleFunc("POST /v1/{org}/github/status", h.Authed(func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+		if extension.MachinesOnly(w, c) {
+			extension.WriteJSON(w, 200, struct {
+				extension.Summary
 				AppAvailable bool `json:"app_available"`
 			}{e.Summary(r.Context(), c.Org), e.App.Slug != ""})
 		}
 	}))
-	m.HandleFunc("POST /v1/{org}/github/uninstall", h.Authed(func(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-		if !extensions.MachinesOnly(w, c) || !h.Approved(w, r, c, "github.disconnect", "") {
+	m.HandleFunc("POST /v1/{org}/github/uninstall", h.Authed(func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+		if !extension.MachinesOnly(w, c) || !h.Approved(w, r, c, "github.disconnect", "") {
 			return
 		}
 		if _, err := e.Disconnect(r.Context(), c.Org); err != nil {
@@ -77,9 +77,9 @@ func (e *Ext) Register(m *http.ServeMux, h extensions.Host) error {
 			return
 		}
 		h.Connection(r, c.Org, c.Machine, "GitHub", "", false)
-		extensions.WriteJSON(w, 200, map[string]bool{"ok": true})
+		extension.WriteJSON(w, 200, map[string]bool{"ok": true})
 	}))
-	m.HandleFunc("GET /api/github/repos", h.Web(func(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+	m.HandleFunc("GET /api/github/repos", h.Web(func(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 		i, err := e.load(c.Org)
 		if err != nil {
 			fail(w, err)
@@ -96,18 +96,18 @@ func (e *Ext) Register(m *http.ServeMux, h extensions.Host) error {
 				return
 			}
 		}
-		extensions.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names})
+		extension.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names})
 	}))
 	for _, tool := range slices.Concat(Reads, Writes) {
-		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
+		m.HandleFunc("POST /v1/{org}/github/"+tool, h.Authed(func(w http.ResponseWriter, r *http.Request, c extension.Caller) {
 			e.handleTool(w, r, c, tool)
 		}))
 	}
 	return nil
 }
 
-// HandleMethod implements extensions.MethodHandler.
-func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+// HandleMethod implements extension.MethodHandler.
+func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, method string) bool {
 	if !slices.Contains(Reads, method) && !slices.Contains(Writes, method) {
 		return false
 	}
@@ -115,17 +115,17 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.
 	return true
 }
 
-func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Caller, tool string) {
+func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extension.Caller, tool string) {
 	write := slices.Contains(Writes, tool)
 	capability := "github:read"
 	if write {
 		capability = "github:write"
 	}
-	if !extensions.Allowed(w, c, capability) {
+	if !extension.Allowed(w, c, capability) {
 		return
 	}
 	var in Input
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	machine := c.Machine
@@ -157,7 +157,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c extensions.Ca
 		fail(w, err)
 		return
 	}
-	extensions.WriteJSON(w, 200, out)
+	extension.WriteJSON(w, 200, out)
 }
 func (a App) Validate() error {
 	if a == (App{}) {
@@ -172,10 +172,10 @@ func (a App) Validate() error {
 func fail(w http.ResponseWriter, err error) {
 	var p *pool.Error
 	if errors.As(err, &p) {
-		extensions.Fail(w, p)
+		extension.Fail(w, p)
 		return
 	}
-	extensions.WriteError(w, 422, "github", err.Error())
+	extension.WriteError(w, 422, "github", err.Error())
 }
 func (e *Ext) load(org string) (install, error) {
 	var i install
@@ -261,12 +261,12 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	}
 	return e.save(ctx, org, install{PAT: sealed, Account: me.Login, By: by, Since: time.Now().UTC()})
 }
-func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions.Caller) {
-	if !extensions.MachinesOnly(w, c) {
+func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extension.Caller) {
+	if !extension.MachinesOnly(w, c) {
 		return
 	}
 	var in struct{ Token string }
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	if !e.host.Approved(w, r, c, "github.connect", in.Token) {
@@ -278,26 +278,26 @@ func (e *Ext) handleInstall(w http.ResponseWriter, r *http.Request, c extensions
 			return
 		}
 		e.host.Connection(r, c.Org, c.Machine, "GitHub", "", true)
-		extensions.WriteJSON(w, 200, map[string]bool{"connected": true})
+		extension.WriteJSON(w, 200, map[string]bool{"connected": true})
 		return
 	}
-	state, err := extensions.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", c.Org, c.Machine)
+	state, err := extension.SealState(e.host, time.Now().Add(15*time.Minute), "github.install", c.Org, c.Machine)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	link, ok := e.ConnectURL(c.Org, state)
 	if !ok {
-		extensions.WriteError(w, 400, "bad_request", "this server has no GitHub App; use a fine-grained token")
+		extension.WriteError(w, 400, "bad_request", "this server has no GitHub App; use a fine-grained token")
 		return
 	}
-	extensions.WriteJSON(w, 200, map[string]string{"url": link})
+	extension.WriteJSON(w, 200, map[string]string{"url": link})
 }
-func (e *Ext) Summary(_ context.Context, org string) extensions.Summary {
+func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	i, _ := e.load(org)
-	s := extensions.Summary{Title: "GitHub", Connected: i.Account != "", Since: i.Since, By: i.By, Connect: e.App.Slug != "" && i.ID == 0, Setup: "cdrop github install"}
+	s := extension.Summary{Title: "GitHub", Connected: i.Account != "", Since: i.Since, By: i.By, Connect: e.App.Slug != "" && i.ID == 0, Setup: "cdrop github install"}
 	if !s.Connected {
-		s.Form = []extensions.Field{{Name: "token", Label: "Fine-Grained Token", Secret: true, Hint: "github_pat_..."}}
+		s.Form = []extension.Field{{Name: "token", Label: "Fine-Grained Token", Secret: true, Hint: "github_pat_..."}}
 		s.FormLink = "https://github.com/settings/personal-access-tokens/new"
 		s.FormNote = "Give the token read access to the repositories agents may use."
 		return s

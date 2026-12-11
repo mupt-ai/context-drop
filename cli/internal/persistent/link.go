@@ -29,7 +29,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -76,15 +76,15 @@ func (e *Ext) handleLinkCallback(w http.ResponseWriter, r *http.Request) {
 	if e.host.HandOff(w, r) {
 		return
 	}
-	extensions.Page(w, http.StatusBadRequest, "Link expired", "<p>Connect with Dari Link again from the persistent agent's Model tab.</p>")
+	extension.Page(w, http.StatusBadRequest, "Link expired", "<p>Connect with Dari Link again from the persistent agent's Model tab.</p>")
 }
 
-// ItemPage implements extensions.ItemConnecter.
+// ItemPage implements extension.ItemConnecter.
 func (e *Ext) ItemPage(name string) string { return "persistent/" + url.PathEscape(name) + "/model" }
 
-// ConnectItem implements extensions.ItemConnecter: where the person approves the persistent agent named
+// ConnectItem implements extension.ItemConnecter: where the person approves the persistent agent named
 // name thinking with their plans through Dari Link.
-func (e *Ext) ConnectItem(_ context.Context, c extensions.WebCaller, name, state string) (string, error) {
+func (e *Ext) ConnectItem(_ context.Context, c extension.WebCaller, name, state string) (string, error) {
 	if !e.linkOn() {
 		return "", pool.Errorf("unsupported", "this server has no Dari Link app, so its persistent agents can't use Dari Link")
 	}
@@ -122,15 +122,15 @@ const (
 	linkNoPlans = "noplans" // the grant shares nothing
 )
 
-// FinishItem implements extensions.ItemConnecter: it trades Dari's code for the grant, and the persistent agent
+// FinishItem implements extension.ItemConnecter: it trades Dari's code for the grant, and the persistent agent
 // thinks with it from its next message.
-func (e *Ext) FinishItem(r *http.Request, c extensions.WebCaller, name, state, code string) string {
+func (e *Ext) FinishItem(r *http.Request, c extension.WebCaller, name, state, code string) string {
 	cur, err := e.get(c.Org, name)
 	if err != nil {
-		return extensions.ItemExpired
+		return extension.ItemExpired
 	}
 	if !mayEdit(c, cur) {
-		return extensions.ItemForbidden
+		return extension.ItemForbidden
 	}
 	// The verifier is taken off the agent first, so the same state finishes nothing twice.
 	var start *linkStart
@@ -143,18 +143,18 @@ func (e *Ext) FinishItem(r *http.Request, c extensions.WebCaller, name, state, c
 		return nil
 	})
 	if err != nil || start == nil {
-		return extensions.ItemExpired
+		return extension.ItemExpired
 	}
 	verifier, err := e.host.Unseal(start.Verifier)
 	if err != nil {
-		return extensions.ItemFailed
+		return extension.ItemFailed
 	}
 	log := e.host.Log().With("org", c.Org, "agent", name)
 	g, err := e.linkToken(r.Context(), url.Values{"grant_type": {"authorization_code"}, "code": {code},
 		"redirect_uri": {e.linkRedirect()}, "code_verifier": {verifier}})
 	if err != nil {
 		log.Warn("persistent agent: Dari Link not connected", "err", err)
-		return extensions.ItemFailed
+		return extension.ItemFailed
 	}
 	if refused := g.refused(); refused != "" {
 		log.Info("persistent agent: a Dari Link grant refused", "why", refused)
@@ -164,7 +164,7 @@ func (e *Ext) FinishItem(r *http.Request, c extensions.WebCaller, name, state, c
 	sealed, err := e.host.Seal(g.RefreshToken)
 	if err != nil {
 		e.revokeLink(g.RefreshToken)
-		return extensions.ItemFailed
+		return extension.ItemFailed
 	}
 	var was persistent
 	err = e.update(c.Org, name, func(p *persistent) error {
@@ -176,7 +176,7 @@ func (e *Ext) FinishItem(r *http.Request, c extensions.WebCaller, name, state, c
 	})
 	if err != nil {
 		e.revokeLink(g.RefreshToken)
-		return extensions.ItemExpired
+		return extension.ItemExpired
 	}
 	e.revokeSealed(was)
 	e.forget(c.Org)

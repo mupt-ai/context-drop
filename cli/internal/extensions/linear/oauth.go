@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 )
 
 const (
@@ -70,7 +70,7 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fail := func(status int, msg string) {
-		extensions.Page(w, status, "Linear not connected", "<p>"+html.EscapeString(msg)+"</p>")
+		extension.Page(w, status, "Linear not connected", "<p>"+html.EscapeString(msg)+"</p>")
 	}
 	if !e.oauth() {
 		fail(http.StatusNotImplemented, "This server has no Linear app.")
@@ -94,11 +94,11 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadGateway, err.Error())
 		return
 	}
-	extensions.Page(w, http.StatusOK, "Linear connected", fmt.Sprintf("<p>Linear workspace <b>%s</b> is connected to org <b>%s</b>. Agents can comment on issues now, and replies come back to them.</p><p>You can close this tab.</p>",
+	extension.Page(w, http.StatusOK, "Linear connected", fmt.Sprintf("<p>Linear workspace <b>%s</b> is connected to org <b>%s</b>. Agents can comment on issues now, and replies come back to them.</p><p>You can close this tab.</p>",
 		html.EscapeString(who.OrgName), html.EscapeString(org)))
 }
 
-// ConnectURL implements extensions.Connecter: with the server's Linear app, an owner approves it in
+// ConnectURL implements extension.Connecter: with the server's Linear app, an owner approves it in
 // Linear. Without one, the org connects with an API key from the CLI.
 func (e *Ext) ConnectURL(_, state string) (string, bool) {
 	return e.connectURL(context.Background(), state)
@@ -111,14 +111,14 @@ func (e *Ext) connectURL(ctx context.Context, state string) (string, bool) {
 	return AuthorizeURL(e.ClientID, e.redirect(ctx), state), true
 }
 
-// FinishConnect implements extensions.Connecter.
+// FinishConnect implements extension.Connecter.
 func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	if !e.oauth() {
 		return errors.New("this server has no Linear app")
 	}
 	_, err := e.connect(r, org, by, code)
 	if isTakenError(err) {
-		return fmt.Errorf("%w: %w", extensions.ErrTaken, err)
+		return fmt.Errorf("%w: %w", extension.ErrTaken, err)
 	}
 	return err
 }
@@ -156,7 +156,7 @@ func (e *Ext) connect(r *http.Request, org, by, code string) (Workspace, error) 
 	return who, nil
 }
 
-// Run implements extensions.Background: proactively refreshes expiring OAuth access tokens (which
+// Run implements extension.Background: proactively refreshes expiring OAuth access tokens (which
 // last a day) and prunes expired 30-day routes and webhook dedupe entries until ctx ends.
 func (e *Ext) Run(ctx context.Context) {
 	interval := e.RefreshInterval

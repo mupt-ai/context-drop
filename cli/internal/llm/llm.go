@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"contextdrop.dev/context-drop/extension"
 )
 
 // DefaultModel is the OpenAI model Complete uses when CONTEXT_DROP_LLM_MODEL is unset.
@@ -74,9 +76,7 @@ func (c *Client) Decide(ctx context.Context, input, instructions string) (float6
 }
 
 // Question is one yes-or-no condition DecideAll weighs, under a name its answer comes back by.
-type Question struct {
-	Name, Instructions string
-}
+type Question = extension.ModelQuestion
 
 // DecideAll asks OpenAI's Decisions API, in one call, how likely each question is to hold for input,
 // and returns the probabilities by name. It fails unless every question is answered.

@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 )
 
 // The server fetches a bot's picture from where Slack says it is, so it asks nowhere else: only Slack's
@@ -53,7 +53,7 @@ func TestABotsPictureIsFetchedOnlyFromSlack(t *testing.T) {
 }
 
 // identityHost unseals a token as itself; botIcon asks nothing else.
-type identityHost struct{ extensions.Host }
+type identityHost struct{ extension.Host }
 
 func (identityHost) Seal(s string) (string, error)   { return s, nil }
 func (identityHost) Unseal(s string) (string, error) { return s, nil }

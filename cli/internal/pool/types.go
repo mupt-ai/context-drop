@@ -5,10 +5,11 @@ package pool
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/extension"
 )
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
@@ -182,17 +183,7 @@ type SlackReadResult struct {
 }
 
 // SendResult is one target's outcome.
-type SendResult struct {
-	ID        string `json:"id"`
-	Delivered bool   `json:"delivered"`
-	Via       string `json:"via,omitempty"`
-	// TS is the Slack timestamp of the posted message, for a send to Slack.
-	TS string `json:"ts,omitempty"`
-	// At is when an agent's machine delivered the message, in Unix milliseconds by its clock. A machine
-	// that sets it answers "seen" calls, which say when the agent took the message in.
-	At    int64  `json:"at,omitempty"`
-	Error *Error `json:"error,omitempty"`
-}
+type SendResult = extension.SendResult
 
 // SendResponse is what `send` returns.
 type SendResponse struct {
@@ -215,22 +206,11 @@ type SentReport struct {
 }
 
 // Error is a command failure.
-type Error struct {
-	Code    string `json:"code"` // offline, not_found, ended, unsupported, timeout, ...
-	Message string `json:"message"`
-	// Approval comes with approval_required, when the caller asked for one (ApprovalAsk).
-	Approval *Approval `json:"approval,omitempty"`
-	// Mux and Pane come with a start_failed whose agent was opened but did not appear in time: where
-	// it was opened, so the server can tell who asked for it if it shows up later.
-	Mux  string `json:"mux,omitempty"`
-	Pane string `json:"pane,omitempty"`
-}
-
-func (e *Error) Error() string { return e.Message }
+type Error = extension.Error
 
 // Errorf builds an Error.
 func Errorf(code, format string, args ...any) *Error {
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+	return extension.Errorf(code, format, args...)
 }
 
 // Frame is one message on a daemon's connection to the server.
@@ -269,16 +249,8 @@ type LocalSend struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
-// Attachment is a file a person's message came with, as the extension that took the message names it: Source
-// is the extension, and Ref says to it alone which file, in which message, through which install. It is
-// not where the file is kept. Name, Type and Size are what the event said of it, for notes.
-type Attachment struct {
-	Source string `json:"source"`
-	Ref    string `json:"ref"`
-	Name   string `json:"name,omitempty"`
-	Type   string `json:"type,omitempty"`
-	Size   int64  `json:"size,omitempty"`
-}
+// Attachment is a file a person's message came with, as the extension that took the message names it.
+type Attachment = extension.Attachment
 
 // LocalSeen is the input of a "seen" call: whether an agent has taken in messages delivered to it, which
 // it has once they are in its transcript.

@@ -1,4 +1,4 @@
-package extensions
+package extension
 
 import (
 	"bytes"
@@ -18,8 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // HTTP headers for signed core <-> remote extension calls.
@@ -385,7 +383,7 @@ func (b *RemoteBinding) do(ctx context.Context, org, method, path string, payloa
 		}
 	}
 	if hdr := ApprovalHeader(ctx); hdr != "" {
-		req.Header.Set(pool.ApprovalHeader, hdr)
+		req.Header.Set(HeaderApproval, hdr)
 	}
 	if strings.TrimSpace(b.cfg.Secret) == "" {
 		return 0, nil, errors.New("remote extension signing secret is empty")
@@ -402,9 +400,9 @@ func (b *RemoteBinding) do(ctx context.Context, org, method, path string, payloa
 	return resp.StatusCode, data, err
 }
 
-func parseRemotePoolError(status int, body []byte) *pool.Error {
+func parseRemotePoolError(status int, body []byte) *Error {
 	var fail struct {
-		Error *pool.Error `json:"error"`
+		Error *Error `json:"error"`
 	}
 	if json.Unmarshal(body, &fail) == nil && fail.Error != nil && fail.Error.Message != "" {
 		if fail.Error.Code == "" {
@@ -429,22 +427,22 @@ func parseRemotePoolError(status int, body []byte) *pool.Error {
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
-	return &pool.Error{Code: code, Message: msg}
+	return &Error{Code: code, Message: msg}
 }
 
-func (b *RemoteBinding) Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
+func (b *RemoteBinding) Send(ctx context.Context, c Caller, target, text, from, replyTo string) (SendResult, *Error) {
 	status, data, err := b.do(ctx, c.Org, http.MethodPost, "/send", RemoteSendRequest{
 		Org: c.Org, Caller: ToRemoteCaller(c), Target: target, Text: text, From: from, ReplyTo: replyTo,
 	})
 	if err != nil {
-		return pool.SendResult{}, pool.Errorf("unavailable", "extension %s: %v", b.cfg.Manifest.Name, err)
+		return SendResult{}, Errorf("unavailable", "extension %s: %v", b.cfg.Manifest.Name, err)
 	}
 	if status >= 300 {
-		return pool.SendResult{}, parseRemotePoolError(status, data)
+		return SendResult{}, parseRemotePoolError(status, data)
 	}
-	var res pool.SendResult
+	var res SendResult
 	if err := json.Unmarshal(data, &res); err != nil {
-		return pool.SendResult{}, pool.Errorf("failed", "extension %s returned invalid send result: %v", b.cfg.Manifest.Name, err)
+		return SendResult{}, Errorf("failed", "extension %s returned invalid send result: %v", b.cfg.Manifest.Name, err)
 	}
 	return res, nil
 }
@@ -460,7 +458,7 @@ func (b *RemoteBinding) CallMethod(w http.ResponseWriter, r *http.Request, c Cal
 		raw = []byte("{}")
 	}
 	ctx := r.Context()
-	if hdr := r.Header.Get(pool.ApprovalHeader); hdr != "" {
+	if hdr := r.Header.Get(HeaderApproval); hdr != "" {
 		ctx = WithApprovalHeader(ctx, hdr)
 	}
 	status, data, err := b.do(ctx, c.Org, http.MethodPost, "/call/"+url.PathEscape(method), RemoteCallRequest{
@@ -472,7 +470,7 @@ func (b *RemoteBinding) CallMethod(w http.ResponseWriter, r *http.Request, c Cal
 	}
 	if status == http.StatusNotFound {
 		var fail struct {
-			Error *pool.Error `json:"error"`
+			Error *Error `json:"error"`
 		}
 		if json.Unmarshal(data, &fail) == nil && fail.Error != nil && fail.Error.Code == "unknown_method" {
 			return false
@@ -529,7 +527,7 @@ func (b *RemoteBinding) RunCommand(ctx context.Context, req CommandRequest) (Com
 	}
 	status, data, err := b.do(ctx, req.Org, http.MethodPost, path, wire)
 	if err != nil {
-		return CommandResponse{}, pool.Errorf("unavailable", "extension %s: %v", b.cfg.Manifest.Name, err)
+		return CommandResponse{}, Errorf("unavailable", "extension %s: %v", b.cfg.Manifest.Name, err)
 	}
 	if status >= 300 {
 		return CommandResponse{}, parseRemotePoolError(status, data)
@@ -600,7 +598,7 @@ func (b *RemoteBinding) ConnectURL(ctx context.Context, org, state string) (stri
 
 func (b *RemoteBinding) FinishConnect(r *http.Request, org, by, code, state string) error {
 	if !b.cfg.Manifest.HasFeature(FeatureConnect) {
-		return pool.Errorf("unsupported", "extension %q does not support connect", b.cfg.Manifest.Name)
+		return Errorf("unsupported", "extension %q does not support connect", b.cfg.Manifest.Name)
 	}
 	var q map[string][]string
 	if r != nil && r.URL != nil {
@@ -628,7 +626,7 @@ func (b *RemoteBinding) FinishConnect(r *http.Request, org, by, code, state stri
 
 func (b *RemoteBinding) SetupForm(ctx context.Context, org, by string, values map[string]string) error {
 	if !b.cfg.Manifest.HasFeature(FeatureForm) {
-		return pool.Errorf("unsupported", "extension %q does not support form setup", b.cfg.Manifest.Name)
+		return Errorf("unsupported", "extension %q does not support form setup", b.cfg.Manifest.Name)
 	}
 	status, data, err := b.do(ctx, org, http.MethodPost, "/setup", RemoteSetupFormRequest{Org: org, By: by, Values: values})
 	if err != nil {
@@ -642,7 +640,7 @@ func (b *RemoteBinding) SetupForm(ctx context.Context, org, by string, values ma
 
 func (b *RemoteBinding) SetIcon(ctx context.Context, org, app string, image []byte) error {
 	if !b.cfg.Manifest.HasFeature(FeatureIcons) {
-		return pool.Errorf("unsupported", "extension %q does not support icons", b.cfg.Manifest.Name)
+		return Errorf("unsupported", "extension %q does not support icons", b.cfg.Manifest.Name)
 	}
 	status, data, err := b.do(ctx, org, http.MethodPost, "/icon", RemoteIconRequest{
 		Org: org, App: app, ImageBase64: base64.StdEncoding.EncodeToString(image),
@@ -658,7 +656,7 @@ func (b *RemoteBinding) SetIcon(ctx context.Context, org, app string, image []by
 
 func (b *RemoteBinding) SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error {
 	if !b.cfg.Manifest.HasFeature(FeatureAgentIcons) {
-		return pool.Errorf("unsupported", "extension %q does not support agent icons", b.cfg.Manifest.Name)
+		return Errorf("unsupported", "extension %q does not support agent icons", b.cfg.Manifest.Name)
 	}
 	status, data, err := b.do(ctx, org, http.MethodPost, "/agent-icon", RemoteIconRequest{
 		Org: org, Agent: agent, App: app, ImageBase64: base64.StdEncoding.EncodeToString(image),

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -116,7 +116,7 @@ func (f *fakeLinearAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type memHost struct {
-	extensions.Host
+	extension.Host
 	mu     sync.Mutex
 	states map[string]json.RawMessage
 	keys   map[string]string
@@ -132,12 +132,12 @@ func newMemHost() *memHost {
 	}
 }
 
-func (m *memHost) Authed(fn func(http.ResponseWriter, *http.Request, extensions.Caller)) http.HandlerFunc {
+func (m *memHost) Authed(fn func(http.ResponseWriter, *http.Request, extension.Caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		fn(w, r, extensions.NewCaller(r.PathValue("org"), "laptop", "", nil))
+		fn(w, r, extension.NewCaller(r.PathValue("org"), "laptop", "", nil))
 	}
 }
-func (m *memHost) Approved(http.ResponseWriter, *http.Request, extensions.Caller, string, string) bool {
+func (m *memHost) Approved(http.ResponseWriter, *http.Request, extension.Caller, string, string) bool {
 	return true
 }
 func (m *memHost) Each(_ string, fn func(string, json.RawMessage) error) error {
@@ -185,7 +185,7 @@ func (m *memHost) Claim(_, key, org string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if prev, ok := m.keys[key]; ok && prev != org {
-		return extensions.ErrTaken
+		return extension.ErrTaken
 	}
 	m.keys[key] = org
 	return nil
@@ -257,15 +257,15 @@ func TestManifestValidatesAndCommandsWorkInProcess(t *testing.T) {
 		t.Fatalf("Manifest.Validate: %v", err)
 	}
 
-	caller := extensions.NewCaller("acme", "laptop", "", nil)
+	caller := extension.NewCaller("acme", "laptop", "", nil)
 	ctx := context.Background()
 
 	// API-key fallback mode (no ClientID): install returns StepForm, then FormValues["key"] connects.
-	formRes, err := ext.HandleCommand(ctx, extensions.CommandRequest{Org: "acme", Caller: caller, Command: []string{"install"}})
-	if err != nil || formRes.Done || len(formRes.Steps) != 1 || formRes.Steps[0].Kind != extensions.StepForm {
+	formRes, err := ext.HandleCommand(ctx, extension.CommandRequest{Org: "acme", Caller: caller, Command: []string{"install"}})
+	if err != nil || formRes.Done || len(formRes.Steps) != 1 || formRes.Steps[0].Kind != extension.StepForm {
 		t.Fatalf("api-key fallback form = %+v, %v", formRes, err)
 	}
-	doneRes, err := ext.HandleCommand(ctx, extensions.CommandRequest{
+	doneRes, err := ext.HandleCommand(ctx, extension.CommandRequest{
 		Org:        "acme",
 		Caller:     caller,
 		Command:    []string{"install"},
@@ -276,19 +276,19 @@ func TestManifestValidatesAndCommandsWorkInProcess(t *testing.T) {
 	}
 
 	// Read, API, status, and uninstall via HandleCommand.
-	readRes, err := ext.HandleCommand(ctx, extensions.CommandRequest{Org: "acme", Caller: caller, Command: []string{"read"}, Args: []string{"ENG-1"}})
+	readRes, err := ext.HandleCommand(ctx, extension.CommandRequest{Org: "acme", Caller: caller, Command: []string{"read"}, Args: []string{"ENG-1"}})
 	if err != nil || !readRes.Done || !strings.Contains(readRes.Steps[0].Text, "Initial note") {
 		t.Fatalf("read command = %+v, %v", readRes, err)
 	}
-	apiRes, err := ext.HandleCommand(ctx, extensions.CommandRequest{Org: "acme", Caller: caller, Command: []string{"api"}, Args: []string{"query { teams { nodes { key } } }"}})
+	apiRes, err := ext.HandleCommand(ctx, extension.CommandRequest{Org: "acme", Caller: caller, Command: []string{"api"}, Args: []string{"query { teams { nodes { key } } }"}})
 	if err != nil || !apiRes.Done || !strings.Contains(string(apiRes.Steps[0].JSON), "ENG") {
 		t.Fatalf("api command = %+v, %v", apiRes, err)
 	}
-	statusRes, err := ext.HandleCommand(ctx, extensions.CommandRequest{Org: "acme", Caller: caller, Command: []string{"status"}})
+	statusRes, err := ext.HandleCommand(ctx, extension.CommandRequest{Org: "acme", Caller: caller, Command: []string{"status"}})
 	if err != nil || !strings.Contains(statusRes.Steps[0].Text, "Acme") {
 		t.Fatalf("status command = %+v, %v", statusRes, err)
 	}
-	if _, err := ext.HandleCommand(ctx, extensions.CommandRequest{Org: "acme", Caller: caller, Command: []string{"uninstall"}}); err != nil {
+	if _, err := ext.HandleCommand(ctx, extension.CommandRequest{Org: "acme", Caller: caller, Command: []string{"uninstall"}}); err != nil {
 		t.Fatalf("api-key uninstall: %v", err)
 	}
 	fl.mu.Lock()
@@ -344,7 +344,7 @@ func TestBackgroundDailyTokenRefreshAndRoutePruning(t *testing.T) {
 	cancel()
 	<-done
 
-	if _, perr := ext.Send(ctx, extensions.NewCaller("acme", "laptop", "", nil), "linear:ENG-1", "hi", "laptop", ""); perr != nil {
+	if _, perr := ext.Send(ctx, extension.NewCaller("acme", "laptop", "", nil), "linear:ENG-1", "hi", "laptop", ""); perr != nil {
 		t.Fatalf("Send after background refresh: %v", perr)
 	}
 	fl.mu.Lock()

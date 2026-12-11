@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/sdk"
+	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extension/sdk"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -28,48 +28,48 @@ func runScenarioExtensions(t *testing.T, s *e2eStack) {
 	// It requests ONLY deliver, agent_name, state (explicitly NOT ask or entries).
 	const extSecret = "incident-ext-hmac-secret"
 	var connected atomic.Bool
-	manifest := extensions.Manifest{
+	manifest := extension.Manifest{
 		Name:        "incident",
-		APIVersion:  extensions.ManifestAPIVersion,
+		APIVersion:  extension.ManifestAPIVersion,
 		Version:     "1.4.0",
 		Title:       "Incident",
 		Description: "Track and page incidents.",
-		Targets: []extensions.TargetSpec{
+		Targets: []extension.TargetSpec{
 			{Prefix: "inc:", Example: "inc:42", Description: "post an update on an incident"},
 		},
-		Features: []extensions.Feature{
-			extensions.FeatureSend,
-			extensions.FeatureTools,
-			extensions.FeatureCapabilities,
-			extensions.FeatureSummary,
-			extensions.FeatureDisconnect,
-			extensions.FeatureWebhooks,
-			extensions.FeatureCommands,
+		Features: []extension.Feature{
+			extension.FeatureSend,
+			extension.FeatureTools,
+			extension.FeatureCapabilities,
+			extension.FeatureSummary,
+			extension.FeatureDisconnect,
+			extension.FeatureWebhooks,
+			extension.FeatureCommands,
 		},
-		Capabilities: []extensions.CapabilitySpec{
+		Capabilities: []extension.CapabilitySpec{
 			{Name: "incident", Methods: []string{"list", "probe_host"}},
 		},
-		Tools: []extensions.ToolSpec{
+		Tools: []extension.ToolSpec{
 			{
 				Name:        "incident_list",
 				Description: "List active incidents.",
 				InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
-				Audience:    []extensions.ToolAudience{extensions.AudienceAgents},
+				Audience:    []extension.ToolAudience{extension.AudienceAgents},
 				Method:      "list",
 				Safe:        true,
 			},
 		},
-		Commands: []extensions.CommandSpec{
+		Commands: []extension.CommandSpec{
 			{Name: "status", Short: "Show incident extension status"},
 		},
-		Webhooks: []extensions.WebhookSpec{
+		Webhooks: []extension.WebhookSpec{
 			{Path: "/events", Methods: []string{"POST"}, Public: true},
 			{Path: "/internal", Methods: []string{"POST"}, Public: false},
 		},
-		Needs: []extensions.Need{
-			extensions.NeedDeliver,
-			extensions.NeedAgentName,
-			extensions.NeedState,
+		Needs: []extension.Need{
+			extension.NeedDeliver,
+			extension.NeedAgentName,
+			extension.NeedState,
 		},
 	}
 
@@ -77,18 +77,18 @@ func runScenarioExtensions(t *testing.T, s *e2eStack) {
 	if err != nil {
 		t.Fatalf("sdk.New: %v", err)
 	}
-	extSrv.OnSummary(func(_ *sdk.Context, _ string) (extensions.Summary, error) {
-		return extensions.Summary{Title: "Incident", Connected: connected.Load(), Detail: "on-call"}, nil
-	}).OnSend(func(ctx *sdk.Context, req extensions.RemoteSendRequest) (pool.SendResult, *pool.Error) {
+	extSrv.OnSummary(func(_ *sdk.Context, _ string) (extension.Summary, error) {
+		return extension.Summary{Title: "Incident", Connected: connected.Load(), Detail: "on-call"}, nil
+	}).OnSend(func(ctx *sdk.Context, req extension.RemoteSendRequest) (pool.SendResult, *pool.Error) {
 		if err := ctx.Host.PutState(ctx, req.Org, map[string]string{"last_target": req.Target, "last_text": req.Text}); err != nil {
 			return pool.SendResult{}, pool.Errorf("failed", "%v", err)
 		}
 		return pool.SendResult{ID: req.Target, Via: "incident", Delivered: true}, nil
-	}).OnCall("list", func(ctx *sdk.Context, c extensions.Caller, _ json.RawMessage) (any, error) {
+	}).OnCall("list", func(ctx *sdk.Context, c extension.Caller, _ json.RawMessage) (any, error) {
 		var st map[string]string
 		_, _ = ctx.Host.GetState(ctx, c.Org, &st)
 		return map[string]any{"incidents": []string{"inc:42"}, "last": st["last_text"]}, nil
-	}).OnCall("probe_host", func(ctx *sdk.Context, c extensions.Caller, _ json.RawMessage) (any, error) {
+	}).OnCall("probe_host", func(ctx *sdk.Context, c extension.Caller, _ json.RawMessage) (any, error) {
 		name, err := ctx.Host.AgentName(ctx, c.Org, "laptop/cc-22222222")
 		if err != nil {
 			return nil, err
@@ -100,16 +100,16 @@ func runScenarioExtensions(t *testing.T, s *e2eStack) {
 			"ask_error":     errString(askErr),
 			"cross_org_err": errString(crossOrgErr),
 		}, nil
-	}).OnCommand("status", func(_ *sdk.Context, req extensions.CommandRequest) (extensions.CommandResponse, error) {
+	}).OnCommand("status", func(_ *sdk.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
 		state := "disconnected"
 		if connected.Load() {
 			state = "connected"
 		}
-		return extensions.CommandResponse{
+		return extension.CommandResponse{
 			Done:  true,
-			Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: "incident(" + req.Org + "): " + state}},
+			Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "incident(" + req.Org + "): " + state}},
 		}, nil
-	}).OnWebhook("/events", func(ctx *sdk.Context, req extensions.RemoteWebhookRequest) (extensions.RemoteWebhookResponse, error) {
+	}).OnWebhook("/events", func(ctx *sdk.Context, req extension.RemoteWebhookRequest) (extension.RemoteWebhookResponse, error) {
 		raw, _ := base64.StdEncoding.DecodeString(req.BodyBase64)
 		var ev struct {
 			Incident string `json:"incident"`
@@ -117,12 +117,12 @@ func runScenarioExtensions(t *testing.T, s *e2eStack) {
 		}
 		_ = json.Unmarshal(raw, &ev)
 		if err := ctx.Host.Deliver(ctx, req.Org, "laptop/cc-22222222", "webhook "+ev.Incident+": "+ev.Alert, "Incident"); err != nil {
-			return extensions.RemoteWebhookResponse{
+			return extension.RemoteWebhookResponse{
 				Status:     http.StatusBadGateway,
 				BodyBase64: base64.StdEncoding.EncodeToString([]byte(err.Error())),
 			}, nil
 		}
-		return extensions.RemoteWebhookResponse{
+		return extension.RemoteWebhookResponse{
 			Status:     http.StatusOK,
 			BodyBase64: base64.StdEncoding.EncodeToString([]byte("forwarded-ok")),
 		}, nil

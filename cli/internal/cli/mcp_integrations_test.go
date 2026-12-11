@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/orgserver"
@@ -19,7 +19,7 @@ import (
 
 // joinOrgWith starts a server with these extensions, joins this machine to it as laptop, and returns
 // an MCP server for it and the org server, to close.
-func joinOrgWith(t *testing.T, exts ...extensions.Extension) (*mcpServer, *httptest.Server) {
+func joinOrgWith(t *testing.T, exts ...extension.Extension) (*mcpServer, *httptest.Server) {
 	t.Helper()
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -182,9 +182,9 @@ func TestDisconnectedExtensionToolDoesNotCaptureModCall(t *testing.T) {
 				AllToolNames: []string{"slack_read"},
 			}
 			if connected {
-				cat.Tools = []extensions.RegisteredTool{{
+				cat.Tools = []extension.RegisteredTool{{
 					Extension: "slack",
-					Tool:      extensions.ToolSpec{Name: "slack_read", Description: "Read Slack"},
+					Tool:      extension.ToolSpec{Name: "slack_read", Description: "Read Slack"},
 				}}
 			}
 			_ = json.NewEncoder(w).Encode(cat)

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -60,7 +60,7 @@ func (o *staffed) notices() []string {
 func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *testing.T) {
 	o, w, resume := stallingStaff(t, true)
 	var weighed atomic.Int32
-	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, _ extension.Listener, text string) (bool, string, error) {
 		weighed.Add(1)
 		switch {
 		case strings.Contains(text, "boom"):
@@ -118,11 +118,11 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 	// Were the app told an agent is slow on it, or ended first, it would have no conversation to say so
 	// in, nor a route to drop. Nor does it take 📨 off once every agent is done: 📨 went on after the
 	// hand-over, and may land later than this.
-	quiet := extensions.Watch{Message: "C0000DEP/" + ts}
-	o.ext.Receipts(context.Background(), "acme", []extensions.Receipt{
-		{Watch: quiet, Agent: ops, State: extensions.ReceiptSlow, Status: "working", Waiting: 1, Read: 1},
-		{Watch: quiet, Agent: ops, State: extensions.ReceiptEnded, Waiting: 1, Read: 1},
-		{Watch: quiet, Agent: ops, State: extensions.ReceiptRead, Waiting: 0, Read: 2},
+	quiet := extension.Watch{Message: "C0000DEP/" + ts}
+	o.ext.Receipts(context.Background(), "acme", []extension.Receipt{
+		{Watch: quiet, Agent: ops, State: extension.ReceiptSlow, Status: "working", Waiting: 1, Read: 1},
+		{Watch: quiet, Agent: ops, State: extension.ReceiptEnded, Waiting: 1, Read: 1},
+		{Watch: quiet, Agent: ops, State: extension.ReceiptRead, Waiting: 0, Read: 2},
 	})
 	if got := o.notices(); len(got) != 0 {
 		t.Fatalf("told the channel %q about an agent slow on, or ended before, what it overheard, want nothing", got)
@@ -163,7 +163,7 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 	o.create(t, o.c, persistent.Settings{Name: "watch", Channels: []string{"C0000DEP"}, Prompt: &prompt})
 	slackMode(t, o.c, slack.ModeAuto)
 	// The agent the message names is removed while the model weighs it, so it can't be handed over.
-	o.ext.Relevant = func(ctx context.Context, l extensions.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(ctx context.Context, l extension.Listener, text string) (bool, string, error) {
 		if strings.Contains(text, "remove "+l.Name) {
 			if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": l.Name}, nil); err != nil {
 				return false, "", err
@@ -205,7 +205,7 @@ func TestAnOverheardMessageNoAgentCouldBeHandedIsNotMarked(t *testing.T) {
 // says nothing of it, nor of the agent ending before it saw the message.
 func TestWhatAnAgentsOwnBotOverhearsIsMarkedByTheBotAndNothingMoreIsSaid(t *testing.T) {
 	o, w, _ := stallingStaff(t, false)
-	o.ext.Relevant = func(_ context.Context, _ extensions.Listener, text string) (bool, string, error) {
+	o.ext.Relevant = func(_ context.Context, _ extension.Listener, text string) (bool, string, error) {
 		return strings.Contains(text, "deploy"), "", nil
 	}
 	prompt := "You watch deploys."

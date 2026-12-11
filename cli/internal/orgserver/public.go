@@ -3,7 +3,7 @@ package orgserver
 import (
 	"net/http"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 )
 
 // PublicHandler serves what the internet may reach on a server that is otherwise private, such as one
@@ -16,7 +16,7 @@ func (s *Server) PublicHandler() http.Handler {
 	mux.HandleFunc(publicMachinePhotoRoute, s.handlePublicMachinePhoto)
 	for _, b := range s.registry().Global() {
 		if e := b.InProcess(); e != nil {
-			if p, ok := e.(extensions.Publisher); ok {
+			if p, ok := e.(extension.Publisher); ok {
 				p.Public(mux)
 			}
 		}

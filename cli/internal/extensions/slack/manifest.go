@@ -3,23 +3,23 @@ package slack
 import (
 	"encoding/json"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 )
 
-// Manifest implements extensions.Manifested and declares the complete Slack extension contract
+// Manifest implements extension.Manifested and declares the complete Slack extension contract
 // (targets, features, tools, capabilities, webhooks, declarative CLI commands, summary/connect
 // descriptors, and Host API needs).
-func (e *Ext) Manifest() extensions.Manifest { return ExtensionManifest() }
+func (e *Ext) Manifest() extension.Manifest { return ExtensionManifest() }
 
 // ExtensionManifest returns the static Manifest for the Slack extension.
-func ExtensionManifest() extensions.Manifest {
-	return extensions.Manifest{
+func ExtensionManifest() extension.Manifest {
+	return extension.Manifest{
 		Name:        Name,
-		APIVersion:  extensions.ManifestAPIVersion,
+		APIVersion:  extension.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "Slack",
 		Description: "Agents post in channels, DMs, and threads, and replies come back as their next prompt.",
-		Targets: []extensions.TargetSpec{
+		Targets: []extension.TargetSpec{
 			{
 				Prefix:      "#",
 				Example:     "#deploys",
@@ -36,37 +36,37 @@ func ExtensionManifest() extensions.Manifest {
 				Description: "a Slack thread or channel by ID",
 			},
 		},
-		SendWording: &extensions.SendWording{
+		SendWording: &extension.SendWording{
 			Place:      "Slack",
 			Usage:      "To people on Slack, use #channel, @person (their DM), or slack:CHANNEL/TS (a thread)",
 			TargetHint: "people on Slack: #channel, @person, or slack:CHANNEL/TS",
 			ReplyHint:  "Their replies in that thread or DM",
 			Format:     "Slack mrkdwn",
 		},
-		Features: []extensions.Feature{
-			extensions.FeatureSend,
-			extensions.FeatureTools,
-			extensions.FeatureCapabilities,
-			extensions.FeatureConnect,
-			extensions.FeatureForm,
-			extensions.FeatureSummary,
-			extensions.FeatureDisconnect,
-			extensions.FeatureWebhooks,
-			extensions.FeatureSource,
-			extensions.FeatureOverhear,
-			extensions.FeatureAttachments,
-			extensions.FeatureWatch,
-			extensions.FeatureIcons,
-			extensions.FeatureAgentIcons,
-			extensions.FeatureCommands,
+		Features: []extension.Feature{
+			extension.FeatureSend,
+			extension.FeatureTools,
+			extension.FeatureCapabilities,
+			extension.FeatureConnect,
+			extension.FeatureForm,
+			extension.FeatureSummary,
+			extension.FeatureDisconnect,
+			extension.FeatureWebhooks,
+			extension.FeatureSource,
+			extension.FeatureOverhear,
+			extension.FeatureAttachments,
+			extension.FeatureWatch,
+			extension.FeatureIcons,
+			extension.FeatureAgentIcons,
+			extension.FeatureCommands,
 		},
-		Tools: []extensions.ToolSpec{
+		Tools: []extension.ToolSpec{
 			{
 				Name: "slack_read",
 				Description: "Read messages from the org's Slack, oldest first: a channel, your DM with a person, or a thread. " +
 					"Channel messages that nobody addressed to you are never pushed to you; read them here when they matter to your work.",
 				InputSchema: json.RawMessage(`{"type":"object","required":["target"],"properties":{"target":{"type":"string","description":"#channel, @person, or slack:CHANNEL/TS for a thread"},"limit":{"type":"number","description":"at most this many messages (default 50)"},"oldest":{"type":"string","description":"only messages after this Slack timestamp"}}}`),
-				Audience:    []extensions.ToolAudience{extensions.AudienceAgents},
+				Audience:    []extension.ToolAudience{extension.AudienceAgents},
 				Method:      "read",
 				Safe:        true,
 			},
@@ -78,7 +78,7 @@ func ExtensionManifest() extensions.Manifest {
 					"post only where you were let: the channels you were given or your own bot was invited to, conversations " +
 					"people messaged you in, and DMs with the people you may message.",
 				InputSchema: json.RawMessage(`{"type":"object","required":["to","text"],"properties":{"to":{"type":"string","description":"A channel ID (C…, G…, or a DM's D…), a user ID (U…) to DM them, #channel, or @person"},"text":{"type":"string","description":"The message, in Slack's mrkdwn"},"thread":{"type":"string","description":"The ts of the thread; needs a channel ID"}}}`),
-				Audience:    []extensions.ToolAudience{extensions.AudiencePersistent},
+				Audience:    []extension.ToolAudience{extension.AudiencePersistent},
 				Method:      "message_slack",
 				Safe:        false,
 			},
@@ -89,19 +89,19 @@ func ExtensionManifest() extensions.Manifest {
 					"overhear: Slack's auto mode) and when it looked like your business; read the rest here when it matters. You read " +
 					"the channels you were given or your bot was invited to.",
 				InputSchema: json.RawMessage(`{"type":"object","required":["channel"],"properties":{"channel":{"type":"string","description":"A channel ID, #channel, or @person for the app's DM with them"},"thread":{"type":"string","description":"The ts of the thread; needs a channel ID"},"limit":{"type":"number","description":"How many messages, newest kept (default 30)"}}}`),
-				Audience:    []extensions.ToolAudience{extensions.AudiencePersistent},
+				Audience:    []extension.ToolAudience{extension.AudiencePersistent},
 				Method:      "read_slack",
 				Safe:        true,
 			},
 		},
-		Capabilities: []extensions.CapabilitySpec{
+		Capabilities: []extension.CapabilitySpec{
 			{
 				Name:        Name,
 				Description: "Post to Slack, read channels/DMs/threads, and call safe Slack Web API methods on the org's workspace",
 				Methods:     []string{"read", "api"},
 			},
 		},
-		Webhooks: []extensions.WebhookSpec{
+		Webhooks: []extension.WebhookSpec{
 			{
 				Path:        "/v1/slack/events",
 				Methods:     []string{"POST"},
@@ -146,15 +146,15 @@ func ExtensionManifest() extensions.Manifest {
 			},
 		},
 		Commands: declarativeCommands(),
-		Summary: &extensions.SummaryDescriptor{
+		Summary: &extension.SummaryDescriptor{
 			Title: "Slack",
 			Icon:  "slack",
 			Setup: "cdrop slack setup",
 		},
-		Connect: &extensions.ConnectDescriptor{
+		Connect: &extension.ConnectDescriptor{
 			Kind:         "oauth",
 			CallbackPath: "/v1/slack/oauth",
-			Form: []extensions.Field{
+			Form: []extension.Field{
 				{Name: "name", Label: "App Name", Value: DefaultAppName},
 				{Name: "refresh_token", Label: "Refresh Token", Hint: "xoxe-…", Secret: true},
 			},
@@ -162,14 +162,14 @@ func ExtensionManifest() extensions.Manifest {
 			FormLink: configTokensPage,
 			Command:  "cdrop slack setup",
 		},
-		Needs: []extensions.Need{
-			extensions.NeedDeliver,
-			extensions.NeedAsk,
-			extensions.NeedAddress,
-			extensions.NeedAgentName,
-			extensions.NeedRouting,
-			extensions.NeedApprovals,
-			extensions.NeedEntries,
+		Needs: []extension.Need{
+			extension.NeedDeliver,
+			extension.NeedAsk,
+			extension.NeedAddress,
+			extension.NeedAgentName,
+			extension.NeedRouting,
+			extension.NeedApprovals,
+			extension.NeedEntries,
 		},
 		ModTypes: slackModTypes,
 	}
@@ -202,27 +202,27 @@ export interface SlackClient {
 }
 `
 
-func declarativeCommands() []extensions.CommandSpec {
-	broughtFlags := []extensions.FlagSpec{
+func declarativeCommands() []extension.CommandSpec {
+	broughtFlags := []extension.FlagSpec{
 		{Name: "app", Type: "string", Description: "use a Slack app you already have (its app ID, A…) instead of making one"},
 		{Name: "client-id", Type: "string", Description: "with --app: its client ID (default: asks)"},
 		{Name: "client-secret", Type: "string", Secret: true, Description: "with --app: its client secret (default: asks)"},
 		{Name: "signing-secret", Type: "string", Secret: true, Description: "with --app: its signing secret (default: asks)"},
 	}
-	setupFlags := append([]extensions.FlagSpec{
+	setupFlags := append([]extension.FlagSpec{
 		{Name: "name", Type: "string", Description: `the app's name in Slack (default "` + DefaultAppName + `")`},
 		{Name: "refresh", Type: "string", Secret: true, Description: "the refresh token of a configuration token from https://api.slack.com/apps (default: asks)"},
 		{Name: "new", Type: "bool", Description: "make a new app even though the org has one"},
 		{Name: "no-open", Type: "bool", Description: "print links without opening a browser"},
 	}, broughtFlags...)
 
-	botsCreateFlags := append([]extensions.FlagSpec{
+	botsCreateFlags := append([]extension.FlagSpec{
 		{Name: "agent", Type: "string", Description: "the agent it speaks for: machine/session, or a session here"},
 		{Name: "persistent", Type: "string", Description: "a persistent agent it speaks for (see cdrop agent), instead of an agent session"},
 		{Name: "no-open", Type: "bool", Description: "print the install link without opening it"},
 	}, broughtFlags...)
 
-	return []extensions.CommandSpec{
+	return []extension.CommandSpec{
 		{
 			Name:  "setup",
 			Use:   "setup",
@@ -239,7 +239,7 @@ func declarativeCommands() []extensions.CommandSpec {
 			Name:  "status",
 			Use:   "status",
 			Short: "Show the org's Slack workspace and the people linked to it",
-			Flags: []extensions.FlagSpec{
+			Flags: []extension.FlagSpec{
 				{Name: "json", Type: "bool", Description: "print JSON"},
 			},
 		},
@@ -250,20 +250,20 @@ func declarativeCommands() []extensions.CommandSpec {
 			Long: "Anyone in the connected workspace reaches agents unless the org is restricted: then only linked people do.\n" +
 				"A person is linked by `access allow`, or links themselves with `cdrop slack connect`. PERSON is a Slack\n" +
 				"handle, display name, email, or user ID.",
-			Subcommands: []extensions.CommandSpec{
+			Subcommands: []extension.CommandSpec{
 				{Name: "open", Use: "open", Short: "Let anyone in the Slack workspace reach agents (the default)"},
 				{Name: "restricted", Use: "restricted", Short: "Let only linked people reach agents"},
 				{
 					Name:  "allow",
 					Use:   "allow @PERSON...",
 					Short: "Link people, so their Slack messages reach agents",
-					Args:  []extensions.ArgSpec{{Name: "person", Required: true, Variadic: true, Description: "Slack handle, display name, email, or user ID"}},
+					Args:  []extension.ArgSpec{{Name: "person", Required: true, Variadic: true, Description: "Slack handle, display name, email, or user ID"}},
 				},
 				{
 					Name:  "remove",
 					Use:   "remove @PERSON...",
 					Short: "Unlink people, so their Slack messages stop reaching agents",
-					Args:  []extensions.ArgSpec{{Name: "person", Required: true, Variadic: true, Description: "Slack handle, display name, email, or user ID"}},
+					Args:  []extension.ArgSpec{{Name: "person", Required: true, Variadic: true, Description: "Slack handle, display name, email, or user ID"}},
 				},
 			},
 		},
@@ -273,7 +273,7 @@ func declarativeCommands() []extensions.CommandSpec {
 			Short: "Link your Slack account to the org so agents can reach you",
 			Long: "Opens Slack in your browser. Sign in, and your Slack account is linked to the org: agents can message you,\n" +
 				"and your DMs and thread replies reach them. Only you can link yourself this way; `slack access allow` links someone else.",
-			Flags: []extensions.FlagSpec{
+			Flags: []extension.FlagSpec{
 				{Name: "no-open", Type: "bool", Description: "print the link without opening a browser"},
 			},
 		},
@@ -285,15 +285,15 @@ func declarativeCommands() []extensions.CommandSpec {
 				"  send  queued as the agent's next prompt (the default)\n" +
 				"  auto  a small model decides per message: a question is answered right away by a copy of the\n" +
 				"        agent, as `cdrop ask` does, and the agent itself never sees it; anything else is sent.",
-			Args: []extensions.ArgSpec{{Name: "mode", Required: true, Description: "send or auto"}},
+			Args: []extension.ArgSpec{{Name: "mode", Required: true, Description: "send or auto"}},
 		},
 		{
 			Name:  "read",
 			Use:   "read TARGET",
 			Short: "Read a channel, DM, or thread, oldest first",
 			Long:  "TARGET is #channel, @person (their DM with the app), or slack:CHANNEL/TS for a thread.",
-			Args:  []extensions.ArgSpec{{Name: "target", Required: true, Description: "#channel, @person, or slack:CHANNEL/TS"}},
-			Flags: []extensions.FlagSpec{
+			Args:  []extension.ArgSpec{{Name: "target", Required: true, Description: "#channel, @person, or slack:CHANNEL/TS"}},
+			Flags: []extension.FlagSpec{
 				{Name: "limit", Short: "n", Type: "int", Default: "20", Description: "at most this many messages (up to 200)"},
 				{Name: "oldest", Type: "string", Description: "only messages after this Slack timestamp"},
 				{Name: "json", Type: "bool", Description: "print JSON"},
@@ -305,7 +305,7 @@ func declarativeCommands() []extensions.CommandSpec {
 			Short: "Disconnect the org from Slack and forget its linked people",
 			Long: "Disconnects the org from Slack. The org keeps its own app, so `slack setup` puts it back; --app forgets\n" +
 				"the app too, so `slack setup` makes or brings another. Delete the app in Slack yourself. Agents' bots stay.",
-			Flags: []extensions.FlagSpec{
+			Flags: []extension.FlagSpec{
 				{Name: "app", Type: "bool", Description: "also forget the org's own app"},
 			},
 		},
@@ -313,12 +313,12 @@ func declarativeCommands() []extensions.CommandSpec {
 			Name:  "bots",
 			Use:   "bots",
 			Short: "Give agents their own Slack apps, which people can @mention, DM, and invite",
-			Subcommands: []extensions.CommandSpec{
+			Subcommands: []extension.CommandSpec{
 				{
 					Name:  "create",
 					Use:   "create [NAME]",
 					Short: "Make a bot for an agent (default: the agent running this) and install it",
-					Args:  []extensions.ArgSpec{{Name: "name", Required: false, Description: "bot's name in Slack"}},
+					Args:  []extension.ArgSpec{{Name: "name", Required: false, Description: "bot's name in Slack"}},
 					Flags: botsCreateFlags,
 				},
 				{
@@ -330,8 +330,8 @@ func declarativeCommands() []extensions.CommandSpec {
 					Name:  "install",
 					Use:   "install NAME",
 					Short: "Install a bot in Slack again",
-					Args:  []extensions.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
-					Flags: []extensions.FlagSpec{
+					Args:  []extension.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
+					Flags: []extension.FlagSpec{
 						{Name: "no-open", Type: "bool", Description: "print the link without opening it"},
 					},
 				},
@@ -339,7 +339,7 @@ func declarativeCommands() []extensions.CommandSpec {
 					Name:  "rename",
 					Use:   "rename NAME NEW",
 					Short: "Rename a bot in Slack",
-					Args: []extensions.ArgSpec{
+					Args: []extension.ArgSpec{
 						{Name: "name", Required: true, Description: "current bot name"},
 						{Name: "new", Required: true, Description: "new bot name"},
 					},
@@ -348,8 +348,8 @@ func declarativeCommands() []extensions.CommandSpec {
 					Name:  "restart",
 					Use:   "restart NAME",
 					Short: "Bring a bot back, bound to an agent",
-					Args:  []extensions.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
-					Flags: []extensions.FlagSpec{
+					Args:  []extension.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
+					Flags: []extension.FlagSpec{
 						{Name: "agent", Type: "string", Description: "the agent it speaks for: machine/session, or a session here"},
 						{Name: "persistent", Type: "string", Description: "a persistent agent it speaks for"},
 					},
@@ -358,14 +358,14 @@ func declarativeCommands() []extensions.CommandSpec {
 					Name:  "archive",
 					Use:   "archive NAME",
 					Short: "Stop a bot delivering, keeping its app",
-					Args:  []extensions.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
+					Args:  []extension.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
 				},
 				{
 					Name:  "delete",
 					Use:   "delete NAME",
 					Short: "Delete a bot and its Slack app",
-					Args:  []extensions.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
-					Flags: []extensions.FlagSpec{
+					Args:  []extension.ArgSpec{{Name: "name", Required: true, Description: "bot name"}},
+					Flags: []extension.FlagSpec{
 						{Name: "delete-app", Type: "bool", Description: "also delete an app you brought from Slack"},
 					},
 				},
@@ -373,16 +373,16 @@ func declarativeCommands() []extensions.CommandSpec {
 		},
 		// Compatibility commands for earlier CLI names.
 		{Name: "install", Use: "install", Short: "Install the org's Slack app in its workspace"},
-		{Name: "uninstall", Use: "uninstall", Short: "Disconnect the org from Slack", Flags: []extensions.FlagSpec{{Name: "app", Type: "bool", Description: "also forget the org's own app"}}},
-		{Name: "allow", Use: "allow @PERSON...", Short: "Let a person's Slack messages reach agents", Args: []extensions.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
-		{Name: "disallow", Use: "disallow @PERSON...", Short: "Stop a person's Slack messages from reaching agents", Args: []extensions.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
+		{Name: "uninstall", Use: "uninstall", Short: "Disconnect the org from Slack", Flags: []extension.FlagSpec{{Name: "app", Type: "bool", Description: "also forget the org's own app"}}},
+		{Name: "allow", Use: "allow @PERSON...", Short: "Let a person's Slack messages reach agents", Args: []extension.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
+		{Name: "disallow", Use: "disallow @PERSON...", Short: "Stop a person's Slack messages from reaching agents", Args: []extension.ArgSpec{{Name: "person", Required: true, Variadic: true}}},
 		{Name: "restrict", Use: "restrict", Short: "Let only linked people reach agents"},
 		{Name: "unrestrict", Use: "unrestrict", Short: "Let anyone in the Slack workspace reach agents"},
 		{
 			Name:  "manifest",
 			Use:   "manifest",
 			Short: "Print the manifest of a Slack app shared by every org on a server",
-			Flags: []extensions.FlagSpec{
+			Flags: []extension.FlagSpec{
 				{Name: "server", Type: "string", Description: "the server's public URL"},
 				{Name: "name", Type: "string", Default: DefaultAppName, Description: "the app's name in Slack"},
 			},

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/sdk"
+	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extension/sdk"
 	"contextdrop.dev/context-drop/internal/orgserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -41,43 +41,43 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 	client := pool.Client{Membership: pool.Membership{Server: coreHTTP.URL, Org: "acme", Machine: "laptop", Credential: cred}}
 
 	const secret = "sdk-shared-secret"
-	manifest := extensions.Manifest{
+	manifest := extension.Manifest{
 		Name:       "notify",
-		APIVersion: extensions.ManifestAPIVersion,
+		APIVersion: extension.ManifestAPIVersion,
 		Version:    "1.0.0",
 		Title:      "Notify",
-		Targets:    []extensions.TargetSpec{{Prefix: "notify:", Example: "notify:ops"}},
-		Features: []extensions.Feature{
-			extensions.FeatureSend,
-			extensions.FeatureTools,
-			extensions.FeatureCapabilities,
-			extensions.FeatureSummary,
-			extensions.FeatureWebhooks,
-			extensions.FeatureCommands,
+		Targets:    []extension.TargetSpec{{Prefix: "notify:", Example: "notify:ops"}},
+		Features: []extension.Feature{
+			extension.FeatureSend,
+			extension.FeatureTools,
+			extension.FeatureCapabilities,
+			extension.FeatureSummary,
+			extension.FeatureWebhooks,
+			extension.FeatureCommands,
 		},
-		Capabilities: []extensions.CapabilitySpec{{Name: "notify", Methods: []string{"ping"}}},
-		Tools:        []extensions.ToolSpec{{Name: "notify_ping", Description: "Ping notify", Method: "ping"}},
-		Commands:     []extensions.CommandSpec{{Name: "check", Short: "Check notify"}},
-		Webhooks:     []extensions.WebhookSpec{{Path: "/hook", Public: true}},
-		Needs:        []extensions.Need{extensions.NeedState, extensions.NeedEntries},
+		Capabilities: []extension.CapabilitySpec{{Name: "notify", Methods: []string{"ping"}}},
+		Tools:        []extension.ToolSpec{{Name: "notify_ping", Description: "Ping notify", Method: "ping"}},
+		Commands:     []extension.CommandSpec{{Name: "check", Short: "Check notify"}},
+		Webhooks:     []extension.WebhookSpec{{Path: "/hook", Public: true}},
+		Needs:        []extension.Need{extension.NeedState, extension.NeedEntries},
 	}
 
 	extSrv, err := sdk.New(manifest, sdk.WithSecret(secret))
 	if err != nil {
 		t.Fatal(err)
 	}
-	extSrv.OnSummary(func(ctx *sdk.Context, org string) (extensions.Summary, error) {
-		return extensions.Summary{Title: "Notify", Connected: true, Detail: "ready"}, nil
-	}).OnSend(func(ctx *sdk.Context, req extensions.RemoteSendRequest) (pool.SendResult, *pool.Error) {
+	extSrv.OnSummary(func(ctx *sdk.Context, org string) (extension.Summary, error) {
+		return extension.Summary{Title: "Notify", Connected: true, Detail: "ready"}, nil
+	}).OnSend(func(ctx *sdk.Context, req extension.RemoteSendRequest) (pool.SendResult, *pool.Error) {
 		// Exercise Host API state & entries directly from inside the SDK handler!
 		if err := ctx.Host.PutState(ctx, req.Org, map[string]string{"last": req.Text}); err != nil {
 			return pool.SendResult{}, pool.Errorf("failed", "%v", err)
 		}
-		if err := ctx.Host.AppendEntry(ctx, req.Org, "sent", extensions.Entry{Seq: 1, ID: "m1", Data: req.Target}); err != nil {
+		if err := ctx.Host.AppendEntry(ctx, req.Org, "sent", extension.Entry{Seq: 1, ID: "m1", Data: req.Target}); err != nil {
 			return pool.SendResult{}, pool.Errorf("failed", "%v", err)
 		}
 		return pool.SendResult{ID: req.Target, Via: "notify"}, nil
-	}).OnCall("ping", func(ctx *sdk.Context, c extensions.Caller, _ json.RawMessage) (any, error) {
+	}).OnCall("ping", func(ctx *sdk.Context, c extension.Caller, _ json.RawMessage) (any, error) {
 		var st map[string]string
 		found, err := ctx.Host.GetState(ctx, c.Org, &st)
 		if err != nil {
@@ -88,13 +88,13 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 			return nil, err
 		}
 		return map[string]any{"found": found, "last": st["last"], "entries": len(entries)}, nil
-	}).OnCommand("check", func(ctx *sdk.Context, req extensions.CommandRequest) (extensions.CommandResponse, error) {
-		return extensions.CommandResponse{
+	}).OnCommand("check", func(ctx *sdk.Context, req extension.CommandRequest) (extension.CommandResponse, error) {
+		return extension.CommandResponse{
 			Done:  true,
-			Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: "notify ok for " + req.Org}},
+			Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "notify ok for " + req.Org}},
 		}, nil
-	}).OnWebhook("/hook", func(ctx *sdk.Context, req extensions.RemoteWebhookRequest) (extensions.RemoteWebhookResponse, error) {
-		return extensions.RemoteWebhookResponse{
+	}).OnWebhook("/hook", func(ctx *sdk.Context, req extension.RemoteWebhookRequest) (extension.RemoteWebhookResponse, error) {
+		return extension.RemoteWebhookResponse{
 			Status:     http.StatusOK,
 			BodyBase64: base64.StdEncoding.EncodeToString([]byte("hook-ok")),
 		}, nil
@@ -126,7 +126,7 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 	}
 
 	// Declarative command works.
-	var cmdOut extensions.CommandResponse
+	var cmdOut extension.CommandResponse
 	if err := client.Post(context.Background(), "extensions/notify/command", map[string]any{"command": []string{"check"}}, &cmdOut); err != nil {
 		t.Fatalf("command: %v", err)
 	}
@@ -148,12 +148,12 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 }
 
 func TestSDKServerRejectsEmptySecretOnSignedRoutes(t *testing.T) {
-	manifest := extensions.Manifest{
+	manifest := extension.Manifest{
 		Name:       "notify",
-		APIVersion: extensions.ManifestAPIVersion,
+		APIVersion: extension.ManifestAPIVersion,
 		Version:    "1.0.0",
 		Title:      "Notify",
-		Features:   []extensions.Feature{extensions.FeatureSummary},
+		Features:   []extension.Feature{extension.FeatureSummary},
 	}
 	extSrv, err := sdk.New(manifest)
 	if err != nil {

@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/extension"
 )
 
 // HostClient calls the Context Drop org server's HTTP Host API (/v1/ext-host/*) using
@@ -56,7 +55,7 @@ func (h *HostClient) post(ctx context.Context, path string, in, out any) error {
 	}
 	if resp.StatusCode >= 300 {
 		var fail struct {
-			Error *pool.Error `json:"error"`
+			Error *extension.Error `json:"error"`
 		}
 		if json.Unmarshal(data, &fail) == nil && fail.Error != nil && fail.Error.Message != "" {
 			return fail.Error
@@ -75,7 +74,7 @@ func (h *HostClient) Deliver(ctx context.Context, org, agent, text, from string)
 }
 
 // DeliverWatched pushes a message into an agent's session with watch metadata and optional attachments (requires need: deliver).
-func (h *HostClient) DeliverWatched(ctx context.Context, org, agent, text, from string, watch extensions.Watch, files ...pool.Attachment) error {
+func (h *HostClient) DeliverWatched(ctx context.Context, org, agent, text, from string, watch extension.Watch, files ...extension.Attachment) error {
 	return h.post(ctx, "deliver", map[string]any{
 		"org": org, "agent": agent, "text": text, "from": from, "watch": watch, "attachments": files,
 	}, nil)
@@ -120,16 +119,16 @@ func (h *HostClient) CheckApproval(ctx context.Context, org, machine, action, su
 }
 
 // AppendEntry appends an entry to the extension's per-org log (requires need: entries).
-func (h *HostClient) AppendEntry(ctx context.Context, org, logName string, e extensions.Entry) error {
+func (h *HostClient) AppendEntry(ctx context.Context, org, logName string, e extension.Entry) error {
 	return h.post(ctx, "entries/append", map[string]any{
 		"org": org, "log": logName, "seq": e.Seq, "id": e.ID, "data": e.Data,
 	}, nil)
 }
 
 // ListEntries returns entries from seq >= from (requires need: entries).
-func (h *HostClient) ListEntries(ctx context.Context, org, logName string, from int64) ([]extensions.Entry, error) {
+func (h *HostClient) ListEntries(ctx context.Context, org, logName string, from int64) ([]extension.Entry, error) {
 	var res struct {
-		Entries []extensions.Entry `json:"entries"`
+		Entries []extension.Entry `json:"entries"`
 	}
 	err := h.post(ctx, "entries/list", map[string]any{"org": org, "log": logName, "from": from}, &res)
 	return res.Entries, err

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -29,7 +29,7 @@ type webAgent struct {
 	CanMessage bool `json:"can_message"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
 	// as its Slack bot.
-	Sources []extensions.AgentSource `json:"sources"`
+	Sources []extension.AgentSource `json:"sources"`
 	// Photo is where the page finds the picture it was given, if any (see photo.go).
 	Photo string `json:"photo,omitempty"`
 }
@@ -92,7 +92,7 @@ func webProviders(link bool) []webProvider {
 	return append(out, webProvider{ID: custom, Name: "An OpenAI-Compatible Endpoint", Custom: true, Models: []webModel{}})
 }
 
-func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
+func (e *Ext) registerWeb(mux *http.ServeMux, h extension.Host) {
 	mux.HandleFunc("GET /api/agents", h.Web(e.handleWebList))
 	mux.HandleFunc("POST /api/agents", h.Web(e.handleWebCreate))
 	mux.HandleFunc("PUT /api/agents/{name}", h.Web(e.handleWebEdit))
@@ -109,7 +109,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extensions.Host) {
 
 // mayEdit reports whether a person in the console may change a persistent agent: its own person, or for
 // the org's, an owner.
-func mayEdit(c extensions.WebCaller, a persistent) bool {
+func mayEdit(c extension.WebCaller, a persistent) bool {
 	if c.UserID == "" {
 		return false
 	}
@@ -121,25 +121,25 @@ func mayEdit(c extensions.WebCaller, a persistent) bool {
 
 // mayRemove reports whether a person in the console may remove a persistent agent: whoever may change it,
 // and an owner, who removes anyone's.
-func mayRemove(c extensions.WebCaller, a persistent) bool {
+func mayRemove(c extension.WebCaller, a persistent) bool {
 	return mayEdit(c, a) || (c.UserID != "" && c.Owner)
 }
 
 // mayMessage reports whether a person in the console may message a persistent agent: anyone in the org,
 // unless it hears only from its person.
-func mayMessage(c extensions.WebCaller, a persistent) bool {
+func mayMessage(c extension.WebCaller, a persistent) bool {
 	return c.UserID != "" && (a.People != PeopleOwner || a.Owner == c.UserID)
 }
 
-func (e *Ext) webAgent(r *http.Request, c extensions.WebCaller, a persistent) webAgent {
+func (e *Ext) webAgent(r *http.Request, c extension.WebCaller, a persistent) webAgent {
 	return webAgent{Status: e.status(c.Org, a), CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
 		Sources: e.host.Sources(r.Context(), c.Org, a.id(c.Org)), Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
-func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	st, err := e.all(c.Org)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	out := webList{Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(), CanMakeOrgs: c.UserID != "" && c.Owner && !e.off(),
@@ -148,24 +148,24 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c extensions
 		out.Agents = append(out.Agents, e.webAgent(r, c, *a))
 	}
 	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].Name < out.Agents[j].Name })
-	extensions.WriteJSON(w, http.StatusOK, out)
+	extension.WriteJSON(w, http.StatusOK, out)
 }
 
 // webNamed is the persistent agent a console call names in its path; when there is none, it has answered.
-func (e *Ext) webNamed(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) (persistent, bool) {
+func (e *Ext) webNamed(w http.ResponseWriter, r *http.Request, c extension.WebCaller) (persistent, bool) {
 	name := r.PathValue("name")
 	cur, err := e.get(c.Org, name)
 	switch {
 	case errors.Is(err, errNoAgent):
-		extensions.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no persistent agent named %s", c.Org, name))
+		extension.WriteError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s has no persistent agent named %s", c.Org, name))
 	case err != nil:
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 	}
 	return cur, err == nil
 }
 
 // webMine admits a change to a persistent agent from whoever it belongs to; anyone else is told whose it is.
-func webMine(w http.ResponseWriter, c extensions.WebCaller, a persistent) bool {
+func webMine(w http.ResponseWriter, c extension.WebCaller, a persistent) bool {
 	if mayEdit(c, a) {
 		return true
 	}
@@ -173,16 +173,16 @@ func webMine(w http.ResponseWriter, c extensions.WebCaller, a persistent) bool {
 	if a.Personal {
 		whose = firstOf(a.OwnerName, "its person") + " changes"
 	}
-	extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("only %s the persistent agent %s", whose, a.Name))
+	extension.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("only %s the persistent agent %s", whose, a.Name))
 	return false
 }
 
 // webSettings reads the settings a console call sends. Its Slack channels come as a person names them
 // ("#deploys", all, none), where a terminal has turned them into IDs already; when they will not do, it
 // has answered.
-func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) (Settings, bool) {
+func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c extension.WebCaller) (Settings, bool) {
 	var in Settings
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return in, false
 	}
 	if in.Channels == nil {
@@ -211,17 +211,17 @@ func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c extensions.W
 }
 
 // handleWebCreate makes a persistent agent, as `agent create` does: a person their own, an owner the org's.
-func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	in, ok := e.webSettings(w, r, c)
 	if !ok {
 		return
 	}
 	switch {
 	case c.UserID == "":
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a persistent agent here, or make one with `cdrop agent create`")
+		extension.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a persistent agent here, or make one with `cdrop agent create`")
 		return
 	case !in.Personal && !c.Owner:
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" makes it a persistent agent; make one of your own instead")
+		extension.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" makes it a persistent agent; make one of your own instead")
 		return
 	}
 	if !e.create(w, r, c.Org, in, maker{user: c.UserID, name: c.Name, by: c.Name}, func(persistent) bool { return true }) {
@@ -229,16 +229,16 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	cur, err := e.get(c.Org, strings.TrimSpace(in.Name))
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.addApps(r.Context(), c.Org, c.Name, cur)
-	extensions.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, cur))
+	extension.WriteJSON(w, http.StatusCreated, e.webAgent(r, c, cur))
 }
 
 // handleWebEdit changes a persistent agent by the settings sent, as `agent edit` does: what is left out
 // stays as it was.
-func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
 		return
@@ -258,7 +258,7 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c extensions
 
 // handleWebRemove removes a persistent agent with its apps and its computer, and with ?forget its
 // conversation, as `agent remove` does.
-func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {
 		return
@@ -269,29 +269,29 @@ func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c extensio
 	}
 	_, apps, err := e.remove(r.Context(), c.Org, cur.Name)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
 	e.host.Connection(r, c.Org, c.Name, "Persistent agent "+cur.Name, "", false)
-	extensions.WriteJSON(w, http.StatusOK, removedAnswer(cur.Name, apps))
+	extension.WriteJSON(w, http.StatusOK, removedAnswer(cur.Name, apps))
 }
 
 // handleWebAddApp gives a persistent agent an app of its own at one of its sources, named for it: on
 // Slack, its bot.
-func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
 		return
 	}
 	if _, err := e.host.AddApp(r.Context(), r.PathValue("kind"), c.Org, c.Name, cur.id(c.Org), cur.Name); err != nil {
-		extensions.WriteError(w, http.StatusBadRequest, "bad_request", strings.TrimSpace(err.Error()))
+		extension.WriteError(w, http.StatusBadRequest, "bad_request", strings.TrimSpace(err.Error()))
 		return
 	}
 	e.webAnswer(w, r, c, cur.Name)
 }
 
 // handleWebRemoveApp deletes one of a persistent agent's apps at a source, by its name: on Slack, one bot.
-func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok || !webMine(w, c, cur) {
 		return
@@ -302,35 +302,35 @@ func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c exten
 		if errors.As(err, &perr) && perr.Code == "not_found" {
 			status = http.StatusNotFound
 		}
-		extensions.WriteError(w, status, "failed", strings.TrimSpace(err.Error()))
+		extension.WriteError(w, status, "failed", strings.TrimSpace(err.Error()))
 		return
 	}
 	e.webAnswer(w, r, c, cur.Name)
 }
 
 // webAnswer writes a persistent agent as the console shows it.
-func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c extensions.WebCaller, name string) {
+func (e *Ext) webAnswer(w http.ResponseWriter, r *http.Request, c extension.WebCaller, name string) {
 	cur, err := e.get(c.Org, name)
 	if err != nil {
-		extensions.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+		extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
 		return
 	}
-	extensions.WriteJSON(w, http.StatusOK, e.webAgent(r, c, cur))
+	extension.WriteJSON(w, http.StatusOK, e.webAgent(r, c, cur))
 }
 
 // handleWebMessage gives a persistent agent a message from the person in the console, which it takes like
 // one from Slack. Its answer is in its conversation, which the console shows beside the box it was typed in.
 // handleWebMachines is the org's machines as an agent reaches them and starts agents on them, for anyone
 // who sees the agent.
-func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {
 		return
 	}
-	extensions.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.toolCaller(c.Org, cur)))
+	extension.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.toolCaller(c.Org, cur)))
 }
 
-func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensions.WebCaller) {
+func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {
 		return
@@ -340,13 +340,13 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 		if cur.People == PeopleOwner {
 			who = firstOf(cur.OwnerName, "its person")
 		}
-		extensions.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("the persistent agent %s takes messages only from %s", cur.Name, who))
+		extension.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("the persistent agent %s takes messages only from %s", cur.Name, who))
 		return
 	}
 	var in struct {
 		Text string `json:"text"`
 	}
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return
 	}
 	if strings.TrimSpace(in.Text) == "" {
@@ -355,8 +355,8 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extensi
 	}
 	// Told apart here, the person goes in as no machine and no other person's agent, which the agent takes.
 	if perr := e.host.Deliver(r.Context(), c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
-		extensions.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
+		extension.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
 		return
 	}
-	extensions.WriteJSON(w, http.StatusAccepted, map[string]string{"sent": cur.Name})
+	extension.WriteJSON(w, http.StatusAccepted, map[string]string{"sent": cur.Name})
 }

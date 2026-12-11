@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/llm"
 )
 
@@ -66,7 +66,7 @@ const (
 )
 
 // relevanceQuestions are what the model is asked about a message for an agent that may hear it.
-func relevanceQuestions(l extensions.Listener) []llm.Question {
+func relevanceQuestions(l extension.Listener) []llm.Question {
 	prompt := []rune(l.Prompt)
 	if len(prompt) > promptShown {
 		prompt = prompt[:promptShown]
@@ -109,11 +109,11 @@ func heardFrom(p map[string]float64) (bool, string) {
 // NewRelevance returns a function that reports whether a message nobody tagged is for an agent that may
 // hear it, and if not, why not, using OpenAI's Decisions API. With no model it returns nil: agents then
 // hear a channel only when someone addresses them.
-func NewRelevance(m *llm.Client) func(ctx context.Context, l extensions.Listener, text string) (bool, string, error) {
+func NewRelevance(m *llm.Client) func(ctx context.Context, l extension.Listener, text string) (bool, string, error) {
 	if m == nil {
 		return nil
 	}
-	return func(ctx context.Context, l extensions.Listener, text string) (bool, string, error) {
+	return func(ctx context.Context, l extension.Listener, text string) (bool, string, error) {
 		p, err := m.DecideAll(ctx, text, relevanceQuestions(l))
 		if err != nil {
 			return false, "", err

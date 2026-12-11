@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // withMods turns mods on for the org's server; mods need Deno.
-func withMods(t *testing.T, exts ...extensions.Extension) *org {
+func withMods(t *testing.T, exts ...extension.Extension) *org {
 	t.Helper()
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("deno is not installed")
@@ -318,26 +318,26 @@ type echoExt struct{}
 func (e *echoExt) Name() string           { return "echo" }
 func (e *echoExt) Capabilities() []string { return []string{"echo:run"} }
 func (e *echoExt) Owns(string) bool       { return false }
-func (e *echoExt) Register(*http.ServeMux, extensions.Host) error {
+func (e *echoExt) Register(*http.ServeMux, extension.Host) error {
 	return nil
 }
-func (e *echoExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+func (e *echoExt) Send(context.Context, extension.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
 }
-func (e *echoExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+func (e *echoExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, method string) bool {
 	if method != "ping" {
 		return false
 	}
-	if !extensions.Allowed(w, c, "echo:run") {
+	if !extension.Allowed(w, c, "echo:run") {
 		return true
 	}
 	var in struct {
 		Msg string `json:"msg"`
 	}
-	if !extensions.Decode(w, r, &in) {
+	if !extension.Decode(w, r, &in) {
 		return true
 	}
-	extensions.WriteJSON(w, http.StatusOK, map[string]string{"pong": in.Msg, "mod": c.Mod})
+	extension.WriteJSON(w, http.StatusOK, map[string]string{"pong": in.Msg, "mod": c.Mod})
 	return true
 }
 
@@ -513,17 +513,17 @@ type gateExt struct {
 func (g *gateExt) Name() string           { return "gate" }
 func (g *gateExt) Capabilities() []string { return []string{"gate"} }
 func (g *gateExt) Owns(string) bool       { return false }
-func (g *gateExt) Register(*http.ServeMux, extensions.Host) error {
+func (g *gateExt) Register(*http.ServeMux, extension.Host) error {
 	return nil
 }
-func (g *gateExt) Send(context.Context, extensions.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
+func (g *gateExt) Send(context.Context, extension.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
 	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
 }
-func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensions.Caller, method string) bool {
+func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extension.Caller, method string) bool {
 	if method != "wait" {
 		return false
 	}
-	if !extensions.Allowed(w, c, "gate") {
+	if !extension.Allowed(w, c, "gate") {
 		return true
 	}
 	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
@@ -535,7 +535,7 @@ func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c extensi
 	case <-g.release:
 	case <-r.Context().Done():
 	}
-	extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	extension.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	return true
 }
 

@@ -1,9 +1,10 @@
-// Package extensions connects an org to the places its people already talk, such as Slack and Linear.
+// Package extension defines the public contract for Context Drop extensions, both compiled-in
+// in-process extensions and remote HTTP extensions.
 //
-// An extension owns a kind of send target ("#deploys", "linear:ENG-123"), posts to it for agents, and
-// pushes people's replies back to the agents that are waiting on them. The org server hosts every
-// extension through Host; each extension lives in its own package under this one.
-package extensions
+// An extension owns a kind of send target, tools, mod capabilities, webhooks, and declarative CLI
+// commands. The org server hosts every extension through Host (in-process) or the signed HTTP
+// protocol (remote).
+package extension
 
 import (
 	"context"
@@ -17,13 +18,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// Extension is one place people talk.
+// Extension is one compiled-in integration hosted by the org server.
 type Extension interface {
-	// Name is the extension's name, its URL prefix, and the capability a mod needs to use it.
+	// Name is the extension's name, its URL prefix, and the default capability a mod needs to use it.
 	Name() string
 	// Owns reports whether a send target belongs to this extension.
 	Owns(target string) bool
@@ -32,7 +31,7 @@ type Extension interface {
 	// Send posts a message for people. from is the name to post under: the sending agent's name, or
 	// who sent it. replyTo is the sending agent's org ID, or empty when no agent sent it (a mod, or a
 	// person at a terminal); replies to an agent's message are routed back to it.
-	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error)
+	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (SendResult, *Error)
 }
 
 // Capable is an extension that declares the mod capabilities it accepts at deploy time.
@@ -82,7 +81,7 @@ type Connecter interface {
 // ItemConnecter is an extension that connects one thing it keeps for the org, such as a persistent agent, to
 // a provider the same way: from the dashboard, by whoever may change the thing, who approves at the provider.
 type ItemConnecter interface {
-	// ConnectItem is where c approves connecting item, carrying state; it fails with a *pool.Error when c may
+	// ConnectItem is where c approves connecting item, carrying state; it fails with an *Error when c may
 	// not, or the item can't be connected just now.
 	ConnectItem(ctx context.Context, c WebCaller, item, state string) (link string, err error)
 	// FinishItem trades the code the provider sent back for item's connection, once it has checked c may
@@ -120,7 +119,7 @@ type AgentIconer interface {
 	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
 }
 
-// Source is an extension a persistent agent hears people through and answers them on, such as Slack. It
+// Source is an extension a persistent agent hears people through and answers them on. It
 // gives the agent an app of its own there, something people reach the one agent through apart from the
 // org's own app, and knows the places the agent can be given by the names people call them.
 type Source interface {
@@ -131,7 +130,7 @@ type Source interface {
 	// RemoveApp deletes the agent's app called name, and RemoveApps every app the agent has here.
 	RemoveApp(ctx context.Context, org, agent, name string) error
 	RemoveApps(ctx context.Context, org, agent string) error
-	// Places returns the IDs of the places named, as people name them here ("#deploys"), in order.
+	// Places returns the IDs of the places named, as people name them here, in order.
 	Places(ctx context.Context, org string, names []string) ([]string, error)
 }
 
@@ -172,23 +171,6 @@ type App struct {
 	Icon string `json:"icon,omitempty"`
 }
 
-// AgentMachine is one of the org's machines as a persistent agent has it.
-type AgentMachine struct {
-	Name    string `json:"name"`
-	AddedBy string `json:"added_by,omitempty"`
-	Online  bool   `json:"online"`
-	// Given is whether the agent was given the machine, to read and message its agents, and Lets whether
-	// the machine lets it start and stop agents there.
-	Given bool `json:"given"`
-	Lets  bool `json:"lets"`
-	// Folders are where it starts them, as the machine says when asked: the ones its owner named for the
-	// agent (Named), or the ones it shares. Nil is a machine that could not be asked.
-	Folders []string `json:"folders"`
-	Named   bool     `json:"named,omitempty"`
-	// FolderDetails is for list_machines, not the Console's machines response.
-	FolderDetails []pool.FolderInfo `json:"-"`
-}
-
 // WebCaller is who made a call from the console: a person in the org, or on a server with no sign-in,
 // the machine whose session it is.
 type WebCaller struct {
@@ -224,7 +206,7 @@ type Addresser interface {
 	// Address returns the full ID of the agent at address, a name or a full ID, when the address is one of
 	// the extension's (ok). It fails with not_found when no agent is there now: one that is gone is gone,
 	// even when another has its name since.
-	Address(org, address string) (id string, ok bool, err *pool.Error)
+	Address(org, address string) (id string, ok bool, err *Error)
 }
 
 // Overhearer is an extension whose agents may hear what people say in a channel without addressing
@@ -240,7 +222,7 @@ type Listener struct {
 	Agent  string
 	Name   string
 	Prompt string
-	// Handle is another name people where it heard call it by: its own Slack bot's, when that is not Name.
+	// Handle is another name people where it heard call it by, when that is not Name.
 	Handle string
 }
 
@@ -251,9 +233,8 @@ type Sender struct {
 	Machine string
 	// Channel is the conversation they said it in.
 	Channel string
-	// Invited is set when an agent's own bot heard it, from Slack, which tells a bot only what is said in
-	// the conversations someone invited it to: the agent alone may hear it, the invitation standing for the
-	// channel it was not otherwise given.
+	// Invited is set when an agent's own bot heard it: the agent alone may hear it, the invitation
+	// standing for the channel it was not otherwise given.
 	Invited string
 }
 
@@ -265,7 +246,7 @@ type Limiter interface {
 
 // Reach is somewhere a machine posts to or reads from.
 type Reach struct {
-	// Kind is the extension's name, such as "slack".
+	// Kind is the extension's name.
 	Kind string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
 	// UserMachine is the machine that person linked their account from, which says who they are in the
@@ -274,11 +255,9 @@ type Reach struct {
 	// Read is set for a read, rather than a post.
 	Read bool
 	// Overheard is set for a post in the thread under a message the machine's agent overheard through a bot
-	// of its own, in a channel someone invited the bot to: answering there is what overhearing it was for,
-	// though the channel itself was not given.
+	// of its own, in a channel someone invited the bot to.
 	Overheard bool
-	// Member is set when the machine's agent's own bot is a member of the channel: someone invited it
-	// there, which gives the agent the channel as giving it would.
+	// Member is set when the machine's agent's own bot is a member of the channel.
 	Member bool
 }
 
@@ -299,29 +278,8 @@ type ToolCaller struct {
 	ReplyTo string
 	// Starts lets it ask the machines it was given to start and stop agents, as the machine ReplyTo is on.
 	Starts bool
-	// ByName is set for a persistent agent made before each had a session of its own, which a machine that
-	// lets its machine by name start agents lets in (pool.Origin.ByName).
+	// ByName is set for a persistent agent made before each had a session of its own.
 	ByName bool
-}
-
-// Hosting is a machine the server runs itself, for an agent that lives on the server.
-type Hosting struct {
-	// Credential is what the machine's own calls to the server carry. It works on this server only, and
-	// only while the machine is hosted here.
-	Credential string
-	// Lost is closed when another server has taken the machine over.
-	Lost <-chan struct{}
-}
-
-// ErrHeld means another server is running a hosted machine.
-var ErrHeld = errors.New("another server runs it")
-
-// Movable is a hosted machine a server may take from the server a deploy is replacing, while that one
-// is still alive.
-type Movable interface {
-	// Idle reports whether the machine has no message in hand or waiting, on whichever server runs it:
-	// it is taken only then, so no message is started on one server and carried on by another.
-	Idle() bool
 }
 
 // Summary is one extension's connection, as the dashboard shows it.
@@ -370,17 +328,11 @@ type Fact struct {
 	Value string `json:"value"`
 }
 
-// A delivered message is only handed to the agent's harness, which may hold it until the agent's next
-// tool call or the end of its turn. The agent has taken it in once it is in its transcript.
-
 // Watch names a delivered message for the extension that delivered it.
 type Watch struct {
-	// Message names the message in the extension's own terms, such as a Slack channel and timestamp.
+	// Message names the message in the extension's own terms.
 	Message string
-	// Conversation is where it was said. An agent slow to take messages in is reported once in a
-	// conversation, not for each message there. It is empty for a message said to no agent, such as one
-	// an agent overheard: no one waits on an answer, so the extension hears only that an agent took it
-	// in, or ended first, and never that one is slow.
+	// Conversation is where it was said.
 	Conversation string
 }
 
@@ -388,9 +340,7 @@ type Watch struct {
 const (
 	// ReceiptRead is the agent taking the message in.
 	ReceiptRead = "read"
-	// ReceiptSlow is the agent not having taken it in after a while; Receipt.Status says what it is
-	// doing instead. It comes once for an agent in a conversation until the agent takes in one of the
-	// messages it was slow on.
+	// ReceiptSlow is the agent not having taken it in after a while.
 	ReceiptSlow = "slow"
 	// ReceiptEnded is the agent ending before it took the message in.
 	ReceiptEnded = "ended"
@@ -411,9 +361,8 @@ type Receipt struct {
 // takes the message in (see Host.DeliverWatched).
 type Attacher interface {
 	// Attachment fetches a file a message to agent came with, after checking again that the agent may
-	// have it: that the install that took the message is still there, and the person may still reach the
-	// agent through it. Its error is said to the agent, so it names no address or secret.
-	Attachment(ctx context.Context, org, agent string, a pool.Attachment) (File, error)
+	// have it. Its error is said to the agent, so it names no address or secret.
+	Attachment(ctx context.Context, org, agent string, a Attachment) (File, error)
 }
 
 // File is a file an Attacher fetched: its bytes and their type, as read from the bytes.
@@ -461,8 +410,8 @@ var ErrWritten = errors.New("another server wrote it")
 // ErrTaken means another org holds a key.
 var ErrTaken = errors.New("held by another org")
 
-// Host is what the org server gives an extension. Extensions keep no state in memory beyond caches:
-// several servers may share one database, so every read and change goes through the host.
+// Host is what the org server gives an in-process extension. Extensions keep no state in memory beyond
+// caches: several servers may share one database, so every read and change goes through the host.
 type Host interface {
 	// Authed admits requests carrying a credential for the org in the path, a machine's or a mod's.
 	Authed(func(http.ResponseWriter, *http.Request, Caller)) http.HandlerFunc
@@ -470,101 +419,70 @@ type Host interface {
 	// server with no sign-in, a machine's session.
 	Web(func(http.ResponseWriter, *http.Request, WebCaller)) http.HandlerFunc
 	// Approved reports whether a machine may make a change that the org's owners approve once it has
-	// any, such as "slack.connect"; when not, it has answered the request. An approval is for the
-	// request that asked for it: the same action and the same what, which says which of the ways to
-	// make the change this is, and may be a secret, since only a hash of it is kept.
+	// any; when not, it has answered the request.
 	Approved(w http.ResponseWriter, r *http.Request, c Caller, action, what string) bool
-	// Address returns the full ID of the agent an address names: a full ID, or the name of an agent an
-	// extension keeps (an Addresser's), such as agent-ops. It fails with not_found when that agent is gone.
-	Address(org, address string) (string, *pool.Error)
+	// Address returns the full ID of the agent an address names.
+	Address(org, address string) (string, *Error)
 	// Deliver pushes text into one agent's session, as its next prompt.
-	Deliver(ctx context.Context, org, agent, text, from string) *pool.Error
+	Deliver(ctx context.Context, org, agent, text, from string) *Error
 	// DeliverWatched is Deliver, then watches for the agent to take the message in and tells the
-	// extension, a Watcher, what came of it. An agent whose machine can't tell, as one on an older
-	// version, is not watched, and the extension hears nothing more of it. files are the files the message
-	// came with, for an agent that takes them in (a persistent agent), whose server fetches them from the
-	// extension, an Attacher, when the agent takes the message in; other agents are told of them in text.
-	DeliverWatched(ctx context.Context, org, agent, text, from string, w Watch, files ...pool.Attachment) *pool.Error
+	// extension, a Watcher, what came of it.
+	DeliverWatched(ctx context.Context, org, agent, text, from string, w Watch, files ...Attachment) *Error
 	// Attachment fetches a file a message to agent came with, from the extension that took the message.
-	Attachment(ctx context.Context, org, agent string, a pool.Attachment) (File, error)
-	// Ask has a copy of one agent answer a question, without interrupting the agent, and returns the
-	// answer.
-	Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error)
+	Attachment(ctx context.Context, org, agent string, a Attachment) (File, error)
+	// Ask has a copy of one agent answer a question, without interrupting the agent, and returns the answer.
+	Ask(ctx context.Context, org, agent, question, from string) (string, *Error)
 	// AgentName is what people see an agent called: its session's name, or its harness and session ID.
 	AgentName(org, agent string) string
-	// MachinePhoto is a public address of the photo a machine in the org shows, for a service outside
-	// the console to show beside its agents, such as Slack. It is "" when the machine shows no photo.
+	// MachinePhoto is a public address of the photo a machine in the org shows, or "" when none.
 	MachinePhoto(org, machine string) string
-	// AgentPhoto is where the console finds a persistent agent's picture, "" when it has none. Each
-	// picture is one instance's of the agent called name, a mark it was given when made that never
-	// changes, so one made again under the name has none of the first one's. SetAgentPhoto keeps a
-	// picture, PNG or JPEG bytes, drawn again, and says where it is now; RemoveAgentPhoto drops it.
+	// AgentPhoto is where the console finds a persistent agent's picture, "" when it has none.
 	AgentPhoto(org, name, instance string) string
 	SetAgentPhoto(org, name, instance string, image []byte) (string, error)
 	RemoveAgentPhoto(org, name, instance string) error
 	// AgentPhotoTo gives the app of the agent's own called app (its ID) at the source named kind the
-	// agent's picture, through the source (AgentIconer). agent is the agent's ID at the source.
+	// agent's picture, through the source (AgentIconer).
 	AgentPhotoTo(ctx context.Context, kind, org, name, instance, agent, app string) error
-	// Front returns the front agent for what a person said to the org's app itself, when no other agent
-	// is waiting on them; ok is false when there is none. AsApp reports whether an agent speaks as the
-	// app, as a front agent does.
+	// Front returns the front agent for what a person said to the org's app itself.
 	Front(org string, from Sender) (agent string, ok bool)
 	AsApp(org, agent string) bool
 	// Reached tells the front extensions that a message in channel is being handed to agent.
 	Reached(org, agent, channel string)
-	// Listeners are the agents that may hear what a person said in a channel without addressing them
-	// (see Overhearer).
+	// Listeners are the agents that may hear what a person said in a channel without addressing them.
 	Listeners(org string, from Sender) []Listener
 	// MayReach returns an error, meant for the caller, when an extension limits machine from reaching r.
 	MayReach(org, machine string, r Reach) error
-	// Person returns the person who added a machine to the org: their user ID and name, empty when the
-	// org does not know. Owns reports whether a person added a machine.
+	// Person returns the person who added a machine to the org: their user ID and name.
 	Person(org, machine string) (userID, name string)
 	Owns(org, userID, machine string) bool
-	// CallTool runs one of the org's tools for c, and returns what it says; a refusal is an error meant
-	// for the caller.
+	// CallTool runs one of the org's tools for c, and returns what it says.
 	CallTool(ctx context.Context, org string, c ToolCaller, name string, args json.RawMessage) (string, error)
 	// ExtensionTools returns the tools declared by registered extensions for org and audience,
 	// paired with whether each extension is currently connected for org.
 	ExtensionTools(ctx context.Context, org string, audience ToolAudience) []RegisteredTool
 	// CallExtensionTool invokes a declared extension tool for org on behalf of c.
 	CallExtensionTool(ctx context.Context, org string, c Caller, tool string, args json.RawMessage) (string, error)
-	// AgentMachines are the org's machines as c, a persistent agent, reaches them and starts agents on
-	// them, with where it starts them on each machine that lets it, which is asked.
-	AgentMachines(ctx context.Context, org string, c ToolCaller) []AgentMachine
-	// ToolWait is the longest one of the org's tools may take to answer, for whoever keeps a connection
-	// open for it.
+	// ToolWait is the longest one of the org's tools may take to answer.
 	ToolWait() time.Duration
-	// HostMachine makes this server the one running a machine of the org's that lives on the server
-	// rather than on someone's computer: its agents are listed with the org's, and local answers the
-	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
-	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
 	// Hosted reports whether some server runs a hosted machine of the org's now.
 	Hosted(org, machine string) bool
-	// Unhost forgets a hosted machine that is gone for good, and the agents it last reported, so the
-	// org no longer lists them as offline.
+	// Unhost forgets a hosted machine that is gone for good.
 	Unhost(org, machine string)
 	// HasMachine reports whether a machine someone joined has this name.
 	HasMachine(org, machine string) bool
 	// Loopback is the address this server answers itself at, for the processes it runs.
 	Loopback() string
-	// Connection adds to an org's activity log that by connected the extension (name, such as
-	// "Slack") to a workspace, or disconnected it.
+	// Connection adds to an org's activity log that by connected or disconnected an extension.
 	Connection(r *http.Request, org, by, name, workspace string, connected bool)
-	// Changed adds to an org's activity log that by changed what, such as "persistent agent ops", in
-	// the console.
+	// Changed adds to an org's activity log that by changed what in the console.
 	Changed(r *http.Request, org, by, what string)
-	// Sources are where the org's persistent agents hear people and answer them, one entry for each
-	// extension that is one (see Source), with the apps agent has there. AddApp makes it an app at the
-	// source named kind, RemoveApp deletes the one called name there, and RemoveApps deletes every app
-	// it has at every source. Places returns the IDs of the places named at that source.
+	// Sources are where the org's persistent agents hear people and answer them.
 	Sources(ctx context.Context, org, agent string) []AgentSource
 	AddApp(ctx context.Context, kind, org, by, agent, name string) (App, error)
 	RemoveApp(ctx context.Context, kind, org, agent, name string) error
 	RemoveApps(ctx context.Context, org, agent string) error
 	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
-	// Style is how the org's owners said agents write to people; empty when they haven't (see
-	// pool.WithStyle). Persistent agents (AsApp) are not given it.
+	// Style is how the org's owners said agents write to people; empty when they haven't.
 	Style(org string) string
 	// HasOrg reports whether an org exists.
 	HasOrg(org string) bool
@@ -572,33 +490,26 @@ type Host interface {
 	Each(name string, fn func(org string, data json.RawMessage) error) error
 	// Get reads the extension's state for one org into v; it reports false when there is none.
 	Get(name, org string, v any) (bool, error)
-	// Update reads an org's state into v, runs fn, and writes v back, with no other server changing it
-	// in between. fn must not call the host's state methods. An error from fn writes nothing.
+	// Update reads an org's state into v, runs fn, and writes v back atomically.
 	Update(ctx context.Context, name, org string, v any, fn func() error) error
-	// Append adds an entry to the log the extension keeps for an org, at the entry's place; it fails with
-	// ErrWritten when the log has one there, so of two servers writing one log, one finds out. Entries
-	// returns those at from and after, in order, Head the place of the last (0 for none), and Trim deletes
-	// those before a place.
+	// Append adds an entry to the log the extension keeps for an org.
 	Append(name, org string, e Entry) error
 	Entries(name, org string, from int64) ([]Entry, error)
 	Head(name, org string) (int64, error)
 	Trim(name, org string, before int64) error
-	// Claim gives a key, such as a Slack workspace ID, to an org; it fails with ErrTaken when another
-	// org holds it. Release lets go of it, and Owner looks up who holds it.
+	// Claim gives a key to an org; it fails with ErrTaken when another org holds it.
 	Claim(name, key, org string) error
 	Release(name, key, org string) error
 	Owner(name, key string) (org string, ok bool, err error)
-	// Once reports whether this is the first time any server has seen an ID, such as a webhook
-	// delivery that may be retried.
+	// Once reports whether this is the first time any server has seen an ID.
 	Once(name, id string) bool
-	// Seal encrypts a secret, such as a token, for storage; Unseal reverses it.
+	// Seal encrypts a secret for storage; Unseal reverses it.
 	Seal(plain string) (string, error)
 	Unseal(sealed string) (string, error)
 	// PublicURL is the server's public origin, for OAuth redirects and webhooks.
 	PublicURL() string
-	// HandOff takes an OAuth callback for a connection an owner started in the dashboard (see
-	// Connecter) and sends the browser on to the dashboard, which finishes it; it reports whether it
-	// did. A callback for an install a machine started is left to the extension.
+	// HandOff takes an OAuth callback for a connection an owner started in the dashboard and sends
+	// the browser on to the dashboard.
 	HandOff(w http.ResponseWriter, r *http.Request) bool
 	Log() *slog.Logger
 }
@@ -612,11 +523,11 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 
 // WriteError writes the server's error shape.
 func WriteError(w http.ResponseWriter, status int, code, msg string) {
-	WriteJSON(w, status, map[string]*pool.Error{"error": {Code: code, Message: msg}})
+	WriteJSON(w, status, map[string]*Error{"error": {Code: code, Message: msg}})
 }
 
-// Fail writes a pool error with its matching status.
-func Fail(w http.ResponseWriter, e *pool.Error) { WriteError(w, StatusFor(e), e.Code, e.Message) }
+// Fail writes an Error with its matching status.
+func Fail(w http.ResponseWriter, e *Error) { WriteError(w, StatusFor(e), e.Code, e.Message) }
 
 // Decode reads a JSON request body into v; it writes the error and returns false when it can't.
 func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -628,7 +539,7 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // StatusFor maps an error code to an HTTP status.
-func StatusFor(e *pool.Error) int {
+func StatusFor(e *Error) int {
 	switch e.Code {
 	case "not_found":
 		return http.StatusNotFound

@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/extensions/github"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -88,7 +88,7 @@ func (e *workerError) Error() string {
 	return fmt.Sprintf("the persistent agents' worker answered %d: %s", e.Status, e.Message)
 }
 
-func (e *workerError) Is(target error) bool { return e.Written && target == extensions.ErrWritten }
+func (e *workerError) Is(target error) bool { return e.Written && target == extension.ErrWritten }
 
 // off reports whether this server has no worker, and so runs no persistent agents.
 func (e *Ext) off() bool { return e.Worker == "" }

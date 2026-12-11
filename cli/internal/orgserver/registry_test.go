@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -30,56 +30,56 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 
 	extSecret := "remote-test-secret"
 	connected := true
-	manifest := extensions.Manifest{
+	manifest := extension.Manifest{
 		Name:        "pagerduty",
-		APIVersion:  extensions.ManifestAPIVersion,
+		APIVersion:  extension.ManifestAPIVersion,
 		Version:     "1.3.0",
 		Title:       "PagerDuty",
 		Description: "Page on-call and receive incident updates.",
-		Targets: []extensions.TargetSpec{
+		Targets: []extension.TargetSpec{
 			{Prefix: "pd:", Example: "pd:INC-1", Description: "post a note on a PagerDuty incident"},
 		},
-		SendWording: &extensions.SendWording{
+		SendWording: &extension.SendWording{
 			Place:      "PagerDuty",
 			Usage:      "on PagerDuty, pd:INC-1 posts a note on that incident",
 			TargetHint: "a PagerDuty incident: pd:INC-1",
 			ReplyHint:  "later notes on that incident",
 			Format:     "plain text",
 		},
-		Features: []extensions.Feature{
-			extensions.FeatureSend,
-			extensions.FeatureTools,
-			extensions.FeatureCapabilities,
-			extensions.FeatureSummary,
-			extensions.FeatureDisconnect,
-			extensions.FeatureWebhooks,
-			extensions.FeatureCommands,
+		Features: []extension.Feature{
+			extension.FeatureSend,
+			extension.FeatureTools,
+			extension.FeatureCapabilities,
+			extension.FeatureSummary,
+			extension.FeatureDisconnect,
+			extension.FeatureWebhooks,
+			extension.FeatureCommands,
 		},
-		Capabilities: []extensions.CapabilitySpec{
+		Capabilities: []extension.CapabilitySpec{
 			{Name: "pagerduty", Methods: []string{"incidents"}},
 		},
-		Tools: []extensions.ToolSpec{
+		Tools: []extension.ToolSpec{
 			{
 				Name:        "pd_incidents",
 				Description: "List open PagerDuty incidents.",
 				InputSchema: json.RawMessage(`{"type":"object","properties":{"status":{"type":"string"}}}`),
-				Audience:    []extensions.ToolAudience{extensions.AudienceAgents, extensions.AudiencePersistent},
+				Audience:    []extension.ToolAudience{extension.AudienceAgents, extension.AudiencePersistent},
 				Method:      "incidents",
 				Safe:        true,
 			},
 		},
-		Commands: []extensions.CommandSpec{
+		Commands: []extension.CommandSpec{
 			{Name: "status", Short: "Show PagerDuty connection status"},
 		},
-		Webhooks: []extensions.WebhookSpec{
+		Webhooks: []extension.WebhookSpec{
 			{Path: "/events", Methods: []string{"POST"}, Public: true},
 			{Path: "/internal", Methods: []string{"POST"}, Public: false},
 		},
-		Needs: []extensions.Need{
-			extensions.NeedDeliver,
-			extensions.NeedAgentName,
-			extensions.NeedEntries,
-			extensions.NeedState,
+		Needs: []extension.Need{
+			extension.NeedDeliver,
+			extension.NeedAgentName,
+			extension.NeedEntries,
+			extension.NeedState,
 		},
 		ModTypes: `export type Incident = { id: string; title: string }`,
 	}
@@ -88,55 +88,55 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path != "/manifest" {
-			if !extensions.VerifyRequest(extSecret, r.Method, r.URL.Path, body, r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), time.Now()) {
-				extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid signature")
+			if !extension.VerifyRequest(extSecret, r.Method, r.URL.Path, body, r.Header.Get(extension.HeaderTimestamp), r.Header.Get(extension.HeaderSignature), time.Now()) {
+				extension.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid signature")
 				return
 			}
-			capturedHostURL = r.Header.Get(extensions.HeaderHostURL)
-			capturedHostToken = r.Header.Get(extensions.HeaderHostToken)
+			capturedHostURL = r.Header.Get(extension.HeaderHostURL)
+			capturedHostToken = r.Header.Get(extension.HeaderHostToken)
 		}
 		switch r.URL.Path {
 		case "/manifest":
-			extensions.WriteJSON(w, http.StatusOK, manifest)
+			extension.WriteJSON(w, http.StatusOK, manifest)
 		case "/summary":
-			extensions.WriteJSON(w, http.StatusOK, extensions.Summary{Title: "PagerDuty", Connected: connected, Detail: "on-call ready"})
+			extension.WriteJSON(w, http.StatusOK, extension.Summary{Title: "PagerDuty", Connected: connected, Detail: "on-call ready"})
 		case "/send":
-			var in extensions.RemoteSendRequest
+			var in extension.RemoteSendRequest
 			_ = json.Unmarshal(body, &in)
-			extensions.WriteJSON(w, http.StatusOK, pool.SendResult{ID: in.Target, Via: "pagerduty"})
+			extension.WriteJSON(w, http.StatusOK, pool.SendResult{ID: in.Target, Via: "pagerduty"})
 		case "/call/incidents":
-			extensions.WriteJSON(w, http.StatusOK, []map[string]string{{"id": "INC-1", "title": "DB latency"}})
+			extension.WriteJSON(w, http.StatusOK, []map[string]string{{"id": "INC-1", "title": "DB latency"}})
 		case "/command/status":
-			extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+			extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
 				Done:  true,
-				Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: "PagerDuty connected"}},
+				Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "PagerDuty connected"}},
 			})
 		case "/disconnect":
 			was := connected
 			connected = false
-			extensions.WriteJSON(w, http.StatusOK, extensions.RemoteDisconnectResponse{WasConnected: was})
+			extension.WriteJSON(w, http.StatusOK, extension.RemoteDisconnectResponse{WasConnected: was})
 		case "/webhook/events":
-			extensions.WriteJSON(w, http.StatusOK, extensions.RemoteWebhookResponse{
+			extension.WriteJSON(w, http.StatusOK, extension.RemoteWebhookResponse{
 				Status:     http.StatusOK,
 				BodyBase64: base64.StdEncoding.EncodeToString([]byte("public-ok")),
 			})
 		case "/webhook/internal":
-			extensions.WriteJSON(w, http.StatusOK, extensions.RemoteWebhookResponse{
+			extension.WriteJSON(w, http.StatusOK, extension.RemoteWebhookResponse{
 				Status:     http.StatusOK,
 				BodyBase64: base64.StdEncoding.EncodeToString([]byte("private-ok")),
 			})
 		default:
-			extensions.WriteError(w, http.StatusNotFound, "unknown_method", "not found")
+			extension.WriteError(w, http.StatusNotFound, "unknown_method", "not found")
 		}
 	}))
 	defer remote.Close()
 
 	// 1. Add remote extension.
 	var addResp struct {
-		Name      string            `json:"name"`
-		Version   string            `json:"version"`
-		HostToken string            `json:"host_token"`
-		Needs     []extensions.Need `json:"needs"`
+		Name      string           `json:"name"`
+		Version   string           `json:"version"`
+		HostToken string           `json:"host_token"`
+		Needs     []extension.Need `json:"needs"`
 	}
 	if err := c.Post(context.Background(), "extensions/add", map[string]string{"url": remote.URL, "secret": extSecret}, &addResp); err != nil {
 		t.Fatalf("extensions/add: %v", err)
@@ -177,7 +177,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	if err != nil || len(sendRes.Results) != 1 || sendRes.Results[0].Via != "pagerduty" {
 		t.Fatalf("Send = %+v, %v", sendRes, err)
 	}
-	if capturedHostURL != o.srv.URL || !strings.HasPrefix(capturedHostToken, extensions.HostTokenPrefix) {
+	if capturedHostURL != o.srv.URL || !strings.HasPrefix(capturedHostToken, extension.HostTokenPrefix) {
 		t.Fatalf("host headers = %q, %q", capturedHostURL, capturedHostToken)
 	}
 
@@ -194,7 +194,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	}
 
 	// 6. Declarative CLI command works.
-	var cmdResp extensions.CommandResponse
+	var cmdResp extension.CommandResponse
 	if err := c.Post(context.Background(), "extensions/pagerduty/command", map[string]any{"command": []string{"status"}}, &cmdResp); err != nil {
 		t.Fatalf("command: %v", err)
 	}
@@ -318,19 +318,19 @@ func TestRemoteExtensionAddRequiresOwnerApproval(t *testing.T) {
 	}
 	c := o.join(&fakeMachine{name: "laptop"})
 
-	manifest := extensions.Manifest{
+	manifest := extension.Manifest{
 		Name:       "alerts",
-		APIVersion: extensions.ManifestAPIVersion,
+		APIVersion: extension.ManifestAPIVersion,
 		Version:    "1.0.0",
 		Title:      "Alerts",
-		Needs:      []extensions.Need{extensions.NeedDeliver, extensions.NeedEntries},
+		Needs:      []extension.Need{extension.NeedDeliver, extension.NeedEntries},
 	}
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/manifest" {
-			extensions.WriteJSON(w, http.StatusOK, manifest)
+			extension.WriteJSON(w, http.StatusOK, manifest)
 			return
 		}
-		extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		extension.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}))
 	defer remote.Close()
 

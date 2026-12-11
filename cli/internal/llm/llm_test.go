@@ -80,7 +80,7 @@ func TestDecideAllAsksEveryQuestionInOneCall(t *testing.T) {
 	defer srv.Close()
 	c := New("k", "")
 	c.Base = srv.URL
-	p, err := c.DecideAll(context.Background(), "msg", []Question{{"a", "is a"}, {"b", "is b"}})
+	p, err := c.DecideAll(context.Background(), "msg", []Question{{Name: "a", Instructions: "is a"}, {Name: "b", Instructions: "is b"}})
 	if err != nil || calls != 1 || p["a"] != 0.9 || p["b"] != 0.1 {
 		t.Fatalf("got %v, %v in %d calls", p, err, calls)
 	}
@@ -88,7 +88,7 @@ func TestDecideAllAsksEveryQuestionInOneCall(t *testing.T) {
 		t.Fatalf("asked %+v", got)
 	}
 	answers = `{"answers":[{"type":"predicate","name":"a","probability":0.9}]}`
-	if _, err := c.DecideAll(context.Background(), "msg", []Question{{"a", "is a"}, {"b", "is b"}}); err == nil {
+	if _, err := c.DecideAll(context.Background(), "msg", []Question{{Name: "a", Instructions: "is a"}, {Name: "b", Instructions: "is b"}}); err == nil {
 		t.Fatal("a question left unanswered read as answered")
 	}
 }

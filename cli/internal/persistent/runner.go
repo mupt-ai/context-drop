@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -215,7 +216,7 @@ func (r *runner) work(ctx context.Context, j job) {
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("persistent agent: a message ran too long and was stopped", "after", r.e.turnTimeout())
 		r.finish(ctx, j, "a message ran longer than "+r.e.turnTimeout().String()+" and was stopped")
-	case errors.Is(err, extensions.ErrWritten):
+	case errors.Is(err, extension.ErrWritten):
 		// Another server wrote the conversation's next place: it has the persistent agent now.
 		log.Warn("persistent agent: another server is writing its conversation")
 		pause(ctx, r.e.every())

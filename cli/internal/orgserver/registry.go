@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/db"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -39,10 +39,10 @@ type StoredOrgExtension struct {
 	Org           string
 	Name          string
 	URL           string
-	Manifest      extensions.Manifest
+	Manifest      extension.Manifest
 	SecretSealed  string
 	HostTokenHash string
-	Needs         []extensions.Need
+	Needs         []extension.Need
 	AddedBy       string
 	AddedAt       time.Time
 }
@@ -116,21 +116,21 @@ func (s *Store) OrgExtensions(org string) ([]StoredOrgExtension, error) {
 }
 
 // AuthenticateExtensionToken resolves a static org extension Host API token (`cdet_...`) to its grant.
-func (s *Store) AuthenticateExtensionToken(token string) (extensions.HostGrant, bool, error) {
+func (s *Store) AuthenticateExtensionToken(token string) (extension.HostGrant, bool, error) {
 	if !strings.HasPrefix(token, "cdet_") {
-		return extensions.HostGrant{}, false, nil
+		return extension.HostGrant{}, false, nil
 	}
 	var org, name, needsJSON string
 	err := s.db.QueryRow(`SELECT org, name, needs FROM org_extensions WHERE host_token_hash = ?`, hash(token)).Scan(&org, &name, &needsJSON)
 	if db.NoRows(err) {
-		return extensions.HostGrant{}, false, nil
+		return extension.HostGrant{}, false, nil
 	}
 	if err != nil {
-		return extensions.HostGrant{}, false, err
+		return extension.HostGrant{}, false, err
 	}
-	var needs []extensions.Need
+	var needs []extension.Need
 	_ = json.Unmarshal([]byte(needsJSON), &needs)
-	return extensions.HostGrant{Org: org, Extension: name, Needs: needs}, true, nil
+	return extension.HostGrant{Org: org, Extension: name, Needs: needs}, true, nil
 }
 
 type rowScanner interface {
@@ -159,38 +159,38 @@ func scanOrgExtensions(rows rowScanner) ([]StoredOrgExtension, error) {
 
 // ExtensionInfo is one row returned by `POST /v1/{org}/extensions` (`cdrop extension list`).
 type ExtensionInfo struct {
-	Name        string                   `json:"name"`
-	Version     string                   `json:"version"`
-	Title       string                   `json:"title"`
-	Description string                   `json:"description,omitempty"`
-	Remote      bool                     `json:"remote"`
-	URL         string                   `json:"url,omitempty"`
-	Connected   bool                     `json:"connected"`
-	Detail      string                   `json:"detail,omitempty"`
-	Features    []extensions.Feature     `json:"features,omitempty"`
-	Needs       []extensions.Need        `json:"needs,omitempty"`
-	Targets     []extensions.TargetSpec  `json:"targets,omitempty"`
-	Commands    []extensions.CommandSpec `json:"commands,omitempty"`
-	Tools       []extensions.ToolSpec    `json:"tools,omitempty"`
+	Name        string                  `json:"name"`
+	Version     string                  `json:"version"`
+	Title       string                  `json:"title"`
+	Description string                  `json:"description,omitempty"`
+	Remote      bool                    `json:"remote"`
+	URL         string                  `json:"url,omitempty"`
+	Connected   bool                    `json:"connected"`
+	Detail      string                  `json:"detail,omitempty"`
+	Features    []extension.Feature     `json:"features,omitempty"`
+	Needs       []extension.Need        `json:"needs,omitempty"`
+	Targets     []extension.TargetSpec  `json:"targets,omitempty"`
+	Commands    []extension.CommandSpec `json:"commands,omitempty"`
+	Tools       []extension.ToolSpec    `json:"tools,omitempty"`
 }
 
 // ExtensionCatalog is returned by `POST /v1/{org}/extensions/catalog` for MCP servers and agents.
 type ExtensionCatalog struct {
 	// Tools are the active tools for the requested audience whose owning extension is connected.
-	Tools []extensions.RegisteredTool `json:"tools"`
+	Tools []extension.RegisteredTool `json:"tools"`
 	// SendTargets describes every connected send-capable extension for building the MCP `send` tool.
-	SendTargets []extensions.SendTargetInfo `json:"send_targets"`
+	SendTargets []extension.SendTargetInfo `json:"send_targets"`
 	// AllToolNames lists every tool name declared by registered extensions for the audience,
 	// connected or not, so harnesses like Muse Code can allow-list them from the tool list.
 	AllToolNames []string `json:"all_tool_names"`
 }
 
 // registry returns the server's extension Registry, lazily initializing an empty MemoryRegistry if needed.
-func (s *Server) registry() *extensions.MemoryRegistry {
+func (s *Server) registry() *extension.MemoryRegistry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.Registry == nil {
-		s.Registry = extensions.NewRegistry()
+		s.Registry = extension.NewRegistry()
 	}
 	return s.Registry
 }
@@ -223,15 +223,15 @@ func (s *Server) hostBaseURL() string {
 	return ""
 }
 
-func (s *Server) newRemoteBinding(url, extSecret string, m extensions.Manifest, approvedNeeds []extensions.Need) *extensions.RemoteBinding {
-	return extensions.NewRemoteBinding(extensions.RemoteConfig{
+func (s *Server) newRemoteBinding(url, extSecret string, m extension.Manifest, approvedNeeds []extension.Need) *extension.RemoteBinding {
+	return extension.NewRemoteBinding(extension.RemoteConfig{
 		URL:           url,
 		Manifest:      m,
 		Secret:        extSecret,
 		ApprovedNeeds: slices.Clone(approvedNeeds),
 		HostURL:       s.hostBaseURL,
 		MintHostToken: func(org string) (string, error) {
-			return extensions.SignHostGrant(s.extSigningSecret(), extensions.HostGrant{
+			return extension.SignHostGrant(s.extSigningSecret(), extension.HostGrant{
 				Org:       org,
 				Extension: m.Name,
 				Needs:     slices.Clone(approvedNeeds),
@@ -244,7 +244,7 @@ func (s *Server) newRemoteBinding(url, extSecret string, m extensions.Manifest, 
 
 // RegisterRemoteExtension registers a server-wide remote extension service in the extension
 // registry. Call before Register so its webhooks are available on the server mux and PublicHandler.
-func (s *Server) RegisterRemoteExtension(url, extSecret string, m extensions.Manifest, approvedNeeds []extensions.Need) error {
+func (s *Server) RegisterRemoteExtension(url, extSecret string, m extension.Manifest, approvedNeeds []extension.Need) error {
 	if strings.TrimSpace(extSecret) == "" {
 		return errors.New("remote extension requires a signing secret")
 	}
@@ -351,7 +351,7 @@ func (s *Server) checkModRequires(ctx context.Context, org string, req map[strin
 			return &mods.Error{Code: "bad_request", Message: fmt.Sprintf("mod requires extension %q (%s), which is not installed", name, verRange)}
 		}
 		m := b.Manifest()
-		match, err := extensions.MatchSemverRange(m.Version, verRange)
+		match, err := extension.MatchSemverRange(m.Version, verRange)
 		if err != nil {
 			return &mods.Error{Code: "bad_request", Message: fmt.Sprintf("mod requires extension %q with invalid version range %q: %v", name, verRange, err)}
 		}
@@ -449,7 +449,7 @@ func (s *Server) handleExtensionsAdd(w http.ResponseWriter, r *http.Request, c c
 		writeError(w, http.StatusBadRequest, "bad_request", "extension url is required")
 		return
 	}
-	m, err := extensions.FetchManifest(r.Context(), s.ExtHTTP, in.URL, in.Secret)
+	m, err := extension.FetchManifest(r.Context(), s.ExtHTTP, in.URL, in.Secret)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -524,7 +524,7 @@ func (s *Server) handleExtensionsAdd(w http.ResponseWriter, r *http.Request, c c
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func formatExtensionApprovalSubject(m extensions.Manifest, url string) string {
+func formatExtensionApprovalSubject(m extension.Manifest, url string) string {
 	s := fmt.Sprintf("%s v%s (%s)", m.Name, m.Version, url)
 	if len(m.Needs) > 0 {
 		parts := make([]string, len(m.Needs))
@@ -584,23 +584,23 @@ func (s *Server) handleExtensionsRemove(w http.ResponseWriter, r *http.Request, 
 // descriptions, and all declared tool names (connected or not) for Muse Code allow-listing.
 func (s *Server) handleExtensionsCatalog(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
-		Audience extensions.ToolAudience `json:"audience"`
+		Audience extension.ToolAudience `json:"audience"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.Audience == "" {
-		in.Audience = extensions.AudienceAgents
+		in.Audience = extension.AudienceAgents
 	}
 	s.syncOrgExtensions(c.org)
 	cat := s.extensionCatalog(r.Context(), c.org, in.Audience)
 	writeJSON(w, http.StatusOK, cat)
 }
 
-func (s *Server) extensionCatalog(ctx context.Context, org string, audience extensions.ToolAudience) ExtensionCatalog {
+func (s *Server) extensionCatalog(ctx context.Context, org string, audience extension.ToolAudience) ExtensionCatalog {
 	cat := ExtensionCatalog{
-		Tools:        []extensions.RegisteredTool{},
-		SendTargets:  []extensions.SendTargetInfo{},
+		Tools:        []extension.RegisteredTool{},
+		SendTargets:  []extension.SendTargetInfo{},
 		AllToolNames: []string{},
 	}
 	for _, b := range s.registry().All(org) {
@@ -614,15 +614,15 @@ func (s *Server) extensionCatalog(ctx context.Context, org string, audience exte
 			}
 			cat.AllToolNames = append(cat.AllToolNames, t.Name)
 			if connected {
-				cat.Tools = append(cat.Tools, extensions.RegisteredTool{
+				cat.Tools = append(cat.Tools, extension.RegisteredTool{
 					Extension: m.Name,
 					Connected: true,
 					Tool:      t,
 				})
 			}
 		}
-		if connected && (len(m.Targets) > 0 || m.HasFeature(extensions.FeatureSend)) && (len(m.Targets) > 0 || m.SendWording != nil) {
-			cat.SendTargets = append(cat.SendTargets, extensions.SendTargetInfo{
+		if connected && (len(m.Targets) > 0 || m.HasFeature(extension.FeatureSend)) && (len(m.Targets) > 0 || m.SendWording != nil) {
+			cat.SendTargets = append(cat.SendTargets, extension.SendTargetInfo{
 				Name:        m.Name,
 				Title:       m.DisplayTitle(),
 				Targets:     m.Targets,
@@ -653,7 +653,7 @@ func (s *Server) handleExtensionToolCall(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
-			writeError(w, extensions.StatusFor(perr), perr.Code, perr.Message)
+			writeError(w, extension.StatusFor(perr), perr.Code, perr.Message)
 			return
 		}
 		writeError(w, http.StatusUnprocessableEntity, "tool", err.Error())
@@ -662,7 +662,7 @@ func (s *Server) handleExtensionToolCall(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, map[string]string{"text": text})
 }
 
-func (s *Server) callExtensionTool(ctx context.Context, org string, c extensions.Caller, toolName string, args json.RawMessage) (string, error) {
+func (s *Server) callExtensionTool(ctx context.Context, org string, c extension.Caller, toolName string, args json.RawMessage) (string, error) {
 	s.syncOrgExtensions(org)
 	bt, ok := s.registry().FindTool(org, toolName, "")
 	if !ok {
@@ -697,8 +697,8 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 	if !decode(w, r, &in) {
 		return
 	}
-	ctx := extensions.WithApprovalHeader(r.Context(), r.Header.Get(pool.ApprovalHeader))
-	resp, err := b.RunCommand(ctx, extensions.CommandRequest{
+	ctx := extension.WithApprovalHeader(r.Context(), r.Header.Get(pool.ApprovalHeader))
+	resp, err := b.RunCommand(ctx, extension.CommandRequest{
 		Org:          c.org,
 		Caller:       c.ext(),
 		Command:      in.Command,
@@ -711,7 +711,7 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 	if err != nil {
 		var perr *pool.Error
 		if errors.As(err, &perr) {
-			status := extensions.StatusFor(perr)
+			status := extension.StatusFor(perr)
 			switch perr.Code {
 			case "approval_required":
 				status = http.StatusForbidden

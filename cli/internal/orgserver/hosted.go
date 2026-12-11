@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -164,10 +165,10 @@ func (s *Server) hostedCaller(tok string) (key, bool) {
 }
 
 // address returns the full ID of the agent an address names, which an extension that keeps agents of its own
-// finds (an extensions.Addresser); any other address is returned as it is.
+// finds (an extension.Addresser); any other address is returned as it is.
 func (s *Server) address(org, address string) (string, *pool.Error) {
 	for _, e := range s.Extensions {
-		if a, ok := e.(extensions.Addresser); ok {
+		if a, ok := e.(extension.Addresser); ok {
 			if id, mine, perr := a.Address(org, address); mine {
 				return id, perr
 			}
@@ -180,9 +181,9 @@ func (h host) Address(org, address string) (string, *pool.Error) { return h.s.ad
 
 // front returns the front agent for what a person said to the org's app, from the extension that
 // gives the org one.
-func (s *Server) front(org string, from extensions.Sender) (string, bool) {
+func (s *Server) front(org string, from extension.Sender) (string, bool) {
 	for _, e := range s.Extensions {
-		if f, ok := e.(extensions.Fronter); ok {
+		if f, ok := e.(extension.Fronter); ok {
 			if agent, ok := f.Front(org, from); ok {
 				return agent, true
 			}
@@ -191,10 +192,10 @@ func (s *Server) front(org string, from extensions.Sender) (string, bool) {
 	return "", false
 }
 
-func (h host) Front(org string, from extensions.Sender) (string, bool) { return h.s.front(org, from) }
+func (h host) Front(org string, from extension.Sender) (string, bool) { return h.s.front(org, from) }
 func (h host) AsApp(org, agent string) bool {
 	for _, e := range h.s.Extensions {
-		if f, ok := e.(extensions.Fronter); ok && f.AsApp(org, agent) {
+		if f, ok := e.(extension.Fronter); ok && f.AsApp(org, agent) {
 			return true
 		}
 	}
@@ -202,23 +203,23 @@ func (h host) AsApp(org, agent string) bool {
 }
 func (h host) Reached(org, agent, channel string) {
 	for _, e := range h.s.Extensions {
-		if f, ok := e.(extensions.Fronter); ok {
+		if f, ok := e.(extension.Fronter); ok {
 			f.Reached(org, agent, channel)
 		}
 	}
 }
-func (h host) Listeners(org string, from extensions.Sender) []extensions.Listener {
-	var out []extensions.Listener
+func (h host) Listeners(org string, from extension.Sender) []extension.Listener {
+	var out []extension.Listener
 	for _, e := range h.s.Extensions {
-		if o, ok := e.(extensions.Overhearer); ok {
+		if o, ok := e.(extension.Overhearer); ok {
 			out = append(out, o.Listeners(org, from)...)
 		}
 	}
 	return out
 }
-func (h host) MayReach(org, machine string, r extensions.Reach) error {
+func (h host) MayReach(org, machine string, r extension.Reach) error {
 	for _, e := range h.s.Extensions {
-		if l, ok := e.(extensions.Limiter); ok {
+		if l, ok := e.(extension.Limiter); ok {
 			if err := l.MayReach(org, machine, r); err != nil {
 				return err
 			}
@@ -236,15 +237,15 @@ func (h host) Person(org, machine string) (userID, name string) {
 func (h host) Owns(org, userID, machine string) bool { return h.s.store.Owns(org, userID, machine) }
 
 // toolCaller is an extension's caller of the org's tools as the server knows callers.
-func toolCaller(org string, c extensions.ToolCaller) Caller {
+func toolCaller(org string, c extension.ToolCaller) Caller {
 	return Caller{Org: org, Name: c.Name, UserID: c.UserID, For: c.For, Machine: c.Machine,
 		Access: c.Access, Machines: c.Machines, Mine: c.Mine, ReplyTo: c.ReplyTo, Starts: c.Starts, ByName: c.ByName}
 }
-func (h host) CallTool(ctx context.Context, org string, c extensions.ToolCaller, name string, args json.RawMessage) (string, error) {
+func (h host) CallTool(ctx context.Context, org string, c extension.ToolCaller, name string, args json.RawMessage) (string, error) {
 	text, _, err := h.s.CallTool(ctx, toolCaller(org, c), name, args)
 	return text, err
 }
-func (h host) AgentMachines(ctx context.Context, org string, c extensions.ToolCaller) []extensions.AgentMachine {
+func (h host) AgentMachines(ctx context.Context, org string, c extension.ToolCaller) []extensions.AgentMachine {
 	return h.s.AgentMachines(ctx, toolCaller(org, c))
 }
 func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (extensions.Hosting, error) {

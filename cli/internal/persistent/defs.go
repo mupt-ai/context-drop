@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
 )
 
 // What the model is told of each tool, which the worker is sent with every message. Reading changes
@@ -191,7 +191,7 @@ func isSafe(tool string) bool { return slices.Contains(safeToRepeat, tool) }
 func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSpec {
 	extSpecs := map[string]toolSpec{}
 	if e != nil && e.host != nil {
-		for _, rt := range e.host.ExtensionTools(ctx, org, extensions.AudiencePersistent) {
+		for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
 			schema := map[string]any{}
 			if len(rt.Tool.InputSchema) > 0 {
 				_ = json.Unmarshal(rt.Tool.InputSchema, &schema)

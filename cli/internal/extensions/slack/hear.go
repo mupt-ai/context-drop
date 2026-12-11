@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -92,11 +92,11 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		e.count(org, via, notSender)
 		return
 	}
-	from := extensions.Sender{Machine: member.AddedBy, Channel: ev.Channel}
+	from := extension.Sender{Machine: member.AddedBy, Channel: ev.Channel}
 	if bot != nil {
 		from.Invited = bot.Agent
 	}
-	var listeners []extensions.Listener
+	var listeners []extension.Listener
 	for _, l := range e.shost.Listeners(ctx, org, from) {
 		if bot != nil && l.Agent != bot.Agent {
 			continue
@@ -126,7 +126,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 	if bot != nil {
 		app = bot.AppID
 	}
-	watch := extensions.Watch{Message: watched(ev.Channel, ev.TS, app)}
+	watch := extension.Watch{Message: watched(ev.Channel, ev.TS, app)}
 	var queued sync.Once
 	var wg sync.WaitGroup
 	for _, l := range listeners {

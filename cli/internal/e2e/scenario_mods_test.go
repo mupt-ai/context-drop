@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/sdk"
+	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extension/sdk"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -333,22 +333,22 @@ export default mod({
 
 	// 6. Mod with `requires` an unconnected extension fails with a clear message, then works once connected.
 	var metricsConnected atomic.Bool
-	metricsManifest := extensions.Manifest{
+	metricsManifest := extension.Manifest{
 		Name:         "metrics",
-		APIVersion:   extensions.ManifestAPIVersion,
+		APIVersion:   extension.ManifestAPIVersion,
 		Version:      "1.2.0",
 		Title:        "Metrics",
-		Features:     []extensions.Feature{extensions.FeatureCapabilities, extensions.FeatureSummary},
-		Capabilities: []extensions.CapabilitySpec{{Name: "metrics", Methods: []string{"status"}}},
+		Features:     []extension.Feature{extension.FeatureCapabilities, extension.FeatureSummary},
+		Capabilities: []extension.CapabilitySpec{{Name: "metrics", Methods: []string{"status"}}},
 		ModTypes:     `export type MetricStatus = { ok: boolean; service: string }; export function fmtMetric(m: MetricStatus): string { return m.service + "=" + (m.ok ? "healthy" : "down") }`,
 	}
 	metricsSDK, err := sdk.New(metricsManifest, sdk.WithSecret("metrics-secret"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	metricsSDK.OnSummary(func(_ *sdk.Context, _ string) (extensions.Summary, error) {
-		return extensions.Summary{Title: "Metrics", Connected: metricsConnected.Load()}, nil
-	}).OnCall("status", func(_ *sdk.Context, _ extensions.Caller, _ json.RawMessage) (any, error) {
+	metricsSDK.OnSummary(func(_ *sdk.Context, _ string) (extension.Summary, error) {
+		return extension.Summary{Title: "Metrics", Connected: metricsConnected.Load()}, nil
+	}).OnCall("status", func(_ *sdk.Context, _ extension.Caller, _ json.RawMessage) (any, error) {
 		return map[string]any{"ok": true, "service": "checkout"}, nil
 	})
 	metricsSrv := httptest.NewServer(metricsSDK)

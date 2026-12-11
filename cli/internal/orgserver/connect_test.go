@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/extensions/linear"
 	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
@@ -26,7 +26,7 @@ func linearApp(t *testing.T) (*linear.Ext, *fakeLinear) {
 }
 
 // integration is how the console shows a connection to someone in org.
-func integration(t *testing.T, b *browser, org, name string) extensions.Summary {
+func integration(t *testing.T, b *browser, org, name string) extension.Summary {
 	t.Helper()
 	var st webState
 	if code := b.call("GET", "state?org="+org, true, nil, &st); code != http.StatusOK {
@@ -38,7 +38,7 @@ func integration(t *testing.T, b *browser, org, name string) extensions.Summary 
 		}
 	}
 	t.Fatalf("%s has no %s connection: %+v", org, name, st.Integrations)
-	return extensions.Summary{}
+	return extension.Summary{}
 }
 
 // clickConnect is an owner clicking Connect: it returns where the console sends the browser.
@@ -127,7 +127,7 @@ func TestAnOwnerConnectsLinearFromTheConsoleInOneClick(t *testing.T) {
 		t.Fatalf("Linear after: %+v", i)
 	}
 	// The dashboard lists these, and says who connected it and when.
-	if want := []extensions.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "Comments As", Value: "Ops Bot"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() {
+	if want := []extension.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "Comments As", Value: "Ops Bot"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() {
 		t.Fatalf("Linear's facts: %+v by %q since %v, want %+v by Ada", i.Facts, i.By, i.Since, want)
 	}
 	// The log says which person connected it, not a machine.
@@ -256,7 +256,7 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	if !i.Connected || i.Connect || !strings.HasPrefix(i.Detail, "Acme · “Lab Agents”") {
 		t.Fatalf("Slack after: %+v", i)
 	}
-	if want := []extensions.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
+	if want := []extension.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
 		t.Fatalf("Slack's facts: %+v by %q since %v setup %q, want %+v by Ada and nothing left to do", i.Facts, i.By, i.Since, i.Setup, want)
 	}
 	if got := logged(t, a, "acme", evConnected); len(got) != 1 || got[0] != "connection.added | Ada Lovelace | Slack | Acme" {

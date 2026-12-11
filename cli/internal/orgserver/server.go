@@ -21,7 +21,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -46,9 +46,9 @@ type Server struct {
 	modsCacheMu    sync.Mutex
 	modsCache      map[string]cachedModList
 	// Extensions connect orgs to where their people talk, such as Slack and Linear.
-	Extensions []extensions.Extension
+	Extensions []extension.Extension
 	// Registry holds all registered extensions (bundled in-process and remote) fed by manifests.
-	Registry *extensions.MemoryRegistry
+	Registry *extension.MemoryRegistry
 	// ExtSecret signs stateless `cde_` Host API tokens for remote extensions (derived from ModsSecret if unset).
 	ExtSecret string
 	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
@@ -152,7 +152,7 @@ func (s *Server) Run(ctx context.Context) {
 	var background sync.WaitGroup
 	defer background.Wait()
 	for _, e := range s.Extensions {
-		if b, ok := e.(extensions.Background); ok {
+		if b, ok := e.(extension.Background); ok {
 			background.Go(func() { b.Run(ctx) })
 		}
 	}
@@ -1204,7 +1204,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Posting to people needs only the extension's capability; messaging agents needs send.
 	to := in.PeopleTarget()
-	var ext extensions.Binding
+	var ext extension.Binding
 	if to != "" {
 		s.syncOrgExtensions(c.org)
 		var ok bool

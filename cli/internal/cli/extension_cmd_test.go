@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 )
 
 func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
@@ -19,22 +19,22 @@ func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
 
 	extSecret := "cli-ext-secret"
 	var polls atomic.Int32
-	manifest := extensions.Manifest{
+	manifest := extension.Manifest{
 		Name:        "pagerduty",
-		APIVersion:  extensions.ManifestAPIVersion,
+		APIVersion:  extension.ManifestAPIVersion,
 		Version:     "1.2.0",
 		Title:       "PagerDuty",
 		Description: "Incident paging extension",
-		Targets:     []extensions.TargetSpec{{Prefix: "pd:", Example: "pd:INC-1"}},
-		Features:    []extensions.Feature{extensions.FeatureSend, extensions.FeatureTools, extensions.FeatureSummary, extensions.FeatureDisconnect, extensions.FeatureCommands},
-		Tools: []extensions.ToolSpec{
-			{Name: "pd_list", Description: "List incidents", Method: "list", Audience: []extensions.ToolAudience{extensions.AudienceAgents}},
+		Targets:     []extension.TargetSpec{{Prefix: "pd:", Example: "pd:INC-1"}},
+		Features:    []extension.Feature{extension.FeatureSend, extension.FeatureTools, extension.FeatureSummary, extension.FeatureDisconnect, extension.FeatureCommands},
+		Tools: []extension.ToolSpec{
+			{Name: "pd_list", Description: "List incidents", Method: "list", Audience: []extension.ToolAudience{extension.AudienceAgents}},
 		},
-		Commands: []extensions.CommandSpec{
+		Commands: []extension.CommandSpec{
 			{
 				Name:  "incidents",
 				Short: "List open incidents",
-				Flags: []extensions.FlagSpec{{Name: "limit", Short: "n", Type: "int", Default: "10", Description: "max rows"}},
+				Flags: []extension.FlagSpec{{Name: "limit", Short: "n", Type: "int", Default: "10", Description: "max rows"}},
 			},
 			{
 				Name:  "setup",
@@ -45,31 +45,31 @@ func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
 				Short: "Connect via browser",
 			},
 		},
-		Needs: []extensions.Need{extensions.NeedDeliver},
+		Needs: []extension.Need{extension.NeedDeliver},
 	}
 
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path != "/manifest" {
-			if !extensions.VerifyRequest(extSecret, r.Method, r.URL.Path, body, r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), time.Now()) {
-				extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad sig")
+			if !extension.VerifyRequest(extSecret, r.Method, r.URL.Path, body, r.Header.Get(extension.HeaderTimestamp), r.Header.Get(extension.HeaderSignature), time.Now()) {
+				extension.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad sig")
 				return
 			}
 		}
 		switch r.URL.Path {
 		case "/manifest":
-			extensions.WriteJSON(w, http.StatusOK, manifest)
+			extension.WriteJSON(w, http.StatusOK, manifest)
 		case "/summary":
-			extensions.WriteJSON(w, http.StatusOK, extensions.Summary{Title: "PagerDuty", Connected: true, Detail: "ok"})
+			extension.WriteJSON(w, http.StatusOK, extension.Summary{Title: "PagerDuty", Connected: true, Detail: "ok"})
 		case "/disconnect":
-			extensions.WriteJSON(w, http.StatusOK, extensions.RemoteDisconnectResponse{WasConnected: true})
+			extension.WriteJSON(w, http.StatusOK, extension.RemoteDisconnectResponse{WasConnected: true})
 		case "/command/incidents":
-			extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+			extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
 				Done: true,
-				Steps: []extensions.CommandStep{
+				Steps: []extension.CommandStep{
 					{
-						Kind: extensions.StepTable,
-						Table: &extensions.TableData{
+						Kind: extension.StepTable,
+						Table: &extension.TableData{
 							Columns: []string{"ID", "TITLE"},
 							Rows:    [][]string{{"INC-1", "API down"}},
 						},
@@ -83,21 +83,21 @@ func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
 			}
 			_ = json.Unmarshal(body, &req)
 			if req.Continuation == "" {
-				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
-					Steps: []extensions.CommandStep{
+				extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
+					Steps: []extension.CommandStep{
 						{
-							Kind:         extensions.StepForm,
+							Kind:         extension.StepForm,
 							Title:        "PagerDuty setup",
 							Continuation: "form-1",
-							Fields:       []extensions.Field{{Name: "api_key", Label: "API Key", Secret: true}},
+							Fields:       []extension.Field{{Name: "api_key", Label: "API Key", Secret: true}},
 						},
 					},
 				})
 				return
 			}
-			extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+			extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
 				Done:  true,
-				Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: "Saved key: " + req.FormValues["api_key"]}},
+				Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "Saved key: " + req.FormValues["api_key"]}},
 			})
 		case "/command/oauth":
 			var req struct {
@@ -105,10 +105,10 @@ func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
 			}
 			_ = json.Unmarshal(body, &req)
 			if !req.Poll {
-				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
-					Steps: []extensions.CommandStep{
+				extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
+					Steps: []extension.CommandStep{
 						{
-							Kind:         extensions.StepOpenAndWait,
+							Kind:         extension.StepOpenAndWait,
 							Label:        "Approve in browser:",
 							URL:          "https://pagerduty.example/oauth",
 							Continuation: "wait-1",
@@ -120,15 +120,15 @@ func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
 				return
 			}
 			if polls.Add(1) >= 1 {
-				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+				extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
 					Done:  true,
-					Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: "OAuth complete!"}},
+					Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "OAuth complete!"}},
 				})
 				return
 			}
-			extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{Done: false})
+			extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{Done: false})
 		default:
-			extensions.WriteError(w, http.StatusNotFound, "unknown_method", "nope")
+			extension.WriteError(w, http.StatusNotFound, "unknown_method", "nope")
 		}
 	}))
 	defer remote.Close()
@@ -209,18 +209,18 @@ func TestDeclarativeCommandContinuationsPreserveArgsAndFlags(t *testing.T) {
 	joinOrgWith(t)
 
 	extSecret := "cli-cont-secret"
-	manifest := extensions.Manifest{
+	manifest := extension.Manifest{
 		Name:       "deployext",
-		APIVersion: extensions.ManifestAPIVersion,
+		APIVersion: extension.ManifestAPIVersion,
 		Version:    "1.0.0",
 		Title:      "DeployExt",
-		Features:   []extensions.Feature{extensions.FeatureCommands},
-		Commands: []extensions.CommandSpec{
+		Features:   []extension.Feature{extension.FeatureCommands},
+		Commands: []extension.CommandSpec{
 			{
 				Name:  "push",
 				Short: "Push a service",
-				Args:  []extensions.ArgSpec{{Name: "service", Required: true}},
-				Flags: []extensions.FlagSpec{{Name: "env", Type: "string", Default: "staging"}},
+				Args:  []extension.ArgSpec{{Name: "service", Required: true}},
+				Flags: []extension.FlagSpec{{Name: "env", Type: "string", Default: "staging"}},
 			},
 		},
 	}
@@ -233,14 +233,14 @@ func TestDeclarativeCommandContinuationsPreserveArgsAndFlags(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path != "/manifest" {
-			if !extensions.VerifyRequest(extSecret, r.Method, r.URL.Path, body, r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), time.Now()) {
-				extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad sig")
+			if !extension.VerifyRequest(extSecret, r.Method, r.URL.Path, body, r.Header.Get(extension.HeaderTimestamp), r.Header.Get(extension.HeaderSignature), time.Now()) {
+				extension.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad sig")
 				return
 			}
 		}
 		switch r.URL.Path {
 		case "/manifest":
-			extensions.WriteJSON(w, http.StatusOK, manifest)
+			extension.WriteJSON(w, http.StatusOK, manifest)
 		case "/command/push":
 			var req struct {
 				Args         []string          `json:"args"`
@@ -252,19 +252,19 @@ func TestDeclarativeCommandContinuationsPreserveArgsAndFlags(t *testing.T) {
 			_ = json.Unmarshal(body, &req)
 			switch {
 			case req.Continuation == "":
-				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
-					Steps: []extensions.CommandStep{{
-						Kind:         extensions.StepForm,
+				extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
+					Steps: []extension.CommandStep{{
+						Kind:         extension.StepForm,
 						Continuation: "step-form",
-						Fields:       []extensions.Field{{Name: "token", Label: "Token"}},
+						Fields:       []extension.Field{{Name: "token", Label: "Token"}},
 					}},
 				})
 			case !req.Poll:
 				formArgs = req.Args
 				formEnv = req.Flags["env"]
-				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
-					Steps: []extensions.CommandStep{{
-						Kind:         extensions.StepOpenAndWait,
+				extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
+					Steps: []extension.CommandStep{{
+						Kind:         extension.StepOpenAndWait,
 						URL:          "https://deployext.example/approve",
 						Continuation: "step-wait",
 						PollSeconds:  1,
@@ -274,13 +274,13 @@ func TestDeclarativeCommandContinuationsPreserveArgsAndFlags(t *testing.T) {
 			default:
 				pollArgs = req.Args
 				pollEnv = req.Flags["env"]
-				extensions.WriteJSON(w, http.StatusOK, extensions.CommandResponse{
+				extension.WriteJSON(w, http.StatusOK, extension.CommandResponse{
 					Done:  true,
-					Steps: []extensions.CommandStep{{Kind: extensions.StepText, Text: "pushed"}},
+					Steps: []extension.CommandStep{{Kind: extension.StepText, Text: "pushed"}},
 				})
 			}
 		default:
-			extensions.WriteError(w, http.StatusNotFound, "unknown_method", "nope")
+			extension.WriteError(w, http.StatusNotFound, "unknown_method", "nope")
 		}
 	}))
 	defer remote.Close()

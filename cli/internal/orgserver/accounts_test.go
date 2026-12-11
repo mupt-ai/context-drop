@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/orgserver/logintest"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
 // newAccounts serves an org server where people sign in, at a stand-in for GitHub and Google. Org
 // acme is on it already, started the old way: no people in it.
-func newAccounts(t *testing.T, exts ...extensions.Extension) (*org, *logintest.Provider) {
+func newAccounts(t *testing.T, exts ...extension.Extension) (*org, *logintest.Provider) {
 	t.Helper()
 	o := newOrg(t, exts...)
 	p := logintest.New()

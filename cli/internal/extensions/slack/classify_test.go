@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/llm"
 )
 
@@ -56,7 +56,7 @@ func TestTheModelIsAskedSixQuestionsAboutAMessageInOneCall(t *testing.T) {
 	defer srv.Close()
 	m := llm.New("k", "")
 	m.Base = srv.URL
-	l := extensions.Listener{Agent: "agent-ops/pi-00000000", Name: "ops", Handle: "Deploy Watcher", Prompt: "You keep the deploys of Acme's API green."}
+	l := extension.Listener{Agent: "agent-ops/pi-00000000", Name: "ops", Handle: "Deploy Watcher", Prompt: "You keep the deploys of Acme's API green."}
 	hear, why, err := NewRelevance(m)(context.Background(), l, "can you see this")
 	if err != nil || !hear || why != "" || calls != 1 {
 		t.Fatalf("hear %v, why %q, %v, in %d calls; want heard in one", hear, why, err, calls)
@@ -76,7 +76,7 @@ func TestTheModelIsAskedSixQuestionsAboutAMessageInOneCall(t *testing.T) {
 			t.Fatalf("%s is %q, want what the agent was told to do", q, asked[q])
 		}
 	}
-	if strings.Contains(relevanceQuestions(extensions.Listener{Name: "ops", Prompt: "x"})[1].Instructions, "also called") {
+	if strings.Contains(relevanceQuestions(extension.Listener{Name: "ops", Prompt: "x"})[1].Instructions, "also called") {
 		t.Fatal("an agent with no other name is given one")
 	}
 	if NewRelevance(nil) != nil {
@@ -122,7 +122,7 @@ func TestAMessageTheModelWillNotJudgeIsAFailure(t *testing.T) {
 	defer srv.Close()
 	m := llm.New("k", "")
 	m.Base = srv.URL
-	if _, _, err := NewRelevance(m)(context.Background(), extensions.Listener{Name: "ops", Prompt: "x"}, "msg"); err == nil {
+	if _, _, err := NewRelevance(m)(context.Background(), extension.Listener{Name: "ops", Prompt: "x"}, "msg"); err == nil {
 		t.Fatal("a refusal read as an answer")
 	}
 }

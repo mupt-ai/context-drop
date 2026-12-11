@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/extensions"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -262,7 +262,7 @@ var sandboxTools = []string{"bash", "read", "write", "edit"}
 func (e *Ext) allTools(ctx context.Context, org string) []string {
 	out := slices.Clone(Tools)
 	if e != nil && e.host != nil {
-		for _, rt := range e.host.ExtensionTools(ctx, org, extensions.AudiencePersistent) {
+		for _, rt := range e.host.ExtensionTools(ctx, org, extension.AudiencePersistent) {
 			if !slices.Contains(out, rt.Tool.Name) {
 				out = append(out, rt.Tool.Name)
 			}
@@ -291,8 +291,8 @@ func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string
 	if e == nil || e.host == nil {
 		return out
 	}
-	extTools := e.host.ExtensionTools(ctx, org, extensions.AudiencePersistent)
-	extByName := make(map[string]extensions.RegisteredTool, len(extTools))
+	extTools := e.host.ExtensionTools(ctx, org, extension.AudiencePersistent)
+	extByName := make(map[string]extension.RegisteredTool, len(extTools))
 	for _, rt := range extTools {
 		extByName[rt.Tool.Name] = rt
 	}
@@ -311,7 +311,7 @@ func (e *Ext) agentTools(ctx context.Context, org string, c persistent) []string
 		}
 		return sourceApps[extName]
 	}
-	extActive := func(rt extensions.RegisteredTool) bool {
+	extActive := func(rt extension.RegisteredTool) bool {
 		return rt.Connected || hasSourceApp(rt.Extension)
 	}
 	// Drop any tool owned by a registered extension that is currently disconnected,

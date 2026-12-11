@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/internal/extensions"
+	"contextdrop.dev/context-drop/extension"
 )
 
 // Workspace is an org's connection to one Slack workspace. The bot token is stored sealed.
@@ -203,7 +203,7 @@ type taken struct{ team string }
 func (t taken) Error() string {
 	return "Slack workspace " + t.team + " is already connected to another org"
 }
-func (taken) Unwrap() error { return extensions.ErrTaken }
+func (taken) Unwrap() error { return extension.ErrTaken }
 
 // install connects an org to a workspace, replacing any earlier connection. A workspace belongs to
 // one org at a time, since its events must reach exactly one org.
@@ -215,7 +215,7 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensions.ErrTaken) {
+	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, extension.ErrTaken) {
 		return taken{in.TeamName}
 	} else if err != nil {
 		return err
