@@ -165,7 +165,7 @@ func TestDevinRelayCarriesAnswersBack(t *testing.T) {
 	ctx := context.Background()
 	env, _ := newEnv()
 
-	res, err := launchDevin(ctx, env, LaunchOptions{Kind: Devin, Name: "fix-ci", Prompt: "fix CI", ReplyTo: "laptop/pi-1234"})
+	res, err := launchDevin(ctx, env, LaunchOptions{Kind: Devin, Name: "fix-ci", Prompt: "fix CI", StartedBy: Starter{ID: "laptop/pi-1234"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestDevinRelayRetriesFailedDelivery(t *testing.T) {
 	api := devintest.NewAPI(t)
 	newEnv := devinEnv(t, api)
 	env, _ := newEnv()
-	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x", ReplyTo: "cc-1"}); err != nil {
+	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x", StartedBy: Starter{ID: "cc-1"}}); err != nil {
 		t.Fatal(err)
 	}
 	fail, sent := true, 0
@@ -267,7 +267,7 @@ func TestDevinLaunchRemembersASessionWhosePromptFailed(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	env := &Env{Home: home, Getenv: func(k string) string { return vars[k] }}
-	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Name: "Fix CI", Prompt: "fix CI " + devintest.FailPrompt, ReplyTo: "cc-1"}); err == nil {
+	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Name: "Fix CI", Prompt: "fix CI " + devintest.FailPrompt, StartedBy: Starter{ID: "cc-1"}}); err == nil {
 		t.Fatal("a failed prompt was reported as a start")
 	}
 	records, _ := env.devinRecords()
@@ -299,7 +299,7 @@ func TestDevinRelayWaitsForASessionNotListedYet(t *testing.T) {
 	api := devintest.NewAPI(t)
 	newEnv := devinEnv(t, api)
 	env, _ := newEnv()
-	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x", ReplyTo: "cc-1"}); err != nil {
+	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Prompt: "x", StartedBy: Starter{ID: "cc-1"}}); err != nil {
 		t.Fatal(err)
 	}
 	api.Forget("devin-1")

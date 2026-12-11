@@ -231,6 +231,12 @@ no API key, an isolated `CONTEXT_DROP_HOME`, and the built `cdrop`:
   `Devin session dv-be598afa` with the session URL, after about a minute (two ten-second confirmations
   plus Devin's own time), and `pending` cleared.
 
+Run again on 2026-12-11 with the branch rebased onto main (the built `cdrop`, the machine's own home, the
+installed daemon left as it was and `cdrop devin relay` in the foreground): `cdrop start devin --name "Relay
+Probe Two"` from an agent recorded that agent as `reply_to`; its answer, `RELAY-LIVE-TWO`, arrived in the agent
+as a message about a minute later; `send --wait` printed `LIVE-SEND-TWO` in 10s; and `stop` cancelled the
+turn and took the session out of `list`.
+
 Not verified live:
 
 - **REST v3 with a key**, including the real request and response shapes, and the seconds-or-milliseconds

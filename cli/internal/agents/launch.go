@@ -38,9 +38,6 @@ type LaunchOptions struct {
 	// Prompt is passed on the command line for agents that only create a
 	// session once they receive one (PromptAtLaunch). Other agents get it with Send.
 	Prompt string
-	// ReplyTo is the agent that asked for the session, where a Devin session's answers are relayed; no other
-	// kind reads it.
-	ReplyTo string
 	// ByHand opens an app for a person to send the prompt, even when the app
 	// could be made to run it by itself (see AppSendsPrompt).
 	ByHand bool
@@ -50,7 +47,8 @@ type LaunchOptions struct {
 	// (ScreenTrust or ScreenSetup) that Launch will not get past by itself.
 	OnScreen func(screen string, at Location)
 	// StartedBy is the agent the start is for, when an agent asked for it. Its pane is then the agent's
-	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (Reaper).
+	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (Reaper). A
+	// Devin session's answers are relayed to it.
 	StartedBy Starter
 	// Timeout bounds the wait for the new session to appear. Zero skips the wait.
 	Timeout  time.Duration
