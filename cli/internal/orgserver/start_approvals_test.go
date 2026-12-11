@@ -481,10 +481,6 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusNoContent {
 		t.Fatalf("POST approval approve: %d", status)
 	}
-	waitFor(t, "approved start to execute on mini", func() bool { return mini.starts() == 1 })
-	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_bob" {
-		t.Fatalf("auto-started agent is %q's, want u_bob", who)
-	}
 	waitFor(t, "ops to be notified of the auto-started agent", func() bool {
 		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{Last: 200})
 		if err != nil {
@@ -497,6 +493,12 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 		}
 		return false
 	})
+	if mini.starts() != 1 {
+		t.Fatalf("mini started %d agents, want 1", mini.starts())
+	}
+	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_bob" {
+		t.Fatalf("auto-started agent is %q's, want u_bob", who)
+	}
 
 	// Clicking approve again for the same code is refused and never starts a second agent.
 	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusGone {
