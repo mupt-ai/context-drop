@@ -381,7 +381,7 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 			}
 		}
 		event = evChangeApproved
-		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID, s.ID)
+		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID)
 	case req.Action == actAgentStart:
 		var ok bool
 		bgBase, bgRelease, ok = s.acquireBG()

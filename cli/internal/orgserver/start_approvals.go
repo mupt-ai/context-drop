@@ -89,9 +89,9 @@ const (
 )
 
 // startClaimedPrefix marks an approvals.approved_by value that /approve claimed to execute automatically,
-// encoded as "claimed:<serverID>:<userID>". Concurrent approvals return 410 Gone, waiting start_agent calls
-// see startClaimed while the claiming server is alive, and claims left by a crashed server stop blocking
-// retries once that server's heartbeat expires.
+// encoded as "claimed:<userID>". Concurrent approvals return 410 Gone, and waiting start_agent calls see
+// startClaimed until the start completes (shortened to startClaimedGrace) or the claim's execution-bounded
+// TTL expires.
 const startClaimedPrefix = "claimed:"
 
 // startClaimedGrace is how long a claimed row remains visible after auto-start finishes so any polling
@@ -99,22 +99,16 @@ const startClaimedPrefix = "claimed:"
 // letting the same start be requested again shortly afterward.
 const startClaimedGrace = 5 * time.Second
 
-func (s *Store) serverLive(serverID string) bool {
-	if serverID == "" {
-		return false
-	}
-	var seen int64
-	if err := s.db.QueryRow(`SELECT seen FROM servers WHERE id = ?`, serverID).Scan(&seen); err != nil {
-		return false
-	}
-	return time.Since(time.UnixMilli(seen)) <= serverTTL
+// startExecTimeout bounds both the execution context of an auto-started agent and its claimed row's TTL.
+func startExecTimeout(req pool.StartRequest) time.Duration {
+	return min(approvalTTL, pool.StartWaitFor(req.AppearWithin())+30*time.Second)
 }
 
 // startRequest finds where the live requests a persistent agent made for a start stand. There may be more
 // than one, such as two calls that asked at once: an approval of any of them, by someone who still owns the
-// machine, is the answer, then a claimed auto-start on a live server, then a refusal of any; one approved
-// by someone who no longer owns it is no answer. row names the approval to spend (its code_hash), and who
-// is who approved it, claimed it, or turned it down.
+// machine, is the answer, then a claimed auto-start, then a refusal of any; one approved by someone who no
+// longer owns it is no answer. row names the approval to spend (its code_hash), and who is who approved it,
+// claimed it, or turned it down.
 func (s *Store) startRequest(org, asker string, c change) (d startDecision, row, who string, err error) {
 	rows, err := s.db.Query(`SELECT a.code_hash, a.approved_by, a.denied_by,
 			(SELECT count(*) FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = a.approved_by)
@@ -125,8 +119,7 @@ func (s *Store) startRequest(org, asker string, c change) (d startDecision, row,
 	}
 	defer rows.Close()
 	d = startUnasked
-	type claimedRow struct{ code, srv, uid string }
-	var claimed []claimedRow
+	var claimedCode, claimedUser string
 	for rows.Next() {
 		var code, by, denier string
 		var owns int
@@ -136,9 +129,9 @@ func (s *Store) startRequest(org, asker string, c change) (d startDecision, row,
 		switch {
 		case denier == "" && by != "" && owns > 0:
 			return startApproved, code, by, nil
-		case denier == "" && strings.HasPrefix(by, startClaimedPrefix):
-			if srv, uid, ok := strings.Cut(strings.TrimPrefix(by, startClaimedPrefix), ":"); ok && srv != "" && uid != "" {
-				claimed = append(claimed, claimedRow{code, srv, uid})
+		case denier == "" && strings.HasPrefix(by, startClaimedPrefix) && claimedCode == "":
+			if uid := strings.TrimPrefix(by, startClaimedPrefix); uid != "" {
+				claimedCode, claimedUser = code, uid
 			}
 		case denier != "" && d != startDenied:
 			d, who = startDenied, denier
@@ -149,11 +142,8 @@ func (s *Store) startRequest(org, asker string, c change) (d startDecision, row,
 	if err := rows.Err(); err != nil {
 		return startUnasked, "", "", err
 	}
-	rows.Close()
-	for _, cl := range claimed {
-		if s.serverLive(cl.srv) {
-			return startClaimed, cl.code, cl.uid, nil
-		}
+	if claimedCode != "" {
+		return startClaimed, claimedCode, claimedUser, nil
 	}
 	return d, "", who, nil
 }
@@ -183,9 +173,9 @@ func (s *Store) insertStart(org, asker string, c change, codeHash, approvedBy, d
 
 // claimStart approves an agents.start request on behalf of the machine's owner. When the request carries
 // stored execution data (Run), claimStart atomically marks every pending row for the same start as claimed
-// by serverID (bounded to the start execution timeout) and returns the run so the server can execute it
-// once immediately. Legacy rows without Run are marked approved for the agent's next start_agent call.
-func (s *Store) claimStart(code, userID, serverID string) (run *pendingStartRun, ch change, err error) {
+// (bounded to the start execution timeout) and returns the run so the server can execute it once immediately.
+// Legacy rows without Run are marked approved for the agent's next start_agent call.
+func (s *Store) claimStart(code, userID string) (run *pendingStartRun, ch change, err error) {
 	now := time.Now().UnixMilli()
 	codeHash := hash(plainCode(code))
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
@@ -217,49 +207,14 @@ func (s *Store) claimStart(code, userID, serverID string) (run *pendingStartRun,
 			}
 			return nil
 		}
-		// Drop stale claims left by dead servers so a re-requested approval can proceed cleanly.
-		claimedRows, err := tx.Query(`SELECT code_hash, approved_by FROM approvals
-			WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by LIKE ? AND denied_by = '' AND expires > ?`,
-			org, asker, actAgentStart, subject, binding, startClaimedPrefix+"%", now)
-		if err != nil {
-			return err
-		}
-		type claimedEntry struct{ codeHash, srv string }
-		var claimedList []claimedEntry
-		for claimedRows.Next() {
-			var h, by string
-			if err := claimedRows.Scan(&h, &by); err != nil {
-				claimedRows.Close()
-				return err
-			}
-			srv, _, _ := strings.Cut(strings.TrimPrefix(by, startClaimedPrefix), ":")
-			claimedList = append(claimedList, claimedEntry{h, srv})
-		}
-		if err := claimedRows.Err(); err != nil {
-			claimedRows.Close()
-			return err
-		}
-		claimedRows.Close()
-		cutoff := time.Now().Add(-serverTTL).UnixMilli()
-		for _, cl := range claimedList {
-			if cl.srv != "" {
-				var seen int64
-				if err := tx.QueryRow(`SELECT seen FROM servers WHERE id = ?`, cl.srv).Scan(&seen); err == nil && seen >= cutoff {
-					continue
-				}
-			}
-			if _, err := tx.Exec(`DELETE FROM approvals WHERE code_hash = ? AND approved_by LIKE ?`, cl.codeHash, startClaimedPrefix+"%"); err != nil {
-				return err
-			}
-		}
-		claimTTL := min(approvalTTL, pool.StartWaitFor(stored.Run.Request.AppearWithin())+30*time.Second)
+		claimTTL := startExecTimeout(stored.Run.Request)
 		res, err := tx.Exec(`UPDATE approvals SET approved_by = ?, detail = '', expires = ?
 			WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by = '' AND denied_by = ''
 			AND EXISTS (SELECT 1 FROM approvals a WHERE a.code_hash = ? AND a.org = ? AND a.action = ? AND a.approved_by = '' AND a.denied_by = '' AND a.expires > ?
 				AND EXISTS (SELECT 1 FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = ?))
 			AND NOT EXISTS (SELECT 1 FROM approvals b WHERE b.org = ? AND b.machine = ? AND b.action = ? AND b.subject = ? AND b.binding = ? AND b.denied_by = '' AND b.expires > ?
 				AND (b.approved_by LIKE ? OR EXISTS (SELECT 1 FROM machine_owners mo WHERE mo.org = b.org AND mo.machine = b.subject AND mo.user_id = b.approved_by)))`,
-			startClaimedPrefix+serverID+":"+userID, time.Now().Add(claimTTL).UnixMilli(),
+			startClaimedPrefix+userID, time.Now().Add(claimTTL).UnixMilli(),
 			org, asker, actAgentStart, subject, binding,
 			codeHash, org, actAgentStart, now, userID,
 			org, asker, actAgentStart, subject, binding, now, startClaimedPrefix+"%")
@@ -417,7 +372,7 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 				}
 			}, nil
 		case startClaimed:
-			return restore, fmt.Errorf("%s already approved this start on %s and the server is starting it automatically; wait for the follow-up message with the result instead of calling start_agent again",
+			return restore, fmt.Errorf("%s already approved this start on %s and the server is starting it automatically; wait for the follow-up message with the result instead of calling start_agent again (if no result arrives within a few minutes, try again)",
 				s.store.nameOf(who), req.Machine)
 		case startDenied:
 			return restore, fmt.Errorf("%s turned down starting this agent on %s, so nothing started. Tell whoever asked; start it on a machine of theirs instead, if one fits",
@@ -527,7 +482,7 @@ func (s *Server) launchApprovedStart(base context.Context, release func(), org, 
 		if c.UserID == "" {
 			c.Machine = asker
 		}
-		ctx, cancel := context.WithTimeout(base, pool.StartWaitFor(run.Request.AppearWithin())+30*time.Second)
+		ctx, cancel := context.WithTimeout(base, startExecTimeout(run.Request))
 		defer cancel()
 		var text string
 		var err error
