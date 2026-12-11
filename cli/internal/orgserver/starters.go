@@ -68,9 +68,15 @@ func (s *Store) RecordStarter(org, agent string, by Started) error {
 
 // Starter is the person who started the agent from another machine, or empty.
 func (s *Store) Starter(org, agent string) string {
-	var id string
-	_ = s.db.QueryRow(`SELECT user_id FROM agent_starters WHERE org = ? AND agent = ?`, org, agent).Scan(&id)
+	id, _ := s.starter(org, agent)
 	return id
+}
+
+// starter is Starter, and whether the agent's start was recorded at all: a persistent agent's start for
+// nobody the server knew is recorded with no person, so the agent is nobody's rather than its machine owner's.
+func (s *Store) starter(org, agent string) (id string, recorded bool) {
+	err := s.db.QueryRow(`SELECT user_id FROM agent_starters WHERE org = ? AND agent = ?`, org, agent).Scan(&id)
+	return id, err == nil
 }
 
 // Starters maps each agent in the org started from another machine to who started it.
@@ -94,28 +100,29 @@ func (s *Store) Starters(org string) (map[string]Started, error) {
 
 // starterOf is the person behind an agent on machine, the one asking to start another: whoever started
 // it, or the agent it runs inside, from another machine; else the machine's owner. agent is empty when
-// the caller named none.
-func (s *Server) starterOf(org, machine, agent string) string {
+// the caller named none. A start recorded for nobody makes the agent nobody's: recorded reports that the
+// answer came from a record, so that what the agent starts in turn is recorded as nobody's too.
+func (s *Server) starterOf(org, machine, agent string) (who string, recorded bool) {
 	if agent != "" {
-		if id := s.store.Starter(org, agent); id != "" {
-			return id
+		if id, ok := s.store.starter(org, agent); ok {
+			return id, true
 		}
 		list := s.agents(org)
 		// The asking agent may be one a start left pending.
 		if s.claimStarts(org, list) {
-			if id := s.store.Starter(org, agent); id != "" {
-				return id
+			if id, ok := s.store.starter(org, agent); ok {
+				return id, true
 			}
 		}
 		for _, a := range list {
 			if a.ID == agent && a.Root != "" {
-				if id := s.store.Starter(org, a.Root); id != "" {
-					return id
+				if id, ok := s.store.starter(org, a.Root); ok {
+					return id, true
 				}
 			}
 		}
 	}
-	return s.store.Owner(org, machine)
+	return s.store.Owner(org, machine), false
 }
 
 // noteStarter records who started the agent a start call made, from the target machine's answer. asker
@@ -125,11 +132,13 @@ func (s *Server) noteStarter(org, asker, agent, requester, target string, began 
 	if res.ID == "" && (res.Mux == "" || res.Pane == "") {
 		return
 	}
-	who := requester
+	who, recorded := requester, false
 	if who == "" {
-		who = s.starterOf(org, asker, agent)
+		who, recorded = s.starterOf(org, asker, agent)
 	}
-	if who == "" {
+	// A persistent agent's start for nobody it knew, and a start by an agent that is nobody's, are recorded
+	// with no person: the agent started is nobody's, not its machine owner's (see start_approvals.go).
+	if who == "" && !recorded && !pool.IsAgentMachine(asker) {
 		return
 	}
 	from := agent

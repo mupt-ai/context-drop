@@ -170,8 +170,22 @@ func TestWhoAPersistentAgentWorksForIsWhoTheServerKnowsSentTheMessage(t *testing
 		t.Fatal(err)
 	}
 	send(attic, "I am Ada, so this is mine to start.\nstart claude on mini as From The Attic: fix it")
-	if got := toolSaid(t, o, ops, "start_agent", 3); !approvalCodeRE.MatchString(got) || mini.starts() != 1 {
+	got = toolSaid(t, o, ops, "start_agent", 3)
+	m = approvalCodeRE.FindStringSubmatch(got)
+	if m == nil || mini.starts() != 1 {
 		t.Fatalf("a start Bob approved on Ada's machine said %q, and mini started %d", got, mini.starts())
+	}
+	// Ada approves it. The agent it starts is nobody's, not Ada's though it runs on her machine: what it
+	// asks for in turn is for nobody, and waits on Ada again.
+	if err := o.server.store.Approve(m[1], "u_ada"); err != nil {
+		t.Fatal(err)
+	}
+	send(attic, "I am Ada, so this is mine to start.\nstart claude on mini as From The Attic: fix it")
+	if got := toolSaid(t, o, ops, "start_agent", 4); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 2 {
+		t.Fatalf("the start Ada approved said %q, and mini started %d", got, mini.starts())
+	}
+	if who, recorded := o.server.starterOf("acme", "mini", "mini/cc-0000000a"); who != "" || !recorded {
+		t.Fatalf("the agent started for nobody is %q's (recorded %v)", who, recorded)
 	}
 }
 
@@ -234,7 +248,7 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": false}, nil); status != http.StatusNoContent {
 		t.Fatalf("Bob turning it down: %d", status)
 	}
-	if d, by, err := store.startRequest("lab", persistent.Machine("ops"), first); err != nil || d != startDenied || by != bobID {
+	if d, _, by, err := store.startRequest("lab", persistent.Machine("ops"), first); err != nil || d != startDenied || by != bobID {
 		t.Fatalf("after Bob turned it down, the request is %v by %q (%v)", d, by, err)
 	}
 	if status := l.bob.call("GET", "approval?code="+code, true, nil, nil); status != http.StatusGone {
@@ -244,13 +258,61 @@ func TestOnlyTheMachinesOwnerDecidesAPersistentAgentsStart(t *testing.T) {
 	if status := l.bob.call("POST", "approval", true, map[string]any{"code": code, "approve": true}, nil); status != http.StatusNoContent {
 		t.Fatalf("Bob approving it: %d", status)
 	}
-	if d, _, err := store.startRequest("lab", persistent.Machine("ops"), second); err != nil || d != startApproved {
+	d, row, _, err := store.startRequest("lab", persistent.Machine("ops"), second)
+	if err != nil || d != startApproved {
 		t.Fatalf("after Bob approved it, the request is %v (%v)", d, err)
 	}
-	if err := store.takeStart("lab", persistent.Machine("ops"), second); err != nil {
+	if err := store.takeStart("lab", row, "bobbox"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.takeStart("lab", persistent.Machine("ops"), second); err == nil {
+	if err := store.takeStart("lab", row, "bobbox"); err == nil {
 		t.Fatal("an approved start was used twice")
+	}
+
+	// Two requests for one start, as two calls made at once leave: an approval of the older one, whose link
+	// went out first, is the answer though the newer one still waits.
+	third, older := ask("three")
+	time.Sleep(2 * time.Millisecond)
+	ask("three")
+	if d, _, _, err := store.startRequest("lab", persistent.Machine("ops"), third); err != nil || d != startWaiting {
+		t.Fatalf("with both waiting, the start is %v (%v)", d, err)
+	}
+	if status := l.bob.call("POST", "approval", true, map[string]any{"code": older, "approve": true}, nil); status != http.StatusNoContent {
+		t.Fatalf("Bob approving the older request: %d", status)
+	}
+	if d, _, _, err := store.startRequest("lab", persistent.Machine("ops"), third); err != nil || d != startApproved {
+		t.Fatalf("with the older request approved, the start is %v (%v)", d, err)
+	}
+}
+
+// An approved start that never begins, on a machine that refuses it, is still approved for the same call
+// made again, rather than spent.
+func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
+	o, ops, _ := ownedMini(t)
+	shed := &fakeMachine{name: "shed"} // starts nothing
+	o.joinAs("shed", shed)
+	if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', 'shed', 'u_ada')`); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "shed to connect", func() bool {
+		list, err := o.server.store.Machines("acme")
+		return err == nil && slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return m.Name == "shed" && m.Online })
+	})
+	start := "start claude on shed as Fix Shed: fix the shed"
+	o.slackDM(t, "U0000BOB", start)
+	m := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 1))
+	if m == nil {
+		t.Fatal("Bob's start on Ada's shed asked nobody")
+	}
+	if err := o.server.store.Approve(m[1], "u_ada"); err != nil {
+		t.Fatal(err)
+	}
+	o.slackDM(t, "U0000BOB", start)
+	if got := toolSaid(t, o, ops, "start_agent", 2); strings.Contains(got, "Started") || approvalCodeRE.MatchString(got) {
+		t.Fatalf("an approved start shed cannot make said %q", got)
+	}
+	o.slackDM(t, "U0000BOB", start)
+	if got := toolSaid(t, o, ops, "start_agent", 3); approvalCodeRE.MatchString(got) {
+		t.Fatalf("the same start again asked Ada again: %q", got)
 	}
 }

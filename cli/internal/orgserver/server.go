@@ -1291,7 +1291,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
 				if pool.IsAgentMachine(machine) {
 					// A persistent agent binds the person behind the sending agent to the turn the message starts.
-					origin.Requester = s.starterOf(c.org, c.machine, replyTo)
+					origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)
 				}
 			}
 			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo, Origin: origin})

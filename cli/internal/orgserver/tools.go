@@ -606,13 +606,18 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		opts := pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}
 		req := pool.StartRequest{Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(), StartOptions: opts}
 		// On a machine someone else owns, its owner approves the start first.
-		if err := s.startApproval(ctx, c, asker, req); err != nil {
+		restore, err := s.startApproval(ctx, c, asker, req)
+		if err != nil {
 			s.logMessage(c, in.Machine, "start", pool.Errorf("approval_required", "%v", err))
 			return "", nil, err
 		}
 		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, c.Requester, s.startOrigin(c, asker, in.Machine), req)
 		s.logMessage(c, in.Machine, "start", perr)
 		if perr != nil {
+			if perr.Pane == "" {
+				// Nothing was opened: an approval this start spent is the same call's again.
+				restore()
+			}
 			if perr.Code == "unsupported" && in.Worktree != nil {
 				return "", nil, fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", in.Machine)
 			}

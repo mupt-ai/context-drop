@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/internal/agents"
-	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -64,28 +63,36 @@ const (
 	startDenied
 )
 
-// startRequest finds the latest live request a persistent agent made for a start, and where it stands; denier
-// is who turned it down. One approved by someone who no longer owns the machine is no request: it is asked
-// again.
-func (s *Store) startRequest(org, asker string, c change) (d startDecision, denier string, err error) {
-	var by string
-	var owns int
-	err = s.db.QueryRow(`SELECT a.approved_by, a.denied_by, (SELECT count(*) FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = a.approved_by)
+// startRequest finds where the live requests a persistent agent made for a start stand. There may be more
+// than one, such as two calls that asked at once: an approval of any of them, by someone who still owns the
+// machine, is the answer, then a refusal of any; one approved by someone who no longer owns it is no answer.
+// row names the approval to spend (its code_hash), and who is who approved it or turned it down.
+func (s *Store) startRequest(org, asker string, c change) (d startDecision, row, who string, err error) {
+	rows, err := s.db.Query(`SELECT a.code_hash, a.approved_by, a.denied_by,
+			(SELECT count(*) FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = a.approved_by)
 		FROM approvals a WHERE a.org = ? AND a.machine = ? AND a.action = ? AND a.subject = ? AND a.binding = ? AND a.expires > ?
-		ORDER BY a.created DESC LIMIT 1`, org, asker, c.action, c.subject, c.binding, time.Now().UnixMilli()).Scan(&by, &denier, &owns)
-	switch {
-	case db.NoRows(err):
-		return startUnasked, "", nil
-	case err != nil:
-		return startUnasked, "", err
-	case denier != "":
-		return startDenied, denier, nil
-	case by != "" && owns > 0:
-		return startApproved, "", nil
-	case by != "":
-		return startUnasked, "", nil
+		ORDER BY a.created DESC`, org, asker, c.action, c.subject, c.binding, time.Now().UnixMilli())
+	if err != nil {
+		return startUnasked, "", "", err
 	}
-	return startWaiting, "", nil
+	defer rows.Close()
+	d = startUnasked
+	for rows.Next() {
+		var code, by, denier string
+		var owns int
+		if err := rows.Scan(&code, &by, &denier, &owns); err != nil {
+			return startUnasked, "", "", err
+		}
+		switch {
+		case denier == "" && by != "" && owns > 0:
+			return startApproved, code, by, nil
+		case denier != "" && d != startDenied:
+			d, who = startDenied, denier
+		case denier == "" && by == "" && d == startUnasked:
+			d = startWaiting
+		}
+	}
+	return d, "", who, rows.Err()
 }
 
 // openStart asks a machine's owner to approve a start, and returns the code they approve it by.
@@ -94,17 +101,28 @@ func (s *Store) openStart(org, asker string, c change, detail startDetail) (stri
 	if err != nil {
 		return "", err
 	}
-	code, poll := deviceCode(), "cda_"+secret()
-	_, err = s.db.Exec(`INSERT INTO approvals (code_hash, poll_hash, org, machine, action, subject, binding, ip, created, expires, detail) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
-		hash(plainCode(code)), hash(poll), org, asker, c.action, c.subject, c.binding, time.Now().UnixMilli(), time.Now().Add(approvalTTL).UnixMilli(), string(raw))
-	return code, err
+	code := deviceCode()
+	return code, s.insertStart(org, asker, c, hash(plainCode(code)), "", string(raw))
+}
+
+func (s *Store) insertStart(org, asker string, c change, codeHash, approvedBy, detail string) error {
+	_, err := s.db.Exec(`INSERT INTO approvals (code_hash, poll_hash, org, machine, action, subject, binding, ip, created, expires, detail, approved_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+		codeHash, hash("cda_"+secret()), org, asker, c.action, c.subject, c.binding, time.Now().UnixMilli(), time.Now().Add(approvalTTL).UnixMilli(), detail, approvedBy)
+	return err
 }
 
 // takeStart spends an approved start, once, and only while whoever approved it still owns the machine.
-func (s *Store) takeStart(org, asker string, c change) error {
-	return s.decide(`DELETE FROM approvals WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND expires > ? AND denied_by = ''
+func (s *Store) takeStart(org, row, machine string) error {
+	return s.decide(`DELETE FROM approvals WHERE code_hash = ? AND org = ? AND action = ? AND expires > ? AND denied_by = ''
 		AND approved_by IN (SELECT user_id FROM machine_owners WHERE org = ? AND machine = ?)`,
-		org, asker, c.action, c.subject, c.binding, time.Now().UnixMilli(), org, c.subject)
+		row, org, actAgentStart, time.Now().UnixMilli(), org, machine)
+}
+
+// restoreStart gives back an approval takeStart spent on a start that never began, for the same call
+// made again.
+func (s *Store) restoreStart(org, asker string, c change, approvedBy string) error {
+	return s.insertStart(org, asker, c, hash("restored:"+secret()), approvedBy, "")
 }
 
 // denyStart turns a start down. The request stays until it expires, so the agent that asked is told.
@@ -138,13 +156,15 @@ func (s *Store) machineOwners(org, machine string) ([]string, error) {
 	return names, nil
 }
 
-// startApproval returns nil when a persistent agent may start the agent req asks for now: the machine is the
-// requester's, or nobody's, or its owner approved this start, which is then spent. Otherwise it returns what
-// to tell the agent, having asked the owner if nobody had yet. asker is the persistent agent's machine.
-func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req pool.StartRequest) error {
+// startApproval returns a nil error when a persistent agent may start the agent req asks for now: the
+// machine is the requester's, or nobody's, or its owner approved this start, which is then spent; restore
+// gives a spent approval back, for a start that never began. Otherwise it returns what to tell the agent,
+// having asked the owner if nobody had yet. asker is the persistent agent's machine.
+func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req pool.StartRequest) (restore func(), err error) {
+	restore = func() {}
 	owner := s.store.Owner(c.Org, req.Machine)
 	if owner == "" || c.Requester != "" && s.store.Owns(c.Org, c.Requester, req.Machine) {
-		return nil
+		return restore, nil
 	}
 	ownerName := s.store.nameOf(owner)
 	whose := "nobody Context Drop knows asked for it"
@@ -155,38 +175,45 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 	deadline := time.Now().Add(startApprovalWait)
 	waited := false
 	for {
-		d, denier, err := s.store.startRequest(c.Org, asker, ch)
+		d, row, who, err := s.store.startRequest(c.Org, asker, ch)
 		if err != nil {
-			return err
+			return restore, err
 		}
 		switch d {
 		case startApproved:
-			err := s.store.takeStart(c.Org, asker, ch)
+			err := s.store.takeStart(c.Org, row, req.Machine)
 			if errors.Is(err, errApprovalGone) {
 				// Another call just like this one spent it first, and started the agent.
-				return fmt.Errorf("nothing started: %s's approval for this start was already used. Call start_agent again to ask for another", ownerName)
+				return restore, fmt.Errorf("nothing started: %s's approval for this start was already used. Call start_agent again to ask for another", ownerName)
 			}
-			return err
+			if err != nil {
+				return restore, err
+			}
+			return func() {
+				if err := s.store.restoreStart(c.Org, asker, ch, who); err != nil {
+					s.log.Warn("start approval not given back", "org", c.Org, "machine", req.Machine, "err", err)
+				}
+			}, nil
 		case startDenied:
-			return fmt.Errorf("%s turned down starting this agent on %s, so nothing started. Tell whoever asked; start it on a machine of theirs instead, if one fits",
-				s.store.nameOf(denier), req.Machine)
+			return restore, fmt.Errorf("%s turned down starting this agent on %s, so nothing started. Tell whoever asked; start it on a machine of theirs instead, if one fits",
+				s.store.nameOf(who), req.Machine)
 		case startWaiting:
 			if waited && time.Now().After(deadline) {
-				return fmt.Errorf("nothing started: %s has not yet approved starting this agent on %s. Call start_agent again with the same arguments to keep waiting", ownerName, req.Machine)
+				return restore, fmt.Errorf("nothing started: %s has not yet approved starting this agent on %s. Call start_agent again with the same arguments to keep waiting", ownerName, req.Machine)
 			}
 			waited = true
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return restore, ctx.Err()
 			case <-time.After(startApprovalPoll):
 			}
 			continue
 		}
 		if waited {
-			return fmt.Errorf("nothing started: the request for %s's approval to start this agent on %s expired. Call start_agent again to ask again", ownerName, req.Machine)
+			return restore, fmt.Errorf("nothing started: the request for %s's approval to start this agent on %s expired. Call start_agent again to ask again", ownerName, req.Machine)
 		}
 		if !s.devices.allow("approval:"+c.Org+"/"+asker, approvalStarts) {
-			return fmt.Errorf("you have asked for too many approvals this hour; try again later. Nothing started")
+			return restore, fmt.Errorf("you have asked for too many approvals this hour; try again later. Nothing started")
 		}
 		detail := startDetail{Harness: req.Kind, Name: req.Name, Cwd: req.Dir, Session: req.Session, Worktree: req.Worktree, Launcher: req.Launcher,
 			Words: append(append([]string{}, req.LauncherArgs...), req.Args...), Prompt: req.Prompt}
@@ -195,9 +222,9 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 		}
 		code, err := s.store.openStart(c.Org, asker, ch, detail)
 		if err != nil {
-			return err
+			return restore, err
 		}
-		return fmt.Errorf("nothing started yet: %s is %s's machine and %s, so %s approves this start first. Send %s this link to approve it or turn it down: %s (code %s), and tell whoever asked that it waits on %s. "+
+		return restore, fmt.Errorf("nothing started yet: %s is %s's machine and %s, so %s approves this start first. Send %s this link to approve it or turn it down: %s (code %s), and tell whoever asked that it waits on %s. "+
 			"Once %s has decided, call start_agent again with exactly the same arguments: it waits up to %s for the answer, then starts the agent or says it was turned down",
 			req.Machine, ownerName, whose, ownerName, ownerName, s.approveLink(code), code, ownerName, ownerName, startApprovalWait)
 	}
