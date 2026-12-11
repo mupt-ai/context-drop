@@ -272,3 +272,28 @@ func TestTheConfigFileIsTOML(t *testing.T) {
 		t.Fatalf("read back = %+v (%v)", again, err)
 	}
 }
+
+func TestAutoUpdateIsWrittenOnlyWhenOff(t *testing.T) {
+	path := useTempConfig(t)
+	if err := SaveCLIConfig(DefaultCLIConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "auto_update") {
+		t.Fatalf("a config with updates on says so:\n%s", data)
+	}
+	off := DefaultCLIConfig()
+	off.NoAutoUpdate = true
+	if err := SaveCLIConfig(off); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), "auto_update = false") {
+		t.Fatalf("config with updates off:\n%s", data)
+	}
+	if cfg, err := LoadCLIConfigFile(); err != nil || !cfg.NoAutoUpdate {
+		t.Fatalf("loaded %+v, %v; want updates off", cfg, err)
+	}
+	os.WriteFile(path, []byte("auto_update = true\n"), 0o600)
+	if cfg, err := LoadCLIConfigFile(); err != nil || cfg.NoAutoUpdate {
+		t.Fatalf("loaded %+v, %v; want updates on", cfg, err)
+	}
+}

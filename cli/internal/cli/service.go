@@ -92,10 +92,10 @@ func currentNameExe(exe string) string {
 }
 
 // serviceEnv is the environment the daemon needs: this shell's PATH, so it finds tmux, codex, and the
-// rest, and any relocation of Context Drop's own files.
+// rest, any relocation of Context Drop's own files, and whether it updates cdrop.
 func serviceEnv() [][2]string {
 	var env [][2]string
-	for _, k := range []string{"PATH", "CONTEXT_DROP_HOME", "CONTEXT_DROP_CONFIG"} {
+	for _, k := range []string{"PATH", "CONTEXT_DROP_HOME", "CONTEXT_DROP_CONFIG", update.AutoEnv} {
 		if v := getenv(k); v != "" {
 			env = append(env, [2]string{k, v})
 		}

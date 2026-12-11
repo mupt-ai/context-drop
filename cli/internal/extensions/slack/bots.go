@@ -1197,8 +1197,9 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 		msg = fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
 			member.Name, where, text, replyLine(replyRef, dm && !threaded, ev))
+		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
+		msg = pool.WithStyle(msg, e.shost.Style(ctx, org))
 	}
-	msg = pool.WithStyle(msg, e.shost.Style(ctx, org))
 	if !dm {
 		if err := e.botRoute(org, appID, ev.Channel, root, b.Agent); err != nil {
 			e.log().Warn("slack bot route", "err", err)

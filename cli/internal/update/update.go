@@ -335,6 +335,12 @@ type Result struct {
 // before cdrop is migrated instead (see Migration), unless a cdrop beside it is another program. A folder
 // this user cannot write to is ErrNotWritable, found before anything is downloaded or changed.
 func Install(ctx context.Context, client *http.Client, version, target string) (Result, error) {
+	return install(ctx, client, version, target, nil)
+}
+
+// install is Install that first runs the new binary with verify, when it is not nil, staged beside
+// target: a release that does not start on this machine replaces nothing.
+func install(ctx context.Context, client *http.Client, version, target string, verify func(ctx context.Context, bin, version string) error) (Result, error) {
 	res := Result{Path: target}
 	m, migrate, err := NeedsMigration(target)
 	if errors.Is(err, ErrOtherCdrop) {
@@ -353,6 +359,18 @@ func Install(ctx context.Context, client *http.Client, version, target string) (
 	bin, err := fetch(ctx, client, version, dir)
 	if err != nil {
 		return res, err
+	}
+	if verify != nil {
+		// Beside target, where binaries run, unlike a temporary folder that may be mounted noexec.
+		staged := filepath.Join(filepath.Dir(target), fmt.Sprintf(".cdrop.verify.%d", os.Getpid()))
+		defer os.Remove(staged)
+		if err := copyFile(bin, staged); err != nil {
+			return res, fmt.Errorf("cannot write next to %s: %w", target, err)
+		}
+		if err := verify(ctx, staged, version); err != nil {
+			return res, fmt.Errorf("the new binary did not run: %w", err)
+		}
+		bin = staged
 	}
 	if !migrate {
 		return res, Replace(bin, target)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/localhome"
 	"contextdrop.dev/context-drop/internal/pool"
+	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
@@ -356,19 +358,36 @@ func newDaemonCommand() *cobra.Command {
 				}
 			}
 			local := pool.Shared{Local: machine, All: share.all, Folders: pool.AddedFolders(root), Added: pool.AddedIDs(root), Machine: m.Machine, Accept: accept, AllowStart: share.starters(), StartIn: pool.StartFolders(root), StartArgs: pool.StartArgs(root)}
-			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
-			naming, stopNaming := context.WithCancel(ctx)
-			go nameAgents(naming, log, m)
-			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log}.Run(ctx)
-			stopNaming()
-			if !errors.Is(err, pool.ErrRevoked) {
-				return err
+			// run ends with ctx, or when a new release is installed and the daemon restarts onto it.
+			run, restart := context.WithCancel(ctx)
+			defer restart()
+			var answering atomic.Int64
+			var updated <-chan update.Update
+			if auto, err := daemonAutoUpdate(root, log); err != nil {
+				log.Info("automatic updates are off", "err", err)
+			} else {
+				updated = watchForUpdate(run, restart, auto, &answering, log)
 			}
-			// The service manager restarts a daemon that exits, which would only be refused again: say so
-			// once, and wait to be stopped.
-			log.Error(err.Error())
-			<-ctx.Done()
-			return nil
+			// The namer lives as long as the daemon's connection: a machine removed from the org names nothing.
+			naming, stopNaming := context.WithCancel(run)
+			go nameAgents(naming, log, m)
+			err = pool.Daemon{Membership: m, Local: local, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering}.Run(run)
+			stopNaming()
+			if errors.Is(err, pool.ErrRevoked) {
+				// The service manager restarts a daemon that exits, which would only be refused again: say
+				// so once, and wait to be stopped.
+				log.Error(err.Error())
+				<-run.Done()
+				err = nil
+			}
+			select {
+			case up := <-updated:
+				if ctx.Err() == nil {
+					return restartInto(up.Path, log)
+				}
+			default:
+			}
+			return err
 		},
 	}
 	share.register(cmd)

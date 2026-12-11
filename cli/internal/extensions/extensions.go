@@ -564,7 +564,7 @@ type Host interface {
 	RemoveApps(ctx context.Context, org, agent string) error
 	Places(ctx context.Context, kind, org string, names []string) ([]string, error)
 	// Style is how the org's owners said agents write to people; empty when they haven't (see
-	// pool.WithStyle).
+	// pool.WithStyle). Persistent agents (AsApp) are not given it.
 	Style(org string) string
 	// HasOrg reports whether an org exists.
 	HasOrg(org string) bool
@@ -577,9 +577,11 @@ type Host interface {
 	Update(ctx context.Context, name, org string, v any, fn func() error) error
 	// Append adds an entry to the log the extension keeps for an org, at the entry's place; it fails with
 	// ErrWritten when the log has one there, so of two servers writing one log, one finds out. Entries
-	// returns those at from and after, in order, and Trim deletes those before a place.
+	// returns those at from and after, in order, Head the place of the last (0 for none), and Trim deletes
+	// those before a place.
 	Append(name, org string, e Entry) error
 	Entries(name, org string, from int64) ([]Entry, error)
+	Head(name, org string) (int64, error)
 	Trim(name, org string, before int64) error
 	// Claim gives a key, such as a Slack workspace ID, to an org; it fails with ErrTaken when another
 	// org holds it. Release lets go of it, and Owner looks up who holds it.

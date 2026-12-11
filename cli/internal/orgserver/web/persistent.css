@@ -103,6 +103,23 @@
 
 /* Activity: the conversation on the page itself, and the box to message it under. */
 .entries.pa-log { max-height: max(320px, calc(100vh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
+/* Until the log's first read: bars where its entries' lines will be, a line's height each, on the same rail. */
+.pa-sk::before, .pa-sk.user::before { background: hsl(var(--border)); }
+.pa-sk-bar {
+  display: block; max-width: 100%; height: 8px; margin: 6px 0; border-radius: 4px;
+  background: hsl(var(--foreground) / 0.08); animation: pa-sk-pulse 1.6s ease-in-out infinite;
+}
+.pa-sk .entry-meta .pa-sk-bar { margin: 5px 0; }
+.pa-sk .tool-text + .tool-text .pa-sk-bar { background: hsl(var(--foreground) / 0.05); }
+.pa-sk-meta { width: 128px; }
+.pa-sk-meta-wide { width: 168px; }
+.pa-sk-ask { width: 260px; }
+.pa-sk-time { width: 40px; }
+.pa-sk-full { width: 100%; }
+.pa-sk-most { width: 84%; }
+.pa-sk-half { width: 52%; }
+@keyframes pa-sk-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .pa-sk-bar { animation: none; } }
 .pa-say { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
 .pa-say-row { display: flex; align-items: flex-end; gap: 8px; }
 .input.pa-say-input { height: 36px; min-height: 36px; max-height: 200px; padding: 7px 12px; line-height: 20px; resize: none; overflow-y: auto; }

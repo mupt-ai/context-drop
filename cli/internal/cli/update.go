@@ -5,25 +5,34 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/update"
 	"github.com/spf13/cobra"
 )
 
 func newUpdateCommand(build BuildInfo) *cobra.Command {
 	var check bool
-	var version string
+	var version, auto string
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Update cdrop to the latest release",
 		Long: "Download the latest published release, check its checksum, and replace this binary with it.\n" +
 			"--check only reports whether an update is available. --version installs a specific release,\n" +
-			"including an older one. Binaries built from source report version dev and need --version.",
+			"including an older one. Binaries built from source report version dev and need --version.\n\n" +
+			"The daemon does this by itself a few times a day, and restarts onto the new release. --auto off\n" +
+			"stops it (auto_update = false in config.toml), and --auto on starts it again; CONTEXT_DROP_AUTO_UPDATE=0\n" +
+			"turns it off whatever the config says. A binary built from source, one a package manager installed,\n" +
+			"and one in a folder this user cannot write to are never updated automatically.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if auto != "" {
+				return setAutoUpdate(cmd, auto)
+			}
 			client := &http.Client{Timeout: 5 * time.Minute}
 			target, err := selfExe()
 			if err != nil {
@@ -45,6 +54,11 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 			current := build.Version
 			if check {
 				fmt.Fprintf(cmd.OutOrStdout(), "current %s, available %s\n", current, want)
+				if off := autoUpdateOff(target); off != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), "automatic updates are off: %s\n", off)
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "automatic updates are on")
+				}
 				return nil
 			}
 			if version == "" && current == "dev" {
@@ -105,7 +119,40 @@ func newUpdateCommand(build BuildInfo) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "only report the current and available versions")
 	cmd.Flags().StringVar(&version, "version", "", "install this release instead of the latest, e.g. v0.3.0")
+	cmd.Flags().StringVar(&auto, "auto", "", "on or off: whether the daemon installs new releases by itself")
+	cmd.MarkFlagsMutuallyExclusive("auto", "check")
+	cmd.MarkFlagsMutuallyExclusive("auto", "version")
 	return cmd
+}
+
+// setAutoUpdate turns the daemon's automatic updates on or off in config.toml. The daemon reads it before
+// every check, so it needs no restart.
+func setAutoUpdate(cmd *cobra.Command, value string) error {
+	var on bool
+	switch strings.ToLower(value) {
+	case "on", "true", "yes", "1":
+		on = true
+	case "off", "false", "no", "0":
+	default:
+		return fmt.Errorf("--auto %q: use on or off", value)
+	}
+	cfg, err := config.LoadCLIConfigFile()
+	if err != nil {
+		return err
+	}
+	cfg.NoAutoUpdate = !on
+	if err := config.SaveCLIConfig(cfg); err != nil {
+		return err
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "automatic updates are %s\n", state)
+	if env, set := update.EnvSetting(); set && env != on {
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s=%s still overrides this where it is set\n", update.AutoEnv, os.Getenv(update.AutoEnv))
+	}
+	return nil
 }
 
 // rootInstall is the installer command that puts version in dir as root, for a folder this user cannot

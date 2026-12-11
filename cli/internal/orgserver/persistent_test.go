@@ -51,6 +51,24 @@ type fakeWorker struct {
 	killed []string
 	// turns are the messages it was given, with the model and key each came with.
 	turns []workerTurn
+	// reads counts the reads of a conversation it was asked for, and held, while set, keeps each one waiting
+	// until it is closed, as a worker that has to be sent a long log does.
+	reads atomic.Int32
+	held  chan struct{}
+}
+
+// hold makes the worker's reads wait until the returned func lets them go.
+func (f *fakeWorker) hold() (release func()) {
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.held = gate
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		f.held = nil
+		f.mu.Unlock()
+		close(gate)
+	}
 }
 
 // workerTurn is one message as the server gave it to the worker.
@@ -219,6 +237,13 @@ func (f *fakeWorker) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		send(http.StatusOK, struct{}{})
 	case "/v1/read":
+		f.reads.Add(1)
+		f.mu.Lock()
+		gate := f.held
+		f.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
 		if err := log.load(); err != nil {
 			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

@@ -219,10 +219,10 @@ func TestAntigravitySendTakesTheMessageMidTurn(t *testing.T) {
 	}
 	var keys []string
 	for _, cmd := range h.commands {
-		keys = append(keys, cmd[len(cmd)-1])
+		keys = append(keys, cmd[1]+" "+cmd[len(cmd)-1])
 	}
-	if strings.Join(keys, " ") != "hi Enter M-m" {
-		t.Fatalf("keys = %q", keys)
+	if strings.Join(keys, ", ") != "load-buffer -, paste-buffer %4, send-keys Enter, send-keys M-m" || h.stdin[0] != "hi" {
+		t.Fatalf("keys = %q, pasted %q", keys, h.stdin[0])
 	}
 
 	h.commands = nil

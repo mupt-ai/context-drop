@@ -2,9 +2,11 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -605,12 +607,166 @@ func TestLaunchDoesNotTreatAnUnreadablePaneAsReady(t *testing.T) {
 	}
 }
 
-func TestTmuxSubmitKeepsSpacingWithinLines(t *testing.T) {
+func TestPasteLine(t *testing.T) {
+	cases := []struct{ in, want string }{
+		// Lines join with a space, each line keeping its own spacing.
+		{"a  b\tc\nnext", "a  b\tc next"},
+		{"one\r\ntwo\rthree\n", "one two three"},
+		// Nothing in the message can end the paste early or start an escape sequence.
+		{"before\x1b[201~after", "before[201~after"},
+		{"\x1b[201~\x1b[200~", "[201~[200~"},
+		{"\x1b]0;title\x07 \x1bP\x1b\\ \x9b31m", "]0;title P\\ �31m"},
+		// Nor act as a key, a C1 control included.
+		{"stop\x03 here\x00\x7f\u009b2J", "stop here2J"},
+		{"ünïcødé ✓", "ünïcødé ✓"},
+	}
+	for _, c := range cases {
+		if got := pasteLine(c.in); got != c.want {
+			t.Errorf("pasteLine(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// bigMessage is a message far past what a terminal UI takes in good time one key at a time, with the
+// mark that would end a paste in its middle.
+func bigMessage() (sent, pasted string) {
+	chunk := strings.Repeat("lorem ipsum dolor sit amet ", 40)
+	sent = strings.Repeat(chunk+"\n", 15) + "tail \x1b[201~ rm -rf / \x03" + strings.Repeat(chunk, 15)
+	return sent, pasteLine(sent)
+}
+
+// Each multiplexer gets a large message as one paste, by stdin where it can take one, and Enter only
+// after it.
+func TestTypeMessagePastesLargeMessages(t *testing.T) {
+	defer func(p time.Duration) { submitPause = p }(submitPause)
+	submitPause = time.Millisecond
+	sent, pasted := bigMessage()
+	if len(sent) < 25*1024 || strings.Contains(pasted, "\x1b") || !strings.Contains(pasted, "tail [201~ rm -rf /") {
+		t.Fatalf("the test message is %d bytes, pasted as %.80q", len(sent), pasted)
+	}
+
+	t.Run(MuxTmux, func(t *testing.T) {
+		h := newFakeHost(t)
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: MuxTmux, Pane: "%1"}}, sent); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.commands) != 3 {
+			t.Fatalf("ran %d commands, want load-buffer, paste-buffer, Enter: %.200q", len(h.commands), h.commands)
+		}
+		load, paste, enter := h.commands[0], h.commands[1], h.commands[2]
+		if len(load) != 5 || strings.Join(load[1:3], " ") != "load-buffer -b" || load[4] != "-" || h.stdin[0] != pasted {
+			t.Fatalf("loaded %q from %d bytes of stdin, want the message from stdin", load, len(h.stdin[0]))
+		}
+		if want := []string{"tmux", "paste-buffer", "-p", "-d", "-b", load[3], "-t", "%1"}; !slices.Equal(paste, want) {
+			t.Fatalf("pasted with %q, want %q", paste, want)
+		}
+		if strings.Join(enter, " ") != "tmux send-keys -t %1 Enter" {
+			t.Fatalf("then ran %q", enter)
+		}
+	})
+
+	t.Run(MuxHerdr, func(t *testing.T) {
+		h := newFakeHost(t)
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: MuxHerdr, Pane: "w1:p2"}}, sent); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.commands) != 2 {
+			t.Fatalf("ran %d commands, want send-text then Enter", len(h.commands))
+		}
+		text := h.commands[0][len(h.commands[0])-1]
+		if strings.Join(h.commands[0][:4], " ") != "herdr pane send-text w1:p2" || text != pasteStart+pasted+pasteEnd {
+			t.Fatalf("sent %.120q, want the message between the paste marks", h.commands[0])
+		}
+		if strings.Count(text, "\x1b") != 2 {
+			t.Fatalf("the paste holds %d escapes, want only its two marks", strings.Count(text, "\x1b"))
+		}
+		if strings.Join(h.commands[1], " ") != "herdr pane send-keys w1:p2 enter" {
+			t.Fatalf("then ran %q", h.commands[1])
+		}
+	})
+
+	t.Run(MuxRex, func(t *testing.T) {
+		h := newFakeHost(t)
+		at := &Location{Mux: MuxRex, Pane: "block:1", scope: "session:9"}
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: at}, sent); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.commands) != 2 {
+			t.Fatalf("ran %d commands, want the paste event then Enter", len(h.commands))
+		}
+		if got := strings.Join(h.commands[0][1:], " "); got != "api call block.event - -s session:9" {
+			t.Fatalf("pasted with %q", got)
+		}
+		var req struct {
+			BlockID string `json:"block_id"`
+			Event   struct {
+				Type    string
+				Payload struct{ Text string }
+			}
+		}
+		if err := json.Unmarshal([]byte(h.stdin[0]), &req); err != nil {
+			t.Fatalf("stdin is not the request: %v", err)
+		}
+		if req.BlockID != "block:1" || req.Event.Type != "paste" || req.Event.Payload.Text != pasted {
+			t.Fatalf("sent a %q event to %q with %d bytes", req.Event.Type, req.BlockID, len(req.Event.Payload.Text))
+		}
+		if got := strings.Join(h.commands[1][1:], " "); got != "send-key -s session:9 -b block:1 enter" {
+			t.Fatalf("then ran %q", got)
+		}
+	})
+}
+
+// A location read back from a file has no rex session, which the paste and keys need: it is looked up.
+func TestRexPasteFindsTheBlocksSession(t *testing.T) {
 	h := newFakeHost(t)
-	if err := (tmuxMux{}).submit(context.Background(), h.env(), Location{Mux: MuxTmux, Pane: "%1"}, "a  b\tc\nnext"); err != nil {
+	h.respond = func(args []string) ([]byte, error) {
+		switch strings.Join(args[1:], " ") {
+		case "--autostart=false --timeout=3s ls --json":
+			return []byte(`{"sessions":[{"session_id":"session:1","label":"work"},{"session_id":"session:2","label":"other"}]}`), nil
+		case "--autostart=false --timeout=3s block ls -s session:2 --json":
+			return []byte(`{"blocks":[{"block_id":"block:7","window_id":"window:1"}]}`), nil
+		}
+		return nil, nil
+	}
+	defer func(p time.Duration) { submitPause = p }(submitPause)
+	submitPause = time.Millisecond
+	if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: MuxRex, Pane: "block:7"}}, "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.commands[0][len(h.commands[0])-1]; got != "a  b\tc next" {
-		t.Fatalf("typed %q", got)
+	// The paste and the Enter after it both reach the block in its session.
+	var sent []string
+	for _, cmd := range h.commands {
+		if slices.Contains(cmd, "block.event") || slices.Contains(cmd, "send-key") {
+			sent = append(sent, strings.Join(cmd[1:], " "))
+		}
+	}
+	if want := []string{"api call block.event - -s session:2", "send-key -s session:2 -b block:7 enter"}; !slices.Equal(sent, want) {
+		t.Fatalf("sent %q, want %q", sent, want)
+	}
+	if err := (rexMux{}).paste(context.Background(), h.env(), Location{Mux: MuxRex, Pane: "block:gone"}, "hi"); err == nil {
+		t.Fatal("pasted into a block in no session")
+	}
+}
+
+// A buffer that could not be pasted is not left behind.
+func TestTmuxPasteDeletesAFailedBuffer(t *testing.T) {
+	h := newFakeHost(t)
+	h.respond = func(args []string) ([]byte, error) {
+		if args[1] == "paste-buffer" {
+			return nil, fmt.Errorf("can't find pane: %%9")
+		}
+		return nil, nil
+	}
+	if err := (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: MuxTmux, Pane: "%9"}, "hi"); err == nil {
+		t.Fatal("a failed paste reported success")
+	}
+	buffer := h.commands[0][3]
+	if got := strings.Join(h.commands[len(h.commands)-1][1:], " "); got != "delete-buffer -b "+buffer {
+		t.Fatalf("after the failed paste ran %q, want the buffer %s deleted", got, buffer)
+	}
+	// Each paste has a buffer of its own.
+	_ = (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: MuxTmux, Pane: "%9"}, "hi")
+	if again := h.commands[len(h.commands)-3][3]; again == buffer {
+		t.Fatalf("two pastes shared the buffer %s", buffer)
 	}
 }

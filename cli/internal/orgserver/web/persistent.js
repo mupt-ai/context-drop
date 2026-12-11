@@ -644,8 +644,23 @@
   function activity(a) {
     const failed = a.failed ? part(a, "failed", [a.failed], () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + a.failed)) : null;
     const log = part(a, "heard", [a.agent], () => el("div", { class: "entries pa-log", tabindex: "0", role: "log", "aria-label": "What " + a.name + " has been doing" },
-      el("p", { class: "muted", role: "status" }, "Loading…")));
+      loadingLog()));
     return [failed, log, a.can_message ? part(a, "say", [a.name], () => composer(a)) : null];
+  }
+
+  // loadingLog stands in the log until its first read comes back: the shapes of a prompt, an answer and a run of
+  // tool calls, on the log's own rail, which the conversation then takes the place of.
+  function loadingLog() {
+    const bar = (size) => el("span", { class: "pa-sk-bar pa-sk-" + size });
+    const row = (kind, meta, ...body) => el("div", { class: "entry pa-sk" + kind, "aria-hidden": "true" },
+      el("div", { class: "entry-meta" }, bar(meta)), el("div", { class: "entry-body" }, body));
+    const call = (size, came) => el("div", { class: "tool-line" }, el("span", { class: "tool-time" }, bar("time")),
+      el("span", { class: "tool-text" }, bar(size)), el("span", { class: "tool-text" }, bar(came)));
+    return [el("span", { class: "sr-only", role: "status" }, "Loading…"),
+      row(" user", "meta", bar("ask")),
+      row("", "meta", bar("full"), bar("most"), bar("half")),
+      row(" tool", "meta-wide", call("most", "half"), call("half", "most"), call("full", "half")),
+      row("", "meta", bar("full"), bar("most"))];
   }
 
   // composer is the box a person messages an agent in. Enter sends it; Shift+Enter starts a new line.
@@ -671,7 +686,7 @@
         box.value = "";
         fit();
         follow = true;
-        await hear();
+        await hear(true);
         // Its answer comes in a few seconds; the page reads it again before the next poll.
         setTimeout(hear, 2500);
       }).then(fit);
@@ -685,14 +700,25 @@
     return el("form", { class: "pa-say", onsubmit: (e) => { e.preventDefault(); send(); } }, error, el("div", { class: "pa-say-row" }, box, go));
   }
 
-  // hear reads the conversation of the agent whose Activity is open, and shows what is new in it.
+  // hear reads the conversation of the agent whose Activity is open, and shows what is new in it. A call while a
+  // read for the same log is on its way waits for that one (opening the page draws it and loads it at once),
+  // unless fresh: a message was just sent, which a read that started before it would not have.
   let follow = false; // a message was just sent: the log goes to its end whatever was scrolled
   let reads = 0; // only the latest read is shown: one that started before it and ends after it is older
-  async function hear() {
+  let hearing = null; // the read on its way, and the log it is for
+  function hear(fresh) {
     const [name, tab] = at();
     const a = list && onPage() && name && (!tab || MOVED[tab] === "activity" || tab === "activity") ? named(name) : null;
     const shown = a && parts.get(a.name + "/heard");
-    if (!shown) return;
+    if (!shown) return Promise.resolve();
+    if (!fresh && hearing && hearing.node === shown.node) return hearing.done;
+    const read = { node: shown.node };
+    read.done = heard(a, shown).finally(() => { if (hearing === read) hearing = null; });
+    hearing = read;
+    return read.done;
+  }
+
+  async function heard(a, shown) {
     const mine = ++reads;
     let entries = [], note = "";
     try {

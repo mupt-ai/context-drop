@@ -1020,13 +1020,18 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	} else if e.HostAPI != nil {
 		style = e.HostAPI.Style(ctx, org)
 	}
-	text = pool.WithStyle(text, style)
+	styled := pool.WithStyle(text, style)
 	for _, id := range rt.Agents {
+		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
+		said := styled
+		if e.host != nil && e.host.AsApp(org, id) {
+			said = text
+		}
 		var perr *pool.Error
 		if e.host != nil {
-			perr = e.host.Deliver(ctx, org, id, text, who+" on Linear")
+			perr = e.host.Deliver(ctx, org, id, said, who+" on Linear")
 		} else if e.HostAPI != nil {
-			perr = e.HostAPI.Deliver(ctx, org, id, text, who+" on Linear")
+			perr = e.HostAPI.Deliver(ctx, org, id, said, who+" on Linear")
 		}
 		if perr != nil {
 			e.log().Info("linear delivery failed", "org", org, "agent", id, "err", perr.Message)

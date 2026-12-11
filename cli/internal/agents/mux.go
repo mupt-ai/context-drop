@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Multiplexers Context Drop can start agents in, locate them in, and type into.
@@ -268,8 +269,9 @@ type multiplexer interface {
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 	// capture requests recent screen text. Some multiplexers return additional history.
 	capture(ctx context.Context, env *Env, at Location, lines int) (string, error)
-	// submit types text into the pane as one line and presses Enter.
-	submit(ctx context.Context, env *Env, at Location, text string) error
+	// paste puts text into the pane as one bracketed paste, which the program in it takes whole
+	// rather than as a key press for every character. The text has no control characters (pasteLine).
+	paste(ctx context.Context, env *Env, at Location, text string) error
 	// press sends one named key, including the internal delivery key alt+m.
 	press(ctx context.Context, env *Env, at Location, key string) error
 	// close closes the pane and ends what runs in it.
@@ -342,9 +344,9 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 	return lastLines(screen, lines), err
 }
 
-// typeMessage types text into the pane s runs in, presses Enter, then presses
+// typeMessage pastes text into the pane s runs in, presses Enter, then presses
 // each key of after: the keys an agent's terminal UI needs to take a message
-// mid-turn rather than hold it until the turn ends. It types nothing while s
+// mid-turn rather than hold it until the turn ends. It pastes nothing while s
 // waits at a permission prompt, where the keys would answer the prompt.
 func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
 	if s.Status == StatusBlocked {
@@ -354,7 +356,19 @@ func typeMessage(ctx context.Context, env *Env, s Session, text string, after ..
 	if err != nil {
 		return err
 	}
-	if err := m.submit(ctx, env, *s.Location, text); err != nil {
+	if line := pasteLine(text); line != "" {
+		if err := m.paste(ctx, env, *s.Location, line); err != nil {
+			return err
+		}
+	}
+	// Text and Enter arriving together read as one paste to some agents (Muse Code), which keep the
+	// Enter in it and never submit, so the UI gets a moment to take the paste first.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(submitPause):
+	}
+	if err := m.press(ctx, env, *s.Location, "enter"); err != nil {
 		return err
 	}
 	// The message is in once Enter is pressed: the keys after it only hurry it along, so a key that
@@ -394,11 +408,32 @@ func ancestorPane(ctx context.Context, env *Env, pid int, panes map[int]Location
 	return Location{}, false
 }
 
-// singleLine joins a message into one line: a newline would submit early in
-// most terminal UIs.
-func singleLine(text string) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(text, "\r\n", "\n")), " ")
+// submitPause is the time between pasting a message into a pane and pressing Enter.
+var submitPause = 300 * time.Millisecond
+
+// pasteLine is a message as it is pasted into a pane: its lines joined with spaces, since a newline would
+// submit early in a UI that takes the paste unbracketed, keeping the spacing within each line. Control
+// characters are dropped, so nothing in the message can end the paste early (ESC [201~), start an
+// escape sequence, or act as a key such as Ctrl-C; invalid UTF-8, which could hold a C1 control such as
+// the 8-bit CSI, becomes U+FFFD.
+func pasteLine(text string) string {
+	line := lineBreaks.Replace(text)
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, line))
 }
+
+var lineBreaks = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+// Bracketed paste marks: a program that turned bracketed paste on reads what comes between them as
+// one paste.
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+)
 
 // lastLines keeps the last n lines of s, without trailing blank lines.
 func lastLines(s string, n int) string {
