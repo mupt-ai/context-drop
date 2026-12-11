@@ -262,10 +262,14 @@ func refused(w http.ResponseWriter, err error) {
 // message. It returns the model and the sealed key, empty for the server's.
 func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in Settings, was persistent) (Model, string, bool) {
 	key, model := strings.TrimSpace(in.Key), in.Model
-	named := model != Model{}
-	if model.Provider == dariLink || (!named && key == "" && was.Provider == dariLink) {
-		return e.linkModel(w, model, key, was)
+	if key == "" && was.Provider == dariLink && model.Provider == "" && model.BaseURL == "" {
+		// Nothing, or a model alone, on one on Dari Link is one of what its grant serves.
+		model.Provider = dariLink
 	}
+	if model.Provider == dariLink {
+		return e.linkModel(w, r, org, model, key, was)
+	}
+	named := model != Model{}
 	// What Dari Link keeps sealed is its grant's refresh token, never a key for another provider.
 	wasKey := was.KeySealed
 	if was.Provider == dariLink {
@@ -314,15 +318,34 @@ func (e *Ext) model(w http.ResponseWriter, r *http.Request, org, name string, in
 }
 
 // linkModel is a persistent agent's model when it is to think with Dari Link. A person connects the grant
-// at Dari from the console; until then it has none, and its messages say so.
-func (e *Ext) linkModel(w http.ResponseWriter, model Model, key string, was persistent) (Model, string, bool) {
+// at Dari from the console; until then it has none, and its messages say so. Once connected, it thinks with
+// Dari's router or one of the models the grant serves, as Dari says when it is chosen.
+func (e *Ext) linkModel(w http.ResponseWriter, r *http.Request, org string, model Model, key string, was persistent) (Model, string, bool) {
+	connected := was.Provider == dariLink && was.KeySealed != ""
 	switch {
 	case !e.linkOn():
 		bad(w, "this server has no Dari Link app, so its persistent agents can't use Dari Link")
 	case key != "":
 		bad(w, "Dari Link connects at Dari, not with a key: choose Dari Link on the persistent agent's Model tab in the console")
-	case model.BaseURL != "" || (model.Model != "" && model.Model != dariRouter):
-		bad(w, "Dari Link is served on Dari's own router, and picks the model itself: leave out --model and --base-url")
+	case model.BaseURL != "":
+		bad(w, "Dari Link is served on Dari's own router: leave out --base-url")
+	case model.Model != "" && model.Model != dariRouter && !connected:
+		bad(w, "connect with Dari first: an agent on Dari Link thinks with a model of the plans you share, or Dari's router")
+	case model.Model != "" && model.Model != was.Model.Model && connected:
+		g, err := e.linkRefresh(r.Context(), org, was)
+		if err != nil {
+			extension.WriteError(w, http.StatusBadGateway, "model", err.Error())
+			return Model{}, "", false
+		}
+		if !g.serves(model.Model) {
+			ids := []string{}
+			for _, c := range g.choices() {
+				ids = append(ids, c.ID)
+			}
+			bad(w, "the plans this agent shares through Dari don't serve %s now; they serve %s", model.Model, firstOf(strings.Join(ids, ", "), "nothing"))
+			return Model{}, "", false
+		}
+		return Model{Provider: dariLink, Model: model.Model}, was.KeySealed, true
 	case was.Provider == dariLink:
 		return was.Model, was.KeySealed, true
 	default:
@@ -528,7 +551,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		}
 		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
 		// the checks above.
-		pending, convos, failed, host := ch.Pending, ch.Convos, ch.Failed, ch.Host
+		pending, convos, failed, host, keyNow, linkNow := ch.Pending, ch.Convos, ch.Failed, ch.Host, ch.KeySealed, ch.Provider == dariLink
+		if model.Provider == dariLink && cur.Provider == dariLink && !linkNow {
+			return errModelMoved
+		}
 		turn, keys, done := ch.Turn, ch.APIKeys, ch.APIDone
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		if in.Repos == nil {
@@ -540,6 +566,11 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
 		ch.KeySealed = sealed
+		if model.Provider == dariLink && cur.Provider == dariLink {
+			// Still on Dari Link, it keeps the grant the row has: its refresh token may have turned over since cur
+			// was read, as when Dari was asked whether it serves the model picked, or it was connected again.
+			ch.KeySealed = keyNow
+		}
 		ch.Model = Model{}
 		if sealed != "" || model.Provider == dariLink {
 			ch.Model = model
@@ -566,6 +597,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 	}
 	if errors.Is(err, errRemade) {
 		extension.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was removed and made again while it was being changed; change the new one")
+		return false
+	}
+	if errors.Is(err, errModelMoved) {
+		extension.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was given another model while it was being changed; try again")
 		return false
 	}
 	if err != nil {

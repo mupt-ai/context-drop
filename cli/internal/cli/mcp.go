@@ -121,7 +121,8 @@ var builtinTools = []map[string]any{
 	{"name": "start", "description": "Start a new agent session in a terminal multiplexer, here or on another machine in the org, and get its ID to read, ask, send to, and stop. " +
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and how to report back (your ID, for send). " +
 		"Ask your user before starting an agent they did not ask for. A machine other than this one works only if it accepts starts from here; machines says which do. " +
-		"It opens in a new window of a session of the multiplexer, typing into nothing that is there, labelled with name: name the session when the work belongs with one, or leave it out and one is picked. The reply says which it opened in.",
+		"It opens in a new window of a session of the multiplexer, typing into nothing that is there, labelled with name: name the session when the work belongs with one, or leave it out and one is picked. The reply says which it opened in. " +
+		"Its window closes when it stops or exits. If you will not need it once it has reported back, tell it to stop itself (stop with id me) when its work is done.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"harness", "name"}, "properties": map[string]any{
 			"harness": map[string]any{"type": "string", "description": "claude, codex, pi, opencode, muse, or agy"},
 			"cwd":     map[string]any{"type": "string", "description": "absolute directory to start it in (default: this session's; on another machine, its home folder)"},
@@ -131,10 +132,10 @@ var builtinTools = []map[string]any{
 				"Left out, rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), else in your own session here, or in the one called context-drop on another machine; tmux always uses context-drop"},
 			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"},
 			"name":    map[string]any{"type": "string", "description": nameHelp + ", like \"Fix Login Redirect\""}}}},
-	{"name": "stop", "description": "Stop an agent, on this machine or by its org ID on another that lets this one start agents there. Stop the agents you started once their work is done; leave anyone else's alone unless your user asks. " +
-		"One that is working or blocked, and your own session, are refused unless force is set.",
+	{"name": "stop", "description": "Stop an agent, on this machine or by its org ID on another that lets this one start agents there, and close the window it was started in. Stop the agents you started once their work is done; leave anyone else's alone unless your user asks. " +
+		"One that is working or blocked, and your own session, are refused unless force is set; but an agent another agent started may stop itself, with id me, once its work is done and reported.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
-			"id":    map[string]any{"type": "string", "description": "agent ID, like cc-1a2b3c4d, laptop/cc-1a2b3c4d or agent-ops"},
+			"id":    map[string]any{"type": "string", "description": "agent ID, like cc-1a2b3c4d, laptop/cc-1a2b3c4d or agent-ops; me for your own session"},
 			"force": map[string]any{"type": "boolean", "description": "stop it even while it is working or blocked"}}}},
 	{"name": "machines", "description": "List the org's machines: whether each is online, how many agents it shares, whose messages it accepts, and whether it accepts starts from here (start with machine=). " +
 		"With machine=, list instead the sessions of the multiplexer that machine starts agents in, for start's session, and where an agent opens when none is named.",

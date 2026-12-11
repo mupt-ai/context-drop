@@ -119,9 +119,12 @@
   const providerName = (a) => (a.provider === "dari-link" ? "Dari" : a.provider && a.provider !== "custom" ? provider(a.provider).name : "");
   // cents writes a price under a dollar to the cent: $0.1 as $0.10.
   const cents = (price) => (price ? price.replace(/^(\$\d*\.\d)$/, "$10") : "–");
-  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? "Your Subscriptions" : a.model) : "None");
+  // linkModel is what an agent on Dari Link thinks with: Dari's router, over all the plans it shares, or one
+  // of their models, without Dari's prefix (gpt-5.5 for dari/model/openai/gpt-5.5).
+  const linkModel = (a) => (!a.model || a.model === "dari/routing" ? "" : a.model.slice(a.model.lastIndexOf("/") + 1));
+  const modelName = (a) => (a.model ? (providerName(a) ? providerName(a) + " · " : "") + (a.provider === "dari-link" ? linkModel(a) || "Your Subscriptions" : a.model) : "None");
   // modelLabel is a model by the name people know it by, where the catalog has it.
-  const modelLabel = (a) => (a.provider === "dari-link" ? "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
+  const modelLabel = (a) => (a.provider === "dari-link" ? linkModel(a) || "Dari" : (provider(a.provider).models.find((m) => m.id === a.model) || { name: a.model }).name);
   // answersAs is whom people see an agent as in one of the places it hears them.
   const answersAs = (s) => (s.apps.length ? s.apps[0].name : "The Org's App");
   // pictureOf is the picture an agent shows: its own, or else the one its bot shows people somewhere.
@@ -341,8 +344,17 @@
     const changed = () => { for (const fn of listen) fn(); };
     const chosen = () => pickedProvider(who.value, ways) || provider("");
     const listed = () => chosen().models.some((m) => m.id === picked);
-    const model = () => (listed() ? picked : other.value.trim());
+    const model = () => (chosen().link || listed() ? picked : other.value.trim());
     const mark = () => el("span", { class: "pa-mark" }, icon("check"));
+    // Connected with Dari, the agent thinks with Dari's router or a model of the plans it shares, as Dari
+    // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't.
+    const connected = start.linked && start.provider === "dari-link";
+    let linkChoices = null, linkWhy = "";
+    if (connected) {
+      api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
+        .then((res) => { linkChoices = res.models; }, (err) => { linkWhy = err.message; })
+        .then(() => draw());
+    }
     function draw() {
       const p = chosen(), out = [];
       base.placeholder = p.router ? "Your Default Router" : "https://…/v1";
@@ -362,6 +374,18 @@
           "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), linkError);
           // Why the last message got no answer, such as the computer with the plans being offline.
           if (start.failed) out.push(el("div", { class: "notice warning pa-note", role: "status" }, start.failed));
+          if (linkChoices && linkChoices.length) {
+            out.push(el("div", { class: "pa-model-head" }, el("span", {}, "Model"), el("span", { class: "pa-plan" }, "Plan")));
+            for (const m of linkChoices) {
+              out.push(el("button", { type: "button", class: "pa-model", "aria-pressed": String(m.id === picked), onclick: () => {
+                picked = m.id;
+                draw();
+                changed();
+              } }, mark(), el("span", { class: "pa-model-name" }, el("span", {}, m.name), el("code", {}, m.id)), el("span", { class: "pa-plan" }, m.plan || "Every Plan")));
+            }
+          } else if (linkWhy) {
+            out.push(el("div", { class: "notice error pa-note", role: "alert" }, sentence(linkWhy)));
+          }
         } else {
           const go = el("button", { type: "button", class: "btn primary sm", onclick: () => opening(go, () => connectLink(start.name, linkError)) }, "Connect With Dari");
           out.push(row("Share a plan you pay for", go,
@@ -395,7 +419,7 @@
     }
     const switched = () => {
       const p = chosen();
-      picked = p.models.length ? p.models[0].id : "";
+      picked = p.link && connected ? start.model || "" : p.models.length ? p.models[0].id : "";
       other.value = "";
       draw();
       changed();
@@ -420,8 +444,9 @@
       key,
       reset,
       onchange: (fn) => listen.push(fn),
-      // Dari Link is chosen by connecting it, not by saving.
-      differs: () => !chosen().link && (chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || ""))),
+      // Dari Link is chosen by connecting it, not by saving; once connected, which of its models is saved.
+      differs: () => (chosen().link ? connected && model() !== (start.model || "")
+        : chosen().id !== (start.provider || "") || model() !== (start.model || "") || ((!!chosen().custom || !!chosen().router) && base.value.trim() !== (start.base || ""))),
       body() {
         const out = {}, p = chosen();
         if (who.value && !p.custom) out.provider = p.id;

@@ -52,7 +52,7 @@ func TestLaunchInEachMultiplexer(t *testing.T) {
 				return when(a[0] == "herdr" && a[1] == "tab", `{"result":{"root_pane":{"pane_id":"w1:p9"}}}`)
 			},
 			wantPane:  "w1:p9",
-			wantCmd:   "herdr pane run w1:p9 dari claude --model opus",
+			wantCmd:   "herdr pane run w1:p9 exec dari claude --model opus",
 			wantShell: true,
 		},
 		{

@@ -429,7 +429,7 @@ func (e *Ext) modelOf(c persistent) (Model, error) {
 	switch {
 	case c.Provider == dariLink:
 		// Dari Link's tokens are served on Dari's default router, and nowhere else.
-		return Model{Provider: dariLink, Model: dariRouter, BaseURL: e.linkURL() + "/v1"}, nil
+		return Model{Provider: dariLink, Model: firstOf(c.Model.Model, dariRouter), BaseURL: e.linkURL() + "/v1"}, nil
 	case c.KeySealed != "":
 		return c.Model, nil
 	case e.Key == "":
@@ -446,7 +446,7 @@ func (e *Ext) config(ctx context.Context, org string, c persistent) (Model, stri
 	case err != nil:
 		return Model{}, "", err
 	case c.Provider == dariLink:
-		// Dari says which model it serves the grant: its router, unless it won't route for the person.
+		// Dari says whether the grant still serves the model chosen, or its router.
 		model, key, err := e.linkAccess(ctx, org, c)
 		if err != nil {
 			return Model{}, "", err

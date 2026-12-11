@@ -8,7 +8,9 @@ package persistent
 // who may change the agent clicks Connect with Dari Link in the console, approves at Dari, and the server
 // trades the code for the grant's refresh token, which it keeps sealed on the agent. For each message it
 // makes a fresh access token from it, which the worker calls Dari's default router with; the refresh token
-// never leaves this server, and is no use without the app's secret.
+// never leaves this server, and is no use without the app's secret. The person picks what the agent asks
+// Dari for from what the grant serves: Dari's router, which picks among their plans' models for each
+// request, or one of those models.
 //
 // A grant can also share API keys the person added at Dari, which Dari's servers call providers with. A
 // persistent agent on Dari Link takes plans only: a grant that shares a key is refused when it is connected
@@ -37,8 +39,8 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
-// dariLink is the provider of a persistent agent that thinks with a Dari Link grant, always on Dari's
-// default router, which is the one Link tokens are served on.
+// dariLink is the provider of a persistent agent that thinks with a Dari Link grant, on Dari's default router,
+// the one Link tokens are served on: as the router, which picks among the plans' models, or as one of them.
 const dariLink = "dari-link"
 
 // DariURL is Dari's own address, where Dari Link is.
@@ -182,7 +184,7 @@ func (e *Ext) FinishItem(r *http.Request, c extension.WebCaller, name, state, co
 	var was persistent
 	err = e.update(c.Org, name, func(p *persistent) error {
 		was = *p
-		p.Model, p.KeySealed = Model{Provider: dariLink, Model: dariRouter}, sealed
+		p.Model, p.KeySealed = Model{Provider: dariLink, Model: g.firstModel(p.Model, p.KeySealed != "")}, sealed
 		// Why its last message failed was before this connection.
 		p.Failed = ""
 		return nil
@@ -194,7 +196,7 @@ func (e *Ext) FinishItem(r *http.Request, c extension.WebCaller, name, state, co
 	e.revokeSealed(was)
 	e.forget(c.Org)
 	e.wake()
-	e.host.Connection(r, c.Org, firstOf(c.Name, c.UserID), "Persistent agent "+name, dariLink+" "+dariRouter, true)
+	e.host.Connection(r, c.Org, firstOf(c.Name, c.UserID), "Persistent agent "+name, dariLink, true)
 	log.Info("persistent agent connected to Dari Link", "by", c.UserID)
 	return ""
 }
@@ -217,6 +219,8 @@ type linkGrant struct {
 		Title string `json:"title"`
 		// Client is the one client a plan serves, such as claude_code; empty for one that serves any app.
 		Client string `json:"client"`
+		// Models are the ones it serves: for a plan of one client, only that client.
+		Models []linkModel `json:"models"`
 		// Reason is why this plan can't serve now. NeedsReconnect is set when the provider ended the
 		// sign-in Dari keeps.
 		Reason         string `json:"reason"`
@@ -230,10 +234,15 @@ type linkGrant struct {
 	// Models are what the grant serves any app now. Routes is whether dari/routing is one of them: it is not
 	// for a person without Dari's Autorouting plan whose plans serve several models. Dari always says;
 	// absent, it routes.
-	Models []struct {
-		ID string `json:"id"`
-	} `json:"models"`
-	Routes *bool `json:"routes"`
+	Models []linkModel `json:"models"`
+	Routes *bool       `json:"routes"`
+}
+
+// linkModel is a model a grant serves, by the ID a request names it with (dari/model/openai/gpt-5.5) and the
+// name people know it by.
+type linkModel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // refused is why a persistent agent won't think with the grant: it shares an API key, which Dari's servers
@@ -252,16 +261,86 @@ func (g linkGrant) refused() string {
 	return ""
 }
 
-// model is what a message asks Dari for: its router, or where Dari won't route for the person, the first
-// model the grant serves.
-func (g linkGrant) model() string {
-	if g.Routes == nil || *g.Routes {
-		return dariRouter
+// serves reports whether the grant serves a model to any app now: Dari's router where Dari routes for the
+// person, or one of its plans' models.
+func (g linkGrant) serves(model string) bool {
+	if model == dariRouter {
+		return g.Routes == nil || *g.Routes
 	}
-	if len(g.Models) > 0 {
-		return g.Models[0].ID
+	return slices.ContainsFunc(g.Models, func(m linkModel) bool { return m.ID == model })
+}
+
+// model is what a message asks Dari for: the model chosen, which the grant must still serve, or else Dari's
+// router, and where Dari won't route for the person, the first model the grant serves.
+func (g linkGrant) model(chosen string) (string, error) {
+	switch {
+	case chosen != "" && chosen != dariRouter && g.serves(chosen):
+		return chosen, nil
+	case chosen != "" && chosen != dariRouter:
+		return "", fmt.Errorf("Dari: the plans this agent's connection shares no longer serve %s: choose another model on the persistent agent's Model tab", shortModel(chosen))
+	case g.serves(dariRouter):
+		return dariRouter, nil
+	case len(g.Models) > 0:
+		return g.Models[0].ID, nil
 	}
-	return ""
+	return "", errors.New("Dari: the plans this agent's connection shares serve no model now")
+}
+
+// firstModel is what an agent newly connected asks Dari for: the model it had on Dari Link, such as when a plan
+// is signed in again, while the grant serves it; else the first model of the plans it shares. Dari's router is
+// what the person picks, not where an agent starts: it is kept only from a connection it had, since one put on
+// Dari Link before it was ever connected has it only as a placeholder.
+func (g linkGrant) firstModel(had Model, connected bool) string {
+	if had.Provider == dariLink && had.Model != "" && (had.Model != dariRouter || connected) && g.serves(had.Model) {
+		return had.Model
+	}
+	for _, c := range g.choices() {
+		if c.ID != dariRouter {
+			return c.ID
+		}
+	}
+	return dariRouter
+}
+
+// LinkChoice is a model a persistent agent on Dari Link may think with, as the console offers it: Dari's
+// router, or a model of one of the plans its grant shares, with that plan's title.
+type LinkChoice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Plan string `json:"plan,omitempty"`
+}
+
+// choices are the models the grant serves a persistent agent now: Dari's router first, where Dari routes for
+// the person, then each plan's models under it.
+func (g linkGrant) choices() []LinkChoice {
+	out := []LinkChoice{}
+	if g.serves(dariRouter) {
+		out = append(out, LinkChoice{ID: dariRouter, Name: "Dari Router"})
+	}
+	seen := map[string]bool{}
+	add := func(m linkModel, plan string) {
+		if seen[m.ID] || !g.serves(m.ID) {
+			return
+		}
+		seen[m.ID] = true
+		out = append(out, LinkChoice{ID: m.ID, Name: firstOf(m.Name, shortModel(m.ID)), Plan: plan})
+	}
+	for _, p := range g.Plans {
+		if p.Client == "" && p.Kind != "api_key" {
+			for _, m := range p.Models {
+				add(m, p.Title)
+			}
+		}
+	}
+	for _, m := range g.Models {
+		add(m, "")
+	}
+	return out
+}
+
+// shortModel is a model's ID without Dari's prefix: gpt-5.5 for dari/model/openai/gpt-5.5.
+func shortModel(id string) string {
+	return id[strings.LastIndex(id, "/")+1:]
 }
 
 // unavailable says why the grant can't serve a message now, when Dari says it can't.
@@ -347,16 +426,15 @@ func (e *Ext) linkToken(ctx context.Context, form url.Values) (linkGrant, error)
 	return g, nil
 }
 
-// linkAccess makes the access token one message of a persistent agent's is served with, from the grant's
-// refresh token, once Dari says the grant still shares only plans and can serve it now, and the model the
-// message asks Dari for. Anything else is why the message gets no answer, worded for the person.
-func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (model, token string, err error) {
+// linkRefresh asks Dari for a fresh access token from the grant's refresh token, and with it what the grant
+// shares and serves now. A refresh token that turns over is kept; one Dari ended leaves the agent unconnected.
+func (e *Ext) linkRefresh(ctx context.Context, org string, c persistent) (linkGrant, error) {
 	if c.KeySealed == "" {
-		return "", "", errors.New("it isn't connected with Dari: Connect With Dari on the persistent agent's Model tab in the console")
+		return linkGrant{}, errors.New("it isn't connected with Dari: Connect With Dari on the persistent agent's Model tab in the console")
 	}
 	refresh, err := e.host.Unseal(c.KeySealed)
 	if err != nil {
-		return "", "", err
+		return linkGrant{}, err
 	}
 	g, err := e.linkToken(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
 	var le *linkError
@@ -369,9 +447,9 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (model, 
 			}
 			return nil
 		})
-		return "", "", errors.New("its Dari connection was ended at Dari: Connect With Dari again on the persistent agent's Model tab")
+		return linkGrant{}, errors.New("its Dari connection was ended at Dari: Connect With Dari again on the persistent agent's Model tab")
 	case err != nil:
-		return "", "", err
+		return linkGrant{}, err
 	}
 	if g.RefreshToken != "" && g.RefreshToken != refresh {
 		// A token that turns over is kept, so the next message has it, even when this one is refused.
@@ -384,6 +462,17 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (model, 
 			})
 		}
 	}
+	return g, nil
+}
+
+// linkAccess makes the access token one message of a persistent agent's is served with, once Dari says the
+// grant still shares only plans and can serve it now, and the model the message asks Dari for. Anything else
+// is why the message gets no answer, worded for the person.
+func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (model, token string, err error) {
+	g, err := e.linkRefresh(ctx, org, c)
+	if err != nil {
+		return "", "", err
+	}
 	switch g.refused() {
 	case linkKeys:
 		return "", "", errors.New("Dari: this agent's connection now shares an API key, and a persistent agent uses only the plans you share. Stop sharing the key at link.dari.dev")
@@ -393,9 +482,8 @@ func (e *Ext) linkAccess(ctx context.Context, org string, c persistent) (model, 
 	if why := g.unavailable(); why != "" {
 		return "", "", errors.New(why)
 	}
-	model = g.model()
-	if model == "" {
-		return "", "", errors.New("Dari: the plans this agent's connection shares serve no model now")
+	if model, err = g.model(c.Model.Model); err != nil {
+		return "", "", err
 	}
 	return model, g.AccessToken, nil
 }

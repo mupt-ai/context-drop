@@ -43,6 +43,10 @@ func (tmuxMux) open(ctx context.Context, env *Env, at Placement, dir, label stri
 	if len(f) == 3 {
 		loc.Session, loc.Window = f[1], f[2]
 	}
+	// The pane closes when the agent ends, and with it a window it has to itself, even where the user's
+	// tmux keeps the panes of ended commands (remain-on-exit) for their own work. A tmux from before pane
+	// options (3.0) refuses, and keeps its own setting.
+	_, _ = env.Run(ctx, nil, tmux, "set-option", "-p", "-t", loc.Pane, "remain-on-exit", "off")
 	return loc, nil
 }
 

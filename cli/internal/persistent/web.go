@@ -111,6 +111,7 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h extension.Host) {
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
+	mux.HandleFunc("GET /api/agents/{name}/link-models", h.Web(e.handleWebLinkModels))
 	e.registerPhoto(mux, h)
 	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
 	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
@@ -348,6 +349,25 @@ func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c extens
 		return
 	}
 	extension.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.toolCaller(c.Org, cur)))
+}
+
+// handleWebLinkModels lists what a persistent agent connected with Dari Link may think with, as Dari says
+// now: its router, and the models of the plans the grant shares. Only whoever may change the agent sees it.
+func (e *Ext) handleWebLinkModels(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {
+	cur, ok := e.webNamed(w, r, c)
+	if !ok || !webMine(w, c, cur) {
+		return
+	}
+	if cur.Provider != dariLink || cur.KeySealed == "" {
+		extension.WriteError(w, http.StatusConflict, "not_connected", fmt.Sprintf("the persistent agent %s isn't connected with Dari", cur.Name))
+		return
+	}
+	g, err := e.linkRefresh(r.Context(), c.Org, cur)
+	if err != nil {
+		extension.WriteError(w, http.StatusBadGateway, "dari", err.Error())
+		return
+	}
+	extension.WriteJSON(w, http.StatusOK, map[string]any{"models": g.choices()})
 }
 
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c extension.WebCaller) {

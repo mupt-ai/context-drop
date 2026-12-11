@@ -82,11 +82,12 @@ func (rexMux) open(ctx context.Context, env *Env, at Placement, dir, label strin
 		return Location{}, fmt.Errorf("rex did not report the new block: %s", oneLine(string(out), 200))
 	}
 	loc := Location{Mux: MuxRex, Session: name, Window: created.WindowID, Pane: created.BlockIDs[0], Label: label, scope: session}
-	if loc.scope == "" {
+	if loc.scope == "" || loc.Window == "" {
 		// Rex only finds a block outside the caller's session with -s, so
-		// look up where a split placed by window or block alone landed.
+		// look up where a split placed by window or block alone landed. A split
+		// also does not say which window it went into.
 		if found, ok := rexFind(ctx, env, loc.Pane); ok {
-			loc.Session, loc.Window, loc.scope = found.Session, found.Window, found.scope
+			loc.Session, loc.Window, loc.scope = firstNonEmpty(name, found.Session), found.Window, found.scope
 		}
 	}
 	if at.Window == "" && at.Pane == "" && loc.Window != "" {

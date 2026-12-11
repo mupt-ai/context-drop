@@ -103,8 +103,10 @@ func (herdrMux) open(ctx context.Context, env *Env, at Placement, dir, label str
 		_, _ = env.Run(ctx, nil, herdr, "pane", "rename", pane.PaneID, label)
 	}
 	loc := Location{Mux: MuxHerdr, Session: pane.WorkspaceID, Window: pane.TabID, Pane: pane.PaneID, Label: label}
-	// The pane starts a shell; run the agent in it so the user's PATH and profile apply.
-	_, err := env.Run(ctx, nil, herdr, "pane", "run", pane.PaneID, shellJoin(argv))
+	// The pane starts a shell; run the agent in it so the user's PATH and profile apply. The shell becomes
+	// the agent (exec), so the pane closes when the agent ends, as it does in tmux and rex, and with it a
+	// tab it has to itself, rather than staying open on an idle shell nobody asked for.
+	_, err := env.Run(ctx, nil, herdr, "pane", "run", pane.PaneID, "exec "+shellJoin(argv))
 	return loc, err
 }
 

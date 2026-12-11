@@ -74,7 +74,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 				}
 				return `{"result":{"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t3","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr tab create --cwd DIR --label claude-x --workspace w1", "herdr pane run w1:p3 claude"},
+			want: []string{"herdr tab create --cwd DIR --label claude-x --workspace w1", "herdr pane run w1:p3 exec claude"},
 		},
 		{
 			name: "herdr tab splits its focused pane",
@@ -89,7 +89,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 				}
 				return `{"result":{"pane":{"pane_id":"w1:p6","tab_id":"w1:t2","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr pane split w1:p5 --direction right --cwd DIR", "herdr pane rename w1:p6 claude-x", "herdr pane run w1:p6 claude"},
+			want: []string{"herdr pane split w1:p5 --direction right --cwd DIR", "herdr pane rename w1:p6 claude-x", "herdr pane run w1:p6 exec claude"},
 		},
 	}
 	for _, c := range cases {

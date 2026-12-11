@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/config"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
@@ -42,6 +44,33 @@ func TestStopToolStopsWhatCdropStopWould(t *testing.T) {
 	out, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": "laptop/" + h.b}))
 	if err != nil || !strings.Contains(out, "stopped "+h.b) || strings.Join(h.signals, ",") != "terminated 43" {
 		t.Fatalf("stop = %q, %v, signals %q", out, err, h.signals)
+	}
+}
+
+func TestStopToolStopsTheCallerItselfAsMe(t *testing.T) {
+	h := newCoordHost(t)
+	ctx := context.Background()
+	if _, err := (&mcpServer{}).call(ctx, "stop", toolArgs(t, map[string]any{"id": "me"})); err == nil {
+		t.Fatal("stop me with no session to be stopped nothing up")
+	}
+	srv := &mcpServer{client: pool.Client{Membership: pool.Membership{Machine: "laptop"}}, agent: h.a}
+	// A session no agent started for itself keeps the guard on its own session.
+	if _, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": "me"})); err == nil || !strings.Contains(err.Error(), "own session") {
+		t.Fatalf("stop me of a session nobody started for an agent: %v", err)
+	}
+	// One an agent started ends itself: its own pane is closed.
+	h.startedFor(t, h.a, 42, "%1", "agent-ops/pi-1")
+	h.onPoll = func(_ int, procs map[int]agents.Process) error {
+		if slices.Contains(h.commands, "tmux kill-pane -t %1") {
+			delete(procs, 42)
+		}
+		return nil
+	}
+	if out, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": "me"})); err != nil || !strings.Contains(out, "stopped "+h.a+" (closed tmux pane %1)") {
+		t.Fatalf("stop me = %q, %v", out, err)
+	}
+	if len(h.signals) != 0 {
+		t.Fatalf("signals = %q", h.signals)
 	}
 }
 
