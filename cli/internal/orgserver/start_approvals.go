@@ -217,16 +217,52 @@ func (s *Store) claimStart(code, userID, serverID string) (run *pendingStartRun,
 			}
 			return nil
 		}
+		// Drop stale claims left by dead servers so a re-requested approval can proceed cleanly.
+		claimedRows, err := tx.Query(`SELECT code_hash, approved_by FROM approvals
+			WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by LIKE ? AND denied_by = '' AND expires > ?`,
+			org, asker, actAgentStart, subject, binding, startClaimedPrefix+"%", now)
+		if err != nil {
+			return err
+		}
+		type claimedEntry struct{ codeHash, srv string }
+		var claimedList []claimedEntry
+		for claimedRows.Next() {
+			var h, by string
+			if err := claimedRows.Scan(&h, &by); err != nil {
+				claimedRows.Close()
+				return err
+			}
+			srv, _, _ := strings.Cut(strings.TrimPrefix(by, startClaimedPrefix), ":")
+			claimedList = append(claimedList, claimedEntry{h, srv})
+		}
+		if err := claimedRows.Err(); err != nil {
+			claimedRows.Close()
+			return err
+		}
+		claimedRows.Close()
+		cutoff := time.Now().Add(-serverTTL).UnixMilli()
+		for _, cl := range claimedList {
+			if cl.srv != "" {
+				var seen int64
+				if err := tx.QueryRow(`SELECT seen FROM servers WHERE id = ?`, cl.srv).Scan(&seen); err == nil && seen >= cutoff {
+					continue
+				}
+			}
+			if _, err := tx.Exec(`DELETE FROM approvals WHERE code_hash = ? AND approved_by LIKE ?`, cl.codeHash, startClaimedPrefix+"%"); err != nil {
+				return err
+			}
+		}
 		claimTTL := min(approvalTTL, pool.StartWaitFor(stored.Run.Request.AppearWithin())+30*time.Second)
 		res, err := tx.Exec(`UPDATE approvals SET approved_by = ?, detail = '', expires = ?
 			WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by = '' AND denied_by = ''
 			AND EXISTS (SELECT 1 FROM approvals a WHERE a.code_hash = ? AND a.org = ? AND a.action = ? AND a.approved_by = '' AND a.denied_by = '' AND a.expires > ?
 				AND EXISTS (SELECT 1 FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = ?))
-			AND NOT EXISTS (SELECT 1 FROM approvals b WHERE b.org = ? AND b.machine = ? AND b.action = ? AND b.subject = ? AND b.binding = ? AND b.approved_by != '' AND b.denied_by = '' AND b.expires > ?)`,
+			AND NOT EXISTS (SELECT 1 FROM approvals b WHERE b.org = ? AND b.machine = ? AND b.action = ? AND b.subject = ? AND b.binding = ? AND b.denied_by = '' AND b.expires > ?
+				AND (b.approved_by LIKE ? OR EXISTS (SELECT 1 FROM machine_owners mo WHERE mo.org = b.org AND mo.machine = b.subject AND mo.user_id = b.approved_by)))`,
 			startClaimedPrefix+serverID+":"+userID, time.Now().Add(claimTTL).UnixMilli(),
 			org, asker, actAgentStart, subject, binding,
 			codeHash, org, actAgentStart, now, userID,
-			org, asker, actAgentStart, subject, binding, now)
+			org, asker, actAgentStart, subject, binding, now, startClaimedPrefix+"%")
 		if err != nil {
 			return err
 		}
