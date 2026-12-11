@@ -262,6 +262,9 @@ func loadOrCreateKey(path string) (string, error) {
 		if key := strings.TrimSpace(string(b)); key != "" {
 			return key, nil
 		}
+		return "", fmt.Errorf("token key file %s is empty", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read token key: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
@@ -271,9 +274,18 @@ func loadOrCreateKey(path string) (string, error) {
 		return "", err
 	}
 	key := hex.EncodeToString(buf)
-	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
-		return "", err
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("save token key: %w", err)
 	}
+	if _, err := f.WriteString(key + "\n"); err != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("save token key: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return "", fmt.Errorf("save token key: %w", err)
+	}
+	slog.Info("created Linear extension token key; back it up with the Linear database", "path", path)
 	return key, nil
 }
 
