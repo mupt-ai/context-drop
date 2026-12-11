@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -355,5 +356,186 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 	o.personDM(t, "u_bob", start)
 	if got := toolSaid(t, o, ops, "start_agent", 3); approvalCodeRE.MatchString(got) {
 		t.Fatalf("the same start again asked Ada again: %q", got)
+	}
+}
+
+// A personal persistent agent works for its own person when no other requester is bound to the turn (such as
+// a scheduled mod, an unlinked Slack message, or a coding agent reporting back): it starts agents on its
+// person's machine without asking them to approve their own agent, while still needing approval on someone
+// else's machine or when another person explicitly asks it to start on its person's machine.
+func TestAPersonalPersistentAgentStartsOnItsOwnPersonsMachineWithoutApproval(t *testing.T) {
+	o := staffedOrg(t)
+	o.people(t)
+	adaCos := o.create(t, o.c, persistent.Settings{Name: "ada-cos", Personal: true, People: persistent.PeopleOrg, Machines: []string{persistent.All}})
+
+	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
+	o.joinAs("mini", pool.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
+	bobbox := &startingMachine{fakeMachine: &fakeMachine{name: "bobbox"}}
+	o.joinAs("bobbox", pool.Shared{Local: bobbox, All: true, Machine: "bobbox", AllowStart: []string{adaCos}, StartIn: func(string) []string { return []string{"/work"} }})
+	for _, row := range []struct{ machine, user string }{{"mini", "u_ada"}, {"bobbox", "u_bob"}} {
+		if _, err := o.server.store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, row.machine, row.user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "mini and bobbox to connect", func() bool {
+		list, err := o.server.store.Machines("acme")
+		if err != nil {
+			return false
+		}
+		online := 0
+		for _, m := range list {
+			if (m.Name == "mini" || m.Name == "bobbox") && m.Online {
+				online++
+			}
+		}
+		return online == 2
+	})
+
+	deliver := func(requester, text string) {
+		t.Helper()
+		ctx := context.Background()
+		if requester != "" {
+			ctx = extension.WithRequester(ctx, requester)
+		}
+		if perr := (host{s: o.server, ext: "chat"}).Deliver(ctx, "acme", adaCos, text, "a message"); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+
+	// Turn with no bound requester: ada-cos defaults to Ada, so mini (Ada's) starts immediately as Ada's.
+	deliver("", "start claude on mini as Fix Build: fix the build")
+	if got := toolSaid(t, o, adaCos, "start_agent", 1); !strings.Contains(got, "Started mini/cc-0000000a") || mini.starts() != 1 {
+		t.Fatalf("Ada's personal agent on her machine with no bound requester said %q, and mini started %d", got, mini.starts())
+	}
+	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_ada" {
+		t.Fatalf("the agent started by Ada's personal agent is %q's, want u_ada", who)
+	}
+
+	// list_machines on a no-requester turn recognizes Ada as who the personal agent works for.
+	deliver("", "call list_machines {}")
+	if got := toolSaid(t, o, adaCos, "list_machines", 1); !strings.Contains(got, "mini: owned by Ada, who you are working for now, online,") {
+		t.Fatalf("list_machines for Ada's personal agent said %q", got)
+	}
+
+	// Starting on Bob's machine still asks Bob, attributing the request to Ada (not nobody).
+	deliver("", "start claude on bobbox as Check Logs: check the logs")
+	got := toolSaid(t, o, adaCos, "start_agent", 2)
+	if !approvalCodeRE.MatchString(got) || !strings.Contains(got, "bobbox is Bob's machine and Ada asked for it, so Bob approves this start first") || bobbox.starts() != 0 {
+		t.Fatalf("Ada's personal agent on Bob's machine said %q, and bobbox started %d", got, bobbox.starts())
+	}
+
+	// When Bob explicitly messages Ada's personal agent, starting on Ada's machine still requires Ada's approval.
+	deliver("u_bob", "start claude on mini as Bobs Task: run bob's task")
+	got = toolSaid(t, o, adaCos, "start_agent", 3)
+	if !approvalCodeRE.MatchString(got) || !strings.Contains(got, "mini is Ada's machine and Bob asked for it, so Ada approves this start first") || mini.starts() != 1 {
+		t.Fatalf("Bob asking Ada's personal agent to start on mini said %q, and mini started %d", got, mini.starts())
+	}
+}
+
+// browserAs returns a browser signed in as userID, a member of org acme.
+func browserAs(t *testing.T, o *staffed, userID string) *browser {
+	t.Helper()
+	if _, err := o.server.store.db.Exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES ('acme', ?, ?, ?) ON CONFLICT DO NOTHING`,
+		userID, roleMember, now()); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := o.server.store.userSessionFor(userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser(t, o.srv.URL)
+	u, err := url.Parse(o.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.c.Jar.SetCookies(u, []*http.Cookie{{Name: webCookie, Value: tok, Path: "/"}})
+	return b
+}
+
+// Approving a persistent agent's start on /approve executes the start automatically and messages the
+// requesting persistent agent with the outcome, without the agent having to call start_agent again.
+// Turning it down notifies the agent too.
+func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
+	o, ops, mini := ownedMini(t)
+	adaBrowser := browserAs(t, o, "u_ada")
+
+	// Bob asks ops to start an agent on Ada's mini: nothing starts yet, ops gets an approval code.
+	o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
+	asked := toolSaid(t, o, ops, "start_agent", 1)
+	m := approvalCodeRE.FindStringSubmatch(asked)
+	if m == nil || mini.starts() != 0 {
+		t.Fatalf("Bob's start on Ada's machine said %q, and mini started %d", asked, mini.starts())
+	}
+
+	// GET /api/approval shows the public start details without leaking internal execution metadata.
+	var rawPage map[string]any
+	if status := adaBrowser.call("GET", "approval?code="+m[1], true, nil, &rawPage); status != http.StatusOK {
+		t.Fatalf("GET approval: %d", status)
+	}
+	startObj, _ := rawPage["start"].(map[string]any)
+	if startObj["prompt"] != "fix the login" || startObj["run"] != nil {
+		t.Fatalf("GET approval start payload = %+v", startObj)
+	}
+
+	// Ada approves on /approve: the server starts the agent automatically and messages ops.
+	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusNoContent {
+		t.Fatalf("POST approval approve: %d", status)
+	}
+	waitFor(t, "ops to be notified of the auto-started agent", func() bool {
+		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{Last: 200})
+		if err != nil {
+			return false
+		}
+		for _, e := range res.Entries {
+			if strings.Contains(e.Text, `Ada approved your start of claude ("Fix Login") on mini.`) && strings.Contains(e.Text, "Started mini/cc-0000000a") {
+				return true
+			}
+		}
+		return false
+	})
+	if mini.starts() != 1 {
+		t.Fatalf("mini started %d agents, want 1", mini.starts())
+	}
+	if who := o.server.store.Starter("acme", "mini/cc-0000000a"); who != "u_bob" {
+		t.Fatalf("auto-started agent is %q's, want u_bob", who)
+	}
+
+	// Clicking approve again for the same code is refused and never starts a second agent.
+	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusGone {
+		t.Fatalf("second POST approval: %d, want 410", status)
+	}
+	// Repeating the same start_agent call after /approve claimed it says it is already starting rather than
+	// claiming the approval expired or opening a duplicate request.
+	o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
+	if got := toolSaid(t, o, ops, "start_agent", 2); !strings.Contains(got, "Ada already approved this start on mini and the server is starting it automatically") || approvalCodeRE.MatchString(got) {
+		t.Fatalf("repeat start_agent after claim said %q", got)
+	}
+	if mini.starts() != 1 {
+		t.Fatalf("duplicate approval started %d agents, want 1", mini.starts())
+	}
+
+	// Turning a start down notifies ops immediately and starts nothing.
+	o.personDM(t, "u_bob", "start codex on mini as Clean Up: delete old branches")
+	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 3))
+	if denied == nil {
+		t.Fatal("Bob's second start asked nobody")
+	}
+	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": denied[1], "approve": false}, nil); status != http.StatusNoContent {
+		t.Fatalf("POST approval deny: %d", status)
+	}
+	waitFor(t, "ops to be notified of the denial", func() bool {
+		res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{Last: 200})
+		if err != nil {
+			return false
+		}
+		for _, e := range res.Entries {
+			if strings.Contains(e.Text, `Ada turned down starting codex ("Clean Up") on mini, so nothing started.`) {
+				return true
+			}
+		}
+		return false
+	})
+	if mini.starts() != 1 {
+		t.Fatalf("denied start ran on mini: starts=%d", mini.starts())
 	}
 }

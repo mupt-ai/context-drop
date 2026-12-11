@@ -179,8 +179,12 @@ func (e *Ext) toolCaller(org string, ch persistent) extension.ToolCaller {
 		tc.Machines = slices.Clone(ch.Machines)
 	}
 	// It works for whoever sent the message it is on, as the server bound them to the turn.
+	// A personal persistent agent defaults to its own person when no requester is bound to the turn.
 	if j := ch.turnJob(); j != nil {
 		tc.Requester = j.Requester
+	}
+	if tc.Requester == "" && ch.Personal {
+		tc.Requester = ch.Owner
 	}
 	return tc
 }

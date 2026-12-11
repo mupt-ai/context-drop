@@ -259,6 +259,9 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 		}
 	}
 	_, css := get("/app.css")
+	if !strings.Contains(html, `id="approve-prompt" class="code"`) || !strings.Contains(css, ".screen .code { padding: 12px 14px; text-align: left; }") {
+		t.Errorf("/approve prompt preview is not left-aligned inside .screen")
+	}
 	refs := regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(html+css, -1)
 	fonts := 0
 	for _, m := range refs {

@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -116,6 +117,8 @@ type ApprovalRequest struct {
 	Requested int64  `json:"requested"`
 	// Start is what a persistent agent asks to start, for an agents.start request.
 	Start *startDetail `json:"start,omitempty"`
+	// startReplyTo is the requesting persistent agent's full ID from stored execution metadata (not exposed via JSON).
+	startReplyTo string
 }
 
 // Approval returns the request a code is for, while nobody has decided on it.
@@ -127,9 +130,13 @@ func (s *Store) Approval(code string) (req ApprovalRequest, err error) {
 		return req, errApprovalGone
 	}
 	if err == nil && req.Action == actAgentStart && detail != "" {
-		req.Start = &startDetail{}
-		if json.Unmarshal([]byte(detail), req.Start) != nil {
-			req.Start = nil
+		var stored storedStart
+		if json.Unmarshal([]byte(detail), &stored) == nil {
+			d := stored.startDetail
+			req.Start = &d
+			if stored.Run != nil {
+				req.startReplyTo = stored.Run.ReplyTo
+			}
 		}
 	}
 	return req, err
@@ -341,16 +348,56 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusForbidden, "forbidden", "only "+who+" decides on this")
 		return
 	}
-	decide, event := s.store.DenyApproval, evChangeDenied
-	if req.Action == actAgentStart {
-		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
-		decide = func(code string) error { return s.store.denyStart(code, c.user.ID) }
-	}
-	if in.Approve {
-		decide = func(code string) error { return s.store.Approve(code, c.user.ID) }
+	var (
+		event     = evChangeDenied
+		startRun  *pendingStartRun
+		startCh   change
+		bgBase    context.Context
+		bgRelease func()
+		err       error
+	)
+	defer func() {
+		if bgRelease != nil {
+			bgRelease()
+		}
+	}()
+	switch {
+	case req.Action == actAgentStart && in.Approve:
+		var ok bool
+		bgBase, bgRelease, ok = s.acquireBG()
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try approving again in a moment")
+			return
+		}
+		if req.startReplyTo != "" {
+			if _, _, _, err := s.resolveAgent(req.Org, req.startReplyTo); err != nil {
+				var perr *pool.Error
+				if errors.As(err, &perr) && perr.Code == "not_found" {
+					writeError(w, http.StatusGone, "expired", "the persistent agent that requested this start is no longer running")
+					return
+				}
+				writeError(w, http.StatusServiceUnavailable, "unavailable", "could not reach the requesting persistent agent right now; try approving again")
+				return
+			}
+		}
 		event = evChangeApproved
+		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID)
+	case req.Action == actAgentStart:
+		var ok bool
+		bgBase, bgRelease, ok = s.acquireBG()
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try again in a moment")
+			return
+		}
+		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
+		startRun, err = s.store.denyStartRun(in.Code, c.user.ID)
+	case in.Approve:
+		event = evChangeApproved
+		err = s.store.Approve(in.Code, c.user.ID)
+	default:
+		err = s.store.DenyApproval(in.Code)
 	}
-	if err := decide(in.Code); err != nil {
+	if err != nil {
 		approvalError(w, err)
 		return
 	}
@@ -360,5 +407,14 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 		detail += " " + req.Subject
 	}
 	s.record(r, req.Org, Event{Event: event, Actor: c.user.Name, Target: req.Machine, Detail: detail})
+	if startRun != nil {
+		rel := bgRelease
+		bgRelease = nil
+		if in.Approve {
+			s.launchApprovedStart(bgBase, rel, req.Org, req.Machine, c.user.ID, c.user.Name, startCh, startRun)
+		} else {
+			s.launchStartDenied(bgBase, rel, req.Org, c.user.Name, startRun)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

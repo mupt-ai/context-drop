@@ -100,10 +100,13 @@ type Server struct {
 	devices  limiter
 	clients  limiter
 
-	mu       sync.Mutex
-	machines map[key]*machine // the connections this server holds, and the machines it hosts
-	seq      atomic.Uint64
-	relay    relay
+	mu         sync.Mutex
+	machines   map[key]*machine // the connections this server holds, and the machines it hosts
+	bgCtx      context.Context  // cancelled when Run stops, for background tasks started by HTTP handlers
+	bgStopping bool
+	bgWG       sync.WaitGroup
+	seq        atomic.Uint64
+	relay      relay
 }
 
 type key struct{ org, name string }
@@ -136,6 +139,10 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 // Run keeps this server's presence alive, relays calls from other servers, samples each org's counts
 // for its trend, and sweeps old rows, until ctx ends; then it marks its machines offline.
 func (s *Server) Run(ctx context.Context) {
+	s.mu.Lock()
+	s.bgCtx = ctx
+	s.bgStopping = false
+	s.mu.Unlock()
 	if s.relay.dsn != "" {
 		go s.relay.listen(ctx)
 		go s.relay.pickUp(ctx)
@@ -151,9 +158,16 @@ func (s *Server) Run(ctx context.Context) {
 	if err := s.store.Beat(s.ID, s.Build); err != nil {
 		s.log.Warn("heartbeat", "err", err)
 	}
-	// Run returns once its extensions have stopped what they were doing.
+	// Run returns once its extensions and background tasks have stopped what they were doing.
 	var background sync.WaitGroup
 	defer background.Wait()
+	stopBG := func() {
+		s.mu.Lock()
+		s.bgStopping = true
+		s.mu.Unlock()
+		s.bgWG.Wait()
+	}
+	defer stopBG()
 	for _, e := range s.Extensions {
 		if b, ok := e.(extension.Background); ok {
 			background.Go(func() { b.Run(ctx) })
@@ -171,6 +185,7 @@ func (s *Server) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			stopBG()
 			if err := s.store.Stopped(s.ID); err != nil {
 				s.log.Warn("presence", "err", err)
 			}
