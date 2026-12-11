@@ -62,7 +62,7 @@ cdrop slack read '#deploys' -n 20                           # read a channel
 cdrop start claude --name "Short Task Name" --cwd /abs/path --prompt "the task and relevant context" --wait
 ```
 
-`--name` is required: a short Title Case name for the task, shown as the tab's label. Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. When an agent you started has finished its work, stop it with `cdrop stop ID`; one that is still working is refused without `--force`. If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
+`--name` is required: a short Title Case name for the task, shown as the tab's label. Brief it fully in `--prompt`. Ask your user before starting agents they didn't request. When an agent you started has finished its work, stop it with `cdrop stop ID`, which closes its tab; one that is still working is refused without `--force`. If you will not need it once it reports back, tell it in the prompt to stop itself when it is done (`cdrop stop` with its own ID). If it stops at a trust or login prompt, `start` reports it. Ask your user, and pass `--trust` only if they agreed.
 
 To start one on another machine in the org, add `--machine NAME` (`--cwd` is then an absolute path there). It works only if that machine's owner picked this machine, its owner, or the whole org in setup (`--allow-start`); otherwise it fails with `forbidden`. The other options, `--command`, `--wait`, and agent arguments included, work as they do here. The new agent is shared, so `start` prints an org ID you can read and message.
 

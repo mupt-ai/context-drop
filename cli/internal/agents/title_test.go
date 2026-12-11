@@ -85,7 +85,7 @@ func TestLaunchTitlesTheTabItOpens(t *testing.T) {
 				}
 				return `{"result":{"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t3","workspace_id":"w1"}}}`
 			},
-			want: []string{"herdr tab create --cwd DIR --label x Fixlogin", "herdr pane run w1:p3 claude"},
+			want: []string{"herdr tab create --cwd DIR --label x Fixlogin", "herdr pane run w1:p3 exec claude"},
 		},
 	}
 	for _, c := range cases {

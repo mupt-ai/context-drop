@@ -179,8 +179,9 @@ var toolDefs = map[string]toolSpec{
 	"list_sessions": {Name: "list_sessions", Description: "List the sessions of a machine's terminal multiplexer (Rex or tmux sessions, herdr workspaces): the places start_agent can open a new agent in, to name one as its session. " +
 		"These are not agents; list_agents lists those. It answers only on a machine that lets you start agents there.",
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as list_agents names it")})},
-	"stop_agent": {Name: "stop_agent", Description: "Stop an agent on a machine that lets you start agents there. Stop the ones you started once their work is done; " +
-		"leave anyone else's alone unless a person asks. One that is working or blocked is refused unless force is set.",
+	"stop_agent": {Name: "stop_agent", Description: "Stop an agent on a machine that lets you start agents there, and close the window it was started in. Stop the ones you started once their work is done; " +
+		"leave anyone else's alone unless a person asks. One that is working or blocked is refused unless force is set. " +
+		"An agent you will not need once it reports back can end itself: tell it in its prompt to stop itself (its stop tool, with id me) when its work is done.",
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "remove_worktree": map[string]any{"type": "boolean", "description": "Remove its recorded worktree after stopping. If dirty, refuse to stop unless force is set."}, "force": map[string]any{"type": "boolean", "description": "Stop it even while it is working or blocked; with remove_worktree, discard uncommitted changes"}})},
 	"agent_messages": {Name: "agent_messages", Description: "What the org's agents said to each other: their latest messages and questions, or the ones that match a search.",
 		Schema: object(nil, map[string]any{"query": text("Only messages that say this, or that this agent sent or got"), "limit": number("At most this many (default 20, up to 50)")})},

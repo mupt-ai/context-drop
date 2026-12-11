@@ -655,7 +655,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		} else {
 			text += " The prompt was not delivered: send it with message_agent."
 		}
-		return text + " Stop it with stop_agent when its work is done.", nil, nil
+		return text + " Stop it with stop_agent when its work is done, which closes its window.", nil, nil
 	case "list_sessions":
 		var in struct {
 			Machine string `json:"machine"`
