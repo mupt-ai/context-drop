@@ -44,6 +44,11 @@ type Origin struct {
 	// no persistent agent made since.
 	Agent  string `json:"agent,omitempty"`
 	ByName bool   `json:"by_name,omitempty"`
+	// Requester is the ID of the person in the org the message is from, or on whose behalf an agent sends
+	// it, as the server knows them: never as the message says. A persistent agent binds it to the turn the
+	// message starts, and starts agents on another person's machine only with that person's approval.
+	// Empty when the server knows of nobody in particular.
+	Requester string `json:"requester,omitempty"`
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.

@@ -178,6 +178,10 @@ func (e *Ext) toolCaller(org string, ch persistent) extension.ToolCaller {
 	if ch.Machines != nil && !slices.Contains(ch.Machines, All) {
 		tc.Machines = slices.Clone(ch.Machines)
 	}
+	// It works for whoever sent the message it is on, as the server bound them to the turn.
+	if j := ch.turnJob(); j != nil {
+		tc.Requester = j.Requester
+	}
 	return tc
 }
 

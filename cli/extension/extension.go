@@ -240,6 +240,25 @@ type Sender struct {
 	ReadTool string
 }
 
+// requesterKey keys the person a message is from in a context (see WithRequester).
+type requesterKey struct{}
+
+// WithRequester says that what is delivered with ctx (Host.Deliver and DeliverWatched) is from the person
+// in the org with this ID, as the extension knows them from how they signed in or linked their account:
+// never from what the message says. A persistent agent binds them to the turn the message starts.
+func WithRequester(ctx context.Context, userID string) context.Context {
+	if userID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, requesterKey{}, userID)
+}
+
+// RequesterOf is the person WithRequester put in ctx, or "".
+func RequesterOf(ctx context.Context) string {
+	id, _ := ctx.Value(requesterKey{}).(string)
+	return id
+}
+
 // Limiter is an extension that limits where some of the org's machines reach people.
 type Limiter interface {
 	// MayReach returns an error, meant for the caller, when machine may not reach r.
@@ -310,6 +329,9 @@ type ToolCaller struct {
 	Starts bool
 	// ByName is set for a persistent agent made before each had a session of its own.
 	ByName bool
+	// Requester is the person whose message the persistent agent is working on, as the server bound them to
+	// the turn (pool.Origin.Requester); empty when it knows of nobody in particular.
+	Requester string
 }
 
 // Summary is one extension's connection, as the dashboard shows it.

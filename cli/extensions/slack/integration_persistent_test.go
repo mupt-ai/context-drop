@@ -254,3 +254,38 @@ func TestRecreatedPersistentAgentDoesNotInheritOldSlackThreads(t *testing.T) {
 		t.Fatal("the new persistent agent took a reply in the old one's thread")
 	}
 }
+
+// A Slack message is from the person whose machine linked that Slack account, and the persistent agent's
+// turn is theirs: list_machines tells Alex, linked from Ada's laptop, that the laptop is whose he works for,
+// and Bob that the desk is.
+func TestASlackMessageIsFromThePersonWhoLinkedTheAccount(t *testing.T) {
+	o := staffedOrg(t)
+	o.people(t)
+	ops := o.ops(t)
+	answers := func(n int) string {
+		t.Helper()
+		var got []string
+		waitFor(t, "list_machines to answer", func() bool {
+			res, err := o.c.Read(context.Background(), ops, pool.ReadOptions{Last: 200})
+			if err != nil {
+				return false
+			}
+			got = got[:0]
+			for _, e := range res.Entries {
+				if strings.HasPrefix(e.Text, "tool list_machines: ") {
+					got = append(got, e.Text)
+				}
+			}
+			return len(got) >= n
+		})
+		return got[n-1]
+	}
+	o.slackEvent(t, "EVREQ1", map[string]any{"type": "message", "user": "U0000ALX", "text": "call list_machines {}", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000950.000000"})
+	if got := answers(1); !strings.Contains(got, "laptop: owned by Ada, who you are working for now") || strings.Contains(got, "desk: owned by Bob, who you are working for now") {
+		t.Fatalf("for Alex, linked from Ada's laptop, list_machines said %q", got)
+	}
+	o.slackEvent(t, "EVREQ2", map[string]any{"type": "message", "user": "U0000BOB", "text": "call list_machines {}", "channel": "D0000BOB", "channel_type": "im", "ts": "1700000951.000000"})
+	if got := answers(2); !strings.Contains(got, "desk: owned by Bob, who you are working for now") || strings.Contains(got, "laptop: owned by Ada, who you are working for now") {
+		t.Fatalf("for Bob, list_machines said %q", got)
+	}
+}

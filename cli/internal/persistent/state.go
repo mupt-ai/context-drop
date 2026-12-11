@@ -124,6 +124,10 @@ type job struct {
 	// Files are the files it came with, which its server fetches when it starts on it (see attachments.go):
 	// which files they are, never their bytes.
 	Files []pool.Attachment `json:"files,omitempty"`
+	// Requester is the ID of the person it is from, as the server knew them when it arrived
+	// (pool.Origin.Requester), never as its text says: whose request the turn it starts works on. Empty
+	// when the server knew of nobody in particular.
+	Requester string `json:"requester,omitempty"`
 }
 
 // maxTries is how many times a message is started before it is given up on: one that stops the server

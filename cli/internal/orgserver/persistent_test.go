@@ -1145,7 +1145,7 @@ unknown: online, lets you start agents, 0 active agents
 	said(t, o.c, ops, "tool list_machines: refused: you were not given list_machines")
 
 	caller := Caller{Org: "acme", ReplyTo: ops, UserID: "u_ada", Access: AccessRead, Mine: true}
-	if got, _, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "laptop: online, does not let you start agents, 1 active agent" {
+	if got, _, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "laptop: owned by Ada, online, does not let you start agents, 1 active agent" {
 		t.Fatalf("only Ada's machines: %q, %v", got, err)
 	}
 	console := o.server.AgentMachines(ctx, caller)

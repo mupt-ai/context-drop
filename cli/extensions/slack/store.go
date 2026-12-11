@@ -351,6 +351,17 @@ func (e *Ext) members(org string) []Member {
 	return st.Members
 }
 
+// asPerson says in ctx who a Slack user is in the org, for what is delivered for them: the person who owns
+// the machine their Slack account was linked from. Someone nobody linked is nobody the org knows.
+func (e *Ext) asPerson(ctx context.Context, org, user string) context.Context {
+	m, ok := e.Member(org, user)
+	if !ok || m.AddedBy == "" {
+		return ctx
+	}
+	id, _ := e.host.Person(org, m.AddedBy)
+	return extension.WithRequester(ctx, id)
+}
+
 // Member returns the linked member with this Slack user ID.
 func (e *Ext) Member(org, user string) (Member, bool) {
 	for _, m := range e.members(org) {

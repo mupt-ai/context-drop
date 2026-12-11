@@ -14,7 +14,9 @@ import (
 type AgentMachine struct {
 	Name    string `json:"name"`
 	AddedBy string `json:"added_by,omitempty"`
-	Online  bool   `json:"online"`
+	// AddedByID is the ID of the person AddedBy names, the machine's owner.
+	AddedByID string `json:"-"`
+	Online    bool   `json:"online"`
 	// Given is whether the agent was given the machine, to read and message its agents, and Lets whether
 	// the machine lets it start and stop agents there.
 	Given bool `json:"given"`
