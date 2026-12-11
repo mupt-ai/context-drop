@@ -164,7 +164,7 @@ func post(cmd *cobra.Command, env clikit.CLI, c pool.Client, path string, in Set
 
 func createCommand(env clikit.CLI) *cobra.Command {
 	var f flags
-	var personal, startHere bool
+	var personal, startHere, noOpen bool
 	cmd := &cobra.Command{
 		Use:   "create [NAME]",
 		Short: "Make a persistent agent for the org, or for yourself",
@@ -202,7 +202,7 @@ func createCommand(env clikit.CLI) *cobra.Command {
 			if name != "" {
 				st, err = post(cmd, env, c, "agents/create", in)
 			} else if w := wizardFor(env, cmd); w != nil {
-				_, err = createWizard(cmd, env, w, c, in, !cmd.Flags().Changed("personal"), startHere)
+				_, err = createWizard(cmd, env, w, c, in, !cmd.Flags().Changed("personal"), startHere, noOpen)
 				w.Close()
 				return err
 			} else {
@@ -226,13 +226,30 @@ func createCommand(env clikit.CLI) *cobra.Command {
 				}
 			}
 			describe(cmd.ErrOrStderr(), st, h.row(st))
+			showPendingApps(cmd, st.Apps, !noOpen)
 			return nil
 		},
 	}
 	f.add(cmd, false)
 	cmd.Flags().BoolVar(&personal, "personal", false, "make it yours: it works for you, not the org")
 	cmd.Flags().BoolVar(&startHere, "start-here", false, "let it start and stop agents on this machine, in the folder this is run in (`cdrop agent start-here` names others, on any machine)")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print app approval links without opening them in a browser")
 	return cmd
+}
+
+func showPendingApps(cmd *cobra.Command, apps []StatusApp, open bool) {
+	for _, a := range apps {
+		if a.InstallURL == "" {
+			continue
+		}
+		where := firstOf(a.Title, a.Kind)
+		fmt.Fprintf(cmd.OutOrStdout(), "\nApprove %s on %s:\n%s\n", a.Name, where, a.InstallURL)
+		if open {
+			if err := openLink(a.InstallURL); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Open the link above yourself: %v\n", err)
+			}
+		}
+	}
 }
 
 func editCommand(env clikit.CLI) *cobra.Command {

@@ -466,6 +466,15 @@ func (e *Ext) e2bKey(c persistent) (string, error) {
 	return e.E2BKey, nil
 }
 
+// StatusApp is an app created for a persistent agent at a connected source that still needs
+// approval or installation at the provider.
+type StatusApp struct {
+	Kind       string `json:"kind"`
+	Title      string `json:"title,omitempty"`
+	Name       string `json:"name"`
+	InstallURL string `json:"install_url,omitempty"`
+}
+
 // Status is a persistent agent as `persistent agent list` shows it.
 type Status struct {
 	Name string `json:"name"`
@@ -484,7 +493,7 @@ type Status struct {
 	// person's.
 	Machines []string `json:"machines"`
 	People   string   `json:"people"`
-	// Channels are the Slack channels it was given, as they were given.
+	// Channels are the channels it was given, as they were given.
 	Channels []string `json:"channels"`
 	Repos    []string `json:"repos,omitempty"`
 	Tools    []string `json:"tools"`
@@ -496,10 +505,11 @@ type Status struct {
 	OwnE2B  bool `json:"own_e2b"`
 	// Waiting counts the messages it has not finished with, and Failed is why its model could not answer
 	// the last one, if it could not.
-	Waiting int       `json:"waiting"`
-	Failed  string    `json:"failed,omitempty"`
-	By      string    `json:"by,omitempty"`
-	At      time.Time `json:"at,omitzero"`
+	Waiting int         `json:"waiting"`
+	Failed  string      `json:"failed,omitempty"`
+	By      string      `json:"by,omitempty"`
+	At      time.Time   `json:"at,omitzero"`
+	Apps    []StatusApp `json:"apps,omitempty"`
 }
 
 // List is what `persistent agent list` returns.

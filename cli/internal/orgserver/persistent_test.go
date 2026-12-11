@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/persistent"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -1347,4 +1348,54 @@ func TestAPersistentAgentStartsAnAgentThroughALauncher(t *testing.T) {
 
 	// A machine that cannot start it as asked refuses before anything runs, and ops is told why.
 	refused(`{"machine": "old", "harness": "pi", "name": "Plan My Week", "prompt": "plan my week", "launcher": "dari", "launcher_args": ["--private"]}`, "too old to start an agent through a launcher")
+}
+
+// Machine/CLI `agents/create` calls AddApp on every ready source extension (just as the console
+// does) and returns only the apps that still need approval/installation at their provider.
+func TestMachineCreateAddsSourceAppsAndReturnsPendingInstallURLs(t *testing.T) {
+	pendingSrc := newFakeExt("chat", "TeamChat")
+	pendingSrc.connected["acme"] = true
+	pendingSrc.ready = true
+	pendingSrc.addAppFn = func(_, _, _, name string) (extension.App, error) {
+		return extension.App{ID: "A1", Name: name, Installed: false, InstallURL: "https://chat.example/approve/" + name}, nil
+	}
+
+	readyInstalled := newFakeExt("desk", "HelpDesk")
+	readyInstalled.connected["acme"] = true
+	readyInstalled.ready = true
+	readyInstalled.addAppFn = func(_, _, _, name string) (extension.App, error) {
+		return extension.App{ID: "A2", Name: name, Installed: true, InstallURL: "https://desk.example/already"}, nil
+	}
+
+	unreadySrc := newFakeExt("pager", "Pager")
+	unreadySrc.connected["acme"] = true
+	unreadySrc.ready = false
+
+	ch := newAgents(t, t.TempDir())
+	o := newOrg(t, ch, pendingSrc, readyInstalled, unreadySrc)
+	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	c := o.join(laptop)
+
+	var st persistent.Status
+	if err := c.Post(context.Background(), "agents/create", persistent.Settings{Name: "ops", Key: "sk-ant-right"}, &st); err != nil {
+		t.Fatalf("agents/create: %v", err)
+	}
+	if len(pendingSrc.addedApps) != 1 || pendingSrc.addedApps[0] != "ops" {
+		t.Fatalf("pendingSrc.addedApps = %v, want [ops]", pendingSrc.addedApps)
+	}
+	if len(readyInstalled.addedApps) != 1 || readyInstalled.addedApps[0] != "ops" {
+		t.Fatalf("readyInstalled.addedApps = %v, want [ops]", readyInstalled.addedApps)
+	}
+	if len(unreadySrc.addedApps) != 0 {
+		t.Fatalf("unreadySrc.addedApps = %v, want none", unreadySrc.addedApps)
+	}
+	want := []persistent.StatusApp{{
+		Kind:       "chat",
+		Title:      "TeamChat",
+		Name:       "ops",
+		InstallURL: "https://chat.example/approve/ops",
+	}}
+	if !reflect.DeepEqual(st.Apps, want) {
+		t.Fatalf("Status.Apps = %+v, want %+v", st.Apps, want)
+	}
 }

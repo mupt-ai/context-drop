@@ -137,6 +137,8 @@ type agentsServer struct {
 	shared  []string
 	// args are the agents that may give the agents they start on the laptop arguments of their own.
 	args []string
+	// apps are pending source apps returned by /agents/create.
+	apps []StatusApp
 }
 
 // keepsList gives the machine a list of who may start agents on it that the commands change, as the
@@ -198,6 +200,7 @@ func newAgentsServer(t *testing.T, list List) *agentsServer {
 			}
 			st := Status{Name: in.Name, Agent: Machine(in.Name) + "/pi-0a1b2c3d", Personal: in.Personal, Model: m, Machines: in.Machines, By: a.by, At: time.Now()}
 			if strings.HasSuffix(r.URL.Path, "/create") {
+				st.Apps = slices.Clone(a.apps)
 				a.list.Agents = append(a.list.Agents, st)
 			}
 			_ = json.NewEncoder(w).Encode(st)
@@ -671,5 +674,91 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 				t.Fatal("its machine's name may still give arguments")
 			}
 		})
+	}
+}
+
+func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
+	app := StatusApp{
+		Kind:       "chat",
+		Title:      "TeamChat",
+		Name:       "ops",
+		InstallURL: "https://chat.example/approve/ops",
+	}
+
+	var opened []string
+	oldOpen := openLink
+	openLink = func(link string) error {
+		opened = append(opened, link)
+		return nil
+	}
+	t.Cleanup(func() { openLink = oldOpen })
+
+	// 1. Flag path (`cdrop agent create ops`): prints and opens the link.
+	srv := newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.apps = []StatusApp{app}
+	out, err := srv.run(t, &script{}, "create", "ops")
+	if err != nil {
+		t.Fatalf("create ops: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Approve ops on TeamChat:") || !strings.Contains(out, app.InstallURL) {
+		t.Fatalf("create ops output missing install link:\n%s", out)
+	}
+	if !slices.Equal(opened, []string{app.InstallURL}) {
+		t.Fatalf("opened = %v, want [%s]", opened, app.InstallURL)
+	}
+
+	// 2. Flag path with --no-open: prints the link and does not open a browser.
+	opened = nil
+	out, err = srv.run(t, &script{}, "create", "ops", "--no-open")
+	if err != nil {
+		t.Fatalf("create ops --no-open: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Approve ops on TeamChat:") || !strings.Contains(out, app.InstallURL) {
+		t.Fatalf("create ops --no-open output missing install link:\n%s", out)
+	}
+	if len(opened) != 0 {
+		t.Fatalf("--no-open opened browser: %v", opened)
+	}
+
+	// 3. Interactive wizard path (`cdrop agent create`): notes and opens the link.
+	opened = nil
+	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.apps = []StatusApp{app}
+	s := &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {0},
+		"Which Model?":               {0},
+		"Which Agents Can It Reach?": {0},
+	}}
+	if _, err := srv.run(t, s, "create"); err != nil {
+		t.Fatalf("wizard create: %v", err)
+	}
+	notes := strings.Join(s.notes, "\n")
+	if !strings.Contains(notes, "Approve ops on TeamChat") || !strings.Contains(notes, app.InstallURL) {
+		t.Fatalf("wizard notes missing install link:\n%s", notes)
+	}
+	if !slices.Equal(opened, []string{app.InstallURL}) {
+		t.Fatalf("wizard opened = %v, want [%s]", opened, app.InstallURL)
+	}
+
+	// 4. Interactive wizard path with --no-open: notes the link and does not open a browser.
+	opened = nil
+	srv = newAgentsServer(t, List{ServerModel: true, ServerSandbox: true})
+	srv.apps = []StatusApp{app}
+	s = &script{answers: map[string][]any{
+		"Name It":                    {"ops"},
+		"Who Is It For?":             {0},
+		"Which Model?":               {0},
+		"Which Agents Can It Reach?": {0},
+	}}
+	if _, err := srv.run(t, s, "create", "--no-open"); err != nil {
+		t.Fatalf("wizard create --no-open: %v", err)
+	}
+	notes = strings.Join(s.notes, "\n")
+	if !strings.Contains(notes, "Approve ops on TeamChat") || !strings.Contains(notes, app.InstallURL) {
+		t.Fatalf("wizard --no-open notes missing install link:\n%s", notes)
+	}
+	if len(opened) != 0 {
+		t.Fatalf("wizard --no-open opened browser: %v", opened)
 	}
 }

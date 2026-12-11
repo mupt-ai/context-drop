@@ -24,6 +24,9 @@ type fakeExt struct {
 	setupCount  int
 	publicCalls int
 	connectable bool
+	ready       bool
+	addAppFn    func(org, by, agent, name string) (extension.App, error)
+	addedApps   []string
 	places      map[string]string // "#name" -> "ID"
 }
 
@@ -198,12 +201,20 @@ func (f *fakeExt) Disconnect(_ context.Context, org string) (bool, error) {
 func (f *fakeExt) Apps(_ context.Context, org, _ string) extension.AgentSource {
 	f.mu.Lock()
 	on := f.connected[org]
+	ready := f.ready
 	f.mu.Unlock()
-	return extension.AgentSource{Kind: f.name, Title: f.title, Connected: on}
+	return extension.AgentSource{Kind: f.name, Title: f.title, Connected: on, Ready: ready}
 }
 
-func (f *fakeExt) AddApp(_ context.Context, _, _, _, _ string) (extension.App, error) {
-	return extension.App{ID: "A1", Name: "bot"}, nil
+func (f *fakeExt) AddApp(_ context.Context, org, by, agent, name string) (extension.App, error) {
+	f.mu.Lock()
+	f.addedApps = append(f.addedApps, name)
+	fn := f.addAppFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(org, by, agent, name)
+	}
+	return extension.App{ID: "A1", Name: name}, nil
 }
 
 func (f *fakeExt) RemoveApp(_ context.Context, _, _, _ string) error { return nil }

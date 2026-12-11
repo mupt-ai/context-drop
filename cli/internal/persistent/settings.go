@@ -361,7 +361,15 @@ func (e *Ext) handleCreate(w http.ResponseWriter, r *http.Request, c extension.C
 	in.Name = strings.TrimSpace(in.Name)
 	by := maker{user: user, name: firstOf(person, c.Machine), by: c.Machine}
 	if e.create(w, r, c.Org, in, by, func(draft persistent) bool { return e.mayChange(w, r, c, draft, "create", in) }) {
-		e.answer(w, c.Org, in.Name)
+		cur, err := e.get(c.Org, in.Name)
+		if err != nil {
+			extension.WriteError(w, http.StatusInternalServerError, "failed", err.Error())
+			return
+		}
+		apps := e.addApps(r.Context(), c.Org, by.name, cur)
+		st := e.status(c.Org, cur)
+		st.Apps = apps
+		extension.WriteJSON(w, http.StatusOK, st)
 	}
 }
 
@@ -439,16 +447,28 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in Sett
 // addApps gives a new agent an app of its own at each source where the org can make one: people give it a
 // channel by inviting the app there. One that fails leaves the agent made all the same, and its Messaging tab
 // offers to make it.
-func (e *Ext) addApps(ctx context.Context, org, by string, c persistent) {
+func (e *Ext) addApps(ctx context.Context, org, by string, c persistent) []StatusApp {
 	agent, name := c.id(org), c.Name
+	var pending []StatusApp
 	for _, s := range e.host.Sources(ctx, org, agent) {
 		if !s.Ready || len(s.Apps) > 0 {
 			continue
 		}
-		if _, err := e.host.AddApp(ctx, s.Kind, org, by, agent, name); err != nil {
+		app, err := e.host.AddApp(ctx, s.Kind, org, by, agent, name)
+		if err != nil {
 			e.host.Log().Warn("persistent agent: its app was not made", "org", org, "agent", name, "source", s.Kind, "err", err)
+			continue
+		}
+		if !app.Installed && app.InstallURL != "" {
+			pending = append(pending, StatusApp{
+				Kind:       s.Kind,
+				Title:      firstOf(s.Title, s.Kind),
+				Name:       firstOf(app.Name, name),
+				InstallURL: app.InstallURL,
+			})
 		}
 	}
+	return pending
 }
 
 func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c extension.Caller) {

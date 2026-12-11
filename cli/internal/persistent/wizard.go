@@ -370,7 +370,7 @@ func sendAsking(w clikit.Wizard, c pool.Client, title, path string, in Settings,
 
 // createWizard asks for everything a new persistent agent needs that was not said and makes it.
 // in holds the settings the command's flags gave.
-func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Client, in Settings, askPersonal, startHere bool) (Status, error) {
+func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Client, in Settings, askPersonal, startHere, noOpen bool) (Status, error) {
 	// starts is set where the person, on its page or by --start-here, lets it start agents on this machine.
 	// starts are the folders it may start agents in on this machine, where the person, on its pages or
 	// by --start-here, lets it.
@@ -396,6 +396,17 @@ func createWizard(cmd *cobra.Command, env clikit.CLI, w clikit.Wizard, c pool.Cl
 		return st, err
 	}
 	w.Note(fmt.Sprintf("\n%s is running as %s.\nSee what it was given with `cdrop agent list`.", st.Name, st.Agent))
+	for _, a := range st.Apps {
+		if a.InstallURL == "" {
+			continue
+		}
+		where := firstOf(a.Title, a.Kind)
+		if !noOpen && openLink(a.InstallURL) == nil {
+			w.Note(fmt.Sprintf("\nApprove %s on %s (opened in your browser):\n  %s", a.Name, where, a.InstallURL))
+		} else {
+			w.Note(fmt.Sprintf("\nApprove %s on %s:\n  %s", a.Name, where, a.InstallURL))
+		}
+	}
 	if starts != nil {
 		// The agent is made first: a machine lets in only one there is.
 		if _, err := h.let(st, starts); err != nil {
