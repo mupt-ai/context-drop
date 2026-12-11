@@ -321,3 +321,24 @@ func TestDevinRelayWaitsForASessionNotListedYet(t *testing.T) {
 		t.Fatalf("records = %+v, delivered %+v; want the answer given up on", records, got)
 	}
 }
+
+// Devin's messages may come with no event ID: an answer is still found done twice before it goes.
+func TestDevinRelayConfirmsAnAnswerWithNoEventID(t *testing.T) {
+	api := devintest.NewAPI(t)
+	api.NoEventIDs = true
+	newEnv := devinEnv(t, api)
+	ctx := context.Background()
+	env, _ := newEnv()
+	if _, err := launchDevin(ctx, env, LaunchOptions{Kind: Devin, Name: "Fix CI", Prompt: "fix CI", StartedBy: Starter{ID: "cc-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	var got []delivery
+	relay := devinRelay(newEnv, &got)
+	api.SetStatus("devin-1", "running", "waiting_for_user")
+	if err := relay.Pass(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("relayed on the first sight of done: %v, %+v", err, got)
+	}
+	if err := relay.Pass(ctx); err != nil || len(got) != 1 {
+		t.Fatalf("pass = %v, deliveries %+v", err, got)
+	}
+}
