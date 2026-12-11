@@ -207,7 +207,7 @@ func matchClause(v Semver, clause string) (bool, error) {
 		default:
 			upper = Semver{Major: 0, Minor: 0, Patch: min.Patch + 1}
 		}
-		return v.Compare(upper) < 0, nil
+		return v.before(upper), nil
 	case strings.HasPrefix(clause, "~"):
 		min, parts, err := parsePartialCount(clause[1:])
 		if err != nil {
@@ -222,7 +222,7 @@ func matchClause(v Semver, clause string) (bool, error) {
 		} else {
 			upper = Semver{Major: min.Major, Minor: min.Minor + 1}
 		}
-		return v.Compare(upper) < 0, nil
+		return v.before(upper), nil
 	}
 	// Wildcard or partial version like "1", "1.x", "1.2.x", "1.*".
 	clean := strings.TrimPrefix(clause, "v")
@@ -257,6 +257,13 @@ func matchClause(v Semver, clause string) (bool, error) {
 		return false, fmt.Errorf("invalid semver range %q: %w", clause, err)
 	}
 	return v.Compare(exact) == 0, nil
+}
+
+// before reports whether v comes before the release upper, the end of a caret or tilde range, with upper's
+// own prereleases left out: 2.0.0-rc.1 sorts below 2.0.0 and is no part of ^1.2.3.
+func (v Semver) before(upper Semver) bool {
+	v.Pre = ""
+	return v.Compare(upper) < 0
 }
 
 func isWildcard(s string) bool { return s == "*" || s == "x" || s == "X" }
