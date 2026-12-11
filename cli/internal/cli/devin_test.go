@@ -134,10 +134,10 @@ func devinAcrossTheOrg(t *testing.T, stopped func(id string) bool) {
 	if err != nil || !strings.HasPrefix(out, "dv-") || !strings.Contains(said, "Devin's cloud") || !strings.Contains(said, devintest.Answer("write the docs")) {
 		t.Fatalf("start devin: %v\n%s%s", err, out, said)
 	}
+	// However it is typed in (keys, or a pasted buffer), the answer goes into pane %42.
 	inPane := func() bool {
-		return slices.ContainsFunc(strings.Split(f.commands(), "\n"), func(c string) bool {
-			return strings.HasPrefix(c, "tmux send-keys -t %42 -l --") && strings.Contains(c, devintest.Answer("write the docs"))
-		})
+		ran := f.commands()
+		return strings.Contains(ran, devintest.Answer("write the docs")) && strings.Contains(ran, "-t %42")
 	}
 	for deadline := time.Now().Add(10 * time.Second); !inPane(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
