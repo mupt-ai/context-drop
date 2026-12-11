@@ -432,15 +432,20 @@ func (e *Ext) modelOf(c persistent) (Model, error) {
 }
 
 // config is the model and key one message of a persistent agent's runs with. On Dari Link, the key is an
-// access token made for the message.
+// access token made for the message, and the model the one Dari serves it.
 func (e *Ext) config(ctx context.Context, org string, c persistent) (Model, string, error) {
 	m, err := e.modelOf(c)
 	switch {
 	case err != nil:
 		return Model{}, "", err
 	case c.Provider == dariLink:
-		key, err := e.linkAccess(ctx, org, c)
-		return m, key, err
+		// Dari says which model it serves the grant: its router, unless it won't route for the person.
+		model, key, err := e.linkAccess(ctx, org, c)
+		if err != nil {
+			return Model{}, "", err
+		}
+		m.Model = model
+		return m, key, nil
 	case c.KeySealed != "":
 		key, err := e.host.Unseal(c.KeySealed)
 		return m, key, err
