@@ -293,14 +293,14 @@ func launchDevin(ctx context.Context, env *Env, opts LaunchOptions) (LaunchResul
 		return res, err
 	}
 	name := cleanTitle(opts.Name)
-	d, err := backend.Create(ctx, devin.CreateRequest{Prompt: devinBriefing(opts.Prompt, opts.ReplyTo), Title: name, Tags: []string{"context-drop"}})
+	d, err := backend.Create(ctx, devin.CreateRequest{Prompt: devinBriefing(opts.Prompt, opts.StartedBy.ID), Title: name, Tags: []string{"context-drop"}})
 	if d.ID == "" {
 		return res, err
 	}
 	// A session that exists is remembered even when its prompt may not have gone, so it can be read,
 	// messaged, and stopped.
 	r := devinRecord{ID: d.ID, OrgID: d.OrgID, Name: name, URL: d.URL, Started: time.Now()}
-	if replyTo := strings.TrimSpace(opts.ReplyTo); replyTo != "" && err == nil {
+	if replyTo := strings.TrimSpace(opts.StartedBy.ID); replyTo != "" && err == nil {
 		r.ReplyTo, r.Pending, r.PendingSince = replyTo, true, r.Started
 	}
 	if rerr := env.rememberDevin(r); rerr != nil {
