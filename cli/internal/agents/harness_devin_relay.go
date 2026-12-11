@@ -27,8 +27,8 @@ type DevinRelay struct {
 	// is awaited before it is given up on, a day by default.
 	Every, Within time.Duration
 
-	// seen is the last Devin message of a session that was found done, which must be found again on the
-	// next pass before it is relayed: a session's status can lag a message just sent to it.
+	// seen is the answer (its last message's ID and its words) of a session that was found done, which must
+	// be found again on the next pass before it is relayed: a session's status can lag a message just sent.
 	seen map[string]string
 }
 
@@ -128,8 +128,11 @@ func (r *DevinRelay) Pass(ctx context.Context) error {
 		if len(answer) == 0 {
 			continue // nothing after the last message sent to it yet
 		}
-		if !ended && r.seen[rec.ID] != last {
-			r.seen[rec.ID] = last
+		// The answer is known by its last message's ID and its words, so one whose messages carry no ID is
+		// still found twice before it goes.
+		mark := last + "\x00" + strings.Join(answer, "\x00")
+		if prev, ok := r.seen[rec.ID]; !ended && (!ok || prev != mark) {
+			r.seen[rec.ID] = mark
 			continue
 		}
 		id := MakeID(Devin, rec.ID)

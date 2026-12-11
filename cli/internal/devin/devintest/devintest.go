@@ -32,6 +32,8 @@ func Answer(text string) string { return "done: " + text }
 // API is Devin's v3 session API as its OpenAPI spec describes it, for the org OrgID.
 type API struct {
 	URL string
+	// NoEventIDs leaves event_id out of the messages it lists, as a message without one would come.
+	NoEventIDs bool
 
 	mu       sync.Mutex
 	sessions map[string]map[string]any
@@ -107,7 +109,11 @@ func (a *API) Auth() []string {
 
 func (a *API) say(id, source, text string) {
 	a.n++
-	a.messages[id] = append(a.messages[id], map[string]any{"event_id": fmt.Sprintf("e%d", a.n), "source": source, "message": text, "created_at": time.Now().Unix()})
+	m := map[string]any{"event_id": fmt.Sprintf("e%d", a.n), "source": source, "message": text, "created_at": time.Now().Unix()}
+	if a.NoEventIDs {
+		delete(m, "event_id")
+	}
+	a.messages[id] = append(a.messages[id], m)
 }
 
 func (a *API) serve(w http.ResponseWriter, r *http.Request) {
