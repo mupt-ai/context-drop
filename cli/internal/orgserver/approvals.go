@@ -341,16 +341,26 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusForbidden, "forbidden", "only "+who+" decides on this")
 		return
 	}
-	decide, event := s.store.DenyApproval, evChangeDenied
-	if req.Action == actAgentStart {
-		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
-		decide = func(code string) error { return s.store.denyStart(code, c.user.ID) }
-	}
-	if in.Approve {
-		decide = func(code string) error { return s.store.Approve(code, c.user.ID) }
+	var (
+		event    = evChangeDenied
+		startRun *pendingStartRun
+		startCh  change
+		err      error
+	)
+	switch {
+	case req.Action == actAgentStart && in.Approve:
 		event = evChangeApproved
+		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID)
+	case req.Action == actAgentStart:
+		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
+		startRun, err = s.store.denyStartRun(in.Code, c.user.ID)
+	case in.Approve:
+		event = evChangeApproved
+		err = s.store.Approve(in.Code, c.user.ID)
+	default:
+		err = s.store.DenyApproval(in.Code)
 	}
-	if err := decide(in.Code); err != nil {
+	if err != nil {
 		approvalError(w, err)
 		return
 	}
@@ -360,5 +370,12 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 		detail += " " + req.Subject
 	}
 	s.record(r, req.Org, Event{Event: event, Actor: c.user.Name, Target: req.Machine, Detail: detail})
+	if startRun != nil {
+		if in.Approve {
+			s.startApprovedAsync(req.Org, req.Machine, c.user.ID, c.user.Name, startCh, startRun)
+		} else {
+			s.notifyStartDeniedAsync(req.Org, c.user.Name, startRun)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

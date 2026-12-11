@@ -176,7 +176,7 @@ a { color: inherit; }
 .st-blocked { color: hsl(var(--warning)); }
 .st-blocked .dot { background: hsl(var(--warning)); }
 .st-offline, .st-unknown { color: hsl(var(--faint)); }
-.code { padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font-size: 12px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code { padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font-size: 12px; line-height: 20px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice { padding: 12px; border: 1px solid; border-radius: 6px; font-size: 13px; line-height: 20px; }
 .notice.error { border-color: hsl(var(--destructive) / 0.5); background: hsl(var(--destructive) / 0.1); }
 .notice.warning { border-color: hsl(var(--warning) / 0.4); background: hsl(var(--warning) / 0.1); color: hsl(var(--warning)); }
@@ -227,6 +227,7 @@ a { color: inherit; }
 .screen .why { margin-top: -16px; font-size: 13px; line-height: 20px; color: hsl(var(--foreground)); }
 .screen .notice { text-align: left; }
 .screen .notice code { font-size: 12px; }
+.screen .code { padding: 12px 14px; text-align: left; }
 /* The code a machine shows: big and spaced, to check against the terminal at a glance. */
 .otp { padding: 18px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font: 500 24px/32px var(--mono); letter-spacing: 0.16em; text-indent: 0.16em; }
 .otp + .note { margin-top: 10px; }

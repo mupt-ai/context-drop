@@ -79,10 +79,11 @@ type Caller struct {
 	Requester string
 }
 
-// requester is the person on whose behalf a caller acts: for a persistent agent, whoever its turn is for;
-// for anyone else, the person it speaks for.
+// requester is the person on whose behalf a caller acts: for a persistent agent, whoever its turn is
+// for, falling back to its own person for a personal persistent agent; for anyone else, the person it
+// speaks for.
 func (c Caller) requester() string {
-	if c.persistent() != "" {
+	if c.persistent() != "" && c.Requester != "" {
 		return c.Requester
 	}
 	return c.UserID
@@ -611,51 +612,8 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 			s.logMessage(c, in.Machine, "start", pool.Errorf("approval_required", "%v", err))
 			return "", nil, err
 		}
-		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, c.Requester, s.startOrigin(c, asker, in.Machine), req)
-		s.logMessage(c, in.Machine, "start", perr)
-		if perr != nil {
-			if refusedBeforeStart(perr) && ctx.Err() == nil {
-				// The machine turned the start down before opening anything: an approval this start spent is the
-				// same call's again. A start that timed out or lost its machine may have begun, and keeps it spent.
-				restore()
-			}
-			if perr.Code == "unsupported" && in.Worktree != nil {
-				return "", nil, fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", in.Machine)
-			}
-			if perr.Code == "unsupported" && pool.StartCall(asker, opts) == pool.CallStartLaunch {
-				return "", nil, fmt.Errorf("%s runs a Context Drop too old to start an agent through a launcher or with arguments, so nothing was started: its owner updates it with `cdrop update`", in.Machine)
-			}
-			if perr.Pane != "" {
-				// Older daemons put the pane identifier in their failure message.
-				perr.Message = strings.ReplaceAll(perr.Message, perr.Pane, "[pane]")
-			}
-			return "", nil, startRefused(perr, asker, in.Machine)
-		}
-		var out pool.StartResult
-		_ = json.Unmarshal(res, &out)
-		if in.Launcher != "" && out.Applied != nil && !slices.Contains(out.Applied, "launcher") {
-			// A machine that started it without the launcher asked for: say so loudly, and do not count it started.
-			return "", nil, fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", in.Machine, in.Harness, in.Launcher, firstOf(out.ID, "it had not shown up yet"))
-		}
-		if out.ID == "" {
-			text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", in.Harness, in.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting"))
-			if out.Status == agents.LaunchNotRegistered || out.Status == agents.LaunchWaitingForSetup {
-				if !out.Sent {
-					text += " Prompt delivery was not confirmed."
-				}
-				if out.Screen != "" {
-					text += "\n\nLast screen lines:\n" + out.Screen
-				}
-			}
-			return text, nil, nil
-		}
-		text := "Started " + out.ID + inPlace(out) + launchedBy(kind, in.Launcher, in.LauncherArgs) + out.Description() + "."
-		if out.Sent {
-			text += " It has the prompt, and what it sends back comes to you as a message."
-		} else {
-			text += " The prompt was not delivered: send it with message_agent."
-		}
-		return text + " Stop it with stop_agent when its work is done, which closes its window.", nil, nil
+		text, err := s.finishStart(ctx, c, asker, req, restore)
+		return text, nil, err
 	case "list_sessions":
 		var in struct {
 			Machine string `json:"machine"`
@@ -812,7 +770,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 		if count == 1 {
 			agents = "active agent"
 		}
-		fmt.Fprintf(&b, "%s: %s%s, %s, %d %s", m.Name, ownedBy(m, c.Requester), status, lets, count, agents)
+		fmt.Fprintf(&b, "%s: %s%s, %s, %d %s", m.Name, ownedBy(m, c.requester()), status, lets, count, agents)
 		if !m.Online || !m.Lets {
 			continue
 		}
@@ -832,6 +790,56 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 		}
 	}
 	return b.String()
+}
+
+// finishStart executes a validated start_agent request on its target machine, logs it, restores any spent
+// approval if the machine refused before starting, and formats the result for the requesting agent.
+func (s *Server) finishStart(ctx context.Context, c Caller, asker string, req pool.StartRequest, restore func()) (string, error) {
+	res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, c.requester(), s.startOrigin(c, asker, req.Machine), req)
+	s.logMessage(c, req.Machine, "start", perr)
+	if perr != nil {
+		if refusedBeforeStart(perr) && ctx.Err() == nil {
+			// The machine turned the start down before opening anything: an approval this start spent is the
+			// same call's again. A start that timed out or lost its machine may have begun, and keeps it spent.
+			restore()
+		}
+		if perr.Code == "unsupported" && req.Worktree != nil {
+			return "", fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", req.Machine)
+		}
+		if perr.Code == "unsupported" && pool.StartCall(asker, req.StartOptions) == pool.CallStartLaunch {
+			return "", fmt.Errorf("%s runs a Context Drop too old to start an agent through a launcher or with arguments, so nothing was started: its owner updates it with `cdrop update`", req.Machine)
+		}
+		if perr.Pane != "" {
+			// Older daemons put the pane identifier in their failure message.
+			perr.Message = strings.ReplaceAll(perr.Message, perr.Pane, "[pane]")
+		}
+		return "", startRefused(perr, asker, req.Machine)
+	}
+	var out pool.StartResult
+	_ = json.Unmarshal(res, &out)
+	if req.Launcher != "" && out.Applied != nil && !slices.Contains(out.Applied, "launcher") {
+		// A machine that started it without the launcher asked for: say so loudly, and do not count it started.
+		return "", fmt.Errorf("%s started %s without %s: stop it with stop_agent (%s)", req.Machine, req.Kind, req.Launcher, firstOf(out.ID, "it had not shown up yet"))
+	}
+	if out.ID == "" {
+		text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). list_agents will show it once it has.", req.Kind, req.Machine, inPlace(out)+out.Description(), firstOf(out.Status, "starting"))
+		if out.Status == agents.LaunchNotRegistered || out.Status == agents.LaunchWaitingForSetup {
+			if !out.Sent {
+				text += " Prompt delivery was not confirmed."
+			}
+			if out.Screen != "" {
+				text += "\n\nLast screen lines:\n" + out.Screen
+			}
+		}
+		return text, nil
+	}
+	text := "Started " + out.ID + inPlace(out) + launchedBy(req.Kind, req.Launcher, req.LauncherArgs) + out.Description() + "."
+	if out.Sent {
+		text += " It has the prompt, and what it sends back comes to you as a message."
+	} else {
+		text += " The prompt was not delivered: send it with message_agent."
+	}
+	return text + " Stop it with stop_agent when its work is done, which closes its window.", nil
 }
 
 // refusedBeforeStart reports whether a failed start is one the machine refused before starting anything:

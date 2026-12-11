@@ -2654,8 +2654,9 @@ async function approveView(code) {
   const decide = (button, approve) => working(button, async () => {
     try {
       await api("POST", "approval", { code, approve });
-      if (start && approve) message("Start Approved", req.machine + " starts it on " + req.subject + " when it asks again.", "Open " + req.org, dashboard(req.org));
+      if (start && approve) message("Start Approved", "Starting it on " + req.subject + " now. " + req.machine + " will be notified once it is up.", "Open " + req.org, dashboard(req.org));
       else if (approve) message("Change Approved", "It goes ahead on " + req.machine + " now. Check the terminal there.", "Open " + req.org, dashboard(req.org));
+      else if (start) message("Request Turned Down", "Nothing was started. " + req.machine + " has been told.", "Open " + req.org, dashboard(req.org));
       else message("Request Turned Down", "Nothing was changed.", "Open " + req.org, dashboard(req.org));
     } catch (e) {
       if (e.status === 410) return gone();
