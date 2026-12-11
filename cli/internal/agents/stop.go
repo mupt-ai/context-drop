@@ -27,6 +27,12 @@ type launchRecord struct {
 	RepoRoot string    `json:"repo_root,omitempty"`
 	Worktree string    `json:"worktree,omitempty"`
 	At       time.Time `json:"at"`
+	// StartedBy is the agent the start was for, when an agent asked for it (Starter): a session here, or
+	// an org ID for one elsewhere. StarterPID and StarterStarted are that session's process here, which
+	// tells when the agent has outlived its starter (EndOrphans).
+	StartedBy      string    `json:"started_by,omitempty"`
+	StarterPID     int       `json:"starter_pid,omitempty"`
+	StarterStarted time.Time `json:"starter_started,omitempty"`
 }
 
 // maxLaunchRecords bounds old pane records, but never evicts an existing owned checkout.
@@ -78,6 +84,7 @@ func (e *Env) bindLaunch(s Session, at Location, w checkout) error {
 	return updateJSON(e.launchesPath(), &records, func() (bool, error) {
 		for i, old := range records {
 			if old.Session == "" && old.Worktree == r.Worktree && old.Mux == r.Mux && old.Pane == r.Pane && old.Scope == r.Scope {
+				r.StartedBy, r.StarterPID, r.StarterStarted = old.StartedBy, old.StarterPID, old.StarterStarted
 				records[i] = r
 				return true, nil
 			}

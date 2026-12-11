@@ -46,6 +46,9 @@ type LaunchOptions struct {
 	// OnScreen is called when the agent stops at a first-run screen
 	// (ScreenTrust or ScreenSetup) that Launch will not get past by itself.
 	OnScreen func(screen string, at Location)
+	// StartedBy is the agent the start is for, when an agent asked for it. Its pane is then the agent's
+	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (EndOrphans).
+	StartedBy Starter
 	// Timeout bounds the wait for the new session to appear. Zero skips the wait.
 	Timeout  time.Duration
 	Interval time.Duration
@@ -246,7 +249,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	}
 	if w.Worktree != "" {
 		if err == nil {
-			pending := env.launchIdentity(Session{Agent: opts.Kind}, res.Location)
+			pending := env.launchIdentity(Session{Agent: opts.Kind}, res.Location).startedBy(ctx, env, opts.StartedBy)
 			pending.RepoRoot, pending.Worktree = w.root, w.Worktree
 			err = env.saveLaunch(pending)
 		}
@@ -294,7 +297,7 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 				res.Session, res.Registered = s, true
 				// Remember the pane is ours, so `stop` may close it.
 				if w.Worktree == "" {
-					_ = env.recordLaunch(s, res.Location)
+					_ = env.saveLaunch(env.launchIdentity(s, res.Location).startedBy(ctx, env, opts.StartedBy))
 				} else if err := env.bindLaunch(s, res.Location, w); err != nil {
 					return res, fmt.Errorf("record session for worktree %s: %w", w.Worktree, err)
 				}

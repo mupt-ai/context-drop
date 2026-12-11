@@ -55,6 +55,13 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		if session, here := onThisMachine(s.client.Membership, in.ID); here {
 			target = session
 		}
+		if strings.EqualFold(in.ID, "me") {
+			// An agent started for another ends itself this way once its work is done.
+			if s.agent == "" {
+				return "", fmt.Errorf("stop me: cannot tell which session this is; stop it by its ID")
+			}
+			target = s.agent
+		}
 		argv := []string{}
 		if in.Force {
 			argv = append(argv, "--force")
