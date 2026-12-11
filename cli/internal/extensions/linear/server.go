@@ -34,9 +34,6 @@ const oauthStateTTL = 10 * time.Minute
 
 // Ext connects orgs to Linear. With a Linear OAuth app (ClientID set), an admin approves the app in a
 // browser and its comments appear as the app; without one, an org gives it an admin's API key.
-//
-// Ext runs either in-process inside context-drop-server (via Register + LocalBinding) or standalone
-// (via NewHTTPHandler / cmd/context-drop-linear) with its own Store, sealing key, and HTTP Host API.
 type Ext struct {
 	// The Linear OAuth app, if the server has one. WebhookSecret signs the app's webhooks.
 	ClientID      string
@@ -45,51 +42,28 @@ type Ext struct {
 	// API is the GraphQL endpoint and TokenURL the OAuth token endpoint; empty means Linear's.
 	API      string
 	TokenURL string
-	// PublicURL is the public base URL used for OAuth callbacks and webhooks in standalone mode
-	// (falls back to host.PublicURL() in-process, or X-ContextDrop-Host-URL per request).
-	PublicURL string
-	// ConsoleURL is the optional console origin for browser OAuth handoff in standalone mode.
-	ConsoleURL string
-	// Store is Linear's own database and token sealer. When nil in-process, state is kept in host.
-	// When both Store and host are set, orgs remain served from host until handed over into Store.
-	Store *Store
-	// HostAPI calls back into the core org server over HTTP (deliver, approvals) in standalone mode.
-	HostAPI HostAPIClient
-	// Logger is used when running standalone (falls back to host.Log() or slog.Default()).
-	Logger *slog.Logger
 	// RefreshInterval and RefreshWindow control background OAuth token refresh in Run.
 	// Zero values default to 1 hour and 2 hours respectively.
 	RefreshInterval time.Duration
 	RefreshWindow   time.Duration
 
 	host extensions.Host
-	// ready is set once Register has loaded the extension's state (or when Store is configured).
+	// ready is set once Register has loaded the extension's state.
 	ready bool
 }
 
 func (e *Ext) oauth() bool { return e.ClientID != "" }
 
 func (e *Ext) log() *slog.Logger {
-	if e.Logger != nil {
-		return e.Logger
-	}
 	if e.host != nil {
 		return e.host.Log()
 	}
 	return slog.Default()
 }
 
-func (e *Ext) publicURL(ctx context.Context) string {
-	if u := strings.TrimRight(strings.TrimSpace(e.PublicURL), "/"); u != "" {
-		return u
-	}
+func (e *Ext) publicURL(_ context.Context) string {
 	if e.host != nil {
-		if u := strings.TrimRight(strings.TrimSpace(e.host.PublicURL()), "/"); u != "" {
-			return u
-		}
-	}
-	if u := strings.TrimRight(strings.TrimSpace(hostURLFromContext(ctx)), "/"); u != "" {
-		return u
+		return strings.TrimRight(strings.TrimSpace(e.host.PublicURL()), "/")
 	}
 	return ""
 }
@@ -220,106 +194,47 @@ func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, Prefix
 // Register implements extensions.Extension.
 func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
 	e.host = h
-	if e.Store != nil {
-		if err := e.Store.Each(func(org string, st state) error {
-			for _, i := range st.Installs {
-				if err := e.Store.Claim(i.LinearOrg, org); err != nil {
-					e.log().Warn("linear workspace held by two orgs", "workspace", i.LinearOrg, "org", org, "err", err)
-				}
-			}
-			return nil
-		}); err != nil {
+	err := h.Each(Name, func(org string, data json.RawMessage) error {
+		var st state
+		if err := json.Unmarshal(data, &st); err != nil {
 			return err
 		}
-	}
-	if h != nil {
-		err := h.Each(Name, func(org string, data json.RawMessage) error {
-			var st state
-			if err := json.Unmarshal(data, &st); err != nil {
-				return err
+		for _, i := range st.Installs {
+			if err := h.Claim(Name, i.LinearOrg, org); err != nil {
+				h.Log().Warn("linear workspace held by two orgs", "workspace", i.LinearOrg, "org", org, "err", err)
 			}
-			for _, i := range st.Installs {
-				if err := h.Claim(Name, i.LinearOrg, org); err != nil {
-					h.Log().Warn("linear workspace held by two orgs", "workspace", i.LinearOrg, "org", org, "err", err)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
 		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	e.ready = true
 	e.Public(mux)
 	// A person's browser opens this, and that person can reach the server: on a tailnet, they are on it.
 	mux.HandleFunc("GET /v1/linear/oauth", e.handleOAuth)
-	if h != nil {
-		mux.HandleFunc("POST /v1/{org}/linear/install", h.Authed(e.handleInstall))
-		mux.HandleFunc("POST /v1/{org}/linear/uninstall", h.Authed(e.handleUninstall))
-		mux.HandleFunc("POST /v1/{org}/linear/status", h.Authed(e.handleStatus))
-		mux.HandleFunc("POST /v1/{org}/linear/read", h.Authed(e.handleRead))
-		mux.HandleFunc("POST /v1/{org}/linear/api", h.Authed(e.handleAPI))
-		mux.HandleFunc("POST /v1/{org}/linear/issues", h.Authed(tool(e, func(ctx context.Context, cl Client, f IssueFilter) (any, error) { return cl.ListIssues(ctx, f) })))
-		mux.HandleFunc("POST /v1/{org}/linear/issue", h.Authed(tool(e, func(ctx context.Context, cl Client, in IDRequest) (any, error) { return cl.Details(ctx, in.ID) })))
-		mux.HandleFunc("POST /v1/{org}/linear/issues/create", h.Authed(tool(e, func(ctx context.Context, cl Client, in IssueInput) (any, error) { return cl.CreateIssue(ctx, in) })))
-		mux.HandleFunc("POST /v1/{org}/linear/issues/update", h.Authed(tool(e, func(ctx context.Context, cl Client, in UpdateRequest) (any, error) { return cl.UpdateIssue(ctx, in) })))
-		mux.HandleFunc("POST /v1/{org}/linear/teams", h.Authed(tool(e, func(ctx context.Context, cl Client, _ struct{}) (any, error) { return cl.Teams(ctx) })))
-	}
+	mux.HandleFunc("POST /v1/{org}/linear/install", h.Authed(e.handleInstall))
+	mux.HandleFunc("POST /v1/{org}/linear/uninstall", h.Authed(e.handleUninstall))
+	mux.HandleFunc("POST /v1/{org}/linear/status", h.Authed(e.handleStatus))
+	mux.HandleFunc("POST /v1/{org}/linear/read", h.Authed(e.handleRead))
+	mux.HandleFunc("POST /v1/{org}/linear/api", h.Authed(e.handleAPI))
+	mux.HandleFunc("POST /v1/{org}/linear/issues", h.Authed(tool(e, func(ctx context.Context, cl Client, f IssueFilter) (any, error) { return cl.ListIssues(ctx, f) })))
+	mux.HandleFunc("POST /v1/{org}/linear/issue", h.Authed(tool(e, func(ctx context.Context, cl Client, in IDRequest) (any, error) { return cl.Details(ctx, in.ID) })))
+	mux.HandleFunc("POST /v1/{org}/linear/issues/create", h.Authed(tool(e, func(ctx context.Context, cl Client, in IssueInput) (any, error) { return cl.CreateIssue(ctx, in) })))
+	mux.HandleFunc("POST /v1/{org}/linear/issues/update", h.Authed(tool(e, func(ctx context.Context, cl Client, in UpdateRequest) (any, error) { return cl.UpdateIssue(ctx, in) })))
+	mux.HandleFunc("POST /v1/{org}/linear/teams", h.Authed(tool(e, func(ctx context.Context, cl Client, _ struct{}) (any, error) { return cl.Teams(ctx) })))
 	return nil
 }
 
 // Public implements extensions.Publisher: Linear's servers deliver comment webhooks.
 func (e *Ext) Public(mux *http.ServeMux) {
-	if !e.ready && e.Store == nil {
+	if !e.ready {
 		return
 	}
 	mux.HandleFunc("POST /v1/linear/events", e.handleEvents)
 }
 
-// ── storage routing (own Store vs legacy in-core Host, with per-org handover) ──
-
-// useOwnStore reports whether org is served from Linear's own Store rather than the legacy core Host.
-// In standalone mode (host == nil) it always returns true. In dual-mode handover (Store != nil and
-// host != nil), an org stays on the old in-core path until Store has taken that org over.
-func (e *Ext) useOwnStore(org string) bool {
-	if e.Store == nil {
-		return false
-	}
-	if e.host == nil {
-		return true
-	}
-	has, err := e.Store.HasOrgRow(org)
-	return err == nil && has
-}
-
-// useOwnStoreForNewInstall reports whether a brand-new install for org should be written to Store.
-// If org already has a legacy row in host and has not been handed over yet, we keep using host
-// until handover; otherwise Store takes new installs directly.
-func (e *Ext) useOwnStoreForNewInstall(org string) bool {
-	if e.Store == nil {
-		return false
-	}
-	if e.host == nil {
-		return true
-	}
-	if has, err := e.Store.HasOrgRow(org); err == nil && has {
-		return true
-	}
-	var legacy state
-	if ok, err := e.host.Get(Name, org, &legacy); err == nil && ok && len(legacy.Installs) > 0 {
-		return false
-	}
-	return true
-}
-
 func (e *Ext) get(org string) (state, error) {
-	if e.useOwnStore(org) {
-		st, _, err := e.Store.Get(org)
-		return st, err
-	}
-	if e.host == nil {
-		return state{}, nil
-	}
 	var st state
 	_, err := e.host.Get(Name, org, &st)
 	return st, err
@@ -327,74 +242,8 @@ func (e *Ext) get(org string) (state, error) {
 
 // update changes an org's state, with no other server changing it in between.
 func (e *Ext) update(ctx context.Context, org string, fn func(*state) error) error {
-	if e.useOwnStore(org) {
-		return e.Store.Update(ctx, org, fn)
-	}
-	if e.host == nil {
-		return errors.New("linear store not configured")
-	}
 	var st state
 	return e.host.Update(ctx, Name, org, &st, func() error { return fn(&st) })
-}
-
-func (e *Ext) sealFor(org, plain string) (string, error) {
-	if e.useOwnStore(org) {
-		return e.Store.Seal(plain)
-	}
-	if e.host == nil {
-		return "", errors.New("linear store not configured")
-	}
-	return e.host.Seal(plain)
-}
-
-func (e *Ext) unsealFor(org, sealed string) (string, error) {
-	if e.useOwnStore(org) {
-		return e.Store.Unseal(sealed)
-	}
-	if e.host == nil {
-		return "", errors.New("linear store not configured")
-	}
-	return e.host.Unseal(sealed)
-}
-
-func (e *Ext) claimFor(org, linearOrg string, ownStore bool) error {
-	if ownStore {
-		return e.Store.Claim(linearOrg, org)
-	}
-	if e.host == nil {
-		return errors.New("linear store not configured")
-	}
-	return e.host.Claim(Name, linearOrg, org)
-}
-
-func (e *Ext) releaseFor(org, linearOrg string, ownStore bool) error {
-	if ownStore {
-		return e.Store.Release(linearOrg, org)
-	}
-	if e.host == nil {
-		return nil
-	}
-	return e.host.Release(Name, linearOrg, org)
-}
-
-func (e *Ext) ownerOf(linearOrg string) (org string, ownStore bool, ok bool) {
-	if e.Store != nil {
-		if o, found, err := e.Store.Owner(linearOrg); err == nil && found {
-			return o, true, true
-		}
-	}
-	if e.host != nil {
-		if o, found, err := e.host.Owner(Name, linearOrg); err == nil && found {
-			if e.Store != nil {
-				// If Store already took this org over, do not serve stale core state.
-				if has, err := e.Store.HasOrgRow(o); err == nil && has {
-					return "", false, false
-				}
-			}
-			return o, false, true
-		}
-	}
-	return "", false, false
 }
 
 func (e *Ext) install(org string) (Install, bool) {
@@ -412,7 +261,7 @@ func (e *Ext) client(ctx context.Context, org string) (Client, *pool.Error) {
 		return Client{}, pool.Errorf("not_found", "%v", ErrNotInstalled)
 	}
 	if in.KeySealed != "" {
-		key, err := e.unsealFor(org, in.KeySealed)
+		key, err := e.host.Unseal(in.KeySealed)
 		if err != nil {
 			return Client{}, pool.Errorf("internal", "%v", err)
 		}
@@ -437,7 +286,7 @@ func (e *Ext) refreshTokenWithin(ctx context.Context, org string, window time.Du
 		return "", ErrNotInstalled
 	}
 	if time.Until(in.Expires) > window {
-		return e.unsealFor(org, in.TokenSealed)
+		return e.host.Unseal(in.TokenSealed)
 	}
 	var access string
 	err := e.update(ctx, org, func(st *state) error {
@@ -450,10 +299,10 @@ func (e *Ext) refreshTokenWithin(ctx context.Context, org string, window time.Du
 		}
 		if time.Until(cur.Expires) > window { // another server refreshed it meanwhile
 			var err error
-			access, err = e.unsealFor(org, cur.TokenSealed)
+			access, err = e.host.Unseal(cur.TokenSealed)
 			return err
 		}
-		refresh, err := e.unsealFor(org, cur.RefreshSealed)
+		refresh, err := e.host.Unseal(cur.RefreshSealed)
 		if err != nil {
 			return err
 		}
@@ -463,24 +312,18 @@ func (e *Ext) refreshTokenWithin(ctx context.Context, org string, window time.Du
 			return err
 		}
 		access = tok.Access
-		return e.storeTokenFor(org, cur, tok, e.useOwnStore(org))
+		return e.storeToken(cur, tok)
 	})
 	return access, err
 }
 
-// storeTokenFor seals a token into an install using either Store or Host.
-func (e *Ext) storeTokenFor(org string, in *Install, tok Token, ownStore bool) error {
-	seal := func(s string) (string, error) {
-		if ownStore {
-			return e.Store.Seal(s)
-		}
-		return e.host.Seal(s)
-	}
-	a, err := seal(tok.Access)
+// storeToken seals a token into an install using Host.
+func (e *Ext) storeToken(in *Install, tok Token) error {
+	a, err := e.host.Seal(tok.Access)
 	if err != nil {
 		return err
 	}
-	r, err := seal(tok.Refresh)
+	r, err := e.host.Seal(tok.Refresh)
 	if err != nil {
 		return err
 	}
@@ -489,39 +332,28 @@ func (e *Ext) storeTokenFor(org string, in *Install, tok Token, ownStore bool) e
 }
 
 // saveInstall records an install unless another org already has that Linear workspace.
-func (e *Ext) saveInstall(inst Install, ownStore bool) error {
-	// Ensure no other org holds this workspace in the other store during dual-mode handover.
-	if owner, _, exists := e.ownerOf(inst.LinearOrg); exists && owner != inst.Org {
-		return errTaken
-	}
-	if err := e.claimFor(inst.Org, inst.LinearOrg, ownStore); errors.Is(err, extensions.ErrTaken) {
+func (e *Ext) saveInstall(inst Install) error {
+	if err := e.host.Claim(Name, inst.LinearOrg, inst.Org); errors.Is(err, extensions.ErrTaken) {
 		return errTaken
 	} else if err != nil {
 		return err
 	}
 	var old string
-	updateFn := func(st *state) error {
+	err := e.update(context.Background(), inst.Org, func(st *state) error {
 		if len(st.Installs) > 0 {
 			old = st.Installs[0].LinearOrg
 		}
 		st.Installs = []Install{inst}
 		return nil
-	}
-	var err error
-	if ownStore {
-		err = e.Store.Update(context.Background(), inst.Org, updateFn)
-	} else {
-		var st state
-		err = e.host.Update(context.Background(), Name, inst.Org, &st, func() error { return updateFn(&st) })
-	}
+	})
 	if err != nil {
 		// Free the workspace unless the org's saved install uses it (another install may have won).
 		if st, gerr := e.get(inst.Org); gerr == nil && (len(st.Installs) == 0 || st.Installs[0].LinearOrg != inst.LinearOrg) {
-			_ = e.releaseFor(inst.Org, inst.LinearOrg, ownStore)
+			_ = e.host.Release(Name, inst.LinearOrg, inst.Org)
 		}
 	}
 	if err == nil && old != "" && old != inst.LinearOrg {
-		_ = e.releaseFor(inst.Org, old, ownStore)
+		_ = e.host.Release(Name, old, inst.Org)
 	}
 	return err
 }
@@ -540,57 +372,29 @@ func asPoolError(err error) *pool.Error {
 // ── approvals & audit helpers ───────────────────────────────────────────────
 
 func (e *Ext) approvedHTTP(w http.ResponseWriter, r *http.Request, c extensions.Caller, action, what string) bool {
-	if e.host != nil {
-		return e.host.Approved(w, r, c, action, what)
-	}
-	if e.HostAPI != nil {
-		if perr := e.HostAPI.CheckApproval(r.Context(), c.Org, c.Machine, action, what, r.Header.Get(pool.ApprovalHeader)); perr != nil {
-			extensions.WriteJSON(w, approvalHTTPStatus(perr), map[string]*pool.Error{"error": perr})
-			return false
-		}
-	}
-	return true
+	return e.host.Approved(w, r, c, action, what)
 }
 
 func (e *Ext) checkApproval(ctx context.Context, c extensions.Caller, action, what string) *pool.Error {
-	approvalHdr := approvalHeaderFromContext(ctx)
-	if e.host != nil {
-		req := httptest.NewRequest(http.MethodPost, "/v1/"+c.Org+"/linear", nil).WithContext(ctx)
-		if approvalHdr != "" {
-			req.Header.Set(pool.ApprovalHeader, approvalHdr)
-		}
-		rec := httptest.NewRecorder()
-		if e.host.Approved(rec, req, c, action, what) {
-			return nil
-		}
-		var fail struct {
-			Error *pool.Error `json:"error"`
-		}
-		if json.Unmarshal(rec.Body.Bytes(), &fail) == nil && fail.Error != nil {
-			return fail.Error
-		}
-		return pool.Errorf("approval_required", "owner approval required for %s", action)
+	approvalHdr := extensions.ApprovalHeader(ctx)
+	req := httptest.NewRequest(http.MethodPost, "/v1/"+c.Org+"/linear", nil).WithContext(ctx)
+	if approvalHdr != "" {
+		req.Header.Set(pool.ApprovalHeader, approvalHdr)
 	}
-	if e.HostAPI != nil {
-		return e.HostAPI.CheckApproval(ctx, c.Org, c.Machine, action, what, approvalHdr)
+	rec := httptest.NewRecorder()
+	if e.host.Approved(rec, req, c, action, what) {
+		return nil
 	}
-	return nil
+	var fail struct {
+		Error *pool.Error `json:"error"`
+	}
+	if json.Unmarshal(rec.Body.Bytes(), &fail) == nil && fail.Error != nil {
+		return fail.Error
+	}
+	return pool.Errorf("approval_required", "owner approval required for %s", action)
 }
 
-func approvalHTTPStatus(e *pool.Error) int {
-	switch e.Code {
-	case "approval_required":
-		return http.StatusForbidden
-	case "rate_limited":
-		return http.StatusTooManyRequests
-	case "expired":
-		return http.StatusGone
-	default:
-		return extensions.StatusFor(e)
-	}
-}
-
-func (e *Ext) recordConnection(ctx context.Context, r *http.Request, org, by, name, workspace string, connected bool) {
+func (e *Ext) recordConnection(_ context.Context, r *http.Request, org, by, name, workspace string, connected bool) {
 	if e.host != nil {
 		e.host.Connection(r, org, by, name, workspace, connected)
 	}
@@ -641,12 +445,10 @@ func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c extensions.
 	if err != nil {
 		return Workspace{}, pool.Errorf("bad_request", "Linear refused the key: %v", err)
 	}
-	if owner, _, ok := e.ownerOf(who.OrgID); ok && owner != c.Org {
+	if owner, ok, _ := e.host.Owner(Name, who.OrgID); ok && owner != c.Org {
 		return Workspace{}, pool.Errorf("exists", "Linear workspace %s is already connected to another org", who.OrgName)
 	}
 	old, _ := e.install(c.Org)
-	oldOwnStore := e.useOwnStore(c.Org)
-	ownStore := e.useOwnStoreForNewInstall(c.Org)
 
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -657,19 +459,13 @@ func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c extensions.
 	if err != nil {
 		return Workspace{}, pool.Errorf("bad_request", "Linear did not create the webhook (the key must belong to a workspace admin): %v", err)
 	}
-	seal := func(s string) (string, error) {
-		if ownStore {
-			return e.Store.Seal(s)
-		}
-		return e.host.Seal(s)
-	}
-	keySealed, err := seal(key)
+	keySealed, err := e.host.Seal(key)
 	if err == nil {
 		var secretSealed string
-		if secretSealed, err = seal(secret); err == nil {
+		if secretSealed, err = e.host.Seal(secret); err == nil {
 			// saveInstall checks again: another org may have connected this workspace meanwhile.
 			err = e.saveInstall(Install{Org: c.Org, LinearOrg: who.OrgID, Name: who.OrgName, UserID: who.UserID, UserName: who.UserName,
-				KeySealed: keySealed, WebhookID: hook, SecretSealed: secretSealed, InstalledBy: c.Machine, InstalledAt: time.Now().UTC()}, ownStore)
+				KeySealed: keySealed, WebhookID: hook, SecretSealed: secretSealed, InstalledBy: c.Machine, InstalledAt: time.Now().UTC()})
 		}
 	}
 	if err != nil {
@@ -679,7 +475,7 @@ func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c extensions.
 		}
 		return Workspace{}, pool.Errorf("failed", "%v", err)
 	}
-	e.deleteWebhook(ctx, old, oldOwnStore)
+	e.deleteWebhook(ctx, old)
 	e.log().Info("linear connected", "org", c.Org, "workspace", who.OrgID, "by", c.Machine)
 	e.recordConnection(ctx, r, c.Org, c.Machine, "Linear", who.OrgName, true)
 	return who, nil
@@ -687,19 +483,11 @@ func (e *Ext) installWithKey(ctx context.Context, r *http.Request, c extensions.
 
 // deleteWebhook removes an API key install's webhook with its own key; it is best effort. An OAuth
 // install has no webhook of its own.
-func (e *Ext) deleteWebhook(ctx context.Context, in Install, ownStore bool) {
+func (e *Ext) deleteWebhook(ctx context.Context, in Install) {
 	if in.KeySealed == "" || in.WebhookID == "" {
 		return
 	}
-	var key string
-	var err error
-	if ownStore && e.Store != nil {
-		key, err = e.Store.Unseal(in.KeySealed)
-	} else if e.host != nil {
-		key, err = e.host.Unseal(in.KeySealed)
-	} else {
-		return
-	}
+	key, err := e.host.Unseal(in.KeySealed)
 	if err != nil {
 		return
 	}
@@ -722,14 +510,13 @@ func (e *Ext) handleUninstall(w http.ResponseWriter, r *http.Request, c extensio
 
 // Disconnect takes the org's workspace away, with the webhook an API key made for it.
 func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
-	ownStore := e.useOwnStore(org)
 	in, ok := e.install(org)
 	if ok {
-		e.deleteWebhook(ctx, in, ownStore)
+		e.deleteWebhook(ctx, in)
 	}
 	err := e.update(ctx, org, func(st *state) error { *st = state{}; return nil })
 	if ok && err == nil {
-		_ = e.releaseFor(org, in.LinearOrg, ownStore)
+		_ = e.host.Release(Name, in.LinearOrg, org)
 	}
 	return ok, err
 }
@@ -929,14 +716,8 @@ func (e *Ext) handleAPI(w http.ResponseWriter, r *http.Request, c extensions.Cal
 // ── webhooks: people answering agents ───────────────────────────────────────
 
 // markSeen records a comment as handled, by any server; it reports whether it was already.
-func (e *Ext) markSeen(org, id string) bool {
-	if e.useOwnStore(org) {
-		return !e.Store.Once(id)
-	}
-	if e.host != nil {
-		return !e.host.Once(Name, id)
-	}
-	return false
+func (e *Ext) markSeen(_ string, id string) bool {
+	return !e.host.Once(Name, id)
 }
 
 type webhook struct {
@@ -966,20 +747,14 @@ func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var inst Install
-	var ownStore bool
-	if org, fromStore, ok := e.ownerOf(hook.OrganizationID); ok {
-		ownStore = fromStore
+	if org, ok, _ := e.host.Owner(Name, hook.OrganizationID); ok {
 		if in, ok := e.install(org); ok && in.LinearOrg == hook.OrganizationID {
 			inst = in
 		}
 	}
 	secret, err := e.WebhookSecret, error(nil)
 	if inst.SecretSealed != "" {
-		if ownStore && e.Store != nil {
-			secret, err = e.Store.Unseal(inst.SecretSealed)
-		} else if e.host != nil {
-			secret, err = e.host.Unseal(inst.SecretSealed)
-		}
+		secret, err = e.host.Unseal(inst.SecretSealed)
 	}
 	if inst.Org == "" || err != nil || Verify(secret, r.Header, body, time.Now()) != nil {
 		extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "bad or unknown webhook")
@@ -989,10 +764,8 @@ func (e *Ext) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if hook.Type != "Comment" || hook.Action != "create" || hook.Data.IssueID == "" || e.markSeen(inst.Org, hook.Data.ID) {
 		return
 	}
-	// Preserve host URL / host token metadata across the async goroutine boundary.
-	hostMeta := hostMetaFromContext(r.Context())
 	go func() {
-		ctx, cancel := context.WithTimeout(withHostMeta(context.Background(), hostMeta), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		e.deliver(ctx, inst.Org, hook)
 	}()
@@ -1014,26 +787,14 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	}
 	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: cdrop reply %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
-	var style string
-	if e.host != nil {
-		style = e.host.Style(org)
-	} else if e.HostAPI != nil {
-		style = e.HostAPI.Style(ctx, org)
-	}
-	styled := pool.WithStyle(text, style)
+	styled := pool.WithStyle(text, e.host.Style(org))
 	for _, id := range rt.Agents {
 		// A persistent agent has its own instructions for how to write; any other agent is told the org's.
 		said := styled
-		if e.host != nil && e.host.AsApp(org, id) {
+		if e.host.AsApp(org, id) {
 			said = text
 		}
-		var perr *pool.Error
-		if e.host != nil {
-			perr = e.host.Deliver(ctx, org, id, said, who+" on Linear")
-		} else if e.HostAPI != nil {
-			perr = e.HostAPI.Deliver(ctx, org, id, said, who+" on Linear")
-		}
-		if perr != nil {
+		if perr := e.host.Deliver(ctx, org, id, said, who+" on Linear"); perr != nil {
 			e.log().Info("linear delivery failed", "org", org, "agent", id, "err", perr.Message)
 		}
 	}

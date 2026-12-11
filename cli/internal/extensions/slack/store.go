@@ -163,32 +163,32 @@ func (e *Ext) restoreApp(org, appID string, prev *OrgApp) error {
 // get reads an org's state.
 func (e *Ext) get(org string) (state, error) {
 	var st state
-	_, err := e.store.Get(org, &st)
+	_, err := e.host.Get(Name, org, &st)
 	return st, err
 }
 
 // update changes an org's state, with no other server changing it in between.
 func (e *Ext) update(org string, fn func(*state) error) error {
 	var st state
-	return e.store.Update(context.Background(), org, &st, func() error { return fn(&st) })
+	return e.host.Update(context.Background(), Name, org, &st, func() error { return fn(&st) })
 }
 
 // index makes sure every installed workspace is claimed by its org, for state saved before workspaces
 // were claimed.
 func (e *Ext) index() error {
-	return e.store.Each(func(org string, data json.RawMessage) error {
+	return e.host.Each(Name, func(org string, data json.RawMessage) error {
 		var st state
 		if err := json.Unmarshal(data, &st); err != nil {
 			return err
 		}
 		for _, i := range st.Installs {
-			if err := e.store.Claim(Name, i.TeamID, org); err != nil {
+			if err := e.host.Claim(Name, i.TeamID, org); err != nil {
 				e.log().Warn("slack workspace held by two orgs", "team", i.TeamID, "org", org, "err", err)
 			}
 		}
 		for _, b := range st.Bots {
 			if b.AppID != "" {
-				if err := e.store.Claim(appKey, b.AppID, org); err != nil {
+				if err := e.host.Claim(appKey, b.AppID, org); err != nil {
 					e.log().Warn("slack bot app held by two orgs", "app", b.AppID, "org", org, "err", err)
 				}
 			}
@@ -215,7 +215,7 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.store.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensions.ErrTaken) {
+	if err := e.host.Claim(Name, in.TeamID, in.Org); errors.Is(err, extensions.ErrTaken) {
 		return taken{in.TeamName}
 	} else if err != nil {
 		return err
@@ -238,12 +238,12 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 	if err != nil {
 		// Free the workspace unless the org's saved install uses it (another install may have won).
 		if cur, _, werr := e.workspace(in.Org); errors.Is(werr, ErrNotInstalled) || (werr == nil && cur.TeamID != in.TeamID) {
-			_ = e.store.Release(Name, in.TeamID, in.Org)
+			_ = e.host.Release(Name, in.TeamID, in.Org)
 		}
 		return err
 	}
 	if old != "" && old != in.TeamID {
-		_ = e.store.Release(Name, old, in.Org)
+		_ = e.host.Release(Name, old, in.Org)
 	}
 	return nil
 }
@@ -266,7 +266,7 @@ func (e *Ext) uninstall(org string, dropApp bool) error {
 		return err
 	}
 	for _, t := range teams {
-		_ = e.store.Release(Name, t, org)
+		_ = e.host.Release(Name, t, org)
 	}
 	return nil
 }
@@ -300,7 +300,7 @@ func (e *Ext) workspace(org string) (Workspace, string, error) {
 
 // byTeam returns the install for a workspace, for routing its events.
 func (e *Ext) byTeam(team string) (Workspace, string, error) {
-	org, ok, err := e.store.Owner(Name, team)
+	org, ok, err := e.host.Owner(Name, team)
 	if err != nil {
 		return Workspace{}, "", err
 	}

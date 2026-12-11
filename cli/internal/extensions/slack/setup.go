@@ -145,7 +145,7 @@ func (e *Ext) forgetGoneApp(ctx context.Context, org string, fresh bool) string 
 		return ""
 	}
 	for _, t := range teams {
-		_ = e.store.Release(Name, t, org)
+		_ = e.host.Release(Name, t, org)
 	}
 	e.log().Warn("slack app gone from slack", "org", org, "app", app.AppID)
 	return app.Name

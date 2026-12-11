@@ -28,7 +28,7 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 		}
 	}
 
-	// 2. Connect Linear via fake OAuth through real context-drop-server -> context-drop-linear -> fakeLinearAPI!
+	// 2. Connect Linear via fake OAuth through real context-drop-server (in-process Linear) -> fakeLinearAPI!
 	var connResp struct {
 		URL string `json:"url"`
 	}
@@ -72,7 +72,7 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 		t.Fatalf("MCP linear_issues failed: isErr=%v text=%q", isErr, issuesText)
 	}
 
-	// 4. Agent comments on linear:ENG-42 -> routed through context-drop-linear -> fakeLinearAPI GraphQL commentCreate.
+	// 4. Agent comments on linear:ENG-42 -> routed through in-process Linear -> fakeLinearAPI GraphQL commentCreate.
 	sendRes, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{
 		To: "linear:ENG-42", Text: "Which cluster should we deploy to?", Agent: "cc-33333333",
 	})
@@ -84,7 +84,7 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 		t.Fatalf("fakeLinearAPI did not record comment: %v", comments)
 	}
 
-	// 5. Human replies on Linear -> signed webhook to /v1/linear/events -> context-drop-linear -> Host API /deliver -> laptop agent!
+	// 5. Human replies on Linear -> signed webhook to /v1/linear/events -> in-process Linear -> laptop agent!
 	// First verify bad signature is refused (401).
 	badBody, badHdrs := s.linear.signCommentEvent("wrong-webhook-secret", "lin-reply-bad", "Sam", "should be rejected")
 	badReq, _ := http.NewRequest(http.MethodPost, s.coreURL+"/v1/linear/events", bytes.NewReader(badBody))

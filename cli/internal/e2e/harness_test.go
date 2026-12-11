@@ -34,8 +34,6 @@ type builtBinaries struct {
 	cdrop  string
 	server string
 	mods   string
-	linear string
-	slack  string
 }
 
 var (
@@ -99,8 +97,6 @@ func requireDenoAndBinaries(t *testing.T) builtBinaries {
 			{&binSet.cdrop, "cdrop", "./cmd/cdrop"},
 			{&binSet.server, "context-drop-server", "./cmd/context-drop-server"},
 			{&binSet.mods, "context-drop-mods", "./cmd/context-drop-mods"},
-			{&binSet.linear, "context-drop-linear", "./cmd/context-drop-linear"},
-			{&binSet.slack, "context-drop-slack", "./cmd/context-drop-slack"},
 		}
 		for _, tg := range targets {
 			outPath := filepath.Join(dir, tg.bin)
@@ -289,12 +285,8 @@ func (p *managedProc) Stop() {
 
 const (
 	testAdminToken    = "e2e-admin-token"
-	testOldTokenKey   = "e2e-old-core-token-key-1111"
-	testNewSlackKey   = "e2e-new-slack-token-key-2222"
-	testLinearKey     = "e2e-linear-token-key-3333"
+	testTokenKey      = "e2e-core-token-key-1111"
 	testModsSecret    = "e2e-mods-shared-secret"
-	testLinearSecret  = "e2e-linear-ext-hmac-secret"
-	testSlackSecret   = "e2e-slack-ext-hmac-secret"
 	testHostSecret    = "e2e-ext-host-signing-secret"
 	testLinearWebhook = "e2e-linear-app-webhook-secret"
 	testWorkerSecret  = "e2e-agents-worker-secret"
@@ -314,15 +306,11 @@ type e2eStack struct {
 	linear *fakeLinearAPI
 	worker *fakeAgentsWorker
 
-	coreURL   string
-	modsURL   string
-	linearURL string
-	slackURL  string
+	coreURL string
+	modsURL string
 
-	modsProc   *managedProc
-	linearProc *managedProc
-	slackProc  *managedProc
-	coreProc   *managedProc
+	modsProc *managedProc
+	coreProc *managedProc
 }
 
 func startStack(t *testing.T) *e2eStack {
@@ -341,23 +329,15 @@ func startStack(t *testing.T) *e2eStack {
 
 	corePort := freePort(t)
 	modsPort := freePort(t)
-	linearPort := freePort(t)
-	slackPort := freePort(t)
 
 	coreAddr := fmt.Sprintf("127.0.0.1:%d", corePort)
 	modsAddr := fmt.Sprintf("127.0.0.1:%d", modsPort)
-	linearAddr := fmt.Sprintf("127.0.0.1:%d", linearPort)
-	slackAddr := fmt.Sprintf("127.0.0.1:%d", slackPort)
 
 	coreURL := "http://" + coreAddr
 	modsURL := "http://" + modsAddr
-	linearURL := "http://" + linearAddr
-	slackURL := "http://" + slackAddr
 
 	coreDB := filepath.Join(dir, "orgs.db")
 	modsDB := filepath.Join(dir, "mods.db")
-	linearDB := filepath.Join(dir, "linear.db")
-	slackDB := filepath.Join(dir, "slack.db")
 
 	modsProc := startManagedProc(t, "context-drop-mods", bins.mods, []string{
 		"CONTEXT_DROP_MODS_ADDR=" + modsAddr,
@@ -366,48 +346,22 @@ func startStack(t *testing.T) *e2eStack {
 		"CONTEXT_DROP_MODS_API_BASE=" + coreURL,
 	}, modsURL+"/healthz")
 
-	linearProc := startManagedProc(t, "context-drop-linear", bins.linear, []string{
-		"CONTEXT_DROP_LINEAR_ADDR=" + linearAddr,
-		"CONTEXT_DROP_LINEAR_SECRET=" + testLinearSecret,
-		"CONTEXT_DROP_LINEAR_DB=" + linearDB,
-		"CONTEXT_DROP_LINEAR_TOKEN_KEY=" + testLinearKey,
-		"CONTEXT_DROP_LINEAR_PUBLIC_URL=" + coreURL,
-		"CONTEXT_DROP_LINEAR_CLIENT_ID=lin-e2e-cid",
-		"CONTEXT_DROP_LINEAR_CLIENT_SECRET=lin-e2e-csec",
-		"CONTEXT_DROP_LINEAR_WEBHOOK_SECRET=" + testLinearWebhook,
-		"CONTEXT_DROP_LINEAR_API_URL=" + fLinear.URL + "/graphql",
-		"CONTEXT_DROP_LINEAR_TOKEN_URL=" + fLinear.URL + "/oauth/token",
-		"CONTEXT_DROP_HOST_URL=" + coreURL,
-		"CONTEXT_DROP_HOST_SECRET=" + testHostSecret,
-	}, linearURL+"/healthz")
-
-	slackProc := startManagedProc(t, "context-drop-slack", bins.slack, []string{
-		"CONTEXT_DROP_SLACK_ADDR=" + slackAddr,
-		"CONTEXT_DROP_SLACK_DATABASE_URL=" + slackDB,
-		"CONTEXT_DROP_SLACK_TOKEN_KEY=" + testNewSlackKey,
-		"CONTEXT_DROP_LEGACY_TOKEN_KEY=" + testOldTokenKey,
-		"CONTEXT_DROP_SLACK_SECRET=" + testSlackSecret,
-		"CONTEXT_DROP_BASE_URL=" + coreURL,
-		"CONTEXT_DROP_HOST_URL=" + coreURL,
-		"CONTEXT_DROP_HOST_SECRET=" + testHostSecret,
-		"CONTEXT_DROP_SLACK_API_URL=" + fSlack.URL,
-	}, slackURL+"/healthz")
-
 	coreProc := startManagedProc(t, "context-drop-server", bins.server, []string{
 		"CONTEXT_DROP_ADDR=" + coreAddr,
 		"CONTEXT_DROP_BASE_URL=" + coreURL,
 		"CONTEXT_DROP_DATA_DIR=" + filepath.Join(dir, "data"),
 		"CONTEXT_DROP_ORG_STATE=" + coreDB,
 		"CONTEXT_DROP_ADMIN_TOKEN=" + testAdminToken,
-		"CONTEXT_DROP_TOKEN_KEY=" + testOldTokenKey,
+		"CONTEXT_DROP_TOKEN_KEY=" + testTokenKey,
 		"CONTEXT_DROP_HOST_SECRET=" + testHostSecret,
 		"CONTEXT_DROP_MODS_URL=" + modsURL,
 		"CONTEXT_DROP_MODS_SECRET=" + testModsSecret,
 		"CONTEXT_DROP_MODS_API=" + coreURL,
-		"CONTEXT_DROP_LINEAR_URL=" + linearURL,
-		"CONTEXT_DROP_LINEAR_SECRET=" + testLinearSecret,
-		"CONTEXT_DROP_SLACK_URL=" + slackURL,
-		"CONTEXT_DROP_SLACK_SECRET=" + testSlackSecret,
+		"CONTEXT_DROP_LINEAR_CLIENT_ID=lin-e2e-cid",
+		"CONTEXT_DROP_LINEAR_CLIENT_SECRET=lin-e2e-csec",
+		"CONTEXT_DROP_LINEAR_WEBHOOK_SECRET=" + testLinearWebhook,
+		"CONTEXT_DROP_LINEAR_API_URL=" + fLinear.URL + "/graphql",
+		"CONTEXT_DROP_LINEAR_TOKEN_URL=" + fLinear.URL + "/oauth/token",
 		"CONTEXT_DROP_SLACK_API_URL=" + fSlack.URL,
 		"CONTEXT_DROP_SLACK_CLIENT_ID=" + testSharedSlackID,
 		"CONTEXT_DROP_SLACK_CLIENT_SECRET=" + testSharedSlackCS,
@@ -426,22 +380,18 @@ func startStack(t *testing.T) *e2eStack {
 	}, coreURL+"/healthz")
 
 	return &e2eStack{
-		t:          t,
-		bins:       bins,
-		dir:        dir,
-		coreDB:     coreDB,
-		github:     gh,
-		slack:      fSlack,
-		linear:     fLinear,
-		worker:     fWorker,
-		coreURL:    coreURL,
-		modsURL:    modsURL,
-		linearURL:  linearURL,
-		slackURL:   slackURL,
-		modsProc:   modsProc,
-		linearProc: linearProc,
-		slackProc:  slackProc,
-		coreProc:   coreProc,
+		t:        t,
+		bins:     bins,
+		dir:      dir,
+		coreDB:   coreDB,
+		github:   gh,
+		slack:    fSlack,
+		linear:   fLinear,
+		worker:   fWorker,
+		coreURL:  coreURL,
+		modsURL:  modsURL,
+		modsProc: modsProc,
+		coreProc: coreProc,
 	}
 }
 

@@ -36,40 +36,7 @@ At https://linear.app/settings/api/applications, create an application:
 | Webhooks | on, URL `https://<your server>/v1/linear/events`, events: **Comments** |
 | Public | on, so other workspaces can install it |
 
-Linear can run bundled in `context-drop-server` (default for single-binary self-hosting) or as a standalone extension service (`context-drop-linear`) with its own database and token sealing key. Both modes use the same Callback URL and Webhook URL above.
-
-### Bundled in `context-drop-server` (default)
-
-Set `CONTEXT_DROP_LINEAR_CLIENT_ID`, `CONTEXT_DROP_LINEAR_CLIENT_SECRET`, and `CONTEXT_DROP_LINEAR_WEBHOOK_SECRET` (the app's webhook signing secret) on `context-drop-server`, with `CONTEXT_DROP_TOKEN_KEY`, and restart it. Access tokens last a day; the extension refreshes them in the background.
-
-### Standalone `context-drop-linear` service
-
-When running Linear as its own process, the Linear app credentials, database, and token sealing key move onto `context-drop-linear`, while `context-drop-server` only needs the service URL and shared secrets:
-
-On `context-drop-linear`:
-
-- `CONTEXT_DROP_LINEAR_CLIENT_ID`, `CONTEXT_DROP_LINEAR_CLIENT_SECRET`, `CONTEXT_DROP_LINEAR_WEBHOOK_SECRET` — the Linear OAuth app credentials and webhook signing secret (omit `CLIENT_ID` for API-key-only mode).
-- `CONTEXT_DROP_LINEAR_DB` — Postgres URL/DSN or SQLite file path for Linear's own database (default `.data/linear.db`).
-- `CONTEXT_DROP_LINEAR_TOKEN_KEY` — seals Linear tokens and API-key webhook secrets at rest (default: `linear-token.key` beside the SQLite DB; required on Postgres).
-- `CONTEXT_DROP_LINEAR_SECRET` — shared HMAC secret verifying requests from `context-drop-server`.
-- `CONTEXT_DROP_LINEAR_PUBLIC_URL` — public base URL (`https://<your server>`) used for OAuth callbacks and webhooks.
-- `CONTEXT_DROP_HOST_URL` and `CONTEXT_DROP_HOST_SECRET` — core `context-drop-server` URL and Host API token signing secret for `deliver` and `approvals` callbacks.
-- `CONTEXT_DROP_CONSOLE_URL` — optional console origin if the console is on its own host.
-- `PORT` / `CONTEXT_DROP_LINEAR_ADDR` — listen address (default `:8082`).
-
-On `context-drop-server`:
-
-- `CONTEXT_DROP_LINEAR_URL` — URL of the `context-drop-linear` service.
-- `CONTEXT_DROP_LINEAR_SECRET` — matching HMAC secret.
-- `CONTEXT_DROP_HOST_SECRET` — matching Host API token signing secret.
-
-### Migrating existing orgs with no reconnect
-
-To move orgs already connected to bundled Linear onto standalone `context-drop-linear` without reconnecting workspaces or losing active 30-day issue routes:
-
-1. Start `context-drop-linear` with `CONTEXT_DROP_LINEAR_MIGRATE_FROM` pointing at the core database and `CONTEXT_DROP_LINEAR_LEGACY_TOKEN_KEY` set to the core server's `CONTEXT_DROP_TOKEN_KEY` (or run `context-drop-linear handover [--org ORG] [--purge]` explicitly). The service imports each org's install and active routes, decrypts secrets with the old key, and re-seals them under `CONTEXT_DROP_LINEAR_TOKEN_KEY`.
-2. Switch `context-drop-server` to `CONTEXT_DROP_LINEAR_URL` / `CONTEXT_DROP_LINEAR_SECRET`. Existing `/v1/linear/events` webhooks and `/v1/linear/oauth` callbacks keep working at the same URLs.
-3. Once verified, set `CONTEXT_DROP_LINEAR_MIGRATE_PURGE=true` (or run `context-drop-linear handover --purge`) to remove the migrated Linear rows from the core database.
+Set `CONTEXT_DROP_LINEAR_CLIENT_ID`, `CONTEXT_DROP_LINEAR_CLIENT_SECRET`, and `CONTEXT_DROP_LINEAR_WEBHOOK_SECRET` (the app's webhook signing secret) on the server, with `CONTEXT_DROP_TOKEN_KEY`, and restart it. Access tokens last a day; the extension refreshes them in the background.
 
 Approving the app always returns to the callback URL above, on the base URL. When the console has a host of its own (`CONTEXT_DROP_CONSOLE_URL`), an approval started there is passed on to the console to finish, so the app needs no second callback.
 

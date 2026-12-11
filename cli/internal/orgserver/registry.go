@@ -242,9 +242,8 @@ func (s *Server) newRemoteBinding(url, extSecret string, m extensions.Manifest, 
 	})
 }
 
-// RegisterRemoteExtension registers a server-wide remote extension service (such as standalone
-// context-drop-linear) in the extension registry. Call before Register so its legacy/webhook routes
-// are mounted on the server mux and PublicHandler.
+// RegisterRemoteExtension registers a server-wide remote extension service in the extension
+// registry. Call before Register so its webhooks are available on the server mux and PublicHandler.
 func (s *Server) RegisterRemoteExtension(url, extSecret string, m extensions.Manifest, approvedNeeds []extensions.Need) error {
 	if strings.TrimSpace(extSecret) == "" {
 		return errors.New("remote extension requires a signing secret")
@@ -267,7 +266,6 @@ func (s *Server) registerExtensions(mux *http.ServeMux) {
 			s.log.Error("extension manifest invalid", "extension", e.Name(), "err", err)
 		}
 	}
-	s.registerRemoteLinearCompatRoutes(mux)
 	// Load persisted org-scoped remote extensions into the registry.
 	if stored, err := s.store.AllOrgExtensions(); err != nil {
 		s.log.Warn("load org extensions", "err", err)
@@ -729,49 +727,6 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// registerRemoteLinearCompatRoutes preserves Linear's existing OAuth callback (/v1/linear/oauth),
-// webhook (/v1/linear/events), and legacy CLI/tool HTTP routes when Linear runs as a server-wide
-// standalone remote service instead of bundled in-process.
-func (s *Server) registerRemoteLinearCompatRoutes(mux *http.ServeMux) {
-	b, ok := s.registry().Get("", "linear")
-	if !ok || !b.Remote() {
-		return
-	}
-	mux.HandleFunc("POST /v1/linear/events", func(w http.ResponseWriter, r *http.Request) {
-		if !b.ForwardWebhook(w, r, "", "/events") {
-			http.NotFound(w, r)
-		}
-	})
-	mux.HandleFunc("GET /v1/linear/oauth", func(w http.ResponseWriter, r *http.Request) {
-		if s.handOff(w, r) {
-			return
-		}
-		if !b.ForwardWebhook(w, r, "", "/oauth") {
-			http.NotFound(w, r)
-		}
-	})
-	legacyMethods := map[string]string{
-		"POST /v1/{org}/linear/install":       "install",
-		"POST /v1/{org}/linear/uninstall":     "uninstall",
-		"POST /v1/{org}/linear/status":        "status",
-		"POST /v1/{org}/linear/read":          "read",
-		"POST /v1/{org}/linear/api":           "api",
-		"POST /v1/{org}/linear/issues":        "issues",
-		"POST /v1/{org}/linear/issue":         "issue",
-		"POST /v1/{org}/linear/issues/create": "create_issue",
-		"POST /v1/{org}/linear/issues/update": "update_issue",
-		"POST /v1/{org}/linear/teams":         "teams",
-	}
-	for pattern, method := range legacyMethods {
-		m := method
-		mux.HandleFunc(pattern, s.authed(func(w http.ResponseWriter, r *http.Request, c caller) {
-			if !b.CallMethod(w, r, c.ext(), m) {
-				http.NotFound(w, r)
-			}
-		}))
-	}
 }
 
 // handleExtOAuthCallback forwards a console-initiated OAuth redirect for a remote extension to HandOff.

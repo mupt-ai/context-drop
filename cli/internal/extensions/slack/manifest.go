@@ -8,7 +8,7 @@ import (
 
 // Manifest implements extensions.Manifested and declares the complete Slack extension contract
 // (targets, features, tools, capabilities, webhooks, declarative CLI commands, summary/connect
-// descriptors, and Host API needs) shared by in-process LocalBinding and standalone HTTP service modes.
+// descriptors, and Host API needs).
 func (e *Ext) Manifest() extensions.Manifest { return ExtensionManifest() }
 
 // ExtensionManifest returns the static Manifest for the Slack extension.
@@ -106,7 +106,7 @@ func ExtensionManifest() extensions.Manifest {
 				Path:        "/v1/slack/events",
 				Methods:     []string{"POST"},
 				Public:      true,
-				Description: "Shared Slack app Events API webhook (retiring; stays on legacy in-core path)",
+				Description: "Shared Slack app Events API webhook (retiring)",
 			},
 			{
 				Path:        "/v1/slack/events/{org}",

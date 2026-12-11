@@ -53,20 +53,10 @@ type Ext struct {
 	// reason, is logged; zero means once a minute.
 	HeardEvery time.Duration
 
-	// Store, Sealer, PublicURL, and Logger allow running Ext with its own database and token
-	// sealing key (standalone service or dedicated-DB in-process). When nil during Register,
-	// they fall back to adapting the core extensions.Host.
-	Store      Store
-	Sealer     Sealer
-	PublicURL  string
-	Logger     *slog.Logger
-	UseV2State bool
-
-	shost  SlackHost
-	store  Store
-	sealer Sealer
-	heard  tally
-	// ready is set once Init/Register has loaded the extension's state.
+	host  extensions.Host
+	shost SlackHost
+	heard tally
+	// ready is set once Register has loaded the extension's state.
 	ready bool
 
 	cacheMu sync.Mutex
@@ -136,9 +126,6 @@ func IsTarget(t string) bool {
 }
 
 func (e *Ext) publicURL() string {
-	if e.PublicURL != "" {
-		return strings.TrimRight(e.PublicURL, "/")
-	}
 	if e.shost != nil {
 		return strings.TrimRight(e.shost.PublicURL(), "/")
 	}
@@ -146,9 +133,6 @@ func (e *Ext) publicURL() string {
 }
 
 func (e *Ext) log() *slog.Logger {
-	if e.Logger != nil {
-		return e.Logger
-	}
 	if e.shost != nil {
 		if l := e.shost.Log(); l != nil {
 			return l
@@ -158,58 +142,27 @@ func (e *Ext) log() *slog.Logger {
 }
 
 func (e *Ext) seal(plain string) (string, error) {
-	if e.sealer == nil {
+	if e.host == nil {
 		return "", errors.New("no token key is configured")
 	}
-	return e.sealer.Seal(plain)
+	return e.host.Seal(plain)
 }
 
 func (e *Ext) unseal(sealed string) (string, error) {
-	if e.sealer == nil {
+	if e.host == nil {
 		return "", errors.New("no token key is configured")
 	}
-	return e.sealer.Unseal(sealed)
+	return e.host.Unseal(sealed)
 }
 
 func (e *Ext) redirect() string {
 	return e.publicURL() + "/v1/slack/oauth"
 }
 
-// Init wires Ext against a narrowed SlackHost (such as HTTPHost for standalone mode) using its
-// configured Store and Sealer, and indexes existing workspace/bot claims.
-func (e *Ext) Init(sh SlackHost) error {
-	if sh == nil {
-		return errors.New("nil SlackHost")
-	}
-	if e.Store == nil {
-		return errors.New("slack.Ext requires Store in Init")
-	}
-	if e.Sealer == nil {
-		return errors.New("slack.Ext requires Sealer in Init")
-	}
-	e.shost = sh
-	e.store = e.Store
-	e.sealer = e.Sealer
-	if err := e.index(); err != nil {
-		return err
-	}
-	e.ready = true
-	return nil
-}
-
 // Register implements extensions.Extension for bundled in-process operation.
 func (e *Ext) Register(mux *http.ServeMux, h extensions.Host) error {
+	e.host = h
 	e.shost = newInProcessHost(h)
-	if e.Store != nil {
-		e.store = e.Store
-	} else {
-		e.store = hostStore{h}
-	}
-	if e.Sealer != nil {
-		e.sealer = e.Sealer
-	} else {
-		e.sealer = hostSealer{h}
-	}
 	if err := e.index(); err != nil {
 		return err
 	}
@@ -262,7 +215,7 @@ func (e *Ext) remember(org, kind, key, value string) {
 }
 
 // seenEvent reports whether an event was handled already, by any server, and marks it handled.
-func (e *Ext) seenEvent(id string) bool { return !e.store.Once(id) }
+func (e *Ext) seenEvent(id string) bool { return !e.host.Once(Name, id) }
 
 // client is the org's Web API client.
 func (e *Ext) client(org string) (Client, Workspace, *pool.Error) {
@@ -299,26 +252,14 @@ func asPoolError(err error) *pool.Error {
 
 // state seals what an OAuth round trip is for ("install" a workspace, "connect" a person, or "bot"),
 // the org and machine (or appID) that asked, and when the request expires, so Slack hands it back
-// unchanged and unread. When UseV2State is set (standalone/dedicated-key mode), prefixes the state
-// with "v2:<org>:" so CutoverRouter can route callbacks without needing the extension's private key.
+// unchanged and unread.
 func (e *Ext) state(kind, org, machine string, exp time.Time) (string, error) {
-	sealed, err := sealState(e.sealer, exp, kind, org, machine)
-	if err != nil {
-		return "", err
-	}
-	if e.UseV2State {
-		return oauthStateV2Prefix + org + ":" + sealed, nil
-	}
-	return sealed, nil
+	return extensions.SealState(e.host, exp, kind, org, machine)
 }
 
 func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
-	hintOrg, inner, isV2 := parseOAuthStateHint(state)
-	f, ok := openState(e.sealer, inner, 3)
+	f, ok := extensions.OpenState(e.host, state, 3)
 	if !ok {
-		return "", "", "", false
-	}
-	if isV2 && f[1] != hintOrg {
 		return "", "", "", false
 	}
 	return f[0], f[1], f[2], true

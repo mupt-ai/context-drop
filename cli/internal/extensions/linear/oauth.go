@@ -23,7 +23,6 @@ import (
 const (
 	defaultRefreshInterval = time.Hour
 	defaultRefreshWindow   = 2 * time.Hour
-	connectStatePrefix     = "cdc_"
 )
 
 func (e *Ext) redirect(ctx context.Context) string {
@@ -67,23 +66,8 @@ func (e *Ext) checkState(state string) (org, machine string, ok bool) {
 // token for that workspace. An install an owner started in the dashboard goes on to the dashboard,
 // which finishes it there (FinishConnect).
 func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
-	if e.host != nil {
-		if e.host.HandOff(w, r) {
-			return
-		}
-	} else if strings.HasPrefix(r.URL.Query().Get("state"), connectStatePrefix) {
-		origin := strings.TrimRight(strings.TrimSpace(e.ConsoleURL), "/")
-		if origin == "" {
-			origin = e.publicURL(r.Context())
-		}
-		if origin != "" {
-			target := origin + "/connect/done"
-			if r.URL.RawQuery != "" {
-				target += "?" + r.URL.RawQuery
-			}
-			http.Redirect(w, r, target, http.StatusFound)
-			return
-		}
+	if e.host != nil && e.host.HandOff(w, r) {
+		return
 	}
 	fail := func(status int, msg string) {
 		extensions.Page(w, status, "Linear not connected", "<p>"+html.EscapeString(msg)+"</p>")
@@ -156,18 +140,16 @@ func (e *Ext) connect(r *http.Request, org, by, code string) (Workspace, error) 
 		return Workspace{}, err
 	}
 	old, hadOld := e.install(org)
-	oldOwnStore := e.useOwnStore(org)
-	ownStore := e.useOwnStoreForNewInstall(org)
 
 	in := Install{Org: org, LinearOrg: who.OrgID, Name: who.OrgName, UserID: who.UserID, UserName: who.UserName, InstalledBy: by, InstalledAt: time.Now().UTC()}
-	if err := e.storeTokenFor(org, &in, tok, ownStore); err != nil {
+	if err := e.storeToken(&in, tok); err != nil {
 		return who, err
 	}
-	if err := e.saveInstall(in, ownStore); err != nil {
+	if err := e.saveInstall(in); err != nil {
 		return who, err
 	}
 	if hadOld {
-		e.deleteWebhook(ctx, old, oldOwnStore) // an earlier API key install's webhook would deliver twice
+		e.deleteWebhook(ctx, old) // an earlier API key install's webhook would deliver twice
 	}
 	e.log().Info("linear connected", "org", org, "workspace", who.OrgID, "by", by)
 	e.recordConnection(ctx, r, org, by, "Linear", who.OrgName, true)
@@ -236,22 +218,8 @@ func (e *Ext) Maintenance(ctx context.Context) error {
 		}
 	}
 
-	if e.Store != nil {
-		if err := e.Store.Each(func(org string, st state) error {
-			handleOrg(org, st)
-			return nil
-		}); err != nil {
-			errs = append(errs, err)
-		}
-		if err := e.Store.PruneOnce(ctx, time.Hour); err != nil {
-			errs = append(errs, err)
-		}
-	}
 	if e.host != nil {
 		if err := e.host.Each(Name, func(org string, raw json.RawMessage) error {
-			if seen[org] {
-				return nil
-			}
 			var st state
 			if err := json.Unmarshal(raw, &st); err != nil {
 				return err

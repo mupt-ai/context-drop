@@ -22,7 +22,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"contextdrop.dev/context-drop/internal/extensions"
-	"contextdrop.dev/context-drop/internal/extensions/slack"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 )
@@ -54,8 +53,6 @@ type Server struct {
 	ExtSecret string
 	// ExtHTTP is the HTTP client used to call remote extensions (defaults to a 30s timeout client).
 	ExtHTTP *http.Client
-	// slackHandover orchestrates per-org zero-interruption Slack cutover when wired via WireSlackCutover.
-	slackHandover *slack.HandoverCoordinator
 	// Model is the server's small language model, which names agents for their machines; nil leaves
 	// each machine to name its own.
 	Model *llm.Client
@@ -293,7 +290,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	}
 	s.registerTailnet(mux)
 	s.registerExtensions(mux)
-	s.registerSlackHandover(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

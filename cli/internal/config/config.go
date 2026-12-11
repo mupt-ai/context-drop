@@ -285,21 +285,17 @@ type ServerConfig struct {
 	GitHubSlug, GitHubAppClientID, GitHubAppClientSecret, GitHubPrivateKey string
 
 	// Linear OAuth app credentials; without a client ID, orgs connect Linear with an API key instead.
-	// When LinearURL is set, Linear runs as a standalone remote extension service (context-drop-linear).
 	LinearClientID      string
 	LinearClientSecret  string
 	LinearWebhookSecret string
-	LinearURL           string
-	LinearSecret        string
+	LinearAPIURL        string
+	LinearTokenURL      string
 	// HostSecret signs stateless cde_ Host API tokens for remote extensions (optional; derived from ModsSecret if unset).
 	HostSecret string
-	// Slack app credentials; without a client ID, Slack is off.
-	// When SlackURL is set, CutoverRouter fronts legacy Slack and standalone context-drop-slack.
+	// Slack app credentials; without a client ID, orgs make their own apps with `cdrop slack setup`.
 	SlackClientID      string
 	SlackClientSecret  string
 	SlackSigningSecret string
-	SlackURL           string
-	SlackSecret        string
 	SlackAPIURL        string
 	// OpenAIAPIKey gives the server a small model (internal/llm), such as for Slack's auto mode;
 	// LLMModel picks it.
@@ -412,14 +408,12 @@ func LoadServerConfig() (ServerConfig, error) {
 		LinearClientID:      strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_ID")),
 		LinearClientSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_CLIENT_SECRET")),
 		LinearWebhookSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_WEBHOOK_SECRET")),
-		LinearURL:           strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_URL")), "/"),
-		LinearSecret:        strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_SECRET")),
+		LinearAPIURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_API_URL")), "/"),
+		LinearTokenURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_LINEAR_TOKEN_URL")), "/"),
 		HostSecret:          strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET")),
 		SlackClientID:       strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_ID")),
 		SlackClientSecret:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_CLIENT_SECRET")),
 		SlackSigningSecret:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SIGNING_SECRET")),
-		SlackURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_URL")), "/"),
-		SlackSecret:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_SECRET")),
 		SlackAPIURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_SLACK_API_URL")), "/"),
 		OpenAIAPIKey:        strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		LLMModel:            strings.TrimSpace(os.Getenv("CONTEXT_DROP_LLM_MODEL")),

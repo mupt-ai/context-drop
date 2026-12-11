@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"contextdrop.dev/context-drop/internal/extensions"
 )
 
 // The server fetches a bot's picture from where Slack says it is, so it asks nowhere else: only Slack's
@@ -50,11 +52,11 @@ func TestABotsPictureIsFetchedOnlyFromSlack(t *testing.T) {
 	}
 }
 
-// identitySealer unseals a token as itself; botIcon asks nothing else.
-type identitySealer struct{}
+// identityHost unseals a token as itself; botIcon asks nothing else.
+type identityHost struct{ extensions.Host }
 
-func (identitySealer) Seal(s string) (string, error)   { return s, nil }
-func (identitySealer) Unseal(s string) (string, error) { return s, nil }
+func (identityHost) Seal(s string) (string, error)   { return s, nil }
+func (identityHost) Unseal(s string) (string, error) { return s, nil }
 
 // A new icon given while Slack is being asked for a bot's picture makes the answer old: it is shown that
 // once, and not kept, so the next load asks Slack again and gets the new one.
@@ -74,7 +76,7 @@ func TestABotsPictureAskedForAsItsIconChangesIsNotKept(t *testing.T) {
 		}
 	}))
 	defer api.Close()
-	e = &Ext{API: api.URL, sealer: identitySealer{}}
+	e = &Ext{API: api.URL, host: identityHost{}}
 	b := Bot{AppID: "A1", TokenSealed: "xoxb-own", BotUserID: "U0000BOT"}
 	if got := e.botIcon(context.Background(), "acme", b); got != "data:image/png;base64,b2xk" {
 		t.Fatalf("the picture Slack gave: %q", got)

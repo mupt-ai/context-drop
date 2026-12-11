@@ -559,7 +559,7 @@ func (e *Ext) createBot(ctx context.Context, c extensions.Caller, in BotsRequest
 		b.SigningSecretSealed, err = e.seal(app.SigningSecret)
 	}
 	if err == nil {
-		err = e.store.Claim(appKey, app.ID, c.Org)
+		err = e.host.Claim(appKey, app.ID, c.Org)
 	}
 	if err == nil {
 		err = e.update(c.Org, func(st *state) error { st.Bots = append(st.Bots, b); return nil })
@@ -804,7 +804,7 @@ func (e *Ext) forgetBot(org, appID string) error {
 		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == appID })
 		return nil
 	})
-	_ = e.store.Release(appKey, appID, org)
+	_ = e.host.Release(appKey, appID, org)
 	return err
 }
 
@@ -1036,7 +1036,7 @@ func (e *Ext) botRouted(org, app, channel, ts string) bool {
 
 func (e *Ext) handleBotEvents(w http.ResponseWriter, r *http.Request) {
 	appID := r.PathValue("app")
-	org, ok, err := e.store.Owner(appKey, appID)
+	org, ok, err := e.host.Owner(appKey, appID)
 	if err != nil || !ok {
 		extensions.WriteError(w, http.StatusNotFound, "not_found", "no such bot")
 		return
