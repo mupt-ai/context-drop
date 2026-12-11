@@ -16,7 +16,7 @@ import (
 
 // codexProvider treats a Codex thread as live while a Codex process holds its
 // writer lock (~/.codex/thread-writer-locks/<thread>.lock) and delivers
-// messages by steering the turn it is running (codex_steer.go), or with
+// messages by steering the turn it is running (harness_codex_steer.go), or with
 // `codex queue`, which the thread picks up once it is idle.
 type codexProvider struct{}
 
