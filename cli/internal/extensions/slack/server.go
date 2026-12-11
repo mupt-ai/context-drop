@@ -1038,6 +1038,14 @@ type event struct {
 	Files []file `json:"files"`
 	// UserTeam is the workspace of the person who said it, when Slack says.
 	UserTeam string `json:"user_team"`
+	// Edited says a person edited the message, and when.
+	Edited *edit `json:"edited"`
+	// Message and PreviousMessage are a message as it is and as it was, in the event that says it changed
+	// (see edits.go).
+	Message         *event `json:"message"`
+	PreviousMessage *event `json:"previous_message"`
+	// was is what an edited message said before the edit (see revised).
+	was string
 	// given are the files its agent is given with it (see give).
 	given []string
 }
@@ -1146,7 +1154,13 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 //
 // An org with a front agent (a persistent agent) has someone to take what people say to the app itself:
 // a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
+//
+// A message a person edited goes again, as an edit, to the agents it went to (see edits.go).
 func (e *Ext) deliver(ctx context.Context, from, team string, shared bool, ev event) {
+	if ev.Type == "message" && ev.Subtype == changed {
+		e.deliverEdit(ctx, from, team, shared, ev)
+		return
+	}
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
 		return
 	}

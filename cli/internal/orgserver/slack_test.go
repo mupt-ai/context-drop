@@ -264,7 +264,8 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = map[string]any{"channel": map[string]any{"id": "D0000ALX"}}
 	case "conversations.info":
 		member := r.Header.Get("Authorization") != "Bearer xoxb-secret" && slices.Contains(invited, fmt.Sprint(args["channel"]))
-		out = map[string]any{"channel": map[string]any{"id": args["channel"], "is_member": member}}
+		// A conversation named as a group DM is one.
+		out = map[string]any{"channel": map[string]any{"id": args["channel"], "is_member": member, "is_mpim": strings.HasPrefix(fmt.Sprint(args["channel"]), "G0000MP")}}
 	case "chat.postMessage":
 		out = map[string]any{"channel": args["channel"], "ts": ts}
 	case "conversations.replies", "conversations.history":
