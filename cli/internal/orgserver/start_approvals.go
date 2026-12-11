@@ -206,8 +206,9 @@ func (s *Store) claimStart(code, userID, serverID string) (run *pendingStartRun,
 		}
 		if stored.Run == nil {
 			res, err := tx.Exec(`UPDATE approvals SET approved_by = ?, expires = ?
-				WHERE code_hash = ? AND action = ? AND approved_by = '' AND denied_by = '' AND expires > ?`,
-				userID, time.Now().Add(approvalTTL).UnixMilli(), codeHash, actAgentStart, now)
+				WHERE code_hash = ? AND action = ? AND approved_by = '' AND denied_by = '' AND expires > ?
+				AND EXISTS (SELECT 1 FROM machine_owners o WHERE o.org = approvals.org AND o.machine = approvals.subject AND o.user_id = ?)`,
+				userID, time.Now().Add(approvalTTL).UnixMilli(), codeHash, actAgentStart, now, userID)
 			if err != nil {
 				return err
 			}
@@ -220,8 +221,12 @@ func (s *Store) claimStart(code, userID, serverID string) (run *pendingStartRun,
 		res, err := tx.Exec(`UPDATE approvals SET approved_by = ?, detail = '', expires = ?
 			WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by = '' AND denied_by = ''
 			AND EXISTS (SELECT 1 FROM approvals a WHERE a.code_hash = ? AND a.org = ? AND a.action = ? AND a.approved_by = '' AND a.denied_by = '' AND a.expires > ?
-				AND EXISTS (SELECT 1 FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = ?))`,
-			startClaimedPrefix+serverID+":"+userID, time.Now().Add(claimTTL).UnixMilli(), org, asker, actAgentStart, subject, binding, codeHash, org, actAgentStart, now, userID)
+				AND EXISTS (SELECT 1 FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = ?))
+			AND NOT EXISTS (SELECT 1 FROM approvals b WHERE b.org = ? AND b.machine = ? AND b.action = ? AND b.subject = ? AND b.binding = ? AND b.approved_by != '' AND b.denied_by = '' AND b.expires > ?)`,
+			startClaimedPrefix+serverID+":"+userID, time.Now().Add(claimTTL).UnixMilli(),
+			org, asker, actAgentStart, subject, binding,
+			codeHash, org, actAgentStart, now, userID,
+			org, asker, actAgentStart, subject, binding, now)
 		if err != nil {
 			return err
 		}
@@ -508,13 +513,11 @@ func (s *Server) launchApprovedStart(base context.Context, release func(), org, 
 	}()
 }
 
-// notifyStartDeniedAsync tells the requesting persistent agent that the machine's owner turned down the start.
-func (s *Server) notifyStartDeniedAsync(org, approverName string, run *pendingStartRun) {
+// launchStartDenied runs an already-reserved background goroutine that tells the requesting persistent
+// agent the machine's owner turned down the start.
+func (s *Server) launchStartDenied(base context.Context, release func(), org, approverName string, run *pendingStartRun) {
 	if run == nil {
-		return
-	}
-	base, release, ok := s.acquireBG()
-	if !ok {
+		release()
 		return
 	}
 	go func() {
@@ -529,7 +532,7 @@ func (s *Server) notifyStartDeniedAsync(org, approverName string, run *pendingSt
 // notifyStartAgent delivers an approval outcome message to the persistent agent that requested the start,
 // keeping the original requester bound to the turn so approving one start does not escalate privileges.
 func (s *Server) notifyStartAgent(base context.Context, org, agentID, requester, approverName, text string) {
-	ctx, cancel := context.WithTimeout(base, 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(base), 10*time.Second)
 	defer cancel()
 	_, machine, session, err := s.resolveAgent(org, agentID)
 	if err != nil {

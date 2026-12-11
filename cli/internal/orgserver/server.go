@@ -161,12 +161,13 @@ func (s *Server) Run(ctx context.Context) {
 	// Run returns once its extensions and background tasks have stopped what they were doing.
 	var background sync.WaitGroup
 	defer background.Wait()
-	defer func() {
+	stopBG := func() {
 		s.mu.Lock()
 		s.bgStopping = true
 		s.mu.Unlock()
 		s.bgWG.Wait()
-	}()
+	}
+	defer stopBG()
 	for _, e := range s.Extensions {
 		if b, ok := e.(extension.Background); ok {
 			background.Go(func() { b.Run(ctx) })
@@ -184,6 +185,7 @@ func (s *Server) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			stopBG()
 			if err := s.store.Stopped(s.ID); err != nil {
 				s.log.Warn("presence", "err", err)
 			}

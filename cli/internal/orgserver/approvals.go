@@ -383,6 +383,12 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 		event = evChangeApproved
 		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID, s.ID)
 	case req.Action == actAgentStart:
+		var ok bool
+		bgBase, bgRelease, ok = s.acquireBG()
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try again in a moment")
+			return
+		}
 		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
 		startRun, err = s.store.denyStartRun(in.Code, c.user.ID)
 	case in.Approve:
@@ -402,12 +408,12 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 	}
 	s.record(r, req.Org, Event{Event: event, Actor: c.user.Name, Target: req.Machine, Detail: detail})
 	if startRun != nil {
+		rel := bgRelease
+		bgRelease = nil
 		if in.Approve {
-			rel := bgRelease
-			bgRelease = nil
 			s.launchApprovedStart(bgBase, rel, req.Org, req.Machine, c.user.ID, c.user.Name, startCh, startRun)
 		} else {
-			s.notifyStartDeniedAsync(req.Org, c.user.Name, startRun)
+			s.launchStartDenied(bgBase, rel, req.Org, c.user.Name, startRun)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
