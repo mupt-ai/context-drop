@@ -26,7 +26,7 @@ cdrop deploy stuck.ts        # live for the org at once
 cdrop stuck --machine devbox # call it like any command
 ```
 
-Three reference mods are in [`cli/internal/modsserver/examples/`](https://github.com/mupt-ai/context-drop/tree/main/cli/internal/modsserver/examples): `stuck`, `lock` (an org-wide lock on a path), and `remindme` (an agent is messaged when another one says it is done).
+Three reference mods are in [`cli/internal/modsserver/examples/`](https://github.com/mupt-ai/context-drop/tree/main/cli/internal/modsserver/examples): `stuck`, `lock` (an org-wide lock on a path), and `remindme` (an agent is messaged when another one says it is done, or keeps a short note to itself; each expires by itself, after 7 days unless it says otherwise).
 
 ## Writing one
 
