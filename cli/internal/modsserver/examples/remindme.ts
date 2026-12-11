@@ -1,0 +1,123 @@
+// cdrop remindme: be messaged when another agent's work is done.
+//   cdrop remindme --to devbox/cc-1a2b3c4d --about "the parser rewrite"   (adds one; you are messaged when it is done)
+//   cdrop remindme --done --note "merged as #42"   (the watched agent closes every reminder on it)
+//   cdrop remindme --done --id r3                  (closes one)
+//   cdrop remindme --cancel --id r3                (drops one and messages no one)
+//   cdrop remindme [--to ID] [--notify ID]         (open reminders, with each watched agent's status)
+//   cdrop remindme --nudge                         (asks idle watched agents to close theirs; reports ended ones)
+import { mod, z } from "@contextdrop/mod"
+import type { ContextDrop } from "@contextdrop/mod"
+
+type Reminder = { id: string; to: string; notify: string; about: string; by: string; at: string }
+type Book = { next: number; open: Record<string, Reminder> }
+type Agent = Record<string, unknown>
+
+// Every reminder sits in one value, so a change is one compare-and-swap.
+async function update<T>(cd: ContextDrop, change: (book: Book) => T): Promise<T> {
+  for (;;) {
+    const before = ((await cd.kv.get("book")) ?? undefined) as Book | undefined
+    const book: Book = before ? structuredClone(before) : { next: 1, open: {} }
+    const out = change(book)
+    if (await cd.kv.cas("book", before, book)) return out
+  }
+}
+
+// An agent by its full ID, or by a session ID or name that only one agent has.
+function find(agents: Agent[], ref: string): string {
+  const exact = agents.find((a) => a.id === ref)
+  if (exact) return ref
+  const matches = agents.filter((a) => String(a.id).endsWith(`/${ref}`) || a.name === ref)
+  if (matches.length === 1) return String(matches[0].id)
+  if (matches.length === 0) throw new Error(`no live agent ${ref}`)
+  throw new Error(`${ref} could be ${matches.map((a) => a.id).join(" or ")}; give the full ID`)
+}
+
+const closeHint = `run \`cdrop remindme --done --note "<what came of it>"\` (or the remindme tool with done: true)`
+
+export default mod({
+  name: "remindme",
+  description:
+    "Be messaged when another agent finishes something: add a reminder on it (to, about), and when it says done the agent to notify is messaged with its note. With no about, lists open reminders and whether each watched agent is working, idle or gone; nudge asks idle ones to close theirs",
+  input: z.object({
+    to: z.string().optional().describe("the agent to watch (its ID); filters the list without about"),
+    about: z.string().optional().describe("what you are waiting on; giving it adds a reminder"),
+    notify: z.string().optional().describe("the agent to message when it is done; you by default. Filters the list without about"),
+    done: z.boolean().default(false).describe("mark done and message whoever waits: the reminder with id, or else every one on to (you by default)"),
+    note: z.string().optional().describe("with done: the result, passed on in the message"),
+    id: z.string().optional().describe("one reminder, as the list shows it (r3)"),
+    cancel: z.boolean().default(false).describe("drop the reminder with id and message no one"),
+    nudge: z.boolean().default(false).describe("message idle watched agents to close their reminders, and tell whoever waits on an agent that has ended"),
+  }),
+  can: ["kv", "list", "send"],
+  async run({ to, about, notify, done, note, id, cancel, nudge }, cd) {
+    if ([done, cancel, nudge, about !== undefined].filter(Boolean).length > 1) {
+      throw new Error("pass one of about, done, cancel, or nudge")
+    }
+    const me = cd.caller.kind === "agent" ? cd.caller.agent : cd.caller.kind === "machine" ? cd.caller.machine : `mod ${cd.caller.mod}`
+    const agents = await cd.list()
+
+    if (about !== undefined) {
+      if (!to) throw new Error("say which agent to watch: to")
+      if (!notify && cd.caller.kind !== "agent") throw new Error("say which agent to message when it is done: notify")
+      const watched = find(agents, to)
+      const waiting = notify ? find(agents, notify) : me
+      const r = await update(cd, (book) => {
+        const r = { id: `r${book.next++}`, to: watched, notify: waiting, about, by: me, at: new Date().toISOString() }
+        book.open[r.id] = r
+        return r
+      })
+      await cd.send(watched, `${waiting} wants to know when you are done with: ${about}. When you are, ${closeHint}.`)
+      return `${r.id}: ${waiting} is messaged when ${watched} is done with: ${about}`
+    }
+
+    if (done || cancel) {
+      if (cancel && !id) throw new Error("say which reminder to cancel: id")
+      const on = id ? undefined : to ? find(agents, to) : me
+      const closed = await update(cd, (book) => {
+        const picked = id ? [book.open[id]].filter(Boolean) : Object.values(book.open).filter((r) => r.to === on)
+        if (picked.length === 0) throw new Error(id ? `no open reminder ${id}` : `no open reminders on ${on}`)
+        for (const r of picked) delete book.open[r.id]
+        return picked
+      })
+      if (cancel) return `cancelled ${id}`
+      const out: string[] = []
+      for (const r of closed) {
+        const by = me === r.to ? "" : ` (marked done by ${me})`
+        try {
+          await cd.send(r.notify, `Reminder ${r.id}: ${r.to} is done with: ${r.about}${by}.${note ? ` Note: ${note}` : ""}`)
+          out.push(`${r.id}: told ${r.notify}`)
+        } catch (e) {
+          out.push(`${r.id}: closed, but ${r.notify} could not be messaged: ${e instanceof Error ? e.message : e}`)
+        }
+      }
+      return out.join("\n")
+    }
+
+    const status = new Map(agents.map((a) => [String(a.id), String(a.status)]))
+    const book = ((await cd.kv.get("book")) ?? { next: 1, open: {} }) as Book
+    const open = Object.values(book.open)
+      .filter((r) => (!to || r.to === to || r.to.endsWith(`/${to}`)) && (!notify || r.notify === notify || r.notify.endsWith(`/${notify}`)))
+      .map((r) => ({ ...r, status: status.get(r.to) ?? "gone" }))
+
+    if (!nudge) return open.map(({ id, to, status, notify, about, at }) => ({ id, to, status, notify, about, since: at }))
+
+    const out: { id: string; to: string; status: string; did: string }[] = []
+    for (const r of open) {
+      let did = "nothing: it is not idle"
+      if (r.status === "idle") {
+        await cd.send(r.to, `${r.notify} is still waiting for you to finish: ${r.about}. If you have, ${closeHint}.`)
+        did = "asked it to close the reminder"
+      } else if (r.status === "gone") {
+        await update(cd, (book) => void delete book.open[r.id])
+        try {
+          await cd.send(r.notify, `Reminder ${r.id}: ${r.to} ended without saying it was done with: ${r.about}.`)
+          did = `closed and told ${r.notify}`
+        } catch {
+          did = `closed; ${r.notify} has ended too`
+        }
+      }
+      out.push({ id: r.id, to: r.to, status: r.status, did })
+    }
+    return out
+  },
+})
