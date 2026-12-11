@@ -20,7 +20,7 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 		OriginMachine: "agent-ops",
 		Org:           "acme",
 		Mod:           "standup",
-		Can:           map[string]bool{"list": true, "slack": true, "github:read": true},
+		Can:           map[string]bool{"list": true, "chat": true, "repo:read": true},
 		Depth:         2,
 	}
 
@@ -41,7 +41,7 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 		got.OriginMachine != want.OriginMachine || got.OriginHost != want.OriginHost {
 		t.Fatalf("verified grant = %+v, want %+v", got, want)
 	}
-	if len(got.Can) != len(want.Can) || !got.Can["list"] || !got.Can["slack"] || !got.Can["github:read"] || got.Can["github:write"] {
+	if len(got.Can) != len(want.Can) || !got.Can["list"] || !got.Can["chat"] || !got.Can["repo:read"] || got.Can["repo:write"] {
 		t.Fatalf("verified can = %v, want %v", got.Can, want.Can)
 	}
 
@@ -78,7 +78,7 @@ func TestSignedGrantRoundTripAndSecurityBoundaries(t *testing.T) {
 	if err := json.Unmarshal(rawPayload, &tampered); err != nil {
 		t.Fatal(err)
 	}
-	tampered["can"] = []string{"list", "github:write"}
+	tampered["can"] = []string{"list", "repo:write"}
 	tamperedRaw, _ := json.Marshal(tampered)
 	tamperedTok := "cdx_" + base64.RawURLEncoding.EncodeToString(tamperedRaw) + "." + sigEnc
 	if _, ok := VerifyGrant(secret, tamperedTok, now); ok {

@@ -68,8 +68,7 @@ An image a persistent agent is given becomes part of its conversation, which its
 
 Opening files takes `files:read`. The org's app asks for it, and so does every bot made now, when it is installed.
 
-A bot made before bots asked for it keeps working, but needs approving again in Slack before its agent can be given images. Any of these gives the link, and opening it once is enough:
-- `cdrop agent slack NAME`;
+A bot made before bots asked for it keeps working, but needs approving again in Slack before its agent can be given images. Either of these gives the link, and opening it once is enough:
 - **Approve in Slack** on the agent's Slack card, on its Messaging tab;
 - `cdrop slack bots install NAME`. `slack bots list` shows such a bot as one to approve again.
 
@@ -137,7 +136,7 @@ Earlier names still work and are left out of `--help`: `slack install` (now part
 
 Once the org has an owner, `setup` and `disconnect` wait for [an owner's approval](/cli#changes-an-owner-approves) in the browser. In the console (Connections), an owner can also set Slack up with the form there, disconnect the workspace, and install the org's app with one click when `setup` made it but the workspace doesn't have it yet (as `slack setup` does): Slack asks to approve it and sends them back to Connections.
 
-`send --wait` to a Slack target prints the first replies from people. Agents do not need it; their replies are pushed.
+Replies from people in a thread or DM arrive back at the sending agent as its next prompt.
 
 ## Mods
 
@@ -157,14 +156,14 @@ export default mod({
 ```
 
 - `cd.send("#channel" | "@person" | "slack:C/TS", text)` posts as the mod.
-- `cd.slack.read(target, { limit, oldest })` reads messages, oldest first.
-- `cd.slack.api(method, args)` calls a Web API method: `chat.*`, `conversations.*`, `reactions.*`, `pins.*`, `bookmarks.*`, `users.info`, `users.list`, `users.lookupByEmail`, `users.profile.get`, `team.info`, `files.info`, and `files.list`. Methods that administer the workspace or the app, and `chat.delete`, `conversations.kick`, `conversations.archive`, and `conversations.rename`, are refused.
+- `cd.ext("slack").call("read", { target, limit, oldest })` reads messages, oldest first.
+- `cd.ext("slack").call("api", { method, args })` calls a Web API method: `chat.*`, `conversations.*`, `reactions.*`, `pins.*`, `bookmarks.*`, `users.info`, `users.list`, `users.lookupByEmail`, `users.profile.get`, `team.info`, `files.info`, and `files.list`. Methods that administer the workspace or the app, and `chat.delete`, `conversations.kick`, `conversations.archive`, and `conversations.rename`, are refused.
 
 Mods cannot link or unlink people; only machines can change who reaches agents.
 
 ## The server's side
 
-A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, per-agent bots send theirs to `<base>/v1/slack/bots/events/<app>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. By default, Slack runs bundled in-process inside `context-drop-server` through the extension registry, and each org's app secrets and bot tokens are sealed with `CONTEXT_DROP_TOKEN_KEY` (a single server makes one on first start; see [the server guide](/server)).
+A server needs nothing for Slack beyond being reachable over HTTPS at `CONTEXT_DROP_BASE_URL`: each org's app sends its events to `<base>/v1/slack/events/<org>`, per-agent bots send theirs to `<base>/v1/slack/bots/events/<app>`, and installs and sign-ins return to `<base>/v1/slack/oauth`. Slack is compiled in-process into `context-drop-managed` (`cli/cmd/context-drop-managed`, or any custom server build blank-importing `contextdrop.dev/context-drop/extensions/slack`), and each org's app secrets and bot tokens are sealed with `CONTEXT_DROP_TOKEN_KEY` (a single server makes one on first start; see [the server guide](/server)). The pure `context-drop-server` binary compiles in no first-party extensions.
 
 A server [on a tailnet](/server#on-a-tailnet) with Funnel on opens only the public webhook routes declared in Slack's extension manifest: the events routes (`/v1/slack/events`, `/v1/slack/events/<org>`, `/v1/slack/bots/events/<app>`), bot approval redirect (`/v1/slack/bots/approve`), and the agents' pictures (`<base>/v1/slack/icons/…`, plus machines' photos at `<base>/v1/photos/machines/…`). Installs and `slack connect` sign-ins return to `/v1/slack/oauth` in the person's browser, so finish them on a device on the tailnet.
 
@@ -184,12 +183,12 @@ An org that runs `slack setup` moves to its own app; the shared app no longer de
 
 ## Agents' own bots
 
-An agent can have a Slack app of its own, with its own name and @handle, which people @mention, DM, and invite to channels. A [persistent agent](/persistent-agents) gets one when it is made, and `cdrop agent slack NAME` gives, finishes, renames, or removes it. `cdrop slack bots` is for the rest: a bot for an agent session on someone's machine, and archiving a bot or pointing it at another agent. The server makes it with the token `slack setup` gave it, so there is nothing else to set up; each new bot is installed with one click in Slack (Slack lets only its partners skip that).
+An agent can have a Slack app of its own, with its own name and @handle, which people @mention, DM, and invite to channels. Manage bots for persistent agents or machine sessions from the console's Messaging tab or with `cdrop slack bots`. The server makes each bot with the token `slack setup` gave it, so there is nothing else to set up; each new bot is installed with one click in Slack (Slack lets only its partners skip that).
 
 ```sh
 cdrop slack bots create Maya --agent laptop/cc-1b09be6d   # make it and open the install link
 cdrop slack bots create Maya --app A0456EFGH               # or use an app the org already has
-cdrop slack bots create --persistent ops                   # for a persistent agent, which `cdrop agent slack ops` does
+cdrop slack bots create --persistent ops                   # for a persistent agent
 cdrop slack bots list
 cdrop slack bots rename Maya Ada
 cdrop slack bots restart Ada --agent laptop/cc-9f20aa11   # point it at another session

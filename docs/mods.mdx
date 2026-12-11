@@ -38,9 +38,10 @@ Two reference mods are in [`cli/internal/modsserver/examples/`](https://github.c
 | `description` | One line, shown in `cdrop mods` and to agents. |
 | `input` | A schema built with `z` (below). The CLI turns flags into this input; agents see it as the tool's parameters. |
 | `can` | The capabilities it uses. Anything not listed fails. |
+| `requires` | Optional map of extension names to semver ranges (e.g. `{ slack: ">=1.0.0" }`) checked at deploy time. |
 | `run(input, cd)` | Does the work and returns the result: text prints as is, a list of objects as a table, anything else as JSON. |
 
-`z` covers `z.string()`, `z.number()`, `z.boolean()`, `z.enum([...])`, `z.array(x)`, `z.object({...})`, and `z.any()`, each with `.optional()`, `.default(v)`, and `.describe("...")`. A mod is one file; it cannot import anything but `@contextdrop/mod`.
+`z` covers `z.string()`, `z.number()`, `z.boolean()`, `z.enum([...])`, `z.array(x)`, `z.object({...})`, and `z.any()`, each with `.optional()`, `.default(v)`, and `.describe("...")`. A mod is one file; it can import `@contextdrop/mod` and extension type modules (`@contextdrop/ext/<name>`).
 
 ## What a mod can use
 
@@ -48,17 +49,13 @@ Two reference mods are in [`cli/internal/modsserver/examples/`](https://github.c
 
 | `cd.` | Does | Capability |
 |---|---|---|
-| `list(selector)`, `read(id, options)`, `send(target, text)` | The built-in endpoints, with the same inputs and outputs. A message a mod sends names the mod as its sender. | The same name |
+| `list(selector)`, `read(id, options)`, `send(target, text)` | The built-in endpoints, with the same inputs and outputs. `send` routes to any connected extension that owns `target` (for example `#channel`, `@person`, `slack:C/TS`, or `linear:ENG-123`) when its capability is in `can`. A message a mod sends names the mod as its sender. | `list`, `read`, `send`, or the target extension's capability |
 | `call(name, input)` | Call another mod (up to 4 deep) | `call` |
 | `kv.get(key)`, `kv.set(key, value)`, `kv.cas(key, expected, value)` | The mod's own key-value store (10 MB). `cas` writes only if the key still holds `expected` (`undefined` = absent), for locks and counters. Setting `null` deletes. | `kv` |
-| `ext(name).call(method, input)` | Call a method on any extension registered on the org server (`POST /v1/{org}/ext/{name}/{method}`). The extension supplies its own capabilities at deploy time. | Extension's capability |
-| `send("#channel" \| "@person" \| "slack:C/TS", text)`, `slack.read(target, options)`, `slack.api(method, args)` | Thin alias over `cd.ext("slack")` for the org's [Slack](/slack) workspace: post, read, and call allowed Web API methods with its bot token | `slack` |
-| `send("linear:ENG-123", text)`, `linear.read(issue, options)`, `linear.api(query, variables)` | Thin alias over `cd.ext("linear")` for the org's [Linear](/linear) workspace: comment on issues, read issues/comments, and run GraphQL queries | `linear` |
-| `github.list`, `readPr`, `readIssue`, `readFile`, `listRuns`, `readJobLog` | Thin alias over `cd.ext("github")` to read from connected GitHub repositories | `github:read` |
-| `github.issue`, `comment`, `closePr`, `deleteBranch`, `rebasePr`, `rerunFailedCi`, `squashMergePr` | Thin alias over `cd.ext("github")` for bounded GitHub writes with the org owner's source approval. Every calling Mod in a nested write needs this capability. A persistent caller's attached repositories further restrict its scope. See [GitHub](/github) for inputs and merge checks. | `github:write` |
+| `ext(name).call(method, input)` | Call a method on any extension registered on the org server (`POST /v1/{org}/ext/{name}/{method}`), such as `cd.ext("slack").call("read", { target })`, `cd.ext("linear").call("api", { query, variables })`, or `cd.ext("github").call("read_pr", { repo, pr })`. Each extension supplies its own capabilities at deploy time. | Extension's capability |
 | `caller` | Who called: `{kind: "agent", agent}`, `{kind: "machine", machine}`, or `{kind: "mod", mod}` | Always |
 
-Previously deployed Mods with `github` retain read access only. Use `github:read` when deploying their source again. Claim org ownership before deploying a Mod with `github:write`.
+See [Slack](/slack), [Linear](/linear), [GitHub](/github), and [Extensions](/extensions) for each extension's capabilities and methods. Claim org ownership before deploying a mod that requests an owner-gated capability (such as `github:write`).
 
 ## Managing mods
 

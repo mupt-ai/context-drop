@@ -13,8 +13,7 @@ import (
 )
 
 // CoreCapabilities are the built-in capabilities any org server supports.
-// Extension capabilities (such as slack, linear, github:read, github:write) are supplied by the
-// org server's extension registry at deploy time.
+// Extension capabilities are supplied by the org server's extension registry at deploy time.
 var CoreCapabilities = []string{"list", "read", "send", "call", "kv"}
 
 // Reserved are names no mod can take: `cdrop claude` and the rest start that agent, and a

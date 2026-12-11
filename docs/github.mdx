@@ -36,21 +36,21 @@ cdrop agent edit triage --allow github_issue,github_comment
 cdrop agent edit triage --deny github_comment
 ```
 
-| Tool | Mod method on `cd.github` | Arguments after `repo` |
+| Tool | Mod method (`cd.ext("github").call(method, args)`) | Arguments after `repo` |
 | --- | --- | --- |
 | `github_issue` | `issue` | `action` of `create` (title required), `update` (issue number and title or body), or `close` (issue number) |
 | `github_comment` | `comment` | `number` of the issue or PR, `body` |
-| `github_close_pr` | `closePr` | `pr` |
-| `github_delete_branch` | `deleteBranch` | `branch`. Refuses the default branch, main, master and either branch of an open PR |
-| `github_rebase_pr` | `rebasePr` | `pr`, optional `head_sha`. Requests a GitHub rebase pinned to the verified head. Read the PR again for the new SHA |
-| `github_rerun_failed_ci` | `rerunFailedCi` | Actions `run_id` |
-| `github_squash_merge_pr` | `squashMergePr` | `pr`, full `head_sha`, optional `subject` and `body` for the commit |
+| `github_close_pr` | `close_pr` | `pr` |
+| `github_delete_branch` | `delete_branch` | `branch`. Refuses the default branch, main, master and either branch of an open PR |
+| `github_rebase_pr` | `rebase_pr` | `pr`, optional `head_sha`. Requests a GitHub rebase pinned to the verified head. Read the PR again for the new SHA |
+| `github_rerun_failed_ci` | `rerun_failed_ci` | Actions `run_id` |
+| `github_squash_merge_pr` | `squash_merge_pr` | `pr`, full `head_sha`, optional `subject` and `body` for the commit |
 
 Squash requires an open, non-draft PR, complete passing head checks and commit statuses, resolved review threads and a clean GitHub merge state. The server checks the base branch's protection and active rulesets against results on the PR head, including the expected app for an app-bound context. Unavailable evidence, including a private PAT's Checks API refusal or a ruleset-required workflow whose identity cannot be verified on the head, blocks the merge. A neutral Cursor Bugbot run qualifies only when its unchanged-diff summary and a passing review of the same PR's immediately preceding, GitHub-verified pre-rebase head agree. GitHub checks the expected head SHA when it performs the merge. Review state, check results and open PR membership for branch deletion can change between the final check and the mutation. The repository's branch retention setting controls cleanup after a merge.
 
 ### Call GitHub from a Mod
 
-Declare `can: ["github:read"]` for `list`, `readPr`, `readIssue`, `readFile`, `listRuns` and `readJobLog`. Declare `github:write` for the write methods above. Declare both if needed. Each method takes the same input object as its tool.
+Declare `can: ["github:read"]` for `list`, `read_pr`, `read_issue`, `read_file`, `list_runs`, and `read_job_log`, calling them with `cd.ext("github").call(method, input)`. Declare `github:write` for the write methods above. Declare both if needed. Each method takes the same input object as its tool.
 
 An org owner approves the source of a write-capable Mod. Its methods can write even when the persistent agent's direct write chips are off. This lets a merge queue enforce its own caller and queue policy. The server enforces the originating persistent agent's current repository grant and the connected catalog on each call. A machine-initiated Mod can use the connected catalog. Each Mod in a nested write call needs `github:write`.
 
@@ -70,7 +70,7 @@ The App or PAT needs Issues write for issue changes and comments, Pull requests 
 
 ### Self-host a GitHub App
 
-Register an App with read access to repository **Contents**, **Issues**, **Pull requests**, **Checks** and **Actions**, and organization **Members** read access to verify an installing org owner. Enable **Request user authorization (OAuth) during installation**. Set the callback URL to `https://YOUR-SERVER/v1/github/oauth`. Webhook delivery is unnecessary.
+GitHub is compiled into `context-drop-managed` (`cli/cmd/context-drop-managed`, or any custom server build blank-importing `contextdrop.dev/context-drop/extensions/github`). Register an App with read access to repository **Contents**, **Issues**, **Pull requests**, **Checks** and **Actions**, and organization **Members** read access to verify an installing org owner. Enable **Request user authorization (OAuth) during installation**. Set the callback URL to `https://YOUR-SERVER/v1/github/oauth`. Webhook delivery is unnecessary.
 
 Provide the server's token-sealing key and these server environment variables:
 

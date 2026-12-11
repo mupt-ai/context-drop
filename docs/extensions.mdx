@@ -1,20 +1,131 @@
 ---
 title: "Extensions"
-description: "Connect an org to external tools and places people talk — bundled in-process or as remote HTTP services."
+description: "Add integrations to Context Drop either by compiling a Go package into your server build or by connecting a remote HTTP service."
 icon: "plug"
 ---
 
-Extensions connect a Context Drop org to external tools and the places its people already talk. Each extension registers through a **manifest** in the org server's extension registry, whether it is bundled in-process (Slack, Linear, GitHub) or runs as a separate HTTP service.
+Extensions connect a Context Drop org to external tools and places people talk. The core `cdrop` CLI and pure `context-drop-server` contain no Slack, Linear, or GitHub code and know no extension by name. Every extension — whether compiled in-process or hosted as a remote HTTP service — registers through the same **manifest** contract (`contextdrop.dev/context-drop/extension`) and flows through the same registry, send-target router, MCP tool catalog, mod capability check, Funnel allowlist, and declarative CLI command runner.
 
-| Bundled extension | Targets | Guide |
+The managed service build (`cli/cmd/context-drop-managed`, used by `cli/Dockerfile --target server` on `contextdrop.dev`) compiles the three first-party extensions in-process via blank imports:
+
+| First-party extension | Package | Targets | Guide |
+| --- | --- | --- | --- |
+| Slack | `cli/extensions/slack` | `#channel`, `@person`, `slack:CHANNEL/TS` | [Slack](/slack) |
+| Linear | `cli/extensions/linear` | `linear:ENG-123` | [Linear](/linear) |
+| GitHub | `cli/extensions/github` | Repository-scoped tools and mod capabilities | [GitHub](/github) |
+
+There are two ways to add an extension to a Context Drop server:
+
+1. **Compiled-in Go package** (one file + one blank import in your server `main.go`, like `database/sql` drivers). Best for deep in-process integrations that share the org server's database and low-latency hooks.
+2. **Remote HTTP service** (`cdrop extension add <url>`). Best for third-party or org-specific integrations in any language without rebuilding the server.
+
+---
+
+## Option 1: Compiled-in Go package (blank import)
+
+Import the public contract package `contextdrop.dev/context-drop/extension` and register a factory in `init()`. A complete working one-file extension lives in [`cli/extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/cli/extensions/example/example.go):
+
+```go
+package example
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"contextdrop.dev/context-drop/extension"
+)
+
+func init() {
+	extension.Register("example", func(_ context.Context, _ extension.BuildContext) (extension.Extension, error) {
+		return &Ext{}, nil
+	})
+}
+
+type Ext struct{ host extension.Host }
+
+func (e *Ext) Name() string            { return "example" }
+func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, "example:") }
+func (e *Ext) Register(_ *http.ServeMux, h extension.Host) error {
+	e.host = h
+	return nil
+}
+
+func (e *Ext) Manifest() extension.Manifest {
+	return extension.Manifest{
+		Name:    "example",
+		Version: "1.0.0",
+		Title:   "Example",
+		Targets: []extension.TargetSpec{{Prefix: "example:", Example: "example:alerts"}},
+		Tools: []extension.ToolSpec{{
+			Name:        "example_last",
+			Description: "Return the last message sent to an example: target.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
+			Method:      "last",
+			Capability:  "example",
+			Audience:    []extension.ToolAudience{extension.AudienceAgents, extension.AudiencePersistent},
+		}},
+		Capabilities: []extension.CapabilitySpec{{Name: "example"}},
+		Commands: []extension.CommandSpec{{
+			Name:  "ping",
+			Short: "Echo text through the example extension",
+			Flags: []extension.FlagSpec{{Name: "text", Type: "string", Default: "hello"}},
+		}},
+	}
+}
+```
+
+Then blank-import your package in a server `main.go` (just like `cli/cmd/context-drop-managed/main.go`):
+
+```go
+package main
+
+import (
+	_ "contextdrop.dev/context-drop/extensions/example"
+
+	"contextdrop.dev/context-drop/internal/servermain"
+)
+
+func main() {
+	servermain.Main()
+}
+```
+
+At startup, `servermain` calls `extension.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
+
+### Feature to Go interface mapping
+
+Each optional interface in `contextdrop.dev/context-drop/extension` maps to a manifest `Feature`:
+
+| Feature | Go interface | Purpose |
 | --- | --- | --- |
-| Slack | `#channel`, `@person`, `slack:CHANNEL/TS` | [Slack](/slack) |
-| Linear | `linear:ENG-123` | [Linear](/linear) |
-| GitHub | Repository-scoped tools and mod capabilities | [GitHub](/github) |
+| `send` | `Extension.Send` / `Owns` | Post messages to extension-owned send targets |
+| `tools` | `ToolHandler` / `Manifest.Tools` | Named tools for coding and persistent agents |
+| `capabilities` | `Capable`, `MethodHandler` | Mod capabilities and `POST /v1/{org}/ext/{name}/{method}` |
+| `connect` | `Connecter` | One-click OAuth connection from the console |
+| `item_connect` | `ItemConnecter` | Per-item OAuth connection (e.g. persistent agent model) |
+| `form` | `Former` | Setup form submitted from the console |
+| `summary` | `Summarizer` | Connection status shown on the console Connections page |
+| `disconnect` | `Disconnecter` | Disconnect an org from the console or on org deletion |
+| `webhooks` | `Publisher` / `Manifest.Webhooks` | Inbound webhooks (`public: true` allowed on Funnel) |
+| `background` | `Background` | Long-running background loop |
+| `source` | `Source` | Persistent-agent bots/apps and named places |
+| `front` | `Fronter` | Front-agent routing for org app messages |
+| `address` | `Addresser` | Resolve extension-owned agent addresses |
+| `overhear` | `Overhearer` | Channel listeners for unaddressed messages |
+| `limit` | `Limiter` | Constrain which channels/users machines may reach |
+| `attachments` | `Attacher` | Fetch message attachments for agents |
+| `watch` | `Watcher` | Receive delivery/read receipts for watched messages |
+| `icons` | `Iconer` | Update org app icons from the console |
+| `agent_icons` | `AgentIconer` | Update a single persistent agent's app icon |
+| `commands` | `CommandHandler` / `Manifest.Commands` | Declarative server-executed CLI commands |
 
-Self-hosted servers bundle the first-party extensions in-process by default so a single binary keeps working with zero extra services. Both bundled and remote extensions flow through the exact same registry, tool catalog, mod capability check, Funnel allowlist, and call path.
+---
 
-## Installing and managing remote extensions
+## Option 2: Remote HTTP service (`cdrop extension add`)
+
+Run an extension as an independent HTTP service and attach it to any org — without touching or rebuilding the Context Drop server:
 
 ```bash
 cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
@@ -30,9 +141,80 @@ When you run `cdrop extension add <url>`:
 
 Tools and `send` targets declared by an extension appear to coding agents (`cdrop mcp`) and persistent agents **only while the org is connected** (`summary.connected == true`). Running sessions pick up connect, disconnect, add, and remove changes automatically within a minute.
 
+### Go SDK (`contextdrop.dev/context-drop/extension/sdk`)
+
+```go
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+
+	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/extension/sdk"
+)
+
+ext, err := sdk.New(extension.Manifest{
+	Name:       "pagerduty",
+	APIVersion: extension.ManifestAPIVersion,
+	Version:    "1.0.0",
+	Title:      "PagerDuty",
+	Targets:    []extension.TargetSpec{{Prefix: "pd:", Example: "pd:INC-1"}},
+	Features:   []extension.Feature{extension.FeatureSend, extension.FeatureTools, extension.FeatureSummary, extension.FeatureWebhooks},
+	Tools:      []extension.ToolSpec{{Name: "pd_incidents", Description: "List open incidents", Method: "incidents", Safe: true}},
+	Webhooks:   []extension.WebhookSpec{{Path: "/events", Public: true}},
+	Needs:      []extension.Need{extension.NeedDeliver, extension.NeedState},
+}, sdk.WithSecret(os.Getenv("EXT_SECRET")))
+
+ext.OnSummary(func(ctx *sdk.Context, org string) (extension.Summary, error) {
+	return extension.Summary{Title: "PagerDuty", Connected: true}, nil
+}).OnSend(func(ctx *sdk.Context, req extension.RemoteSendRequest) (extension.SendResult, *extension.Error) {
+	return extension.SendResult{ID: req.Target, Via: "pagerduty"}, nil
+}).OnCall("incidents", func(ctx *sdk.Context, c extension.Caller, in json.RawMessage) (any, error) {
+	return []map[string]string{{"id": "INC-1", "title": "Elevated latency"}}, nil
+}).OnWebhook("/events", func(ctx *sdk.Context, req extension.RemoteWebhookRequest) (extension.RemoteWebhookResponse, error) {
+	_ = ctx.Host.Deliver(ctx, req.Org, "laptop/cc-1a2b3c4d", "Incident acknowledged", "PagerDuty")
+	return extension.RemoteWebhookResponse{Status: http.StatusOK}, nil
+})
+
+http.ListenAndServe(":9090", ext)
+```
+
+### TypeScript SDK (`sdk/extensions-ts`)
+
+Zero external dependencies — works on Deno, Bun, Node 20+, and Cloudflare Workers:
+
+```ts
+import { defineExtension } from "./sdk/extensions-ts/mod.ts"
+
+const ext = defineExtension({
+  name: "pagerduty",
+  api_version: "v1",
+  version: "1.0.0",
+  title: "PagerDuty",
+  targets: [{ prefix: "pd:", example: "pd:INC-1" }],
+  features: ["send", "tools", "capabilities", "summary", "webhooks"],
+  capabilities: [{ name: "pagerduty", methods: ["incidents"] }],
+  tools: [{ name: "pd_incidents", description: "List open incidents", method: "incidents", safe: true }],
+  webhooks: [{ path: "/events", public: true }],
+  needs: ["deliver"],
+  mod_types: `export type Incident = { id: string; title: string }`,
+})
+  .onSummary((_ctx, _org) => ({ title: "PagerDuty", connected: true }))
+  .onSend((_ctx, req) => ({ id: req.target, via: "pagerduty" }))
+  .onCall("incidents", () => [{ id: "INC-1", title: "Elevated latency" }])
+  .onWebhook("/events", async (ctx) => {
+    await ctx.host!.deliver(ctx.org, "laptop/cc-1a2b3c4d", "Incident acknowledged", "PagerDuty")
+    return { status: 200 }
+  })
+
+Deno.serve({ port: 9090 }, ext.handler({ secret: Deno.env.get("EXT_SECRET") }))
+```
+
+---
+
 ## The Manifest (`api_version: "v1"`)
 
-Every extension — bundled or remote — is described by a `Manifest` JSON document served at `GET /manifest`:
+Every extension — compiled-in or remote — is described by a `Manifest` JSON document (served at `GET /manifest` for remote extensions):
 
 ```json
 {
@@ -91,45 +273,18 @@ Every extension — bundled or remote — is described by a `Manifest` JSON docu
 - **`api_version`**: must be `"v1"`.
 - **`version`**: semantic version (`MAJOR.MINOR.PATCH`) checked against mods' `requires` ranges.
 - **`targets`** and **`send_wording`**: target patterns (`prefix` or `regex`) owned by this extension. While connected, `send_wording` is woven automatically into the MCP `send` tool description.
-- **`features`**: declares which extension surfaces this service implements (see table below).
+- **`features`**: declares which extension surfaces this extension implements.
 - **`tools`**: tools exposed to coding agents (`"agents"`) and/or persistent agents (`"persistent"`). Set `safe: true` on read-only/idempotent tools so persistent agents can retry them safely across restarts, and `default_denied: true` on high-privilege write tools that must be opted into per agent.
 - **`capabilities`**: mod capabilities (`can` list) supplied by the extension. Setting `requires_owner: true` requires the org to have an owner before deploying a mod with that capability.
 - **`commands`**: declarative CLI command trees (subcommands, positional `args`, typed `flags`: `string`, `int`, `bool`, `string_slice`).
 - **`webhooks`**: inbound webhook paths. On servers running inside a Tailscale tailnet with Funnel enabled, **only webhooks with `"public": true` are exposed on Funnel** (`PublicHandler`). Private webhooks (`"public": false`) remain reachable only on the tailnet/main listener.
 - **`summary`** and **`connect`**: defaults for the console Connections page (`kind`: `"oauth"`, `"form"`, `"command"`, or `"none"`).
-- **`needs`**: Host API permissions an org owner approves when installing the extension.
+- **`needs`**: Host API permissions an org owner approves when installing a remote extension.
 - **`mod_types`**: optional TypeScript declarations (or helper module) exposed to mods via the Deno import map as `@contextdrop/ext/<name>`.
-
-### Feature to Go interface mapping
-
-For bundled in-process extensions (`cli/internal/extensions/extensions.go`), each optional Go interface maps directly to a manifest `Feature`:
-
-| Feature | Go interface | Purpose |
-| --- | --- | --- |
-| `send` | `Extension.Send` / `Owns` | Post messages to extension-owned send targets |
-| `tools` | `ToolHandler` / `Manifest.Tools` | Named tools for coding and persistent agents |
-| `capabilities` | `Capable`, `MethodHandler` | Mod capabilities and `POST /v1/{org}/ext/{name}/{method}` |
-| `connect` | `Connecter` | One-click OAuth connection from the console |
-| `item_connect` | `ItemConnecter` | Per-item OAuth connection (e.g. persistent agent model) |
-| `form` | `Former` | Setup form submitted from the console |
-| `summary` | `Summarizer` | Connection status shown on the console Connections page |
-| `disconnect` | `Disconnecter` | Disconnect an org from the console or on org deletion |
-| `webhooks` | `Publisher` / `Manifest.Webhooks` | Inbound webhooks (`public: true` allowed on Funnel) |
-| `background` | `Background` | Long-running background loop |
-| `source` | `Source` | Persistent-agent bots/apps and named places |
-| `front` | `Fronter` | Front-agent routing for org app messages |
-| `address` | `Addresser` | Resolve extension-owned agent addresses |
-| `overhear` | `Overhearer` | Channel listeners for unaddressed messages |
-| `limit` | `Limiter` | Constrain which channels/users machines may reach |
-| `attachments` | `Attacher` | Fetch message attachments for agents |
-| `watch` | `Watcher` | Receive delivery/read receipts for watched messages |
-| `icons` | `Iconer` | Update org app icons from the console |
-| `agent_icons` | `AgentIconer` | Update a single persistent agent's app icon |
-| `commands` | `CommandHandler` / `Manifest.Commands` | Declarative server-executed CLI commands |
 
 ## Declarative CLI commands
 
-Extensions declare their CLI surface in `manifest.commands`. When someone runs `cdrop <ext> <subcommand> ...` (or `cdrop extension run <ext> ...`), `cdrop` parses flags and arguments from the manifest, sends `POST /v1/{org}/extensions/{name}/command`, and executes the ordered `steps` returned by the server:
+Extensions declare their CLI surface in `manifest.commands`. The `cdrop` CLI has no compiled-in extension subcommands: when you run `cdrop <ext> <subcommand> ...` (or `cdrop extension run <ext> ...`), `cdrop` fetches the extension's manifest from the org server, parses flags and arguments from the manifest, sends `POST /v1/{org}/extensions/{name}/command`, and executes the ordered `steps` returned by the server:
 
 - `text`: prints plain text.
 - `table`: renders `columns` and `rows` as an aligned table.
@@ -137,6 +292,25 @@ Extensions declare their CLI surface in `manifest.commands`. When someone runs `
 - `link`: prints a URL (and opens the browser if `open: true`).
 - `open_and_wait`: prints and opens a URL, then polls the command endpoint with `{ continuation, poll: true }` until `done: true`.
 - `form`: prompts interactively for each `Field` (masking `secret: true` inputs) and submits `form_values` + `continuation` back to the server.
+
+## Calling extensions from mods
+
+Mods interact with any registered extension through `cd.ext(name).call(method, input)` and `cd.send(target, text)`, declaring required capabilities in `can` and optional version constraints in `requires`:
+
+```ts
+import { mod, z } from "@contextdrop/mod"
+import type { Incident } from "@contextdrop/ext/pagerduty"
+
+export default mod({
+  name: "oncall",
+  description: "List open PagerDuty incidents",
+  can: ["pagerduty"],
+  requires: { pagerduty: ">=1.0.0 <2.0.0" },
+  async run(_, cd) {
+    return cd.ext("pagerduty").call<Incident[]>("incidents", { status: "triggered" })
+  },
+})
+```
 
 ## Remote extension HTTP protocol
 
@@ -166,7 +340,7 @@ Endpoints implemented by a remote extension:
 | `POST /webhook/{path...}` | `{ org, method, path, query, headers, body_base64 }` | `{ status, headers, body_base64 }` |
 | `POST /icon`, `POST /agent-icon` | `{ org, agent?, app, image_base64 }` | `{ ok: true }` |
 
-Webhook deliveries arrive at the org server on `/ext/webhooks/org/{org}/{name}/{path...}` (or `/ext/webhooks/global/{name}/{path...}` for server-wide remote extensions) and are forwarded with original headers and raw body preserved in `body_base64` so provider webhook signatures can still be verified.
+Webhook deliveries arrive at the org server on `/ext/webhooks/org/{org}/{name}/{path...}` (or `/ext/webhooks/global/{name}/{path...}`) and are forwarded with original headers and raw body preserved in `body_base64` so provider webhook signatures can still be verified.
 
 ### Extension to core (Host API)
 
@@ -186,92 +360,3 @@ Remote extensions call back into the org server under `/v1/ext-host/*` using `Au
 | `POST /v1/ext-host/state/put` | `state` | Write the extension's per-org JSON state |
 | `POST /v1/ext-host/once` | `state` | Deduplicate an event ID across servers |
 | `POST /v1/ext-host/claim`, `/release`, `/owner` | `state` | Claim or release a unique external workspace key |
-
-## Writing an extension
-
-### Go SDK (`cli/internal/extensions/sdk`)
-
-```go
-ext, err := sdk.New(extensions.Manifest{
-    Name:       "pagerduty",
-    APIVersion: extensions.ManifestAPIVersion,
-    Version:    "1.0.0",
-    Title:      "PagerDuty",
-    Targets:    []extensions.TargetSpec{{Prefix: "pd:", Example: "pd:INC-1"}},
-    Features:   []extensions.Feature{extensions.FeatureSend, extensions.FeatureTools, extensions.FeatureSummary, extensions.FeatureWebhooks},
-    Tools:      []extensions.ToolSpec{{Name: "pd_incidents", Description: "List open incidents", Method: "incidents", Safe: true}},
-    Webhooks:   []extensions.WebhookSpec{{Path: "/events", Public: true}},
-    Needs:      []extensions.Need{extensions.NeedDeliver, extensions.NeedState},
-}, sdk.WithSecret(os.Getenv("EXT_SECRET")))
-
-ext.OnSummary(func(ctx *sdk.Context, org string) (extensions.Summary, error) {
-    return extensions.Summary{Title: "PagerDuty", Connected: true}, nil
-}).OnSend(func(ctx *sdk.Context, req extensions.RemoteSendRequest) (pool.SendResult, *pool.Error) {
-    return pool.SendResult{ID: req.Target, Via: "pagerduty"}, nil
-}).OnCall("incidents", func(ctx *sdk.Context, c extensions.Caller, in json.RawMessage) (any, error) {
-    return []map[string]string{{"id": "INC-1", "title": "Elevated latency"}}, nil
-}).OnWebhook("/events", func(ctx *sdk.Context, req extensions.RemoteWebhookRequest) (extensions.RemoteWebhookResponse, error) {
-    _ = ctx.Host.Deliver(ctx, req.Org, "laptop/cc-1a2b3c4d", "Incident acknowledged", "PagerDuty")
-    return extensions.RemoteWebhookResponse{Status: http.StatusOK}, nil
-})
-
-http.ListenAndServe(":9090", ext)
-```
-
-### TypeScript SDK (`sdk/extensions-ts`)
-
-Zero external dependencies — works on Deno, Bun, Node 20+, and Cloudflare Workers:
-
-```ts
-import { defineExtension } from "./sdk/extensions-ts/mod.ts"
-
-const ext = defineExtension({
-  name: "pagerduty",
-  api_version: "v1",
-  version: "1.0.0",
-  title: "PagerDuty",
-  targets: [{ prefix: "pd:", example: "pd:INC-1" }],
-  features: ["send", "tools", "capabilities", "summary", "webhooks"],
-  capabilities: [{ name: "pagerduty", methods: ["incidents"] }],
-  tools: [{ name: "pd_incidents", description: "List open incidents", method: "incidents", safe: true }],
-  webhooks: [{ path: "/events", public: true }],
-  needs: ["deliver"],
-  mod_types: `export type Incident = { id: string; title: string }`,
-})
-  .onSummary((_ctx, _org) => ({ title: "PagerDuty", connected: true }))
-  .onSend((_ctx, req) => ({ id: req.target, via: "pagerduty" }))
-  .onCall("incidents", () => [{ id: "INC-1", title: "Elevated latency" }])
-  .onWebhook("/events", async (ctx) => {
-    await ctx.host!.deliver(ctx.org, "laptop/cc-1a2b3c4d", "Incident acknowledged", "PagerDuty")
-    return { status: 200 }
-  })
-
-Deno.serve({ port: 9090 }, ext.handler({ secret: Deno.env.get("EXT_SECRET") }))
-```
-
-## Depending on extensions from Mods
-
-A mod can declare `requires` with semver ranges (`^1.2.0`, `~1.0.0`, `>=1.0.0 <2.0.0`, `*`) and import types shipped in the extension's `mod_types` directly from `@contextdrop/ext/<name>`:
-
-```ts
-import { mod } from "@contextdrop/mod"
-import type { Incident } from "@contextdrop/ext/pagerduty"
-
-export default mod({
-  name: "oncall",
-  description: "Summarize open PagerDuty incidents",
-  can: ["pagerduty"],
-  requires: { pagerduty: "^1.0.0" },
-  async run(_input, cd) {
-    const list = await cd.ext("pagerduty").call<Incident[]>("incidents")
-    return list.map((i) => `${i.id}: ${i.title}`).join("\n")
-  },
-})
-```
-
-At `cdrop deploy`, the org server verifies that every extension in `requires` is:
-1. Installed for the org,
-2. At a manifest version matching the declared semver range, and
-3. Connected for the org (`summary.connected == true`).
-
-`cdrop mods` displays each mod's `REQUIRES` alongside its `CAN` list.

@@ -32,7 +32,7 @@ func TestNestedGitHubModKeepsPersistentCaller(t *testing.T) {
 	o.RunMods()
 	machine := o.Join(&orgtest.FakeMachine{Name: "laptop"})
 	inner := `import {mod} from "@contextdrop/mod"
-export default mod({name:"reader",description:"Read a PR",can:["github:read"],async run(_,cd){return cd.github.readPr({repo:"octo/private",pr:1})}})`
+export default mod({name:"reader",description:"Read a PR",can:["github:read"],async run(_,cd){return cd.ext("github").call("read_pr",{repo:"octo/private",pr:1})}})`
 	outer := `import {mod} from "@contextdrop/mod"
 export default mod({name:"delegate",description:"Call reader",can:["call"],async run(_,cd){return cd.call("reader",{})}})`
 	for _, src := range []string{inner, outer} {
@@ -45,7 +45,7 @@ export default mod({name:"delegate",description:"Call reader",can:["call"],async
 	if _, err := o.Server.Mods.Put(t.Context(), "acme", "old", old, mods.Meta{Name: "legacy", Can: []string{"github"}}); err != nil {
 		t.Fatal(err)
 	}
-	oldWriter := strings.NewReplacer(`name:"reader"`, `name:"legacy-write"`, `cd.github.readPr({repo:"octo/private",pr:1})`, `cd.github.comment({repo:"octo/docs",number:1,body:"hi"})`).Replace(inner)
+	oldWriter := strings.NewReplacer(`name:"reader"`, `name:"legacy-write"`, `cd.ext("github").call("read_pr",{repo:"octo/private",pr:1})`, `cd.ext("github").call("comment",{repo:"octo/docs",number:1,body:"hi"})`).Replace(inner)
 	if _, err := o.Server.Mods.Put(t.Context(), "acme", "old", oldWriter, mods.Meta{Name: "legacy-write", Can: []string{"github"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestGitHubModWriteBoundary(t *testing.T) {
 	l.RunMods()
 	laptop := l.Add(l.Invite(l.Bob), &orgtest.FakeMachine{Name: "desk"}, pool.AcceptOrg).Client
 	const writer = `import {mod} from "@contextdrop/mod"
-export default mod({name:"writer",description:"comment",can:["github:write"],async run(_,cd){return cd.github.comment({repo:"octo/docs",number:1,body:"hi"})}})`
+export default mod({name:"writer",description:"comment",can:["github:write"],async run(_,cd){return cd.ext("github").call("comment",{repo:"octo/docs",number:1,body:"hi"})}})`
 	const delegate = `import {mod} from "@contextdrop/mod"
 export default mod({name:"delegate",description:"delegate",can:["call","github:read"],async run(_,cd){return cd.call("writer",{})}})`
 	for _, src := range []string{writer, delegate, strings.NewReplacer(`name:"delegate"`, `name:"chain"`, `"github:read"`, `"github:write"`).Replace(delegate)} {
