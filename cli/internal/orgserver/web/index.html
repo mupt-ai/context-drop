@@ -454,10 +454,7 @@
         </div>
       </div>
       <div class="panel conns" id="integrations"></div>
-      <div id="conn-empty" class="empty" hidden>
-        <h3>Slack and Linear Are Off</h3>
-        <p>Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on.</p>
-      </div>
+      <div id="conn-empty" class="empty" hidden></div>
     </section>
 
     <!-- Persistent agents: the org's in a list, and a page for each with a tab for each part of it (persistent.js). -->
@@ -569,7 +566,7 @@
         </section>
         <section class="settings-card" aria-labelledby="style-title">
           <div class="heading"><h2 id="style-title">How Agents Write to People</h2></div>
-          <p class="org-card-sub">Every agent in the org is told this when it messages a person on Slack or Linear. Say what you want: the length, the tone, the format, what to lead with. Agents that are running pick a change up within a minute.</p>
+          <p class="org-card-sub">Every agent in the org is told this when it messages a person. Say what you want: the length, the tone, the format, what to lead with. Agents that are running pick a change up within a minute.</p>
           <form class="style-form" id="style-form">
             <label class="sr-only" for="style-input">How agents write to people</label>
             <textarea class="input style-input" id="style-input" rows="7" maxlength="2000"></textarea>

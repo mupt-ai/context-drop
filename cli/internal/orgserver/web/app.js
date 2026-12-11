@@ -2046,7 +2046,8 @@ function renderIntegrations() {
   show("conn-empty", list.length === 0);
   $("n-conn").textContent = list.filter((i) => i.connected).length || "";
   const box = $("integrations");
-  if (!list.length) return;
+  // A server with no extension built in has none until an org adds one.
+  if (!list.length) return fillEmpty("conn-empty", "none", el("h3", {}, "No Connections Yet"), el("div", { class: "copies" }, copyRow("cdrop extension add URL")));
   const at = openConnection(list);
   // Redrawn only when something changed, so a copy in progress keeps its state.
   const catalog = at.repos_endpoint && page() === "connections" ? repositories(at) : null;
