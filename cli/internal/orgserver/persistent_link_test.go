@@ -431,6 +431,17 @@ func TestAPersonPicksWhichOfTheirPlansModelsADariLinkAgentThinksWith(t *testing.
 	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Model != grok {
 		t.Fatalf("ops after reconnecting: %+v", ops.Model)
 	}
+	// So does connecting again once Dari ended the connection.
+	d.set(func(d *fakeDari) { d.revoked = append(d.revoked, dariRefresh) })
+	say(t, l, "still there?")
+	failedWith(t, l, "ended at Dari")
+	d.set(func(d *fakeDari) { d.revoked = nil })
+	if end := linkConnected(t, l, d, "c3"); end != "persistent/ops/model=connected" {
+		t.Fatalf("Ada connecting again: %s", end)
+	}
+	if ops := consoleAgents(t, l.ada)["ops"]; ops.Model.Model != grok {
+		t.Fatalf("ops connected again: %+v", ops.Model)
+	}
 
 	// Once Dari no longer serves it, a message says so, and nothing else is asked for in its place.
 	d.set(func(d *fakeDari) { d.plans, d.models = []map[string]any{chatgpt}, []string{gpt, mini} })

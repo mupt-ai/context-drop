@@ -286,12 +286,12 @@ func (g linkGrant) model(chosen string) (string, error) {
 	return "", errors.New("Dari: the plans this agent's connection shares serve no model now")
 }
 
-// firstModel is what an agent newly connected asks Dari for: the model picked while it was connected before,
-// such as when a plan is signed in again, while the grant serves it; else the first model of the plans it
-// shares. Dari's router is what the person picks, not where an agent starts (one put on Dari Link before it
-// was connected has it only as a placeholder), and only where the grant serves no model it names.
+// firstModel is what an agent newly connected asks Dari for: the model it had on Dari Link, such as when a plan
+// is signed in again, while the grant serves it; else the first model of the plans it shares. Dari's router is
+// what the person picks, not where an agent starts: it is kept only from a connection it had, since one put on
+// Dari Link before it was ever connected has it only as a placeholder.
 func (g linkGrant) firstModel(had Model, connected bool) string {
-	if connected && had.Provider == dariLink && had.Model != "" && g.serves(had.Model) {
+	if had.Provider == dariLink && had.Model != "" && (had.Model != dariRouter || connected) && g.serves(had.Model) {
 		return had.Model
 	}
 	for _, c := range g.choices() {

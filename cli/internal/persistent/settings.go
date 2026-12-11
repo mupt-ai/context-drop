@@ -523,7 +523,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		}
 		// What its server keeps as it runs, and its apps' keys, are the row's now, not the copy's from before
 		// the checks above.
-		pending, convos, failed, host, keyNow := ch.Pending, ch.Convos, ch.Failed, ch.Host, ch.KeySealed
+		pending, convos, failed, host, keyNow, linkNow := ch.Pending, ch.Convos, ch.Failed, ch.Host, ch.KeySealed, ch.Provider == dariLink
+		if model.Provider == dariLink && cur.Provider == dariLink && !linkNow {
+			return errModelMoved
+		}
 		turn, keys, done := ch.Turn, ch.APIKeys, ch.APIDone
 		drop = ch.Sandbox && (!draft.Sandbox || draft.E2BSealed != ch.E2BSealed)
 		if in.Repos == nil {
@@ -535,9 +538,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 		ch.Pending, ch.Convos, ch.Failed, ch.Host = pending, convos, failed, host
 		ch.Turn, ch.APIKeys, ch.APIDone = turn, keys, done
 		ch.KeySealed = sealed
-		if model.Provider == dariLink && cur.Provider == dariLink && sealed == cur.KeySealed {
-			// The same Dari Link grant, whose refresh token may have turned over since cur was read, as when Dari
-			// was asked whether it serves the model picked: the row's is the one Dari takes now.
+		if model.Provider == dariLink && cur.Provider == dariLink {
+			// Still on Dari Link, it keeps the grant the row has: its refresh token may have turned over since cur
+			// was read, as when Dari was asked whether it serves the model picked, or it was connected again.
 			ch.KeySealed = keyNow
 		}
 		ch.Model = Model{}
@@ -566,6 +569,10 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur persi
 	}
 	if errors.Is(err, errRemade) {
 		extensions.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was removed and made again while it was being changed; change the new one")
+		return false
+	}
+	if errors.Is(err, errModelMoved) {
+		extensions.WriteError(w, http.StatusConflict, "conflict", cur.Name+" was given another model while it was being changed; try again")
 		return false
 	}
 	if err != nil {
