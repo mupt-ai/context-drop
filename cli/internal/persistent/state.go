@@ -139,6 +139,9 @@ const maxPending = 200
 // errRemade is a change made to a persistent agent that was removed, and made again under its name, meanwhile.
 var errRemade = errors.New("made again")
 
+// errModelMoved is a change to a persistent agent on Dari Link that was given another model meanwhile.
+var errModelMoved = errors.New("given another model")
+
 // errNoChange makes an update write nothing.
 var errNoChange = errors.New("no change")
 

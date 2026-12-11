@@ -443,6 +443,8 @@ func describe(w io.Writer, st Status, starts string) {
 	model := st.Model.Model
 	switch {
 	case st.Model.Provider == "":
+	case st.Model.Provider == dariLink && st.OwnKey && st.Model.Model != "" && st.Model.Model != dariRouter:
+		model = st.Model.Model + ", of a person's own plans, through Dari Link"
 	case st.Model.Provider == dariLink && st.OwnKey:
 		model = "a person's own plans, through Dari Link"
 	case st.Model.Provider == dariLink:
