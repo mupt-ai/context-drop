@@ -83,13 +83,25 @@ const (
 	startUnasked startDecision = iota
 	startWaiting
 	startApproved
+	startClaimed
 	startDenied
 )
 
+// startClaimedPrefix marks an approvals.approved_by value that /approve claimed to execute automatically,
+// so concurrent approvals return 410 Gone and any waiting start_agent call knows the server is already
+// starting the agent rather than treating the row as expired.
+const startClaimedPrefix = "claimed:"
+
+// startClaimedGrace is how long a claimed row remains visible after auto-start finishes so any polling
+// start_agent call (polling every startApprovalPoll) observes startClaimed rather than expiry, while still
+// letting the same start be requested again shortly afterward.
+const startClaimedGrace = 5 * time.Second
+
 // startRequest finds where the live requests a persistent agent made for a start stand. There may be more
 // than one, such as two calls that asked at once: an approval of any of them, by someone who still owns the
-// machine, is the answer, then a refusal of any; one approved by someone who no longer owns it is no answer.
-// row names the approval to spend (its code_hash), and who is who approved it or turned it down.
+// machine, is the answer, then a claimed auto-start, then a refusal of any; one approved by someone who no
+// longer owns it is no answer. row names the approval to spend (its code_hash), and who is who approved it,
+// claimed it, or turned it down.
 func (s *Store) startRequest(org, asker string, c change) (d startDecision, row, who string, err error) {
 	rows, err := s.db.Query(`SELECT a.code_hash, a.approved_by, a.denied_by,
 			(SELECT count(*) FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = a.approved_by)
@@ -109,6 +121,8 @@ func (s *Store) startRequest(org, asker string, c change) (d startDecision, row,
 		switch {
 		case denier == "" && by != "" && owns > 0:
 			return startApproved, code, by, nil
+		case denier == "" && strings.HasPrefix(by, startClaimedPrefix):
+			return startClaimed, code, strings.TrimPrefix(by, startClaimedPrefix), nil
 		case denier != "" && d != startDenied:
 			d, who = startDenied, denier
 		case denier == "" && by == "" && d == startUnasked:
@@ -176,10 +190,11 @@ func (s *Store) claimStart(code, userID string) (run *pendingStartRun, ch change
 			}
 			return nil
 		}
-		res, err := tx.Exec(`DELETE FROM approvals WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ?
+		res, err := tx.Exec(`UPDATE approvals SET approved_by = ?, detail = '', expires = ?
+			WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by = '' AND denied_by = ''
 			AND EXISTS (SELECT 1 FROM approvals a WHERE a.code_hash = ? AND a.org = ? AND a.action = ? AND a.approved_by = '' AND a.denied_by = '' AND a.expires > ?
 				AND EXISTS (SELECT 1 FROM machine_owners o WHERE o.org = a.org AND o.machine = a.subject AND o.user_id = ?))`,
-			org, asker, actAgentStart, subject, binding, codeHash, org, actAgentStart, now, userID)
+			startClaimedPrefix+userID, time.Now().Add(approvalTTL).UnixMilli(), org, asker, actAgentStart, subject, binding, codeHash, org, actAgentStart, now, userID)
 		if err != nil {
 			return err
 		}
@@ -203,10 +218,28 @@ func (s *Store) takeStart(org, asker string, c change, row string) error {
 		org, asker, c.action, c.subject, c.binding, row, org, actAgentStart, time.Now().UnixMilli(), org, c.subject)
 }
 
-// restoreStart gives back an approval takeStart spent on a start that never began, for the same call
-// made again.
+// finishClaimedStart shortens a claimed row's expiry once auto-start has completed so waiting start_agent
+// polls still see startClaimed without blocking a future request with the same arguments for the full TTL.
+func (s *Store) finishClaimedStart(org, asker string, c change) {
+	grace := time.Now().Add(startClaimedGrace).UnixMilli()
+	_, _ = s.db.Exec(`UPDATE approvals SET expires = ?
+		WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by LIKE ? AND expires > ?`,
+		grace, org, asker, c.action, c.subject, c.binding, startClaimedPrefix+"%", grace)
+}
+
+// restoreStart gives back an approval takeStart or claimStart spent on a start that never began, for the
+// same call made again.
 func (s *Store) restoreStart(org, asker string, c change, approvedBy string) error {
-	return s.insertStart(org, asker, c, hash("restored:"+secret()), approvedBy, "")
+	return s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM approvals WHERE org = ? AND machine = ? AND action = ? AND subject = ? AND binding = ? AND approved_by LIKE ?`,
+			org, asker, c.action, c.subject, c.binding, startClaimedPrefix+"%"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO approvals (code_hash, poll_hash, org, machine, action, subject, binding, ip, created, expires, detail, approved_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', ?)`,
+			hash("restored:"+secret()), hash("cda_"+secret()), org, asker, c.action, c.subject, c.binding, time.Now().UnixMilli(), time.Now().Add(approvalTTL).UnixMilli(), approvedBy)
+		return err
+	})
 }
 
 // denyStart turns a start down. The request stays until it expires, so the agent that asked is told.
@@ -315,6 +348,9 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 					s.log.Warn("start approval not given back", "org", c.Org, "machine", req.Machine, "err", err)
 				}
 			}, nil
+		case startClaimed:
+			return restore, fmt.Errorf("%s already approved this start on %s and the server is starting it automatically; wait for the follow-up message with the result instead of calling start_agent again",
+				s.store.nameOf(who), req.Machine)
 		case startDenied:
 			return restore, fmt.Errorf("%s turned down starting this agent on %s, so nothing started. Tell whoever asked; start it on a machine of theirs instead, if one fits",
 				s.store.nameOf(who), req.Machine)
@@ -360,13 +396,20 @@ func (s *Server) startApproval(ctx context.Context, c Caller, asker string, req 
 	}
 }
 
-// startBG runs fn in a tracked background goroutine bound to the server's lifetime, unless the server is
-// already shutting down.
-func (s *Server) startBG(fn func(ctx context.Context)) {
+func (s *Server) stopping() bool {
+	s.mu.Lock()
+	stop := s.bgStopping
+	s.mu.Unlock()
+	return stop
+}
+
+// startBG runs fn in a tracked background goroutine bound to the server's lifetime, returning false without
+// running fn if the server is already shutting down.
+func (s *Server) startBG(fn func(ctx context.Context)) bool {
 	s.mu.Lock()
 	if s.bgStopping {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	base := s.bgCtx
 	if base == nil {
@@ -378,6 +421,7 @@ func (s *Server) startBG(fn func(ctx context.Context)) {
 		defer s.bgWG.Done()
 		fn(base)
 	}()
+	return true
 }
 
 // startApprovedAsync executes a start that the machine's owner just approved on /approve and delivers the
@@ -386,9 +430,27 @@ func (s *Server) startApprovedAsync(org, asker, approverID, approverName string,
 	if run == nil {
 		return
 	}
-	s.startBG(func(base context.Context) {
+	restored := false
+	restore := func() {
+		restored = true
+		if err := s.store.restoreStart(org, asker, ch, approverID); err != nil {
+			s.log.Warn("start approval not given back", "org", org, "machine", run.Request.Machine, "err", err)
+		}
+	}
+	started := s.startBG(func(base context.Context) {
+		who := firstOf(approverName, "The machine's owner")
 		if _, _, _, err := s.resolveAgent(org, run.ReplyTo); err != nil {
-			s.log.Warn("approved start skipped: requesting agent is gone", "org", org, "agent", run.ReplyTo, "err", err)
+			var perr *pool.Error
+			if errors.As(err, &perr) && perr.Code == "not_found" {
+				s.store.finishClaimedStart(org, asker, ch)
+				s.log.Warn("approved start skipped: requesting agent is gone", "org", org, "agent", run.ReplyTo, "err", err)
+				return
+			}
+			s.log.Warn("approved start deferred: requesting agent lookup failed", "org", org, "agent", run.ReplyTo, "err", err)
+			restore()
+			msg := fmt.Sprintf("%s approved your start of %s (%q) on %s, but starting it failed: %v. Your approval was kept; call start_agent again with the same arguments to retry.",
+				who, run.Request.Kind, run.Request.Name, run.Request.Machine, err)
+			s.notifyStartAgent(base, org, run.ReplyTo, run.Requester, approverName, msg)
 			return
 		}
 		c := Caller{
@@ -404,11 +466,6 @@ func (s *Server) startApprovedAsync(org, asker, approverID, approverName string,
 		if c.UserID == "" {
 			c.Machine = asker
 		}
-		restore := func() {
-			if err := s.store.restoreStart(org, asker, ch, approverID); err != nil {
-				s.log.Warn("start approval not given back", "org", org, "machine", run.Request.Machine, "err", err)
-			}
-		}
 		ctx, cancel := context.WithTimeout(base, pool.StartWaitFor(run.Request.AppearWithin())+30*time.Second)
 		defer cancel()
 		var text string
@@ -418,7 +475,9 @@ func (s *Server) startApprovedAsync(org, asker, approverID, approverName string,
 		} else {
 			text, err = s.finishStart(ctx, c, asker, run.Request, restore)
 		}
-		who := firstOf(approverName, "The machine's owner")
+		if !restored {
+			s.store.finishClaimedStart(org, asker, ch)
+		}
 		var msg string
 		if err != nil {
 			msg = fmt.Sprintf("%s approved your start of %s (%q) on %s, but starting it failed: %v", who, run.Request.Kind, run.Request.Name, run.Request.Machine, err)
@@ -427,6 +486,9 @@ func (s *Server) startApprovedAsync(org, asker, approverID, approverName string,
 		}
 		s.notifyStartAgent(base, org, run.ReplyTo, run.Requester, approverName, msg)
 	})
+	if !started {
+		restore()
+	}
 }
 
 // notifyStartDeniedAsync tells the requesting persistent agent that the machine's owner turned down the start.

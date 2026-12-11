@@ -436,7 +436,7 @@ func TestAPersonalPersistentAgentStartsOnItsOwnPersonsMachineWithoutApproval(t *
 func browserAs(t *testing.T, o *staffed, userID string) *browser {
 	t.Helper()
 	if _, err := o.server.store.db.Exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES ('acme', ?, ?, ?) ON CONFLICT DO NOTHING`,
-		userID, roleMember, time.Now().UnixMilli()); err != nil {
+		userID, roleMember, now()); err != nil {
 		t.Fatal(err)
 	}
 	tok, err := o.server.store.userSessionFor(userID)
@@ -504,13 +504,19 @@ func TestApprovingAStartExecutesItAndNotifiesTheAgent(t *testing.T) {
 	if status := adaBrowser.call("POST", "approval", true, map[string]any{"code": m[1], "approve": true}, nil); status != http.StatusGone {
 		t.Fatalf("second POST approval: %d, want 410", status)
 	}
+	// Repeating the same start_agent call after /approve claimed it says it is already starting rather than
+	// claiming the approval expired or opening a duplicate request.
+	o.personDM(t, "u_bob", "start claude on mini as Fix Login: fix the login")
+	if got := toolSaid(t, o, ops, "start_agent", 2); !strings.Contains(got, "Ada already approved this start on mini and the server is starting it automatically") || approvalCodeRE.MatchString(got) {
+		t.Fatalf("repeat start_agent after claim said %q", got)
+	}
 	if mini.starts() != 1 {
 		t.Fatalf("duplicate approval started %d agents, want 1", mini.starts())
 	}
 
 	// Turning a start down notifies ops immediately and starts nothing.
 	o.personDM(t, "u_bob", "start codex on mini as Clean Up: delete old branches")
-	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 2))
+	denied := approvalCodeRE.FindStringSubmatch(toolSaid(t, o, ops, "start_agent", 3))
 	if denied == nil {
 		t.Fatal("Bob's second start asked nobody")
 	}

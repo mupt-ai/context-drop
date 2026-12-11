@@ -116,6 +116,8 @@ type ApprovalRequest struct {
 	Requested int64  `json:"requested"`
 	// Start is what a persistent agent asks to start, for an agents.start request.
 	Start *startDetail `json:"start,omitempty"`
+	// startReplyTo is the requesting persistent agent's full ID from stored execution metadata (not exposed via JSON).
+	startReplyTo string
 }
 
 // Approval returns the request a code is for, while nobody has decided on it.
@@ -127,9 +129,13 @@ func (s *Store) Approval(code string) (req ApprovalRequest, err error) {
 		return req, errApprovalGone
 	}
 	if err == nil && req.Action == actAgentStart && detail != "" {
-		req.Start = &startDetail{}
-		if json.Unmarshal([]byte(detail), req.Start) != nil {
-			req.Start = nil
+		var stored storedStart
+		if json.Unmarshal([]byte(detail), &stored) == nil {
+			d := stored.startDetail
+			req.Start = &d
+			if stored.Run != nil {
+				req.startReplyTo = stored.Run.ReplyTo
+			}
 		}
 	}
 	return req, err
@@ -349,6 +355,21 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 	)
 	switch {
 	case req.Action == actAgentStart && in.Approve:
+		if s.stopping() {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "server is shutting down; try approving again in a moment")
+			return
+		}
+		if req.startReplyTo != "" {
+			if _, _, _, err := s.resolveAgent(req.Org, req.startReplyTo); err != nil {
+				var perr *pool.Error
+				if errors.As(err, &perr) && perr.Code == "not_found" {
+					writeError(w, http.StatusGone, "expired", "the persistent agent that requested this start is no longer running")
+					return
+				}
+				writeError(w, http.StatusServiceUnavailable, "unavailable", "could not reach the requesting persistent agent right now; try approving again")
+				return
+			}
+		}
 		event = evChangeApproved
 		startRun, startCh, err = s.store.claimStart(in.Code, c.user.ID)
 	case req.Action == actAgentStart:
