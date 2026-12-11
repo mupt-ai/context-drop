@@ -263,7 +263,7 @@ func acpHandle(req acpRequest, sessions map[string]*ACPSession, save func(), sen
 		send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": id,
 			"update": map[string]any{"sessionUpdate": kind, "content": map[string]any{"type": "text", "text": text},
 				"_meta": map[string]any{"cognition.ai/eventId": fmt.Sprintf("event-%d", n), "cognition.ai/createdAtMs": time.Now().UnixMilli(),
-					"cognition.ai/sender": map[string]any{"name": "avyay"}}}}})
+					"cognition.ai/sender": map[string]any{"name": "test-user"}}}}})
 	}
 	id := req.Params.SessionID
 	switch req.Method {
