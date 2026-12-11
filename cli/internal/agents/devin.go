@@ -120,12 +120,39 @@ func (e *Env) devinBackend() (devin.Backend, error) {
 	if !errors.Is(err, devin.ErrNoCredentials) {
 		return nil, err
 	}
-	bin := e.Bin("devin")
-	if path, lookErr := exec.LookPath(bin); lookErr == nil {
+	if path, ok := e.DevinCLI(); ok {
 		return &devin.CLI{Bin: path}, nil
 	}
 	return nil, devin.ErrNoCredentials
 }
+
+// devinCLIDirs are where the Devin CLI's installers put it, looked in when it is not on PATH: the daemon
+// runs with the PATH of the shell that set it up, which may predate installing Devin.
+var devinCLIDirs = []string{".local/bin", "/opt/homebrew/bin", "/usr/local/bin"}
+
+// DevinCLI finds the Devin CLI: CONTEXT_DROP_DEVIN_BIN, then PATH, then where its installers put it.
+func (e *Env) DevinCLI() (string, bool) {
+	bin := e.Bin("devin")
+	if path, err := exec.LookPath(bin); err == nil {
+		return path, true
+	}
+	if bin != "devin" {
+		return "", false
+	}
+	for _, dir := range devinCLIDirs {
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(e.Home, dir)
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, "devin")); err == nil {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// devinListLag is how long a new session may be missing from Devin's list of sessions before it is taken
+// as deleted.
+const devinListLag = 10 * time.Minute
 
 // devinStatus is a Devin session's state as Context Drop's statuses say it. A suspended session is idle: a
 // message resumes it.
@@ -191,6 +218,8 @@ func (devinProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 	for _, r := range records {
 		l, ok := found[r.ID]
 		switch {
+		case !ok && time.Since(r.Started) < devinListLag:
+			sessions = append(sessions, devinSession(r, devin.Session{})) // too new to be listed yet
 		case !ok:
 			_ = env.forgetDevin(r.ID) // gone from Devin: nothing left to reach
 		case l.Err != nil:
@@ -262,16 +291,22 @@ func launchDevin(ctx context.Context, env *Env, opts LaunchOptions) (LaunchResul
 	if err != nil {
 		return res, err
 	}
-	d, err := backend.Create(ctx, devin.CreateRequest{Prompt: devinBriefing(opts.Prompt, opts.ReplyTo), Title: opts.Name, Tags: []string{"context-drop"}})
-	if err != nil {
+	name := cleanTitle(opts.Name)
+	d, err := backend.Create(ctx, devin.CreateRequest{Prompt: devinBriefing(opts.Prompt, opts.ReplyTo), Title: name, Tags: []string{"context-drop"}})
+	if d.ID == "" {
 		return res, err
 	}
-	r := devinRecord{ID: d.ID, OrgID: d.OrgID, Name: opts.Name, URL: d.URL, Started: time.Now()}
-	if replyTo := strings.TrimSpace(opts.ReplyTo); replyTo != "" {
+	// A session that exists is remembered even when its prompt may not have gone, so it can be read,
+	// messaged, and stopped.
+	r := devinRecord{ID: d.ID, OrgID: d.OrgID, Name: name, URL: d.URL, Started: time.Now()}
+	if replyTo := strings.TrimSpace(opts.ReplyTo); replyTo != "" && err == nil {
 		r.ReplyTo, r.Pending, r.PendingSince = replyTo, true, r.Started
 	}
-	if err := env.rememberDevin(r); err != nil {
-		return res, fmt.Errorf("started Devin session %s (%s), but could not remember it: %w", d.ID, d.URL, err)
+	if rerr := env.rememberDevin(r); rerr != nil {
+		return res, errors.Join(err, fmt.Errorf("started Devin session %s (%s), but could not remember it: %w", d.ID, d.URL, rerr))
+	}
+	if err != nil {
+		return res, err
 	}
 	res.Session, res.Registered, res.Status = devinSession(r, d), true, LaunchRegistered
 	res.Command = d.URL

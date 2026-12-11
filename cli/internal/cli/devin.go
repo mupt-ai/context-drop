@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -94,8 +93,12 @@ func newDevinStatusCommand() *cobra.Command {
 			if !errors.Is(err, devin.ErrNoCredentials) {
 				return err
 			}
-			bin, lookErr := exec.LookPath("devin")
-			if lookErr != nil {
+			env, err := newEnv()
+			if err != nil {
+				return err
+			}
+			bin, ok := env.DevinCLI()
+			if !ok {
 				return devin.ErrNoCredentials
 			}
 			if _, err := (&devin.CLI{Bin: bin}).Statuses(cmd.Context(), nil); err != nil {

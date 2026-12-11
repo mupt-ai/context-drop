@@ -83,3 +83,28 @@ func TestCLIBackendRefusesSessionsDevinDoesNotHave(t *testing.T) {
 		t.Fatal("loaded a session that does not exist")
 	}
 }
+
+// A session past the pages read is not reported gone: it comes back with an error, so it is kept.
+func TestCLIBackendSaysWhichSessionsAShortListDidNotReach(t *testing.T) {
+	cli, _ := fakeCLI(t)
+	ctx := context.Background()
+	for _, p := range []string{"a", "b"} {
+		if _, err := cli.Create(ctx, CreateRequest{Prompt: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := cli.Statuses(ctx, []string{"devin-1", "devin-2", "devin-9"})
+	if err != nil || got["devin-1"].Err != nil || got["devin-2"].Err != nil || len(got) != 2 {
+		t.Fatalf("the whole list: %+v, %v", got, err)
+	}
+	old := acpListPages
+	t.Cleanup(func() { acpListPages = old })
+	acpListPages = 1
+	got, err = cli.Statuses(ctx, []string{"devin-1", "devin-2"})
+	if err != nil || got["devin-1"].Err != nil {
+		t.Fatalf("one page: %+v, %v", got, err)
+	}
+	if l, ok := got["devin-2"]; !ok || l.Err == nil {
+		t.Fatalf("a session on an unread page = %+v, %v; want it reported with an error", l, ok)
+	}
+}

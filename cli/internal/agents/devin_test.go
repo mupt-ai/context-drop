@@ -3,6 +3,8 @@ package agents
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,14 @@ import (
 	"contextdrop.dev/context-drop/internal/devin"
 	"contextdrop.dev/context-drop/internal/devin/devintest"
 )
+
+// TestMain lets the test binary stand in for `devin acp --cloud` (devintest.NewACP).
+func TestMain(m *testing.M) {
+	if devintest.ServeACPIfAsked() {
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func devinEnv(t *testing.T, api *devintest.API) func() (*Env, error) {
 	home := t.TempDir()
@@ -85,24 +95,30 @@ func TestDevinSessionLifecycle(t *testing.T) {
 	}
 }
 
-// A session that is gone from Devin is forgotten; one Devin ended is no longer listed.
+// A session that is gone from Devin is forgotten, unless it is new enough that Devin may not list it yet;
+// one Devin ended is no longer listed.
 func TestDevinDiscoverDropsEndedSessions(t *testing.T) {
 	api := devintest.NewAPI(t)
 	newEnv := devinEnv(t, api)
 	ctx := context.Background()
 	env, _ := newEnv()
-	for _, p := range []string{"a", "b"} {
+	for _, p := range []string{"a", "b", "c"} {
 		if _, err := launchDevin(ctx, env, LaunchOptions{Kind: Devin, Prompt: p}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := env.updateDevin("devin-1", func(r *devinRecord) { r.Started = time.Now().Add(-time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
 	api.Forget("devin-1")
 	api.SetStatus("devin-2", "error", "")
-	if got := Discover(ctx, env, []Provider{devinProvider{}}).Sessions; len(got) != 0 {
-		t.Fatalf("listed %+v", got)
+	api.Forget("devin-3")
+	got := Discover(ctx, env, []Provider{devinProvider{}}).Sessions
+	if len(got) != 1 || got[0].NativeID != "devin-3" {
+		t.Fatalf("listed %+v, want only the new devin-3", got)
 	}
 	records, _ := env.devinRecords()
-	if len(records) != 1 || records[0].ID != "devin-2" {
+	if len(records) != 2 || records[0].ID != "devin-2" || records[1].ID != "devin-3" {
 		t.Fatalf("records = %+v", records)
 	}
 }
@@ -237,5 +253,42 @@ func TestDevinRelayRetriesFailedDelivery(t *testing.T) {
 	fail = false
 	if err := relay.Pass(context.Background()); err != nil || sent != 1 {
 		t.Fatalf("retry = %v, sent %d", err, sent)
+	}
+}
+
+// A session Devin made, whose prompt then failed, is remembered: it can still be read, messaged, and stopped.
+func TestDevinLaunchRemembersASessionWhosePromptFailed(t *testing.T) {
+	acp := devintest.NewACP(t)
+	home := t.TempDir()
+	vars := map[string]string{"CONTEXT_DROP_HOME": home, "CONTEXT_DROP_DEVIN_BIN": acp.Bin}
+	for _, kv := range acp.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	env := &Env{Home: home, Getenv: func(k string) string { return vars[k] }}
+	if _, err := launchDevin(context.Background(), env, LaunchOptions{Kind: Devin, Name: "Fix CI", Prompt: "fix CI " + devintest.FailPrompt, ReplyTo: "cc-1"}); err == nil {
+		t.Fatal("a failed prompt was reported as a start")
+	}
+	records, _ := env.devinRecords()
+	if len(records) != 1 || records[0].ID != "devin-1" || records[0].Pending {
+		t.Fatalf("records = %+v, want devin-1 remembered with no answer awaited", records)
+	}
+}
+
+// With no API key, the Devin CLI is found where its installer puts it even when it is not on PATH, as in a
+// daemon set up before Devin was installed.
+func TestDevinCLIIsFoundOffThePath(t *testing.T) {
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin", "devin")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	env := &Env{Home: home, Getenv: func(string) string { return "" }}
+	if got, ok := env.DevinCLI(); !ok || got != bin {
+		t.Fatalf("DevinCLI = %q, %v; want %s", got, ok, bin)
 	}
 }

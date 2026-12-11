@@ -302,6 +302,9 @@ func (c *CLI) Create(ctx context.Context, req CreateRequest) (Session, error) {
 	return s, nil
 }
 
+// acpListPages is the most pages of session/list Statuses reads.
+var acpListPages = 20
+
 // Statuses reads every session of the account with one session/list and picks out the ones asked for.
 func (c *CLI) Statuses(ctx context.Context, ids []string) (map[string]Lookup, error) {
 	conn, err := c.open(ctx)
@@ -315,7 +318,8 @@ func (c *CLI) Statuses(ctx context.Context, ids []string) (map[string]Lookup, er
 	}
 	out := map[string]Lookup{}
 	cursor := ""
-	for range 20 {
+	complete := false
+	for range acpListPages {
 		params := map[string]any{}
 		if cursor != "" {
 			params["cursor"] = cursor
@@ -361,9 +365,18 @@ func (c *CLI) Statuses(ctx context.Context, ids []string) (map[string]Lookup, er
 			out[p.ID] = Lookup{Session: s}
 		}
 		if page.NextCursor == "" || len(out) == len(want) {
+			complete = true
 			break
 		}
 		cursor = page.NextCursor
+	}
+	if !complete {
+		// The list goes on past what was read: a session not found yet is not known to be gone.
+		for id := range want {
+			if _, ok := out[id]; !ok {
+				out[id] = Lookup{Session: Session{ID: id, URL: SessionURL(id)}, Err: fmt.Errorf("devin session %s is not in the first %d pages of the session list", id, acpListPages)}
+			}
+		}
 	}
 	return out, nil
 }

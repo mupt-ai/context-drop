@@ -112,7 +112,13 @@ func newStartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			if kind == agents.Devin {
+				// A Devin session runs on Devin's computer: no folder, app, or worktree here applies.
+				if worktree != nil {
+					return fmt.Errorf("a Devin session runs in Devin's cloud, not in a worktree here")
+				}
+				in = ""
+			} else if info, err := os.Stat(abs); err != nil || !info.IsDir() {
 				return fmt.Errorf("--cwd %s is not a directory", abs)
 			}
 			named := in != ""
@@ -120,7 +126,9 @@ func newStartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			in = firstNonEmptyString(in, cfg.LaunchIn)
+			if kind != agents.Devin {
+				in = firstNonEmptyString(in, cfg.LaunchIn)
+			}
 			command = firstNonEmptyString(command, cfg.LaunchCommandFor(kind))
 			app := agents.LaunchApp(in)
 			if app != "" && !named && !agents.AppStarts(kind) {
@@ -210,8 +218,13 @@ func newStartCommand() *cobra.Command {
 			}
 			if prompt != "" && atLaunch && wait {
 				// It got the prompt on its command line; wait for its reply.
-				// A brand-new session has no earlier copy of the prompt.
-				final, err := waitForPrompt(cmd, res.Session, prompt, time.Now().Add(-timeout), 0, waitTimeout)
+				// A brand-new session has no earlier copy of the prompt. A Devin session holds it from before its
+				// launch returned, stamped by Devin's clock, so all of it is read.
+				since := time.Now().Add(-timeout)
+				if kind == agents.Devin {
+					since = time.Time{}
+				}
+				final, err := waitForPrompt(cmd, res.Session, prompt, since, 0, waitTimeout)
 				if err != nil {
 					return err
 				}
