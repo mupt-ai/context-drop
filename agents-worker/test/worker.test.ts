@@ -208,6 +208,11 @@ test("on Dari Link a message names the model Dari serves the grant, and a sign-i
 	assert.equal(dari.headers[1].authorization, "Bearer dlk_at_2");
 	assert.match(res.body.failed, /sign-in was revoked at the provider/);
 	forget("acme-link-kept", "ops");
+	// The transcript is read with the model the agent is set to, Dari's router, whatever model the turns asked for.
+	const read = await post("/v1/read", { org: "acme-link-kept", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "dari-link", model: "dari/routing", base_url: dari.url } });
+	assert.equal(read.status, 200, JSON.stringify(read.body));
+	assert.ok(read.body.entries.some((e: Body) => e.role === "assistant" && e.text === "OK"), JSON.stringify(read.body.entries));
+	forget("acme-link-kept", "ops");
 });
 
 test("a call without the shared secret is refused, and a tool the server refuses is the model's to see", async (t) => {
