@@ -428,6 +428,9 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	now := time.Now()
 	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
+	if in.Origin != nil {
+		j.Requester = in.Origin.Requester
+	}
 	r.mu.Lock()
 	if !r.hosting {
 		r.mu.Unlock()

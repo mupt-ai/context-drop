@@ -73,6 +73,19 @@ type Caller struct {
 	// ByName is set for a persistent agent made before each had a session of its own: a machine that lets its
 	// machine by name start agents lets it (pool.Origin.ByName).
 	ByName bool
+	// Requester is, for a persistent agent, the person whose message it is working on, as the server bound
+	// them to the turn (pool.Origin.Requester); empty when it knows of nobody in particular. It starts agents
+	// on a machine someone else owns only with that owner's approval (see startApproval).
+	Requester string
+}
+
+// requester is the person on whose behalf a caller acts: for a persistent agent, whoever its turn is for;
+// for anyone else, the person it speaks for.
+func (c Caller) requester() string {
+	if c.persistent() != "" {
+		return c.Requester
+	}
+	return c.UserID
 }
 
 // persistent returns the machine of the persistent agent a caller is, or "" for any other caller.
@@ -161,7 +174,7 @@ func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string)
 			continue
 		}
 		origin := s.startOrigin(c, asker, m.Name)
-		out = append(out, extensions.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, Online: m.Online, Given: reads != nil || given(m.Name),
+		out = append(out, extensions.AgentMachine{Name: m.Name, AddedBy: m.AddedBy, AddedByID: m.AddedByID, Online: m.Online, Given: reads != nil || given(m.Name),
 			Lets: (reads == nil || c.Starts) && pool.MayStart(m.AllowStart, m.Name, origin)})
 		at := &out[len(out)-1]
 		if !at.Lets || !at.Online {
@@ -192,13 +205,18 @@ func (s *Server) agentMachines(ctx context.Context, c Caller, reads func(string)
 // refuse: the caller's person, and whether they added that machine; the machine it speaks for; or
 // nobody in particular, which only a machine that takes messages from the whole org accepts.
 func (s *Server) originOf(c Caller, machine string) *pool.Origin {
+	o := &pool.Origin{}
 	switch {
 	case c.UserID != "":
-		return &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
+		o = &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
 	case c.Machine != "":
-		return &pool.Origin{Machine: c.Machine, SameOwner: s.store.SameOwner(c.Org, c.Machine, machine)}
+		o = &pool.Origin{Machine: c.Machine, SameOwner: s.store.SameOwner(c.Org, c.Machine, machine)}
 	}
-	return &pool.Origin{}
+	if pool.IsAgentMachine(machine) {
+		// A persistent agent binds whoever the caller acts for to the turn the message starts.
+		o.Requester = c.requester()
+	}
+	return o
 }
 
 // starter is the machine a caller asks as when it starts or stops an agent on machine: its own, which
@@ -586,11 +604,21 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 		// window, a launcher by name, and words for it and the agent, which the machine holds to its
 		// owner's say (pool.Shared.Start).
 		opts := pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}
-		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, s.startOrigin(c, asker, in.Machine), pool.StartRequest{
-			Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(),
-			StartOptions: opts})
+		req := pool.StartRequest{Machine: in.Machine, Kind: kind, Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true, From: c.from(), StartOptions: opts}
+		// On a machine someone else owns, its owner approves the start first.
+		restore, err := s.startApproval(ctx, c, asker, req)
+		if err != nil {
+			s.logMessage(c, in.Machine, "start", pool.Errorf("approval_required", "%v", err))
+			return "", nil, err
+		}
+		res, perr := s.startOn(ctx, c.Org, asker, c.ReplyTo, c.Requester, s.startOrigin(c, asker, in.Machine), req)
 		s.logMessage(c, in.Machine, "start", perr)
 		if perr != nil {
+			if refusedBeforeStart(perr) && ctx.Err() == nil {
+				// The machine turned the start down before opening anything: an approval this start spent is the
+				// same call's again. A start that timed out or lost its machine may have begun, and keeps it spent.
+				restore()
+			}
 			if perr.Code == "unsupported" && in.Worktree != nil {
 				return "", nil, fmt.Errorf("%s cannot start agents in worktrees; update cdrop there. Nothing started", in.Machine)
 			}
@@ -784,7 +812,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 		if count == 1 {
 			agents = "active agent"
 		}
-		fmt.Fprintf(&b, "%s: %s, %s, %d %s", m.Name, status, lets, count, agents)
+		fmt.Fprintf(&b, "%s: %s%s, %s, %d %s", m.Name, ownedBy(m, c.Requester), status, lets, count, agents)
 		if !m.Online || !m.Lets {
 			continue
 		}
@@ -804,6 +832,31 @@ func (s *Server) listMachines(ctx context.Context, c Caller, reads func(string) 
 		}
 	}
 	return b.String()
+}
+
+// refusedBeforeStart reports whether a failed start is one the machine refused before starting anything:
+// one it was told nothing of, or turned down, as opposed to one cut off on the way, which may have begun.
+func refusedBeforeStart(perr *pool.Error) bool {
+	if perr.Pane != "" {
+		return false
+	}
+	switch perr.Code {
+	case "forbidden", "bad_request", "folder", "unsupported", "launcher_missing", "not_found":
+		return true
+	}
+	return false
+}
+
+// ownedBy says whose a machine is, for list_machines, and whether that is who the persistent agent's turn
+// is for: a start there needs nobody's approval, where on another person's machine it needs theirs.
+func ownedBy(m extensions.AgentMachine, requester string) string {
+	switch {
+	case m.AddedByID == "":
+		return ""
+	case m.AddedByID == requester:
+		return "owned by " + firstOf(m.AddedBy, "someone") + ", who you are working for now, "
+	}
+	return "owned by " + firstOf(m.AddedBy, "someone") + ", "
 }
 
 func startFolderText(path string, details map[string]pool.FolderInfo) string {

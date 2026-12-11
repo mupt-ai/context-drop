@@ -1002,7 +1002,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	// The machine decides who may start agents on it: by its owner, by machine, or by person.
 	origin := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, in.Machine), Owner: s.store.Owner(c.org, c.machine)}
 	in.From = sender(in.From, c.machine)
-	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, origin, in)
+	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, "", origin, in)
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
 	if perr != nil {
 		writeError(w, statusFor(perr), perr.Code, perr.Message)
@@ -1014,8 +1014,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 
 // startOn asks in.Machine to start an agent for asker, a machine, and its session replyTo if an agent
 // asks, and returns the machine's answer. origin is who the machine is told asks; in.From is the name
-// the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn.
-func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
+// the prompt arrives under. It records who started the agent, for the starts that agent asks for in turn:
+// requester when the server knows whose request it is (a persistent agent's turn), else the person behind
+// the asking agent.
+func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest) (json.RawMessage, *pool.Error) {
 	// Options go in their own call, which a machine too old to use them refuses instead of ignoring.
 	method := pool.StartCall(asker, in.StartOptions)
 	var repos []string
@@ -1045,13 +1047,13 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo string, origin
 	if perr != nil {
 		// The agent may have been opened all the same, to show up later.
 		if perr.Pane != "" {
-			s.noteStarter(org, asker, replyTo, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
+			s.noteStarter(org, asker, replyTo, requester, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
 		}
 		return nil, perr
 	}
 	var res pool.StartResult
 	if json.Unmarshal(out, &res) == nil {
-		s.noteStarter(org, asker, replyTo, in.Machine, began, res)
+		s.noteStarter(org, asker, replyTo, requester, in.Machine, began, res)
 	}
 	return out, nil
 }
@@ -1287,6 +1289,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			origin := &pool.Origin{}
 			if c.mod == nil {
 				origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+				if pool.IsAgentMachine(machine) {
+					// A persistent agent binds the person behind the sending agent to the turn the message starts.
+					origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)
+				}
 			}
 			raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: from, ReplyTo: replyTo, Origin: origin})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "send", perr)

@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -51,6 +52,10 @@ const (
 	actAgentEdit   = "agents.edit"
 	actAgentRemove = "agents.remove"
 	actAgentKey    = "agents.key"
+	// A persistent agent's start of an agent on a machine for someone other than its owner, which the
+	// machine's owner approves, not the org's (see start_approvals.go): machine is the persistent agent's,
+	// subject the machine it starts on, and binding a hash of the start and whose it is.
+	actAgentStart = "agents.start"
 )
 
 // change is what a machine asks to do to its org. An approval is for one change: the same action on
@@ -84,6 +89,8 @@ func (c change) phrase() string {
 		return "removing a persistent agent"
 	case actAgentKey:
 		return "making or revoking a persistent agent's API key"
+	case actAgentStart:
+		return "starting an agent on " + c.subject
 	}
 	return "this change"
 }
@@ -109,14 +116,23 @@ type ApprovalRequest struct {
 	// IP is the address the request came from, and Requested when, in Unix milliseconds.
 	IP        string `json:"ip,omitempty"`
 	Requested int64  `json:"requested"`
+	// Start is what a persistent agent asks to start, for an agents.start request.
+	Start *startDetail `json:"start,omitempty"`
 }
 
 // Approval returns the request a code is for, while nobody has decided on it.
 func (s *Store) Approval(code string) (req ApprovalRequest, err error) {
-	err = s.db.QueryRow(`SELECT org, machine, action, subject, ip, created FROM approvals WHERE code_hash = ? AND approved_by = '' AND expires > ?`,
-		hash(plainCode(code)), time.Now().UnixMilli()).Scan(&req.Org, &req.Machine, &req.Action, &req.Subject, &req.IP, &req.Requested)
+	var detail string
+	err = s.db.QueryRow(`SELECT org, machine, action, subject, ip, created, detail FROM approvals WHERE code_hash = ? AND approved_by = '' AND denied_by = '' AND expires > ?`,
+		hash(plainCode(code)), time.Now().UnixMilli()).Scan(&req.Org, &req.Machine, &req.Action, &req.Subject, &req.IP, &req.Requested, &detail)
 	if db.NoRows(err) {
 		return req, errApprovalGone
+	}
+	if err == nil && req.Action == actAgentStart && detail != "" {
+		req.Start = &startDetail{}
+		if json.Unmarshal([]byte(detail), req.Start) != nil {
+			req.Start = nil
+		}
 	}
 	return req, err
 }
@@ -124,7 +140,7 @@ func (s *Store) Approval(code string) (req ApprovalRequest, err error) {
 // Approve lets the change a code is for through, on an owner's say. The machine gets a fresh ten
 // minutes to act on it.
 func (s *Store) Approve(code, userID string) error {
-	return s.decide(`UPDATE approvals SET approved_by = ?, expires = ? WHERE code_hash = ? AND approved_by = '' AND expires > ?`,
+	return s.decide(`UPDATE approvals SET approved_by = ?, expires = ? WHERE code_hash = ? AND approved_by = '' AND denied_by = '' AND expires > ?`,
 		userID, time.Now().Add(approvalTTL).UnixMilli(), hash(plainCode(code)), time.Now().UnixMilli())
 }
 
@@ -147,7 +163,7 @@ func (s *Store) decide(q string, args ...any) error {
 // Approved reports whether the request a machine waits on has been approved yet.
 func (s *Store) Approved(poll, org, machine string) (bool, error) {
 	var by string
-	err := s.db.QueryRow(`SELECT approved_by FROM approvals WHERE poll_hash = ? AND org = ? AND machine = ? AND expires > ?`,
+	err := s.db.QueryRow(`SELECT approved_by FROM approvals WHERE poll_hash = ? AND org = ? AND machine = ? AND denied_by = '' AND expires > ?`,
 		hash(poll), org, machine, time.Now().UnixMilli()).Scan(&by)
 	if db.NoRows(err) {
 		return false, errApprovalGone
@@ -248,9 +264,28 @@ type webApproval struct {
 	ApprovalRequest
 	// OtherNetwork is set when the request came from another address than the person looking at it.
 	OtherNetwork bool `json:"other_network"`
-	// Role is the role of the person looking in the request's org, and Owners who can approve it.
-	Role   string   `json:"role"`
-	Owners []string `json:"owners"`
+	// Role is the role of the person looking in the request's org, and Owners who can approve it: the org's
+	// owners, or for an agents.start request the machine's. CanDecide is whether the person looking can.
+	Role      string   `json:"role"`
+	Owners    []string `json:"owners"`
+	CanDecide bool     `json:"can_decide"`
+}
+
+// decides reports whether a person, of a role in the request's org, decides on it: an owner of the org
+// does, except on a persistent agent's start, which is the machine's owner's to decide.
+func (s *Server) decides(req ApprovalRequest, userID, role string) bool {
+	if req.Action == actAgentStart {
+		return s.store.Owns(req.Org, userID, req.Subject)
+	}
+	return role == roleOwner
+}
+
+// approvers are the names of the people who decide on a request.
+func (s *Server) approvers(req ApprovalRequest) ([]string, error) {
+	if req.Action != actAgentStart {
+		return s.store.Owners(req.Org)
+	}
+	return s.store.machineOwners(req.Org, req.Subject)
 }
 
 // approvalFor finds the request a code is for, for a person in its org. Anyone else hears what they
@@ -278,12 +313,13 @@ func (s *Server) handleWebApproval(w http.ResponseWriter, r *http.Request, c web
 	if !ok {
 		return
 	}
-	owners, err := s.store.Owners(req.Org)
+	owners, err := s.approvers(req)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, webApproval{ApprovalRequest: req, OtherNetwork: req.IP != "" && req.IP != s.client(r), Role: role, Owners: owners})
+	writeJSON(w, http.StatusOK, webApproval{ApprovalRequest: req, OtherNetwork: req.IP != "" && req.IP != s.client(r), Role: role, Owners: owners,
+		CanDecide: s.decides(req, c.user.ID, role)})
 }
 
 // handleWebApprovalDecide approves a machine's request, or turns it down; only an owner may.
@@ -299,11 +335,19 @@ func (s *Server) handleWebApprovalDecide(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	if role != roleOwner {
-		writeError(w, http.StatusForbidden, "forbidden", "only an owner of "+req.Org+" decides on this")
+	if !s.decides(req, c.user.ID, role) {
+		who := "an owner of " + req.Org
+		if req.Action == actAgentStart {
+			who = "the owner of " + req.Subject
+		}
+		writeError(w, http.StatusForbidden, "forbidden", "only "+who+" decides on this")
 		return
 	}
 	decide, event := s.store.DenyApproval, evChangeDenied
+	if req.Action == actAgentStart {
+		// The persistent agent waiting on it is told it was turned down, rather than finding it gone.
+		decide = func(code string) error { return s.store.denyStart(code, c.user.ID) }
+	}
 	if in.Approve {
 		decide = func(code string) error { return s.store.Approve(code, c.user.ID) }
 		event = evChangeApproved
