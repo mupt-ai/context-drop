@@ -12,9 +12,9 @@ import (
 func systemPrompt(org string, c persistent, clonePaths ...bool) string {
 	var who, reach strings.Builder
 	if c.Personal {
-		fmt.Fprintf(&who, "You are %s, %s's persistent agent in the org %q on Context Drop: an agent that is always there, working for %s.", c.Name, c.OwnerName, org, c.OwnerName)
+		fmt.Fprintf(&who, "You are %s (%s), %s's persistent agent in the org %q on Context Drop: an agent that is always there, working for %s.", c.Name, Machine(c.Name), c.OwnerName, org, c.OwnerName)
 	} else {
-		fmt.Fprintf(&who, "You are %s, a persistent agent of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.Name, org)
+		fmt.Fprintf(&who, "You are %s (%s), a persistent agent of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.Name, Machine(c.Name), org)
 	}
 	switch {
 	case c.Machines == nil && c.Personal:

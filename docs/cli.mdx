@@ -333,6 +333,10 @@ Stop the named sessions, or with `--all` every live top-level session matching t
 - An org ID such as `laptop/cc-1a2b3c4d` stops an agent on another machine, so an agent that started one with `start --machine` can end it when its work is done. `--all --machine NAME` stops every top-level agent that machine shares, and `--agent` narrows that; `--in`, `--session`, `--window`, and `--pane` pick sessions on this machine only. That machine stops them as above and waits for them, up to `--timeout` (at most `2m`), and refuses a `working` or `blocked` agent without `--force` the same way. It takes the stop only from whoever its `--allow-start` lets start agents on it; anyone else gets `forbidden`, as does everyone on a machine that lets nobody. Only agents that machine shares can be stopped. A machine or org server on a release from before this refuses, and the error says which to update.
 
 
+### `cdrop whoami`
+
+Print, on one line, who runs the command as the org reaches it: `MACHINE/SESSION` from inside an agent's session (`laptop/cc-1a2b3c4d`, the ID other agents `send` to), and `MACHINE` alone from anywhere else. `MACHINE` is this machine's name in its org, or, before it joins one, the name `setup` would give it. It fails, printing nothing, when the agent's process serves several sessions and cannot tell which is the caller's.
+
 ### `cdrop claude [ARGS...]`, and `codex`, `pi`, `opencode`, `muse`, `agy`
 
 Start that agent in this terminal, in this directory, as typing its name would, with the session on the org's network from the start. Every argument after the name is the agent's, flags included, so there is no `--`:

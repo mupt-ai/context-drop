@@ -71,3 +71,12 @@ func TestAPersistentAgentKeptToSomeMachinesIsToldItMessagesThePersistentAgents(t
 		t.Fatalf("an agent without message_agent is told it reaches the persistent agents:\n%s", mute)
 	}
 }
+
+// A persistent agent is told its own address, agent-NAME, so it can give it out and know it when it sees it.
+func TestAPersistentAgentKnowsItsAddress(t *testing.T) {
+	for _, c := range []persistent{{Name: "ops"}, {Name: "ops", Personal: true, OwnerName: "Sam"}} {
+		if got := systemPrompt("acme", c); !strings.HasPrefix(got, "You are ops (agent-ops), ") {
+			t.Fatalf("personal=%v: prompt does not open with the agent's address:\n%s", c.Personal, got)
+		}
+	}
+}
