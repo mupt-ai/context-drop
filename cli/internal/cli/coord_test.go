@@ -65,15 +65,18 @@ func newCoordHost(t *testing.T) *coordHost {
 	newEnv = func() (*agents.Env, error) {
 		return &agents.Env{
 			Home: home,
-			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			Run: func(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 				cmd := strings.Join(append([]string{name}, args...), " ")
+				if len(stdin) > 0 {
+					cmd += " <<< " + string(stdin)
+				}
 				h.mu.Lock()
 				h.commands = append(h.commands, cmd)
 				h.mu.Unlock()
 				switch {
 				case strings.HasPrefix(cmd, "tmux list-panes"):
 					return []byte("%1\t/dev/ttys001\twork\t1\t@1\ta\t0\n%2\t/dev/ttys002\twork\t2\t@2\tb\t0\n"), nil
-				case strings.HasPrefix(cmd, "tmux send-keys"):
+				case strings.HasPrefix(cmd, "tmux send-keys"), strings.HasPrefix(cmd, "tmux load-buffer"), strings.HasPrefix(cmd, "tmux paste-buffer"):
 					return nil, nil
 				}
 				return nil, os.ErrNotExist
@@ -126,6 +129,23 @@ func (h *coordHost) ran(prefix string) bool {
 	return false
 }
 
+// pasted reports whether text was loaded into a tmux buffer that was then pasted into pane.
+func (h *coordHost) pasted(pane, text string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, c := range h.commands {
+		load, ok := strings.CutPrefix(c, "tmux load-buffer -b ")
+		buffer, loaded, _ := strings.Cut(load, " - <<< ")
+		if !ok || loaded != text && text != "" || i+1 == len(h.commands) {
+			continue
+		}
+		if h.commands[i+1] == "tmux paste-buffer -p -d -b "+buffer+" -t "+pane {
+			return true
+		}
+	}
+	return false
+}
+
 func TestSendAllSkipsTheSender(t *testing.T) {
 	h := newCoordHost(t)
 	_, stderr, err := executeRoot(t, "send", "--all", "--in", "tmux", "rebase", "on", "main")
@@ -133,9 +153,9 @@ func TestSendAllSkipsTheSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The message names the sending agent, so the recipient knows where to reply.
-	if !h.ran("tmux send-keys -t %2 -l -- [context-drop] Agent "+h.a+", not your user. Reply only if you have something it needs (an answer, "+
+	if !h.ran("tmux load-buffer") || !h.pasted("%2", "[context-drop] Agent "+h.a+", not your user. Reply only if you have something it needs (an answer, "+
 		"a result, a question), not to acknowledge: cdrop send "+h.a+` "..."  rebase on main`) ||
-		h.ran("tmux send-keys -t %1") {
+		h.pasted("%1", "") || h.ran("tmux send-keys -t %1") {
 		t.Fatalf("commands = %q", h.commands)
 	}
 	if !strings.Contains(stderr, "sent to "+h.b) || strings.Contains(stderr, h.a) {

@@ -233,11 +233,13 @@ func (herdrMux) capture(ctx context.Context, env *Env, at Location, lines int) (
 	return string(out), err
 }
 
-func (m herdrMux) submit(ctx context.Context, env *Env, at Location, text string) error {
-	if _, err := env.Run(ctx, nil, env.Bin("herdr"), "pane", "send-text", at.Pane, singleLine(text)); err != nil {
-		return err
-	}
-	return m.press(ctx, env, at, "enter")
+// paste writes text to the pane between the bracketed paste marks itself: herdr's send-text writes what
+// it is given as it is, and says nothing of whether the program in the pane turned bracketed paste on.
+// Every agent's UI does, and one that did not would still read the text, between two escape sequences
+// it does not know.
+func (herdrMux) paste(ctx context.Context, env *Env, at Location, text string) error {
+	_, err := env.Run(ctx, nil, env.Bin("herdr"), "pane", "send-text", at.Pane, pasteStart+text+pasteEnd)
+	return err
 }
 
 func (herdrMux) press(ctx context.Context, env *Env, at Location, key string) error {

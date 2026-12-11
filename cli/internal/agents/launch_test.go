@@ -232,8 +232,8 @@ func TestPiInRexBlockIsTypedIntoThroughItsWrapper(t *testing.T) {
 	}
 	n := len(h.commands)
 	// Blocks outside the caller's session are only found with -s.
-	if got := strings.Join(h.commands[n-2], " "); got != "rex send -s session:s1 -b block:two go" {
-		t.Fatalf("send = %q", got)
+	if got := strings.Join(h.commands[n-2], " "); got != "rex api call block.event - -s session:s1" || !strings.Contains(h.stdin[n-2], `"block_id":"block:two"`) {
+		t.Fatalf("send = %q with %s", got, h.stdin[n-2])
 	}
 	if got := strings.Join(h.commands[n-1], " "); got != "rex send-key -s session:s1 -b block:two enter" {
 		t.Fatalf("key = %q", got)

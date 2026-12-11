@@ -95,10 +95,13 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 				}
 				return getenv(k)
 			},
-			Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			Run: func(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				cmd := strings.Join(append([]string{name}, args...), " ")
+				if len(stdin) > 0 {
+					cmd += " <<< " + string(stdin)
+				}
 				switch {
 				case strings.HasPrefix(cmd, "tmux list-panes"):
 					var panes string
@@ -108,7 +111,7 @@ func newFakeMachine(t *testing.T, os_ string, harnesses ...string) *fakeMachine 
 						}
 					}
 					return []byte(panes), nil
-				case strings.HasPrefix(cmd, "tmux send-keys"):
+				case strings.HasPrefix(cmd, "tmux send-keys"), strings.HasPrefix(cmd, "tmux load-buffer"), strings.HasPrefix(cmd, "tmux paste-buffer"):
 					f.ran = append(f.ran, cmd)
 					return nil, nil
 				case strings.HasPrefix(cmd, "tmux new-window"):
