@@ -143,11 +143,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		extensions.WriteError(w, http.StatusBadRequest, "bad_request", "could not read body")
 		return
 	}
-	if s.secret != "" {
-		if !extensions.VerifyRequest(s.secret, r.Method, r.URL.Path, body, r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), time.Now()) {
-			extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired request signature")
-			return
-		}
+	if !extensions.VerifyRequest(s.secret, r.Method, r.URL.Path, body, r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), time.Now()) {
+		extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired request signature")
+		return
 	}
 	var hostClient *HostClient
 	if hu, ht := r.Header.Get(extensions.HeaderHostURL), r.Header.Get(extensions.HeaderHostToken); hu != "" && ht != "" {

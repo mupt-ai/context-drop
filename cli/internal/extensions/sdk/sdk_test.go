@@ -146,3 +146,33 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 		t.Fatalf("webhook status = %d, want 200", resp.StatusCode)
 	}
 }
+
+func TestSDKServerRejectsEmptySecretOnSignedRoutes(t *testing.T) {
+	manifest := extensions.Manifest{
+		Name:       "notify",
+		APIVersion: extensions.ManifestAPIVersion,
+		Version:    "1.0.0",
+		Title:      "Notify",
+		Features:   []extensions.Feature{extensions.FeatureSummary},
+	}
+	extSrv, err := sdk.New(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Public /manifest remains readable for discovery before secret exchange.
+	rec := httptest.NewRecorder()
+	extSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/manifest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /manifest = %d, want 200", rec.Code)
+	}
+
+	// All action routes must fail closed with 401 when no signing secret is configured.
+	for _, path := range []string{"/send", "/summary", "/disconnect", "/command/check"} {
+		rec := httptest.NewRecorder()
+		extSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"org":"acme"}`)))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("POST %s without secret = %d, want 401", path, rec.Code)
+		}
+	}
+}

@@ -1046,3 +1046,37 @@ func TestHandoverPurgeNeverDropsUncopiedState(t *testing.T) {
 		t.Fatalf("concurrent ImportOrgFromCore reported imported=true %d times, want 1", trueCount)
 	}
 }
+
+func TestNewHTTPHandlerRejectsUnsignedAndEmptySecret(t *testing.T) {
+	ext := &Ext{Store: openTestStore(t, "k")}
+
+	// Empty secret must fail closed on /manifest and all signed routes (while /healthz stays 200).
+	hEmpty := ext.NewHTTPHandler(HTTPConfig{})
+	rec := httptest.NewRecorder()
+	hEmpty.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", rec.Code)
+	}
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/manifest", ""},
+		{http.MethodPost, "/send", `{"org":"acme"}`},
+		{http.MethodPost, "/disconnect", `{"org":"acme"}`},
+		{http.MethodPost, "/command", `{"org":"acme","command":["status"]}`},
+	} {
+		rec := httptest.NewRecorder()
+		hEmpty.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("empty secret %s %s = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// Non-empty secret must also reject unsigned /manifest.
+	hSigned := ext.NewHTTPHandler(HTTPConfig{Secret: "lin-secret"})
+	rec = httptest.NewRecorder()
+	hSigned.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/manifest", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unsigned GET /manifest with secret set = %d, want 401", rec.Code)
+	}
+}

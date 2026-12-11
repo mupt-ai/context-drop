@@ -20,7 +20,7 @@ import (
 // remote extension protocol (cli/internal/extensions/protocol.go).
 type HTTPConfig struct {
 	// Secret verifies core -> extension HMAC-SHA256 signatures (X-ContextDrop-Signature).
-	// When empty, signature verification is skipped (only for local development/tests).
+	// Required; when empty, all signed endpoints fail closed with 401.
 	Secret string
 	// Now overrides the clock for signature skew checks (defaults to time.Now).
 	Now func() time.Time
@@ -49,18 +49,6 @@ func (e *Ext) NewHTTPHandler(cfg HTTPConfig) http.Handler {
 		extensions.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 
-	// Manifest is readable with or without signature (FetchManifest signs when a secret is set).
-	mux.HandleFunc("GET /manifest", func(w http.ResponseWriter, r *http.Request) {
-		if cfg.Secret != "" && r.Header.Get(extensions.HeaderSignature) != "" {
-			if !extensions.VerifyRequest(cfg.Secret, r.Method, r.URL.Path, nil,
-				r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), nowFn()) {
-				extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid extension request signature")
-				return
-			}
-		}
-		extensions.WriteJSON(w, http.StatusOK, e.Manifest())
-	})
-
 	signed := func(fn func(http.ResponseWriter, *http.Request, []byte)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
@@ -68,12 +56,10 @@ func (e *Ext) NewHTTPHandler(cfg HTTPConfig) http.Handler {
 				extensions.WriteError(w, http.StatusBadRequest, "bad_request", "could not read request body")
 				return
 			}
-			if cfg.Secret != "" {
-				if !extensions.VerifyRequest(cfg.Secret, r.Method, r.URL.Path, body,
-					r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), nowFn()) {
-					extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid extension request signature")
-					return
-				}
+			if !extensions.VerifyRequest(cfg.Secret, r.Method, r.URL.Path, body,
+				r.Header.Get(extensions.HeaderTimestamp), r.Header.Get(extensions.HeaderSignature), nowFn()) {
+				extensions.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid extension request signature")
+				return
 			}
 			meta := hostMeta{
 				HostURL:        r.Header.Get(extensions.HeaderHostURL),
@@ -87,6 +73,10 @@ func (e *Ext) NewHTTPHandler(cfg HTTPConfig) http.Handler {
 			fn(w, r, body)
 		}
 	}
+
+	mux.HandleFunc("GET /manifest", signed(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		extensions.WriteJSON(w, http.StatusOK, e.Manifest())
+	}))
 
 	mux.HandleFunc("POST /send", signed(e.handleRemoteSend))
 	mux.HandleFunc("POST /call/{method}", signed(e.handleRemoteCall))
