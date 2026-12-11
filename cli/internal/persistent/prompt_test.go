@@ -58,3 +58,16 @@ func TestPromptFlagsSayWhatToDoWithThePrompt(t *testing.T) {
 		t.Fatal("both flags were taken")
 	}
 }
+
+// A persistent agent kept to some machines is told it still messages the org's other persistent agents, unless
+// it was not given message_agent.
+func TestAPersistentAgentKeptToSomeMachinesIsToldItMessagesThePersistentAgents(t *testing.T) {
+	const peers = "The org's other persistent agents: message_agent reaches them"
+	kept := systemPrompt("acme", persistent{Name: "qa", Machines: []string{"laptop"}})
+	if !strings.Contains(kept, "only the ones on the machines laptop") || !strings.Contains(kept, peers) {
+		t.Fatalf("an agent kept to the laptop is not told it reaches the persistent agents:\n%s", kept)
+	}
+	if mute := systemPrompt("acme", persistent{Name: "qa", Machines: []string{"laptop"}, Denied: []string{"message_agent"}}); strings.Contains(mute, peers) {
+		t.Fatalf("an agent without message_agent is told it reaches the persistent agents:\n%s", mute)
+	}
+}
