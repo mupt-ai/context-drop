@@ -286,7 +286,8 @@ for (const button of document.querySelectorAll(".command")) {
     t3: { title: "T3 Code", logo: "/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", flags: " --prompt 'Fix the API tests'", where: "t3 code", via: "codex steer, else queue", status: [["T3 Code", true], ["api"], ["codex"]] },
   };
   // `run` counts the scenes begun, so a scene knows when another has replaced it. `auto` holds until a
-  // person picks a tab; `waiting` is the tab to move on to once the window is back in view.
+  // person picks or focuses a tab; `waiting` is the tab to show once the window is in view: the first,
+  // then the one an offscreen scene would have moved on to.
   let run = 0, auto = true, visible = false, waiting = "tmux";
 
   function line(pane, ...parts) {
@@ -360,8 +361,12 @@ for (const button of document.querySelectorAll(".command")) {
 
   const pick = (name) => { auto = false; show(name); };
   for (const tab of tabs) tab.addEventListener("click", () => pick(tab.dataset.mux));
-  // Focus on a tab holds the scene too: moving on would take the focused tab out of the tab order.
-  tabs[0].parentElement.addEventListener("focusin", () => { auto = false; });
+  // Focus on a tab holds the scene too: moving on would take the focused tab out of the tab order. A
+  // move that was waiting for the window to come back is dropped; the first scene still plays.
+  tabs[0].parentElement.addEventListener("focusin", () => {
+    auto = false;
+    if (run) waiting = "";
+  });
   tabs[0].parentElement.addEventListener("keydown", (event) => {
     const at = tabs.indexOf(document.activeElement);
     if (at < 0 || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
