@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extension"
 	"contextdrop.dev/context-drop/internal/orgserver/orgtest"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/coder/websocket"
@@ -179,5 +180,59 @@ func dispatchOwnerDM(t *testing.T, e, bot *Ext, dm message, posts <-chan post) {
 	checkPost(t, posts, bot.app, dm.ID, dm.Channel)
 	if !errors.Is(bot.renew(ctx, "another"), errHeld) || e.renew(ctx, "org-bot") != nil {
 		t.Fatal("leases not scoped to bot")
+	}
+}
+
+type failedRead struct {
+	extension.Host
+	method string
+}
+
+func (h failedRead) Get(name, org string, v any) (bool, error) {
+	if h.method == "Get" {
+		return false, errors.New("temporary read error")
+	}
+	return h.Host.Get(name, org, v)
+}
+func (h failedRead) Address(org, machine string) (string, *extension.Error) {
+	if h.method == "Address" {
+		return "", extension.Errorf("internal", "temporary read error")
+	}
+	return h.Host.Address(org, machine)
+}
+func (h failedRead) Owner(name, key string) (string, bool, error) {
+	if h.method == "Owner" {
+		return "", false, errors.New("temporary read error")
+	}
+	return h.Host.Owner(name, key)
+}
+
+func TestDedicatedLeaseDuringReadFailure(t *testing.T) {
+	e, _ := mockDiscord(t)
+	l := orgtest.NewLab(t, e, orgtest.NewAgents(t, postTool, ""))
+	installGuild(t, l, "test-code")
+	policy(t, l, "22", "", channelID, "33", "", 200)
+	bot := agentBot(t, l, e, "studio", "12", false)
+	policy(t, l, "22", "12", channelID, "33", "", 200)
+	ctx := t.Context()
+	until := bot.gatewayUntil(ctx, "first", time.Time{})
+	if !until.After(time.Now()) {
+		t.Fatal("no lease")
+	}
+	for _, method := range []string{"Get", "Address", "Owner"} {
+		replica := &Ext{app: bot.app, org: bot.org, agent: bot.agent, host: failedRead{bot.host, method}}
+		if got := replica.gatewayUntil(ctx, "first", until); got != until {
+			t.Errorf("%s failure changed active lease", method)
+		}
+		if got := replica.gatewayUntil(ctx, "second", time.Time{}); !got.IsZero() {
+			t.Errorf("%s failure started a new session", method)
+		}
+	}
+	if got := bot.gatewayUntil(ctx, "second", until); !got.IsZero() {
+		t.Fatal("kept a competing lease")
+	}
+	policy(t, l, "22", "12", "", "", "revoke", 200)
+	if got := bot.gatewayUntil(ctx, "first", until); !got.IsZero() {
+		t.Fatal("kept a revoked lease")
 	}
 }

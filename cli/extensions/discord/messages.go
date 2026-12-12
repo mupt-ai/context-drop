@@ -322,7 +322,7 @@ func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) 
 		return
 	}
 	text := strings.TrimSpace(strings.NewReplacer("<@"+e.app+">", "", "<@!"+e.app+">", "").Replace(m.Content))
-	if text == "" || !e.host.Once(Name, e.app+"/"+m.ID) {
+	if text == "" {
 		return
 	}
 	tool := "send"
@@ -343,12 +343,22 @@ func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) 
 			if b == nil || !b.Active || b.Agent != agent || b.Owner != owner || b.User != m.Author.ID {
 				return extension.Errorf("refused", "Discord account changed")
 			}
+			// A replay must not extend an existing address's lifetime.
+			if slices.ContainsFunc(b.DMs, func(r route) bool { return r.Message == m.ID }) {
+				return nil
+			}
 			b.DMs = remember(b.DMs, route{m.Channel, m.ID, agent, e.app, time.Now().UTC()})
 			return nil
 		}); err != nil {
 			return
 		}
-	} else {
+	}
+	// Save the reply address before consuming the event. If storage is
+	// temporarily unavailable a Gateway replay can still deliver the DM.
+	if !e.host.Once(Name, e.app+"/"+m.ID) {
+		return
+	}
+	if m.Guild != "" {
 		e.host.Reached(org, agent, m.Channel)
 	}
 	prompt := fmt.Sprintf("Discord user %s (%s) %s. Reply with %s using this target.\nchannel: %s\n\n%s", m.Author.ID, identity, location, tool, target(m.Channel, m.ID), text)

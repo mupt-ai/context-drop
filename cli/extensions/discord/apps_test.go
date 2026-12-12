@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -164,6 +165,16 @@ func TestTwoServersOneDedicatedSession(t *testing.T) {
 	}
 }
 
+type failedDMWrite struct {
+	extension.Host
+	attempted bool
+}
+
+func (h *failedDMWrite) Update(context.Context, string, string, any, func() error) error {
+	h.attempted = true
+	return errors.New("temporary write error")
+}
+
 func TestPersonalOwnerLinkAndPrivateReplies(t *testing.T) {
 	e, posts := mockDiscord(t)
 	agents := orgtest.NewAgents(t, postTool, "")
@@ -214,7 +225,17 @@ func TestPersonalOwnerLinkAndPrivateReplies(t *testing.T) {
 	group := dm
 	group.Channel = "92"
 	bot.deliver(ctx, group)
+	// A failed address write must leave this event available for replay.
+	failure := &failedDMWrite{Host: bot.host}
+	replica := &Ext{app: bot.app, org: bot.org, agent: bot.agent, ownerMachine: bot.ownerMachine, host: failure, api: bot.api, token: bot.token}
+	replica.deliver(ctx, dm)
+	if !failure.attempted {
+		t.Fatal("failed to exercise DM address write")
+	}
 	dispatchOwnerDM(t, e, bot, dm, posts)
+	if st, err := e.get(l.Name); err != nil || len(st.byApp(bot.app).DMs) != 1 {
+		t.Fatalf("expected exactly one saved DM after replay: %v", err)
+	}
 	overlap := mention("13", "22", channelID, "801")
 	overlap.Mentions = append(overlap.Mentions, user{ID: "12", Bot: true})
 	studio.deliver(ctx, overlap) // this user's grant is only for the personal app

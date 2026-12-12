@@ -16,12 +16,31 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+const gatewayTTL = 30 * time.Second
+
 var errHeld = errors.New("another server holds the Discord Gateway")
 
 // Use one Gateway connection across managed replicas. The empty org is reserved
 // for this app-wide lease. A crashed holder loses it after three missed ticks.
 // Once still deduplicates dispatches during failover and session resumption.
 func (e *Ext) renew(ctx context.Context, owner string) error {
+	if e.agent != "" {
+		st, err := e.get(e.org)
+		if err != nil {
+			return err
+		}
+		b := st.byApp(e.app)
+		if b == nil || !b.Active {
+			return errHeld
+		}
+		ok, err := e.checkBinding(b)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errHeld
+		}
+	}
 	var lease struct {
 		Owner string
 		Until time.Time
@@ -30,7 +49,7 @@ func (e *Ext) renew(ctx context.Context, owner string) error {
 		if lease.Owner != owner && time.Now().Before(lease.Until) {
 			return errHeld
 		}
-		lease.Owner, lease.Until = owner, time.Now().Add(30*time.Second)
+		lease.Owner, lease.Until = owner, time.Now().Add(gatewayTTL)
 		return nil
 	})
 }
@@ -47,30 +66,37 @@ func (e *Ext) Run(ctx context.Context) {
 	wg.Wait()
 }
 
+// A failed read or write cannot extend a lease. Keep a live connection
+// only for the time already leased. A confirmed loss stops it immediately.
+func (e *Ext) gatewayUntil(ctx context.Context, owner string, until time.Time) time.Time {
+	start := time.Now()
+	err := e.renew(ctx, owner)
+	if err == nil {
+		return start.Add(gatewayTTL)
+	}
+	if errors.Is(err, errHeld) || ctx.Err() != nil {
+		return time.Time{}
+	}
+	e.host.Log().Warn("Discord Gateway lease renewal failed")
+	return until
+}
+
 func (e *Ext) runGateway(ctx context.Context) {
 	owner := rand.Text()
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	var stop context.CancelFunc
 	var finished chan struct{}
+	var until time.Time
 	for {
-		err := errHeld
-		if e.agent == "" {
-			err = e.renew(ctx, owner)
-		} else if st, readErr := e.get(e.org); readErr == nil {
-			if b := st.byApp(e.app); b != nil && b.Active && e.current(b) {
-				err = e.renew(ctx, owner)
-			}
-		}
-		if err != nil && !errors.Is(err, errHeld) && ctx.Err() == nil {
-			e.host.Log().Warn("Discord Gateway lease renewal failed")
-		}
-		if err != nil && stop != nil {
+		until = e.gatewayUntil(ctx, owner, until)
+		live := time.Now().Before(until)
+		if !live && stop != nil {
 			stop()
 			<-finished
 			stop, finished = nil, nil
 		}
-		if err == nil && stop == nil {
+		if live && stop == nil {
 			var run context.Context
 			run, stop = context.WithCancel(ctx)
 			finished = make(chan struct{})
@@ -78,6 +104,10 @@ func (e *Ext) runGateway(ctx context.Context) {
 				defer close(finished)
 				e.listen(run)
 			}()
+		}
+		var expired <-chan time.Time
+		if live {
+			expired = time.After(time.Until(until))
 		}
 		select {
 		case <-ctx.Done():
@@ -90,6 +120,10 @@ func (e *Ext) runGateway(ctx context.Context) {
 			// A fatal Discord configuration error needs operator intervention.
 			stop()
 			return
+		case <-expired:
+			stop()
+			<-finished
+			stop, finished = nil, nil
 		case <-tick.C:
 		}
 	}

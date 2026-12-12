@@ -103,12 +103,23 @@ func (e *Ext) identity(org, machine string) (string, string, error) {
 }
 
 func (e *Ext) current(b *binding) bool {
+	ok, _ := e.checkBinding(b)
+	return ok
+}
+
+// Distinguish a changed binding from a failed lookup. Delivery requires a
+// positive match, while the Gateway can wait out a transient read error.
+func (e *Ext) checkBinding(b *binding) (bool, error) {
 	if b == nil || b.Agent != e.agent || b.App != e.app {
-		return false
+		return false, nil
 	}
 	machine, _, _ := strings.Cut(b.Agent, "/")
 	agent, owner, err := e.identity(e.org, machine)
-	return err == nil && agent == b.Agent && b.Owner == owner && (owner == "" || id(b.User)) && e.ownsGuild(e.org, "app/"+b.App)
+	if err != nil || agent != b.Agent || owner != b.Owner || (owner != "" && !id(b.User)) {
+		return false, err
+	}
+	org, ok, err := e.host.Owner(Name, "app/"+b.App)
+	return err == nil && ok && org == e.org, err
 }
 
 // Verify each process's configured credential before posting, including
