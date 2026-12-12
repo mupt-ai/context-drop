@@ -157,6 +157,25 @@ function assignmentIssue(view, catalog, grant, a) {
   return "";
 }
 
+// A saved assignment must be reproducible from the current server policy.
+// Never substitute another bot, channel or person from the pickers.
+export function mentionExample(view, server, grant) {
+  const app = grant.app;
+  const channel = grant.channels?.[0];
+  const user = grant.users?.[0];
+  if (
+    !app ||
+    (app !== view.app &&
+      !view.bots?.some((b) => b.app === app && b.agent === grant.agent)) ||
+    !channel ||
+    !server.channels?.includes(channel) ||
+    !user ||
+    !server.users?.includes(user)
+  )
+    return null;
+  return { app, channel, user };
+}
+
 export function previewMention(view, catalog, guild, channel, user, app) {
   const server = view.servers?.find((g) => g.id === guild);
   if (!server?.channels?.includes(channel) || !server.users?.includes(user))

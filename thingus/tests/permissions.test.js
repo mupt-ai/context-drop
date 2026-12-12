@@ -6,6 +6,7 @@ import {
   sessionScope,
   scopeChanges,
   client,
+  mentionExample,
   previewMention,
   inviteURL,
   machineLabel,
@@ -533,6 +534,29 @@ test("links open the actual org-default or named grant for each server", async (
   server.grants = [front];
   a.front = false;
   assert.deepEqual(routes(), [direct]);
+});
+
+test("a saved mention example requires that exact bot, place and sender", async () => {
+  const view = await sample()("discord/access");
+  const [server] = view.servers;
+  const [first] = server.grants;
+  const example = (changes) =>
+    mentionExample(view, server, { ...first, ...changes });
+  const expected = { app: "11", channel: "21", user: "14401" };
+  assert.deepEqual(example(), expected);
+  for (const changes of [
+    { app: "29" },
+    { channels: ["23", "21"] }, // visible in the picker but no longer approved
+    { users: ["14403", "14401"] },
+    { channels: null },
+    { users: [] },
+  ])
+    assert.equal(example(changes), null);
+
+  view.bots = [{ app: "29", agent: first.agent }];
+  assert.deepEqual(example({ app: "29" }), { ...expected, app: "29" });
+  view.bots[0].agent = "replacement";
+  assert.equal(example({ app: "29" }), null);
 });
 
 test("mention previews point back to the rule in the selected server", async () => {

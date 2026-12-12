@@ -19,6 +19,7 @@ import {
   client,
   inviteURL,
   assignment,
+  mentionExample,
   previewMention,
   nativeAgent,
   routeParts,
@@ -507,9 +508,9 @@ async function check(ctx, id, target) {
   root.append(label("Server", server), form);
   if (id) server.value = id;
   let revision = 0;
-  async function draw(key) {
+  async function draw(serverID, key) {
     const current = ++revision;
-    const g = view.servers.find((g) => g.id === server.value);
+    const g = view.servers.find((g) => g.id === serverID);
     if (!g) {
       form.replaceChildren(
         notice(
@@ -525,6 +526,19 @@ async function check(ctx, id, target) {
           "This assignment is missing. Save access before testing this agent.",
         ),
         link("#check/" + g.id, "Test other mentions here →"),
+      );
+      return;
+    }
+    const example = saved && mentionExample(view, g, saved);
+    if (saved && !example) {
+      form.replaceChildren(
+        notice(
+          "This assignment has changed. Check its people, channel and bot.",
+        ),
+        link(
+          "#access/" + g.id + "/" + encodeURIComponent(saved.bot),
+          "Review assignment →",
+        ),
       );
       return;
     }
@@ -554,22 +568,10 @@ async function check(ctx, id, target) {
       ...(g.users || []).map((id) => [id, person(id)]),
       ["", "Someone else"],
     ]);
-    if (saved) {
-      bot.value = saved.app;
-      channel.value = saved.channels[0];
-      user.value = saved.users[0];
-      if (!bot.value || !channel.value || !user.value) {
-        form.replaceChildren(
-          notice(
-            "This assignment has changed. Check its people, channel and bot.",
-          ),
-          link(
-            "#access/" + g.id + "/" + encodeURIComponent(saved.bot),
-            "Review assignment →",
-          ),
-        );
-        return;
-      }
+    if (example) {
+      bot.value = example.app;
+      channel.value = example.channel;
+      user.value = example.user;
     }
     const result = notice();
     const edit = link("#access/" + g.id, "Edit these rules →");
@@ -607,9 +609,9 @@ async function check(ctx, id, target) {
   }
   server.onchange = () => {
     history.replaceState(null, "", "#check/" + server.value);
-    draw();
+    draw(server.value);
   };
-  await draw(target);
+  await draw(id || server.value, target);
 }
 start().catch((e) =>
   gate(
