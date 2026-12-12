@@ -1813,7 +1813,7 @@ function sourceView(src) {
       row.firstChild.replaceChildren(fragment);
     });
   };
-  worker.postMessage(src);
+  worker.postMessage(lines.join("\n"));
   return code;
 }
 
