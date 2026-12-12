@@ -1719,6 +1719,9 @@ async function loadMods() {
   } catch (e) {
     if (load !== modLoads) return;
     if (name && e.status === 404) return void (location.hash = "#mods");
+    if (name && openMod() === name && !$("mod-detail").dataset.key) {
+      $("mod-detail").replaceChildren(el("a", { class: "back", href: "#mods" }, "Back to Mods"));
+    }
     return fail("Couldn't load the mods: " + e.message);
   }
   renderMods();
@@ -1784,11 +1787,76 @@ function params(schema) {
         el("td", {}, v.description || ""))))));
 }
 
-// sourceView shows code with its line numbers.
+// Show numbered text immediately. Only a source view loads Pierre, and a late worker
+// can only color the rows it was started for, never a different deploy.
 function sourceView(src) {
-  const lines = src.replace(/\n$/, "").split("\n");
-  return el("div", { class: "panel code" }, lines.map((t, n) =>
-    el("div", { class: "code-line" }, el("span", { class: "code-no" }, n + 1), el("span", { class: "diff-text" }, t || " "))));
+  const lines = src.replace(/\r?\n$/, "").split(/\r?\n/);
+  const rows = lines.map((line) => el("div", { class: "source-line" }, el("span", {}, line)));
+  const code = el("div", { class: "source-code", tabindex: "0", role: "region", "aria-label": "TypeScript source" }, rows);
+  let worker;
+  try {
+    worker = new Worker("/mod-highlight.js");
+  } catch {
+    return code;
+  }
+  worker.onmessage = ({ data }) => {
+    if (!code.isConnected) return;
+    rows.forEach((row, i) => {
+      const tokens = data[i];
+      if (!tokens || tokens.map((t) => t.content).join("") !== lines[i]) return;
+      const fragment = document.createDocumentFragment();
+      for (const token of tokens) {
+        const span = el("span", {}, token.content);
+        span.style.color = token.color;
+        fragment.append(span);
+      }
+      row.firstChild.replaceChildren(fragment);
+    });
+  };
+  worker.postMessage(lines.join("\n"));
+  return code;
+}
+
+// Deploys have a source but no filesystem path. Browse each snapshot or compare
+// it with its predecessor without building a diff for every deploy on page load.
+function modSource(m) {
+  const versions = m.versions?.length ? m.versions : [m];
+  const select = el("select", { "aria-label": "Deployment history", onchange: () => draw() }, versions.map((v, i) =>
+    el("option", { value: i }, (i ? "" : "Current · ") + dayTime(v.deployed) + " · " + v.author)));
+  const picker = el("div", { class: "select" }, select, icon("down"));
+  pageSelect(select);
+  const changes = el("button", { type: "button", class: "btn ghost sm", onclick: () => draw(!comparing) });
+  const body = el("div", {});
+  const tools = el("div", { class: "source-tools" });
+  let comparing = false;
+  function draw(compare = false) {
+    const i = select.selectedIndex, older = versions[i + 1];
+    const src = i ? versions[i].source : m.source;
+    comparing = compare && !!older;
+    changes.hidden = !older;
+    changes.textContent = comparing ? "Show source" : "Changes";
+    changes.title = comparing ? "Show full source" : "Compare with previous deploy";
+    if (comparing) {
+      const diff = diffView(older.source, src);
+      tools.replaceChildren(el("span", { class: "add" }, "+" + diff.added), el("span", { class: "del" }, "−" + diff.removed));
+      body.replaceChildren(diff.node);
+    } else if (src) {
+      const code = sourceView(src);
+      const copy = el("button", { type: "button", class: "btn ghost sm", onclick: () => copyText(src, code, (done) => {
+        copy.replaceChildren(icon(done ? "check" : "copy"), done ? "Copied" : "Copy");
+      }) }, icon("copy"), "Copy");
+      const n = code.childElementCount;
+      tools.replaceChildren(el("span", { class: "muted" }, n + (n === 1 ? " line" : " lines")), copy);
+      body.replaceChildren(code);
+    } else {
+      tools.replaceChildren();
+      body.replaceChildren(el("p", { class: "empty" }, "No source available for this deploy."));
+    }
+  }
+  draw();
+  return el("div", { class: "section panel mod-source" },
+    el("div", { class: "source-bar" }, el("h2", {}, icon("file"), "TypeScript"),
+      versions.length > 1 ? el("div", { class: "source-nav" }, picker, changes) : null, tools), body);
 }
 
 const usedCell = (m) => m.calls
@@ -1842,30 +1910,18 @@ for (const b of document.querySelectorAll("#mods-panel .th-sort")) {
   });
 }
 
-// renderMod draws one mod's page: what it takes, then each deploy as the lines it changed.
+// renderMod draws one mod's page: its source history and current input.
 function renderMod() {
   if (modEditing !== openMod()) modEditing = "";
   if (modEditing) return;
-  if (!modPage || modPage.mod.name !== openMod()) return $("mod-detail").replaceChildren();
+  if (!modPage || modPage.mod.name !== openMod()) {
+    delete $("mod-detail").dataset.key;
+    return $("mod-detail").replaceChildren(el("p", { class: "empty", role: "status" }, "Loading mod…"));
+  }
   const m = modPage.mod, canEdit = modPage.can_edit;
   const key = JSON.stringify(modPage);
   if ($("mod-detail").dataset.key === key) return;
   $("mod-detail").dataset.key = key;
-  const versions = m.versions;
-  // Each deploy is a row that opens to the lines it changed; the first one has nothing to compare with.
-  const history = versions.map((v, i) => {
-    const older = versions[i + 1];
-    const d = older ? diffView(older.source, v.source) : null;
-    const head = [
-      el("span", { class: "version-when" }, dayTime(v.deployed)),
-      el("span", { class: "version-by" }, who(v.author)),
-      i === 0 ? el("span", { class: "chip" }, "Current") : null,
-      el("span", { class: "version-stat" }, d ? [el("span", { class: "add" }, "+" + d.added), el("span", { class: "del" }, "−" + d.removed)] : el("span", { class: "muted" }, "First deploy")),
-    ];
-    return d
-      ? el("details", { class: "version" }, el("summary", {}, icon("chevron", "icon version-caret"), ...head), d.node)
-      : el("div", { class: "version" }, el("div", { class: "version-row" }, el("span", { class: "version-caret" }), ...head));
-  });
   const facts = [
     canChips(m),
     el("span", {}, m.calls ? m.calls.toLocaleString() + (m.calls === 1 ? " call" : " calls") : "Never used", m.failed ? ", " + m.failed.toLocaleString() + " failed" : ""),
@@ -1875,14 +1931,13 @@ function renderMod() {
     el("div", { class: "page-head" },
       el("div", { class: "heading" }, el("a", { class: "back", href: "#mods", "aria-label": "Back to Mods" }, icon("chevron-left")), el("h1", {}, m.name)),
       canEdit ? el("div", { class: "actions" },
-        el("button", { type: "button", class: "btn outline sm", onclick: () => editMod(m) }, "Edit"),
+        el("button", { type: "button", class: "btn outline sm", onclick: () => editMod(m) }, "Edit current"),
         el("button", { type: "button", class: "btn ghost sm", onclick: () => confirmRemoveMod(m) }, "Remove")) : null),
     el("p", { class: "mod-lead" }, m.description),
     el("div", { class: "mod-facts" }, facts),
     el("div", { class: "section", id: "mod-editor", hidden: "" }),
-    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Input")), params(m.input)),
-    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Source")), sourceView(m.source)),
-    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "History")), el("div", { class: "panel versions" }, history)));
+    modSource(m),
+    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Current input")), params(m.input)));
 }
 
 // editMod opens a box with the source and the diff of what the owner changed, live. Saving redeploys

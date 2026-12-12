@@ -258,6 +258,11 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 			t.Errorf("%s is not the dashboard's page", screen)
 		}
 	}
+	worker, _ := get("/mod-highlight.js")
+	if strings.Contains(page.Header.Get("Content-Security-Policy"), "wasm-unsafe-eval") ||
+		!strings.Contains(worker.Header.Get("Content-Security-Policy"), "script-src 'wasm-unsafe-eval'") {
+		t.Error("only the mod syntax worker should allow WebAssembly")
+	}
 	_, css := get("/app.css")
 	if !strings.Contains(html, `id="approve-prompt" class="code"`) || !strings.Contains(css, ".screen .code { padding: 12px 14px; text-align: left; }") {
 		t.Errorf("/approve prompt preview is not left-aligned inside .screen")

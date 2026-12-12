@@ -106,6 +106,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	}
 	// The files the pages use, on every host: the home page shares the dashboard's look.
 	mux.HandleFunc("GET /app.js", s.webFile("web/app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /mod-highlight.js", s.webFile("web/mod-highlight.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /app.css", s.webFile("web/app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /chat.js", s.webFile("web/chat.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /chat.css", s.webFile("web/chat.css", "text/css; charset=utf-8"))
@@ -238,6 +239,10 @@ func (s *Server) webFile(name, contentType string) http.HandlerFunc {
 			return
 		}
 		webHeaders(w)
+		if name == "web/mod-highlight.js" {
+			// Only the isolated TypeScript lexer needs WebAssembly, never the console page.
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; frame-ancestors 'none'")
+		}
 		w.Header().Set("Content-Type", contentType)
 		_, _ = w.Write(data)
 	}
