@@ -15,6 +15,13 @@ type SendOptions struct {
 	ReplyTo string
 }
 
+func (opts SendOptions) withSender(text string) string {
+	if line := senderLine(opts); line != "" {
+		return line + "\n\n" + text
+	}
+	return text
+}
+
 // senderLine opens a message with who sent it, so an agent of any kind knows
 // the message is not from its user and where to answer. It says a reply is only
 // for something to say: agents told how to reply answered every message, even
