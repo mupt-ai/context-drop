@@ -64,6 +64,17 @@ func wsl(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "wsl.exe", append([]string{"--distribution", "Ubuntu", "--user", user, "--exec"}, args...)...)
 }
 
+// Launching from Finder skips shell startup files. Retain the user's
+// ordering and append common app locations for the cdrop child only.
+func toolPath(home, inherited string) string {
+	dirs := filepath.SplitList(inherited)
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
+	}
+	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
 func cli(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	var proc *exec.Cmd
 	if runtime.GOOS == "windows" {
@@ -77,6 +88,10 @@ func cli(ctx context.Context, args ...string) (*exec.Cmd, error) {
 			return nil, errMissing
 		}
 		proc = exec.CommandContext(ctx, bin, args...)
+		if runtime.GOOS == "darwin" {
+			home, _ := os.UserHomeDir()
+			proc.Env = append(proc.Environ(), "PATH="+toolPath(home, os.Getenv("PATH")))
+		}
 	}
 	return proc, nil
 }
@@ -140,7 +155,11 @@ func pickFolder(ctx context.Context) (string, error) {
 		return "", errors.New("No folder selected. Choose a project to continue.")
 	}
 	if runtime.GOOS == "windows" {
-		raw, err = wsl(ctx, "wslpath", "-a", "-u", strings.TrimRight(string(raw), "\r\n")).Output()
+		selected := filepath.Clean(strings.TrimRight(string(raw), "\r\n"))
+		if !filepath.IsAbs(selected) || filepath.Dir(selected) == selected {
+			return "", errors.New("Choose a project inside the drive.")
+		}
+		raw, err = wsl(ctx, "wslpath", "-a", "-u", selected).Output()
 		if err != nil {
 			return "", errors.New("Choose a local folder that Ubuntu can access.")
 		}

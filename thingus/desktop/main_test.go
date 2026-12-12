@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -135,5 +136,21 @@ func TestInstallNeverOverwrites(t *testing.T) {
 	files, _ := os.ReadDir(root)
 	if len(files) != 1 {
 		t.Fatal(files)
+	}
+}
+
+func TestToolPathPreservesUserOrder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Mac search path uses Unix paths")
+	}
+	for _, inherited := range []string{"/usr/bin:/bin", "/custom:/usr/bin", ""} {
+		got := toolPath("/home/editor", inherited)
+		want := "/home/editor/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+		if inherited != "" {
+			want = inherited + ":" + want
+		}
+		if got != want {
+			t.Errorf("tool path %q, want %q", got, want)
+		}
 	}
 }

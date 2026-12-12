@@ -361,7 +361,7 @@ function apps() {
   return [
     el("h2", "Give a coding tool access"),
     p(
-      "Optional. Connect a tool so it can find teammates, send results and use workspace tools. Open the app and sign in first. Restart it after setup. You still choose which sessions to share.",
+      "Optional. To share an existing desktop session, start with Sessions. To give the coding tool access to workspace tools, install its command-line app and sign in first. Restart it after setup. You still choose which sessions to share.",
     ),
     windows
       ? note(

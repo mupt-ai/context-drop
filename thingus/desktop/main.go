@@ -149,7 +149,9 @@ func main() {
 	p := panel{windows: runtime.GOOS == "windows", run: runCLI, pick: pickFolder, install: installCLI, join: joinWorkspace, close: cancel}
 	addr := l.Addr().String()
 	s := http.Server{Handler: p.serve(addr), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Hour):
@@ -171,4 +173,7 @@ func main() {
 	if err := s.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	// Serve returns as soon as Shutdown closes the listener. Keep the
+	// process alive until the browser has received the Quit response.
+	<-stopped
 }
