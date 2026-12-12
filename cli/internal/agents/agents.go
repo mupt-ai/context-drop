@@ -180,9 +180,7 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	if err != nil {
 		return s, err
 	}
-	if line := senderLine(opts); line != "" {
-		text = line + "\n\n" + text
-	}
+	text = opts.withSender(text)
 	if asleep(s) {
 		return s, sendT3(ctx, env, s, text)
 	}

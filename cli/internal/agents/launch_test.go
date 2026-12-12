@@ -133,6 +133,8 @@ func TestLaunchReportsUnregisteredAgentAfterTimeout(t *testing.T) {
 }
 
 func TestAgentArgv(t *testing.T) {
+	const replyTo = "agent-ops"
+	remote := senderLine(SendOptions{ReplyTo: replyTo}) + "\n\nfix it"
 	env := newFakeHost(t).env()
 	cases := []struct {
 		opts LaunchOptions
@@ -144,6 +146,9 @@ func TestAgentArgv(t *testing.T) {
 		{LaunchOptions{Kind: OpenCode, Prompt: "fix it"}, "opencode|--prompt|fix it"},
 		// Codex makes its session from its first message too, and takes that as its last argument.
 		{LaunchOptions{Kind: Codex, Prompt: "fix it"}, "codex|--|fix it"},
+		{LaunchOptions{Kind: Codex, Prompt: "fix it", ReplyTo: replyTo}, "codex|--|" + remote},
+		{LaunchOptions{Kind: Codex, Launcher: Dari, LauncherArgs: []string{"--local"}, Prompt: "fix it", ReplyTo: replyTo}, "dari|codex|--local|--|" + remote},
+		{LaunchOptions{Kind: Codex, Args: []string{"resume", "--last"}, Prompt: "fix it", ReplyTo: replyTo}, "codex|resume|--last"},
 		{LaunchOptions{Kind: Codex, Args: []string{"--model", "fast"}, Prompt: "fix it"}, "codex|--model|fast|--|fix it"},
 		// A prompt that is one of Codex's own words, or looks like a flag, is still the prompt.
 		{LaunchOptions{Kind: Codex, Prompt: "help"}, "codex|--|help"},
@@ -352,5 +357,29 @@ func TestLaunchWaitsForAnAgentBeingReinstalled(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+type launchRecipient struct {
+	scriptedProvider
+	text string
+}
+
+func (p *launchRecipient) Send(_ context.Context, _ *Env, _ Session, text string, _ SendOptions) error {
+	p.text = text
+	return nil
+}
+
+func TestPostLaunchPromptHasOneSender(t *testing.T) {
+	env := newFakeHost(t).env()
+	opts := LaunchOptions{Kind: Claude, Prompt: "fix it", ReplyTo: "agent-ops"}
+	if argv, err := agentArgv(env, opts); err != nil || strings.Join(argv, "|") != "claude" {
+		t.Fatalf("launch argv = %q, %v", argv, err)
+	}
+	p := &launchRecipient{}
+	sender := SendOptions{From: "host", ReplyTo: opts.ReplyTo}
+	_, err := Send(t.Context(), env, []Provider{p}, Index{}, Session{Agent: Claude}, opts.Prompt, sender)
+	if err != nil || p.text != senderLine(sender)+"\n\nfix it" {
+		t.Fatalf("post-launch delivery = %q, %v", p.text, err)
 	}
 }
