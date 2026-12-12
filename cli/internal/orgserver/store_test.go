@@ -64,3 +64,22 @@ func TestExtensionStateAndKeyCommitTogether(t *testing.T) {
 		t.Fatalf("old key retained: %v", err)
 	}
 }
+
+func TestKeyedStateAdoptsItsOwnExistingClaim(t *testing.T) {
+	s := testStore(t)
+	if err := s.ClaimKey("example", "one", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"one", ""} {
+		var v keyedInstall
+		if err := s.UpdateExtension(t.Context(), "example", "acme", &v, func() error {
+			v.Workspace = key
+			return nil
+		}); err != nil {
+			t.Fatalf("changing workspace to %q: %v", key, err)
+		}
+	}
+	if _, ok, err := s.KeyOwner("example", "one"); err != nil || ok {
+		t.Fatalf("claim retained: %v", err)
+	}
+}
