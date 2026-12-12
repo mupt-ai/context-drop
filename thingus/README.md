@@ -8,7 +8,7 @@ The preview binds to loopback and only serves static files. Its live console rep
 
 1. On a configured host, sign in with the account you use in Context Drop. Join your team's workspace via invitation, or name your own. For a team setup you need an owner in Context Drop and someone with Manage Server on Discord.
 2. Choose **Quick setup → Add a server → Continue to Discord**. Review bot permissions in Discord and approve the installation. Return and refresh. Set channel overrides in Discord so the bot can see and post only where you want it. Give it Read Message History for replies and Send Messages in Threads for forum posts.
-3. Open **Agents → New agent**. Pick **Team agent**, name it `editor` and give it a short job. The guided setup uses the host's model and sandbox. Initially it can use Discord Post only. A server with no hosted defaults offers setup through the native console. A personal agent belongs to one person and needs a separately configured bot to use Discord.
+3. Open **Agents → New agent**. Pick **Team agent**, name it `editor` and give it a short job. The guided setup uses the host's model and sandbox. Pick **Coordinate work on a computer** to find and message existing shared sessions on one named computer. This includes future shared sessions on it and also enables messaging other persistent agents. Reading transcripts and starting sessions remain off. **Work in a hosted sandbox** instead enables networked commands and file tools on the agent’s own Linux computer. **Discord conversation only** limits it to posting replies. A server with no hosted defaults offers setup through the native console. A personal agent belongs to one person and needs a separately configured bot to use Discord.
 4. Have Maya select the actual bot and send `@Drop request access` in the server. In **Servers & access**, refresh and choose **Server access**. Verify Maya’s Discord ID in Discord, check her name and **#edits**, then save. An ID can be entered manually. This is the outer limit for coding session posts and replies. Select only destinations where everyone can see the returned material. Individual open public threads and forum posts can be selected. Private threads are excluded.
 5. On the same page, switch **Manage access for** to **editor · shared bot**, choose the approved person and place again, and save agent access. The second choice limits this agent to some or all of the first choice. Revoking server access can remove whole assignments. The form shows a warning before saving.
 6. Try **Test a mention**. This reads saved rules without sending a message. For an end-to-end test have Maya mention the bot in #edits. A reply to a coding session’s update with the bot mentioned returns to that session. A fresh mention goes to the assigned agent. A nomination, installation or conversation in another server never grants access here.
@@ -16,15 +16,19 @@ The preview binds to loopback and only serves static files. Its live console rep
 
 ### Bring an existing coding session
 
-Windows users can complete the hosted setup from their browser. For local work use a supported Mac or Linux environment. There is no native Windows installer in this change. A desktop chat window alone doesn't register a session. Sign in to the command-line version of Codex, Claude Code or Antigravity on that machine. Follow [the install guide](https://docs.contextdrop.dev/quickstart), then run the following from the project directory as its owner.
+Use **Computers → Connect a computer or project** to choose a platform, app and access level. The machine owner follows [the install guide](https://docs.contextdrop.dev/quickstart) and joins the same workspace. Keep an existing session running while testing.
 
-```sh
-cdrop setup
-cdrop share .
-cdrop list
-```
+* On Mac, open a local project in [Claude Desktop’s Code tab](https://code.claude.com/docs/en/desktop-quickstart) or Codex desktop. Send a first message. Context Drop can identify live desktop coding sessions. Claude Chat and Cowork are separate. Opening Claude Desktop with a prompt still needs someone to submit it.
+* With a terminal, open Claude Code, Codex or Antigravity in the project directory. On the computer run `cdrop share` and use its picker to select one running session. Check related subagents and forks too. Run `cdrop list --local` to confirm. Messages are subject to the computer’s acceptance policy. Return to Thingus and refresh.
+* `cdrop share .` shares every session working under the current directory, including future ones. Use that only for an intentionally shared project tree. `cdrop unshare .` removes that folder rule. Review individually shared sessions separately.
+* To let editor start new sessions locally, enable its start tool and have the computer owner run `cdrop agent start-here editor .` inside the intended folder. Revoke that grant with `cdrop agent start-here editor --off`. Local permission covers stops too if that tool is given separately. This limits launch locations, not the files a running tool can access.
+* Windows users can do hosted setup in a browser. The native cdrop installer targets macOS and Linux. WSL 2 can run the Linux daemon. Seeing a Windows desktop app open does not establish that the daemon can reach its sessions. Test the actual session in the same Linux distribution before relying on it.
 
-Start your coding agent in the shared folder and verify it appears in the list. To let editor start new sessions here and in subfolders, use `cdrop agent start-here editor .`. Revoke that permission with `cdrop agent start-here editor --off`. Refresh **Computers** to check the reported folder list. Leave start permission off when existing sessions suffice.
+For “Is the render ready?”, send work to the session on the edit desk. Have it check the render and report the filename and completion status. The history question tool only sees recorded activity. For a preview, the coding session can return a short-lived upload link. Anyone with that link can open it. Check who can read the channel before posting. A computer being online by itself never proves the render finished.
+
+### Desktop companion proposal
+
+Keep Discord management in the web console. An optional signed companion could drive local setup using cdrop’s existing machine approval, shared-session picker and local start controls. It should show the host, workspace, folder and affected agent before changes, and separate selecting one session from sharing a whole project tree. Offer a local test and revocation. On Windows, first detect where the session actually runs. A Windows folder picker alone cannot connect a native Windows app to a Linux daemon. This companion is a design proposal.
 
 ## Boundaries and hosting
 

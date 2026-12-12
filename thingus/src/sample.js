@@ -2,6 +2,10 @@
 export function sample() {
   const tools = [
     "message_discord",
+    "read",
+    "write",
+    "bash",
+    "edit",
     "list_machines",
     "list_agents",
     "ask_agent",
@@ -15,7 +19,7 @@ export function sample() {
       online: true,
       added_by: "Maya",
       lets: true,
-      folders: ["D:\\Production\\Cuts"],
+      folders: ["/studio/Production/Cuts"],
     },
     {
       name: "studio-mac",
@@ -35,7 +39,7 @@ export function sample() {
     personal: false,
     people: "org",
     machines: [pc],
-    tools: [...tools],
+    tools: tools.filter((t) => !["bash", "read", "write", "edit"].includes(t)),
     prompt:
       "Help the team find previews. Check the destination before sharing a file.",
   });
@@ -117,6 +121,28 @@ export function sample() {
     return {};
   }
   return async (path, body, method = "GET") => {
+    if (path === "state")
+      return {
+        machines,
+        agents: [
+          {
+            id: "edit-pc/cc-example",
+            kind: "claude",
+            name: "Check the latest cut",
+            cwd: machines[0].folders[0],
+            status: "idle",
+            role: "main",
+          },
+          {
+            id: "studio-mac/cx-example",
+            kind: "codex",
+            name: "Build the landing site",
+            cwd: "~/Projects/site",
+            status: "working",
+            role: "main",
+          },
+        ],
+      };
     if (path === "me")
       return {
         user: { name: "Ben" },
@@ -151,12 +177,14 @@ export function sample() {
         ...make(body.name, "edit-pc"),
         ...body,
         tools: body.allow,
-        machines: [body.personal ? "mine" : "*"],
+        machines: body.machines || [body.personal ? "mine" : "*"],
       };
       agents.push(a);
       return structuredClone(a);
     }
-    const a = agents.find((x) => x.name === path.split("/")[1]);
+    const a = agents.find(
+      (x) => x.name === decodeURIComponent(path.split("/")[1]),
+    );
     if (a && path.endsWith("/machines"))
       return machines.map((m) => ({
         ...m,

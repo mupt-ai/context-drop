@@ -7,6 +7,8 @@ import {
   explain,
   inviteURL,
   machineLabel,
+  grantLinks,
+  visibleSessions,
 } from "../src/model.js";
 import { sample } from "../src/sample.js";
 
@@ -191,4 +193,77 @@ test("sample follows the two saves, invalidates stale edits and clears revoked g
   await change({ version: "4", action: "revoke" });
   assert.equal(await view(), undefined);
   assert.equal((await sample()("discord/access")).servers.length, 1);
+});
+test("agent links preserve exact server and shared or dedicated identity", async () => {
+  const api = sample();
+  await api("connections/discord/connect", {});
+  const view = await api("discord/access");
+  const a = (await api("agents")).agents[0];
+  assert.deepEqual(
+    grantLinks(view, a, false).map((g) => g.href),
+    [
+      "#access/12/agent%3Aagent-editor%2Fpi-sample",
+      "#access/101/agent%3Aagent-editor%2Fpi-sample",
+    ],
+  );
+  assert.deepEqual(grantLinks(view, a, true), []);
+  view.bots = [{ agent: a.agent, app: "289" }];
+  assert.deepEqual(
+    grantLinks(view, a, true).map((g) => g.href),
+    ["#access/12/289", "#access/101/289"],
+  );
+  assert.deepEqual(grantLinks(view, a, false), []);
+});
+test("sample client round trips encoded agent names", async () => {
+  const api = sample();
+  const name = "cut room + 2";
+  const path = "agents/" + encodeURIComponent(name);
+  await api("agents", agentSettings(await api("agents"), name, "", false));
+  assert.ok((await api(path + "/machines")).length);
+  assert.equal(
+    (await api(path, { prompt: "Make a cut." }, "PUT")).prompt,
+    "Make a cut.",
+  );
+});
+test("coordinate on a named computer without reading history, starting sessions or giving sandbox access", async () => {
+  const api = sample(),
+    catalog = await api("agents");
+  const make = (mode, machine) =>
+    agentSettings(catalog, "producer", "", false, mode, machine);
+  for (const invalid of ["*", "mine", "", "agent-other"])
+    assert.throws(() => make("coordinate", invalid));
+  const settings = make("coordinate", "edit-pc");
+  assert.deepEqual(settings.allow, [
+    "message_discord",
+    "list_machines",
+    "list_agents",
+    "message_agent",
+  ]);
+  assert.deepEqual(settings.machines, ["edit-pc"]);
+  await api("agents", settings);
+  assert.deepEqual(
+    (await api("agents/producer/machines"))
+      .filter((m) => m.given)
+      .map((m) => m.name),
+    ["edit-pc"],
+  );
+  const hosted = make("hosted", "edit-pc");
+  assert.deepEqual(hosted.allow, [
+    "message_discord",
+    "bash",
+    "read",
+    "write",
+    "edit",
+  ]);
+  assert.equal(hosted.machines, undefined);
+});
+test("show only shared main sessions on the requested computer", async () => {
+  const state = await sample()("state");
+  const first = state.agents[0];
+  state.agents.push(
+    { ...first, status: "offline" },
+    { ...first, role: "subagent" },
+  );
+  assert.deepEqual(visibleSessions(state, "edit-pc"), [first]);
+  assert.deepEqual(visibleSessions({ agents: null }, "other"), []);
 });

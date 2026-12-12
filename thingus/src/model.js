@@ -35,7 +35,14 @@ export function inviteURL(href, origin) {
   throw Error("The server returned an unexpected installation address.");
 }
 
-export function agentSettings(catalog, name, prompt, personal) {
+export function agentSettings(
+  catalog,
+  name,
+  prompt,
+  personal,
+  mode = "chat",
+  machine = "",
+) {
   if (!catalog.can_make || (!personal && !catalog.can_make_orgs) || catalog.off)
     throw Error("Your account cannot create this kind of agent here.");
   if (!catalog.tools?.includes("message_discord"))
@@ -44,15 +51,30 @@ export function agentSettings(catalog, name, prompt, personal) {
     throw Error(
       "A hosted model and computer are required for this setup. An owner can configure them through Context Drop.",
     );
+  const allow = ["message_discord"];
+  if (mode === "coordinate") {
+    if (
+      !machine ||
+      ["*", "mine"].includes(machine) ||
+      machine.startsWith("agent-")
+    )
+      throw Error("Select one connected computer.");
+    allow.push("list_machines", "list_agents", "message_agent");
+  } else if (mode === "hosted") {
+    allow.push("bash", "read", "write", "edit");
+  } else if (mode !== "chat") throw Error("Choose how the agent will work.");
+  if (allow.some((t) => !catalog.tools.includes(t)))
+    throw Error("This server lacks tools for that mode.");
   return {
+    ...(mode === "coordinate" ? { machines: [machine] } : {}),
     name: name.trim(),
     prompt: prompt.trim(),
     personal,
     people: personal ? "owner" : "org",
     front: false,
     channels: [],
-    allow: ["message_discord"],
-    deny: catalog.tools.filter((t) => t !== "message_discord"),
+    allow,
+    deny: catalog.tools.filter((t) => !allow.includes(t)),
   };
 }
 
@@ -118,4 +140,28 @@ export function scopeChanges(agent, machines, selected, managed) {
       "Choose a computer and at least one session tool. Manage other tools in Context Drop.",
     );
   return changes;
+}
+
+export function visibleSessions(state, machine) {
+  return (state.agents || []).filter(
+    (s) =>
+      (s.machine || s.id?.split("/")[0]) === machine &&
+      (!s.role || s.role === "main") &&
+      s.status !== "offline",
+  );
+}
+
+// Explicit targets avoid silently editing the first server or its outer policy.
+export function grantLinks(view, agent, dedicated) {
+  const binding = view.bots?.find((b) => b.agent === agent.agent);
+  if (
+    dedicated !== !!binding ||
+    (!binding && (agent.personal || agent.people !== "org"))
+  )
+    return [];
+  const target = binding?.app || "agent:" + agent.agent;
+  return (view.servers || []).map((s) => ({
+    name: s.name + " · " + s.id,
+    href: "#access/" + s.id + "/" + encodeURIComponent(target),
+  }));
 }

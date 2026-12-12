@@ -1,3 +1,4 @@
+import { guide, sessionList } from "./guide.js";
 import {
   el,
   div,
@@ -17,6 +18,7 @@ import {
 } from "./ui.js";
 import {
   agentSettings,
+  grantLinks,
   inviteURL,
   machineLabel,
   scopeChanges,
@@ -60,11 +62,11 @@ function agents({ catalog, root }) {
   if (!catalog.agents.length)
     root.append(p("No agents in this workspace yet."));
 }
-function create({ catalog, api, root, native }) {
+async function create({ catalog, api, root, native }) {
   root.append(
     h(
       "New agent",
-      "Start with a hosted agent. You can give it access to computers later.",
+      "Give your agent a job and choose what it can reach. A preconfigured bot may attach automatically.",
     ),
   );
   if (!catalog.can_make || catalog.off) {
@@ -104,6 +106,88 @@ function create({ catalog, api, root, native }) {
   }
   audience.onchange = change;
   change();
+  const mode = pick([
+    ["", "Choose a mode"],
+    ["coordinate", "Coordinate work on a computer"],
+    ["hosted", "Work in a hosted sandbox"],
+    ["chat", "Discord conversation only"],
+  ]);
+  const scope = div("form");
+  const machine = pick([["", "Choose a computer"]]);
+  let state;
+  const preview = div("sessions");
+  function showComputer() {
+    const match = state?.machines?.find((m) => m.name === machine.value);
+    preview.replaceChildren();
+    if (!match) return;
+    preview.append(sessionList(match, state));
+    if (
+      match.accept === "none" ||
+      (match.accept === "mine" && audience.value === "org")
+    )
+      preview.append(
+        notice(
+          "This machine’s message policy blocks this agent. Choose another computer or ask its owner.",
+        ),
+      );
+  }
+  machine.onchange = showComputer;
+  audience.addEventListener("change", showComputer);
+  let revision = 0;
+  mode.onchange = async () => {
+    const request = ++revision;
+    scope.replaceChildren();
+    machine.value = "";
+
+    if (mode.value === "chat")
+      scope.append(
+        p(
+          "Remembers the conversation and can reply in Discord. No session or sandbox tools.",
+        ),
+      );
+    if (mode.value === "hosted")
+      scope.append(
+        p(
+          "Can run commands, use the network and work with files in its own hosted Linux sandbox. It cannot check files on your computer.",
+        ),
+      );
+    if (mode.value !== "coordinate") return;
+    scope.append(p("Finding computers…"));
+    const data = await api("state").catch(() => null);
+    if (
+      request !== revision ||
+      mode.value !== "coordinate" ||
+      !root.isConnected
+    )
+      return;
+    state = data;
+    const available = (state?.machines || []).filter(
+      (m) => m.online && !m.name.startsWith("agent-"),
+    );
+    machine.replaceChildren(
+      el("option", { value: "" }, "Choose a computer"),
+      ...available.map((m) =>
+        el(
+          "option",
+          { value: m.name },
+          [m.name, m.added_by].filter(Boolean).join(" · "),
+        ),
+      ),
+    );
+    preview.replaceChildren();
+    scope.replaceChildren(
+      p(
+        "Find shared sessions and send them work, including future shared sessions on this computer. This also permits messaging other persistent agents. No transcript reader or session starts.",
+      ),
+      available.length
+        ? label("Computer", machine)
+        : notice(
+            data ? "No computers online yet." : "Computer list unavailable.",
+          ),
+      preview,
+      link("#machines", "Connect a computer →"),
+    );
+  };
   const action = task("Create agent", async () => {
     if (!name.reportValidity() || !name.value.trim())
       throw Error("Give your agent a name.");
@@ -114,6 +198,8 @@ function create({ catalog, api, root, native }) {
         name.value,
         prompt.value,
         audience.value === "owner",
+        mode.value,
+        machine.value,
       ),
     );
     if (root.isConnected) location.hash = "agent/" + encodeURIComponent(a.name);
@@ -129,10 +215,9 @@ function create({ catalog, api, root, native }) {
     },
     div("cols", label("Name", name), label("Who is it for?", audience)),
     info,
+    label("How will it work?", mode),
+    scope,
     label("Instructions", prompt),
-    p(
-      "Starts with Discord posting only. A preconfigured bot may attach automatically. No computer tools are enabled.",
-    ),
     action,
     link("#agents", "Cancel"),
   );
@@ -220,13 +305,31 @@ async function detail(ctx, name) {
       ),
     );
   else discord.append(p("Uses the workspace’s shared bot."));
-  if (owner && (!a.personal || app))
-    discord.append(
-      link(
-        "#access//" + encodeURIComponent(app ? "server" : "agent:" + a.agent),
-        "Choose channels and people →",
-      ),
-    );
+  if (owner && (!a.personal || app)) {
+    const view = await api("discord/access").catch(() => null);
+    if (!view)
+      discord.append(
+        notice("Discord access unavailable. Refresh to try again."),
+      );
+    else if (!view.servers?.length)
+      discord.append(link("#access", "Connect a server →"));
+    else {
+      const choices = grantLinks(view, a, !!app);
+      if (choices.length)
+        discord.append(
+          section(
+            "Choose channels and people",
+            ...choices.map((item) => link(item.href, item.name + " →")),
+          ),
+        );
+      else
+        discord.append(
+          p(
+            "This identity is unavailable. Refresh and verify the bot configuration.",
+          ),
+        );
+    }
+  }
   root.append(discord);
   const instructions = el(
     "textarea",
@@ -261,18 +364,23 @@ async function detail(ctx, name) {
   root.append(
     section(
       "Computer access",
-      p(
-        "Scope · " +
-          (a.machines || [])
-            .map((m) =>
-              m === "*"
-                ? "All computers"
-                : m === "mine"
-                  ? "Owned computers"
-                  : m,
-            )
-            .join(", "),
-      ),
+      !a.tools?.some(
+        (t) =>
+          !["message_discord", "read", "write", "edit", "bash"].includes(t),
+      )
+        ? p("No tools for local computers.")
+        : p(
+            "Computer scope · " +
+              (a.machines || [])
+                .map((m) =>
+                  m === "*"
+                    ? "All computers"
+                    : m === "mine"
+                      ? "Owned computers"
+                      : m,
+                )
+                .join(", "),
+          ),
       p("Enabled tools · " + (a.tools?.join(", ") || "None")),
       link(
         "#machines/" + encodeURIComponent(name),
@@ -291,7 +399,7 @@ async function computers(ctx, id) {
     ),
   );
   if (!catalog.agents.length) {
-    root.append(link("#new", "Create an agent first →"));
+    root.append(guide(null, true), link("#new", "Create an agent →"));
     return;
   }
   const select = pick(catalog.agents.map((a) => [a.name, a.name]));
@@ -302,7 +410,12 @@ async function computers(ctx, id) {
   root.append(label("Agent", select));
   const a = catalog.agents.find((a) => a.name === select.value);
   const path = addr(a);
-  const machines = (await api(path + "/machines")) || [];
+  const [found, state] = await Promise.all([
+    api(path + "/machines"),
+    api("state").catch(() => null),
+  ]);
+  const machines = found || [];
+  root.append(guide(a, !machines.length));
 
   const tools = Object.entries(roles).filter(
     ([key]) => key !== "message_discord" && catalog.tools?.includes(key),
@@ -364,7 +477,10 @@ async function computers(ctx, id) {
               .join(" · "),
           ),
         ),
-        div("folder", machineLabel(m, a.tools?.includes("start_agent"))),
+        div(
+          "folder",
+          "New sessions · " + machineLabel(m, a.tools?.includes("start_agent")),
+        ),
       ),
     ),
   );
@@ -374,6 +490,20 @@ async function computers(ctx, id) {
       : p("No computers connected yet. See the instructions below."),
   );
   root.append(locationSection);
+  if (machines.length)
+    root.append(
+      section(
+        "Shared on these computers",
+        p(
+          "These sessions are listed in your workspace. Access depends on the selected computers, tools and each owner’s message policy. To check a render now, send work. Asking about session history only reports what was recorded.",
+        ),
+        ...machines
+          .filter((m) => m.online)
+          .map((m) =>
+            div("session", el("strong", {}, m.name), sessionList(m, state)),
+          ),
+      ),
+    );
   const features = section(
     "Session tools",
     div(
@@ -415,27 +545,6 @@ async function computers(ctx, id) {
         "Additional tools remain enabled in Context Drop · " + other.join(", "),
       ),
     );
-  const directions = el(
-    "details",
-    {},
-    el("summary", {}, "Connect a computer or change its folders"),
-    p(
-      "A hosted agent can work without a local computer. To use a project on a Mac or Linux computer, its owner sets up cdrop in a terminal. Use a supported host for Windows projects. A Windows desktop app alone won’t connect a project.",
-    ),
-    external("https://docs.contextdrop.dev/quickstart", "Installation guide"),
-    p(
-      "Sign in to the same workspace. In the project folder, share a coding session. Sign in to Codex, Claude Code or Antigravity (agy) on this computer. Start the command-line version in this folder and confirm it appears in the session list.",
-    ),
-    el("pre", {}, "cdrop setup\ncdrop share .\ncdrop list"),
-    p(
-      "To let this agent start sessions in the current folder and its subfolders, run",
-    ),
-    el("pre", {}, "cdrop agent start-here " + a.name + " ."),
-    p("To take back local start permission, run"),
-    el("pre", {}, "cdrop agent start-here " + a.name + " --off"),
-    p("Return here and refresh to check the folder list."),
-  );
-  root.append(directions);
   if (!demo) root.append(external(native, "All tools in Context Drop"));
 }
 export { agents, create, detail, computers };

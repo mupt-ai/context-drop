@@ -193,7 +193,7 @@ async function start() {
         );
       switch (page) {
         case "new":
-          return create(ctx);
+          return await create(ctx);
         case "agent":
           return await detail(ctx, decodeURIComponent(id || ""));
         case "agents":
@@ -227,6 +227,19 @@ async function start() {
             server: id,
             bot: decodeURIComponent(bot || ""),
           });
+          if (
+            (id &&
+              manager.querySelector('[aria-label="Discord server"]')?.value !==
+                id) ||
+            (bot &&
+              manager.querySelector('[aria-label="Access for"]')?.value !==
+                decodeURIComponent(bot))
+          ) {
+            manager.replaceChildren(
+              notice("That server or assignment is no longer available."),
+              link("#access", "Choose another server →"),
+            );
+          }
           root.append(link("#check", "Test a mention →"));
           return;
         default:
@@ -436,8 +449,8 @@ async function setup(ctx) {
   }
   step(
     false,
-    "Optional · Connect a computer",
-    "To ask a coding session about a project, allow that computer and enable the needed tools. Starting new sessions takes separate permission from its owner.",
+    "Connect the editing desk",
+    "For a fresh render check, share a running coding session and let your agent send it work. Starting a new session takes separate permission. Skip this for hosted work.",
     link("#machines", "Manage computers →"),
   );
 }
