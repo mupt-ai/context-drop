@@ -88,7 +88,7 @@
   <section class="row">
     <div class="row-text">
       <h2>One Org, Every Machine</h2>
-      <p>Each machine joins once. Its agents are reachable from anywhere in the org.</p>
+      <p>Each machine joins once. The agents it shares are reachable from anywhere in the org.</p>
       <p class="hint">Click an agent to message it.</p>
     </div>
     <div class="net" data-net>
@@ -104,14 +104,14 @@
       <h2>Native to Your Terminal and ADE</h2>
       <p>Start and message agents where they already run.</p>
       <div class="mux-tabs" role="tablist" aria-label="Terminal or app">
-        <button type="button" role="tab" aria-selected="true" data-mux="tmux"><img src="/logos/tmux.svg" alt="" width="16" height="16">tmux</button>
-        <button type="button" role="tab" aria-selected="false" data-mux="herdr"><img src="/logos/herdr.png" alt="" width="16" height="16">herdr</button>
-        <button type="button" role="tab" aria-selected="false" data-mux="rex"><img src="/logos/rex.png" alt="" width="16" height="16">rex</button>
-        <button type="button" role="tab" aria-selected="false" data-mux="conductor"><img src="/logos/conductor.png" alt="" width="16" height="16">conductor</button>
-        <button type="button" role="tab" aria-selected="false" data-mux="t3"><img src="/logos/t3.png" alt="" width="16" height="16">t3</button>
+        <button type="button" role="tab" id="mux-tmux" aria-controls="mux-panel" aria-selected="true" data-mux="tmux"><img src="/logos/tmux.svg" alt="" width="16" height="16">tmux</button>
+        <button type="button" role="tab" id="mux-herdr" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="herdr"><img src="/logos/herdr.png" alt="" width="16" height="16">herdr</button>
+        <button type="button" role="tab" id="mux-rex" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="rex"><img src="/logos/rex.png" alt="" width="16" height="16">rex</button>
+        <button type="button" role="tab" id="mux-conductor" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="conductor"><img src="/logos/conductor.png" alt="" width="16" height="16">conductor</button>
+        <button type="button" role="tab" id="mux-t3" aria-controls="mux-panel" aria-selected="false" tabindex="-1" data-mux="t3"><img src="/logos/t3.png" alt="" width="16" height="16">t3</button>
       </div>
     </div>
-    <div class="win" data-win role="tabpanel">
+    <div class="win" data-win role="tabpanel" id="mux-panel" aria-labelledby="mux-tmux" tabindex="0">
       <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><img data-win-logo src="/logos/tmux.svg" alt="" width="14" height="14"><span data-win-title>tmux</span></div>
       <div class="win-panes">
         <pre class="pane" data-pane="0"></pre>
@@ -150,11 +150,11 @@
   <section class="row flip" id="orchestrator">
     <div class="row-text">
       <h2>An Orchestrator That Stays On</h2>
-      <p>A persistent agent on the server. It reads every session, starts agents, and answers in Slack.</p>
+      <p>A persistent agent on the server. It reads shared sessions, starts agents where machines allow, and answers in Slack.</p>
       <ul class="facts">
         <li><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg>Its own Slack bot</li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-laptop"/></svg>Its own computer</li>
-        <li><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg>Any model</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg>Your choice of model</li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>For the org, or just you</li>
       </ul>
       <button type="button" class="command chip-cmd" aria-label="Copy the command that makes a persistent agent"><span class="text">cdrop agent create ops</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
@@ -167,7 +167,7 @@
       </div>
       <div class="call" data-step>
         <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>
-        <div><code>start_agent devbox codex 'Fix Flaky Checkout Test'</code><p>Started devbox/cx-51c0e7aa</p></div>
+        <div><code>start_agent</code><p>Started codex on devbox as cx-51c0e7aa</p></div>
       </div>
       <div class="call" data-step>
         <img src="/logos/codex.svg" alt="" width="14" height="14">
@@ -206,7 +206,7 @@
           <pre class="snip-run"><i>$</i> cdrop deploy stuck.ts
 <i>$</i> cdrop stuck --machine devbox</pre>
         </div>
-        <a class="more" href="https://docs.contextdrop.dev/mods">Write a Mod<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="extend-link" href="https://docs.contextdrop.dev/mods">Write a Mod<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </article>
       <article>
         <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>Extensions</h3>
@@ -218,10 +218,10 @@
             <li><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><b>GitHub</b><span><code>github_read_pr</code><code>github_list_runs</code></span></li>
             <li><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><b>Yours</b><span><code>pd:INC-1</code><code>pd_incidents</code></span></li>
           </ul>
-          <pre class="snip-run"><i>$</i> cdrop extension add https://pagerduty-ext.example.com
+          <pre class="snip-run"><i>$</i> cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
 <i>$</i> cdrop send pd:INC-1 'Rolled back. Resolve?'</pre>
         </div>
-        <a class="more" href="https://docs.contextdrop.dev/extensions">Build an Extension<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="extend-link" href="https://docs.contextdrop.dev/extensions">Build an Extension<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </article>
     </div>
   </section>
@@ -229,10 +229,10 @@
   <!-- The commands: joined cells, each an icon, a name, and the command. -->
   <section class="block" id="features">
     <div class="block-head">
-      <h2>One Small Binary</h2>
+      <h2>Features</h2>
     </div>
     <div class="cells">
-      <div><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><h3>See Every Agent</h3><code>list</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><h3>List Agents</h3><code>list</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-scroll"/></svg><h3>Read Transcripts</h3><code>read</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><h3>Ask Without Interrupting</h3><code>ask</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><h3>Message and Wait</h3><code>send --wait</code></div>
@@ -241,7 +241,7 @@
       <div><svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><h3>Stop Agents</h3><code>stop</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg><h3>Share Files</h3><code>upload</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Choose What's Shared</h3><code>share</code></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><h3>No Approval Prompts</h3><code>setup</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><h3>No Permission Prompts</h3><code>setup</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><h3>Host It Yourself</h3><code>context-drop-server</code></div>
       <div><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Agent API</h3><code>agent key create</code></div>
     </div>

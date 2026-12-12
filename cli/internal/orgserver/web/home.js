@@ -265,7 +265,7 @@ for (const button of document.querySelectorAll(".command")) {
 })();
 
 // ——— Terminals and apps: each tab plays a start, a send, and the message arriving at the agent, then
-// moves on to the next tab. ———
+// moves on to the next tab until a person picks one. ———
 (function terminals() {
   const win = document.querySelector("[data-win]");
   if (!win) return;
@@ -274,15 +274,20 @@ for (const button of document.querySelectorAll(".command")) {
   const title = win.querySelector("[data-win-title]");
   const logo = win.querySelector("[data-win-logo]");
   const status = win.querySelector("[data-win-status]");
+  // A multiplexer start names its tab. An app has no pane: `where` is the app, and the message goes by
+  // the agent's own channel (`via`), as it does for Claude Code in any terminal.
+  const named = " --name 'Fix API Tests'";
   const scenes = {
-    tmux: { logo: "/logos/tmux.svg", kind: "claude", id: "cc-6a79295a", from: "laptop", where: "tmux pane %7", status: [["[context-drop]", true], ["0:claude*"], ["1:shell"]] },
-    herdr: { logo: "/logos/herdr.png", kind: "muse", id: "mu-0b9d88cf", from: "devbox", where: "herdr pane w9N:p2", status: [["app", true], ["muse"], ["shell"]] },
-    rex: { logo: "/logos/rex.png", kind: "agy", id: "ag-f6c1d29a", from: "ci", where: "rex pane block:1", status: [["rex api", true], ["block:1 agy"], ["block:2 shell"]] },
-    // An app has no pane: the message goes by the agent's own channel.
-    conductor: { title: "Conductor", logo: "/logos/conductor.png", kind: "claude", id: "cc-9d2e41b7", from: "laptop", where: "Conductor", via: "claude peer socket", status: [["Conductor", true], ["api"], ["claude"]] },
-    t3: { title: "T3 Code", logo: "/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", start: " --prompt 'Fix the build'", where: "T3 Code", via: "t3 code thread", status: [["T3 Code", true], ["api"], ["codex"]] },
+    tmux: { logo: "/logos/tmux.svg", kind: "claude", id: "cc-6a79295a", from: "laptop", flags: named, where: "tmux pane %7", via: "claude peer socket", status: [["[context-drop]", true], ["0:claude*"], ["1:shell"]] },
+    herdr: { logo: "/logos/herdr.png", kind: "muse", id: "mu-0b9d88cf", from: "devbox", flags: named, where: "herdr pane w9N:p2", status: [["app", true], ["muse"], ["shell"]] },
+    rex: { logo: "/logos/rex.png", kind: "agy", id: "ag-f6c1d29a", from: "ci", flags: named, where: "rex pane block:1", status: [["rex api", true], ["block:1 agy"], ["block:2 shell"]] },
+    // Conductor opens its composer, and the agent starts once a person sends the first message there.
+    conductor: { title: "Conductor", logo: "/logos/conductor.png", kind: "claude", id: "cc-9d2e41b7", from: "laptop", flags: "", opening: "opening conductor; send the first message there to start it", where: "conductor", via: "claude peer socket", cwd: "~/conductor/workspaces/api/denver", status: [["Conductor", true], ["api"], ["denver"]] },
+    t3: { title: "T3 Code", logo: "/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", flags: " --prompt 'Fix the API tests'", where: "t3 code", via: "codex queue", status: [["T3 Code", true], ["api"], ["codex"]] },
   };
-  let run = 0;
+  // `run` counts the scenes begun, so a scene knows when another has replaced it. `auto` holds until a
+  // person picks a tab; `waiting` is the tab to move on to once the window is back in view.
+  let run = 0, auto = true, visible = false, waiting = "tmux";
 
   function line(pane, ...parts) {
     const node = el("div");
@@ -302,14 +307,22 @@ for (const button of document.querySelectorAll(".command")) {
   }
 
   function show(name) {
-    for (const tab of tabs) tab.setAttribute("aria-selected", String(tab.dataset.mux === name));
+    waiting = "";
+    for (const tab of tabs) {
+      const on = tab.dataset.mux === name;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      if (on) win.setAttribute("aria-labelledby", tab.id);
+    }
     play(name);
   }
 
   async function play(name) {
     const mine = ++run;
-    const alive = () => mine === run;
     const s = scenes[name];
+    // Each wait says whether this scene is still the one showing; a scene that was replaced writes nothing more.
+    const pause = async (ms) => { await sleep(still ? 0 : ms); return mine === run; };
+    const typed = async (node, text, speed) => { await type(node, text, speed); return mine === run; };
     win.dataset.mux = name;
     title.textContent = s.title || name;
     logo.src = s.logo;
@@ -319,42 +332,42 @@ for (const button of document.querySelectorAll(".command")) {
     shell.classList.add("active");
     agent.classList.remove("active");
 
-    await type(line(shell, ["i", "$ "]), `cdrop start ${s.kind} --in ${name}${s.start || ""}`, 26);
-    if (!alive()) return;
-    await sleep(still ? 0 : 300);
+    if (!await typed(line(shell, ["i", "$ "]), `cdrop start ${s.kind} --in ${name}${s.flags}`, 26)) return;
+    if (!await pause(300)) return;
+    if (s.opening) {
+      line(shell, ["", s.opening]);
+      if (!await pause(900)) return;
+    }
     line(shell, ["", `started ${s.id} in ${s.where}`]);
-    line(agent, ["b", s.kind], ["i", "  ~/code/api"]);
+    line(agent, ["b", s.kind], ["i", "  " + (s.cwd || "~/code/api")]);
     line(agent, ["i", "─".repeat(24)]);
     const prompt = line(agent, ["i", "> "]);
-    await sleep(still ? 0 : 700);
-    if (!alive()) return;
-    await type(line(shell, ["i", "$ "]), `cdrop send ${s.id} 'Your migration broke the API tests'`, 20);
-    if (!alive()) return;
-    await sleep(still ? 0 : 250);
+    if (!await pause(700)) return;
+    if (!await typed(line(shell, ["i", "$ "]), `cdrop send ${s.id} 'Your migration broke the API tests'`, 20)) return;
+    if (!await pause(250)) return;
     line(shell, ["", `sent to ${s.id} via ${s.via || s.where}`]);
     shell.classList.remove("active");
     agent.classList.add("active");
-    await sleep(still ? 0 : 300);
-    if (!alive()) return;
-    await type(prompt, `[context-drop] From ${s.from}. Your migration broke the API tests`, 12);
-    if (!alive()) return;
-    await sleep(still ? 0 : 600);
+    if (!await pause(300)) return;
+    if (!await typed(prompt, `[context-drop] From ${s.from}. Your migration broke the API tests`, 12)) return;
+    if (!await pause(600)) return;
     line(agent, ["em", "● "], ["", "Looking at the failing tests…"]);
-    if (still) return;
-    await sleep(3200);
-    if (alive()) show(tabs[(tabs.findIndex((t) => t.dataset.mux === name) + 1) % tabs.length].dataset.mux);
+    if (still || !await pause(3200) || !auto) return;
+    const next = tabs[(tabs.findIndex((t) => t.dataset.mux === name) + 1) % tabs.length].dataset.mux;
+    if (visible) show(next);
+    else waiting = next;
   }
 
-  for (const tab of tabs) tab.addEventListener("click", () => show(tab.dataset.mux));
+  const pick = (name) => { auto = false; show(name); };
+  for (const tab of tabs) tab.addEventListener("click", () => pick(tab.dataset.mux));
   tabs[0].parentElement.addEventListener("keydown", (event) => {
     const at = tabs.indexOf(document.activeElement);
     if (at < 0 || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
     const next = tabs[(at + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
     next.focus();
-    show(next.dataset.mux);
+    pick(next.dataset.mux);
   });
-  let started = false;
-  whileVisible(win, () => { if (!started) { started = true; show("tmux"); } }, () => {});
+  whileVisible(win, () => { visible = true; if (waiting) show(waiting); }, () => { visible = false; });
 })();
 
 // ——— A thread or a run plays out, a step at a time, while it is in view. ———
