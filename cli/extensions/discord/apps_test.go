@@ -96,6 +96,24 @@ func checkPost(t *testing.T, posts <-chan post, app, event, ch string) {
 	}
 }
 
+func TestRecheckDedicatedBotBeforeGrant(t *testing.T) {
+	e, _ := mockDiscord(t)
+	l := orgtest.NewLab(t, e, orgtest.NewAgents(t, postTool, ""))
+	installGuild(t, l, "test-code")
+	policy(t, l, "22", "server", channelID, "33", "", 200)
+	agentBot(t, l, e, "studio", "12", false)
+
+	update := persistent.Settings{Deny: []string{postTool}}
+	if code := l.Ada.Call("PUT", "agents/studio?org=lab", true, update, nil); code != 200 {
+		t.Fatalf("turn off Discord posting: %d", code)
+	}
+	policy(t, l, "22", "12", channelID, "33", "", 403)
+	s, err := e.get(l.Name)
+	if err != nil || len(s.guild("22").Grants) != 0 {
+		t.Fatal("granted a bot after Discord posting was disabled", err)
+	}
+}
+
 func TestTwoServersOneDedicatedSession(t *testing.T) {
 	e, posts := mockDiscord(t)
 	agents := orgtest.NewAgents(t, postTool, "")
