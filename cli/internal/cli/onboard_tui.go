@@ -341,7 +341,7 @@ func validName(name string) string {
 // org's own join token (cdj_…), which a server's operator hands out, joins the same way.
 // inviteServer is the server a pasted invite is for: the one its whole command names, else the one
 // setup was going to use. A server setup found on the tailnet makes no invites (cdi_), so one of those
-// is for contextdrop.dev, as with no tailnet; an org's join token (cdj_) may well be its own.
+// is for cdrop.dev, as with no tailnet; an org's join token (cdj_) may well be its own.
 func inviteServer(pasted, server string, found bool) string {
 	words := strings.Fields(pasted)
 	if i := slices.Index(words, "--server"); i >= 0 && i+1 < len(words) {

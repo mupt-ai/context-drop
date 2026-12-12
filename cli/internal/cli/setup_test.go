@@ -148,12 +148,12 @@ func TestSetupUploadsToMainServerWithoutToken(t *testing.T) {
 		return nil
 	}
 	saved, screen := runWizard(t, press{askLauncher, "2"}, press{askUploads, "1"}, press{askServer, "1"}) // the main server
-	for _, want := range []string{`endpoint = "https://contextdrop.dev"`, `upload_token = ""`} {
+	for _, want := range []string{`endpoint = "https://cdrop.dev"`, `upload_token = ""`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("config missing %s:\n%s", want, saved)
 		}
 	}
-	if !strings.Contains(screen, "✓ Checking https://contextdrop.dev") {
+	if !strings.Contains(screen, "✓ Checking https://cdrop.dev") {
 		t.Errorf("screen = %s", screen)
 	}
 }

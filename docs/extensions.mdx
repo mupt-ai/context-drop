@@ -6,7 +6,7 @@ icon: "plug"
 
 Extensions connect a Context Drop org to external tools and places people talk. The core `cdrop` CLI and pure `context-drop-server` contain no Slack, Linear, or GitHub code and know no extension by name. Every extension — whether compiled in-process or hosted as a remote HTTP service — registers through the same **manifest** contract (`contextdrop.dev/context-drop/extension`) and flows through the same registry, send-target router, MCP tool catalog, mod capability check, Funnel allowlist, and declarative CLI command runner.
 
-The managed service build (`cli/cmd/context-drop-managed`, used by `cli/Dockerfile --target server` on `contextdrop.dev`) compiles the three first-party extensions in-process via blank imports:
+The managed service build (`cli/cmd/context-drop-managed`, used by `cli/Dockerfile --target server` on `cdrop.dev`) compiles the three first-party extensions in-process via blank imports:
 
 | First-party extension | Package | Targets | Guide |
 | --- | --- | --- | --- |

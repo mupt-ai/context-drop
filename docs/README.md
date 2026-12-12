@@ -9,4 +9,4 @@ npm run dev        # preview at localhost:3000
 npm run validate   # build check and broken links, as CI runs it
 ```
 
-To publish, connect `mupt-ai/context-drop` to a Mintlify project with **docs** as its documentation directory, and point `docs.contextdrop.dev` at it.
+To publish, connect `mupt-ai/context-drop` to a Mintlify project with **docs** as its documentation directory, and point `docs.cdrop.dev` at it.

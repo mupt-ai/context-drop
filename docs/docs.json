@@ -11,7 +11,7 @@
   "logo": {
     "light": "/logo/light.svg",
     "dark": "/logo/dark.svg",
-    "href": "https://contextdrop.dev"
+    "href": "https://cdrop.dev"
   },
   "appearance": { "default": "dark" },
   "fonts": { "family": "Geist" },

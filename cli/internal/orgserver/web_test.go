@@ -176,7 +176,7 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	if st.Org != "acme" || st.Machine != "laptop" || len(st.Machines) != 2 || !st.Machines[1].Online || st.Machines[1].Agents != 1 || st.Machines[0].Online {
 		t.Fatalf("state = %+v", st)
 	}
-	// A new machine installs the CLI from this server, not from contextdrop.dev.
+	// A new machine installs the CLI from this server, not from cdrop.dev.
 	if st.InstallCommand != "curl -fsSL "+o.srv.URL+"/install.sh | bash" {
 		t.Fatalf("install command = %q", st.InstallCommand)
 	}

@@ -32,7 +32,7 @@ const dirOf = (org: string, agent: string) => {
 // reason the sender is told, rather than going on.
 const MAX_TURNS = 50;
 const options = {
-	identity: { attribution: { name: "Context Drop", url: "https://contextdrop.dev" } },
+	identity: { attribution: { name: "Context Drop", url: "https://cdrop.dev" } },
 	settings: { retry: { maxRetries: 3 }, restartLimit: 5 },
 	// One line of JSON a log reader takes as an error: pi-durable reports what it could not recover from here.
 	onReport: (report: durable.Report) => {

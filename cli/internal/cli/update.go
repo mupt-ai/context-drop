@@ -162,7 +162,7 @@ func rootInstall(dir, version string) string {
 	if version != "" {
 		env += " CONTEXT_DROP_VERSION=" + version
 	}
-	return "curl -fsSL https://contextdrop.dev/install.sh | sudo env " + env + " bash"
+	return "curl -fsSL https://cdrop.dev/install.sh | sudo env " + env + " bash"
 }
 
 // shellWord quotes s for a shell command line when it needs it.
