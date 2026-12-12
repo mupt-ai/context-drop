@@ -450,27 +450,58 @@ test("tool changes preserve the current computer policy until explicitly replace
   for (const machines of [["*"], ["mine"], ["desk", "studio", "offline"]]) {
     const a = { machines, tools: ["list_agents"] };
     assert.deepEqual(
-      scopeChanges(a, ["desk", "studio"], managed, managed, current),
+      scopeChanges(a, ["desk", "studio"], managed, managed, {
+        initial: current,
+      }),
       { allow: ["read_agent"], deny: [] },
     );
-    assert.deepEqual(scopeChanges(a, ["desk"], a.tools, managed, current), {
-      machines: ["desk"],
-      allow: [],
-      deny: [],
-    });
-    // The explicit option to pin the current snapshot clears the comparison set.
-    assert.deepEqual(scopeChanges(a, current, a.tools, managed, []), {
+    assert.deepEqual(
+      scopeChanges(a, ["desk"], a.tools, managed, { initial: current }),
+      {
+        machines: ["desk"],
+        allow: [],
+        deny: [],
+      },
+    );
+    const pin = { initial: current, pin: true };
+    assert.deepEqual(scopeChanges(a, current, a.tools, managed, pin), {
       machines: current,
       allow: [],
       deny: [],
     });
-    assert.throws(() => scopeChanges(a, current, a.tools, managed, current));
-    assert.throws(() => scopeChanges(a, [], a.tools, managed, current));
+    assert.throws(() =>
+      scopeChanges(a, current, a.tools, managed, { initial: current }),
+    );
+    assert.throws(() =>
+      scopeChanges(a, [], a.tools, managed, { initial: current }),
+    );
     assert.deepEqual(
-      scopeChanges({ ...a, tools: managed }, [], a.tools, managed, []),
+      scopeChanges({ ...a, tools: managed }, [], a.tools, managed),
       { allow: [], deny: ["read_agent"] },
     );
-    assert.throws(() => scopeChanges(a, [], managed, managed, []));
+    assert.throws(() => scopeChanges(a, [], managed, managed));
+    for (const remaining of [managed, a.tools, []]) {
+      assert.throws(
+        () =>
+          scopeChanges({ ...a, tools: managed }, [], remaining, managed, pin),
+        /fixed list/,
+      );
+    }
+    assert.throws(
+      () =>
+        scopeChanges(
+          { ...a, tools: [...managed, "peek_pane"] },
+          [],
+          [],
+          managed,
+          { initial: current },
+        ),
+      /Other session tools/,
+    );
+    assert.deepEqual(scopeChanges(a, [], [], managed, { initial: current }), {
+      allow: [],
+      deny: a.tools,
+    });
   }
 });
 

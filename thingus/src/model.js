@@ -151,7 +151,13 @@ export function explain(view, catalog, guild, channel, user, bot) {
 // The machine chooser is a snapshot. A tool-only edit must omit the
 // machine field, preserving dynamic scopes and any offline machines the
 // server did not return. Empty lists can restore server defaults.
-export function scopeChanges(agent, machines, selected, managed, initial = []) {
+export function scopeChanges(
+  agent,
+  machines,
+  selected,
+  managed,
+  { initial = [], pin = false } = {},
+) {
   if (machines.some((m) => !m || m === "*" || m === "mine"))
     throw Error("Choose specific computers.");
   const allow = selected.filter(
@@ -160,12 +166,27 @@ export function scopeChanges(agent, machines, selected, managed, initial = []) {
   const deny = managed.filter(
     (t) => agent.tools?.includes(t) && !selected.includes(t),
   );
-  // A disconnected machine must not prevent revocation. Only permit
-  // reducing access when the old selection is also empty.
-  if (!machines.length && selected.length && (initial.length || allow.length))
-    throw Error("Choose a computer or turn off the session tools.");
+  // Pinning is distinct from editing the checkboxes. Clearing the list
+  // with tools still active would leave the previous scope in effect.
+  if (!machines.length) {
+    if (pin)
+      throw Error(
+        "Select at least one computer for a fixed list or uncheck the limit.",
+      );
+    if (
+      initial.length &&
+      agent.tools?.some((t) => localTools.has(t) && !managed.includes(t))
+    )
+      throw Error(
+        "Other session tools remain enabled in Context Drop. Choose a computer or turn off those tools there.",
+      );
+    // If no computers were listed, it is still safe to remove tools.
+    if (allow.length || (initial.length && selected.length))
+      throw Error("Choose a computer or turn off all session tools.");
+  }
   const changes = { allow, deny };
   const changed =
+    pin ||
     machines.length !== initial.length ||
     machines.some((m) => !initial.includes(m));
   if (changed && machines.length && (selected.length || sessionScope(agent)))

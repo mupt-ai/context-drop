@@ -576,7 +576,7 @@ async function computers(ctx, id) {
           selected(boxes),
           selected(toolBoxes),
           tools.map(([key]) => key),
-          pin.checked ? [] : initial,
+          { initial, pin: pin.checked },
         );
         if (
           changes.machines &&
