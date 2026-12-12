@@ -23,7 +23,12 @@ import {
   routeParts,
 } from "./model.js";
 import { sample } from "./sample.js";
-import { mountAccess, loadPlaces, serverLabel } from "./discord/manage.js";
+import {
+  mountAccess,
+  loadPlaces,
+  serverLabel,
+  personLabels,
+} from "./discord/manage.js";
 import { agents, create, detail, computers } from "./agents.js";
 const $ = (selector) => document.querySelector(selector);
 const site = $(".shell .brand").getAttribute("href");
@@ -116,6 +121,7 @@ async function start() {
     );
   const owner = org.role === "owner";
   const call = mock || client(org.id);
+  const labels = personLabels();
   $("#gate").hidden = true;
   $(".shell").hidden = false;
   const teams = $("#team");
@@ -181,6 +187,7 @@ async function start() {
       const ctx = {
         root,
         api: call,
+        labels,
         userID: me.user.id,
         catalog,
         owner,
@@ -231,6 +238,7 @@ async function start() {
           const manager = div("manager");
           root.append(manager);
           await mountAccess(manager, call, {
+            labels,
             server: id,
             bot: decodeURIComponent(bot || ""),
             onSelection(server, target) {
@@ -489,8 +497,9 @@ async function check(ctx) {
       ]),
     ]);
     const channel = pick([...allowed].map((id) => [id, known.get(id) || id]));
+    const person = ctx.labels(g);
     const user = pick([
-      ...(g.users || []).map((id) => [id, id]),
+      ...(g.users || []).map((id) => [id, person(id)]),
       ["", "Someone else"],
     ]);
     const result = notice();

@@ -104,3 +104,20 @@ test(
     );
   },
 );
+
+test("server assignments keep names from this setup until removal or reload", async (t) => {
+  const cwd = await checkout(t);
+  const file = join(cwd, "manager.mjs");
+  await copyFile(join(cwd, "../cli/extensions/discord/manage.js"), file);
+  const { personLabels } = await import(file);
+  const people = personLabels();
+  const pending = { id: "10", requests: [{ name: "Maya", id: "33" }] };
+  const approved = { id: "10", users: ["33", "44"] };
+  assert.equal(people(pending)("33"), "Maya · 33");
+  assert.equal(people(approved)("33"), "Maya · 33");
+  assert.equal(people(approved)("44"), "44");
+  assert.equal(people({ ...approved, id: "20" })("33"), "33");
+  assert.equal(personLabels()(approved)("33"), "33");
+  people({ id: "10", users: [] });
+  assert.equal(people(approved)("33"), "33");
+});

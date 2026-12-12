@@ -20,6 +20,8 @@ import {
   agentSettings,
   blockedComputer,
   discordPosting,
+  discordIdentity,
+  sessionScope,
   messagePolicy,
   selectedAgent,
   grantLinks,
@@ -272,6 +274,7 @@ async function detail(ctx, name) {
     ),
   );
   if (a.failed) root.append(notice(a.failed));
+  const identity = discordIdentity(a);
   const source = a.sources?.find((s) => s.kind === "discord");
   const app = source?.apps?.[0];
   const posting = discordPosting(catalog, a);
@@ -317,34 +320,39 @@ async function detail(ctx, name) {
         button("Refresh status", refresh),
       );
     }
-  } else if (source?.ready && a.can_edit) {
+  } else if (identity === "unbound") {
     discord.append(
       p(
-        "A dedicated bot is available. Binding it clears existing shared assignments for this agent.",
-      ),
-      task(
-        "Bind dedicated bot",
-        async () => {
-          if (
-            !window.confirm(
-              "Replace shared assignments with a dedicated identity?",
-            )
-          )
-            return "No change.";
-          await api(path + "/apps/discord", {});
-          refresh();
-        },
-        false,
+        a.can_edit
+          ? "A dedicated bot is available. Binding it clears existing shared assignments for this agent."
+          : "A dedicated bot is waiting to be bound. Ask the agent’s owner to finish setup.",
       ),
     );
-  } else if (a.personal)
+    if (a.can_edit)
+      discord.append(
+        task(
+          "Bind dedicated bot",
+          async () => {
+            if (
+              !window.confirm(
+                "Replace shared assignments with a dedicated identity?",
+              )
+            )
+              return "No change.";
+            await api(path + "/apps/discord", {});
+            refresh();
+          },
+          false,
+        ),
+      );
+  } else if (identity === "personal")
     discord.append(
       p(
         "A personal agent needs a dedicated application, a verified Discord account and an active server installation. Ask the server operator to configure them.",
       ),
     );
   else discord.append(p("Uses the workspace’s shared bot."));
-  if (owner && (!a.personal || app) && !source?.ready) {
+  if (owner && (identity === "dedicated" || identity === "shared")) {
     const view = await api("discord/access").catch(() => null);
     if (!view)
       discord.append(
@@ -400,26 +408,11 @@ async function detail(ctx, name) {
         ),
     ),
   );
+  const scope = sessionScope(a);
   root.append(
     section(
       "Computer access",
-      !a.tools?.some(
-        (t) =>
-          !["message_discord", "read", "write", "edit", "bash"].includes(t),
-      )
-        ? p("No tools for local computers.")
-        : p(
-            "Computer scope · " +
-              (a.machines || [])
-                .map((m) =>
-                  m === "*"
-                    ? "All computers"
-                    : m === "mine"
-                      ? "Owned computers"
-                      : m,
-                )
-                .join(", "),
-          ),
+      p(scope ? "Computer scope · " + scope : "No tools for local sessions."),
       p("Enabled tools · " + (a.tools?.join(", ") || "None")),
       link(
         "#machines/" + encodeURIComponent(name),
@@ -482,32 +475,24 @@ async function computers(ctx, id) {
     checked(key, a.tools?.includes(key) === true),
   );
 
-  const defaultScope =
-    a.machines?.includes("*") || a.machines?.includes("mine");
-  const anyTool = toolBoxes.some((box) => box.checked);
-  const boxes = machines.map((m) =>
-    checked(m.name, m.given && (!defaultScope || anyTool || !a.can_edit)),
-  );
+  const scope = sessionScope(a);
+  const boxes = machines.map((m) => checked(m.name, m.given && !!scope));
   const locationSection = section(
     "Current access",
     p(
       "Session tools can reach existing shared sessions on a selected computer. Folder rules below only limit new starts.",
     ),
   );
-  if (defaultScope)
-    locationSection.append(
-      p(
-        a.machines.includes("*")
-          ? "Current scope includes every computer, even future ones. Each tool below must also be enabled."
-          : "Current scope follows computers owned by this person.",
-      ),
-    );
-  if (a.can_edit && defaultScope && !anyTool)
-    locationSection.append(
-      p(
-        "No session tools are enabled. Select only the computers you want to include before turning a tool on.",
-      ),
-    );
+  locationSection.append(
+    p(
+      scope
+        ? "Computer scope · " + scope
+        : "No tools for local sessions. " +
+            (a.can_edit
+              ? "Select the computers you want before turning a session tool on."
+              : "This agent cannot use the sessions listed here."),
+    ),
+  );
   const list = div(
     "list",
     machines.map((m, i) =>

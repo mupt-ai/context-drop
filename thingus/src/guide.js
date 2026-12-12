@@ -15,6 +15,15 @@ export function sessionList(machine, state) {
   );
 }
 
+// Spell out the end of options and keep the name a single shell argument.
+export function startCommands(name) {
+  const word = "'" + name.replaceAll("'", "'\\''") + "'";
+  return [
+    "cdrop agent start-here --no-args -- " + word + " .",
+    "cdrop agent start-here --off -- " + word,
+  ];
+}
+
 export function guide(agent, expanded, join) {
   const platform = pick([
     ["mac", "Mac"],
@@ -173,8 +182,7 @@ export function guide(agent, expanded, join) {
         p(
           "After enabling starts, run the first command in the project folder. The second removes this named grant.",
         ),
-        el("pre", {}, "cdrop agent start-here " + agent.name + " . --no-args"),
-        el("pre", {}, "cdrop agent start-here " + agent.name + " --off"),
+        ...startCommands(agent.name).map((cmd) => el("pre", {}, cmd)),
       );
     body.append(manual);
   }

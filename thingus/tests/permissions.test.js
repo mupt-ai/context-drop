@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   agentSettings,
+  discordIdentity,
+  sessionScope,
   scopeChanges,
   client,
   explain,
@@ -17,6 +19,7 @@ import {
   messagePolicy,
 } from "../src/model.js";
 import { sample } from "../src/sample.js";
+import { startCommands } from "../src/guide.js";
 
 test("hosted agent starts without local tools, front status or other destinations", async () => {
   const catalog = await sample()("agents");
@@ -375,4 +378,68 @@ test("a configured but unbound dedicated app never suggests a shared agent", asy
   agent.sources = [{ kind: "discord", ready: true }];
   assert.deepEqual(grantLinks(view, agent, false), []);
   assert.match(explain(view, catalog, "12", "21", "14401", "11"), /Bind/);
+});
+
+test("a reserved bot has one identity for owners and viewers", () => {
+  for (const can_edit of [true, false]) {
+    const source = { kind: "discord", ready: true };
+    const a = { can_edit, sources: [source] };
+    assert.equal(discordIdentity(a), "unbound");
+    source.ready = false;
+    assert.equal(discordIdentity(a), "shared");
+    a.personal = true;
+    assert.equal(discordIdentity(a), "personal");
+    source.apps = [{ name: "Maya", installed: false }];
+    assert.equal(discordIdentity(a), "dedicated");
+  }
+});
+
+test("hosted and chat modes have no session access, even with server default scope", async () => {
+  const api = sample();
+  const catalog = await api("agents");
+  for (const personal of [true, false]) {
+    for (const mode of ["hosted", "chat"]) {
+      const name = mode + (personal ? "-private" : "-team");
+      const created = await api(
+        "agents",
+        agentSettings(catalog, name, "", personal, mode),
+      );
+      assert.deepEqual(created.machines, []);
+      assert.equal(sessionScope(created), null);
+      const places = await api("agents/" + name + "/machines");
+      assert.ok(places.every((m) => !m.given));
+      const defaults = { ...created, machines: [personal ? "mine" : "*"] };
+      assert.equal(sessionScope(defaults), null);
+      const edited = await api(
+        "agents/" + name,
+        scopeChanges(
+          defaults,
+          ["studio-mac"],
+          ["list_agents"],
+          ["list_agents"],
+        ),
+        "PUT",
+      );
+      assert.equal(sessionScope(edited), "studio-mac");
+    }
+  }
+  assert.equal(
+    sessionScope({ tools: ["message_slack"], machines: ["*"] }),
+    null,
+  );
+  assert.match(
+    sessionScope({ tools: ["peek_pane"], machines: ["*"] }),
+    /All computers/,
+  );
+  assert.match(
+    sessionScope({ tools: ["read_agent"], machines: ["mine"] }),
+    /owner/,
+  );
+});
+
+test("manual launch commands use one literal agent name after the options", () => {
+  const [grant, revoke] = startCommands("team editor's cut");
+  const word = String.raw`'team editor'\''s cut'`;
+  assert.equal(grant, "cdrop agent start-here --no-args -- " + word + " .");
+  assert.equal(revoke, "cdrop agent start-here --off -- " + word);
 });

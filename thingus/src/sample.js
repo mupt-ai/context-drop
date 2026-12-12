@@ -182,7 +182,9 @@ export function sample() {
         ...make(body.name, "edit-pc"),
         ...body,
         tools: body.allow,
-        machines: body.machines || [body.personal ? "mine" : "*"],
+        // Only coordination starts with a named computer. Never imply a
+        // local grant when exploring conversation or sandbox mode.
+        machines: body.machines || [],
       };
       agents.push(a);
       return structuredClone(a);

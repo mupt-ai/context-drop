@@ -78,6 +78,37 @@ export function agentSettings(
   };
 }
 
+// cdrop can return a default scope even when none of an agent's tools
+// work with local sessions. Describe the effective access on both pages.
+const localTools = new Set([
+  "list_machines",
+  "list_agents",
+  "ask_agent",
+  "message_agent",
+  "read_agent",
+  "start_agent",
+  "stop_agent",
+  "peek_pane",
+  "send_keys",
+  "list_sessions",
+  "agent_messages",
+]);
+export function sessionScope(agent) {
+  if (!agent.tools?.some((t) => localTools.has(t))) return null;
+  const names = agent.machines || [];
+  if (names.includes("*")) return "All computers, including future ones";
+  if (names.includes("mine")) return "Computers belonging to the agent’s owner";
+  return names.join(", ") || "No computers selected";
+}
+
+export function discordIdentity(agent) {
+  const source = agent.sources?.find((s) => s.kind === "discord");
+  if (source?.apps?.length) return "dedicated";
+  if (source?.ready) return "unbound";
+  if (agent.personal) return "personal";
+  return "shared";
+}
+
 export function machineLabel(m, starts) {
   if (!m.given) return "Outside reach";
   if (!starts) return "Start tool off";
@@ -111,7 +142,7 @@ export function explain(view, catalog, guild, channel, user, bot) {
     return bound.linked
       ? "Only the verified owner may use this bot"
       : "Discord account link required";
-  if (!bound && a.sources?.some((s) => s.kind === "discord" && s.ready))
+  if (!bound && discordIdentity(a) === "unbound")
     return "Bind the dedicated Discord bot first";
   if (a.people !== "org") return "This agent only accepts its owner";
   return "Assigned to " + a.name;
@@ -161,7 +192,7 @@ export function grantLinks(view, agent, dedicated) {
     (!binding &&
       (agent.personal ||
         agent.people !== "org" ||
-        agent.sources?.some((s) => s.kind === "discord" && s.ready)))
+        discordIdentity(agent) !== "shared"))
   )
     return [];
   const target = binding?.app || "agent:" + agent.agent;
