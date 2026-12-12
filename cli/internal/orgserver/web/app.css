@@ -684,24 +684,32 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 .mod-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 13px; color: hsl(var(--muted-foreground)); }
 .mod-params td { height: 40px; font-size: 13px; }
 .mod-params td:first-child { white-space: nowrap; }
-.mod-params tr:last-child td, .versions .version:last-child { border-bottom: 0; }
-.code { max-height: 480px; overflow: auto; padding: 10px 0; font: 12px/19px var(--mono); }
-.code-line { display: flex; min-width: max-content; padding-right: 14px; }
-.code-no { flex: 0 0 44px; padding-right: 14px; text-align: right; color: hsl(var(--faint)); user-select: none; }
-.version { border-bottom: 1px solid hsl(var(--border)); }
-.version summary, .version-row { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; font-size: 13px; list-style: none; }
-.version summary { cursor: pointer; }
-.version summary::-webkit-details-marker { display: none; }
-.version summary:hover { background: hsl(var(--accent)); }
-.version-caret { flex: 0 0 16px; width: 16px; height: 16px; color: hsl(var(--faint)); transition: transform 0.12s; }
-.version[open] .version-caret { transform: rotate(90deg); }
-.version-when { flex: 0 0 130px; font-variant-numeric: tabular-nums; }
-.version-by { color: hsl(var(--muted-foreground)); }
-.version-stat { display: flex; gap: 8px; margin-left: auto; font: 12px var(--mono); }
-.version-stat .muted { font-family: var(--sans, inherit); }
-.version .diff { border-top: 1px solid hsl(var(--border)); max-height: 520px; overflow: auto; }
-.version-stat .add, .diff-line.add .diff-mark { color: hsl(142 60% 55%); }
-.version-stat .del, .diff-line.del .diff-mark { color: hsl(var(--destructive)); }
+.mod-params tr:last-child { border-bottom: 0; }
+#mod-detail .panel { overflow-x: auto; }
+#mod-detail .mod-can { flex-wrap: wrap; }
+.mod-source { margin-top: 22px; }
+.source-bar, .source-nav, .source-tools, .source-bar h2 { display: flex; align-items: center; gap: 8px; }
+.source-nav { min-width: 0; margin-left: auto; }
+.source-bar { justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid hsl(var(--border)); }
+.source-bar h2 { font: 550 13px var(--mono); }
+.source-bar h2 .icon { color: hsl(var(--brand)); }
+.source-tools { font-size: 12px; flex: none; min-height: 32px; }
+.source-nav .select-button { height: 32px; font-size: 13px; }
+.source-code, .mod-source .diff { max-height: 66dvh; overflow: auto; background: hsl(var(--background)); }
+.source-code { counter-reset: line; padding: 14px 0; font: 13px/22px var(--mono); tab-size: 2; }
+.source-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 14px; }
+.source-line:hover { background: hsl(var(--accent)); }
+.source-line::before { counter-increment: line; content: counter(line); flex: none; width: 4ch; padding-right: 18px; text-align: right; color: hsl(var(--faint)); user-select: none; }
+@media (max-width: 960px) {
+  .source-bar { flex-wrap: wrap; }
+  .source-nav { order: 1; width: 100%; justify-content: space-between; }
+}
+@media (max-width: 600px) {
+  .source-code { font-size: 12px; line-height: 20px; }
+  .source-line::before { padding-right: 10px; }
+}
+.source-tools .add, .diff-line.add .diff-mark { color: hsl(142 60% 55%); }
+.source-tools .del, .diff-line.del .diff-mark { color: hsl(var(--destructive)); }
 .diff { overflow-x: auto; padding: 6px 0; font: 12px/19px var(--mono); }
 .diff-line { display: flex; min-width: max-content; padding: 0 14px 0 0; }
 .diff-line.add { background: hsl(142 60% 45% / 0.12); }
