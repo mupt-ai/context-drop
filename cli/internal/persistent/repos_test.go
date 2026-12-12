@@ -155,12 +155,12 @@ func TestSessionRepoScope(t *testing.T) {
 	if got, err := e.SessionRepoScope("acme", id, "git_read_pr"); err != nil || !slices.Equal(got, h.agent.Repos) {
 		t.Fatal(got, err)
 	}
-	if _, err := e.SessionRepoScope("other", id, "git_read_pr"); err == nil {
+	if got, err := e.SessionRepoScope("other", id, "git_read_pr"); err != nil || len(got) > 0 {
 		t.Fatal("cross-org grant")
 	}
 	denied := func() {
 		t.Helper()
-		if _, err := e.SessionRepoScope("acme", id, "git_read_pr"); err == nil {
+		if got, err := e.SessionRepoScope("acme", id, "git_read_pr"); err != nil || len(got) > 0 {
 			t.Fatal("stale grant")
 		}
 	}

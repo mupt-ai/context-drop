@@ -17,6 +17,7 @@ const subscriber = "agent-ops/pi-12345678"
 type watchHost struct {
 	memoryHost
 	deny     string
+	busy     bool
 	messages []string
 }
 
@@ -34,6 +35,9 @@ func (h *watchHost) AgentRepoScope(org, machine, host, tool string) ([]string, e
 	return []string{"octo/docs"}, nil
 }
 func (h *watchHost) SessionRepoScope(org, agent, tool string) ([]string, error) {
+	if h.busy {
+		return nil, fmt.Errorf("turn unavailable")
+	}
 	if org != "acme" || agent != subscriber || tool == h.deny {
 		return nil, nil
 	}
@@ -56,6 +60,10 @@ func TestWatchPR(t *testing.T) {
 		case "/user/repos":
 			fmt.Fprint(w, `[{"full_name":"octo/docs"}]`)
 		case "/graphql":
+			if state == "missing" {
+				fmt.Fprint(w, `{"errors":[{"type":"NOT_FOUND","path":["repository","pullRequest"]}]}`)
+				return
+			}
 			fmt.Fprintf(w, `{"data":{"repository":{"nameWithOwner":"octo/docs","pullRequest":{"id":"node","state":%q,"headRefOid":"abc","mergeStateStatus":%q,"mergeable":"MERGEABLE","title":"untrusted","commits":{"nodes":[{"commit":{"oid":"abc","statusCheckRollup":{"state":%q}}}]}}}}}`, state, merge, ci)
 		default:
 			t.Errorf("unexpected request %s", r.URL)
@@ -93,6 +101,9 @@ func TestWatchPR(t *testing.T) {
 	}
 	check(0, "")
 	merge = "DIRTY"
+	h.busy = true
+	check(0, "")
+	h.busy = false
 	check(1, "merge conflict")
 	e = &Ext{host: h, base: srv.URL}
 	check(1, "merge conflict")
@@ -118,5 +129,14 @@ func TestWatchPR(t *testing.T) {
 	check(3, "")
 	if len(h.record.Watches) != 0 {
 		t.Fatal("watch survived revocation")
+	}
+	h.deny = ""
+	if err := subscribe(caller); err != nil {
+		t.Fatal(err)
+	}
+	state = "missing"
+	check(3, "")
+	if len(h.record.Watches) != 0 {
+		t.Fatal("watch survived missing PR")
 	}
 }

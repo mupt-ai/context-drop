@@ -14,6 +14,8 @@ import (
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
+var errWatchEnded = errors.New("PR or repository no longer available")
+
 const watchTool = "github_watch_pr"
 
 type prWatch struct {
@@ -59,31 +61,54 @@ func (e *Ext) observe(ctx context.Context, org string, i install, w prWatch) (wa
 		return watchStatus{}, err
 	}
 	if !slices.Contains(repos, w.Repo) {
-		return watchStatus{}, errors.New("repository outside GitHub connection")
+		return watchStatus{}, errWatchEnded
 	}
 	owner, repo, _ := strings.Cut(w.Repo, "/")
-	if err := c.graphql(ctx, watchQuery, object{"owner": owner, "repo": repo, "pr": w.PR}, &data); err != nil {
+	// Unlike a transient GraphQL error, a missing repository or PR frees the watch slot.
+	page := struct {
+		Data   any
+		Errors []struct {
+			Type string
+			Path []any
+		}
+	}{Data: &data}
+	vars := object{"owner": owner, "repo": repo, "pr": w.PR}
+	if err := c.json(ctx, "POST", "/graphql", object{"query": watchQuery, "variables": vars}, &page); err != nil {
 		return watchStatus{}, err
 	}
+	for _, issue := range page.Errors {
+		if issue.Type == "NOT_FOUND" && (slices.Equal(issue.Path, []any{"repository"}) || slices.Equal(issue.Path, []any{"repository", "pullRequest"})) {
+			return watchStatus{}, errWatchEnded
+		}
+	}
+	if len(page.Errors) > 0 || page.Data == nil {
+		return watchStatus{}, errors.New("GitHub could not read PR status")
+	}
 	p := data.Repository.PullRequest
-	if !strings.EqualFold(data.Repository.NameWithOwner, w.Repo) || p.ID == "" || p.State == "" {
-		return watchStatus{}, errors.New("PR unavailable")
+	if !strings.EqualFold(data.Repository.NameWithOwner, w.Repo) || p.ID == "" {
+		return watchStatus{}, errWatchEnded
+	}
+	if p.State == "" {
+		return watchStatus{}, errors.New("missing PR state")
 	}
 	return p, nil
 }
 
-func (e *Ext) allowed(org string, w prWatch) bool {
+func (e *Ext) allowed(org string, w prWatch) error {
 	h, ok := e.host.(corehost.SessionRepoScoper)
 	if !ok {
-		return false
+		return errors.New("no session scope")
 	}
 	for _, tool := range []string{watchTool, "github_read_pr"} {
 		scope, err := h.SessionRepoScope(org, w.Agent, tool)
-		if err != nil || (!slices.Contains(scope, "*") && !slices.Contains(scope, w.Repo)) {
-			return false
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(scope, "*") && !slices.Contains(scope, w.Repo) {
+			return errWatchEnded
 		}
 	}
-	return true
+	return nil
 }
 
 func (e *Ext) subscribe(ctx context.Context, c extension.Caller, args json.RawMessage) (string, error) {
@@ -104,7 +129,7 @@ func (e *Ext) subscribe(ctx context.Context, c extension.Caller, args json.RawMe
 	}
 	w := prWatch{Agent: c.ReplyTo, Repo: repo, PR: in.PR}
 	scope, err := e.host.AgentRepoScope(c.Org, machine, c.OriginHost, watchTool)
-	if err != nil || (!slices.Contains(scope, "*") && !slices.Contains(scope, repo)) || !e.allowed(c.Org, w) {
+	if err != nil || (!slices.Contains(scope, "*") && !slices.Contains(scope, repo)) || e.allowed(c.Org, w) != nil {
 		return "", errors.New("PR watch not permitted")
 	}
 	i, err := e.load(c.Org)
@@ -197,16 +222,16 @@ func (e *Ext) replace(ctx context.Context, org string, i install, old, next prWa
 func (e *Ext) follow(ctx context.Context, org string, i install, w prWatch) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if !e.allowed(org, w) {
+	err := e.allowed(org, w)
+	var p watchStatus
+	if err == nil {
+		p, err = e.observe(ctx, org, i, w)
+	}
+	if errors.Is(err, errWatchEnded) || err == nil && (p.State != "OPEN" || p.ID != w.Node) {
 		e.replace(ctx, org, i, w, prWatch{})
 		return
 	}
-	p, err := e.observe(ctx, org, i, w)
 	if err != nil {
-		return
-	}
-	if p.State != "OPEN" || p.ID != w.Node {
-		e.replace(ctx, org, i, w, prWatch{})
 		return
 	}
 	next := w
@@ -245,7 +270,7 @@ func (e *Ext) follow(ctx context.Context, org string, i install, w prWatch) {
 	}
 	claim := w
 	claim.Lease = time.Now().Add(time.Minute).Unix()
-	if !e.replace(ctx, org, i, w, claim) || !e.allowed(org, w) {
+	if !e.replace(ctx, org, i, w, claim) || e.allowed(org, w) != nil {
 		return
 	}
 	text := fmt.Sprintf("GitHub %s#%d: %s. Recheck your previous ready report. This is not approval to merge or deploy.", w.Repo, w.PR, strings.Join(alerts, ", "))

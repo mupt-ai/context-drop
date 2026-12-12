@@ -64,6 +64,7 @@ type CoreHost interface {
 
 // SessionRepoScoper rechecks grants for work already authorized by a persistent
 // agent. Server background jobs only; a session ID never authenticates a request.
+// An empty scope ends the grant; an error suspends work until a later check.
 type SessionRepoScoper interface {
 	SessionRepoScope(org, agent, tool string) ([]string, error)
 }

@@ -2,6 +2,7 @@ package persistent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -27,32 +28,35 @@ func (e *Ext) AgentRepoScope(org, machine, host, directTool string) ([]string, e
 	if !c.matchesHost(host) {
 		return nil, errNoAgent
 	}
-	return e.repoScope(org, c, directTool)
-}
-
-func (e *Ext) SessionRepoScope(org, agent, tool string) ([]string, error) {
-	machine, _, ok := pool.SplitID(agent)
-	if !ok || !pool.IsAgentMachine(machine) {
-		return nil, errNoAgent
-	}
-	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
-	if err != nil {
-		return nil, err
-	}
-	if c.id(org) != agent {
-		return nil, errNoAgent
-	}
-	return e.repoScope(org, c, tool)
-}
-
-func (e *Ext) repoScope(org string, c persistent, directTool string) ([]string, error) {
 	if directTool == "" {
 		directTool = "call_mod"
 	}
 	if !e.agentPermits(context.Background(), org, c, directTool) {
 		return nil, pool.Errorf("forbidden", "agent was not given %s", directTool)
 	}
-	if why := c.mayCallNow(directTool, ""); why != "" {
+	return c.currentScope(directTool)
+}
+
+func (e *Ext) SessionRepoScope(org, agent, tool string) ([]string, error) {
+	machine, _, ok := pool.SplitID(agent)
+	if !ok || !pool.IsAgentMachine(machine) {
+		return nil, nil
+	}
+	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	if errors.Is(err, errNoAgent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if c.id(org) != agent || !e.agentPermits(context.Background(), org, c, tool) {
+		return nil, nil
+	}
+	return c.currentScope(tool)
+}
+
+func (c persistent) currentScope(tool string) ([]string, error) {
+	if why := c.mayCallNow(tool, ""); why != "" {
 		return nil, pool.Errorf("forbidden", "%s", why)
 	}
 	return c.Repos, nil
