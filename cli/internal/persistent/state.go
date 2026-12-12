@@ -486,8 +486,9 @@ func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read ex
 	if err != nil || c.Session == "" || c.id(org) != id || (fingerprint != "" && !c.matchesHost(fingerprint)) {
 		return false
 	}
+	// Turn restrictions apply to the originating call, not unrelated later turns.
 	for _, t := range []extension.ToolSpec{tool, read} {
-		if !c.permitsExtension(t) || c.mayCallNow(t.Name, "") != "" {
+		if !c.permitsExtension(t) || (fingerprint != "" && c.mayCallNow(t.Name, "") != "") {
 			return false
 		}
 	}

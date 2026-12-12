@@ -105,14 +105,18 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Bindi
 }
 
 func (h host) FollowUp(ctx context.Context, in extension.FollowUpRequest) error {
+	return h.redeem(ctx, in, false)
+}
+
+func (h host) redeem(ctx context.Context, in extension.FollowUpRequest, remote bool) error {
 	raw, err := h.s.store.unseal(in.Ref, followUpPurpose)
 	var f followUp
 	if err != nil || json.Unmarshal([]byte(raw), &f) != nil || f.Org != in.Org || f.Extension != h.ext || f.Read != in.Action || f.Resource != in.Resource {
 		return pool.Errorf("forbidden", "invalid follow-up")
 	}
 	h.s.syncOrgExtensions(f.Org)
-	b, ok := h.s.registry().Get(f.Org, h.ext)
-	if !ok || !h.allowedFollowUp(&f, "", b) {
+	tool, ok := h.s.registry().FindTool(f.Org, f.Tool, "")
+	if !ok || tool.Binding.Remote() != remote || !h.allowedFollowUp(&f, "", tool.Binding) {
 		return pool.Errorf("forbidden", "follow-up no longer permitted")
 	}
 	if in.Text != "" {
@@ -133,12 +137,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g extens
 		return
 	}
 	in.Org = org
-	b, ok := s.registry().Get(org, g.Extension)
-	if !ok || !b.Remote() {
-		writeError(w, 403, "forbidden", "not a remote extension")
-		return
-	}
-	if err := (host{s: s, ext: g.Extension}).FollowUp(r.Context(), in); err != nil {
+	if err := (host{s: s, ext: g.Extension}).redeem(r.Context(), in, true); err != nil {
 		extension.Fail(w, pool.AsError(err))
 		return
 	}

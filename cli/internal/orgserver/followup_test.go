@@ -30,7 +30,7 @@ func (e *followExt) CallTool(_ context.Context, c extension.Caller, _ string, _ 
 }
 
 func TestFollowUp(t *testing.T) {
-	for _, mode := range []string{"compiled", "remote"} {
+	for _, mode := range []string{"compiled", "remote", "installed"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			store := testStore(t)
@@ -54,6 +54,19 @@ func TestFollowUp(t *testing.T) {
 				}
 				o := newOrgOn(t, store, agents)
 				m := e.Manifest()
+				if mode == "installed" {
+					const token = "cdet_test"
+					if _, ok := o.server.registry().Get("acme", m.Name); !ok {
+						secret, err := store.Seal("secret")
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := store.PutOrgExtension(StoredOrgExtension{Org: "acme", Name: m.Name, URL: remote.URL, Manifest: m, SecretSealed: secret, HostTokenHash: hash(token), Needs: m.Needs}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return o, sdk.NewHostClient(o.srv.URL, token, nil)
+				}
 				if err := o.server.RegisterRemoteExtension(remote.URL, "secret", m, m.Needs); err != nil {
 					t.Fatal(err)
 				}
@@ -116,6 +129,9 @@ func TestFollowUp(t *testing.T) {
 			if _, err := bind(); err == nil {
 				t.Fatal("stale worker bound reference")
 			}
+			if mode == "installed" {
+				o.server.registry().Unregister("acme", "demo")
+			} // cold replica
 			req.Text = "follow-up received"
 			if err := h.FollowUp(ctx, req); err != nil {
 				t.Fatal(err)
