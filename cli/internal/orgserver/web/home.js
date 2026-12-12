@@ -354,18 +354,16 @@ for (const button of document.querySelectorAll(".command")) {
   whileVisible(win, () => { if (!started) { started = true; show("tmux"); } }, () => {});
 })();
 
-// ——— The team: the thread plays out while it is in view. ———
-(function team() {
-  const thread = document.querySelector("[data-thread]");
-  if (!thread) return;
-  const steps = [...thread.querySelectorAll("[data-step]")];
+// ——— A thread or a run plays out, a step at a time, while it is in view. ———
+for (const root of document.querySelectorAll("[data-steps]")) {
+  const steps = [...root.querySelectorAll("[data-step]")];
   let timers = [];
   const stop = () => { timers.forEach(clearTimeout); timers = []; };
-  function playThread() {
+  const play = () => {
     stop();
     steps.forEach((s) => s.classList.remove("shown"));
     steps.forEach((s, i) => timers.push(setTimeout(() => s.classList.add("shown"), still ? 0 : 300 + i * 1100)));
-    if (!still) timers.push(setTimeout(playThread, 8000));
-  }
-  whileVisible(thread, playThread, stop);
-})();
+    if (!still) timers.push(setTimeout(play, 4700 + steps.length * 1100));
+  };
+  whileVisible(root, play, stop);
+}
