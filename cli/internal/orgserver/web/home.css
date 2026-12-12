@@ -11,8 +11,8 @@
 .site-nav a:not(.btn):hover { color: hsl(var(--foreground)); }
 .site img { display: block; flex-shrink: 0; }
 /* The GitHub link: its mark and, once GitHub answers, the repository's stars. */
-.btn.stars { gap: 8px; }
-.stars-n { color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.site-nav .stars { display: inline-flex; align-items: center; gap: 6px; }
+.stars-n { font-variant-numeric: tabular-nums; }
 
 /* ——— The headline band: chevrons drift along its top and bottom; the middle stays calm. ——— */
 .band { position: relative; overflow: hidden; border-bottom: 1px solid hsl(var(--border)); }
@@ -20,7 +20,7 @@
 .band-inner { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: center; padding: 136px var(--gutter); }
 .band h1 { font-size: 48px; line-height: 1.1; font-weight: 450; letter-spacing: -0.035em; }
 .band h1 u { text-decoration: underline; text-decoration-color: hsl(var(--brand)); text-decoration-thickness: 2px; text-underline-offset: 8px; }
-.band-sub { max-width: 40ch; margin-top: 16px; font-size: 16px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
+.band-sub { margin-top: 16px; text-wrap: balance; font-size: 16px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
 .install { display: grid; gap: 12px; min-width: 0; }
 .install .command { background: hsl(var(--background)); }
 .then { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: hsl(var(--faint)); }
@@ -40,9 +40,13 @@
 .row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 64px; align-items: center; padding: 96px var(--gutter); border-bottom: 1px solid hsl(var(--border)); }
 .row.flip { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .row.flip > .row-text { order: 2; }
-.row h2 { font-size: 26px; line-height: 1.25; font-weight: 450; letter-spacing: -0.025em; }
-.row p { max-width: 38ch; margin-top: 12px; font-size: 15px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
+.row h2, .block-head h2 { font-size: 26px; line-height: 1.25; font-weight: 450; letter-spacing: -0.025em; }
+.row-text > p { margin-top: 12px; font-size: 15px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
 .row .hint { margin-top: 20px; font-size: 13px; color: hsl(var(--faint)); }
+
+/* ——— A block: a heading, then the thing itself across the page. ——— */
+.block { padding: 96px var(--gutter); border-bottom: 1px solid hsl(var(--border)); }
+.block-head { margin-bottom: 32px; }
 
 /* ——— The org: machines as square boxes, agents as rows, messages as pulses along the wires. ——— */
 .net { position: relative; min-width: 0; }
@@ -67,14 +71,18 @@
 .net-log .prompt { color: hsl(var(--faint)); }
 .net-log [data-net-log] { overflow: hidden; text-overflow: ellipsis; }
 
-/* ——— Terminals: tabs with each one's mark, and a window with two panes. ——— */
-.mux-tabs { display: inline-flex; margin-top: 24px; overflow: hidden; border: 1px solid hsl(var(--input)); border-radius: 6px; }
-.mux-tabs button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 0; background: none; color: hsl(var(--muted-foreground)); font: 13px/1 var(--mono); cursor: pointer; transition: background-color .2s, color .2s; }
+/* ——— Terminals and apps: tabs with each one's mark, and a window with two panes. ——— */
+/* The tabs' column is a container, so the tabs drop their marks wherever five of them would not fit it. */
+.row-text:has(.mux-tabs) { container-type: inline-size; }
+.mux-tabs { display: flex; width: fit-content; max-width: 100%; margin-top: 24px; overflow: hidden; border: 1px solid hsl(var(--input)); border-radius: 6px; }
+@container (max-width: 400px) { .mux-tabs img { display: none; } }
+.mux-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; background: none; color: hsl(var(--muted-foreground)); font: 13px/1 var(--mono); cursor: pointer; transition: background-color .2s, color .2s; }
 .mux-tabs button + button { border-left: 1px solid hsl(var(--border)); }
 .mux-tabs button:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
 .mux-tabs button[aria-selected="true"] { background: hsl(var(--foreground) / 0.1); color: hsl(var(--foreground)); }
 .mux-tabs button:focus-visible { outline: none; box-shadow: inset 0 0 0 1px hsl(var(--brand)); }
 .mux-tabs img { border-radius: 3px; }
+.win:focus-visible { outline: none; border-color: hsl(var(--brand)); }
 .win { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
 .win-bar { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-bottom: 1px solid hsl(var(--border)); font: 12px/1 var(--mono); color: hsl(var(--muted-foreground)); }
 .win-bar img { border-radius: 3px; }
@@ -105,18 +113,63 @@
 .msg-av.person { font-size: 11px; font-weight: 550; color: hsl(var(--foreground)); background: hsl(var(--foreground) / 0.1); border-color: transparent; }
 .msg-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: hsl(var(--faint)); }
 .msg-head b { font-weight: 550; color: hsl(var(--foreground)); }
-.msg:first-of-type .msg-head b { font: 12px/1 var(--mono); }
+.thread-head + .msg .msg-head b { font: 12px/1 var(--mono); }
 .msg p { margin-top: 4px; font-size: 14px; line-height: 1.5; color: hsl(var(--foreground)); }
 .thread-back { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--muted-foreground)); opacity: 0.18; transition: opacity .5s ease, background-color .5s ease; }
 .thread-back .icon { width: 14px; height: 14px; color: hsl(var(--brand)); }
 .thread-back code { font: 12px/1 var(--mono); color: hsl(var(--foreground)); }
 .back-dot { width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: hsl(var(--foreground) / 0.2); }
 [data-step].shown { opacity: 1; transform: none; }
+
+/* ——— The orchestrator: a request in Slack, the tools it calls for it, and its answer. ——— */
+.facts { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 24px 0; padding: 0; list-style: none; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.facts li { display: inline-flex; align-items: center; gap: 8px; }
+.facts .icon { color: hsl(var(--faint)); }
+.run { min-width: 0; padding-bottom: 4px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.run-head { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--faint)); }
+.run-head b { font: 550 13px/1 var(--mono); color: hsl(var(--foreground)); }
+.run-on { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: hsl(var(--muted-foreground)); }
+.run-on i { width: 6px; height: 6px; border-radius: 50%; background: hsl(var(--brand)); box-shadow: 0 0 0 3px hsl(var(--brand) / 0.15); }
+.run .msg-av .icon { width: 14px; height: 14px; color: hsl(var(--muted-foreground)); }
+.run .msg { padding-bottom: 14px; }
+.run .msg + .call, .run .call + .msg { border-top: 1px solid hsl(var(--border)); }
+.run .call + .msg { margin-top: 4px; }
+/* A tool call sits under the avatars: its mark in their column, the call, then what came back. */
+.call { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 10px 16px; opacity: 0.18; transform: translateY(4px); transition: opacity .5s ease, transform .5s ease; }
+.call > .icon, .call > img { justify-self: center; margin-top: 3px; width: 14px; height: 14px; color: hsl(var(--faint)); }
+.call code { font: 12px/20px var(--mono); color: hsl(var(--foreground)); overflow-wrap: anywhere; }
+.call p { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+
+/* ——— Extensibility: two joined halves, each with the file or the list that shows it. ——— */
+.extend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border: 1px solid hsl(var(--border)); background: hsl(var(--border)); }
+.extend article { display: flex; flex-direction: column; min-width: 0; padding: 32px; background: hsl(var(--background)); }
+.extend h3 { display: flex; align-items: center; gap: 10px; font-size: 18px; line-height: 1.3; font-weight: 500; letter-spacing: -0.02em; }
+.extend h3 .icon { color: hsl(var(--brand)); }
+.extend article > p { margin-top: 10px; font-size: 14px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
+.snip { display: flex; flex: 1; flex-direction: column; min-width: 0; margin-top: 24px; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
+.snip-bar { display: flex; align-items: center; height: 34px; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); font: 12px/1 var(--mono); color: hsl(var(--muted-foreground)); }
+.snip-body { flex: 1; margin: 0; }
+.snip pre { padding: 14px 16px; overflow-x: auto; font: 12px/1.75 var(--mono); color: hsl(var(--muted-foreground)); font-variant-ligatures: none; }
+.snip pre i { font-style: normal; color: hsl(var(--faint)); }
+.snip pre em { font-style: normal; color: hsl(var(--brand)); }
+.snip-run { margin: 0; border-top: 1px solid hsl(var(--border)); background: hsl(var(--background) / 0.5); }
+pre.snip-run { color: hsl(var(--foreground)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ext-list { display: grid; grid-auto-rows: 1fr; padding: 0 16px; list-style: none; }
+.ext-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 52px; padding: 10px 0; font-size: 14px; }
+.ext-list li + li { border-top: 1px solid hsl(var(--border)); }
+.ext-list b { font-weight: 500; }
+.ext-list .icon { color: hsl(var(--faint)); }
+.ext-list span { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.ext-list code { padding: 3px 7px; border: 1px solid hsl(var(--border)); border-radius: 5px; font: 12px/16px var(--mono); color: hsl(var(--muted-foreground)); }
+.extend-link { display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; margin-top: 24px; border-radius: 4px; font-size: 13px; color: hsl(var(--foreground)); text-decoration: underline; text-decoration-color: hsl(var(--foreground) / 0.35); text-underline-offset: 4px; }
+.extend-link:hover { text-decoration-color: currentColor; }
+.extend-link:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.extend-link .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
 .thread-back.shown { background: hsl(var(--brand) / 0.06); }
 .thread-back.shown .back-dot { background: hsl(var(--brand)); box-shadow: 0 0 0 3px hsl(var(--brand) / 0.15); }
 
-/* ——— More: joined square cells, an icon, a name, and the command. ——— */
-.cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 96px var(--gutter); border: 1px solid hsl(var(--border)); background: hsl(var(--border)); }
+/* ——— The commands: joined square cells, each an icon, a name, and the command. ——— */
+.cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid hsl(var(--border)); background: hsl(var(--border)); }
 .cells > div { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; padding: 22px 24px; background: hsl(var(--background)); transition: background-color .2s; }
 .cells > div:hover { background: hsl(var(--foreground) / 0.025); }
 .cells .icon { grid-row: span 2; width: 18px; height: 18px; color: hsl(var(--faint)); transition: color .2s; }
@@ -125,7 +178,7 @@
 .cells code { font: 12px/1.4 var(--mono); color: hsl(var(--faint)); }
 
 /* ——— The call to action. ——— */
-.cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; padding: 56px var(--gutter); border-top: 1px solid hsl(var(--border)); }
+.cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; padding: 56px var(--gutter); }
 .cta h2 { font-size: 22px; font-weight: 450; letter-spacing: -0.02em; }
 .cta-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .cta-actions .btn { height: 40px; padding: 0 18px; gap: 8px; }
@@ -142,7 +195,9 @@
   .band-inner { padding-top: 80px; padding-bottom: 80px; }
   .row { padding-top: 64px; padding-bottom: 64px; }
   .row.flip > .row-text { order: 0; }
-  .cells { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 64px var(--gutter); }
+  .block { padding-top: 64px; padding-bottom: 64px; }
+  .extend { grid-template-columns: minmax(0, 1fr); }
+  .cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   .site-top { height: 60px; }
@@ -153,13 +208,21 @@
   .win-panes { grid-template-columns: minmax(0, 1fr); height: auto; }
   .pane { min-height: 150px; }
   .pane + .pane { border-left: 0; border-top: 1px solid hsl(var(--border)); }
+  .extend article { padding: 24px 20px; }
   .cells { grid-template-columns: minmax(0, 1fr); }
+}
+/* A narrow phone's header has room for the wordmark and Sign In: the stars go first, then the mark. */
+@media (max-width: 400px) {
+  .site-nav .stars-n { display: none; }
+}
+@media (max-width: 350px) {
+  .site-nav .stars { display: none; }
 }
 /* The header's links are short text; a thumb gets the header's height to press. */
 @media (pointer: coarse) {
   .site-nav a:not(.btn) { padding: 12px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .msg, .thread-back, .agent, .agent .dot { transition: none; }
+  .msg, .call, .thread-back, .agent, .agent .dot { transition: none; }
   .pane .caret { animation: none; }
 }

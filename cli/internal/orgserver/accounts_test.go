@@ -643,7 +643,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("GET /install.sh: %d from %s, %s, %d bytes", resp.StatusCode, resp.Request.URL, resp.Header.Get("Content-Type"), len(script))
 	}
-	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]`).FindAllStringSubmatch(home, -1) {
+	for _, m := range regexp.MustCompile(`["(](/[a-z0-9./-]+\.(?:css|js|svg|png|woff2))[")]`).FindAllStringSubmatch(home, -1) {
 		if code, _ := get(base + m[1]); code != http.StatusOK {
 			t.Errorf("the home page's %s: %d", m[1], code)
 		}
