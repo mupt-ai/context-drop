@@ -364,6 +364,15 @@ func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
 	}
 }
 
+func waitForAgent(t *testing.T, l orgtest.Lab, id string) {
+	t.Helper()
+	orgtest.WaitFor(t, "active agent "+id, func() bool {
+		return slices.ContainsFunc(l.Server.Agents(l.Name), func(a pool.Agent) bool {
+			return a.ID == id && a.Status != pool.StatusOffline
+		})
+	})
+}
+
 // The test worker interprets "tell" and "post in" as tool calls. Both
 // messages travel through the host, including the editing session's reply.
 func TestTeamAgentCoordinatesASharedSession(t *testing.T) {
@@ -383,6 +392,7 @@ func TestTeamAgentCoordinatesASharedSession(t *testing.T) {
 	if code := l.Ada.Call("POST", "agents?org=lab", true, spec, &a); code != 201 {
 		t.Fatal(code)
 	}
+	waitForAgent(t, l, a.Agent)
 	policy(t, l, "22", "agent:"+a.Agent, channelID, "33", "save", 200)
 
 	m := incoming("611", "")

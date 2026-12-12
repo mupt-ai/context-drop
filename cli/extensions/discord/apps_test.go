@@ -65,14 +65,7 @@ func agentBot(t *testing.T, l orgtest.Lab, e *Ext, name, app string, personal bo
 	if code := owner.Call("POST", path, true, nil, nil); code != 200 {
 		t.Fatalf("add bot: %d", code)
 	}
-	orgtest.WaitFor(t, "agent ready", func() bool {
-		for _, a := range l.Server.Agents(l.Name) {
-			if a.ID == st.Agent && a.Status != "offline" {
-				return true
-			}
-		}
-		return false
-	})
+	waitForAgent(t, l, st.Agent)
 	return bot
 }
 

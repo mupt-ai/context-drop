@@ -71,14 +71,7 @@ func TestDiscordChannelOverridesAreIndependent(t *testing.T) {
 		if code := l.Ada.Call("POST", "agents?org=lab", true, persistent.Settings{Name: name, Key: "sk-ant-right", Allow: []string{postTool}}, &st); code != 201 {
 			t.Fatal(code)
 		}
-		orgtest.WaitFor(t, "active "+name, func() bool {
-			for _, a := range l.Server.Agents(l.Name) {
-				if a.ID == st.Agent && a.Status != "offline" {
-					return true
-				}
-			}
-			return false
-		})
+		waitForAgent(t, l, st.Agent)
 		return st.Agent
 	}
 	front := create("studio")
