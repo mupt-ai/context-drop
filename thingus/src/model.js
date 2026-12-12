@@ -141,8 +141,18 @@ function assignmentIssue(view, catalog, grant, a) {
     return bound.linked
       ? "Only the verified owner may use this bot"
       : "Discord account link required";
-  if (!bound && discordIdentity(a) !== "shared")
-    return "Bind the dedicated Discord bot first";
+  if (!bound) {
+    switch (discordIdentity(a)) {
+      case "unbound":
+        return a.can_edit
+          ? "Bind the dedicated Discord bot first"
+          : "Ask the agent’s owner to bind the dedicated Discord bot.";
+      case "personal":
+        return "This personal agent needs its own bot and a verified owner.";
+      case "dedicated":
+        return "Bot assignment changed. Review access.";
+    }
+  }
   if (a.people !== "org") return "This agent only accepts its owner";
   return "";
 }

@@ -602,3 +602,26 @@ test("a dedicated bot can share a place with Drop without sharing a grant", asyn
   assert.match(check("29").text, /changed/);
   assert.equal(check("11").text, "Assigned to editor");
 });
+
+test("the routing check offers only the setup action available to this owner", async () => {
+  const api = sample();
+  const view = await api("discord/access");
+  const catalog = await api("agents");
+  const a = catalog.agents[0];
+  const problem = () =>
+    previewMention(view, catalog, "12", "21", "14401", "11").text;
+  a.people = "owner";
+  assert.match(problem(), /only accepts its owner/);
+  a.personal = true;
+  assert.match(problem(), /needs its own bot and a verified owner/);
+  a.sources = [{ kind: "discord", ready: true }];
+  a.can_edit = false;
+  assert.match(problem(), /Ask the agent’s owner/);
+  a.can_edit = true;
+  assert.match(problem(), /^Bind the dedicated/);
+  a.sources[0].apps = [{ name: "Editor" }];
+  assert.match(problem(), /assignment changed/);
+  a.personal = false;
+  a.people = "org";
+  assert.match(problem(), /assignment changed/);
+});
