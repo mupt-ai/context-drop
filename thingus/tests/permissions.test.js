@@ -1,0 +1,194 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  agentSettings,
+  scopeChanges,
+  client,
+  explain,
+  inviteURL,
+  machineLabel,
+} from "../src/model.js";
+import { sample } from "../src/sample.js";
+
+test("hosted agent starts without local tools, front status or other destinations", async () => {
+  const catalog = await sample()("agents");
+  catalog.tools.push("message_slack", "run_command");
+  for (const personal of [true, false]) {
+    const settings = agentSettings(
+      catalog,
+      "  studio ",
+      "help the team",
+      personal,
+    );
+    assert.equal(settings.name, "studio");
+    assert.equal(settings.people, personal ? "owner" : "org");
+    assert.equal(settings.front, false);
+    assert.deepEqual(settings.channels, []);
+    assert.deepEqual(settings.allow, ["message_discord"]);
+    assert.deepEqual(settings.deny, catalog.tools.slice(1));
+  }
+  for (const flag of [
+    "can_make",
+    "can_make_orgs",
+    "server_model",
+    "server_sandbox",
+  ])
+    assert.throws(() =>
+      agentSettings({ ...catalog, [flag]: false }, "studio", "", false),
+    );
+  assert.throws(() =>
+    agentSettings({ ...catalog, tools: [] }, "studio", "", false),
+  );
+});
+
+test("machine edits preserve unrelated tools and never send a wildcard or empty scope", () => {
+  const agent = {
+    tools: ["message_discord", "list_agents", "message_slack"],
+    machines: ["*"],
+  };
+  const managed = ["list_agents", "start_agent"];
+  assert.deepEqual(scopeChanges(agent, ["desk"], ["start_agent"], managed), {
+    allow: ["start_agent"],
+    deny: ["list_agents"],
+    machines: ["desk"],
+  });
+  assert.deepEqual(scopeChanges(agent, [], [], managed), {
+    allow: [],
+    deny: ["list_agents"],
+  });
+  for (const invalid of [[], ["*"], ["mine"]])
+    assert.throws(() => scopeChanges(agent, invalid, ["start_agent"], managed));
+});
+
+test("distinguish offline, disabled, ungranted and inaccessible folders", () => {
+  const desk = {
+    given: true,
+    lets: true,
+    online: true,
+    folders: ["/work/a", "/work/b"],
+  };
+  assert.equal(machineLabel(desk, true), "/work/a · /work/b");
+  assert.equal(machineLabel({ ...desk, given: false }, true), "Outside reach");
+  assert.equal(machineLabel(desk, false), "Start tool off");
+  assert.equal(
+    machineLabel({ ...desk, lets: false }, true),
+    "Needs local permission",
+  );
+  assert.equal(machineLabel({ ...desk, online: false }, true), "Offline");
+  assert.equal(
+    machineLabel({ ...desk, folders: null }, true),
+    "Folders unknown",
+  );
+  assert.equal(
+    machineLabel({ ...desk, folders: [] }, true),
+    "No folders allowed",
+  );
+});
+
+test("installation links are limited to Discord OAuth and the local linking flow", () => {
+  const origin = "https://console.example";
+  assert.equal(
+    inviteURL("/discord/link?item=name", origin),
+    origin + "/discord/link?item=name",
+  );
+  const valid = "https://discord.com/oauth2/authorize?client_id=11";
+  assert.equal(inviteURL(valid, origin), valid);
+  for (const url of [
+    "http://discord.com/oauth2/authorize",
+    "https://example.org/discord/link",
+    "/discord/other",
+    "https://discord.com/about",
+    "javascript:void(0)",
+  ])
+    assert.throws(() => inviteURL(url, origin));
+});
+
+test("requests stay scoped to the original workspace and preserve query parameters", async () => {
+  const old = globalThis.location;
+  try {
+    globalThis.location = new URL("https://console.example/thingus/");
+    const calls = [];
+    const api = client("studio", async (url, options) => {
+      calls.push({ url, options });
+      return new Response(null, { status: 204 });
+    });
+    await api("discord/servers/12/places?threads=1");
+    await api("connections/discord/setup?org=elsewhere", {
+      values: { version: "1" },
+    });
+    assert.equal(calls[0].url.searchParams.get("threads"), "1");
+    assert.equal(calls[1].options.method, "POST");
+    for (const { url, options } of calls) {
+      assert.equal(url.searchParams.get("org"), "studio");
+      assert.equal(options.credentials, "same-origin");
+      assert.equal(options.headers["X-Context-Drop"], "web");
+      assert.equal(options.redirect, "error");
+    }
+    await assert.rejects(
+      client(
+        "studio",
+        async () => new Response("not a workspace", { status: 403 }),
+      )("agents"),
+    );
+  } finally {
+    if (old) globalThis.location = old;
+    else delete globalThis.location;
+  }
+});
+
+test("a mention needs the right server, place, sender, identity, current agent and tool", async () => {
+  const api = sample(),
+    view = await api("discord/access"),
+    catalog = await api("agents");
+  const check = (g = "12", ch = "21", u = "14401", bot = "11") =>
+    explain(view, catalog, g, ch, u, bot);
+  assert.equal(check(), "Assigned to editor");
+  for (const args of [
+    ["99"],
+    ["12", "24"],
+    ["12", "21", "14403"],
+    ["12", "21", "14401", "12"],
+  ])
+    assert.doesNotMatch(check(...args), /^Assigned/);
+  view.servers[0].grants[0].users = ["14402"];
+  assert.match(check(), /cannot prompt/);
+  view.servers[0].grants[0].users = ["14401"];
+  catalog.agents[0].tools = [];
+  assert.match(check(), /off/);
+  catalog.agents[0].agent = "replacement";
+  assert.match(check(), /changed/);
+});
+
+test("sample follows the two saves, invalidates stale edits and clears revoked grants", async () => {
+  const api = sample();
+  const change = (v) =>
+    api("connections/discord/setup", {
+      values: {
+        guild: "12",
+        bot: "server",
+        channels: "21,22,24",
+        users: "14401,14402,14403",
+        version: "1",
+        ...v,
+      },
+    });
+  const view = async () => (await api("discord/access")).servers[0];
+  const bot = (await view()).grants[0].bot;
+  await assert.rejects(change({ bot, channels: "24" }), /approved/);
+  await change({});
+  await assert.rejects(change({}), /changed/);
+  await assert.rejects(
+    change({ bot, channels: "22", version: "2" }),
+    /already answers/,
+  );
+  await change({ bot, channels: "24", version: "2" });
+  assert.equal((await view()).requests.length, 0);
+  assert.deepEqual((await view()).grants.find((g) => g.bot === bot).channels, [
+    "24",
+  ]);
+  await change({ version: "3", channels: "21,22" });
+  assert.equal((await view()).grants.length, 1);
+  await change({ version: "4", action: "revoke" });
+  assert.equal(await view(), undefined);
+  assert.equal((await sample()("discord/access")).servers.length, 1);
+});
