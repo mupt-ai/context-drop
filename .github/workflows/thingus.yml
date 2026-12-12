@@ -1,0 +1,24 @@
+name: Thingus
+on:
+  pull_request:
+    paths:
+      - 'thingus/**'
+      - '!thingus/desktop/**'
+      - 'cli/extensions/discord/manage.*'
+      - '.github/workflows/thingus.yml'
+permissions:
+  contents: read
+jobs:
+  console:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: thingus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+      - run: npm run build
+      - run: for file in dist/thingus/*.js dist/thingus/discord/*.js; do node --check "$file"; done

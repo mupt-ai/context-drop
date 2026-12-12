@@ -1,0 +1,1042 @@
+@font-face {
+  font-family: "Jersey 15";
+  src: url("./jersey15.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url("./hankengrotesk.woff2") format("woff2");
+  font-weight: 400 850;
+  font-display: swap;
+}
+
+:root {
+  --ink: #161822;
+  --paper: #fff9e9;
+  --mint: #83f0c3;
+  --lilac: #b0a0ff;
+  --sun: #ffd265;
+  --coral: #ff8468;
+  --sub: #d6d6e0;
+  --pixel: "Jersey 15", "Arial Black", sans-serif;
+  --left: 38%;
+  --inset: 3.6vw;
+}
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--paper);
+  font:
+    500 clamp(17px, 1.32vw, 20px)/1.45 "Hanken Grotesk",
+    sans-serif;
+}
+h1,
+h2,
+h3,
+.brand {
+  font: 400 1em/0.95 var(--pixel);
+}
+h2 {
+  font-size: clamp(40px, 4.5vw, 64px);
+}
+h3 {
+  font-size: clamp(32px, 2.9vw, 45px);
+}
+svg {
+  width: 1em;
+  height: 1em;
+  fill: currentColor;
+}
+img {
+  display: block;
+  height: auto;
+  image-rendering: pixelated;
+}
+.symbols {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.skip {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 10px;
+  z-index: 2;
+}
+.skip:not(:focus) {
+  transform: translateY(-155%);
+}
+
+main {
+  display: grid;
+  min-height: 100svh;
+  grid-template-columns: var(--left) 1fr;
+  grid-template-rows: minmax(225px, 46svh) 1fr auto;
+  grid-template-areas:
+    "intro scene"
+    "intro route"
+    "links route";
+}
+header {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--left);
+}
+header nav,
+.route-heading,
+.movie-info,
+summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+header nav {
+  padding: clamp(11px, 2.7svh, 40px) var(--inset);
+}
+.brand {
+  font-size: clamp(34px, 3.2vw, 58px);
+}
+.brand img {
+  margin-left: -3px;
+  width: 1em;
+}
+.console,
+.sample,
+.text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 44px;
+  font-size: clamp(15px, 1.16vw, 21px);
+  font-weight: 780;
+}
+.console svg,
+.sample svg {
+  width: 0.8em;
+}
+a:hover {
+  color: var(--sun);
+}
+.intro {
+  grid-area: intro;
+  align-self: center;
+  padding: clamp(80px, 11svh, 154px) var(--inset) clamp(22px, 4svh, 60px);
+}
+h1 {
+  font-size: min(6.55vw, 13svh);
+  line-height: 0.86;
+}
+h1 span {
+  display: inline-block;
+  position: relative;
+  color: var(--mint);
+}
+h1 svg {
+  position: absolute;
+  width: 0.39em;
+  height: 0.39em;
+  top: 0;
+  left: calc(100% + 0.065em);
+  color: var(--sun);
+}
+.intro p {
+  font-size: clamp(17px, min(1.41vw, 2.54svh), 28px);
+  color: var(--paper);
+  max-width: 23em;
+  margin-block: clamp(15px, 2.7svh, 44px) clamp(18px, 3.4svh, 54px);
+}
+.intro strong {
+  color: var(--lilac);
+  font-weight: 800;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 2vw;
+}
+.button {
+  border-radius: 0;
+  min-height: 50px;
+  gap: 0.85em;
+  padding: 0.8em 1.2em;
+  font-size: clamp(16px, 1.25vw, 23px);
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--sun);
+}
+.button:hover {
+  color: var(--ink);
+  background: #ffe494;
+}
+.button svg {
+  width: 1.2em;
+}
+.portals {
+  grid-area: links;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: min(1vw, 1.9svh);
+  padding: 0 var(--inset) 5.5svh;
+}
+.portals a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.3vw;
+  min-height: clamp(63px, 10.3svh, 138px);
+  padding: 8px;
+  font: 400 2.2vw/1 var(--pixel);
+  background: var(--lilac);
+  color: var(--ink);
+}
+.portals img {
+  width: 5.5vw;
+}
+.portals a:last-child {
+  background: var(--mint);
+}
+.portals a:last-child img {
+  width: 3.7vw;
+}
+.portals .film {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  padding-inline: 2vw;
+  min-height: clamp(65px, 11svh, 145px);
+  background: var(--paper);
+  font-size: 2.78vw;
+}
+.film img {
+  width: 4.7vw;
+}
+.film svg {
+  width: 0.54em;
+}
+.portals a:hover {
+  background: var(--sun);
+}
+.button:active,
+.portals a:active {
+  filter: brightness(0.9);
+}
+
+/* One crop for the terrain, the lighting and the animated water. */
+.vista {
+  grid-area: scene;
+  position: relative;
+}
+.scene,
+.scene img,
+.scene canvas {
+  position: absolute;
+  inset: 0;
+}
+.scene img,
+.scene canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 81% 68%;
+  image-rendering: pixelated;
+}
+.lightbar {
+  position: absolute;
+  inset: auto auto 2svh 1.4vw;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 12px;
+  font-size: clamp(14px, 1.08vw, 18px);
+  font-weight: 680;
+  background: #101427ed;
+}
+.sky {
+  display: flex;
+  color: var(--sun);
+  font-size: 1.45em;
+}
+.moon,
+.night .sun,
+.play,
+.paused .pause {
+  display: none;
+}
+.night .moon,
+.paused .play {
+  display: block;
+}
+.lightbar button,
+.lightbar select {
+  background: transparent;
+  border: none;
+  min-height: 42px;
+  color: var(--sub);
+}
+.lightbar select {
+  padding-inline: 3px;
+}
+.lightbar select option {
+  color: var(--paper);
+  background: var(--ink);
+}
+.lightbar button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  color: var(--paper);
+}
+.lightbar button:hover,
+.lightbar select:hover {
+  color: var(--sun);
+}
+
+/* The message moves clockwise around the four corners of the map. */
+#route {
+  grid-area: route;
+  align-self: center;
+  padding: 2.6svh 3vw;
+}
+.route-heading {
+  gap: 15px;
+  margin-bottom: 2svh;
+}
+#route-title {
+  font-size: clamp(25px, 2.4vw, 54px);
+}
+.channels {
+  display: flex;
+  gap: 8px;
+}
+.channels button {
+  min-height: 40px;
+  padding: 6px 1.15vw 8px;
+  background: #303343;
+  color: var(--paper);
+  font: 400 clamp(22px, 1.8vw, 38px)/1 var(--pixel);
+}
+.channels button:hover {
+  background: #484a64;
+}
+.channels [aria-pressed="true"] {
+  background: var(--lilac);
+  color: var(--ink);
+}
+#journey {
+  --across: 6.4vw;
+  --down: max(36px, 5svh);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--down) var(--across);
+  align-items: center;
+  font-size: clamp(15px, 1.2vw, 24px);
+  line-height: 1.35;
+}
+.path {
+  display: contents;
+  list-style: none;
+}
+.path li {
+  --color: var(--lilac);
+  position: relative;
+}
+.path li:nth-child(2) {
+  --color: var(--mint);
+}
+.path li:last-child {
+  --color: var(--sun);
+  grid-column: 2;
+  grid-row: 2;
+}
+.stop {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 43% 1fr;
+  gap: 6px 3%;
+  align-items: end;
+  text-align: left;
+}
+.stop img {
+  grid-row: 1 / span 2;
+  place-self: center;
+  width: 100%;
+  height: clamp(80px, 15svh, 16vw);
+  object-fit: contain;
+}
+.place {
+  font: 400 clamp(26px, 2.4vw, 52px)/1 var(--pixel);
+  color: var(--color);
+}
+.place::after {
+  content: "+" / "";
+  margin-left: 0.3em;
+  font-size: 0.78em;
+  vertical-align: 6%;
+}
+.caption {
+  color: var(--sub);
+  align-self: start;
+  text-wrap: pretty;
+}
+.stop:hover .place,
+.stop:focus-visible .place {
+  color: var(--paper);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stop img,
+  .portals img {
+    transition: transform 0.16s ease-out;
+  }
+  .stop:hover img,
+  .stop:focus-visible img,
+  .portals a:hover img {
+    transform: translateY(-4px);
+  }
+}
+.path li:nth-child(n + 2) .stop {
+  grid-template-columns: 1fr 43%;
+  text-align: right;
+}
+.path li:nth-child(n + 2) img {
+  grid-column: 2;
+}
+.trail {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + var(--across) / 2);
+  width: 4.5vw;
+  height: auto;
+  color: var(--color);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.path li:nth-child(2) .trail {
+  left: 78.5%;
+  top: calc(100% + var(--down) / 2);
+  width: var(--down);
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+.path li:last-child .trail {
+  left: calc(var(--across) / -2);
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+.note {
+  opacity: 0;
+}
+.reply {
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+  padding: 1.35vw;
+  background: #2a2e3e;
+  color: var(--mint);
+}
+.reply p {
+  color: var(--paper);
+}
+.reply img {
+  width: 2.6vw;
+}
+.reply strong {
+  display: block;
+  margin-bottom: 6px;
+  font: 400 clamp(23px, 2vw, 44px)/1 var(--pixel);
+  color: var(--mint);
+}
+#answer {
+  white-space: pre-line;
+}
+.blocked li:nth-child(2) .place,
+.blocked .reply strong {
+  color: var(--coral);
+}
+.blocked .path li:last-child img {
+  filter: grayscale(1);
+  opacity: 0.48;
+}
+.blocked .path li:nth-child(n + 2) .trail {
+  display: none;
+}
+
+/* Destinations stay on this page, with native dialog focus and escape. */
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+dialog {
+  border: 0;
+  background: var(--ink);
+  color: var(--paper);
+  width: min(92vw, 1080px);
+  max-height: 92svh;
+  padding: clamp(40px, 4.6vw, 72px);
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: #080b19ce;
+}
+.close {
+  position: absolute;
+  inset: 9px 9px auto auto;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+}
+.close:hover {
+  background: #8383a737;
+}
+#detail {
+  width: min(92vw, 540px);
+  text-align: center;
+  padding: 36px;
+}
+#detail img {
+  margin-inline: auto;
+}
+#detail h2 {
+  margin-top: 10px;
+}
+#detail p {
+  margin-block: 20px 28px;
+}
+.player,
+#faq {
+  color: var(--ink);
+  color-scheme: light;
+  background: var(--paper);
+}
+.player :focus-visible,
+#faq :focus-visible {
+  outline-color: var(--ink);
+}
+.player {
+  padding: 12px clamp(14px, 2.2vw, 32px);
+  width: min(95vw, 130svh, 1240px);
+}
+.movie {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 0 44px 12px 0;
+}
+.movie img {
+  width: clamp(44px, 4.3vw, 72px);
+}
+.movie h2 {
+  font-size: clamp(33px, 3.1vw, 50px);
+}
+video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--ink);
+}
+.movie-info {
+  align-items: baseline;
+  gap: 18px;
+  margin-top: 6px;
+}
+.text-link {
+  flex: none;
+}
+summary {
+  cursor: pointer;
+  list-style: none;
+  gap: 12px;
+  font-weight: 780;
+  padding-block: 14px;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::after {
+  content: "+" / "";
+  font: 400 1.6em/0.7 var(--pixel);
+}
+details[open] summary::after {
+  content: "−" / "";
+}
+details p {
+  color: var(--ink);
+  padding-bottom: 16px;
+}
+summary:hover,
+.text-link:hover {
+  color: #482687;
+}
+.transcript summary {
+  width: fit-content;
+  font-size: 16px;
+}
+.guide,
+.faq {
+  display: grid;
+  grid-template-columns: 1fr 1.55fr;
+  gap: 5%;
+}
+.guide .button {
+  margin-top: 24px;
+}
+.guide .howto {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  min-height: 44px;
+  margin-top: 10px;
+  color: var(--mint);
+  font-weight: 700;
+}
+.howto span {
+  font-size: 0.8em;
+}
+.howto:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.party {
+  max-width: 100%;
+  margin-top: 26px;
+}
+.steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  counter-reset: steps;
+}
+.steps li {
+  counter-increment: steps;
+  padding-left: 59px;
+  position: relative;
+}
+.steps li::before {
+  content: counter(steps);
+  display: grid;
+  place-items: center;
+  font: 400 34px/1 var(--pixel);
+  width: 41px;
+  height: 41px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: var(--lilac);
+  color: var(--ink);
+}
+.steps li:nth-child(2)::before {
+  background: var(--mint);
+}
+.steps li:last-child::before {
+  background: var(--sun);
+}
+.steps li + li {
+  margin-top: 28px;
+}
+.steps p {
+  margin-top: 8px;
+}
+#faq {
+  background: var(--lilac);
+}
+.faq {
+  grid-template-columns: 1.6fr 1fr;
+}
+.librarian {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
+}
+.librarian img {
+  margin: 36px auto 0;
+  width: clamp(118px, 16vw, 220px);
+}
+.faq details {
+  border-bottom: 2px solid #1618224d;
+}
+
+@media (max-width: 1120px) {
+  :root {
+    --inset: 2.8vw;
+  }
+  .hero-actions {
+    gap: 12px;
+  }
+  .button {
+    padding-inline: 13px;
+  }
+  .portals .film {
+    font-size: 3vw;
+  }
+  #route {
+    padding-inline: 2.3vw;
+  }
+  .lightbar {
+    bottom: 13px;
+  }
+  .sample {
+    font-size: 14px;
+  }
+}
+@media (max-height: 690px) {
+  .intro {
+    padding-block: 75px 22px;
+  }
+  .intro p {
+    margin-block: 13px 18px;
+  }
+  .portals {
+    padding-bottom: 4svh;
+  }
+  #route {
+    padding-block: 16px;
+  }
+  #journey {
+    --down: 29px;
+  }
+  .stop img {
+    height: 14svh;
+  }
+}
+@media (max-width: 900px), (max-width: 960px) and (orientation: portrait) {
+  :root {
+    --inset: 4vw;
+    --left: 47%;
+  }
+  main {
+    grid-template-rows: minmax(355px, 1fr) auto auto;
+    grid-template-areas: "intro scene" "links links" "route route";
+  }
+  h1 {
+    font-size: 8.5vw;
+  }
+  .scene img,
+  .scene canvas {
+    object-position: 84% 68%;
+  }
+  .intro p {
+    margin-block: 15px 18px;
+  }
+  .portals {
+    padding: 2.4vw var(--inset) 0;
+    grid-template-columns: 1.7fr 1fr 1fr;
+  }
+  .portals a {
+    min-height: 70px;
+    font-size: 3.2vw;
+  }
+  .portals .film {
+    grid-column: auto;
+    min-height: 70px;
+    font-size: 3.6vw;
+  }
+  .portals a:last-child img {
+    width: 5vw;
+  }
+  .portals img,
+  .film img {
+    width: 7vw;
+  }
+  #route {
+    padding: 3vw var(--inset) 4vw;
+  }
+  #route-title {
+    font-size: 34px;
+  }
+  .channels button {
+    padding-inline: 16px;
+    font-size: 25px;
+  }
+  #journey {
+    font-size: 17px;
+    --across: 9vw;
+  }
+  .path .stop img {
+    height: 15vw;
+  }
+  .trail {
+    width: 6.6vw;
+  }
+  .reply {
+    padding: 16px;
+    gap: 13px;
+  }
+  .reply img {
+    width: 32px;
+  }
+  .place,
+  .reply strong {
+    font-size: 31px;
+  }
+  .guide,
+  .faq {
+    font-size: 16px;
+  }
+  .guide .button {
+    font-size: 15px;
+  }
+}
+@media (max-width: 740px) {
+  :root {
+    --left: 100%;
+    --inset: 5vw;
+  }
+  main {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto minmax(164px, 1fr) auto;
+    grid-template-areas: "intro" "links" "scene" "route";
+  }
+  header nav {
+    padding-block: 6px;
+  }
+  .brand {
+    gap: 4px;
+  }
+  .intro {
+    padding: 68px var(--inset) 0;
+  }
+  h1 {
+    font-size: clamp(53px, 15vw, 76px);
+  }
+  .intro p {
+    max-width: 29em;
+    margin-block: 12px 15px;
+    font-size: 16px;
+    line-height: 1.35;
+  }
+  .button {
+    min-height: 43px;
+    padding: 10px 14px;
+    gap: 11px;
+  }
+  .hero-actions {
+    gap: 22px;
+  }
+  .portals {
+    padding-block: 16px;
+    gap: 6px;
+    grid-template-columns: 1.7fr 1fr 1fr;
+  }
+  .portals a,
+  .portals .film {
+    font-size: clamp(19px, 5.4vw, 28px);
+    gap: 5px;
+    min-height: 45px;
+    padding: 5px;
+    justify-content: center;
+  }
+  .long,
+  .film svg {
+    display: none;
+  }
+  .portals img,
+  .film img {
+    width: 7.5vw;
+  }
+  .portals a:last-child img {
+    width: 6vw;
+  }
+  .vista {
+    min-height: max(164px, 42vw);
+  }
+  .lightbar {
+    left: 9px;
+    bottom: 9px;
+    padding-left: 8px;
+    font-size: 13px;
+    gap: 3px;
+  }
+  .lightbar select,
+  .lightbar button {
+    min-height: 35px;
+  }
+  .lightbar button {
+    width: 36px;
+  }
+  #route {
+    padding: 18px var(--inset);
+  }
+  .route-heading {
+    margin: 0 0 13px;
+  }
+  #route-title {
+    font-size: 27px;
+  }
+  .channels {
+    gap: 6px;
+  }
+  .channels button {
+    padding: 6px 12px;
+    min-height: 38px;
+    font-size: 23px;
+  }
+  #journey {
+    --across: 7vw;
+    --down: 16px;
+    font-size: 15px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #journey::before {
+    content: attr(data-question) / "";
+    grid-column: 1 / -1;
+    text-align: center;
+    font-size: 16px;
+    margin-bottom: -6px;
+  }
+  .path li:last-child {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .path li {
+    align-self: start;
+  }
+  .place::after {
+    display: none;
+  }
+  .path .stop,
+  .path li:nth-child(n + 2) .stop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .path .stop img {
+    width: 100%;
+    height: 18vw;
+  }
+  .place {
+    font-size: clamp(20px, 5.8vw, 30px);
+    text-decoration: underline dotted;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  .caption {
+    display: none;
+  }
+  .path .trail,
+  .path li:nth-child(2) .trail {
+    left: calc(100% + var(--across) / 2);
+    width: var(--across);
+    top: 9vw;
+    transform: translate(-50%, -50%);
+  }
+  .path li:last-child .trail {
+    display: none;
+  }
+  .reply {
+    grid-column: 1 / -1;
+    padding: 10px 16px;
+    gap: 12px;
+  }
+  .reply strong {
+    font-size: 24px;
+    margin: 0;
+  }
+  #answer {
+    white-space: normal;
+  }
+  .guide,
+  .faq {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  dialog {
+    padding: 48px 22px 22px;
+  }
+  .guide .button {
+    margin-top: 15px;
+  }
+  .party {
+    width: 246px;
+    max-width: 83%;
+    margin: 16px auto 0;
+  }
+  .librarian {
+    grid-column: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    justify-self: stretch;
+  }
+  .librarian img {
+    margin: 0;
+    width: 80px;
+  }
+  .close {
+    top: 3px;
+    right: 3px;
+    outline-offset: -2px;
+  }
+  .movie-info,
+  .transcript summary,
+  .text-link {
+    font-size: 14px;
+  }
+  .movie {
+    gap: 8px;
+  }
+  .movie h2 {
+    font-size: 28px;
+  }
+}
+@media (max-width: 530px) {
+  #route-title {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .channels {
+    width: 100%;
+  }
+  .channels button {
+    flex: 1;
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 380px) {
+  #route {
+    padding-block: 11px;
+  }
+  .intro p {
+    margin-block: 10px 12px;
+  }
+  .portals {
+    padding-block: 11px;
+  }
+  .reply {
+    padding-inline: 10px;
+    gap: 8px;
+  }
+  .reply img {
+    width: 27px;
+  }
+  .hero-actions {
+    gap: 14px;
+  }
+  .button,
+  .console,
+  .sample {
+    font-size: 14px;
+  }
+  .portals a,
+  .portals .film {
+    font-size: 18px;
+  }
+  .intro {
+    padding-top: 59px;
+  }
+  .place {
+    font-size: 19px;
+  }
+  .movie img {
+    display: none;
+  }
+}

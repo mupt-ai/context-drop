@@ -1,0 +1,562 @@
+import {
+  el,
+  div,
+  link,
+  external,
+  button,
+  label,
+  p,
+  h,
+  section,
+  pick,
+  row,
+  notice,
+  addr,
+  identify,
+  task,
+} from "./ui.js";
+import {
+  client,
+  inviteURL,
+  explain,
+  nativeAgent,
+  routeParts,
+} from "./model.js";
+import { sample } from "./sample.js";
+import {
+  mountAccess,
+  loadPlaces,
+  serverLabel,
+  personLabels,
+} from "./discord/manage.js";
+import { agents, create, detail, computers } from "./agents.js";
+const $ = (selector) => document.querySelector(selector);
+const site = $(".shell .brand").getAttribute("href");
+const query = new URLSearchParams(location.search);
+const demo = query.get("demo") === "1";
+const mock = demo ? sample() : null;
+const api = mock || client();
+const incompletePlaces = () =>
+  notice(
+    "Some channels or threads could not be loaded. Saved IDs are still shown. Refresh to retry.",
+  );
+const pages = {
+  home: "Overview",
+  setup: "Quick setup",
+  agents: "Agents",
+  access: "Servers & access",
+  check: "Test a mention",
+  machines: "Computers",
+};
+const symbols = {
+  home: "M3 10 12 3l9 7v10H3zM10 20v-7h4v7",
+  setup: "M12 2l2.5 7L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-3z",
+  agents: "M3 7h18v13H3zM12 7V3M8 12v3m8-3v3",
+  access: "M5 9h14M5 15h14M11 4 8 20M17 4l-3 16",
+  check: "M4 5h16v12H9l-5 4zM9 11l2 2 4-4",
+  machines: "M2 4h20v13H2zM8 21h8m-4 0v-4",
+};
+function icon(key) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", symbols[key]);
+  svg.append(path);
+  return svg;
+}
+function gate(...children) {
+  $("#gate").replaceChildren(link(site, "Thingus", "brand"), ...children);
+}
+async function start() {
+  const me = await api("me");
+  if (!me.user) {
+    gate(
+      h(
+        "Sign in",
+        "Use the account you already use for Context Drop. Return here and refresh once you’re signed in.",
+      ),
+      ...(me.logins || [])
+        .filter((name) => ["github", "google"].includes(name))
+        .map((name) =>
+          external(
+            "/auth/" + name + "/start",
+            "Continue with " + (name === "github" ? "GitHub" : "Google"),
+          ),
+        ),
+      button("Refresh", () => location.reload()),
+      link("?demo=1", "Explore a sample workspace"),
+    );
+    return;
+  }
+  if (!me.orgs?.length) {
+    const name = el("input", { maxlength: "64", autocomplete: "organization" });
+    gate(
+      h(
+        "Name your workspace",
+        "This creates a Context Drop organization. If you’ve been invited to one, open the invitation first.",
+      ),
+      label("Workspace name", name),
+      task("Create workspace", async () => {
+        if (!name.value.trim()) throw Error("Enter a name.");
+        await api("orgs", { name: name.value.trim() });
+        location.reload();
+      }),
+    );
+    return;
+  }
+  const org = query.has("org")
+    ? me.orgs.find((o) => o.id === query.get("org"))
+    : me.orgs[0];
+  if (!org) {
+    gate(
+      h("Workspace unavailable", "Choose one of your current workspaces."),
+      ...me.orgs.map((o) =>
+        link("?org=" + encodeURIComponent(o.id), o.name || o.id, "button"),
+      ),
+    );
+    return;
+  }
+  if (!demo && !query.has("org"))
+    history.replaceState(
+      null,
+      "",
+      "?org=" + encodeURIComponent(org.id) + location.hash,
+    );
+  const owner = org.role === "owner";
+  const call = mock || client(org.id);
+  const labels = personLabels();
+  $("#gate").hidden = true;
+  $(".shell").hidden = false;
+  const teams = $("#team");
+  teams.append(
+    ...me.orgs.map((o) => el("option", { value: o.id }, o.name || o.id)),
+  );
+  teams.value = org.id;
+  teams.onchange = () =>
+    location.assign("?org=" + encodeURIComponent(teams.value));
+  $("#who").append(
+    el("strong", {}, me.user.name || me.user.email),
+    p(owner ? "Workspace owner" : "Member"),
+    demo
+      ? link("?demo=1", "Reset sample")
+      : external("/?org=" + encodeURIComponent(org.id), "Context Drop"),
+  );
+  $("#links").append(
+    ...Object.entries(pages)
+      .filter(([k]) => owner || !["access", "check"].includes(k))
+      .map(([k, text]) =>
+        el("a", { href: "#" + k, id: "nav-" + k }, icon(k), text),
+      ),
+  );
+  if (demo)
+    $("#actions").append(link(site, "Sample workspace · Exit", "sample"));
+  else
+    $("#actions").append(
+      task(
+        "Sign out",
+        async () => {
+          await api("session", undefined, "DELETE");
+          location.replace("./");
+        },
+        false,
+      ),
+    );
+  $("#actions").append(button("Refresh", () => render(), "refresh"));
+  async function render() {
+    const { page, id, bot } = routeParts(location.hash);
+    const nav = ["new", "agent"].includes(page)
+      ? "agents"
+      : pages[page]
+        ? page
+        : "home";
+    document.title = (pages[nav] || "Console") + " · Thingus";
+    $("#crumb").textContent = pages[nav];
+    $("#links")
+      .querySelectorAll("a")
+      .forEach((a) => {
+        if (a.id === "nav-" + nav) a.setAttribute("aria-current", "page");
+        else a.removeAttribute("aria-current");
+      });
+    const root = div("page", p("Loading…"));
+    $("#main").replaceChildren(root);
+    $("#main").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+    try {
+      const catalog = await call("agents").catch((err) => {
+        if (!["access", "setup"].includes(page)) throw err;
+        return { off: true, agents: [] };
+      });
+      catalog.agents ??= [];
+      const ctx = {
+        root,
+        api: call,
+        labels,
+        userID: me.user.id,
+        catalog,
+        owner,
+        demo,
+        native: (agent) => nativeAgent(org.id, agent),
+        join: demo ? null : "/?org=" + encodeURIComponent(org.id) + "#machines",
+        refresh: () => {
+          if (root.isConnected) render();
+        },
+      };
+      root.replaceChildren();
+      if (catalog.off)
+        root.append(
+          notice(
+            "This workspace needs a running agent worker. Contact the server operator.",
+          ),
+        );
+      switch (page) {
+        case "new":
+          return await create(ctx);
+        case "agent":
+          return await detail(ctx, decodeURIComponent(id || ""));
+        case "agents":
+          return agents(ctx);
+        case "machines":
+          return await computers(ctx, id);
+        case "setup":
+          return await setup(ctx);
+        case "check":
+        case "access":
+          if (!owner) {
+            root.append(
+              h(
+                "Owner access required",
+                "Only a workspace owner can change Discord access or preview routing.",
+              ),
+            );
+            return;
+          }
+          if (page === "check") return await check(ctx);
+          root.append(
+            h(
+              "Servers & access",
+              "First choose where Drop can work and who can ask. Then change “Access for” to assign each agent.",
+            ),
+            connect(ctx),
+          );
+          const manager = div("manager");
+          root.append(manager);
+          await mountAccess(manager, call, {
+            labels,
+            server: id,
+            bot: decodeURIComponent(bot || ""),
+            onSelection(server, target) {
+              if (root.isConnected)
+                history.replaceState(
+                  null,
+                  "",
+                  "#access/" + server + "/" + encodeURIComponent(target),
+                );
+            },
+          });
+          root.append(link("#check", "Test a mention →"));
+          return;
+        default:
+          return await overview(ctx, org);
+      }
+    } catch (err) {
+      root.replaceChildren(
+        h("Couldn’t load this view", err.message),
+        button("Try again", () => render()),
+        link("#home", "Overview"),
+      );
+    }
+  }
+  window.addEventListener("hashchange", render);
+  await render();
+}
+function connect({ api, refresh, demo }) {
+  return task(
+    "Add a server",
+    async () => {
+      const out = await api("connections/discord/connect", {});
+      if (demo) {
+        refresh();
+        return;
+      }
+      return div(
+        "callout",
+        external(inviteURL(out.url, location.origin), "Continue to Discord"),
+        p(
+          "Choose a server you manage. Return here and refresh after approving the installation.",
+        ),
+      );
+    },
+    false,
+  );
+}
+async function readView(ctx) {
+  if (!ctx.owner) return null;
+  try {
+    return await ctx.api("discord/access");
+  } catch (error) {
+    ctx.root.append(notice("Discord unavailable. " + error.message));
+    return null;
+  }
+}
+function counts(view) {
+  const servers = view?.servers || [];
+  return {
+    servers,
+    grants: servers.flatMap((g) => g.grants || []),
+    requests: servers.flatMap((g) => g.requests || []),
+  };
+}
+async function overview(ctx, org) {
+  const { root, catalog, owner } = ctx;
+  const view = await readView(ctx);
+  const { servers, grants, requests } = counts(view);
+  root.append(
+    div(
+      "banner",
+      h(
+        org.name || org.id,
+        owner && view
+          ? `${servers.length} Discord ${servers.length === 1 ? "server" : "servers"} · ${grants.length} agent assignments`
+          : "Your team’s persistent agents",
+      ),
+      link("#setup", "Quick setup →", "button go"),
+    ),
+  );
+  if (requests.length)
+    root.append(
+      link(
+        "#access",
+        `${requests.length} pending Discord ${requests.length === 1 ? "request" : "requests"} · Review access →`,
+        "callout",
+      ),
+    );
+  if (owner && view) {
+    const panel = div("list");
+    root.append(section("Who answers in Discord", panel));
+    if (!servers.length)
+      panel.append(
+        p("Connect your first server to start assigning channels."),
+        connect(ctx),
+      );
+    for (const g of servers) {
+      const routes = div(
+        "routes",
+        link("#access/" + g.id, serverLabel(g) + "  ↗"),
+      );
+      panel.append(routes);
+      if (!g.grants?.length) {
+        routes.append(p("No agent assigned yet."));
+        continue;
+      }
+      const { names: known, partial } = await loadPlaces(ctx.api, g.id);
+      if (!root.isConnected) return;
+      if (partial) routes.append(incompletePlaces());
+      for (const t of g.grants) {
+        const a = catalog.agents.find((a) => a.agent === t.agent);
+        routes.append(
+          el(
+            "a",
+            {
+              class: "route",
+              href: "#access/" + g.id + "/" + encodeURIComponent(t.bot),
+            },
+            div(
+              "text",
+              el(
+                "strong",
+                {},
+                t.channels.map((c) => known.get(c) || c).join(", "),
+              ),
+              p(
+                t.users.length +
+                  " approved · " +
+                  (t.bot === "front"
+                    ? "Org default"
+                    : t.app === view.app
+                      ? "Shared bot"
+                      : "Dedicated bot"),
+              ),
+            ),
+            div("arrow", "→"),
+            a ? identify(a) : p("Check assignment"),
+          ),
+        );
+      }
+    }
+  }
+  root.append(
+    section(
+      "Your agents",
+      catalog.agents.length
+        ? div(
+            "list",
+            catalog.agents.map((a) =>
+              el(
+                "a",
+                {
+                  class: "listing",
+                  href: "#agent/" + encodeURIComponent(a.name),
+                },
+                identify(a),
+                div(
+                  "status",
+                  a.running ? "Running" : a.failed ? "Needs attention" : "Idle",
+                ),
+                "→",
+              ),
+            ),
+          )
+        : p("Create a persistent agent for your team or for yourself."),
+      catalog.can_make && link("#new", "New agent", "button"),
+    ),
+  );
+}
+
+async function setup(ctx) {
+  const { root, owner, catalog } = ctx;
+  const { servers, grants } = counts(await readView(ctx));
+  root.append(
+    h(
+      "Set up your first agent",
+      "Start with one channel and a small group you trust. A hosted agent works without installing anything on your computer.",
+    ),
+  );
+  let i = 0;
+  function step(done, title, text, action) {
+    const prefix = div(
+      "number" + (done ? " done" : ""),
+      done ? "✓" : String(i + 1),
+    );
+    if (done) prefix.append(el("span", { class: "sr" }, "Complete"));
+    i++;
+    root.append(div("step", prefix, section(title, p(text), action)));
+  }
+  step(
+    servers.length,
+    "Connect Discord",
+    owner
+      ? "Choose the server in Discord and approve Drop. You need Manage Server there. Return here and refresh."
+      : "Ask a workspace owner to install Drop and choose where it can work.",
+    owner && connect(ctx),
+  );
+  step(
+    catalog.agents.length,
+    "Choose a teammate",
+    "Give your agent a job. A team agent can answer through Drop. A personal agent needs its own Discord bot for private conversations.",
+    link(
+      catalog.agents.length ? "#agents" : "#new",
+      catalog.agents.length ? "Choose an agent →" : "Create an agent →",
+    ),
+  );
+  if (owner) {
+    step(
+      servers.some((s) => s.channels?.length && s.users?.length),
+      "Approve people and places",
+      "Ask each person to mention @Drop request access in your server. Check their Discord ID, select the channels or forum posts they need and save server access.",
+      link("#access", "Review requests →"),
+    );
+    step(
+      grants.length,
+      "Assign a channel",
+      "In Servers & access, switch from Server access to the agent’s name. Select people and channels again to give it a subset of the server’s access.",
+      link("#access", "Assign an agent →"),
+    );
+    step(
+      false,
+      "Try the handoff",
+      "Check a fresh mention first. Then have an approved person type @Drop what can you help with? in that channel. Select the actual bot from Discord’s mention list.",
+      link("#check", "Preview a mention →"),
+    );
+  }
+  step(
+    false,
+    "Connect the editing desk",
+    "For a fresh render check, share a running coding session and let your agent send it work. Starting a new session takes separate permission. Skip this for hosted work.",
+    link("#machines", "Manage computers →"),
+  );
+}
+async function check(ctx) {
+  const { root, catalog, api } = ctx;
+  const view = await api("discord/access");
+  root.append(
+    h(
+      "Test a mention",
+      "Preview the saved rules for a new mention. This sends nothing. Discord permissions, bot availability and account checks still apply.",
+    ),
+  );
+  if (!view.servers?.length) {
+    root.append(link("#access", "Connect a server first →"));
+    return;
+  }
+  const server = pick(view.servers.map((g) => [g.id, serverLabel(g)]));
+  const form = div("form");
+  root.append(label("Server", server), form);
+  async function draw() {
+    const g = view.servers.find((g) => g.id === server.value);
+    form.replaceChildren(p("Finding channels…"));
+    const { names: known, partial } = await loadPlaces(api, g.id);
+    if (g.id !== server.value) return;
+    const allowed = new Set([...(g.channels || []), ...known.keys()]);
+    if (!allowed.size) {
+      form.replaceChildren(
+        partial
+          ? incompletePlaces()
+          : p("No channels or posts available for this server."),
+        link("#access/" + g.id, "Review server access →"),
+      );
+      return;
+    }
+    const bot = pick([
+      [view.app, "Drop · shared"],
+      ...(view.bots || []).map((b) => [
+        b.app,
+        catalog.agents.find((a) => a.agent === b.agent)?.name || b.app,
+      ]),
+    ]);
+    const channel = pick([...allowed].map((id) => [id, known.get(id) || id]));
+    const person = ctx.labels(g);
+    const user = pick([
+      ...(g.users || []).map((id) => [id, person(id)]),
+      ["", "Someone else"],
+    ]);
+    const result = notice();
+    const update = () =>
+      (result.textContent = explain(
+        view,
+        catalog,
+        g.id,
+        channel.value,
+        user.value,
+        bot.value,
+      ));
+    for (const input of [bot, user, channel]) input.onchange = update;
+    form.replaceChildren(
+      ...(partial ? [incompletePlaces()] : []),
+      div(
+        "cols",
+        label("Bot", bot),
+        label("Channel or post", channel),
+        label("Discord user ID", user),
+      ),
+      result,
+      link("#access/" + g.id, "Edit these rules →"),
+      section(
+        "What about replies?",
+        p(
+          "A reply to a posted update can return to the original coding session. A fresh mention goes to the assigned persistent agent. A conversation with one agent can affect what it says in another channel.",
+        ),
+      ),
+    );
+    update();
+  }
+  server.onchange = draw;
+  await draw();
+}
+start().catch((e) =>
+  gate(
+    h("Open Thingus", e.message),
+    link("?demo=1", "Explore sample workspace", "button go"),
+    button("Try again", () => location.reload()),
+  ),
+);
