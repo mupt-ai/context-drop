@@ -314,6 +314,28 @@ test("an agent's computer runs its tools in its own sandbox, keeps its files bet
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const NOT_PNG = Buffer.from("<html>sign in to Slack</html>").toString("base64");
 
+for (const [provider, model, vision] of [
+	["dari", "dari/routing", true],
+	["dari-link", "dari/routing", true],
+	["dari-link", "dari/model/openai/gpt-5.5", true],
+	["dari-link", "dari/model/openai/unknown", false],
+	["dari-link", "dari/model/openrouter/~deepseek/deepseek-pro-latest", false],
+] as const) {
+	test(`${provider} ${model} ${vision ? "receives" : "omits"} the attached PNG`, async (t) => {
+		const org = await orgServer({});
+		const endpoint = await scriptedModel([{ say: "OK" }]);
+		t.after(() => (org.server.close(), endpoint.server.close(), forget("acme-vision", "ops")));
+		const res = await post("/v1/turn", request(org, endpoint, {
+			org: "acme-vision", model: { provider, model, base_url: endpoint.url },
+			images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }],
+		}));
+		assert.equal(res.body.failed, "");
+		const sent = JSON.stringify(endpoint.seen[0].messages);
+		assert.equal(sent.includes(`data:image/png;base64,${PNG}`), vision);
+		assert.equal(sent.includes("image omitted"), !vision);
+	});
+}
+
 test("a message's images are kept with its text, one that can't be read is left out with a note, and a model without image input sees neither's bytes", async (t) => {
 	const org = await orgServer({});
 	const model = await scriptedModel([{ say: "seen" }]);

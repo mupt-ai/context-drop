@@ -20,6 +20,18 @@ const PROVIDERS = {
 	openrouter: [openrouterProvider, "OPENROUTER_API_KEY"],
 } as const;
 
+// Link names plan models as dari/model/<provider>/<id>. Only forward images to a named
+// model when pi-ai lists image input for it. The router itself accepts images.
+const catalog = createModels();
+for (const [make] of Object.values(PROVIDERS)) catalog.setProvider(make());
+
+function dariAcceptsImages(model: string): boolean {
+	if (model === "dari/routing") return true;
+	const named = /^dari\/model\/([^/]+)\/(.+)$/.exec(model);
+	if (!named) return false;
+	return catalog.getModel(named[1], named[2])?.input.includes("image") ?? false;
+}
+
 // selection is the model as pi-durable's agent choices name it.
 export const selection = ({ provider, model }: Model) => ({ provider, modelId: model });
 
@@ -85,7 +97,7 @@ function openAICompatible(
 					provider,
 					baseUrl,
 					reasoning: false,
-					input: ["text"],
+					input: (provider === "dari" || provider === "dari-link") && dariAcceptsImages(model) ? ["text", "image"] : ["text"],
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					...limits,
 				},
