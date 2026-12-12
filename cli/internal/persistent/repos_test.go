@@ -131,3 +131,43 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 		}
 	}
 }
+
+type sessionRepoHost struct {
+	fakeRepoHost
+	agent *persistent
+}
+
+func (h *sessionRepoHost) Get(_, org string, v any) (bool, error) {
+	if org != "acme" {
+		return false, nil
+	}
+	v.(*orgState).Agents = map[string]*persistent{"ops": h.agent}
+	return true, nil
+}
+func TestSessionRepoScope(t *testing.T) {
+	h := &sessionRepoHost{fakeRepoHost: fakeRepoHost{connected: true, tools: fakeRepoTools()}}
+	e := &Ext{host: h}
+	h.agent = &persistent{Name: "ops", Session: "pi-12345678", Host: "new-host", Repos: []string{"octo/docs"}}
+	id := h.agent.id("acme")
+	if _, err := e.AgentRepoScope("acme", "agent-ops", id, "git_read_pr"); err == nil {
+		t.Fatal("session authenticated a caller")
+	}
+	if got, err := e.SessionRepoScope("acme", id, "git_read_pr"); err != nil || !slices.Equal(got, h.agent.Repos) {
+		t.Fatal(got, err)
+	}
+	if _, err := e.SessionRepoScope("other", id, "git_read_pr"); err == nil {
+		t.Fatal("cross-org grant")
+	}
+	denied := func() {
+		t.Helper()
+		if _, err := e.SessionRepoScope("acme", id, "git_read_pr"); err == nil {
+			t.Fatal("stale grant")
+		}
+	}
+	h.agent.Denied = []string{"git_read_pr"}
+	denied()
+	h.agent = nil
+	denied()
+	h.agent = &persistent{Name: "ops", Session: "pi-87654321", Repos: []string{"*"}}
+	denied()
+}

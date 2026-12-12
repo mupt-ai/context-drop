@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/internal/corehost"
 	"contextdrop.dev/context-drop/internal/pool"
 )
 
@@ -266,6 +267,15 @@ func (h host) AgentRepoScope(org, machine, hostFP, directTool string) ([]string,
 	for _, e := range h.s.Extensions {
 		if rs, ok := e.(extension.RepoScoper); ok {
 			return rs.AgentRepoScope(org, machine, hostFP, directTool)
+		}
+	}
+	return nil, pool.Errorf("forbidden", "no repository grant")
+}
+
+func (h host) SessionRepoScope(org, agent, tool string) ([]string, error) {
+	for _, e := range h.s.Extensions {
+		if rs, ok := e.(corehost.SessionRepoScoper); ok {
+			return rs.SessionRepoScope(org, agent, tool)
 		}
 	}
 	return nil, pool.Errorf("forbidden", "no repository grant")

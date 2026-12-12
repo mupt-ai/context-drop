@@ -92,6 +92,7 @@ func (e *Ext) Manifest() extension.Manifest {
 		Description: "Repository-scoped GitHub read and bounded write access for persistent agents and mods.",
 		Features: []extension.Feature{
 			extension.FeatureTools,
+			extension.FeatureBackground,
 			extension.FeatureCapabilities,
 			extension.FeatureConnect,
 			extension.FeatureForm,
@@ -155,6 +156,11 @@ func (e *Ext) Manifest() extension.Manifest {
 					"cursor": schemaStr("Cursor from the previous page of this view"),
 				}),
 				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
+			},
+			{
+				Name: watchTool, Label: "Watch PRs", Description: "When reporting a PR ready, subscribe yourself to CI failure, conflict and behind-base alerts until it closes. Does not verify readiness.",
+				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{"repo": schemaStr("owner/repo"), "pr": schemaNum("PR number")}),
+				Audience:    []extension.ToolAudience{extension.AudiencePersistent}, RequiresRepos: true,
 			},
 			{
 				Name: "github_read_issue", Label: "Read Issues", Description: "Read an issue and its comments.",
@@ -267,6 +273,9 @@ const toolBudget = 24_000
 
 // CallTool implements extension.ToolHandler.
 func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, args json.RawMessage) (string, error) {
+	if tool == watchTool {
+		return e.subscribe(ctx, c, args)
+	}
 	method, ok := strings.CutPrefix(tool, "github_")
 	if !ok || (!slices.Contains(Reads, method) && !slices.Contains(Writes, method)) {
 		return "", fmt.Errorf("github: unknown tool %q", tool)

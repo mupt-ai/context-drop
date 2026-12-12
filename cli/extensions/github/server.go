@@ -30,9 +30,10 @@ type Ext struct {
 	tokens      map[tokenKey]cachedToken
 }
 type install struct {
-	ID           int64  `json:"installation_id,omitempty"`
-	PAT          string `json:"pat_sealed,omitempty"`
-	Organization bool   `json:"organization,omitempty"`
+	Watches      []prWatch `json:"watches,omitempty"`
+	ID           int64     `json:"installation_id,omitempty"`
+	PAT          string    `json:"pat_sealed,omitempty"`
+	Organization bool      `json:"organization,omitempty"`
 	Account, By  string
 	Since        time.Time
 }

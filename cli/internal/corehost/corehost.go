@@ -61,3 +61,9 @@ type CoreHost interface {
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
 	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
 }
+
+// SessionRepoScoper rechecks grants for work already authorized by a persistent
+// agent. Server background jobs only; a session ID never authenticates a request.
+type SessionRepoScoper interface {
+	SessionRepoScope(org, agent, tool string) ([]string, error)
+}
