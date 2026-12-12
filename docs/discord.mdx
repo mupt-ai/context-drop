@@ -1,6 +1,6 @@
 ---
 title: "Discord"
-description: "Use dedicated agent bots across trusted Discord servers in one org and reply directly to coding sessions."
+description: "Use one bot or dedicated agent bots across trusted Discord servers in one org and reply directly to coding sessions."
 icon: "discord"
 ---
 
@@ -14,14 +14,25 @@ Maya asks “@Studio ask the build agent for a preview” in the creators' serve
 
 1. As an org owner who can manage the Discord server, open **Connections → Discord → Connect Discord**. If Discord is missing, ask your [server operator](#configure-the-server) to enable it.
 2. Approve your org’s bot. Repeat with **Add server** for every trusted server. Each starts with messaging off. Installing an agent bot in Discord alone grants no access.
-3. In Discord, enable **User Settings → Advanced → Developer Mode**. Copy the server ID, private text channel IDs and trusted human user IDs. Give the bots **View Channel**, **Send Messages** and **Read Message History** there. Restrict their visibility elsewhere.
-4. In **Connections → Discord**, enter the server ID and comma-separated channel and user IDs. Use `server` for the bot field and `save` for the action. This replaces that server's policy. Exact IDs only. Org machines and mods with the `discord` capability can now post via the org bot. Trusted users can reply to coding sessions. Fresh mentions still need a bot grant.
+3. Choose **Manage access**. Pick the server and leave **Server access** selected. Check the text channels or individual open public threads and forum posts where coding sessions can post. Give the bot View Channel, Send Messages and Read Message History there. Threads also require Send Messages in Threads. Private threads and whole forums cannot be selected. Restrict the bot’s visibility elsewhere.
+4. Ask each person to mention the installed bot with `@Drop request access`. The request records their Discord ID, username and time. It grants nothing. Verify the account in Discord, choose **Refresh**, check the people allowed to reply and **Save server access**. You can also add an ID directly. Only owners see pending requests. The latest 32 appear for 24 hours, with stale entries pruned on the next nomination or server policy change.
+5. Have a coding session post a test message. Use Discord **Reply** and include the bot mention. The answer goes back to that session even without a default persistent agent.
+
+## Assign agents without creating another bot
+
+1. Create or select a team agent under **Persistent Agents**. Enable **Discord → Post** and allow org messages. Leave wildcard channel access off.
+2. In **Connections → Discord → Manage access**, select the agent under **Manage access for**. Pick a subset of the server’s places and people. Save and mention the bot in one of those channels.
+3. Assign a different agent to a different channel. Each shared bot can answer as one agent per place. Remove an overlapping grant before reassigning a channel. An agent with its own application uses that identity separately.
+
+A **shared bot** assignment stays with this agent instance even if the org default changes. **Org default** uses the selected front agent only while it matches the grant. The default is shared with Slack. Changing it needs a new grant. A rejected request never falls through to another agent.
+
+The original access form is available for numeric IDs. Use `server` first, then `agent:FULL_ID` (for example `agent:agent-editor/pi-12345678`), `front` or a dedicated app ID. Each save replaces that target's list. The picker shows the same settings and detects a concurrent edit. Discord sign-in and cdrop membership are separate. Approved server users can ask for work with the agent’s own permissions. Only grant an agent whose full tools and history you trust these people with.
 
 ## Give a persistent agent its own bot
 
 1. Have the operator provision an app for the agent's full session ID. Enable **Discord → Post** in its permissions or run `cdrop agent edit studio --allow message_discord`. Give it only the tools and machine access it needs.
 2. In **Messaging → Discord** on the agent, choose **Add a Bot**, then **Install in Discord**. For a personal bot, the first click opens **Link my Discord account**. Sign in as the owner, approve the Discord identity request and return to **Messaging**. Click **Install in Discord** again to invite the bot.
-3. Invite the bot to each server before granting access. A server manager approves each installation. To invite it to another server later, open `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot&permissions=68608` with that bot’s numeric application ID.
+3. Invite the bot to each server before granting access. A server manager approves each installation. To invite it to another server later, open `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot&permissions=274877975552` with that bot’s numeric application ID.
 4. As an org owner, return to **Connections → Discord**. Enter one server ID, the dedicated bot's numeric application ID and the channel and user lists for this agent. Save a separate grant for every server it should hear. Both lists must be subsets of that server's policy. Saving replaces that bot's grant there. Other agents may use the same channels with different people.
 
 An org agent must accept messages from the org. Avoid the wildcard channel grant on agents receiving Discord messages. The extension refuses inbound requests when it cannot distinguish a channel wildcard from permission to message the sender. Discord users are unlinked and receive no account or machine authority. A personal bot accepts only its verified owner, even if a grant lists more people. Include the linked Discord ID in the grant. With an active grant, the owner can also DM the bot directly. It can reply only to recent messages in that one-to-one conversation. Group DMs, unsolicited DMs and DMs to other bots are ignored.
@@ -42,7 +53,7 @@ cdrop send discord:123456789012345678 'Which cut should I render?'
 cdrop send discord:123456789012345678/234567890123456789 'Rendering cut B.'
 ```
 
-Keep posts under 2,000 characters including the sender label. Numeric IDs leave Slack's `#channel` and `@person` targets intact. This version skips threads, bots, webhooks, edits, attachments and unaddressed guild conversation. It has no channel history reader.
+Keep posts under 2,000 characters including the sender label. Numeric IDs leave Slack's `#channel` and `@person` targets intact. This version skips private threads, bots, webhooks, edits, attachments and unaddressed guild conversation. It has no channel history reader.
 
 ## Share a file across machines
 
@@ -64,7 +75,7 @@ The default upload limit is **25 MiB**. For a larger file, make a smaller previe
 
 The [managed build](/extensions) includes Discord. A custom Go build can blank-import `contextdrop.dev/context-drop/extensions/discord`. The pure server ships without it.
 
-1. Create an application for your org in the [Discord Developer Portal](https://discord.com/developers/applications). Enable Guild Install and **Requires OAuth2 Code Grant**. Add the exact redirect `https://YOUR-SERVER/v1/discord/oauth`. Enable Public Bot if other server managers will install it. The [bot code grant](https://docs.discord.com/developers/topics/oauth2) confirms the installed server.
+1. Create an application for your deployment in the [Discord Developer Portal](https://discord.com/developers/applications). Enable Guild Install and **Requires OAuth2 Code Grant**. Add the exact redirect `https://YOUR-SERVER/v1/discord/oauth`. Enable Public Bot if other server managers will install it. The [bot code grant](https://docs.discord.com/developers/topics/oauth2) confirms the installed server.
 2. Configure console sign-in, `CONTEXT_DROP_BASE_URL` and a stable `CONTEXT_DROP_TOKEN_KEY`. Supply `CONTEXT_DROP_DISCORD_CLIENT_ID`, `CONTEXT_DROP_DISCORD_CLIENT_SECRET` and `CONTEXT_DROP_DISCORD_BOT_TOKEN` together in server secrets. Omit all Discord settings to leave it off.
 3. For each dedicated agent create a separate bot app with Guild Install and **Requires OAuth2 Code Grant off** for the simple bot invite. Supply `CONTEXT_DROP_DISCORD_BOTS` as a secret JSON array on every replica. Replace every placeholder, including the exact org and full agent session ID. Restart with the updated configuration. A new agent under a reused name requires a new binding.
 

@@ -80,6 +80,9 @@ func (*Ext) Capabilities() []string  { return []string{Name} }
 
 func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
 	e.host = h
+	registerManager(mux)
+	mux.HandleFunc("GET /api/discord/access", h.Web(e.access))
+	mux.HandleFunc("GET /api/discord/servers/{guild}/places", h.Web(e.access))
 	for _, b := range e.bots {
 		b.host, b.api, b.gateway = h, e.api, e.gateway
 	}
@@ -129,11 +132,13 @@ type install struct {
 	Since           time.Time
 	Revision        uint64
 	Channels, Users []string
+	Requests        []nomination
 	Grants          []grant
 	Routes          []route
 }
 
 type grant struct {
+	Fixed           bool
 	Agent, App      string
 	Channels, Users []string
 }

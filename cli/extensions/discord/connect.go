@@ -23,7 +23,7 @@ func (e *Ext) ConnectURL(org, state string) (string, bool) {
 	}
 	q := url.Values{
 		"client_id": {e.app}, "redirect_uri": {e.redirect()}, "response_type": {"code"}, "state": {state},
-		"scope": {"bot"}, "permissions": {"68608"}, // View Channel, Send Messages, Read Message History
+		"scope": {"bot"}, "permissions": {"274877975552"}, // View Channel, Send Messages, Read Message History, Send Messages in Threads
 	}
 	return "https://discord.com/oauth2/authorize?" + q.Encode(), true
 }
@@ -99,6 +99,7 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 		return s
 	}
 	s.Connected, s.Since, s.By = true, st.Guilds[0].Since, st.Guilds[0].By
+	s.Link, s.LinkText = "/discord/manage?org="+url.QueryEscape(org), "Manage access"
 	s.ConnectLabel, s.Setup, s.SetupNote = "Add server", "cdrop discord status", "Connect another trusted Discord server."
 	var details []string
 	for _, g := range st.Guilds {
@@ -125,12 +126,12 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	}
 	s.Detail = strings.Join(details, " | ")
 	s.FormTitle = "Discord access"
-	s.FormNote = "Set both lists for a server first. Then repeat with a bot ID or front and a subset of those lists. Saving replaces that policy. Use none for both lists to pause the server. Revoke removes the named bot grant or the entire server policy."
+	s.FormNote = "Set both lists for a server first. Then repeat with agent:FULL_ID, a bot ID or front and a subset of those lists. Saving replaces that policy. Use none for both lists to pause the server. Revoke removes the named bot grant or the entire server policy."
 	s.FormRefreshes = true
 	s.Form = []extension.Field{
 		{Name: "guild", Label: "Server ID"},
-		{Name: "bot", Label: "server, front or dedicated bot ID", Value: "server"},
-		{Name: "channels", Label: "Text channel IDs, comma-separated"},
+		{Name: "bot", Label: "server, front, agent:FULL_ID or dedicated bot ID", Value: "server"},
+		{Name: "channels", Label: "Text channel or public thread IDs, comma-separated"},
 		{Name: "users", Label: "Trusted user IDs, comma-separated"},
 		{Name: "action", Label: "save or revoke", Value: "save"},
 	}
@@ -177,8 +178,13 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	if values["action"] != "" && values["action"] != "save" && !revoke {
 		return extension.Errorf("bad_request", "use save or revoke")
 	}
+	if version := values["version"]; version != "" && version != g.version() {
+		return extension.Errorf("refused", "Discord access changed, refresh and try again")
+	}
+	key := app
+	fixed, pin := strings.CutPrefix(app, "agent:")
 	front := app == "front"
-	if front {
+	if front || pin {
 		app = e.app
 	} else if app != "" && (!id(app) || app == e.app) {
 		return extension.Errorf("bad_request", "choose a dedicated bot ID or front")
@@ -188,7 +194,7 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	switch {
 	case revoke:
 		// Revocation never depends on provider availability.
-		if app != "" && !slices.ContainsFunc(g.Grants, func(p grant) bool { return p.App == app }) {
+		if app != "" && !slices.ContainsFunc(g.Grants, func(p grant) bool { return p.key(e.app) == key }) {
 			return extension.Errorf("bad_request", "that bot has no grant on this server")
 		}
 	case app == "":
@@ -203,8 +209,13 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 		if len(channels) == 0 || len(users) == 0 || !subset(channels, g.Channels) || !subset(users, g.Users) {
 			return extension.Errorf("bad_request", "give the bot channels and users within the server policy")
 		}
-		p = grant{App: app, Channels: channels, Users: users}
-		if front {
+		p = grant{App: app, Channels: channels, Users: users, Fixed: pin}
+		if pin {
+			if err := e.fixedAgent(org, &st, fixed); err != nil {
+				return err
+			}
+			p.Agent = fixed
+		} else if front {
 			p.Agent, _ = e.host.Front(org, extension.Sender{Channel: channels[0]})
 			if p.Agent == "" || e.bot(org, p.Agent) != nil || st.bound(p.Agent) != nil {
 				return extension.Errorf("bad_request", "choose an org front without a dedicated bot")
@@ -227,6 +238,13 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 			p.Agent, link = b.Agent, b.Link
 		}
 	}
+	if !revoke && (pin || front) {
+		for _, other := range g.Grants {
+			if other.App == app && other.key(e.app) != key && slices.ContainsFunc(channels, func(ch string) bool { return slices.Contains(other.Channels, ch) }) {
+				return extension.Errorf("bad_request", "a shared bot already answers in this channel, remove that channel from its grant first")
+			}
+		}
+	}
 	err = e.changeBindings(ctx, org, "", func(cur *state) error {
 		now := cur.guild(guild)
 		changed := extension.Errorf("refused", "Discord access changed, refresh and try again")
@@ -240,7 +258,7 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 				return nil
 			}
 			if app != "" && slices.ContainsFunc(now.Grants, func(old grant) bool {
-				return old.App == p.App && old.Agent == p.Agent && slices.Equal(old.Channels, p.Channels) && slices.Equal(old.Users, p.Users)
+				return old.key(e.app) == key && old.Agent == p.Agent && slices.Equal(old.Channels, p.Channels) && slices.Equal(old.Users, p.Users)
 			}) {
 				return nil
 			}
@@ -251,15 +269,16 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 			cur.Guilds = slices.DeleteFunc(cur.Guilds, func(v install) bool { return v.Guild == guild })
 		case app == "":
 			now.Channels, now.Users = channels, users
+			now.Requests = slices.DeleteFunc(now.Requests, func(v nomination) bool { return slices.Contains(users, v.ID) || time.Since(v.At) > 24*time.Hour })
 			now.Grants = slices.DeleteFunc(now.Grants, func(p grant) bool { return !subset(p.Channels, channels) || !subset(p.Users, users) })
 			now.Routes = nil
 		default:
-			now.drop(app)
+			now.drop(e.app, key)
 			if !revoke {
 				if !subset(channels, now.Channels) || !subset(users, now.Users) {
 					return changed
 				}
-				if front {
+				if front || pin {
 					if cur.bound(p.Agent) != nil {
 						return changed
 					}
@@ -280,19 +299,24 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 
 func (e *Ext) checkChannels(ctx context.Context, guild string, channels []string) error {
 	// Query the installed guild, never an arbitrary channel via the shared bot.
-	type channel struct {
-		ID   string
-		Type int
-	}
-	var list []channel
-	if err := e.request(ctx, http.MethodGet, "/guilds/"+guild+"/channels", nil, &list); err != nil {
+	list, err := e.places(ctx, guild, false)
+	if err != nil {
 		return err
 	}
+	var threads []place
 	for _, ch := range channels {
-		if !slices.ContainsFunc(list, func(c channel) bool {
-			return c.ID == ch && c.Type == 0
-		}) {
-			return extension.Errorf("bad_request", "%s is not a text channel in the connected server", ch)
+		match := func(c place) bool { return c.ID == ch }
+		if slices.ContainsFunc(list, match) {
+			continue
+		}
+		if threads == nil {
+			threads, err = e.places(ctx, guild, true)
+			if err != nil {
+				return err
+			}
+		}
+		if !slices.ContainsFunc(threads, match) {
+			return extension.Errorf("bad_request", "%s is not a text channel or open public thread in this server", ch)
 		}
 	}
 	return nil
@@ -317,13 +341,13 @@ func subset(ids, allowed []string) bool {
 	return true
 }
 
-func (g *install) drop(app string) {
+func (g *install) drop(app, key string) {
 	for _, p := range g.Grants {
-		if p.App == app {
-			g.Routes = slices.DeleteFunc(g.Routes, func(r route) bool { return r.App == app && r.Agent == p.Agent })
+		if p.key(app) == key {
+			g.Routes = slices.DeleteFunc(g.Routes, func(r route) bool { return r.App == p.App && r.Agent == p.Agent })
 		}
 	}
-	g.Grants = slices.DeleteFunc(g.Grants, func(p grant) bool { return p.App == app })
+	g.Grants = slices.DeleteFunc(g.Grants, func(p grant) bool { return p.key(app) == key })
 }
 
 func (e *Ext) exchange(ctx context.Context, code string, out any) error {

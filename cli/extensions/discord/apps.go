@@ -192,7 +192,7 @@ func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string,
 }
 
 func invite(app string) string {
-	return "https://discord.com/oauth2/authorize?client_id=" + app + "&scope=bot&permissions=68608"
+	return "https://discord.com/oauth2/authorize?client_id=" + app + "&scope=bot&permissions=274877975552"
 }
 
 func (e *Ext) Apps(_ context.Context, org, agent string) extension.AgentSource {

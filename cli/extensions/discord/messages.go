@@ -144,7 +144,7 @@ func (e *Ext) sender(st *state, g *install, c extension.Caller, ch string) (*Ext
 				return nil, denied
 			}
 			bot = dedicated
-		} else if front, _ := e.host.Front(c.Org, extension.Sender{Channel: ch}); front != agent || st.bound(agent) != nil {
+		} else if e.sharedAgent(c.Org, g, ch) != agent || st.bound(agent) != nil {
 			return nil, denied
 		}
 		if !g.permits(bot.app, agent, ch, "") {
@@ -184,6 +184,7 @@ func (e *Ext) dmReply(st *state, c extension.Caller, ch, parent string) (*Ext, *
 
 type user struct {
 	ID          string
+	Username    string
 	Bot, System bool
 }
 
@@ -227,8 +228,17 @@ func (e *Ext) deliver(ctx context.Context, m message) {
 		return
 	}
 	st, err := e.get(org)
+	if err != nil {
+		return
+	}
+	if e.agent == "" && m.Type == 0 && m.Reference == nil && e.text(m) == "request access" {
+		if g := st.guild(m.Guild); g != nil {
+			e.nominate(ctx, org, g, m)
+		}
+		return
+	}
 	g := st.channel(m.Channel)
-	if err != nil || g == nil || g.Guild != m.Guild || !slices.Contains(g.Users, m.Author.ID) {
+	if g == nil || g.Guild != m.Guild || !slices.Contains(g.Users, m.Author.ID) {
 		return
 	}
 	agent, owner := e.agent, ""
@@ -257,7 +267,7 @@ func (e *Ext) deliver(ctx context.Context, m message) {
 	} else if m.Reference != nil {
 		return
 	} else if e.agent == "" {
-		agent, _ = e.host.Front(org, extension.Sender{Channel: m.Channel})
+		agent = e.sharedAgent(org, g, m.Channel)
 		if agent == "" || !g.permits(e.app, agent, m.Channel, m.Author.ID) {
 			return
 		}
@@ -268,7 +278,7 @@ func (e *Ext) deliver(ctx context.Context, m message) {
 		return
 	}
 	if e.agent == "" && full != "" {
-		front, _ := e.host.Front(org, extension.Sender{Channel: m.Channel})
+		front := e.sharedAgent(org, g, m.Channel)
 		if front != agent || e.bot(org, agent) != nil || st.bound(agent) != nil || !g.permits(e.app, agent, m.Channel, m.Author.ID) {
 			return
 		}
@@ -308,6 +318,10 @@ func (e *Ext) checkOrgAudience(org, machine, user string) error {
 	return nil
 }
 
+func (e *Ext) text(m message) string {
+	return strings.TrimSpace(strings.NewReplacer("<@"+e.app+">", "", "<@!"+e.app+">", "").Replace(m.Content))
+}
+
 func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) {
 	machine, _, ok := strings.Cut(agent, "/")
 	if !ok {
@@ -321,7 +335,7 @@ func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) 
 	} else if e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool, User: m.Author.ID, UserMachine: e.ownerMachine}) != nil {
 		return
 	}
-	text := strings.TrimSpace(strings.NewReplacer("<@"+e.app+">", "", "<@!"+e.app+">", "").Replace(m.Content))
+	text := e.text(m)
 	if text == "" {
 		return
 	}

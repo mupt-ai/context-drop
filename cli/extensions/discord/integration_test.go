@@ -82,6 +82,8 @@ func mockDiscord(t *testing.T) (*Ext, <-chan post) {
 			fmt.Fprint(w, `{"id":"91","type":1,"recipients":[{"id":"33"}]}`)
 		case "GET /channels/92":
 			fmt.Fprint(w, `{"id":"92","type":3,"recipients":[{"id":"33"}]}`)
+		case "GET /guilds/22/threads/active":
+			fmt.Fprint(w, `{"threads":[{"id":"88","name":"Intro v7","type":11,"parent_id":"40"},{"id":"89","type":12,"parent_id":"40"}]}`)
 		case "GET /guilds/22/channels":
 			fmt.Fprint(w, `[{"id":"`+channelID+`","type":0},{"id":"45","type":2},{"id":"46","type":0}]`)
 		case "POST /channels/" + channelID + "/messages", "POST /channels/78/messages", "POST /channels/91/messages":
@@ -121,7 +123,7 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 		t.Fatalf("member connect: %d", code)
 	}
 	code, at := orgtest.ClickConnect(t, l.Ada, "lab", Name)
-	if code != 200 || at.Host != "discord.com" || at.Query().Get("scope") != "bot" || at.Query().Get("permissions") != "68608" || at.Query().Get("redirect_uri") != l.Srv.URL+callback {
+	if code != 200 || at.Host != "discord.com" || at.Query().Get("scope") != "bot" || at.Query().Get("permissions") != "274877975552" || at.Query().Get("redirect_uri") != l.Srv.URL+callback {
 		t.Fatalf("connect: %d %s", code, at)
 	}
 	end := orgtest.ProviderReturns(t, l.Ada, l.Srv.URL+callback, url.Values{"code": {"test-code"}, "state": {at.Query().Get("state")}, "guild_id": {"999"}})
