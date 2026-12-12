@@ -84,7 +84,16 @@ func TestDiscordChannelOverridesAreIndependent(t *testing.T) {
 	front := create("studio")
 	editor := create("editor")
 	pin := "agent:" + editor
-	policy(t, l, "22", "front", "46", "33", "", 200)
+	// A change to the default agent does not change the guild revision.
+	// An open picker must still grant only the identity the owner saw.
+	form := map[string]string{"guild": "22", "bot": "front", "front_agent": editor, "channels": "46", "users": "33"}
+	if err := e.SetupForm(t.Context(), "lab", "Ada", form); err == nil || !strings.Contains(err.Error(), "default changed") {
+		t.Fatalf("saved a different default than the one shown: %v", err)
+	}
+	form["front_agent"] = front
+	if err := e.SetupForm(t.Context(), "lab", "Ada", form); err != nil {
+		t.Fatal(err)
+	}
 	policy(t, l, "22", pin, channelID, "33", "", 200)
 	policy(t, l, "22", "agent:"+front, channelID, "33", "", 400)
 	policy(t, l, "22", pin, "46", "33", "", 400)

@@ -34,7 +34,7 @@ func (p grant) key(app string) string {
 	return "front"
 }
 
-func (e *Ext) fixedAgent(org string, st *state, agent string) error {
+func (e *Ext) checkSharedAgent(org string, st *state, agent string) error {
 	machine, _, ok := strings.Cut(agent, "/")
 	if !ok || machine == "" || e.bot(org, agent) != nil || st.bound(agent) != nil {
 		return extension.Errorf("bad_request", "choose a persistent agent without a dedicated bot")

@@ -210,15 +210,19 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 			return extension.Errorf("bad_request", "give the bot channels and users within the server policy")
 		}
 		p = grant{App: app, Channels: channels, Users: users, Fixed: pin}
-		if pin {
-			if err := e.fixedAgent(org, &st, fixed); err != nil {
-				return err
-			}
+		if pin || front {
 			p.Agent = fixed
-		} else if front {
-			p.Agent, _ = e.host.Front(org, extension.Sender{Channel: channels[0]})
-			if p.Agent == "" || e.bot(org, p.Agent) != nil || st.bound(p.Agent) != nil {
-				return extension.Errorf("bad_request", "choose an org front without a dedicated bot")
+			if front {
+				p.Agent, _ = e.host.Front(org, extension.Sender{Channel: channels[0]})
+				if expected := values["front_agent"]; expected != "" && expected != p.Agent {
+					return extension.Errorf("refused", "the org default changed, refresh and review who should answer")
+				}
+				if p.Agent == "" {
+					return extension.Errorf("bad_request", "choose an org default before assigning it")
+				}
+			}
+			if err := e.checkSharedAgent(org, &st, p.Agent); err != nil {
+				return err
 			}
 		} else {
 			b := st.byApp(app)
