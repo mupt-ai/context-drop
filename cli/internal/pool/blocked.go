@@ -9,14 +9,37 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
+// Consecutive successful scans share a wait only while the child stays
+// blocked. A slow delivery may span several scans, including a clearance.
+// Only the watcher reads or writes the delivery state.
+type blockedWait struct {
+	delivered bool
+	retry     time.Time
+}
+
+func (s *scan) trackWaits(previous *scan) {
+	s.waiting = make(map[string]*blockedWait)
+	for _, child := range s.idx.Sessions {
+		if child.Agent != agents.Codex || child.Subagent || child.Status != agents.StatusBlocked {
+			continue
+		}
+		var wait *blockedWait
+		if previous != nil {
+			wait = previous.waiting[child.ID]
+		}
+		if wait == nil {
+			wait = &blockedWait{}
+		}
+		s.waiting[child.ID] = wait
+	}
+}
+
 // WatchBlocked runs alongside the daemon. Observe completed scans, including
 // unshared local launches, without holding up discovery or the org connection.
 func (c *Scans) WatchBlocked(ctx context.Context, client Client, log *slog.Logger) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var last *scan
-	// A zero time marks a delivered alert. Back off after a failed send.
-	attempts := map[string]time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -27,20 +50,16 @@ func (c *Scans) WatchBlocked(ctx context.Context, client Client, log *slog.Logge
 			c.mu.Unlock()
 			if s != nil && s != last {
 				last = s
-				s.notifyBlocked(ctx, client, attempts, log)
+				s.notifyBlocked(ctx, client, log)
 			}
 		}
 	}
 }
 
-func (s *scan) notifyBlocked(ctx context.Context, client Client, attempts map[string]time.Time, log *slog.Logger) {
-	blocked := map[string]bool{}
+func (s *scan) notifyBlocked(ctx context.Context, client Client, log *slog.Logger) {
 	for _, child := range s.idx.Sessions {
-		if child.Agent != agents.Codex || child.Subagent || child.Status != agents.StatusBlocked {
-			continue
-		}
-		blocked[child.ID] = true
-		if retry, ok := attempts[child.ID]; ok && (retry.IsZero() || s.began.Before(retry)) {
+		wait := s.waiting[child.ID]
+		if wait == nil || wait.delivered || s.began.Before(wait.retry) {
 			continue
 		}
 		starter, err := s.env.StartedFor(ctx, child)
@@ -51,16 +70,11 @@ func (s *scan) notifyBlocked(ctx context.Context, client Client, attempts map[st
 		err = s.alertStarter(delivery, client, child.ID, starter)
 		cancel()
 		if err != nil {
-			attempts[child.ID] = s.began.Add(30 * time.Second)
+			wait.retry = s.began.Add(30 * time.Second)
 			log.Warn("could not notify starter of blocked agent", "agent", child.ID, "err", err)
 			continue
 		}
-		attempts[child.ID] = time.Time{}
-	}
-	for id := range attempts {
-		if !blocked[id] {
-			delete(attempts, id)
-		}
+		wait.delivered = true
 	}
 }
 

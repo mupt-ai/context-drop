@@ -103,7 +103,7 @@ func TestCodexApprovalScreen(t *testing.T) {
 
 func TestCodexRexApprovalClears(t *testing.T) {
 	h := newFakeHost(t)
-	screen := approvalMenu
+	screen := strings.Replace(approvalMenu, "$ go test ./...", strings.Repeat("wrapped command line\n", 100), 1)
 	h.respond = func(args []string) ([]byte, error) {
 		if args[1] != "capture" {
 			t.Fatalf("unexpected command %v", args)

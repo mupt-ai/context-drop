@@ -47,11 +47,14 @@ func blockedScan(t *testing.T, starter string) (*scan, *alertProvider) {
 
 func TestBlockedStarterAlert(t *testing.T) {
 	s, p := blockedScan(t, "pi-87654321")
-	sent := map[string]time.Time{}
+	var previous *scan
 	check := func(status string, want int) {
 		t.Helper()
 		s.idx.Sessions[0].Status = status
-		s.notifyBlocked(t.Context(), Client{Membership: Membership{Machine: "mini"}}, sent, slog.Default())
+		current := *s
+		current.trackWaits(previous)
+		previous = &current
+		current.notifyBlocked(t.Context(), Client{Membership: Membership{Machine: "mini"}}, slog.Default())
 		if len(p.messages) != want {
 			t.Fatalf("%s: messages %v", status, p.messages)
 		}
@@ -86,15 +89,35 @@ func TestBlockedRemoteStarterAlert(t *testing.T) {
 		fmt.Fprintf(w, `{"results":[{"delivered":%t}]}`, len(requests) > 1)
 	}))
 	defer server.Close()
-	sent := map[string]time.Time{}
+	var previous *scan
 	for _, elapsed := range []time.Duration{0, time.Second, time.Minute, time.Minute} {
 		s.began = s.began.Add(elapsed)
-		s.notifyBlocked(t.Context(), Client{Membership: Membership{Machine: "mini", Org: "org", Server: server.URL}}, sent, slog.Default())
+		current := *s
+		current.trackWaits(previous)
+		previous = &current
+		current.notifyBlocked(t.Context(), Client{Membership: Membership{Machine: "mini", Org: "org", Server: server.URL}}, slog.Default())
 	}
 	if len(requests) != 2 || len(p.messages) != 0 {
 		t.Fatalf("remote %d, local %v", len(requests), p.messages)
 	}
 	if req := <-requests; req.Target != (Selector{ID: target}) || req.Agent != "cx-12345678" || !strings.Contains(req.Text, "approval") {
 		t.Fatal(req)
+	}
+}
+
+// The watcher is still sending the first alert when a clearance and then
+// another approval arrive. It only gets to see the last of those two scans.
+func TestBlockedAgainDuringDelivery(t *testing.T) {
+	first, p := blockedScan(t, "pi-87654321")
+	first.trackWaits(nil)
+	clear := &scan{idx: agents.Index{Sessions: []agents.Session{{ID: "cx-12345678", Agent: agents.Codex, Status: agents.StatusWorking}}}}
+	clear.trackWaits(first)
+	next := *first
+	next.trackWaits(clear)
+	for _, s := range []*scan{first, &next} {
+		s.notifyBlocked(t.Context(), Client{Membership: Membership{Machine: "mini"}}, slog.Default())
+	}
+	if len(p.messages) != 2 {
+		t.Fatal(p.messages)
 	}
 }

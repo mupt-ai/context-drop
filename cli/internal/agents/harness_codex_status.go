@@ -72,27 +72,26 @@ func (c *codexRPC) threadStatus(id string) string {
 }
 
 // Rex includes scrollback. Require the numbered menu, selection cursor and
-// final rejection choice at the bottom, allowing the optional keyboard hint.
+// final rejection choice at the bottom. A long command can push the question
+// out of the capture, in which case require the confirmation hint instead.
 func codexApprovalScreen(screen string) bool {
 	const question = "Would you like to run the following command?"
-	var header, first, selected, rejected bool
+	var header, first, selected, rejected, hint bool
 	for _, line := range strings.Split(strings.TrimSpace(screen), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 		if line == question {
-			header, first, selected, rejected = true, false, false, false
+			header, first, selected, rejected, hint = true, false, false, false, false
 			continue
 		}
 		if rejected {
-			if !strings.HasPrefix(strings.ToLower(line), "press enter to confirm") {
-				header, rejected = false, false
+			if !hint && strings.HasPrefix(strings.ToLower(line), "press enter to confirm") {
+				hint = true
+				continue
 			}
-			continue
-		}
-		if !header {
-			continue
+			header, first, selected, rejected, hint = false, false, false, false, false
 		}
 		choice, cursor := strings.CutPrefix(line, "› ")
 		number, label, _ := strings.Cut(choice, ". ")
@@ -105,5 +104,5 @@ func codexApprovalScreen(screen string) bool {
 				strings.HasPrefix(label, "No, continue without running it")
 		}
 	}
-	return selected && rejected
+	return selected && rejected && (header || hint)
 }
