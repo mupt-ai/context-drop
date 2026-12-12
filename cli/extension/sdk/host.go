@@ -177,3 +177,7 @@ func (h *HostClient) Claim(ctx context.Context, org, key string) error {
 func (h *HostClient) Release(ctx context.Context, org, key string) error {
 	return h.post(ctx, "release", map[string]any{"org": org, "key": key}, nil)
 }
+
+func (h *HostClient) FollowUp(ctx context.Context, req extension.FollowUpRequest) error {
+	return h.post(ctx, "follow-up", req, nil)
+}

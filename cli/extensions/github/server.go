@@ -28,8 +28,6 @@ type Ext struct {
 	base, login string
 	mu          sync.Mutex
 	tokens      map[tokenKey]cachedToken
-	watches     map[watchKey]*prWatch
-	wake        chan struct{}
 }
 type install struct {
 	ID           int64  `json:"installation_id,omitempty"`

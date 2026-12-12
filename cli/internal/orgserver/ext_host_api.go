@@ -17,6 +17,7 @@ import (
 // enforces org scope and the extension's owner-approved `needs` permissions.
 
 func (s *Server) registerExtHostAPI(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/ext-host/follow-up", s.extHostAuth(extension.NeedFollowUp, s.handleFollowUp))
 	mux.HandleFunc("POST /v1/ext-host/deliver", s.extHostAuth(extension.NeedDeliver, s.handleExtHostDeliver))
 	mux.HandleFunc("POST /v1/ext-host/ask", s.extHostAuth(extension.NeedAsk, s.handleExtHostAsk))
 	mux.HandleFunc("POST /v1/ext-host/address", s.extHostAuth(extension.NeedAddress, s.handleExtHostAddress))

@@ -16,33 +16,34 @@ const subscriber = "agent-ops/pi-12345678"
 
 type watchHost struct {
 	memoryHost
+	st              subscriptions
 	deny            string
 	replacement     bool
 	calls, revokeAt int
 	messages        []string
 }
 
-func (h *watchHost) Address(org, agent string) (string, *extension.Error) {
-	if h.replacement || agent != subscriber {
-		return "agent-ops/pi-99999999", nil
-	}
-	return agent, nil
+func (h *watchHost) Each(_ string, fn func(string, json.RawMessage) error) error {
+	raw, _ := json.Marshal(h.st)
+	return fn("acme", raw)
 }
-func (h *watchHost) AgentRepoScope(org, machine, host, tool string) ([]string, error) {
+func (h *watchHost) Update(_ context.Context, _, _ string, v any, fn func() error) error {
+	st := v.(*subscriptions)
+	*st = h.st
+	if err := fn(); err != nil {
+		return err
+	}
+	h.st = *st
+	return nil
+}
+func (h *watchHost) FollowUp(_ context.Context, in extension.FollowUpRequest) error {
 	h.calls++
-	if h.calls == h.revokeAt {
-		return []string{"*"}, fmt.Errorf("grant unavailable")
+	if h.replacement || h.calls == h.revokeAt || h.deny != "" || in.Ref != "ref" || in.Org != "acme" || in.Resource != "octo/docs" || in.Action != "github_read_pr" {
+		return errWatchEnded
 	}
-	if org != "acme" || machine != "agent-ops" || host != "fingerprint" || tool == h.deny {
-		return nil, nil
+	if in.Text != "" {
+		h.messages = append(h.messages, in.Text)
 	}
-	return []string{"octo/docs"}, nil
-}
-func (h *watchHost) Deliver(_ context.Context, org, agent, text, from string) *extension.Error {
-	if org != "acme" || agent != subscriber || from != Name {
-		panic("incorrect recipient")
-	}
-	h.messages = append(h.messages, text)
 	return nil
 }
 func TestWatchPR(t *testing.T) {
@@ -67,12 +68,12 @@ func TestWatchPR(t *testing.T) {
 	defer srv.Close()
 	e := &Ext{host: h, base: srv.URL}
 	ctx := t.Context()
-	caller := extension.Caller{Org: "acme", Machine: "agent-ops", ReplyTo: subscriber, OriginHost: "fingerprint"}
+	caller := extension.Caller{Org: "acme", Machine: "agent-ops", ReplyTo: subscriber, FollowUpRef: "ref"}
 	subscribe := func(c extension.Caller) error {
 		_, err := e.CallTool(ctx, c, watchTool, json.RawMessage(`{"repo":"octo/docs","pr":42}`))
 		return err
 	}
-	for _, bad := range []func(*extension.Caller){func(c *extension.Caller) { c.Mod = "reader" }, func(c *extension.Caller) { c.OriginHost = "invalid" }, func(c *extension.Caller) { c.ReplyTo = "agent-other/pi-12345678" }} {
+	for _, bad := range []func(*extension.Caller){func(c *extension.Caller) { c.Mod = "reader" }, func(c *extension.Caller) { c.FollowUpRef = "" }, func(c *extension.Caller) { c.ReplyTo = "agent-other/pi-12345678" }} {
 		c := caller
 		bad(&c)
 		if subscribe(c) == nil {
@@ -84,13 +85,13 @@ func TestWatchPR(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(e.watches) != 1 {
+	if len(h.st.Watches) != 1 {
 		t.Fatal("duplicate watch")
 	}
 	check := func(n int, reason string) {
 		t.Helper()
 		e.scan(ctx)
-		if n > 0 && len(e.watches) != 0 {
+		if n > 0 && len(h.st.Watches) != 0 {
 			t.Fatal("watch not removed")
 		}
 		if len(h.messages) != n || n > 0 && (!strings.Contains(h.messages[n-1], reason) || strings.Contains(h.messages[n-1], "untrusted")) {
@@ -128,12 +129,21 @@ func TestWatchPR(t *testing.T) {
 	check(3, "")
 	h.replacement = false
 	mustSubscribe()
-	h.revokeAt = h.calls + 3 // first grant check after the GitHub response
+	h.revokeAt = h.calls + 2 // first grant check after the GitHub response
 	check(3, "")
-	for _, end := range []string{"MERGED", "missing"} {
+	for _, end := range []string{"CLOSED", "missing"} {
 		mustSubscribe()
 		state = end
 		check(3, "")
 		state = "OPEN"
+	}
+	mustSubscribe()
+	stale := h.st.Watches[0]
+	state = "MERGED"
+	e = &Ext{host: h, base: srv.URL} // fresh instance reloads the saved subscription
+	check(4, "merged.")
+	e.poll(ctx, "acme", stale)
+	if len(h.messages) != 4 {
+		t.Fatal("duplicate notification from stale replica")
 	}
 }
