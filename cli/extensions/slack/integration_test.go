@@ -395,7 +395,11 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
-	// The first agent ends.
+	// The second agent's post is echoed asynchronously to the first agent.
+	// Let that delivery finish before the first agent ends.
+	waitFor(t, "the first agent to hear the second", func() bool {
+		return len(laptop.Heard("cc-00000001", "I'm on it too")) == 1
+	})
 	laptop.Mu.Lock()
 	laptop.AgentList = laptop.AgentList[1:]
 	laptop.Mu.Unlock()
@@ -415,7 +419,11 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 		t.Fatalf("notice %q, want it to name the ended agent and say the others still hear", got)
 	}
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "almost done?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000041.000000", "thread_ts": ts})
-	waitFor(t, "both replies to reach the live agent", func() bool { return laptop.SentCount() == 2 })
+	waitFor(t, "both replies to reach the live agent", func() bool {
+		return laptop.SentCount() == 3 &&
+			len(laptop.Heard("cc-00000002", "how's it going?")) == 1 &&
+			len(laptop.Heard("cc-00000002", "almost done?")) == 1
+	})
 	waitFor(t, "both replies to get a reaction", func() bool { return len(fs.called("reactions.add")) == 2 })
 	if n := len(notices()); n != 1 {
 		t.Fatalf("%d ended notices, want one", n)
