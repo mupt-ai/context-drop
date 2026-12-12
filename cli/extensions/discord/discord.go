@@ -40,7 +40,7 @@ func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, 
 		return nil, errors.New("Discord needs CONTEXT_DROP_DISCORD_CLIENT_ID, CONTEXT_DROP_DISCORD_CLIENT_SECRET, CONTEXT_DROP_DISCORD_BOT_TOKEN and a token sealing key")
 	}
 	if config != "" {
-		var specs []struct{ Org, Agent, App, Token string }
+		var specs []struct{ Org, Agent, App, Token, OwnerMachine string }
 		if json.Unmarshal([]byte(config), &specs) != nil || specs == nil {
 			return nil, errors.New("CONTEXT_DROP_DISCORD_BOTS must be a JSON array of bot configurations")
 		}
@@ -51,7 +51,7 @@ func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, 
 				return nil, errors.New("each Discord bot needs a unique app, token, org and full agent ID")
 			}
 			seen[b.App] = true
-			e.bots = append(e.bots, &Ext{app: b.App, token: b.Token, org: b.Org, agent: b.Agent})
+			e.bots = append(e.bots, &Ext{app: b.App, token: b.Token, org: b.Org, agent: b.Agent, ownerMachine: b.OwnerMachine})
 		}
 	}
 	return e, nil
@@ -61,6 +61,7 @@ type Ext struct {
 	host               extension.Host
 	app, secret, token string
 	api, gateway       string
+	ownerMachine       string
 	org, agent         string // only set on a dedicated bot
 	bots               []*Ext
 	mu                 sync.Mutex
@@ -82,6 +83,7 @@ func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
 	for _, b := range e.bots {
 		b.host, b.api, b.gateway = h, e.api, e.gateway
 	}
+	mux.HandleFunc("GET /discord/link", linkPage)
 	mux.HandleFunc("GET "+callback, func(w http.ResponseWriter, r *http.Request) {
 		if !h.HandOff(w, r) {
 			http.Error(w, "Start the Discord connection in the console.", http.StatusBadRequest)
@@ -117,8 +119,9 @@ func (e *Ext) Manifest() extension.Manifest {
 
 // State is shared by replicas. Never store tokens or message bodies here.
 type state struct {
-	Guilds []install
-	Bots   []binding
+	Pending changes
+	Guilds  []install
+	Bots    []binding
 }
 
 type install struct {
@@ -146,7 +149,7 @@ func (g *install) permits(app, agent, channel, person string) bool {
 	return false
 }
 
-func (s *state) ExtensionKeys() []string {
+func (s *state) keys() []string {
 	var keys []string
 	for _, g := range s.Guilds {
 		keys = append(keys, g.Guild)

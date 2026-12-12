@@ -138,7 +138,7 @@ func TestGatewayResumeAndInvalidSession(t *testing.T) {
 }
 
 // Exercise the dedicated Gateway with an actual personal binding and grants.
-// The manager and this bot may both hold a lease, but a second replica may not.
+// The org bot and this bot may both hold a lease, but a second replica may not.
 func dispatchOwnerDM(t *testing.T, e, bot *Ext, dm message, posts <-chan post) {
 	t.Helper()
 	bot.gateway = gateway(t, func(ctx context.Context, c *websocket.Conn, auth packet) {
@@ -177,7 +177,7 @@ func dispatchOwnerDM(t *testing.T, e, bot *Ext, dm message, posts <-chan post) {
 	go func() { defer close(done); bot.runGateway(ctx) }()
 	defer func() { cancel(); <-done }()
 	checkPost(t, posts, bot.app, dm.ID, dm.Channel)
-	if !errors.Is(bot.renew(ctx, "another"), errHeld) || e.renew(ctx, "manager") != nil {
+	if !errors.Is(bot.renew(ctx, "another"), errHeld) || e.renew(ctx, "org-bot") != nil {
 		t.Fatal("leases not scoped to bot")
 	}
 }

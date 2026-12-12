@@ -76,14 +76,9 @@
     forbidden: "You can no longer change this agent.",
     failed: "Dari couldn't be connected. Try again; if it keeps failing, the server's log says why.",
   };
-  // Remove the OAuth result from the tab address before drawing the page.
+  // linkReturned takes the address Dari's approval comes back to and leaves the agent's Model tab, saying what
+  // went wrong, if anything did.
   function linkReturned() {
-    const account = /^#persistent\/([^/=]+)\/messaging=(\w+)$/.exec(location.hash);
-    if (account) {
-      history.replaceState(null, "", location.pathname + location.search + "#persistent/" + account[1] + "/messaging");
-      if (account[2] !== "connected") fail("Account link failed. Check that you own this agent and try again.");
-      return;
-    }
     const back = /^#persistent\/([^/=]+)\/model=(\w+)$/.exec(location.hash);
     if (!back) return;
     history.replaceState(null, "", location.pathname + location.search + "#persistent/" + back[1] + "/model");
@@ -862,12 +857,6 @@
     const lines = s.apps.map((app) => {
       let picture = app.icon ? el("img", { class: "pa-bot-icon", src: app.icon, alt: "" }) : glyph();
       const actions = [];
-      if (a.can_edit && app.connect_item) actions.push({ icon: "out", label: app.connect_label, run: async () => {
-        try {
-          const res = await api("POST", inOrg("connections/" + encodeURIComponent(s.kind) + "/items/" + encodeURIComponent(app.connect_item) + "/connect"));
-          location.href = res.url;
-        } catch (err) { said(error, err.message); }
-      } });
       if (ownsOrg() && app.id) actions.push({ icon: "image", label: "Change Icon", run: (button) => changeIcon(button, s.kind, app.id, app.settings_url, s.title, iconError, (sent) => {
         // The picture just sent shows at once (as data: the page loads no other kind), until the provider's comes.
         const read = new FileReader();
@@ -881,12 +870,12 @@
       if (ownsOrg() && app.id && app.installed && a.photo) actions.push({ icon: "image", label: "Use " + a.name + "'s Picture", run: () => giveBot(a, s, app) });
       if (app.settings_url) actions.push({ icon: "out", label: "Edit in " + s.title, run: () => window.open(app.settings_url, "_blank", "noopener") });
       if (a.can_edit) actions.push(null, { icon: "remove", label: "Remove…", run: () => confirmDo("Remove the Bot " + app.name + "?",
-        app.removal_note || "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
+        "Its app is deleted from " + s.title + "." + (s.apps.length === 1 ? " " + a.name + " goes back to answering as the org's app." : ""), "Remove Bot", "destructive",
         () => api("DELETE", path(a, "/apps/" + encodeURIComponent(s.kind) + "/" + encodeURIComponent(app.name))), load) });
-      const install = app.install_url && (!app.installed || app.outdated || app.install_more) && a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
+      const install = (!app.installed || app.outdated) && a.can_edit ? el("button", { type: "button", class: "btn primary sm", onclick: () => {
         const url = fresh(app);
         if (url) window.open(url, "_blank", "noopener");
-      } }, (app.installed && !app.install_more ? "Approve in " : "Install in ") + s.title, icon("out")) : null;
+      } }, (app.installed ? "Approve in " : "Install in ") + s.title, icon("out")) : null;
       const more = actions.length ? el("button", { type: "button", class: "icon-btn", "aria-label": "More for the bot " + app.name, "aria-haspopup": "menu", "aria-expanded": "false",
         onclick: (e) => itemMenu(e.currentTarget, "", actions, "More for the bot " + app.name) }, icon("more")) : null;
       return el("div", { class: "pa-row pa-bot-row" }, el("span", { class: "pa-bot" }, picture, app.name, s.apps.length > 1 ? stateOf(app) : null),

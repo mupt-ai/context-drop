@@ -123,7 +123,7 @@ func remember(routes []route, r route) []route {
 }
 
 // A mod inherits its initiating machine's constraints. A persistent agent
-// never falls back to the management bot after losing its own grants.
+// never falls back to the org bot after losing its own grants.
 func (e *Ext) sender(st *state, g *install, c extension.Caller, ch string) (*Ext, *extension.Error) {
 	denied := extension.Errorf("forbidden", "Discord channel is not enabled for this caller")
 	if !g.enabled() || !e.ownsGuild(c.Org, g.Guild) {
@@ -290,7 +290,17 @@ func (e *Ext) deliverDM(ctx context.Context, m message) {
 
 func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) {
 	machine, _, ok := strings.Cut(agent, "/")
-	if !ok || e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: m.Channel, UnlinkedSender: owner == "", Member: owner != ""}) != nil {
+	// Check the sender separately from the channel. A previous conversation
+	// in the channel must never turn into permission for a new person.
+	reach := extension.Reach{Kind: Name, Tool: postTool, User: m.Author.ID}
+	if owner != "" {
+		reach.UserMachine = e.ownerMachine
+	} else if e.host.AsApp(org, agent) && e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool}) == nil {
+		// A wildcard channel grant would make the user check below succeed
+		// even for an owner-only agent. Require an explicit audience.
+		return
+	}
+	if !ok || e.host.MayReach(org, machine, reach) != nil {
 		return
 	}
 	text := strings.TrimSpace(strings.NewReplacer("<@"+e.app+">", "", "<@!"+e.app+">", "").Replace(m.Content))

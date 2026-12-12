@@ -68,11 +68,38 @@ func (e *Ext) bot(org, agent string) *Ext {
 }
 
 func (e *Ext) identity(org, machine string) (string, string, error) {
-	h, ok := e.host.(extension.AgentIdentities)
-	if !ok {
-		return "", "", errors.New("agent identity unavailable")
+	agent, err := e.host.Address(org, machine)
+	if err != nil {
+		return "", "", err
 	}
-	return h.AgentIdentity(org, machine)
+	if agent == machine {
+		return "", "", nil
+	}
+	if !strings.HasPrefix(agent, machine+"/") || !e.host.AsApp(org, agent) {
+		return "", "", errors.New("agent unavailable")
+	}
+	bot := e.bot(org, agent)
+	if bot == nil && e.agent == agent && e.org == org {
+		bot = e
+	}
+	if bot == nil || bot.ownerMachine == "" {
+		return agent, "", nil
+	}
+	owner, _ := e.host.Person(org, bot.ownerMachine)
+	if owner == "" || !e.host.Owns(org, owner, bot.ownerMachine) {
+		return "", "", errors.New("owner machine unavailable")
+	}
+	// The routing API must distinguish the owner's machine from an
+	// unlinked person. Never infer ownership from a display name.
+	r := extension.Reach{Kind: Name, Tool: postTool, User: "discord"}
+	if e.host.MayReach(org, machine, r) == nil {
+		return "", "", errors.New("a private bot requires owner-only access")
+	}
+	r.UserMachine = bot.ownerMachine
+	if err := e.host.MayReach(org, machine, r); err != nil {
+		return "", "", err
+	}
+	return agent, owner, nil
 }
 
 func (e *Ext) current(b *binding) bool {
@@ -103,9 +130,16 @@ func (e *Ext) verify(ctx context.Context) error {
 	return nil
 }
 
-func (*Ext) ExplicitOnly() bool { return true }
-
-func (e *Ext) Places(_ context.Context, org string, names []string) ([]string, error) {
+func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
+	// The host asks its first source to resolve bare channel names. Leave
+	// existing names to the next source when Discord is registered first.
+	if len(names) > 0 && !strings.HasPrefix(names[0], prefix) {
+		for _, src := range e.host.Sources(ctx, org, "") {
+			if src.Kind != Name {
+				return e.host.Places(ctx, src.Kind, org, names)
+			}
+		}
+	}
 	st, err := e.get(org)
 	if err != nil {
 		return nil, err
@@ -139,14 +173,12 @@ func (e *Ext) Apps(_ context.Context, org, agent string) extension.AgentSource {
 		out.Ready = bot != nil
 		return out
 	}
-	a := extension.App{Name: b.Name, RemovalNote: "Remove its grants, account link and reply addresses. Uninstall the bot separately at the provider."}
+	a := extension.App{Name: b.Name}
 	if bot != nil && bot.app == b.App {
 		a.InstallURL = invite(b.App)
-		a.InstallMore = true
 		a.Installed = b.Active
 		if b.Owner != "" && b.User == "" {
-			a.ConnectItem = b.Name + "." + b.Link
-			a.ConnectLabel = "Link my Discord account"
+			a.InstallURL = "/discord/link?" + url.Values{"org": {org}, "item": {b.Name + "." + b.Link}}.Encode()
 		}
 	}
 	out.Apps = []extension.App{a}
@@ -157,14 +189,16 @@ func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensio
 	bot := e.bot(org, agent)
 	machine, _, _ := strings.Cut(agent, "/")
 	full, owner, err := e.identity(org, machine)
-	if err != nil || full != agent || bot == nil {
+	if err != nil {
+		return extension.App{}, extension.Errorf("forbidden", "Discord agent: %v", err)
+	}
+	if full != agent || bot == nil {
 		return extension.App{}, extension.Errorf("forbidden", "no Discord application configured for this agent")
 	}
 	if err := bot.verify(ctx); err != nil {
 		return extension.App{}, err
 	}
-	var st state
-	err = e.host.Update(ctx, Name, org, &st, func() error {
+	err = e.changeBindings(ctx, org, "app/"+bot.app, func(st *state) error {
 		if len(st.Guilds) == 0 || st.byApp(bot.app) != nil || st.bound(agent) != nil {
 			return extension.Errorf("refused", "connect a server and choose an unused bot")
 		}
@@ -179,11 +213,19 @@ func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensio
 }
 
 func (e *Ext) RemoveApps(ctx context.Context, org, agent string) error {
+	// The host calls every source when deleting an agent, including orgs
+	// that have never used Discord.
+	st, err := e.get(org)
+	if err != nil {
+		return err
+	}
+	if len(st.Guilds) == 0 && len(st.Pending.Keys) == 0 {
+		return nil
+	}
 	return e.RemoveApp(ctx, org, agent, "")
 }
 func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
-	var st state
-	return e.host.Update(ctx, Name, org, &st, func() error {
+	return e.changeBindings(ctx, org, "", func(st *state) error {
 		if name != "" {
 			if b := st.bound(agent); b == nil || b.Name != name {
 				return extension.Errorf("not_found", "unknown Discord application")
@@ -268,4 +310,29 @@ func (s *state) forgetAgent(agent string) {
 			g.Revision++
 		}
 	}
+}
+
+// The existing console opens the extension's install URL. Keep the extra
+// personal-account step on the console origin and use its item OAuth flow.
+// No account information is sent to Discord until the owner clicks.
+func linkPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8">
+<title>Connect Discord</title>
+<h1>Connect your personal bot</h1>
+<p>Link your Discord identity, then return to Messaging to install the bot.</p>
+<button>Link my Discord account</button><p role="alert"></p>
+<script>
+document.querySelector('button').onclick=async()=>{
+ const q=new URLSearchParams(location.search);
+ try {
+   const res=await fetch('/api/connections/discord/items/'+encodeURIComponent(q.get('item'))+'/connect?org='+encodeURIComponent(q.get('org')), {method:'POST',headers:{'X-Context-Drop':'web'}});
+   if (!res.ok) throw Error();
+   location.assign((await res.json()).url);
+ } catch { document.querySelector('[role=alert]').textContent='Reopen Messaging while signed in as the owner and try again.'; }
+};
+</script></html>`))
 }

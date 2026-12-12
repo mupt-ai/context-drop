@@ -36,12 +36,6 @@ locals {
       CONTEXT_DROP_SLACK_CLIENT_SECRET  = "context-drop-slack-client-secret"
       CONTEXT_DROP_SLACK_SIGNING_SECRET = "context-drop-slack-signing-secret"
     }
-    discord = {
-      CONTEXT_DROP_DISCORD_CLIENT_ID     = "context-drop-discord-client-id"
-      CONTEXT_DROP_DISCORD_CLIENT_SECRET = "context-drop-discord-client-secret"
-      CONTEXT_DROP_DISCORD_BOT_TOKEN     = "context-drop-discord-bot-token"
-    }
-    discord_bots = { CONTEXT_DROP_DISCORD_BOTS = "context-drop-discord-bots" }
     linear = {
       CONTEXT_DROP_LINEAR_CLIENT_ID      = "context-drop-linear-client-id"
       CONTEXT_DROP_LINEAR_CLIENT_SECRET  = "context-drop-linear-client-secret"

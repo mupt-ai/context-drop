@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -374,27 +373,8 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		if err := json.Unmarshal([]byte(data), v); err != nil {
 			return err
 		}
-		keyed, _ := v.(extension.KeyedState)
-		var previous []string
-		if keyed != nil {
-			previous = slices.Clone(keyed.ExtensionKeys())
-		}
 		if err := fn(); err != nil {
 			return err
-		}
-		if keyed != nil {
-			next := keyed.ExtensionKeys()
-			// Lock changed keys in deterministic order, even for overlapping sets.
-			keys := append(slices.Clone(previous), next...)
-			slices.Sort(keys)
-			for _, key := range slices.Compact(keys) {
-				add := slices.Contains(next, key)
-				if key != "" && add != slices.Contains(previous, key) {
-					if err := changeExtensionKey(tx, name, org, key, add); err != nil {
-						return err
-					}
-				}
-			}
 		}
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -406,27 +386,6 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 	if err == nil {
 		s.changed.Store(true)
 	}
-	return err
-}
-
-// changeExtensionKey holds the org state row lock. A failed write rolls
-// back both the key change and the extension state.
-func changeExtensionKey(tx *db.Tx, name, org, key string, add bool) error {
-	if add {
-		// Lock and confirm ownership in one statement. The WHERE clause
-		// prevents taking another org's key. RETURNING also confirms a
-		// pre-existing claim by this org without relying on affected counts.
-		var claimed string
-		err := tx.QueryRow(`INSERT INTO extension_keys VALUES (?, ?, ?)
-			ON CONFLICT (name, key) DO UPDATE SET org = excluded.org
-			WHERE extension_keys.org = excluded.org
-			RETURNING org`, name, key, org).Scan(&claimed)
-		if db.NoRows(err) {
-			return extension.ErrTaken
-		}
-		return err
-	}
-	_, err := tx.Exec(`DELETE FROM extension_keys WHERE name = ? AND key = ? AND org = ?`, name, key, org)
 	return err
 }
 

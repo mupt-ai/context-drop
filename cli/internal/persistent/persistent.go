@@ -331,11 +331,6 @@ func (e *Ext) MayReach(org, machine string, r extension.Reach) error {
 	switch {
 	case !e.agentHas(context.Background(), org, c, tool):
 		return fmt.Errorf("%s was not given %s", name, tool)
-	case r.UnlinkedSender:
-		if c.People != PeopleOrg {
-			return fmt.Errorf("%s only accepts messages from its owner", name)
-		}
-		return nil
 	case slices.Contains(c.Channels, All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
 		return nil
 	case r.Member:
@@ -705,21 +700,4 @@ func firstOf(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func (e *Ext) AgentIdentity(org, machine string) (string, string, error) {
-	if !pool.IsAgentMachine(machine) {
-		return "", "", nil
-	}
-	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
-	if err != nil {
-		return "", "", err
-	}
-	if c.Personal {
-		if c.Owner == "" {
-			return "", "", errors.New("personal agent has no owner")
-		}
-		return c.id(org), c.Owner, nil
-	}
-	return c.id(org), "", nil
 }

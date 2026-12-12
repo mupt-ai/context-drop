@@ -73,8 +73,7 @@ func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	if !id(g.ID) {
 		return errors.New("Discord did not confirm the server installation")
 	}
-	var st state
-	err := e.host.Update(r.Context(), Name, org, &st, func() error {
+	err := e.changeBindings(r.Context(), org, g.ID, func(st *state) error {
 		if st.guild(g.ID) != nil {
 			return errors.New("this Discord server is already connected")
 		}
@@ -126,20 +125,20 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 	}
 	s.Detail = strings.Join(details, " | ")
 	s.FormTitle = "Discord access"
-	s.FormNote = "Set both lists for a server first. Then repeat with a bot ID or front and a subset of those lists. Saving replaces that policy. Clear either list to pause the server. Revoke removes the named bot grant or, with no bot, the whole server."
+	s.FormNote = "Set both lists for a server first. Then repeat with a bot ID or front and a subset of those lists. Saving replaces that policy. Use none for both lists to pause the server. Revoke removes the named bot grant or the entire server policy."
 	s.FormRefreshes = true
 	s.Form = []extension.Field{
 		{Name: "guild", Label: "Server ID"},
-		{Name: "bot", Label: "Dedicated bot ID or front (blank for server policy)", Optional: true},
-		{Name: "channels", Label: "Text channel IDs, comma-separated", Optional: true},
-		{Name: "users", Label: "Trusted user IDs, comma-separated", Optional: true},
-		{Name: "action", Label: "Type revoke to remove access", Optional: true},
+		{Name: "bot", Label: "server, front or dedicated bot ID", Value: "server"},
+		{Name: "channels", Label: "Text channel IDs, comma-separated"},
+		{Name: "users", Label: "Trusted user IDs, comma-separated"},
+		{Name: "action", Label: "save or revoke", Value: "save"},
 	}
 	return s
 }
 
 func parseIDs(raw string) ([]string, error) {
-	if strings.TrimSpace(raw) == "" {
+	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) == "none" {
 		return nil, nil
 	}
 	ids := strings.Split(raw, ",")
@@ -167,13 +166,16 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 		return err
 	}
 	guild, app := values["guild"], values["bot"]
+	if app == "server" {
+		app = ""
+	}
 	g := st.guild(guild)
 	if g == nil || !e.ownsGuild(org, guild) {
 		return extension.Errorf("forbidden", "choose an installed Discord server")
 	}
 	revoke := values["action"] == "revoke"
-	if values["action"] != "" && !revoke {
-		return extension.Errorf("bad_request", "use revoke or leave action blank")
+	if values["action"] != "" && values["action"] != "save" && !revoke {
+		return extension.Errorf("bad_request", "use save or revoke")
 	}
 	front := app == "front"
 	if front {
@@ -225,8 +227,7 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 			p.Agent, link = b.Agent, b.Link
 		}
 	}
-	var cur state
-	err = e.host.Update(ctx, Name, org, &cur, func() error {
+	err = e.changeBindings(ctx, org, "", func(cur *state) error {
 		now := cur.guild(guild)
 		changed := extension.Errorf("refused", "Discord access changed, refresh and try again")
 		if now == nil || !now.Since.Equal(g.Since) || now.Revision != g.Revision {
@@ -286,11 +287,10 @@ func (e *Ext) checkChannels(ctx context.Context, guild string, channels []string
 }
 
 func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
-	var st state
 	var connected bool
-	err := e.host.Update(ctx, Name, org, &st, func() error {
+	err := e.changeBindings(ctx, org, "", func(st *state) error {
 		connected = len(st.Guilds) > 0
-		st = state{}
+		st.Guilds, st.Bots = nil, nil
 		return nil
 	})
 	return connected && err == nil, err

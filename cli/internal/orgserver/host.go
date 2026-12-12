@@ -209,9 +209,6 @@ func (h host) Sources(ctx context.Context, org, agent string) []extension.AgentS
 // registered Source when kind is empty.
 func (h host) source(kind string) (extension.Source, error) {
 	for _, e := range h.s.Extensions {
-		if x, ok := e.(extension.ExplicitSource); kind == "" && ok && x.ExplicitOnly() {
-			continue
-		}
 		if src, ok := e.(extension.Source); ok && (kind == "" || e.Name() == kind) {
 			return src, nil
 		}
@@ -391,22 +388,4 @@ func (s *Server) extension(target string) extension.Extension {
 		}
 	}
 	return nil
-}
-
-func (h host) AgentIdentity(org, machine string) (string, string, error) {
-	for _, e := range h.s.Extensions {
-		if src, ok := e.(extension.AgentIdentities); ok {
-			agent, owner, err := src.AgentIdentity(org, machine)
-			if err != nil {
-				return "", "", err
-			}
-			if owner != "" && h.s.store.Role(org, owner) == "" {
-				return "", "", errors.New("agent owner is no longer a member")
-			}
-			if agent != "" {
-				return agent, owner, nil
-			}
-		}
-	}
-	return "", "", nil
 }

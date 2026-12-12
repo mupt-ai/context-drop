@@ -39,12 +39,16 @@ func agentBot(t *testing.T, l orgtest.Lab, e *Ext, name, app string, personal bo
 	owner := l.Ada
 	if personal {
 		owner = l.Bob
+		l.Add(l.Invite(l.Bob), machine(), "org")
 	}
 	var st persistent.Status
 	if code := owner.Call("POST", "agents?org=lab", true, persistent.Settings{Name: name, Personal: personal, Key: "sk-ant-right", Allow: []string{postTool}}, &st); code != 201 {
 		t.Fatalf("create: %d", code)
 	}
 	bot := &Ext{app: app, token: name, org: l.Name, agent: st.Agent, api: e.api, host: e.host}
+	if personal {
+		bot.ownerMachine = "desk"
+	}
 	// Simulate operator provisioning once the full session ID is known.
 	e.bots = append(e.bots, bot)
 	path := "agents/" + name + "/apps/discord?org=lab"
@@ -118,7 +122,7 @@ func TestTwoServersOneDedicatedSession(t *testing.T) {
 		t.Fatalf("unexpected agent turns: %d", len(turns))
 	}
 	orgtest.WaitFor(t, "reply address", func() bool { s, _ := e.get(l.Name); return len(s.guild("77").Routes) == 1 })
-	e.deliver(ctx, incoming("606", "101")) // management bot must not take a dedicated reply
+	e.deliver(ctx, incoming("606", "101")) // org bot must not take a dedicated reply
 	reply := mention("12", "22", channelID, "607")
 	reply.Type = 19
 	reply.Reference = &reference{Guild: "22", Channel: channelID, Message: "101"}
@@ -128,7 +132,7 @@ func TestTwoServersOneDedicatedSession(t *testing.T) {
 	caller := extension.NewCaller(l.Name, "agent-studio", "", nil)
 	caller.ReplyTo = bot.agent
 	if _, err := e.Send(ctx, caller, prefix+channelID, "hello", "studio", bot.agent); err == nil {
-		t.Fatal("fell back to management bot")
+		t.Fatal("fell back to org bot")
 	}
 	mod := extension.NewCaller(l.Name, "", "job", map[string]bool{Name: true})
 	mod.OriginMachine = "agent-studio"
@@ -160,7 +164,11 @@ func TestPersonalOwnerLinkAndPrivateReplies(t *testing.T) {
 	bot := agentBot(t, l, e, "bob", "13", true)
 	studio := agentBot(t, l, e, "studio", "12", false)
 	policy(t, l, "22", "12", channelID, "44", "", 200)
-	item := e.Apps(ctx, l.Name, bot.agent).Apps[0].ConnectItem
+	link, err := url.Parse(e.Apps(ctx, l.Name, bot.agent).Apps[0].InstallURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := link.Query().Get("item")
 	if item == "" {
 		t.Fatal("missing link action")
 	}

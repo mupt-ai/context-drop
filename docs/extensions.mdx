@@ -95,10 +95,6 @@ func main() {
 
 At startup, `server.Main` calls `extension.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
 
-A compiled-in extension with exclusive workspace claims can implement `extension.KeyedState` on the state passed to `Host.Update`. Return the complete set of current keys from `ExtensionKeys()`, or an empty slice when disconnected. The host claims and releases keys in the same database transaction as the state change. Use `Host.Owner` for inbound routing. An existing claim by a different org returns `extension.ErrTaken`.
-
-A compiled-in `extension.Source` can implement `extension.ExplicitSource` and return true from `ExplicitOnly` to keep existing bare channel names and unqualified app requests with the default provider. The local host also offers `extension.AgentIdentities` for checking the current full persistent session and personal owner before binding a source app. The console can show an app's `ConnectItem` action through `ItemConnecter`, retain an install button for additional workspaces with `InstallMore`, and explain provider-specific cleanup with `RemovalNote`.
-
 ### Feature to Go interface mapping
 
 Each optional interface in `contextdrop.dev/context-drop/extension` maps to a manifest `Feature`:

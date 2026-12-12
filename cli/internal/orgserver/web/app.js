@@ -2161,7 +2161,7 @@ function connection(i, owner, catalog) {
       : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
       : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
     i.front_picker && owner ? answersPicker(i) : null,
-    form ? block(i.form_title || ("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App"), form) : null,
+    form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
     owner ? el("div", { class: "conn-off" },
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
 }
@@ -2226,7 +2226,7 @@ function setupForm(i) {
     ] : [];
     return el("div", { class: "field left" }, el("span", { class: "conn-field-head" }, el("label", { for: id }, f.label), ...extra),
       el("input", { class: "input", id, name: f.name, type: f.secret ? "password" : "text", value: f.value || "", placeholder: f.hint || "",
-        autocomplete: "off", autocapitalize: "none", spellcheck: "false", ...(f.optional ? {} : { required: "" }) }));
+        autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" }));
   });
   const go = el("button", { type: "submit", class: "btn primary sm" }, "Set Up & Connect " + i.title);
   const error = el("div", { class: "notice error", role: "alert", hidden: "" });

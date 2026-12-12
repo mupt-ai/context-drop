@@ -119,17 +119,6 @@ type AgentIconer interface {
 	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
 }
 
-// AgentIdentities is an optional lookup on the local host and the provider
-// of persistent agents. An ordinary machine returns two empty strings. A
-// personal agent returns its current owner's org user ID alongside its full
-// session ID. A missing agent or departed owner is an error.
-type AgentIdentities interface {
-	AgentIdentity(org, machine string) (agent, personalOwner string, err error)
-}
-
-// ExplicitSource opts out of handling unqualified channel and app requests.
-type ExplicitSource interface{ ExplicitOnly() bool }
-
 // Source is an extension a persistent agent hears people through and answers them on. It
 // gives the agent an app of its own there, something people reach the one agent through apart from the
 // org's own app, and knows the places the agent can be given by the names people call them.
@@ -167,13 +156,7 @@ type AgentSource struct {
 
 // App is one app of an agent's own.
 type App struct {
-	// ConnectItem offers an additional account link through ItemConnecter.
-	ConnectItem  string `json:"connect_item,omitempty"`
-	ConnectLabel string `json:"connect_label,omitempty"`
-	// InstallMore keeps the install link available for additional workspaces.
-	InstallMore bool   `json:"install_more,omitempty"`
-	RemovalNote string `json:"removal_note,omitempty"`
-	Name        string `json:"name"`
+	Name string `json:"name"`
 	// Installed is set once the app is in the org's workspace. Until then InstallURL is where a person
 	// approves it; the link works for half an hour.
 	Installed  bool   `json:"installed"`
@@ -294,9 +277,6 @@ type Reach struct {
 	Channel, User, UserMachine string
 	// Read is set for a read, rather than a post.
 	Read bool
-	// UnlinkedSender checks an incoming message from someone with no linked
-	// org identity, before Reached grants the agent a place to answer.
-	UnlinkedSender bool
 	// Overheard is set for a post in the thread under a message the machine's agent overheard through a bot
 	// of its own, in a channel someone invited the bot to.
 	Overheard bool
@@ -404,8 +384,6 @@ type Field struct {
 	Hint  string `json:"hint,omitempty"`
 	// Secret fields are not shown as they are typed.
 	Secret bool `json:"secret,omitempty"`
-	// Optional lets a console setup form submit this field empty.
-	Optional bool `json:"optional,omitempty"`
 }
 
 // Fact is one thing about a connection, under a label.
@@ -496,14 +474,6 @@ var ErrWritten = errors.New("another server wrote it")
 // ErrTaken means another org holds a key.
 var ErrTaken = errors.New("held by another org")
 
-// KeyedState opts a compiled-in extension's state into atomic workspace
-// ownership. Host.Update claims added keys and releases removed keys
-// (ignoring empty keys) in the same transaction as the state change. Another org's claim
-// returns ErrTaken. The extension can look the key up with Host.Owner.
-type KeyedState interface {
-	ExtensionKeys() []string
-}
-
 // Host is what the org server gives an in-process extension. Extensions keep no state in memory beyond
 // caches: several servers may share one database, so every read and change goes through the host.
 type Host interface {
@@ -591,7 +561,6 @@ type Host interface {
 	// Get reads the extension's state for one org into v; it reports false when there is none.
 	Get(name, org string, v any) (bool, error)
 	// Update reads an org's state into v, runs fn, and writes v back atomically.
-	// If v implements KeyedState, the same transaction updates its key.
 	Update(ctx context.Context, name, org string, v any, fn func() error) error
 	// Append adds an entry to the log the extension keeps for an org.
 	Append(name, org string, e Entry) error

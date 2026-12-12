@@ -129,7 +129,7 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 		t.Fatalf("callback: %s", end)
 	}
 	s := orgtest.Integration(t, l.Ada, "lab", Name)
-	if !s.Connected || !s.FrontPicker || len(s.Form) != 5 || s.Form[0].Optional || !s.Form[1].Optional || !strings.Contains(s.Detail, "Studio (22)") {
+	if !s.Connected || !s.FrontPicker || len(s.Form) != 5 || s.Form[1].Value != "server" || s.Form[4].Value != "save" || !strings.Contains(s.Detail, "Studio (22)") {
 		t.Fatalf("install: %+v", s)
 	}
 	if err := e.FinishConnect(httptest.NewRequest("GET", callback, nil), "acme", "other", "test-code"); !errors.Is(err, extension.ErrTaken) {
@@ -183,9 +183,19 @@ func machine() *orgtest.FakeMachine {
 	return &orgtest.FakeMachine{Name: "desk", AgentList: []pool.Agent{orgtest.Agent("desk", "cc-00000001", "/work", "main", "", "2026-11-17T10:00:00Z")}}
 }
 
-func TestCodingSessionAndCatalog(t *testing.T) {
+func TestWithAnotherMessagingSource(t *testing.T) {
+	e, _ := mockDiscord(t)
+	orgtest.NewOrg(t, e, &slack.Ext{})
+	ctx := t.Context()
+	enable(t, e)
+	if _, err := e.host.Places(ctx, "", "acme", []string{"#team"}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "slack") {
+		t.Fatalf("default channel must resolve on Slack: %v", err)
+	}
+}
+
+func TestStandaloneCodingSessionAndCatalog(t *testing.T) {
 	e, posts := mockDiscord(t)
-	o := orgtest.NewOrg(t, e, &slack.Ext{})
+	o := orgtest.NewOrg(t, e)
 	desk := machine()
 	c := o.Join(desk)
 	ctx := t.Context()
@@ -205,9 +215,6 @@ func TestCodingSessionAndCatalog(t *testing.T) {
 	}
 	if ids, err := e.host.Places(ctx, Name, "acme", []string{prefix + channelID}); err != nil || len(ids) != 1 || ids[0] != channelID {
 		t.Fatalf("explicit source: %v, %v", ids, err)
-	}
-	if _, err := e.host.Places(ctx, "", "acme", []string{"#team"}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "slack") {
-		t.Fatalf("default channel must resolve on Slack: %v", err)
 	}
 	var status extension.CommandResponse
 	if err := c.Post(ctx, "extensions/discord/command", map[string]any{"command": []string{"status"}}, &status); err != nil || !status.Done || !strings.Contains(status.Steps[0].Text, prefix+channelID) {
@@ -301,5 +308,52 @@ func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("no followup reply")
+	}
+}
+
+type failingRelease struct {
+	extension.Host
+}
+
+func (f failingRelease) Release(string, string, string) error {
+	return errors.New("release unavailable")
+}
+
+func TestRetryInterruptedDisconnect(t *testing.T) {
+	e, _ := mockDiscord(t)
+	orgtest.NewOrg(t, e)
+	enable(t, e)
+	h := e.host
+	e.host = failingRelease{h}
+	if _, err := e.Disconnect(t.Context(), "acme"); err == nil {
+		t.Fatal("release failure ignored")
+	}
+	e.host = h
+	if !e.ownsGuild("acme", "22") || e.Summary(t.Context(), "acme").Connected {
+		t.Fatal("failed disconnect left active routes")
+	}
+	if _, err := e.Disconnect(t.Context(), "acme"); err != nil || e.ownsGuild("acme", "22") {
+		t.Fatal("retry did not finish release", err)
+	}
+}
+
+func TestOwnerOnlyFrontDoesNotAcceptGuildWithWildcard(t *testing.T) {
+	e, _ := mockDiscord(t)
+	agents := orgtest.NewAgents(t, postTool, "")
+	o := orgtest.NewOrg(t, e, agents)
+	enable(t, e)
+	c := o.Join(machine())
+	ctx := t.Context()
+	var st persistent.Status
+	if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "studio", Key: "sk-ant-right", People: persistent.PeopleOwner, Channels: []string{"*"}, Allow: []string{postTool}}, &st); err != nil {
+		t.Fatal(err)
+	}
+	orgtest.WaitFor(t, "front agent", func() bool { return e.host.AsApp("acme", st.Agent) })
+	if err := e.SetupForm(ctx, "acme", "owner", map[string]string{"guild": "22", "bot": "front", "channels": channelID, "users": "33"}); err != nil {
+		t.Fatal(err)
+	}
+	e.deliver(ctx, incoming("808", ""))
+	if !e.host.Once(Name, "11/808") {
+		t.Fatal("unlinked author admitted via wildcard")
 	}
 }
