@@ -226,39 +226,110 @@ func (rexMux) locate(ctx context.Context, env *Env, pid int, _ string) (Location
 	return ancestorPane(ctx, env, pid, env.rexPanes(ctx))
 }
 
+// rexPane is one block and the processes Rex reports for it.
+type rexPane struct {
+	SessionID  string `json:"session_id"`
+	Session    string `json:"session"`
+	BlockID    string `json:"block_id"`
+	Label      string `json:"label"`
+	WindowID   string `json:"window_id"`
+	Child      int    `json:"child"`
+	Foreground int    `json:"foreground"`
+}
+
+// rexScanScript lists every block of every session with its processes, over the one connection
+// `rex do` opens. A session has to be attached before its blocks can be asked anything, and a
+// block with no process method (one that is not a terminal) is listed without PIDs.
+const rexScanScript = `local blocks = {}
+local sessions = rex.call("session.list", {})
+for _, s in ipairs(sessions and sessions.sessions or {}) do
+  if rex.call("session.attach", {session_id = s.session_id}) then
+    local list = rex.call("session.list_blocks", {session_id = s.session_id})
+    for _, b in ipairs(list and list.blocks or {}) do
+      local p = rex.call("block.method", {session_id = s.session_id, block_id = b.block_id, method = "process"}) or {}
+      blocks[#blocks + 1] = {
+        session_id = s.session_id, session = s.label, block_id = b.block_id, label = b.label, window_id = b.window_id,
+        child = p.child and p.child.pid, foreground = p.foreground and p.foreground.pid,
+      }
+    end
+  end
+end
+return {blocks = blocks}`
+
+// rexScan reads every block in one rex command. Not ok means this Rex could not run the script, and
+// the blocks have to be read a command each (rexScanEach).
+func rexScan(ctx context.Context, e *Env) (panes []rexPane, ok bool) {
+	out, err := e.Run(ctx, nil, e.rexBin(), "--autostart=false", "--timeout=3s", "do", "-e", rexScanScript)
+	if err != nil {
+		// A server that is not there, or too slow to answer, has nothing to gain from thirty more
+		// commands asking the same.
+		msg := err.Error()
+		gone := ctx.Err() != nil || strings.Contains(msg, "is not running") || strings.Contains(msg, "no Rex server is running") || strings.Contains(msg, "timed out") || strings.Contains(msg, "deadline exceeded")
+		return nil, gone
+	}
+	var result struct {
+		Blocks json.RawMessage `json:"blocks"`
+	}
+	if json.Unmarshal(out, &result) != nil || len(result.Blocks) == 0 {
+		return nil, false
+	}
+	if strings.TrimSpace(string(result.Blocks)) == "{}" {
+		return nil, true // an empty Lua table prints as an object
+	}
+	if json.Unmarshal(result.Blocks, &panes) != nil {
+		return nil, false
+	}
+	return panes, true
+}
+
+// rexScanEach reads the blocks with a rex command for the sessions, one for each session and one for
+// each block: what a Rex too old to run rexScanScript leaves.
+func rexScanEach(ctx context.Context, e *Env) []rexPane {
+	rex := e.rexBin()
+	out, err := e.Run(ctx, nil, rex, "--autostart=false", "--timeout=3s", "ls", "--json")
+	if err != nil {
+		return nil
+	}
+	var sessions rexSessions
+	if json.Unmarshal(out, &sessions) != nil {
+		return nil
+	}
+	var panes []rexPane
+	for _, s := range sessions.Sessions {
+		for _, b := range rexBlocks(ctx, e, s.SessionID) {
+			raw, err := e.Run(ctx, nil, rex, "--autostart=false", "--timeout=3s", "block", "call", "process", "-s", s.SessionID, "-b", b.BlockID)
+			if err != nil {
+				continue
+			}
+			var info struct {
+				Child      struct{ PID int } `json:"child"`
+				Foreground struct{ PID int } `json:"foreground"`
+			}
+			if json.Unmarshal(raw, &info) != nil {
+				continue
+			}
+			panes = append(panes, rexPane{SessionID: s.SessionID, Session: s.Label, BlockID: b.BlockID, Label: b.Label, WindowID: b.WindowID,
+				Child: info.Child.PID, Foreground: info.Foreground.PID})
+		}
+	}
+	return panes
+}
+
 // rexPanes maps the processes of every rex block in every session (its shell
 // and foreground process) to the block.
 func (e *Env) rexPanes(ctx context.Context) map[int]Location {
 	e.rexOnce.Do(func() {
 		e.rex = map[int]Location{}
-		rex := e.rexBin()
-		out, err := e.Run(ctx, nil, rex, "--autostart=false", "--timeout=3s", "ls", "--json")
-		if err != nil {
-			return
+		panes, ok := rexScan(ctx, e)
+		if !ok {
+			panes = rexScanEach(ctx, e)
 		}
-		var sessions rexSessions
-		if json.Unmarshal(out, &sessions) != nil {
-			return
-		}
-		for _, s := range sessions.Sessions {
-			for _, b := range rexBlocks(ctx, e, s.SessionID) {
-				raw, err := e.Run(ctx, nil, rex, "--autostart=false", "--timeout=3s", "block", "call", "process", "-s", s.SessionID, "-b", b.BlockID)
-				if err != nil {
-					continue
-				}
-				var info struct {
-					Child      struct{ PID int } `json:"child"`
-					Foreground struct{ PID int } `json:"foreground"`
-				}
-				if json.Unmarshal(raw, &info) != nil {
-					continue
-				}
-				loc := Location{Mux: MuxRex, Session: firstNonEmpty(s.Label, s.SessionID), Window: b.WindowID, Pane: b.BlockID, Label: b.Label,
-					scope: s.SessionID, aliases: [3][]string{{s.SessionID}, nil, nil}}
-				for _, pid := range []int{info.Child.PID, info.Foreground.PID} {
-					if pid > 0 {
-						e.rex[pid] = loc
-					}
+		for _, p := range panes {
+			loc := Location{Mux: MuxRex, Session: firstNonEmpty(p.Session, p.SessionID), Window: p.WindowID, Pane: p.BlockID, Label: p.Label,
+				scope: p.SessionID, aliases: [3][]string{{p.SessionID}, nil, nil}}
+			for _, pid := range []int{p.Child, p.Foreground} {
+				if pid > 0 {
+					e.rex[pid] = loc
 				}
 			}
 		}
