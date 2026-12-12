@@ -32,9 +32,60 @@ type agent struct {
 	Name     string   `json:"name"`
 	ID       string   `json:"agent"`
 	Tools    []string `json:"tools"`
-	Machines []string `json:"machines"`
 	Personal bool     `json:"personal"`
+	Reaches  bool     `json:"reaches"`
 }
+
+type agentStatus struct {
+	agent
+	Owner    string   `json:"owner"`
+	Machines []string `json:"machines"`
+}
+
+type machineStatus struct {
+	Name, Accept string
+	Online       bool
+	AddedBy      string `json:"added_by"`
+}
+
+// Mirror the CLI's start-here check. "mine" depends on who added the
+// machine. An unknown owner cannot establish a match.
+func (a agentStatus) reaches(m machineStatus) bool {
+	if m.Name == "" {
+		return false
+	}
+	if slices.Contains(a.Machines, "*") || slices.Contains(a.Machines, m.Name) {
+		return true
+	}
+	if !a.Personal {
+		return a.Machines == nil
+	}
+	return (a.Machines == nil || slices.Contains(a.Machines, "mine")) && a.Owner != "" && a.Owner == m.AddedBy
+}
+
+func (cmd command) machine(ctx context.Context, name string) (machineStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var machines []machineStatus
+	if err := cmd.read(ctx, &machines, "machines"); err != nil {
+		return machineStatus{}, err
+	}
+	for _, m := range machines {
+		if m.Name == name {
+			return m, nil
+		}
+	}
+	return machineStatus{}, errStale
+}
+
+func (cmd command) catalog(ctx context.Context) ([]agentStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var catalog struct{ Agents []agentStatus }
+	err := cmd.read(ctx, &catalog, "agent", "list")
+	return catalog.Agents, err
+}
+
 type workspace struct {
 	sharing
 	Sessions []session `json:"sessions"`
@@ -108,23 +159,19 @@ func (cmd command) snapshot(ctx context.Context) (workspace, error) {
 	}
 	w.State = "ready"
 	// A server outage must not prevent a local revoke.
-	network, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var machines []struct {
-		Name, Accept string
-		Online       bool
+	m, err := cmd.machine(ctx, w.Machine)
+	if err != nil {
+		return w, nil
 	}
-	if cmd.read(network, &machines, "machines") == nil {
-		for _, m := range machines {
-			if m.Name == w.Machine {
-				w.Online = m.Online
-				w.Accept = m.Accept
+	w.Online, w.Accept = m.Online, m.Accept
+	if m.Online {
+		if agents, err := cmd.catalog(ctx); err == nil {
+			w.Agents = make([]agent, len(agents))
+			for i, a := range agents {
+				w.Agents[i] = a.agent
+				w.Agents[i].Reaches = a.reaches(m)
 			}
 		}
-	}
-	var catalog struct{ Agents []agent }
-	if w.Online && cmd.read(network, &catalog, "agent", "list") == nil {
-		w.Agents = catalog.Agents
 	}
 	return w, nil
 }
@@ -174,17 +221,24 @@ func (cmd command) apply(ctx context.Context, c change, picked string) (string, 
 			args = []string{"unshare", c.Folder}
 		}
 	case "allow-start", "revoke-start":
-		var catalog struct{ Agents []agent }
-		if err := cmd.read(ctx, &catalog, "agent", "list"); err != nil {
+		catalog, err := cmd.catalog(ctx)
+		if err != nil {
 			return "", err
 		}
-		for _, a := range catalog.Agents {
+		for _, a := range catalog {
 			if a.ID == "" || a.ID != c.Target || a.Name == "" || strings.HasPrefix(a.Name, "-") {
 				continue
 			}
 			if c.Kind == "revoke-start" {
 				args = []string{"agent", "start-here", a.Name, "--off"}
 			} else if c.Folder == picked && usableFolder(c.Folder) && slices.Contains(a.Tools, "start_agent") {
+				m, err := cmd.machine(ctx, s.Machine)
+				if err != nil {
+					return "", err
+				}
+				if !a.reaches(m) {
+					return "", errStale
+				}
 				args = []string{"agent", "start-here", a.Name, c.Folder, "--no-args"}
 			}
 			break

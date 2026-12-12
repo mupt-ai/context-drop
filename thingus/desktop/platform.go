@@ -69,7 +69,7 @@ func cli(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	if runtime.GOOS == "windows" {
 		// Use only the selected Ubuntu account.
 		// The command is constant. Paths and IDs stay individual arguments.
-		const start = `[ "$(id -u)" != 0 ] || exit 126; PATH="$HOME/.local/bin:$PATH"; exec cdrop "$@"`
+		const start = `uid=$(id -u) && [ "$uid" -gt 0 ] || exit 125; PATH="$HOME/.local/bin:$PATH"; exec cdrop "$@"`
 		proc = wsl(ctx, append([]string{"/bin/sh", "-c", start, "thingus"}, args...)...)
 	} else {
 		bin := findCLI()
@@ -79,6 +79,19 @@ func cli(ctx context.Context, args ...string) (*exec.Cmd, error) {
 		proc = exec.CommandContext(ctx, bin, args...)
 	}
 	return proc, nil
+}
+
+// 125 is the wrapper's account check. 126 and 127 are distinct shell errors.
+func ubuntuExit(code int) error {
+	switch code {
+	case 125:
+		return errUbuntu
+	case 126:
+		return errors.New("Ubuntu cannot run cdrop. Check the installation and executable permissions, then refresh.")
+	case 127:
+		return errMissing
+	}
+	return nil
 }
 
 func runCLI(ctx context.Context, args ...string) ([]byte, error) {
@@ -98,11 +111,13 @@ func runCLI(ctx context.Context, args ...string) ([]byte, error) {
 		}
 		if runtime.GOOS == "windows" {
 			var exit *exec.ExitError
-			if errors.As(err, &exit) && exit.ExitCode() == 126 {
+			if errors.Is(err, exec.ErrNotFound) {
 				return nil, errUbuntu
 			}
-			if errors.Is(err, exec.ErrNotFound) || errors.As(err, &exit) && exit.ExitCode() == 127 {
-				return nil, errMissing
+			if errors.As(err, &exit) {
+				if issue := ubuntuExit(exit.ExitCode()); issue != nil {
+					return nil, issue
+				}
 			}
 		}
 		return nil, errors.New("Could not finish that step. Check the cdrop installation and connection, then refresh.")

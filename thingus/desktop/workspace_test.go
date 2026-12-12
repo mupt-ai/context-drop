@@ -151,3 +151,73 @@ func TestOnlySelectedAppGetsTools(t *testing.T) {
 		t.Fatal("expected no matching plan")
 	}
 }
+
+func TestAgentMachineScope(t *testing.T) {
+	m := machineStatus{Name: "edit-pc", AddedBy: "alice"}
+	for _, tt := range []struct {
+		personal bool
+		owner    string
+		machines []string
+		want     bool
+	}{
+		{true, "alice", []string{"mine"}, true},
+		{true, "bob", []string{"mine"}, false},
+		{true, "", []string{"mine"}, false},
+		{false, "alice", []string{"mine"}, false},
+		{true, "alice", nil, true},
+		{true, "bob", nil, false},
+		{false, "", nil, true},
+		{true, "bob", []string{"edit-pc"}, true},
+		{false, "", []string{"*"}, true},
+		{false, "", []string{}, false},
+		{false, "", []string{"other"}, false},
+	} {
+		a := agentStatus{agent: agent{Personal: tt.personal}, Owner: tt.owner, Machines: tt.machines}
+		if a.reaches(m) != tt.want {
+			t.Errorf("unexpected reach %+v", tt)
+		}
+	}
+}
+
+func TestCheckOwnerAgainBeforeGrant(t *testing.T) {
+	owner := "alice"
+	var machineContext context.Context
+	cmd := command(func(ctx context.Context, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "machines":
+			machineContext = ctx
+			return []byte(`[{"name":"edit-pc","online":true,"added_by":"` + owner + `"}]`), nil
+		case "agent":
+			if args[1] != "list" {
+				t.Fatal("unexpected grant", args)
+			}
+			if machineContext == ctx || ctx.Err() != nil {
+				t.Fatal("agent list must have a separate timeout")
+			}
+			return []byte(`{"agents":[{"name":"test","agent":"agent-test/p1","personal":true,"owner":"alice","machines":["mine"],"tools":["start_agent"]}]}`), nil
+		}
+		return stub(nil)(ctx, args...)
+	})
+	w, err := cmd.snapshot(t.Context())
+	if err != nil || len(w.Agents) != 1 || !w.Agents[0].Reaches || w.Agents[0].ID != "agent-test/p1" {
+		t.Fatalf("%+v %v", w, err)
+	}
+	owner = "bob"
+	ch := change{identity: w.identity, Kind: "allow-start", Target: w.Agents[0].ID, Folder: "/project"}
+	if _, err := cmd.apply(t.Context(), ch, ch.Folder); !errors.Is(err, errStale) {
+		t.Fatal(err)
+	}
+	w, err = cmd.snapshot(t.Context())
+	if err != nil || len(w.Agents) != 1 || w.Agents[0].Reaches {
+		t.Fatalf("%+v %v", w, err)
+	}
+}
+
+func TestUbuntuExit(t *testing.T) {
+	if ubuntuExit(125) != errUbuntu || ubuntuExit(127) != errMissing || ubuntuExit(1) != nil {
+		t.Fatal("unexpected Ubuntu error")
+	}
+	if err := ubuntuExit(126); err == nil || !strings.Contains(err.Error(), "executable permissions") {
+		t.Fatal(err)
+	}
+}

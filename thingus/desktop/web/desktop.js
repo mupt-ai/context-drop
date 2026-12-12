@@ -285,15 +285,9 @@ function folders() {
 }
 
 function starts() {
-  const { agents, machine } = workspace;
-  const rows = (agents || []).map((a) => {
+  const rows = (workspace.agents || []).map((a) => {
     const tool = a.tools?.includes("start_agent");
-    const allowed =
-      !a.machines ||
-      a.machines.some(
-        (name) =>
-          name === machine || name === "*" || (name === "mine" && a.personal),
-      );
+    const allowed = a.reaches;
     const state = !tool
       ? "The start tool is off."
       : !allowed
@@ -339,7 +333,7 @@ function starts() {
     rows.length
       ? styled(el("div", ...rows), "rows")
       : p(
-          agents
+          workspace.agents
             ? "No persistent agents available."
             : "Agent settings unavailable. Check your connection and refresh.",
         ),
