@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/db"
 	"contextdrop.dev/context-drop/internal/modsserver"
 	"contextdrop.dev/context-drop/internal/orgserver"
@@ -125,6 +127,94 @@ func TestDeployThenCallAModLikeACommand(t *testing.T) {
 	if got := ModCallArgs(root, []string{"list", "--json"}); got[0] != "list" {
 		t.Fatalf("a built-in was rewritten: %v", got)
 	}
+}
+
+func TestModCallerDistinguishesCodexThreadsOnOneProcess(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CONTEXT_DROP_HOME", home)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/acme/mods":
+			io.WriteString(w, `[{"name":"land-caller","input":{"type":"object"}}]`)
+		case "/v1/acme/mods/land-caller/call":
+			var request struct{ Agent string }
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"output": request.Agent})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := pool.SaveMembership(home, pool.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	const a, b, unrelated = "01912345-0000-7000-8000-000000000001", "01912345-0000-7000-8000-000000000002", "01912345-0000-7000-8000-000000000003"
+	withSessions(t)
+	sessions := []agents.Session{
+		{Agent: agents.Codex, NativeID: a, PID: 42},
+		{Agent: agents.Codex, NativeID: b, PID: 42},
+		{Agent: agents.Codex, NativeID: unrelated, PID: 43},
+	}
+	allProviders = func() []agents.Provider { return []agents.Provider{listedProvider{slices.Clone(sessions)}} }
+	baseEnv, basePID := newEnv, selfPID
+	t.Cleanup(func() { newEnv, selfPID = baseEnv, basePID })
+	selfPID = func() int { return 500 }
+	newEnv = func() (*agents.Env, error) {
+		env, err := baseEnv()
+		env.Getenv = os.Getenv
+		env.Processes = func(context.Context) (map[int]agents.Process, error) {
+			return map[int]agents.Process{
+				500: {PID: 500, PPID: 42},
+				42:  {PID: 42, PPID: 1, Command: "codex app-server --managed-daemon"},
+				43:  {PID: 43, PPID: 1, Command: "codex app-server"},
+			}, nil
+		}
+		return env, err
+	}
+	want := func(thread string) string { return agents.MakeID(agents.Codex, thread) }
+	t.Run("CLI", func(t *testing.T) {
+		t.Setenv("CODEX_THREAD_ID", a)
+		out, _, err := executeRoot(t, "call", "land-caller")
+		if err != nil || strings.TrimSpace(out) != want(a) {
+			t.Fatalf("CLI mod caller = %q, %v; want %s", out, err, want(a))
+		}
+	})
+	t.Run("MCP", func(t *testing.T) {
+		t.Setenv("CODEX_THREAD_ID", "") // Codex starts its MCP server without a thread in the environment.
+		var in, out bytes.Buffer
+		for i, thread := range []string{a, b, unrelated, ""} {
+			fmt.Fprintf(&in, `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"land-caller","arguments":{},"_meta":{"threadId":%q}}}`+"\n", i+1, thread)
+		}
+		cmd := newMCPCommand()
+		cmd.SetIn(&in)
+		cmd.SetOut(&out)
+		if err := cmd.ExecuteContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		wantByID := map[int]string{1: want(a), 2: want(b), 3: "", 4: ""}
+		for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
+			var reply struct {
+				ID     int
+				Result struct {
+					Content []struct{ Text string }
+					IsError bool
+				}
+			}
+			if err := json.Unmarshal([]byte(line), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if len(reply.Result.Content) != 1 || reply.Result.Content[0].Text != wantByID[reply.ID] || reply.Result.IsError {
+				t.Errorf("MCP mod caller in %s; want %s", line, wantByID[reply.ID])
+			}
+			delete(wantByID, reply.ID)
+		}
+		if len(wantByID) > 0 {
+			t.Fatalf("missing MCP replies: %v", wantByID)
+		}
+	})
 }
 
 func TestMCPServesBuiltinsAndMods(t *testing.T) {

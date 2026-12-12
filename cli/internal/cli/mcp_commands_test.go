@@ -50,10 +50,14 @@ func TestStopToolStopsWhatCdropStopWould(t *testing.T) {
 func TestStopToolStopsTheCallerItselfAsMe(t *testing.T) {
 	h := newCoordHost(t)
 	ctx := context.Background()
-	if _, err := (&mcpServer{}).call(ctx, "stop", toolArgs(t, map[string]any{"id": "me"})); err == nil {
-		t.Fatal("stop me with no session to be stopped nothing up")
+	srv := &mcpServer{client: pool.Client{Membership: pool.Membership{Machine: "laptop"}}}
+	pid := selfPID
+	selfPID = func() int { return 1 }
+	_, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": "me"}))
+	selfPID = pid
+	if err == nil {
+		t.Fatal("stop me succeeded outside any agent session")
 	}
-	srv := &mcpServer{client: pool.Client{Membership: pool.Membership{Machine: "laptop"}}, agent: h.a}
 	// A session no agent started for itself keeps the guard on its own session.
 	if _, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": "me"})); err == nil || !strings.Contains(err.Error(), "own session") {
 		t.Fatalf("stop me of a session nobody started for an agent: %v", err)

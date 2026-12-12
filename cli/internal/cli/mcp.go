@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
+	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/mods"
 	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
@@ -37,7 +38,7 @@ func newMCPCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			srv := &mcpServer{client: pool.Client{Membership: m}, agent: callerAgent(cmd.Context()), out: cmd.OutOrStdout()}
+			srv := &mcpServer{client: pool.Client{Membership: m}, out: cmd.OutOrStdout()}
 			return srv.serve(cmd.Context(), cmd.InOrStdin())
 		},
 	}
@@ -67,7 +68,6 @@ type extensionCatalog struct {
 
 type mcpServer struct {
 	client pool.Client
-	agent  string // the agent this server runs under, when there is one
 	mu     sync.Mutex
 	out    io.Writer
 	// extCatalog is the server's last answer on the org's connected extensions' tools and send targets; nil before the first.
@@ -398,16 +398,18 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 	case "send":
 		var in struct{ ID, Text string }
 		_ = json.Unmarshal(args, &in)
-		req := pool.SendRequest{Target: pool.Selector{ID: in.ID}, Text: in.Text, Agent: s.agent}
-		if pool.IsPeopleTarget(in.ID) {
-			req = pool.SendRequest{To: in.ID, Text: in.Text, Agent: s.agent}
-		} else if session, ok := onThisMachine(s.client.Membership, in.ID); ok {
+		people := pool.IsPeopleTarget(in.ID)
+		if session, ok := onThisMachine(s.client.Membership, in.ID); ok && !people {
 			res, err := localSend(ctx, s.client.Membership, session, in.Text)
 			if err != nil {
 				return "", err
 			}
 			out = res
 			break
+		}
+		req := pool.SendRequest{Target: pool.Selector{ID: in.ID}, Text: in.Text, Agent: callerAgent(ctx)}
+		if people {
+			req.To, req.Target = in.ID, pool.Selector{}
 		}
 		res, err := s.client.Send(ctx, req)
 		if err != nil {
@@ -439,7 +441,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		if session, ok := onThisMachine(s.client.Membership, in.ID); ok {
 			return localAsk(ctx, session, in.Question, "")
 		}
-		res, err := s.client.Ask(ctx, pool.AskRequest{ID: in.ID, Question: in.Question, Agent: s.agent})
+		res, err := s.client.Ask(ctx, pool.AskRequest{ID: in.ID, Question: in.Question, Agent: callerAgent(ctx)})
 		if err != nil {
 			return "", err
 		}
@@ -452,7 +454,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 			var res struct {
 				Text string `json:"text"`
 			}
-			if err := s.client.Post(ctx, "extensions/tools/"+url.PathEscape(name)+"/call", map[string]any{"args": args, "agent": s.agent}, &res); err != nil {
+			if err := s.client.Post(ctx, "extensions/tools/"+url.PathEscape(name)+"/call", map[string]any{"args": args, "agent": callerAgent(ctx)}, &res); err != nil {
 				return "", err
 			}
 			return res.Text, nil
@@ -460,7 +462,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		var res struct {
 			Output json.RawMessage `json:"output"`
 		}
-		if err := s.client.Post(ctx, "mods/"+name+"/call", map[string]any{"input": args, "agent": s.agent}, &res); err != nil {
+		if err := s.client.Post(ctx, "mods/"+name+"/call", map[string]any{"input": args, "agent": callerAgent(ctx)}, &res); err != nil {
 			return "", err
 		}
 		var str string
@@ -520,8 +522,15 @@ func (s *mcpServer) handle(ctx context.Context, msg rpcMessage) {
 		var p struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			Meta      struct {
+				ThreadID string `json:"threadId"`
+			} `json:"_meta"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
+		if p.Meta.ThreadID != "" {
+			// A Codex app-server can serve several threads through one MCP process.
+			ctx = agents.WithCodexThread(ctx, p.Meta.ThreadID)
+		}
 		text, err := s.call(ctx, p.Name, p.Arguments)
 		// A tool's result is the one thing every harness shows its model, so news of the org's mods rides on it.
 		note := s.modsNote()
