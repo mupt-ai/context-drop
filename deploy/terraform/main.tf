@@ -72,7 +72,11 @@ locals {
     CONTEXT_DROP_MAX_BYTES   = "26214400"
     CONTEXT_DROP_PROXY_HOPS  = "1" # Google's front end appends one hop
     CONTEXT_DROP_DATA_DIR    = "/tmp/data"
-  }, var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {})
+    },
+    var.console_url != "" ? { CONTEXT_DROP_CONSOLE_URL = var.console_url } : {},
+    var.old_console_url != "" ? { CONTEXT_DROP_OLD_CONSOLE_URL = var.old_console_url } : {},
+    var.callback_url != "" ? { CONTEXT_DROP_CALLBACK_URL = var.callback_url } : {},
+  )
 }
 
 # Read at plan time, since what exists decides what is made (the worker, and each server's settings). It

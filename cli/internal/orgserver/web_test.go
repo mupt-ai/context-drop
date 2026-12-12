@@ -289,3 +289,19 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 		t.Errorf("a path out of the fonts folder: %v %v", resp, err)
 	}
 }
+
+// Hosted Context Drop answers at contextdrop.dev and at cdrop.dev, and every cdrop joins one of them
+// when told no server. So the command it prints names no server under either name; any other server's does.
+func TestTheJoinCommandNamesAServerOnlyWhenItIsNotTheHostedOne(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://contextdrop.dev":   "cdrop join cdi_x",
+		"https://cdrop.dev":         "cdrop join cdi_x",
+		"https://drop.example.com":  "cdrop join --server https://drop.example.com cdi_x",
+		"https://cdrop.dev.example": "cdrop join --server https://cdrop.dev.example cdi_x",
+		"http://cdrop.dev":          "cdrop join --server http://cdrop.dev cdi_x",
+	} {
+		if got := joinCommand(origin, "cdi_x"); got != want {
+			t.Errorf("joinCommand(%s) = %q, want %q", origin, got, want)
+		}
+	}
+}

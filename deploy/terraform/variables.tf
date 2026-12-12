@@ -188,3 +188,15 @@ variable "console_url" {
   type        = string
   default     = ""
 }
+
+variable "old_console_url" {
+  description = "Optional origin the dashboard was at before console_url, on a server that changed its name. It keeps serving the dashboard to people signed in there."
+  type        = string
+  default     = ""
+}
+
+variable "callback_url" {
+  description = "Optional origin integrations were set up with, when base_url has changed since. Extensions keep giving it for OAuth redirects and webhooks; it must still reach this server."
+  type        = string
+  default     = ""
+}

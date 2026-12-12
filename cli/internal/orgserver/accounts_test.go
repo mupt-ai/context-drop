@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -590,6 +591,150 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	}
 	if code := b.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusForbidden {
 		t.Fatalf("a machine's session made an org: %d", code)
+	}
+}
+
+// anyHost lets the browser reach names under .test, which resolve nowhere, at this machine: a test's
+// one server under a third name, beside 127.0.0.1 and localhost.
+func (b *browser) anyHost() *browser {
+	b.c.Transport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if host, port, err := net.SplitHostPort(addr); err == nil && strings.HasSuffix(host, ".test") {
+			addr = net.JoinHostPort("127.0.0.1", port)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	return b
+}
+
+// TestADashboardThatMovedKeepsItsOldHost moves the dashboard to a new host on a server people already
+// use. The old host goes on serving it, so nobody is signed out and nothing redirects in a circle;
+// signing in, and every link the server hands out, is at the new host; and what integrations were
+// registered with stays where it was.
+func TestADashboardThatMovedKeepsItsOldHost(t *testing.T) {
+	ext := newFakeExt("tracker", "Tracker")
+	o, p := newAccounts(t, ext)
+	base := o.srv.URL
+	old := strings.Replace(base, "127.0.0.1", "localhost", 1)
+	moved := strings.Replace(base, "127.0.0.1", "console.test", 1)
+	o.server.PublicURL = base
+	o.server.ConsoleURL = old
+	ada1 := newBrowser(t, old).anyHost()
+	p.Seat(ada)
+	if at := ada1.signIn("github", "/"); at.String() != old+"/" || ada1.me().User == nil {
+		t.Fatalf("sign-in before the move came back to %s", at)
+	}
+	if code := ada1.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusCreated {
+		t.Fatalf("create org: %d", code)
+	}
+	page := func(b *browser, at string) (int, *url.URL) {
+		t.Helper()
+		resp, err := b.c.Get(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, resp.Request.URL
+	}
+
+	// A host the server was not told about is no dashboard.
+	if code, _ := page(ada1, moved+"/new"); code != http.StatusNotFound {
+		t.Fatalf("the new host before the move: %d", code)
+	}
+	o.server.ConsoleURL, o.server.OldConsoleURL = moved, old
+
+	// Ada is still signed in where she was, and its pages are served there, not sent on.
+	if me := ada1.me(); me.User == nil || me.User.Name != ada.Name {
+		t.Fatalf("the move signed Ada out of the old host: %+v", me)
+	}
+	for _, path := range []string{"/", "/new", "/approve?code=ABCD-EFGH"} {
+		if code, at := page(ada1, old+path); code != http.StatusOK || at.String() != old+path {
+			t.Errorf("%s on the old host: %d at %s", path, code, at)
+		}
+	}
+	// The links the server hands out open the new host.
+	var inv struct {
+		URL string `json:"url"`
+	}
+	if ada1.call("POST", "people/invite?org=lab", true, nil, &inv); !strings.HasPrefix(inv.URL, moved+"/join/") {
+		t.Errorf("people invite from the old host: %s", inv.URL)
+	}
+
+	// Signing in from the old host happens on the new one, with either provider, and the session is
+	// the new host's alone: the old host of that browser stays signed out.
+	for _, provider := range []string{"github", "google"} {
+		bob1 := newBrowser(t, old).anyHost()
+		p.Seat(bob)
+		if at := bob1.signIn(provider, "/new"); at.String() != moved+"/new" {
+			t.Fatalf("%s sign-in from the old host came back to %s", provider, at)
+		}
+		if bob1.me().User != nil {
+			t.Errorf("%s sign-in on the new host signed the old one in too", provider)
+		}
+		bob1.base = moved
+		if me := bob1.me(); me.User == nil || me.User.Name != bob.Name {
+			t.Errorf("%s sign-in from the old host made no session on the new one: %+v", provider, me)
+		}
+	}
+	// A sign-in whose state cookie is another host's finishes nothing.
+	stray := newBrowser(t, moved).anyHost()
+	if _, at := page(stray, moved+"/auth/github/callback?code=c&state=s"); at.Fragment != "signin=failed" || stray.me().User != nil {
+		t.Errorf("a callback with no state cookie ended at %s", at)
+	}
+
+	// Connecting an integration comes back to the host the owner clicked on: the old one for Ada's old
+	// session, the new one for a session there.
+	callback := base + "/v1/tracker/oauth"
+	connect := func(b *browser, host string) {
+		t.Helper()
+		code, at := clickConnect(t, b, "lab", "tracker")
+		state := at.Query().Get("state")
+		if code != http.StatusOK {
+			t.Fatalf("Connect on %s: %d", host, code)
+		}
+		// The same click, finished in a browser signed in on the other host only, connects nothing.
+		other := newBrowser(t, moved).anyHost()
+		if end := providerReturns(t, other, callback, url.Values{"code": {"c1"}, "state": {state}}); end.Fragment != "connections/tracker=expired" {
+			t.Fatalf("another browser finishing a Connect from %s ended at %s", host, end)
+		}
+		_, at = clickConnect(t, b, "lab", "tracker")
+		end := providerReturns(t, b, callback, url.Values{"code": {"c1"}, "state": {at.Query().Get("state")}})
+		if end.String() != host+"/?org=lab#connections/tracker=connected" {
+			t.Fatalf("Connect on %s came back to %s", host, end)
+		}
+	}
+	connect(ada1, old)
+	ada2 := newBrowser(t, moved).anyHost()
+	p.Seat(ada)
+	if at := ada2.signIn("github", "/"); at.String() != moved+"/" {
+		t.Fatalf("Ada signing in on the new host: %s", at)
+	}
+	connect(ada2, moved)
+
+	// Integrations are told the origin they were registered with, while people are shown the new one.
+	o.server.PublicURL, o.server.CallbackURL = "https://new.example", base
+	if got := ext.host.PublicURL(); got != base {
+		t.Errorf("an extension's callbacks moved to %s", got)
+	}
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(home), "curl -fsSL https://new.example/install.sh | bash") || !strings.Contains(string(home), `href="`+moved+`/"`) {
+		t.Errorf("the home page does not show the new names:\n%s", home)
+	}
+
+	// Moving back is the same two settings the other way round: the first host is the console again,
+	// and Ada's session there never stopped.
+	o.server.ConsoleURL, o.server.OldConsoleURL = old, moved
+	if me := ada1.me(); me.User == nil {
+		t.Error("moving back signed Ada out")
+	}
+	bob2 := newBrowser(t, moved).anyHost()
+	p.Seat(bob)
+	if at := bob2.signIn("github", "/"); at.String() != old+"/" {
+		t.Errorf("sign-in after moving back came back to %s", at)
 	}
 }
 
