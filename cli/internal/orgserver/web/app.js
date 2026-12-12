@@ -2161,7 +2161,7 @@ function connection(i, owner, catalog) {
       : catalog.repos?.length ? el("ul", {}, catalog.repos.map(repo => el("li", {}, repo)))
       : el("p", {}, catalog.repos ? "No repositories" : "Loading repositories…")) : null,
     i.front_picker && owner ? answersPicker(i) : null,
-    form ? block("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App", form) : null,
+    form ? block(i.form_title || ("Give " + (state.org_name || state.org) + " Its Own " + i.title + " App"), form) : null,
     owner ? el("div", { class: "conn-off" },
       el("button", { type: "button", class: "btn outline sm danger", onclick: () => confirmDisconnect(i) }, "Disconnect " + i.title)) : null);
 }

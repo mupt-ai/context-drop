@@ -331,6 +331,11 @@ func (e *Ext) MayReach(org, machine string, r extension.Reach) error {
 	switch {
 	case !e.agentHas(context.Background(), org, c, tool):
 		return fmt.Errorf("%s was not given %s", name, tool)
+	case r.UnlinkedSender:
+		if c.People != PeopleOrg {
+			return fmt.Errorf("%s only accepts messages from its owner", name)
+		}
+		return nil
 	case slices.Contains(c.Channels, All), slices.Contains(c.Channels, r.Channel), slices.Contains(c.Convos, r.Channel):
 		return nil
 	case r.Member:

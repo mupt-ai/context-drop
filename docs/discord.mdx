@@ -1,0 +1,61 @@
+---
+title: "Discord"
+description: "Mention the org’s front agent in a Discord server, or reply directly to a coding agent’s post."
+icon: "discord"
+---
+
+Use a private Discord text channel to work with your team's agents. For example, Maya writes “@Studio ask the build agent for a preview.” The org's [persistent front agent](/persistent-agents) can message a coding session, get a link back and answer Maya with a native Discord reply.
+
+## Connect a server
+
+1. In the console, open **Connections → Discord → Connect Discord**. You need to be a Context Drop org owner and able to manage the Discord server. If Discord is missing, the [server operator](#configure-the-managed-server) needs to enable it first.
+2. Approve the bot for one Discord server. One org connects to one server, and a Discord server can belong to only one org. Messaging starts off disabled.
+3. In Discord, turn on **User Settings → Advanced → Developer Mode**. Right-click each private text channel and trusted teammate to copy their channel and user IDs. In Connections, save both lists as comma-separated IDs. Use exact IDs. There are no wildcards. Grant the bot **View Channel**, **Send Messages** and **Read Message History** in those channels. Restrict its access elsewhere.
+4. Choose the org agent that answers mentions. This choice also controls the org's other front-agent integrations. Give it the **Discord → Post** tool in Permissions, or use the CLI. For example, for an existing agent named `studio` run
+
+```sh
+cdrop agent edit studio --front --allow message_discord
+cdrop discord status
+```
+
+The agent must accept messages from the org. An owner-only agent refuses unlinked Discord users. Start with the fewest machine and tool grants the team needs. **Every allowed user can prompt your agents**, and everyone who can see the channel can read their responses. Use a separate channel from your public community. The user list controls incoming prompts. Org machines and mods with the `discord` capability can post in approved channels. A persistent agent also needs permission to post there. Once someone reaches it in a channel it can answer there.
+
+## Ask and reply
+
+- Mention the bot in a new text message. The front agent gets your Discord user ID, server ID, text and a reply target. It calls `message_discord(to, text)` with that target. A Discord ID grants no Context Drop account or machine identity.
+- A coding agent can use its ordinary `send` tool with `discord:CHANNEL_ID`. Find the targets with `cdrop discord status`. The bot labels each post with its sender and suppresses notifications and link previews.
+- To answer an agent, use Discord **Reply** on its post and explicitly mention the bot. A reply with the bot ping disabled may arrive without text. The original session gets the reply as its next prompt, even on a different machine. Its machine must accept org messages. The agent answers using `discord:CHANNEL_ID/MESSAGE_ID` from that prompt.
+- A reply needs a live destination. The server tracks the last 512 agent posts per org for up to seven days. Replies to expired, unknown or ended sessions never fall back to another agent. A post from a bare terminal or mod has no return session. Start a fresh mention to reach the front agent again.
+
+For example, from inside a coding session, substitute the IDs from your server and the incoming prompt.
+
+```sh
+cdrop send discord:123456789012345678 'Which cut should I render?'
+cdrop send discord:123456789012345678/234567890123456789 'Rendering cut B.'
+```
+
+Keep posts under Discord's 2,000-character limit including the sender label. Use numeric IDs so Slack can keep `#channel` and `@person`. This version handles guild text channels only. It ignores DMs, threads, bots, webhooks, edits, attachments and unaddressed conversation. It has no channel history reader.
+
+## Share a file across machines
+
+Ask the coding agent with the file to use the Context Drop `upload` tool or run
+
+```sh
+cdrop upload ./preview.mp4 --ttl 1h
+```
+
+The default upload limit is **25 MiB**. For a larger file, make a smaller preview or use your team's approved storage. Send the expiring URL to the agent on the other machine with `send` or back to the front with `message_agent` where available. Only post the link to Discord if everyone who can read or forward it may have the file. Anyone with the URL can download it until expiry. `send --file` shares a local path between agents on the same machine.
+
+## Disconnect
+
+An owner can replace the access lists in Connections or choose **Disconnect Discord** to clear access, remove reply routes and release the server for another org. Remove the bot in Discord separately. Removing it only in Discord leaves the Context Drop connection in place.
+
+## Configure the managed server
+
+The [managed build](/extensions) includes Discord. For a custom Go build, blank-import `contextdrop.dev/context-drop/extensions/discord`. The pure server ships without the extension.
+
+1. Create an app in the [Discord Developer Portal](https://discord.com/developers/applications). Enable Guild Install and **Requires OAuth2 Code Grant**. Add the exact redirect `https://YOUR-SERVER/v1/discord/oauth` using the public server origin. Enable Public Bot if other server managers will install it. The [bot code grant](https://docs.discord.com/developers/topics/oauth2) confirms the installed guild. The server discards the user access token.
+2. Configure console sign-in, `CONTEXT_DROP_BASE_URL` and a stable `CONTEXT_DROP_TOKEN_KEY`. Supply `CONTEXT_DROP_DISCORD_CLIENT_ID`, `CONTEXT_DROP_DISCORD_CLIENT_SECRET` and `CONTEXT_DROP_DISCORD_BOT_TOKEN` together in the server's secret store. Use an app dedicated to this deployment. Omit all three to leave Discord off.
+3. Keep at least one server running with outbound HTTPS and WebSocket access. Replicas share a database lease for one [Gateway](https://docs.discord.com/developers/events/gateway) connection. It uses only the `GUILD_MESSAGES` intent. Leave privileged Message Content and Members intents off. There is no inbound event webhook or extra service.
+
+Delivery is best effort. The Gateway attempts to resume after interruptions. Failover, a full queue or a long outage can lose messages. Check the server logs if fresh mentions stop arriving. This version uses one unsharded bot.

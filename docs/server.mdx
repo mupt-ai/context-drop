@@ -8,7 +8,7 @@ The Context Drop server coordinates orgs of coding agents across machines (listi
 
 Two server binaries share the public `contextdrop.dev/context-drop/server` entrypoint (`server.Main()`):
 - **`context-drop-server`** (`cli/cmd/context-drop-server`): the pure core server with no first-party extensions compiled in. Add remote extensions at runtime with `cdrop extension add`, or blank-import Go extension packages into your own build (see [Extensions](/extensions)).
-- **`context-drop-managed`** (`cli/cmd/context-drop-managed`, built with `make build-managed`): the pure server plus blank imports of the first-party Slack, Linear, and GitHub extensions compiled in-process.
+- **`context-drop-managed`** (`cli/cmd/context-drop-managed`, built with `make build-managed`): the pure server plus blank imports of the first-party Discord, Slack, Linear, and GitHub extensions compiled in-process.
 
 ## Self-host in a minute
 
@@ -93,7 +93,7 @@ The GCS backend uses normal Google Cloud authentication. Put production deployme
 
 `cli/Dockerfile` builds two targets:
 - **`selfhost`** (the default target): the pure `context-drop-server` (no first-party extensions compiled in) plus Deno, so [mods](/mods) run in the same container with nothing else to start.
-- **`server`** (`--target server`, what the Cloud Run deploy builds): the managed binary (`cmd/context-drop-managed`, with Slack, Linear, and GitHub compiled in-process) installed at `/context-drop-server`, without Deno so mod code never runs beside the server's credentials; point `CONTEXT_DROP_MODS_URL` at the separate mods service:
+- **`server`** (`--target server`, what the Cloud Run deploy builds): the managed binary (`cmd/context-drop-managed`, with Discord, Slack, Linear, and GitHub compiled in-process) installed at `/context-drop-server`, without Deno so mod code never runs beside the server's credentials; point `CONTEXT_DROP_MODS_URL` at the separate mods service:
 
 ```sh
 docker build -t context-drop-server cli
@@ -161,6 +161,7 @@ For single-binary self-hosting outside Docker, `context-drop-server` still works
 | `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | no | unset, `base` | An [E2B](https://e2b.dev) account for persistent agents' computers, for orgs that bring no E2B key, and the template they are made from. |
 | `CONTEXT_DROP_DARI_LINK_CLIENT_ID`, `_CLIENT_SECRET` | no | unset | The server's app at [Dari Link](/persistent-agents#dari-link), a confidential client registered with the redirect URI `<base URL>/v1/agents/dari-link`. Without it, persistent agents can't use Dari Link. |
 | `CONTEXT_DROP_TOKEN_KEY` | with Postgres or GCS | `token.key` beside the SQLite database | Seals the apps and tokens [extensions](/extensions) store; changing it disconnects every org. A server on its own disk makes one on first start (back it up with the database); with Postgres or GCS backups, unset turns extensions that store sealed secrets off. |
+| `CONTEXT_DROP_DISCORD_CLIENT_ID`, `_CLIENT_SECRET`, `_BOT_TOKEN` | together | unset | [Discord](/discord) bot for guild mentions and replies. |
 | `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | for the Linear app | unset | The [Linear](/linear) OAuth app; without it, orgs connect Linear with an API key. |
 | `CONTEXT_DROP_SLACK_CLIENT_ID` | no | unset | A [shared Slack app](/slack#a-shared-app-being-retired), for orgs that installed it before each had its own. No org installs it new: each makes its own with `slack setup`. |
 | `CONTEXT_DROP_SLACK_CLIENT_SECRET` | with the client ID | — | The shared app's client secret. |
@@ -326,4 +327,4 @@ The repository includes a Terraform configuration in [`deploy/terraform`](https:
 - the [persistent agents worker](/persistent-agents#the-worker) (`context-drop-agents-worker`)
 - the [mods service](/mods) (`context-drop-mods`), which runs Deno in its own container with a separate database and role on the Cloud SQL instance, its own service account with no access to the core database or the server's secrets, and Cloud Run invoker IAM restricted to the org server's service account
 
-Secrets are read from Secret Manager so integrations (Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B, mods) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup, database role hardening, and variables.
+Secrets are read from Secret Manager so integrations (Discord, Slack, Linear, GitHub/Google sign-in, OpenAI, persistent agents, E2B, mods) turn on automatically when their secrets exist. See [`deploy/terraform/README.md`](https://github.com/mupt-ai/context-drop/blob/main/deploy/terraform/README.md) for setup, database role hardening, and variables.

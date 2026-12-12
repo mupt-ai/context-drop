@@ -277,6 +277,9 @@ type Reach struct {
 	Channel, User, UserMachine string
 	// Read is set for a read, rather than a post.
 	Read bool
+	// UnlinkedSender checks an incoming message from someone with no linked
+	// org identity, before Reached grants the agent a place to answer.
+	UnlinkedSender bool
 	// Overheard is set for a post in the thread under a message the machine's agent overheard through a bot
 	// of its own, in a channel someone invited the bot to.
 	Overheard bool
