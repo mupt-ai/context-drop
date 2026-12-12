@@ -211,6 +211,202 @@ func TestReferenceModsDeployAndLockAcrossMachines(t *testing.T) {
 	}
 }
 
+func TestRemindmeMessagesWhoWaitsWhenTheWatchedAgentIsDone(t *testing.T) {
+	o := withMods(t)
+	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-12-10T10:00:00Z")}}
+	devbox := &fakeMachine{name: "devbox", agents: []pool.Agent{
+		agent("devbox", "cc-00000002", "/work/parser", "main", "", "2026-12-10T10:00:00Z"),
+		agent("devbox", "cc-00000003", "/work/docs", "main", "", "2026-12-10T10:00:00Z"),
+	}}
+	devbox.agents[0].Name = "parser"
+	laptop.agents[0].Name, devbox.agents[1].Name = "lead", "lead"
+	devbox.agents[1].Status = "working"
+	lc, dc := o.join(laptop), o.join(devbox)
+	waitFor(t, "both machines to report", func() bool { l, _ := lc.List(t.Context(), pool.Selector{}); return len(l) == 3 })
+	src, err := os.ReadFile(filepath.Join("..", "modsserver", "examples", "remindme.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deploy(t, lc, string(src)); err != nil {
+		t.Fatal(err)
+	}
+	// callAs calls the mod as one of the machine's agents, as its tool does.
+	callAs := func(c pool.Client, session string, input map[string]any) (string, error) {
+		var out struct {
+			Output json.RawMessage `json:"output"`
+		}
+		err := c.Post(t.Context(), "mods/remindme/call", map[string]any{"input": input, "agent": session}, &out)
+		return string(out.Output), err
+	}
+	sent := func(f *fakeMachine) []string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var out []string
+		for _, s := range f.sent {
+			out = append(out, s.ID+": "+s.Text)
+		}
+		return out
+	}
+
+	// An agent watches another by its session ID; it is the one notified, and the watched agent is told how to close it.
+	if out, err := callAs(lc, "cc-00000001", map[string]any{"to": "cc-00000002", "about": "the parser rewrite"}); err != nil ||
+		!strings.HasPrefix(out, `"r1: laptop/cc-00000001 is messaged when devbox/cc-00000002 is done with: the parser rewrite (until `) {
+		t.Fatalf("add = %s, %v", out, err)
+	}
+	if got := sent(devbox); len(got) != 1 || !strings.HasPrefix(got[0], "cc-00000002: laptop/cc-00000001 wants to know") || !strings.Contains(got[0], "cdrop remindme --done") {
+		t.Fatalf("the watched agent was told %q", got)
+	}
+	// From the CLI there is no agent to default to, so notify is needed.
+	if _, err := call(lc, "remindme", map[string]any{"to": "devbox/cc-00000003", "about": "the docs"}); err == nil || !strings.Contains(err.Error(), "notify") {
+		t.Fatalf("add from a machine without notify: %v", err)
+	}
+	if _, err := call(lc, "remindme", map[string]any{"to": "devbox/cc-00000003", "about": "the docs", "notify": "laptop/cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(lc, "remindme", map[string]any{"to": "cc-nope", "about": "x", "notify": "laptop/cc-00000001"}); err == nil || !strings.Contains(err.Error(), "no live agent cc-nope") {
+		t.Fatalf("add on an agent that is not there: %v", err)
+	}
+
+	// Done with no id closes only the reminders on the exact agent that calls it: a machine has none.
+	if _, err := call(dc, "remindme", map[string]any{"done": true}); err == nil || !strings.Contains(err.Error(), "no open reminders on devbox") {
+		t.Fatalf("done from a machine: %v", err)
+	}
+
+	// The list shows each watched agent's status, and filters by to or notify.
+	type row struct{ ID, To, Status, Notify, About, Did string }
+	rows := func(out json.RawMessage, err error) []row {
+		t.Helper()
+		var rs []row
+		if err != nil || json.Unmarshal(out, &rs) != nil {
+			t.Fatalf("rows = %s, %v", out, err)
+		}
+		return rs
+	}
+	if rs := rows(call(dc, "remindme", nil)); len(rs) != 2 || rs[0].Status != "idle" || rs[1].Status != "working" || rs[1].Notify != "laptop/cc-00000001" {
+		t.Fatalf("list = %+v", rs)
+	}
+	if rs := rows(call(dc, "remindme", map[string]any{"to": "cc-00000003"})); len(rs) != 1 || rs[0].ID != "r2" {
+		t.Fatalf("list on cc-00000003 = %+v", rs)
+	}
+	// A name filters the list the way it names an agent when adding.
+	if rs := rows(call(dc, "remindme", map[string]any{"to": "parser"})); len(rs) != 1 || rs[0].ID != "r1" {
+		t.Fatalf("list on parser = %+v", rs)
+	}
+	if _, err := call(dc, "remindme", map[string]any{"notify": "lead"}); err == nil || !strings.Contains(err.Error(), "lead could be") {
+		t.Fatalf("list on a name two agents have: %v", err)
+	}
+
+	// A nudge asks only the idle one to close its reminder.
+	if rs := rows(call(lc, "remindme", map[string]any{"nudge": true})); len(rs) != 2 || rs[0].Did != "asked it to close the reminder" || rs[1].Did != "nothing: it is not idle" {
+		t.Fatalf("nudge = %+v", rs)
+	}
+	if got := sent(devbox); len(got) != 3 || !strings.HasPrefix(got[2], "cc-00000002: laptop/cc-00000001 is still waiting") {
+		t.Fatalf("after the nudge devbox got %q", got)
+	}
+
+	// The watched agent says done with no id: whoever waits gets its note, and the reminder is gone.
+	if out, err := callAs(dc, "cc-00000002", map[string]any{"done": true, "note": "merged as #42"}); err != nil || out != `"r1: told laptop/cc-00000001"` {
+		t.Fatalf("done = %s, %v", out, err)
+	}
+	if got := sent(laptop); len(got) != 1 || got[0] != "cc-00000001: Reminder r1: devbox/cc-00000002 is done with: the parser rewrite. Note: merged as #42" {
+		t.Fatalf("laptop got %q", got)
+	}
+	if _, err := callAs(dc, "cc-00000002", map[string]any{"done": true}); err == nil || !strings.Contains(err.Error(), "no open reminders on devbox/cc-00000002") {
+		t.Fatalf("done twice: %v", err)
+	}
+
+	// Cancel drops one and messages no one.
+	if _, err := callAs(lc, "cc-00000001", map[string]any{"to": "cc-00000002", "about": "the benchmarks"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := call(lc, "remindme", map[string]any{"cancel": true, "id": "r3"}); err != nil || string(out) != `"cancelled r3"` {
+		t.Fatalf("cancel = %s, %v", out, err)
+	}
+	if _, err := call(lc, "remindme", map[string]any{"done": true, "id": "r3"}); err == nil || !strings.Contains(err.Error(), "no open reminder r3") {
+		t.Fatalf("done after cancel: %v", err)
+	}
+
+	// Without to, about is a note to yourself: no agent is messaged, it lists as self, and done just clears it.
+	if out, err := callAs(lc, "cc-00000001", map[string]any{"about": "rerun the benchmarks"}); err != nil || !strings.HasPrefix(out, `"r4: noted for laptop/cc-00000001 until `) || !strings.HasSuffix(out, `: rerun the benchmarks"`) {
+		t.Fatalf("note = %s, %v", out, err)
+	}
+	if _, err := call(lc, "remindme", map[string]any{"about": "x"}); err == nil || !strings.Contains(err.Error(), "say whose note it is") {
+		t.Fatalf("a note from a machine without notify: %v", err)
+	}
+	if rs := rows(call(lc, "remindme", map[string]any{"to": "self"})); len(rs) != 1 || rs[0].ID != "r4" || rs[0].To != "self" || rs[0].Status != "note" || rs[0].Notify != "laptop/cc-00000001" {
+		t.Fatalf("notes = %+v", rs)
+	}
+	if l, d := sent(laptop), sent(devbox); len(l) != 1 || len(d) != 4 {
+		t.Fatalf("a note messaged someone: laptop %q, devbox %q", l, d)
+	}
+	if _, err := call(lc, "remindme", map[string]any{"to": "devbox/cc-00000003", "about": "the tests", "notify": "devbox/cc-00000002"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// An agent that ends with a reminder open: a nudge closes it and tells whoever waited, and leaves notes alone.
+	devbox.mu.Lock()
+	devbox.agents = devbox.agents[:1]
+	devbox.mu.Unlock()
+	waitFor(t, "cc-00000003 to end", func() bool { l, _ := lc.List(t.Context(), pool.Selector{}); return len(l) == 2 })
+	if rs := rows(call(lc, "remindme", map[string]any{"nudge": true, "notify": "cc-00000001"})); len(rs) != 1 || rs[0].Status != "gone" || rs[0].Did != "closed and told laptop/cc-00000001" {
+		t.Fatalf("nudge on an ended agent = %+v", rs)
+	}
+	if got := sent(laptop); len(got) != 2 || got[1] != "cc-00000001: Reminder r2: devbox/cc-00000003 ended without saying it was done with: the docs." {
+		t.Fatalf("laptop got %q", got)
+	}
+	// Done on an agent that has ended still closes its reminders.
+	if out, err := call(lc, "remindme", map[string]any{"done": true, "to": "cc-00000003"}); err != nil || string(out) != `"r5: told devbox/cc-00000002"` {
+		t.Fatalf("done on an ended agent = %s, %v", out, err)
+	}
+	if got := sent(devbox); len(got) != 6 || got[5] != "cc-00000002: Reminder r5: devbox/cc-00000003 is done with: the tests (marked done by laptop)." {
+		t.Fatalf("devbox got %q", got)
+	}
+	if out, err := callAs(lc, "cc-00000001", map[string]any{"done": true, "id": "r4"}); err != nil || out != `"r4: done"` {
+		t.Fatalf("done with a note = %s, %v", out, err)
+	}
+	if got := sent(laptop); len(got) != 2 {
+		t.Fatalf("clearing a note messaged laptop: %q", got)
+	}
+	if out, _ := call(lc, "remindme", nil); string(out) != "[]" {
+		t.Fatalf("list at the end = %s", out)
+	}
+
+	// Each one expires by itself (7 days unless days or hours say otherwise), and goes at the next read or write.
+	for _, ttl := range []map[string]any{{"days": 31}, {"hours": 0}, {"days": 1, "hours": -48}} {
+		in := map[string]any{"about": "x"}
+		for k, v := range ttl {
+			in[k] = v
+		}
+		if _, err := callAs(lc, "cc-00000001", in); err == nil || !strings.Contains(err.Error(), "at most 30 days") {
+			t.Fatalf("add with %v: %v", ttl, err)
+		}
+	}
+	if _, err := call(lc, "remindme", map[string]any{"hours": 1}); err == nil || !strings.Contains(err.Error(), "go with about") {
+		t.Fatalf("hours on a list: %v", err)
+	}
+	if _, err := callAs(lc, "cc-00000001", map[string]any{"about": "this week"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callAs(lc, "cc-00000001", map[string]any{"about": "this second", "hours": 1.0 / 3600}); err != nil {
+		t.Fatal(err)
+	}
+	var week []struct{ About, Since, Expires string }
+	if out, err := call(lc, "remindme", nil); err != nil || json.Unmarshal(out, &week) != nil || len(week) != 2 {
+		t.Fatalf("before expiry = %s, %v", out, err)
+	}
+	since, _ := time.Parse(time.RFC3339, week[0].Since)
+	if expires, _ := time.Parse(time.RFC3339, week[0].Expires); expires.Sub(since) != 7*24*time.Hour {
+		t.Fatalf("default expiry = %+v", week[0])
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if rs := rows(call(lc, "remindme", nil)); len(rs) != 1 || rs[0].About != "this week" {
+		t.Fatalf("after the short one expired = %+v", rs)
+	}
+	if _, err := call(lc, "remindme", map[string]any{"done": true, "about": "x"}); err == nil || !strings.Contains(err.Error(), "pass one of") {
+		t.Fatalf("two actions at once: %v", err)
+	}
+}
+
 func TestAnyoneInTheOrgSeesTheModsAndOnlyAnOwnerChangesThem(t *testing.T) {
 	l := newLab(t)
 	type page struct {
