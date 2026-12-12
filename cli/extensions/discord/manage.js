@@ -128,11 +128,15 @@ export async function mountAccess(root, api, options = {}) {
       requests = g.requests || [];
     const bots = new Map([["server", "Server access"]]);
     const front = agents.find((a) => a.front && !a.personal);
-    if (front) bots.set("front", "Org default · " + front.name);
+    const usesDedicatedBot = (a) =>
+      view.bots?.some((b) => b.agent === a.agent) ||
+      a.sources?.some((s) => s.kind === "discord" && s.ready);
+    if (front && !usesDedicatedBot(front))
+      bots.set("front", "Org default · " + front.name);
     for (const a of agents) {
       const b = view.bots?.find((b) => b.agent === a.agent);
       if (b) bots.set(b.app, a.name + " · dedicated bot");
-      else if (!a.personal && a.people === "org")
+      else if (!a.personal && a.people === "org" && !usesDedicatedBot(a))
         bots.set("agent:" + a.agent, a.name + " · shared bot");
     }
     for (const p of grants)

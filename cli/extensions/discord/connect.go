@@ -233,7 +233,12 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 			if bot == nil || bot.app != app || !bot.current(b) {
 				return extension.Errorf("refused", "agent bot unavailable or personal owner not linked")
 			}
-			if b.Owner != "" && !slices.Contains(users, b.User) {
+			if b.Owner == "" {
+				machine, _, _ := strings.Cut(b.Agent, "/")
+				if err := e.checkOrgAudience(org, machine, "discord"); err != nil {
+					return err
+				}
+			} else if !slices.Contains(users, b.User) {
 				return extension.Errorf("bad_request", "include the linked owner in this grant")
 			}
 			if err := bot.checkChannels(ctx, guild, channels); err != nil {
