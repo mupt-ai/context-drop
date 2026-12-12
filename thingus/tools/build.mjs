@@ -12,35 +12,48 @@ for (const file of ["manage.js", "manage.css"]) {
     "dist/thingus/discord/" + file,
   );
 }
-await copyFile("landing.html", "dist/index.html");
-await copyFile("console.html", "dist/thingus/index.html");
+const landing = await readFile("landing.html", "utf8");
+let consolePage = await readFile("console.html", "utf8");
+function host(setting, path = false) {
+  if (!process.env[setting]) return "";
+  const url = new URL(process.env[setting]);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    (!path && url.pathname !== "/") ||
+    url.search ||
+    url.hash
+  ) {
+    throw Error(
+      "Set " +
+        setting +
+        " to an HTTPS " +
+        (path ? "page" : "origin") +
+        " without credentials, queries or fragments.",
+    );
+  }
+  return path
+    ? url.href.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+    : url.origin;
+}
+const desktop = host("THINGUS_DESKTOP_URL", true);
+if (desktop) {
+  consolePage = consolePage.replace(
+    "</head>",
+    () => '<meta name="thingus-desktop" content="' + desktop + '" /></head>',
+  );
+}
+const site = host("THINGUS_SITE_ORIGIN");
+if (site)
+  consolePage = consolePage.replace('href="../"', () => 'href="' + site + '/"');
+await writeFile("dist/thingus/index.html", consolePage);
 
 // An optional split host for the public site. Console requests themselves
 // always stay same-origin with the authenticated cdrop service.
-if (process.env.THINGUS_CONSOLE_ORIGIN) {
-  const target = new URL(process.env.THINGUS_CONSOLE_ORIGIN);
-  if (
-    target.protocol !== "https:" ||
-    target.username ||
-    target.password ||
-    target.pathname !== "/" ||
-    target.search ||
-    target.hash
-  )
-    throw Error(
-      "Set THINGUS_CONSOLE_ORIGIN to an HTTPS origin without a path.",
-    );
-  const landing = await readFile("landing.html", "utf8");
-  await writeFile(
-    "dist/index.html",
-    landing
-      .replaceAll(
-        'href="/thingus/" data-console',
-        'href="' + target.origin + '/thingus/" data-console',
-      )
-      .replaceAll(
-        'href="/thingus/#setup" data-console',
-        'href="' + target.origin + '/thingus/#setup" data-console',
-      ),
-  );
-}
+const consoleOrigin = host("THINGUS_CONSOLE_ORIGIN");
+const page = landing.replace(
+  /href="(\/thingus\/[^"]*)"\s+data-console/g,
+  (_, path) => 'href="' + consoleOrigin + path + '" data-console',
+);
+await writeFile("dist/index.html", page);
