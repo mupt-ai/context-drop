@@ -83,3 +83,34 @@ func TestKeyedStateAdoptsItsOwnExistingClaim(t *testing.T) {
 		t.Fatalf("claim retained: %v", err)
 	}
 }
+
+// Two orgs can disconnect and connect the same workspace at the same time.
+// Depending on the order, the new org gets the key or a conflict it can retry.
+func TestKeyedStateConcurrentReleaseAndClaim(t *testing.T) {
+	s := testStore(t)
+	change := func(org, key string) error {
+		var v keyedInstall
+		return s.UpdateExtension(t.Context(), "example", org, &v, func() error {
+			v.Workspace = key
+			return nil
+		})
+	}
+	if err := change("first", "one"); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() { released <- change("first", "") }()
+	err := change("second", "one")
+	if releaseErr := <-released; releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if errors.Is(err, extension.ErrTaken) {
+		err = change("second", "one")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner, ok, err := s.KeyOwner("example", "one"); err != nil || !ok || owner != "second" {
+		t.Fatalf("owner: %q, %v", owner, err)
+	}
+}

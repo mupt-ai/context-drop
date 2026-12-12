@@ -403,18 +403,19 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 // back both the key change and the extension state.
 func changeExtensionKey(tx *db.Tx, name, org, old, next string) error {
 	if next != "" {
-		// As in ClaimKey, accept a pre-existing claim by this org. Lock the
-		// owner until commit without rewriting an unchanged row.
-		if _, err := tx.Exec(`INSERT INTO extension_keys VALUES (?, ?, ?)
-			ON CONFLICT (name, key) DO NOTHING`, name, next, org); err != nil {
-			return err
-		}
-		var owner string
-		if err := tx.QueryRow(`SELECT org FROM extension_keys WHERE name = ? AND key = ?`+tx.ForUpdate(), name, next).Scan(&owner); err != nil {
-			return err
-		}
-		if owner != org {
+		// Lock and confirm ownership in one statement. The WHERE clause
+		// prevents taking another org's key. RETURNING also confirms a
+		// pre-existing claim by this org without relying on affected counts.
+		var claimed string
+		err := tx.QueryRow(`INSERT INTO extension_keys VALUES (?, ?, ?)
+			ON CONFLICT (name, key) DO UPDATE SET org = excluded.org
+			WHERE extension_keys.org = excluded.org
+			RETURNING org`, name, next, org).Scan(&claimed)
+		if db.NoRows(err) {
 			return extension.ErrTaken
+		}
+		if err != nil {
+			return err
 		}
 	}
 	if old != "" {
