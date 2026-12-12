@@ -15,11 +15,18 @@ import {
   identify,
   task,
 } from "./ui.js";
-import { client, inviteURL, explain, routeParts } from "./model.js";
+import {
+  client,
+  inviteURL,
+  explain,
+  nativeAgent,
+  routeParts,
+} from "./model.js";
 import { sample } from "./sample.js";
-import { mountAccess } from "./discord/manage.js";
+import { mountAccess, loadPlaces, serverLabel } from "./discord/manage.js";
 import { agents, create, detail, computers } from "./agents.js";
 const $ = (selector) => document.querySelector(selector);
+const site = $(".shell .brand").getAttribute("href");
 const query = new URLSearchParams(location.search);
 const demo = query.get("demo") === "1";
 const mock = demo ? sample() : null;
@@ -50,7 +57,7 @@ function icon(key) {
   return svg;
 }
 function gate(...children) {
-  $("#gate").replaceChildren(link("../", "Thingus", "brand"), ...children);
+  $("#gate").replaceChildren(link(site, "Thingus", "brand"), ...children);
 }
 async function start() {
   const me = await api("me");
@@ -133,7 +140,7 @@ async function start() {
       ),
   );
   if (demo)
-    $("#actions").append(link("./", "Sample workspace · Exit", "sample"));
+    $("#actions").append(link(site, "Sample workspace · Exit", "sample"));
   else
     $("#actions").append(
       task(
@@ -178,7 +185,8 @@ async function start() {
         catalog,
         owner,
         demo,
-        native: "/?org=" + encodeURIComponent(org.id) + "#agents",
+        native: (agent) => nativeAgent(org.id, agent),
+        join: demo ? null : "/?org=" + encodeURIComponent(org.id) + "#machines",
         refresh: () => {
           if (root.isConnected) render();
         },
@@ -225,20 +233,15 @@ async function start() {
           await mountAccess(manager, call, {
             server: id,
             bot: decodeURIComponent(bot || ""),
+            onSelection(server, target) {
+              if (root.isConnected)
+                history.replaceState(
+                  null,
+                  "",
+                  "#access/" + server + "/" + encodeURIComponent(target),
+                );
+            },
           });
-          if (
-            (id &&
-              manager.querySelector('[aria-label="Discord server"]')?.value !==
-                id) ||
-            (bot &&
-              manager.querySelector('[aria-label="Access for"]')?.value !==
-                decodeURIComponent(bot))
-          ) {
-            manager.replaceChildren(
-              notice("That server or assignment is no longer available."),
-              link("#access", "Choose another server →"),
-            );
-          }
           root.append(link("#check", "Test a mention →"));
           return;
         default:
@@ -325,13 +328,16 @@ async function overview(ctx, org) {
         connect(ctx),
       );
     for (const g of servers) {
-      const routes = div("routes", link("#access/" + g.id, g.name + "  ↗"));
+      const routes = div(
+        "routes",
+        link("#access/" + g.id, serverLabel(g) + "  ↗"),
+      );
       panel.append(routes);
       if (!g.grants?.length) {
         routes.append(p("No agent assigned yet."));
         continue;
       }
-      const known = await places(ctx.api, g.id);
+      const { names: known } = await loadPlaces(ctx.api, g.id);
       if (!root.isConnected) return;
       for (const t of g.grants) {
         const a = catalog.agents.find((a) => a.agent === t.agent);
@@ -453,18 +459,6 @@ async function setup(ctx) {
     link("#machines", "Manage computers →"),
   );
 }
-async function places(api, id) {
-  const base = "discord/servers/" + encodeURIComponent(id) + "/places";
-  const results = await Promise.allSettled([
-    api(base),
-    api(base + "?threads=1"),
-  ]);
-  return new Map(
-    results
-      .flatMap((r) => (r.status === "fulfilled" ? r.value || [] : []))
-      .map((c) => [c.id, (c.type === 11 ? "Thread · " : "#") + c.name]),
-  );
-}
 async function check(ctx) {
   const { root, catalog, api } = ctx;
   const view = await api("discord/access");
@@ -478,13 +472,13 @@ async function check(ctx) {
     root.append(link("#access", "Connect a server first →"));
     return;
   }
-  const server = pick(view.servers.map((g) => [g.id, g.name]));
+  const server = pick(view.servers.map((g) => [g.id, serverLabel(g)]));
   const form = div("form");
   root.append(label("Server", server), form);
   async function draw() {
     const g = view.servers.find((g) => g.id === server.value);
     form.replaceChildren(p("Finding channels…"));
-    const known = await places(api, g.id);
+    const { names: known } = await loadPlaces(api, g.id);
     if (g.id !== server.value) return;
     const allowed = new Set([...(g.channels || []), ...known.keys()]);
     const bot = pick([

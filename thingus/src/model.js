@@ -105,13 +105,15 @@ export function explain(view, catalog, guild, channel, user, bot) {
   const bound = view.bots?.find((b) => b.agent === a.agent);
   if ((bound && bound.app !== bot) || (bot !== view.app && !bound))
     return "Bot assignment changed. Review access.";
+  if (a.channels?.some((ch) => ch === "*" || ch === "all"))
+    return "Choose explicit channels in Context Drop first";
   if (bound?.personal)
     return bound.linked
       ? "Only the verified owner may use this bot"
       : "Discord account link required";
+  if (!bound && a.sources?.some((s) => s.kind === "discord" && s.ready))
+    return "Bind the dedicated Discord bot first";
   if (a.people !== "org") return "This agent only accepts its owner";
-  if (a.channels?.includes("*"))
-    return "Choose explicit channels in Context Drop first";
   return "Assigned to " + a.name;
 }
 
@@ -156,7 +158,10 @@ export function grantLinks(view, agent, dedicated) {
   const binding = view.bots?.find((b) => b.agent === agent.agent);
   if (
     dedicated !== !!binding ||
-    (!binding && (agent.personal || agent.people !== "org"))
+    (!binding &&
+      (agent.personal ||
+        agent.people !== "org" ||
+        agent.sources?.some((s) => s.kind === "discord" && s.ready)))
   )
     return [];
   const target = binding?.app || "agent:" + agent.agent;
@@ -171,6 +176,47 @@ export function grantLinks(view, agent, dedicated) {
 export function routeParts(hash) {
   const [page, id, ...target] = (hash.slice(1) || "home").split("/");
   return { page, id, bot: target.join("/") };
+}
+
+// An explicit stale agent link must never open another agent's editable form.
+export function selectedAgent(agents, id) {
+  if (!id) return agents[0];
+  const name = decodeURIComponent(id);
+  return agents.find((a) => a.name === name);
+}
+
+export function nativeAgent(org, agent) {
+  const base = "/?org=" + encodeURIComponent(org) + "#persistent";
+  return agent
+    ? base + "/" + encodeURIComponent(agent.name) + "/permissions"
+    : base;
+}
+
+export function discordPosting(catalog, agent) {
+  const name = "message_discord";
+  const source = agent.sources?.find((s) => s.kind === "discord");
+  const tool = catalog.extension_tools?.find((t) => t.name === name);
+  if (source?.connected === false || tool?.connected === false)
+    return "disconnected";
+  if (agent.tools?.includes(name)) return "enabled";
+  if (catalog.tools?.includes(name) && agent.denied?.includes(name))
+    return "disabled";
+  return "unavailable";
+}
+
+export function messagePolicy(machine, agent, userID) {
+  if (!machine?.accept) return "Message policy unavailable";
+  if (machine.accept === "mine" && agent.personal && !agent.can_edit)
+    return "Only the computer owner’s machines and personal agents can send work";
+  if (blockedComputer(machine, agent.personal, userID))
+    return "This computer blocks messages and questions from this agent";
+  if (agent.people === "owner") {
+    if (!agent.can_edit || !machine.added_by_id || !userID)
+      return "Only computers added by the agent’s owner can send a reply";
+    if (machine.added_by_id !== userID)
+      return "Work can be sent, but this computer cannot reply to an owner-only agent. Choose a team agent for collaboration.";
+  }
+  return "";
 }
 
 export function blockedComputer(machine, personal, userID) {

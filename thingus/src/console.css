@@ -502,7 +502,11 @@ details[open] summary {
   background: var(--panel);
   padding: 18px 22px;
 }
-.guide[open] summary {
+.guide > .cols,
+.guide > .form {
+  margin-top: 18px;
+}
+.guide[open] > summary {
   margin-bottom: 0;
 }
 .guide summary {
@@ -525,4 +529,30 @@ details[open] summary {
 .form:empty,
 .sessions:empty {
   display: none;
+}
+.guide .setup-list {
+  padding-left: 1.45rem;
+  margin: 0;
+  display: grid;
+  gap: 0.9rem;
+  line-height: 1.55;
+  max-width: 68ch;
+}
+.setup-list li {
+  padding-left: 0.4rem;
+}
+.setup-list li::marker {
+  color: var(--mint);
+  font-weight: 600;
+}
+.setup-list .button {
+  background: none;
+  padding: 0;
+  color: var(--mint);
+  display: inline;
+  border: 0;
+}
+.guide details {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
 }

@@ -19,6 +19,9 @@ import {
 import {
   agentSettings,
   blockedComputer,
+  discordPosting,
+  messagePolicy,
+  selectedAgent,
   grantLinks,
   inviteURL,
   machineLabel,
@@ -28,8 +31,8 @@ const roles = {
   message_discord: "Post in approved Discord channels",
   list_machines: "List computers",
   list_agents: "Find running sessions",
-  ask_agent: "Ask about a session’s history",
-  message_agent: "Send work to sessions",
+  ask_agent: "Ask a read-only copy about the session and its files",
+  message_agent: "Send work to sessions and other persistent agents",
   read_agent: "Read session transcripts",
   start_agent: "Start sessions in approved folders",
 };
@@ -63,7 +66,7 @@ function agents({ catalog, root }) {
   if (!catalog.agents.length)
     root.append(p("No agents in this workspace yet."));
 }
-async function create({ catalog, api, root, native, userID }) {
+async function create({ catalog, api, root, native, userID, demo }) {
   root.append(
     h(
       "New agent",
@@ -79,7 +82,7 @@ async function create({ catalog, api, root, native, userID }) {
       p(
         "The server doesn’t supply both a model and a hosted computer. Choose your own provider in Context Drop, then return here.",
       ),
-      external(native, "Configure an agent"),
+      external(native(), "Configure an agent"),
     );
     return;
   }
@@ -122,12 +125,13 @@ async function create({ catalog, api, root, native, userID }) {
     preview.replaceChildren();
     if (!match) return;
     preview.append(sessionList(match, state));
-    if (blockedComputer(match, audience.value === "owner", userID))
-      preview.append(
-        notice(
-          "This machine’s message policy blocks this agent. Choose another computer or ask its owner.",
-        ),
-      );
+    const personal = audience.value === "owner";
+    const warning = messagePolicy(
+      match,
+      { personal, people: personal ? "owner" : "org", can_edit: true },
+      userID,
+    );
+    if (warning) preview.append(notice(warning));
   }
   machine.onchange = showComputer;
   audience.addEventListener("change", showComputer);
@@ -186,7 +190,12 @@ async function create({ catalog, api, root, native, userID }) {
       link("#machines", "Connect a computer →"),
     );
   };
+  // The host creates an app on each ready messaging source, even when
+  // the new agent won't have permission to post there.
+  const provision = el("input", { type: "checkbox", required: true });
   const action = task("Create agent", async () => {
+    if (!demo && !provision.reportValidity())
+      throw Error("Review app creation before continuing.");
     if (!name.reportValidity() || !name.value.trim())
       throw Error("Give your agent a name.");
     if (
@@ -225,6 +234,21 @@ async function create({ catalog, api, root, native, userID }) {
     label("How will it work?", mode),
     scope,
     label("Instructions", prompt),
+    !demo &&
+      section(
+        "Before you create",
+        p(
+          "Context Drop may also create or install a bot on other services set up for automatic app creation, including Slack. Disabling a tool does not prevent this.",
+        ),
+        el(
+          "label",
+          { class: "listing" },
+          provision,
+          "I agree to create this agent and any automatic bot apps.",
+        ),
+        catalog.agents.length > 0 &&
+          link("#agents", "Use an existing agent instead →"),
+      ),
     action,
     link("#agents", "Cancel"),
   );
@@ -250,16 +274,20 @@ async function detail(ctx, name) {
   if (a.failed) root.append(notice(a.failed));
   const source = a.sources?.find((s) => s.kind === "discord");
   const app = source?.apps?.[0];
-  const enabled = a.tools?.includes("message_discord");
+  const posting = discordPosting(catalog, a);
   const discord = section(
     "Discord",
     p(
-      enabled
-        ? "Posting enabled. Server and agent access still apply."
-        : "Posting is off. This agent can’t answer in Discord.",
+      {
+        enabled: "Posting enabled. Server and agent access still apply.",
+        disconnected: "Connect a Discord server before enabling this agent.",
+        disabled: "Posting is off. This agent can’t answer in Discord.",
+        unavailable:
+          "Discord posting is unavailable. Check the extension with your server operator.",
+      }[posting],
     ),
   );
-  if (!enabled && a.can_edit && catalog.tools?.includes("message_discord"))
+  if (posting === "disabled" && a.can_edit)
     discord.append(
       task("Enable Discord", async () => {
         await api(path, { allow: ["message_discord"] }, "PUT");
@@ -283,6 +311,10 @@ async function detail(ctx, name) {
             ? "Verify Discord account"
             : "Install bot",
         ),
+        p(
+          "Return to this tab and refresh after Discord opens. If the link is still pending, check that you approved the right account and try again.",
+        ),
+        button("Refresh status", refresh),
       );
     }
   } else if (source?.ready && a.can_edit) {
@@ -312,7 +344,7 @@ async function detail(ctx, name) {
       ),
     );
   else discord.append(p("Uses the workspace’s shared bot."));
-  if (owner && (!a.personal || app)) {
+  if (owner && (!a.personal || app) && !source?.ready) {
     const view = await api("discord/access").catch(() => null);
     if (!view)
       discord.append(
@@ -395,7 +427,8 @@ async function detail(ctx, name) {
       ),
     ),
   );
-  if (!demo) root.append(external(native, "Advanced settings in Context Drop"));
+  if (!demo)
+    root.append(external(native(a), "Advanced settings in Context Drop"));
 }
 async function computers(ctx, id) {
   const { root, catalog, api, demo, native } = ctx;
@@ -406,23 +439,30 @@ async function computers(ctx, id) {
     ),
   );
   if (!catalog.agents.length) {
-    root.append(guide(null, true), link("#new", "Create an agent →"));
+    root.append(guide(null, true, ctx.join), link("#new", "Create an agent →"));
     return;
   }
-  const select = pick(catalog.agents.map((a) => [a.name, a.name]));
-  if (id && catalog.agents.some((a) => a.name === decodeURIComponent(id)))
-    select.value = decodeURIComponent(id);
+  const a = selectedAgent(catalog.agents, id);
+  if (!a) {
+    root.append(
+      notice("That agent is no longer available."),
+      link("#machines", "Choose another agent →"),
+    );
+    return;
+  }
+  const select = pick(catalog.agents.map((item) => [item.name, item.name]));
+  select.value = a.name;
   select.onchange = () =>
     (location.hash = "machines/" + encodeURIComponent(select.value));
   root.append(label("Agent", select));
-  const a = catalog.agents.find((a) => a.name === select.value);
   const path = addr(a);
   const [found, state] = await Promise.all([
     api(path + "/machines"),
     api("state").catch(() => null),
   ]);
   const machines = found || [];
-  root.append(guide(a, !machines.length));
+  const policies = new Map(state?.machines?.map((m) => [m.name, m]));
+  root.append(guide(a, !machines.length, ctx.join));
 
   const tools = Object.entries(roles).filter(
     ([key]) => key !== "message_discord" && catalog.tools?.includes(key),
@@ -479,7 +519,11 @@ async function computers(ctx, id) {
           "text",
           el("strong", {}, m.name),
           p(
-            [m.online ? "Online" : "Offline", m.added_by]
+            [
+              m.online ? "Online" : "Offline",
+              m.added_by,
+              messagePolicy(policies.get(m.name), a, ctx.userID),
+            ]
               .filter(Boolean)
               .join(" · "),
           ),
@@ -500,9 +544,9 @@ async function computers(ctx, id) {
   if (machines.length)
     root.append(
       section(
-        "Shared on these computers",
+        "Shared main sessions",
         p(
-          "These sessions are listed in your workspace. Access depends on the selected computers, tools and each owner’s message policy. To check a render now, send work. Asking about session history only reports what was recorded.",
+          "These sessions are listed in your workspace. Access depends on the selected computers, tools and each owner’s message policy. To check a render now, send work. A read-only question uses a copy that can also inspect local files on supported tools.",
         ),
         ...machines
           .filter((m) => m.online)
@@ -521,7 +565,7 @@ async function computers(ctx, id) {
   if (a.can_edit)
     features.append(
       p(
-        "Saving with any session tools on limits this agent to the checked computers. Other tools stay unchanged.",
+        "The checked computers limit access to local sessions. Sending work also lets this agent message other persistent agents in the workspace. Their own access rules apply.",
       ),
       task("Save computer access", async () => {
         const changes = scopeChanges(
@@ -552,6 +596,6 @@ async function computers(ctx, id) {
         "Additional tools remain enabled in Context Drop · " + other.join(", "),
       ),
     );
-  if (!demo) root.append(external(native, "All tools in Context Drop"));
+  if (!demo) root.append(external(native(a), "All tools in Context Drop"));
 }
 export { agents, create, detail, computers };

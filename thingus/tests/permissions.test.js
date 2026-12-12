@@ -11,6 +11,10 @@ import {
   routeParts,
   grantLinks,
   visibleSessions,
+  discordPosting,
+  selectedAgent,
+  nativeAgent,
+  messagePolicy,
 } from "../src/model.js";
 import { sample } from "../src/sample.js";
 
@@ -290,4 +294,85 @@ test("access links keep the full bot identity including slash-delimited session 
     assert.equal(id, "22");
     assert.equal(decodeURIComponent(bot), "agent:agent-editor/pi-55");
   }
+});
+
+test("a stale machine link cannot open an unrelated agent for editing", () => {
+  const agents = [{ name: "artist" }, { name: "studio team" }];
+  assert.equal(selectedAgent(agents), agents[0]);
+  assert.equal(selectedAgent(agents, "studio%20team"), agents[1]);
+  assert.equal(selectedAgent(agents, "removed"), undefined);
+  assert.equal(nativeAgent("demo lab"), "/?org=demo%20lab#persistent");
+  assert.equal(
+    nativeAgent("demo lab", agents[1]),
+    "/?org=demo%20lab#persistent/studio%20team/permissions",
+  );
+});
+
+test("the route preview recognizes both stored and displayed wildcard channels", async () => {
+  const api = sample(),
+    view = await api("discord/access"),
+    catalog = await api("agents");
+  for (const ch of ["all", "*"]) {
+    catalog.agents[0].channels = [ch];
+    assert.match(
+      explain(view, catalog, "12", "21", "14401", "11"),
+      /explicit channels/,
+    );
+  }
+});
+
+test("distinguish disconnected extension, missing tool and denied access", () => {
+  const name = "message_discord",
+    catalog = { tools: [name] },
+    agent = { denied: [name] };
+  assert.equal(discordPosting(catalog, agent), "disabled");
+  assert.equal(discordPosting(catalog, {}), "unavailable");
+  assert.equal(discordPosting(catalog, { ...agent, tools: [name] }), "enabled");
+  assert.equal(
+    discordPosting(
+      { ...catalog, extension_tools: [{ name, connected: false }] },
+      agent,
+    ),
+    "disconnected",
+  );
+  assert.equal(
+    discordPosting(catalog, {
+      ...agent,
+      sources: [{ kind: "discord", connected: false }],
+    }),
+    "disconnected",
+  );
+});
+
+test("show direction of communication independently of start and read access", () => {
+  const privateAgent = { personal: true, people: "owner", can_edit: true };
+  const team = { personal: false, people: "org", can_edit: true };
+  const m = { accept: "org", added_by_id: "maya" };
+  assert.equal(messagePolicy(m, team, "ben"), "");
+  assert.match(messagePolicy(m, privateAgent, "ben"), /cannot reply/);
+  assert.equal(messagePolicy(m, privateAgent, "maya"), "");
+  assert.match(messagePolicy({ ...m, accept: "mine" }, team, "maya"), /blocks/);
+  assert.match(
+    messagePolicy({ ...m, accept: "none" }, privateAgent, "maya"),
+    /blocks/,
+  );
+  assert.match(
+    messagePolicy(
+      { ...m, accept: "mine" },
+      { ...privateAgent, can_edit: false },
+      "ben",
+    ),
+    /Only the computer/,
+  );
+  assert.match(messagePolicy(undefined, team, "ben"), /unavailable/);
+});
+
+test("a configured but unbound dedicated app never suggests a shared agent", async () => {
+  const api = sample(),
+    view = await api("discord/access"),
+    catalog = await api("agents");
+  const agent = catalog.agents[0];
+  agent.sources = [{ kind: "discord", ready: true }];
+  assert.deepEqual(grantLinks(view, agent, false), []);
+  assert.match(explain(view, catalog, "12", "21", "14401", "11"), /Bind/);
 });

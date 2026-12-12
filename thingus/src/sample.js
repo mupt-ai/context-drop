@@ -18,6 +18,8 @@ export function sample() {
       name: "edit-pc",
       online: true,
       added_by: "Maya",
+      added_by_id: "maya",
+      accept: "org",
       lets: true,
       folders: ["/studio/Production/Cuts"],
     },
@@ -25,6 +27,8 @@ export function sample() {
       name: "studio-mac",
       online: true,
       added_by: "Ben",
+      added_by_id: "ben",
+      accept: "org",
       lets: false,
       folders: [],
     },
@@ -57,6 +61,7 @@ export function sample() {
     { id: "22", name: "builds", type: 0 },
     { id: "23", name: "production", type: 0 },
     { id: "24", name: "Intro · cut 07", type: 11 },
+    { id: "25", name: "general", type: 0 },
   ];
   const grant = (a, c) => ({
     bot: "agent:" + a.agent,
@@ -72,7 +77,7 @@ export function sample() {
     users: people,
     channels: ["21", "22"],
     grants: [grant(agents[0], "21"), grant(agents[1], "22")],
-    requests: [{ name: "Maya", id: "14403" }],
+    requests: [{ name: "Sam", id: "14403" }],
   };
   let nextServer = 100;
   const view = { app: "11", servers: [server], bots: [] };
@@ -145,7 +150,7 @@ export function sample() {
       };
     if (path === "me")
       return {
-        user: { name: "Ben" },
+        user: { name: "Ben", id: "ben" },
         orgs: [{ name: "Hilltop Studio", role: "owner", id: "studio" }],
       };
     if (path === "discord/access") return structuredClone(view);

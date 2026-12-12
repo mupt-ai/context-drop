@@ -1,4 +1,4 @@
-import { el, div, link, external, p, section, pick, label } from "./ui.js";
+import { el, div, link, external, p, pick, label } from "./ui.js";
 import { visibleSessions } from "./model.js";
 
 export function sessionList(machine, state) {
@@ -10,12 +10,12 @@ export function sessionList(machine, state) {
   return div(
     "sessions",
     sessions.map((s) =>
-      p([s.kind, s.name || s.id, s.status, s.cwd].filter(Boolean).join(" · ")),
+      p([s.kind, s.name, s.id, s.status, s.cwd].filter(Boolean).join(" · ")),
     ),
   );
 }
 
-export function guide(agent, expanded) {
+export function guide(agent, expanded, join) {
   const platform = pick([
     ["mac", "Mac"],
     ["windows", "Windows"],
@@ -51,97 +51,132 @@ export function guide(agent, expanded) {
       );
       return;
     }
-    if (win) {
-      body.append(
-        p(
-          "Hosted agents work in the browser. The cdrop installer currently supports macOS and Linux. This page cannot register a native Windows desktop app.",
+    const target = document.querySelector(
+      'meta[name="thingus-desktop"]',
+    )?.content;
+    const steps = el("ol", { class: "setup-list" });
+    const step = (...parts) => steps.append(el("li", {}, ...parts));
+    body.append(
+      el("h3", {}, "On the computer with the project"),
+      target
+        ? external(target, "Get Thingus Desktop")
+        : p(
+            "Thingus Desktop is in preview. Use the build provided by your workspace owner or follow the manual steps below.",
+          ),
+      steps,
+    );
+    if (win)
+      step(
+        "Open Thingus Desktop for Windows. Enter the Linux username you use in ",
+        external(
+          "https://learn.microsoft.com/windows/wsl/install",
+          "Ubuntu in WSL",
         ),
+        ". Only sessions running in that environment can appear here.",
       );
-      if (desktop)
-        body.append(
+    else
+      step(
+        "Open Thingus Desktop. Use it on the computer where you want the agent to work.",
+      );
+    step(
+      "Connect this computer. Confirm the workspace and who can send work. For a team agent, that means everyone in the workspace. Approve the code if asked.",
+    );
+    step(
+      "In Apps, optionally connect your coding tool. This changes tool permissions for the whole app. Restart the tool after setup.",
+    );
+    if (access.value !== "launch") {
+      if (platform.value === "mac" && desktop)
+        step(
           code
-            ? p(
-                "Claude Code can run inside a WSL 2 distribution. Whether cdrop can discover and message that desktop session in the same distribution still needs verification.",
-              )
-            : p(
-                "A Windows Codex session may be running outside Linux. A cdrop installation inside WSL does not automatically connect it.",
-              ),
+            ? "In Claude Desktop, choose Code, open a local project and send your first message. Leave the session running."
+            : "Open a local project in Codex desktop and send a first message. Keep the thread open.",
+        );
+      else
+        step(
+          win && desktop
+            ? "Use a coding session in that same Ubuntu account. Opening the Windows app alone does not give it access. Send a first message and check Sessions before relying on it."
+            : "Start Claude Code, Codex or Antigravity in the project. Sign in to the tool if prompted and send a first message.",
+        );
+      if (access.value === "one")
+        step(
+          "Refresh Sessions. Check the app, folder and ID. Choose Share session. Related forks or subagents can follow. Choose Stop sharing to remove an individual share.",
+        );
+      else
+        step(
+          "Open Folders and choose a dedicated project folder. This shares every current and future session in it and its subfolders. Remove rule leaves individual shares in place.",
         );
       body.append(
         p(
-          "For a project on a supported host, open this guide there. For a hosted workflow, make the render status available through an approved service.",
+          "Everyone in the workspace can list and read shared sessions. Your computer’s message policy separately controls who can send work or ask questions.",
         ),
       );
-      return;
-    }
-    if (platform.value === "linux" && desktop) {
-      body.append(
-        p(
-          "This guide covers desktop sessions on Mac. For Linux, choose the terminal option and run a supported coding session in the project folder.",
-        ),
-      );
-      return;
-    }
-    body.append(
-      p(
-        "The computer owner installs cdrop and joins this workspace once. Review what setup will change, including which messages the machine accepts. These are local steps. Nothing here changes the computer.",
-      ),
-      external("https://docs.contextdrop.dev/quickstart", "Installation guide"),
-      p(
-        desktop
-          ? code
-            ? "In Claude Desktop, choose Code, open the project locally and send your first message. Leave the session running."
-            : "Open a local project in Codex desktop and send a first message. Leave the thread open."
-          : "Start Claude Code, Codex or Antigravity (agy) in the project folder. Sign in through the tool if prompted.",
-      ),
-    );
-    if (access.value === "one")
-      body.append(
-        p(
-          "In Terminal, run the command below. Check only the intended session in the picker and save. Your workspace can reach shared sessions subject to machine policy. Related subagents and forks can follow the shared session.",
-        ),
-        el("pre", {}, "cdrop share"),
-        p(
-          "To stop sharing, open the picker again and uncheck that session. Check any related sessions separately.",
-        ),
-      );
-    if (access.value === "folder")
-      body.append(
-        p(
-          "This shares all current and future sessions in this folder and its subfolders with the workspace. Choose a dedicated project directory. In Terminal there, run",
-        ),
-        el("pre", {}, "cdrop share ."),
-        p(
-          "To remove that folder rule, run cdrop unshare . in the same directory. Check individually shared sessions too.",
-        ),
-      );
-    if (access.value === "launch") {
+    } else {
       if (!agent) {
         body.append(link("#new", "Create the agent first →"));
         return;
       }
+      step(
+        "Return to this page. Refresh, select the computer, enable Start sessions and save.",
+      );
+      step(
+        "In Thingus Desktop → Start access, choose ",
+        el("strong", {}, agent.name),
+        " and Set start folder. This replaces its named start folders and includes subfolders. Remove grant clears that named rule. Review broader rules here too.",
+      );
       body.append(
         p(
-          "In Terminal inside the project directory, grant this agent local start permission here and in subfolders. This changes where it can launch work. It does not confine a coding tool’s filesystem access.",
+          "New sessions can run as you and access files outside that folder. The grant covers stops if the stop tool is enabled. On a signed-in server you must also approve starts requested by others or by unlinked Discord users.",
         ),
-        el("pre", {}, "cdrop agent start-here " + agent.name + " ."),
-        p(
-          "Also enable Start sessions below. The local grant covers stops too, if that tool is enabled in Context Drop. To revoke the local grant, run",
-        ),
-        el("pre", {}, "cdrop agent start-here " + agent.name + " --off"),
       );
       if (code)
         body.append(
           p(
-            "Claude Desktop needs a person to send the first message. Keep a session open or use a supported terminal launcher for unattended work.",
+            "Claude Desktop needs a person to submit a first message. For unattended starts, use a supported terminal launcher.",
           ),
         );
     }
-    body.append(
-      p(
-        "Return here and refresh. Check the computer, session tools and approved start folders before saving.",
-      ),
+    step(
+      "Refresh Computers in this console and check the session, allowed tools and any start folders.",
     );
+    const manual = el(
+      "details",
+      {},
+      el("summary", {}, "Manual setup with cdrop"),
+    );
+    manual.append(
+      p(
+        win
+          ? "Follow these steps inside the same Ubuntu distribution."
+          : "Run these steps on the computer with the project.",
+      ),
+      join
+        ? external(join, "Get setup instructions for this workspace")
+        : external(
+            "https://docs.contextdrop.dev/quickstart",
+            "Installation guide",
+          ),
+    );
+    if (access.value === "one")
+      manual.append(
+        p("Pick the session and save. Open the picker again to uncheck it."),
+        el("pre", {}, "cdrop share"),
+      );
+    if (access.value === "folder")
+      manual.append(
+        p(
+          "Run in the project folder. To remove this rule later, run cdrop unshare . there.",
+        ),
+        el("pre", {}, "cdrop share ."),
+      );
+    if (access.value === "launch")
+      manual.append(
+        p(
+          "After enabling starts, run the first command in the project folder. The second removes this named grant.",
+        ),
+        el("pre", {}, "cdrop agent start-here " + agent.name + " . --no-args"),
+        el("pre", {}, "cdrop agent start-here " + agent.name + " --off"),
+      );
+    body.append(manual);
   }
   platform.onchange = workflow.onchange = access.onchange = draw;
   draw();
