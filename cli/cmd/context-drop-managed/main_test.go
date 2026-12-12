@@ -9,7 +9,7 @@ import (
 
 func TestManagedServerCompilesFirstPartyExtensions(t *testing.T) {
 	got := extension.Registered()
-	for _, want := range []string{"github", "linear", "slack"} {
+	for _, want := range []string{"discord", "github", "linear", "slack"} {
 		if !slices.ContainsFunc(got, func(d extension.Driver) bool { return d.Name == want }) {
 			t.Fatalf("managed server registered extensions = %v, missing %q", got, want)
 		}

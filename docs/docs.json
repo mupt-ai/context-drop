@@ -22,7 +22,7 @@
     "groups": [
       { "group": "Get Started", "pages": ["index", "quickstart"] },
       { "group": "Reference", "pages": ["cli", "mods"] },
-      { "group": "People", "pages": ["extensions", "slack", "linear", "github"] },
+      { "group": "People", "pages": ["extensions", "discord", "slack", "linear", "github"] },
       { "group": "Persistent agents", "pages": ["persistent-agents", "agent-api"] },
       { "group": "Self-Hosting", "pages": ["server"] }
     ]

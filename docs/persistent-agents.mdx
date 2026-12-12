@@ -97,6 +97,7 @@ Nobody sees what a persistent agent writes outside a tool call. It speaks by cal
 
 | Tool | What it does |
 | --- | --- |
+| `message_discord(to, text)` | Posts in an approved [Discord](/discord) channel or replies to a message. Enable it with `--allow message_discord`. |
 | `message_slack(to, text, thread)` | Posts as the org's Slack app (provided by the Slack [extension](/extensions)): a channel ID, a user ID or `@person` for a DM, or `#channel` |
 | `read_slack(channel, thread, limit)` | Reads a channel, a DM, or a thread (provided by the Slack [extension](/extensions)) |
 | `list_agents`, `read_agent`, `ask_agent`, `agent_messages` | The agents on its machines, their transcripts, and what agents told each other |
