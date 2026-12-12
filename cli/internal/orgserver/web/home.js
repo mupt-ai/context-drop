@@ -360,6 +360,8 @@ for (const button of document.querySelectorAll(".command")) {
 
   const pick = (name) => { auto = false; show(name); };
   for (const tab of tabs) tab.addEventListener("click", () => pick(tab.dataset.mux));
+  // Focus on a tab holds the scene too: moving on would take the focused tab out of the tab order.
+  tabs[0].parentElement.addEventListener("focusin", () => { auto = false; });
   tabs[0].parentElement.addEventListener("keydown", (event) => {
     const at = tabs.indexOf(document.activeElement);
     if (at < 0 || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
