@@ -85,23 +85,27 @@ test(
     assert.equal(sample.url, url + "/thingus/?demo=1");
     assert.ok((await sample.text()).includes("console.js"));
     assert.equal((await fetch(url + "/api/me")).status, 503);
-    const video = url + "/thingus/tour.mp4";
-    const probe = await fetch(video, { method: "HEAD" });
-    const size = Number(probe.headers.get("content-length"));
-    assert.ok(size > 0);
-    const part = await fetch(video, { headers: { Range: "bytes=128-255" } });
-    assert.equal(part.status, 206);
-    assert.equal(part.headers.get("content-range"), "bytes 128-255/" + size);
-    assert.equal((await part.arrayBuffer()).byteLength, 128);
-    assert.equal(
-      (await fetch(video, { headers: { Range: "bytes=" + size + "-" } }))
-        .status,
-      416,
-    );
-    assert.equal(
-      (await fetch(url + "/thingus/tour.vtt")).headers.get("content-type"),
-      "text/vtt",
-    );
+    for (const name of ["tour", "setup"]) {
+      const video = url + "/thingus/" + name + ".mp4";
+      const probe = await fetch(video, { method: "HEAD" });
+      const size = Number(probe.headers.get("content-length"));
+      assert.ok(size > 0);
+      const part = await fetch(video, { headers: { Range: "bytes=128-255" } });
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get("content-range"), "bytes 128-255/" + size);
+      assert.equal((await part.arrayBuffer()).byteLength, 128);
+      assert.equal(
+        (await fetch(video, { headers: { Range: "bytes=" + size + "-" } }))
+          .status,
+        416,
+      );
+      assert.equal(
+        (await fetch(url + "/thingus/" + name + ".vtt")).headers.get(
+          "content-type",
+        ),
+        "text/vtt",
+      );
+    }
   },
 );
 

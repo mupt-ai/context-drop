@@ -507,17 +507,17 @@ dialog::backdrop {
 #detail p {
   margin-block: 20px 28px;
 }
-#story,
+.player,
 #faq {
   color: var(--ink);
   color-scheme: light;
   background: var(--paper);
 }
-#story :focus-visible,
+.player :focus-visible,
 #faq :focus-visible {
   outline-color: var(--ink);
 }
-#story {
+.player {
   padding: 12px clamp(14px, 2.2vw, 32px);
   width: min(95vw, 130svh, 1240px);
 }
@@ -584,6 +584,23 @@ summary:hover,
 }
 .guide .button {
   margin-top: 24px;
+}
+.guide .howto {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  min-height: 44px;
+  margin-top: 10px;
+  color: var(--mint);
+  font-weight: 700;
+}
+.howto span {
+  font-size: 0.8em;
+}
+.howto:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .party {
   max-width: 100%;

@@ -333,20 +333,30 @@ stops.forEach((button, i) =>
   button.addEventListener("click", () => explain(i)),
 );
 
-// Dialogs also open from a direct #story, #setup or #faq link.
-const tour = $("tour");
-const panels = [$("story"), $("setup"), $("faq")];
+// Close the old dialog before opening another so that only one traps focus.
+const panels = [$("story"), $("setup"), $("faq"), $("walkthrough")];
+let previous, opener;
 function displayPanel() {
+  const next = panels.find((panel) => location.hash === "#" + panel.id);
   for (const panel of panels) {
-    if (location.hash === "#" + panel.id) {
-      if (!panel.open) panel.showModal();
-    } else if (panel.open) panel.close();
+    if (panel !== next && panel.open) panel.close();
   }
+  if (next && !next.open) {
+    next.showModal();
+    if (previous === $("walkthrough") && next === $("setup")) {
+      next.querySelector(".howto").focus();
+    }
+  }
+  if (!next && opener) {
+    opener.focus({ preventScroll: true });
+    opener = null;
+  }
+  previous = next;
   update();
 }
 for (const panel of [...panels, detail]) {
   panel.addEventListener("close", () => {
-    if (panel === $("story")) tour.pause();
+    panel.querySelector("video")?.pause();
     if (location.hash === "#" + panel.id) {
       if (history.state?.panel === location.hash) history.back();
       else history.replaceState(null, "", location.href.split("#")[0]);
@@ -357,17 +367,19 @@ for (const panel of [...panels, detail]) {
 window.addEventListener("hashchange", displayPanel);
 displayPanel();
 // Open before native fragment navigation moves focus off the invoking link.
-for (const link of document.querySelectorAll(".portals a")) {
+for (const link of document.querySelectorAll(".portals a, .guide .howto")) {
   link.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
       return;
     event.preventDefault();
+    if (link.closest(".portals")) opener = link;
     history.pushState({ panel: link.hash }, "", link.hash);
     displayPanel();
-    if (link.hash === "#story") {
-      tour.focus({ preventScroll: true });
+    const video = document.querySelector("dialog[open] video");
+    if (video) {
+      video.focus({ preventScroll: true });
       // Native controls stay available if the browser blocks playback.
-      tour.play().catch(() => {});
+      video.play().catch(() => {});
     }
   });
 }
