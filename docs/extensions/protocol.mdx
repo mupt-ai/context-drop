@@ -1,0 +1,55 @@
+---
+title: "Remote extension HTTP protocol"
+sidebarTitle: "HTTP protocol"
+description: "The signed calls an org server makes to a remote extension, and the Host API the extension calls back."
+icon: "arrow-right-arrow-left"
+---
+
+A [remote extension](/extensions/remote) is an HTTP service the org server calls, and which calls the org server back. The Go and TypeScript SDKs implement both directions; this page is for writing one without them.
+
+## Core to extension (signed calls)
+
+Every request from the org server to a remote extension (except `GET /manifest` when no secret is set) carries:
+
+- `X-ContextDrop-Org`: the org ID
+- `X-ContextDrop-Timestamp`: Unix timestamp in seconds (5-minute replay window)
+- `X-ContextDrop-Signature`: `sha256=<hex(HMAC-SHA256(secret, "<ts>.<METHOD>.<path>.<sha256Hex(body)>"))>`
+- `X-ContextDrop-Host-URL`: the org server base URL for Host API callbacks
+- `X-ContextDrop-Host-Token`: a short-lived signed `cde_…` token scoped to `(org, extension, approved needs)`
+
+Endpoints implemented by a remote extension:
+
+| Endpoint | Request body | Response |
+| --- | --- | --- |
+| `GET /manifest` | — | `Manifest` JSON |
+| `POST /send` | `{ org, caller, target, text, from, reply_to }` | `SendResult` |
+| `POST /call/{method}` | `{ org, caller, input }` | Arbitrary JSON (used by tools and `cd.ext(name).call(...)`) |
+| `POST /command/{path...}` | `{ org, caller, command, args, flags, form_values, continuation, poll }` | `CommandResponse` (`steps`, `done`) |
+| `POST /summary` | `{ org }` | `Summary` |
+| `POST /disconnect` | `{ org }` | `{ was_connected: bool }` |
+| `POST /connect` | `{ org, state, redirect_url }` | `{ url, ok }` |
+| `POST /connect/finish` | `{ org, by, code, state, query }` | `{ ok: true }` |
+| `POST /setup` | `{ org, by, values }` | `{ ok: true }` |
+| `POST /webhook/{path...}` | `{ org, method, path, query, headers, body_base64 }` | `{ status, headers, body_base64 }` |
+| `POST /icon`, `POST /agent-icon` | `{ org, agent?, app, image_base64 }` | `{ ok: true }` |
+
+Webhook deliveries arrive at the org server on `/ext/webhooks/org/{org}/{name}/{path...}` (or `/ext/webhooks/global/{name}/{path...}`) and are forwarded with original headers and raw body preserved in `body_base64` so provider webhook signatures can still be verified.
+
+## Extension to core (Host API)
+
+Remote extensions call back into the org server under `/v1/ext-host/*` using `Authorization: Bearer <token>` (either the per-request `X-ContextDrop-Host-Token` `cde_…` token or the org install `cdet_…` token). Every endpoint verifies the token, enforces org scoping, namespaces storage to the calling extension, and refuses calls whose permission is not in the owner-approved `needs`:
+
+| Endpoint | Required `need` | Description |
+| --- | --- | --- |
+| `POST /v1/ext-host/deliver` | `deliver` | Push a message (or watched message) into an agent session |
+| `POST /v1/ext-host/ask` | `ask` | Ask a copy of an agent a question without interrupting it |
+| `POST /v1/ext-host/address` | `address` | Resolve an agent address (such as `agent-ops`) to its full ID |
+| `POST /v1/ext-host/agent-name` | `agent_name` | Look up an agent's display name and machine photo URL |
+| `POST /v1/ext-host/approvals/check` | `approvals` | Require owner approval for an extension-namespaced action |
+| `POST /v1/ext-host/entries/append` | `entries` | Append an entry to the extension's per-org log |
+| `POST /v1/ext-host/entries/list` | `entries` | Read entries from `seq >= from` |
+| `POST /v1/ext-host/entries/trim` | `entries` | Trim entries before `seq` |
+| `POST /v1/ext-host/state/get` | `state` | Read the extension's per-org JSON state |
+| `POST /v1/ext-host/state/put` | `state` | Write the extension's per-org JSON state |
+| `POST /v1/ext-host/once` | `state` | Deduplicate an event ID across servers |
+| `POST /v1/ext-host/claim`, `/release`, `/owner` | `state` | Claim or release a unique external workspace key |
