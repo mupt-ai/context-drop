@@ -264,7 +264,7 @@ for (const button of document.querySelectorAll(".command")) {
   whileVisible(root, () => { clearTimeout(timer); timer = setTimeout(tick, 500); }, () => clearTimeout(timer));
 })();
 
-// ——— Terminals: each tab plays a start, a send, and the message arriving in the agent's pane, then
+// ——— Terminals and apps: each tab plays a start, a send, and the message arriving at the agent, then
 // moves on to the next tab. ———
 (function terminals() {
   const win = document.querySelector("[data-win]");
@@ -278,6 +278,9 @@ for (const button of document.querySelectorAll(".command")) {
     tmux: { logo: "/logos/tmux.svg", kind: "claude", id: "cc-6a79295a", from: "laptop", where: "tmux pane %7", status: [["[context-drop]", true], ["0:claude*"], ["1:shell"]] },
     herdr: { logo: "/logos/herdr.png", kind: "muse", id: "mu-0b9d88cf", from: "devbox", where: "herdr pane w9N:p2", status: [["app", true], ["muse"], ["shell"]] },
     rex: { logo: "/logos/rex.png", kind: "agy", id: "ag-f6c1d29a", from: "ci", where: "rex pane block:1", status: [["rex api", true], ["block:1 agy"], ["block:2 shell"]] },
+    // An app has no pane: the message goes by the agent's own channel.
+    conductor: { title: "Conductor", logo: "/logos/conductor.png", kind: "claude", id: "cc-9d2e41b7", from: "laptop", where: "Conductor", via: "claude peer socket", status: [["Conductor", true], ["api"], ["claude"]] },
+    t3: { title: "T3 Code", logo: "/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", start: " --prompt 'Fix the build'", where: "T3 Code", via: "t3 code thread", status: [["T3 Code", true], ["api"], ["codex"]] },
   };
   let run = 0;
 
@@ -308,7 +311,7 @@ for (const button of document.querySelectorAll(".command")) {
     const alive = () => mine === run;
     const s = scenes[name];
     win.dataset.mux = name;
-    title.textContent = name;
+    title.textContent = s.title || name;
     logo.src = s.logo;
     status.replaceChildren(...s.status.map(([text, on]) => el("span", on ? { class: "on" } : {}, text)));
     shell.replaceChildren();
@@ -316,7 +319,7 @@ for (const button of document.querySelectorAll(".command")) {
     shell.classList.add("active");
     agent.classList.remove("active");
 
-    await type(line(shell, ["i", "$ "]), `cdrop start ${s.kind} --in ${name}`, 26);
+    await type(line(shell, ["i", "$ "]), `cdrop start ${s.kind} --in ${name}${s.start || ""}`, 26);
     if (!alive()) return;
     await sleep(still ? 0 : 300);
     line(shell, ["", `started ${s.id} in ${s.where}`]);
@@ -328,7 +331,7 @@ for (const button of document.querySelectorAll(".command")) {
     await type(line(shell, ["i", "$ "]), `cdrop send ${s.id} 'Your migration broke the API tests'`, 20);
     if (!alive()) return;
     await sleep(still ? 0 : 250);
-    line(shell, ["", `sent to ${s.id} via ${s.where}`]);
+    line(shell, ["", `sent to ${s.id} via ${s.via || s.where}`]);
     shell.classList.remove("active");
     agent.classList.add("active");
     await sleep(still ? 0 : 300);

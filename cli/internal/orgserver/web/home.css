@@ -41,12 +41,12 @@
 .row.flip { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .row.flip > .row-text { order: 2; }
 .row h2, .block-head h2 { font-size: 26px; line-height: 1.25; font-weight: 450; letter-spacing: -0.025em; }
-.row-text > p, .block-head p { margin-top: 12px; font-size: 15px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
+.row-text > p { margin-top: 12px; font-size: 15px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
 .row .hint { margin-top: 20px; font-size: 13px; color: hsl(var(--faint)); }
 
 /* ——— A block: a heading, then the thing itself across the page. ——— */
 .block { padding: 96px var(--gutter); border-bottom: 1px solid hsl(var(--border)); }
-.block-head { margin-bottom: 40px; }
+.block-head { margin-bottom: 32px; }
 
 /* ——— The org: machines as square boxes, agents as rows, messages as pulses along the wires. ——— */
 .net { position: relative; min-width: 0; }
@@ -71,9 +71,9 @@
 .net-log .prompt { color: hsl(var(--faint)); }
 .net-log [data-net-log] { overflow: hidden; text-overflow: ellipsis; }
 
-/* ——— Terminals: tabs with each one's mark, and a window with two panes. ——— */
-.mux-tabs { display: inline-flex; margin-top: 24px; overflow: hidden; border: 1px solid hsl(var(--input)); border-radius: 6px; }
-.mux-tabs button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 0; background: none; color: hsl(var(--muted-foreground)); font: 13px/1 var(--mono); cursor: pointer; transition: background-color .2s, color .2s; }
+/* ——— Terminals and apps: tabs with each one's mark, and a window with two panes. ——— */
+.mux-tabs { display: flex; width: fit-content; max-width: 100%; margin-top: 24px; overflow-x: auto; scrollbar-width: none; border: 1px solid hsl(var(--input)); border-radius: 6px; }
+.mux-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; background: none; color: hsl(var(--muted-foreground)); font: 13px/1 var(--mono); cursor: pointer; transition: background-color .2s, color .2s; }
 .mux-tabs button + button { border-left: 1px solid hsl(var(--border)); }
 .mux-tabs button:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
 .mux-tabs button[aria-selected="true"] { background: hsl(var(--foreground) / 0.1); color: hsl(var(--foreground)); }
@@ -118,9 +118,9 @@
 [data-step].shown { opacity: 1; transform: none; }
 
 /* ——— The orchestrator: a request in Slack, the tools it calls for it, and its answer. ——— */
-.facts { display: grid; gap: 12px; margin: 24px 0; padding: 0; list-style: none; font-size: 14px; line-height: 20px; color: hsl(var(--muted-foreground)); }
-.facts li { display: flex; gap: 12px; }
-.facts .icon { margin-top: 2px; color: hsl(var(--faint)); }
+.facts { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 24px 0; padding: 0; list-style: none; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.facts li { display: inline-flex; align-items: center; gap: 8px; }
+.facts .icon { color: hsl(var(--faint)); }
 .run { min-width: 0; padding-bottom: 4px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
 .run-head { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--faint)); }
 .run-head b { font: 550 13px/1 var(--mono); color: hsl(var(--foreground)); }
@@ -164,15 +164,14 @@ pre.snip-run { color: hsl(var(--foreground)); white-space: pre-wrap; overflow-wr
 .thread-back.shown { background: hsl(var(--brand) / 0.06); }
 .thread-back.shown .back-dot { background: hsl(var(--brand)); box-shadow: 0 0 0 3px hsl(var(--brand) / 0.15); }
 
-/* ——— The commands: joined square cells, each an icon, a name, the command, and what it does. ——— */
+/* ——— The commands: joined square cells, each an icon, a name, and the command. ——— */
 .cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid hsl(var(--border)); background: hsl(var(--border)); }
-.cells > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; align-items: center; gap: 6px 12px; padding: 22px 24px; background: hsl(var(--background)); transition: background-color .2s; }
+.cells > div { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; padding: 22px 24px; background: hsl(var(--background)); transition: background-color .2s; }
 .cells > div:hover { background: hsl(var(--foreground) / 0.025); }
-.cells .icon { width: 18px; height: 18px; color: hsl(var(--faint)); transition: color .2s; }
+.cells .icon { grid-row: span 2; width: 18px; height: 18px; color: hsl(var(--faint)); transition: color .2s; }
 .cells > div:hover .icon { color: hsl(var(--brand)); }
-.cells h3 { font-size: 14px; line-height: 20px; font-weight: 550; letter-spacing: -0.01em; }
-.cells code { font: 12px/20px var(--mono); color: hsl(var(--faint)); }
-.cells p { grid-column: 2 / -1; font-size: 13px; line-height: 1.55; color: hsl(var(--muted-foreground)); text-wrap: pretty; }
+.cells h3 { font-size: 14px; font-weight: 550; letter-spacing: -0.01em; }
+.cells code { font: 12px/1.4 var(--mono); color: hsl(var(--faint)); }
 
 /* ——— The call to action. ——— */
 .cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; padding: 56px var(--gutter); }
@@ -203,6 +202,8 @@ pre.snip-run { color: hsl(var(--foreground)); white-space: pre-wrap; overflow-wr
   .site-nav .wide-only { display: none; }
   .band h1 { font-size: 36px; }
   .net-machines { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  /* Five tabs fit a phone by their names alone; the window's bar still shows the mark. */
+  .mux-tabs img { display: none; }
   .win-panes { grid-template-columns: minmax(0, 1fr); height: auto; }
   .pane { min-height: 150px; }
   .pane + .pane { border-left: 0; border-top: 1px solid hsl(var(--border)); }

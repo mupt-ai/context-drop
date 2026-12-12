@@ -88,7 +88,7 @@
   <section class="row">
     <div class="row-text">
       <h2>One Org, Every Machine</h2>
-      <p>Each machine joins once. Every agent on it can be listed, read, and messaged from anywhere in the org.</p>
+      <p>Each machine joins once. Its agents are reachable from anywhere in the org.</p>
       <p class="hint">Click an agent to message it.</p>
     </div>
     <div class="net" data-net>
@@ -98,15 +98,17 @@
     </div>
   </section>
 
-  <!-- Terminals: one tab each for tmux, herdr, and rex. -->
+  <!-- Where agents run: one tab each for the terminals (tmux, herdr, rex) and the apps (Conductor, T3 Code). -->
   <section class="row flip">
     <div class="row-text">
-      <h2>Native to Your Terminal</h2>
-      <p>Start agents in tmux, herdr, or rex panes. Messages are typed straight into the pane.</p>
-      <div class="mux-tabs" role="tablist" aria-label="Terminal">
+      <h2>Native to Your Terminal and ADE</h2>
+      <p>Start and message agents where they already run.</p>
+      <div class="mux-tabs" role="tablist" aria-label="Terminal or app">
         <button type="button" role="tab" aria-selected="true" data-mux="tmux"><img src="/logos/tmux.svg" alt="" width="16" height="16">tmux</button>
         <button type="button" role="tab" aria-selected="false" data-mux="herdr"><img src="/logos/herdr.png" alt="" width="16" height="16">herdr</button>
         <button type="button" role="tab" aria-selected="false" data-mux="rex"><img src="/logos/rex.png" alt="" width="16" height="16">rex</button>
+        <button type="button" role="tab" aria-selected="false" data-mux="conductor"><img src="/logos/conductor.png" alt="" width="16" height="16">conductor</button>
+        <button type="button" role="tab" aria-selected="false" data-mux="t3"><img src="/logos/t3.png" alt="" width="16" height="16">t3</button>
       </div>
     </div>
     <div class="win" data-win role="tabpanel">
@@ -148,12 +150,12 @@
   <section class="row flip" id="orchestrator">
     <div class="row-text">
       <h2>An Orchestrator That Stays On</h2>
-      <p>A persistent agent lives on the server, not on anyone's laptop. It reads every session, starts agents on the machines that let it, and answers in Slack under its own name.</p>
+      <p>A persistent agent on the server. It reads every session, starts agents, and answers in Slack.</p>
       <ul class="facts">
-        <li><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg>A Slack bot of its own to mention, DM, and invite to channels</li>
-        <li><svg class="icon" aria-hidden="true"><use href="#i-laptop"/></svg>A Linux computer of its own, with git, Python, and Node</li>
-        <li><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg>Any model: Anthropic, OpenAI, Google, xAI, or an OpenAI-compatible endpoint</li>
-        <li><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>One for the whole org, or one for each person</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg>Its own Slack bot</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-laptop"/></svg>Its own computer</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg>Any model</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>For the org, or just you</li>
       </ul>
       <button type="button" class="command chip-cmd" aria-label="Copy the command that makes a persistent agent"><span class="text">cdrop agent create ops</span><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
     </div>
@@ -161,11 +163,7 @@
       <div class="run-head"><span class="msg-av"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span><b>ops</b><span>Persistent agent</span><span class="run-on"><i aria-hidden="true"></i>On</span></div>
       <div class="msg" data-step>
         <span class="msg-av person" aria-hidden="true">MK</span>
-        <div><div class="msg-head"><b>Maya</b><span>in #eng</span></div><p>@ops checkout.spec.ts is flaky again. Can someone take it?</p></div>
-      </div>
-      <div class="call" data-step>
-        <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>
-        <div><code>list_agents</code><p>7 agents on 3 machines, none on checkout</p></div>
+        <div><div class="msg-head"><b>Maya</b><span>in #eng</span></div><p>@ops checkout.spec.ts is flaky again</p></div>
       </div>
       <div class="call" data-step>
         <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>
@@ -173,11 +171,11 @@
       </div>
       <div class="call" data-step>
         <img src="/logos/codex.svg" alt="" width="14" height="14">
-        <div><code>devbox/cx-51c0e7aa</code><p>The test raced the cart fixture. Fixed in #412.</p></div>
+        <div><code>devbox/cx-51c0e7aa</code><p>Fixed in #412</p></div>
       </div>
       <div class="msg" data-step>
         <span class="msg-av"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span>
-        <div><div class="msg-head"><b>ops</b><span>in thread</span></div><p>It raced the cart fixture. devbox/cx-51c0e7aa fixed it in #412.</p></div>
+        <div><div class="msg-head"><b>ops</b><span>in thread</span></div><p>Fixed in #412 by devbox/cx-51c0e7aa</p></div>
       </div>
     </div>
   </section>
@@ -186,12 +184,11 @@
   <section class="block" id="extend">
     <div class="block-head">
       <h2>Yours to Extend</h2>
-      <p>Mods add commands. Extensions add places to send and tools to call. Each one reaches every agent in the org without a restart.</p>
     </div>
     <div class="extend">
       <article>
         <h3><svg class="icon" aria-hidden="true"><use href="#i-puzzle"/></svg>Mods</h3>
-        <p>A command your org writes: one TypeScript file, run on the server with only the capabilities it lists. Deploy it, and every machine has the command and every agent has the tool.</p>
+        <p>One TypeScript file becomes a command and a tool for every agent.</p>
         <div class="snip">
           <div class="snip-bar">stuck.ts</div>
           <pre class="snip-body"><i>import</i> { mod, z } <i>from</i> <em>"@contextdrop/mod"</em>
@@ -213,7 +210,7 @@
       </article>
       <article>
         <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>Extensions</h3>
-        <p>A connection to where your team works. Slack, Linear, and GitHub come with the managed server. Add your own as a Go package compiled into the server, or as an HTTP service in any language.</p>
+        <p>Slack, Linear, and GitHub, or your own over HTTP.</p>
         <div class="snip">
           <ul class="snip-body ext-list">
             <li><img src="/logos/slack.svg" alt="" width="16" height="16"><b>Slack</b><span><code>#deploys</code><code>@maya</code></span></li>
@@ -229,25 +226,24 @@
     </div>
   </section>
 
-  <!-- The commands: joined cells, each a name, the command, and what it does. -->
+  <!-- The commands: joined cells, each an icon, a name, and the command. -->
   <section class="block" id="features">
     <div class="block-head">
       <h2>One Small Binary</h2>
-      <p>A CLI and a small daemon. Setup gives every agent the same commands, with no approval prompts.</p>
     </div>
     <div class="cells">
-      <div><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><h3>See Every Agent</h3><code>list</code><p>Busy and blocked agents first, across every machine.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-scroll"/></svg><h3>Read Transcripts</h3><code>read</code><p>What an agent has done, or its terminal right now.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><h3>Ask Without Interrupting</h3><code>ask</code><p>A copy of the agent answers while it keeps working.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><h3>Message and Wait</h3><code>send --wait</code><p>Arrives as the agent's next prompt. Its reply comes back.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><h3>Message a Group</h3><code>send --all</code><p>Every agent of one kind, in one terminal, or in one session.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><h3>Start Agents</h3><code>start</code><p>Any harness, on any machine that lets you.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><h3>Stop Agents</h3><code>stop</code><p>Wind agents down when their work is done.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg><h3>Share Files</h3><code>upload</code><p>A local path for an agent, or an expiring link for a person.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Choose What's Shared</h3><code>share</code><p>The org reaches only the agents and folders you add.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><h3>Desktop Apps Too</h3><code>start --in desktop</code><p>Agents in the Claude and Codex apps, Conductor, and T3 Code.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><h3>Host It Yourself</h3><code>context-drop-server</code><p>One binary, no database to run. It can live inside your tailnet.</p></div>
-      <div><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Agent API</h3><code>agent key create</code><p>Your own app messages a persistent agent over HTTP.</p></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><h3>See Every Agent</h3><code>list</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-scroll"/></svg><h3>Read Transcripts</h3><code>read</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><h3>Ask Without Interrupting</h3><code>ask</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><h3>Message and Wait</h3><code>send --wait</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><h3>Message a Group</h3><code>send --all</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><h3>Start Agents</h3><code>start</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><h3>Stop Agents</h3><code>stop</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg><h3>Share Files</h3><code>upload</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Choose What's Shared</h3><code>share</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><h3>No Approval Prompts</h3><code>setup</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><h3>Host It Yourself</h3><code>context-drop-server</code></div>
+      <div><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Agent API</h3><code>agent key create</code></div>
     </div>
   </section>
 
