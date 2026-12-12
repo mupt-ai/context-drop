@@ -477,6 +477,9 @@ async function computers(ctx, id) {
 
   const scope = sessionScope(a);
   const boxes = machines.map((m) => checked(m.name, m.given && !!scope));
+  const initial = selected(boxes);
+  const dynamic = scope && a.machines?.some((m) => m === "*" || m === "mine");
+  const pin = checked("limit", false);
   const locationSection = section(
     "Current access",
     p(
@@ -525,6 +528,21 @@ async function computers(ctx, id) {
       ? list
       : p("No computers connected yet. See the instructions below."),
   );
+  if (a.can_edit && dynamic && machines.length)
+    locationSection.append(
+      div(
+        "checks",
+        el(
+          "label",
+          {},
+          pin,
+          "Limit access to the checked computers, even if the list stays the same.",
+        ),
+      ),
+      p(
+        "Saving tools alone keeps the current automatic scope. Changing the selection replaces it with a fixed list.",
+      ),
+    );
   root.append(locationSection);
   if (machines.length)
     root.append(
@@ -558,12 +576,21 @@ async function computers(ctx, id) {
           selected(boxes),
           selected(toolBoxes),
           tools.map(([key]) => key),
+          pin.checked ? [] : initial,
         );
         if (
           changes.machines &&
           !window.confirm(
-            "Apply this computer list to all of the agent’s tools, including tools set in Context Drop?",
+            "Replace the computer list for all this agent’s tools, including tools set in Context Drop? New list · " +
+              changes.machines.join(", "),
           )
+        )
+          return "No change.";
+        if (
+          !changes.machines &&
+          dynamic &&
+          changes.allow.length &&
+          !window.confirm("Enable the new tools across this scope? " + scope)
         )
           return "No change.";
         await api(path, changes, "PUT");

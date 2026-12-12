@@ -148,9 +148,10 @@ export function explain(view, catalog, guild, channel, user, bot) {
   return "Assigned to " + a.name;
 }
 
-// Never submit an empty machine list. Empty has server-defined defaults,
-// which may include computers that weren't selected.
-export function scopeChanges(agent, machines, selected, managed) {
+// The machine chooser is a snapshot. A tool-only edit must omit the
+// machine field, preserving dynamic scopes and any offline machines the
+// server did not return. Empty lists can restore server defaults.
+export function scopeChanges(agent, machines, selected, managed, initial = []) {
   if (machines.some((m) => !m || m === "*" || m === "mine"))
     throw Error("Choose specific computers.");
   const allow = selected.filter(
@@ -159,18 +160,19 @@ export function scopeChanges(agent, machines, selected, managed) {
   const deny = managed.filter(
     (t) => agent.tools?.includes(t) && !selected.includes(t),
   );
-  if (!machines.length && selected.length)
+  // A disconnected machine must not prevent revocation. Only permit
+  // reducing access when the old selection is also empty.
+  if (!machines.length && selected.length && (initial.length || allow.length))
     throw Error("Choose a computer or turn off the session tools.");
   const changes = { allow, deny };
-  if (
-    machines.length &&
-    (selected.length ||
-      (!agent.machines?.includes("*") && !agent.machines?.includes("mine")))
-  )
+  const changed =
+    machines.length !== initial.length ||
+    machines.some((m) => !initial.includes(m));
+  if (changed && machines.length && (selected.length || sessionScope(agent)))
     changes.machines = machines;
   if (!allow.length && !deny.length && !changes.machines)
     throw Error(
-      "Choose a computer and at least one session tool. Manage other tools in Context Drop.",
+      "Choose a session tool or change the computer selection first.",
     );
   return changes;
 }
@@ -196,10 +198,23 @@ export function grantLinks(view, agent, dedicated) {
   )
     return [];
   const target = binding?.app || "agent:" + agent.agent;
-  return (view.servers || []).map((s) => ({
-    name: s.name + " · " + s.id,
-    href: "#access/" + s.id + "/" + encodeURIComponent(target),
-  }));
+  return (view.servers || []).flatMap((s) => {
+    const base = "#access/" + s.id + "/";
+    const server = s.name + " · " + s.id;
+    const direct = { name: server, href: base + encodeURIComponent(target) };
+    const assigned = (key) =>
+      s.grants?.some(
+        (g) => g.bot === key && g.agent === agent.agent && g.app === view.app,
+      );
+    if (binding || !agent.front || !assigned("front")) return [direct];
+
+    // A single server can use the org default in one channel and an
+    // explicit assignment to the same agent in a different channel.
+    const front = { name: server + " · Org default", href: base + "front" };
+    return assigned(target)
+      ? [front, { ...direct, name: server + " · Named assignment" }]
+      : [front];
+  });
 }
 
 // The browser leaves escapes in location.hash. Split before decoding and

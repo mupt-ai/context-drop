@@ -125,3 +125,21 @@ test("server assignments keep names from this setup until removal or reload", as
   people({ id: "10", users: [] });
   assert.equal(people(approved)("33"), "33");
 });
+
+test("incomplete Discord channel or thread lists preserve the names still available", async (t) => {
+  const cwd = await checkout(t);
+  const file = join(cwd, "manager.mjs");
+  await copyFile(join(cwd, "../cli/extensions/discord/manage.js"), file);
+  const { loadPlaces } = await import(file);
+  for (const missing of [[], [0], [11], [0, 11]]) {
+    const { names, partial } = await loadPlaces(async (url) => {
+      const type = url.endsWith("?threads=1") ? 11 : 0;
+      if (missing.includes(type)) throw Error("Offline");
+      return [{ id: String(type), name: "Edits", type }];
+    }, "12");
+    assert.equal(partial, missing.length > 0);
+    assert.equal(names.size, 2 - missing.length);
+    for (const type of [0, 11])
+      assert.equal(names.has(String(type)), !missing.includes(type));
+  }
+});

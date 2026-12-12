@@ -36,6 +36,10 @@ const query = new URLSearchParams(location.search);
 const demo = query.get("demo") === "1";
 const mock = demo ? sample() : null;
 const api = mock || client();
+const incompletePlaces = () =>
+  notice(
+    "Some channels or threads could not be loaded. Saved IDs are still shown. Refresh to retry.",
+  );
 const pages = {
   home: "Overview",
   setup: "Quick setup",
@@ -345,8 +349,9 @@ async function overview(ctx, org) {
         routes.append(p("No agent assigned yet."));
         continue;
       }
-      const { names: known } = await loadPlaces(ctx.api, g.id);
+      const { names: known, partial } = await loadPlaces(ctx.api, g.id);
       if (!root.isConnected) return;
+      if (partial) routes.append(incompletePlaces());
       for (const t of g.grants) {
         const a = catalog.agents.find((a) => a.agent === t.agent);
         routes.append(
@@ -366,7 +371,11 @@ async function overview(ctx, org) {
               p(
                 t.users.length +
                   " approved · " +
-                  (t.app === view.app ? "Shared bot" : "Dedicated bot"),
+                  (t.bot === "front"
+                    ? "Org default"
+                    : t.app === view.app
+                      ? "Shared bot"
+                      : "Dedicated bot"),
               ),
             ),
             div("arrow", "→"),
@@ -486,9 +495,18 @@ async function check(ctx) {
   async function draw() {
     const g = view.servers.find((g) => g.id === server.value);
     form.replaceChildren(p("Finding channels…"));
-    const { names: known } = await loadPlaces(api, g.id);
+    const { names: known, partial } = await loadPlaces(api, g.id);
     if (g.id !== server.value) return;
     const allowed = new Set([...(g.channels || []), ...known.keys()]);
+    if (!allowed.size) {
+      form.replaceChildren(
+        partial
+          ? incompletePlaces()
+          : p("No channels or posts available for this server."),
+        link("#access/" + g.id, "Review server access →"),
+      );
+      return;
+    }
     const bot = pick([
       [view.app, "Drop · shared"],
       ...(view.bots || []).map((b) => [
@@ -514,6 +532,7 @@ async function check(ctx) {
       ));
     for (const input of [bot, user, channel]) input.onchange = update;
     form.replaceChildren(
+      ...(partial ? [incompletePlaces()] : []),
       div(
         "cols",
         label("Bot", bot),

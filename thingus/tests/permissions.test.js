@@ -443,3 +443,60 @@ test("manual launch commands use one literal agent name after the options", () =
   assert.equal(grant, "cdrop agent start-here --no-args -- " + word + " .");
   assert.equal(revoke, "cdrop agent start-here --off -- " + word);
 });
+
+test("tool changes preserve the current computer policy until explicitly replaced", () => {
+  const managed = ["list_agents", "read_agent"];
+  const current = ["studio", "desk"];
+  for (const machines of [["*"], ["mine"], ["desk", "studio", "offline"]]) {
+    const a = { machines, tools: ["list_agents"] };
+    assert.deepEqual(
+      scopeChanges(a, ["desk", "studio"], managed, managed, current),
+      { allow: ["read_agent"], deny: [] },
+    );
+    assert.deepEqual(scopeChanges(a, ["desk"], a.tools, managed, current), {
+      machines: ["desk"],
+      allow: [],
+      deny: [],
+    });
+    // The explicit option to pin the current snapshot clears the comparison set.
+    assert.deepEqual(scopeChanges(a, current, a.tools, managed, []), {
+      machines: current,
+      allow: [],
+      deny: [],
+    });
+    assert.throws(() => scopeChanges(a, current, a.tools, managed, current));
+    assert.throws(() => scopeChanges(a, [], a.tools, managed, current));
+    assert.deepEqual(
+      scopeChanges({ ...a, tools: managed }, [], a.tools, managed, []),
+      { allow: [], deny: ["read_agent"] },
+    );
+    assert.throws(() => scopeChanges(a, [], managed, managed, []));
+  }
+});
+
+test("links open the actual org-default or named grant for each server", async () => {
+  const api = sample();
+  const a = (await api("agents")).agents[0];
+  a.front = true;
+  const view = await api("discord/access");
+  const server = view.servers[0];
+  const named = server.grants[0];
+  const front = { ...named, bot: "front", channels: ["23"] };
+  const direct = "#access/12/" + encodeURIComponent(named.bot);
+  const links = () => grantLinks(view, a, false);
+  const routes = () => links().map((g) => g.href);
+  assert.deepEqual(routes(), [direct]);
+  server.grants = [front];
+  assert.deepEqual(routes(), ["#access/12/front"]);
+  server.grants.push(named);
+  assert.deepEqual(routes(), ["#access/12/front", direct]);
+  assert.match(links()[0].name, /Org default/);
+  assert.match(links()[1].name, /Named assignment/);
+  for (const changed of [{ agent: "former" }, { app: "99" }]) {
+    server.grants = [{ ...front, ...changed }];
+    assert.deepEqual(routes(), [direct]);
+  }
+  server.grants = [front];
+  a.front = false;
+  assert.deepEqual(routes(), [direct]);
+});
