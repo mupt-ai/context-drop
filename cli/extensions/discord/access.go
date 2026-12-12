@@ -85,9 +85,6 @@ type nomination struct {
 }
 
 func (e *Ext) nominate(ctx context.Context, org string, g *install, m message) {
-	if !e.host.Once(Name, e.app+"/"+m.ID) {
-		return
-	}
 	var st state
 	err := e.host.Update(ctx, Name, org, &st, func() error {
 		cur := st.guild(g.Guild)
@@ -95,7 +92,12 @@ func (e *Ext) nominate(ctx context.Context, org string, g *install, m message) {
 			return nil
 		}
 		now := time.Now().UTC()
-		cur.Requests = slices.DeleteFunc(cur.Requests, func(v nomination) bool { return v.ID == m.Author.ID || now.Sub(v.At) > 24*time.Hour })
+		// Deduplicate in the same transaction as the write. Gateway retries
+		// can recover a failed save, but cannot extend a request's lifetime.
+		cur.Requests = slices.DeleteFunc(cur.Requests, func(v nomination) bool { return now.Sub(v.At) > 24*time.Hour })
+		if slices.ContainsFunc(cur.Requests, func(v nomination) bool { return v.ID == m.Author.ID }) {
+			return nil
+		}
 		cur.Requests = append(cur.Requests, nomination{ID: m.Author.ID, Name: m.Author.Username, At: now})
 		if n := len(cur.Requests); n > 32 {
 			cur.Requests = cur.Requests[n-32:]

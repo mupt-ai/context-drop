@@ -25,6 +25,13 @@ func TestServerPickerAndNomination(t *testing.T) {
 	m := mention("11", "22", channelID, "90")
 	m.Content = "<@11> request access"
 	m.Author.Username = "filmer"
+	temporary := &failedDMWrite{Host: e.host}
+	e.host = temporary
+	e.deliver(t.Context(), m)
+	e.host = temporary.Host
+	if !temporary.attempted {
+		t.Fatal("request did not reach storage")
+	}
 	e.deliver(t.Context(), m)
 	e.deliver(t.Context(), m)
 	var view accessView
@@ -98,5 +105,23 @@ func TestDiscordChannelOverridesAreIndependent(t *testing.T) {
 	st, _ := e.get("lab")
 	if len(st.guild("22").Grants) != 1 || st.guild("22").Grants[0].Agent != front {
 		t.Fatal("wrong grant removed")
+	}
+}
+
+func TestDroppingPinPreservesDefaultRepliesForSameAgent(t *testing.T) {
+	g := install{
+		Grants: []grant{
+			{Agent: "same", App: "11", Channels: []string{"41"}},
+			{Agent: "same", App: "11", Channels: []string{"42"}, Fixed: true},
+		},
+		Routes: []route{
+			{Channel: "41", App: "11", Agent: "same"},
+			{Channel: "42", App: "11", Agent: "same"},
+			{Channel: "42", App: "11", Agent: "coding-session"},
+		},
+	}
+	g.drop("11", "agent:same")
+	if len(g.Grants) != 1 || len(g.Routes) != 2 || g.Routes[0].Channel != "41" || g.Routes[1].Agent != "coding-session" {
+		t.Fatalf("unexpected remaining routes: %+v", g.Routes)
 	}
 }

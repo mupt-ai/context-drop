@@ -344,7 +344,9 @@ func subset(ids, allowed []string) bool {
 func (g *install) drop(app, key string) {
 	for _, p := range g.Grants {
 		if p.key(app) == key {
-			g.Routes = slices.DeleteFunc(g.Routes, func(r route) bool { return r.App == p.App && r.Agent == p.Agent })
+			g.Routes = slices.DeleteFunc(g.Routes, func(r route) bool {
+				return r.App == p.App && r.Agent == p.Agent && slices.Contains(p.Channels, r.Channel)
+			})
 		}
 	}
 	g.Grants = slices.DeleteFunc(g.Grants, func(p grant) bool { return p.key(app) == key })
