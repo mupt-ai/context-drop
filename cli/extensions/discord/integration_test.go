@@ -402,7 +402,20 @@ func TestOwnerOnlyFrontDoesNotAcceptGuildWithWildcard(t *testing.T) {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "front agent", func() bool { return e.host.AsApp("acme", st.Agent) })
-	if err := e.SetupForm(ctx, "acme", "owner", map[string]string{"guild": "22", "bot": "front", "channels": channelID, "users": "33"}); err != nil {
+	form := map[string]string{"guild": "22", "channels": channelID, "users": "33"}
+	for _, bot := range []string{"front", "agent:" + st.Agent} {
+		form["bot"] = bot
+		if err := e.SetupForm(ctx, "acme", "owner", form); err == nil || !strings.Contains(err.Error(), "explicit channels") {
+			t.Fatalf("invalid assignment to %s: %v", bot, err)
+		}
+	}
+	// An already approved front might have changed its channel scope.
+	// Delivery must recheck it even when a saved grant exists.
+	var saved state
+	if err := e.host.Update(ctx, Name, "acme", &saved, func() error {
+		saved.guild("22").Grants = []grant{{App: e.app, Agent: st.Agent, Channels: []string{channelID}, Users: []string{"33"}}}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	e.deliver(ctx, incoming("808", ""))

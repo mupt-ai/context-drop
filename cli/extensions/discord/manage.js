@@ -39,6 +39,27 @@ function checklist(title, name, set, allowed, format, empty) {
   );
 }
 
+// Labels must identify the destination even when two servers, channels or
+// forum posts have the same name. Missing choices remain removable by ID.
+export const serverLabel = (server) => server.name + " · " + server.id;
+
+export async function loadPlaces(api, guild) {
+  const path = "discord/servers/" + encodeURIComponent(guild) + "/places";
+  const results = await Promise.allSettled([
+    api(path),
+    api(path + "?threads=1"),
+  ]);
+  const names = new Map();
+  for (const result of results) {
+    if (result.status !== "fulfilled") continue;
+    for (const c of result.value || []) {
+      const label = c.type === 11 ? "Thread · " + c.name : "#" + c.name;
+      names.set(c.id, label + " · " + c.id);
+    }
+  }
+  return { names, partial: results.some((r) => r.status === "rejected") };
+}
+
 export async function mountAccess(root, api, options = {}) {
   const [view, catalog] = await Promise.all([
     api("discord/access"),
@@ -55,10 +76,10 @@ export async function mountAccess(root, api, options = {}) {
   const server = el(
     "select",
     { "aria-label": "Discord server" },
-    servers.map((g) => option(g.id, g.name)),
+    servers.map((g) => option(g.id, serverLabel(g))),
   );
-  if (servers.some((g) => g.id === options.server))
-    server.value = options.server;
+  let selection = options.bot || "server";
+  if (options.server) server.value = options.server;
   const body = el("div", {});
   const feedback = el("div", { role: "status", class: "dc-response" });
   scope.append(
@@ -71,40 +92,42 @@ export async function mountAccess(root, api, options = {}) {
     feedback,
     body,
   );
-  async function reload(message = "", bot = "server") {
+  async function reload(message = "", bot = selection, guild = server.value) {
+    const controls = scope.querySelectorAll("button,select,input");
+    for (const control of controls) control.disabled = true;
     try {
       await mountAccess(root, api, {
         ...options,
-        server: server.value,
+        server: guild,
         bot,
         message,
       });
     } catch (err) {
       feedback.textContent = err.message;
+    } finally {
+      for (const control of controls) control.disabled = false;
     }
   }
   let revision = 0;
   async function show(initial) {
     const current = ++revision;
     const g = servers.find((x) => x.id === server.value);
+    if (!g) {
+      body.replaceChildren(
+        help("This server is no longer available. Choose another server."),
+      );
+      return;
+    }
     body.replaceChildren(help("Loading channels…"));
     feedback.textContent = initial ? options.message || "" : "";
-    const places = "discord/servers/" + encodeURIComponent(g.id) + "/places";
-    const results = await Promise.allSettled([
-      api(places),
-      api(places + "?threads=1"),
-    ]);
+    const { names, partial } = await loadPlaces(api, g.id);
     if (current !== revision || !root.contains(scope)) return;
-    const known = results.flatMap((r) =>
-      r.status === "fulfilled" ? r.value || [] : [],
-    );
-    const missing = results.some((r) => r.status === "rejected");
     const channels = g.channels || [],
       users = g.users || [],
       grants = g.grants || [],
       requests = g.requests || [];
     const bots = new Map([["server", "Server access"]]);
-    const front = agents.find((a) => a.front);
+    const front = agents.find((a) => a.front && !a.personal);
     if (front) bots.set("front", "Org default · " + front.name);
     for (const a of agents) {
       const b = view.bots?.find((b) => b.agent === a.agent);
@@ -119,7 +142,17 @@ export async function mountAccess(root, api, options = {}) {
       { "aria-label": "Access for" },
       Array.from(bots, ([k, v]) => option(k, v)),
     );
-    if (initial && bots.has(options.bot)) target.value = options.bot;
+    if (!bots.has(selection)) {
+      body.replaceChildren(
+        help("That agent or assignment is no longer available."),
+        action("Choose another assignment", () => {
+          selection = "server";
+          return show(false);
+        }),
+      );
+      return;
+    }
+    target.value = selection;
     const box = el("div", {});
     target.addEventListener("change", () => {
       feedback.textContent = "";
@@ -132,9 +165,7 @@ export async function mountAccess(root, api, options = {}) {
         draw();
         target.focus();
       });
-      const places = p.channels
-        .map((id) => "#" + (known.find((c) => c.id === id)?.name || id))
-        .join(", ");
+      const places = p.channels.map((id) => names.get(id) || id).join(", ");
       return el(
         "div",
         { class: "dc-line" },
@@ -163,12 +194,12 @@ export async function mountAccess(root, api, options = {}) {
       box,
     );
     function draw() {
+      selection = target.value;
+      options.onSelection?.(g.id, selection);
       const bot = target.value,
         base = bot === "server",
         prior = base ? g : grants.find((p) => p.bot === bot);
-      const cset = new Set(
-        base ? [...known.map((c) => c.id), ...channels] : channels,
-      );
+      const cset = new Set(base ? [...names.keys(), ...channels] : channels);
       const uset = new Set(
         base ? [...users, ...requests.map((r) => r.id)] : users,
       );
@@ -220,12 +251,7 @@ export async function mountAccess(root, api, options = {}) {
         "channel",
         cset,
         prior?.channels,
-        (id) => {
-          const c = known.find((c) => c.id === id);
-          return c
-            ? (c.type === 11 ? "Thread · " : "#") + (c.name || id)
-            : id + " · unavailable";
-        },
+        (id) => names.get(id) || id + " · unavailable",
         base
           ? "No channels available. Check the installation and refresh."
           : "Save server access first.",
@@ -251,7 +277,21 @@ export async function mountAccess(root, api, options = {}) {
             "Agents could not be loaded. Check your connection and refresh.",
           ),
         );
-      if (missing)
+      const next =
+        bot === "front"
+          ? front
+          : agents.find((a) => "agent:" + a.agent === bot);
+      if (next) {
+        const reason = !next.tools?.includes("message_discord")
+          ? "Enable Discord posting for this agent before assigning it."
+          : next.people !== "org"
+            ? "Choose a team agent that accepts workspace requests."
+            : next.channels?.some((ch) => ch === "*" || ch === "all")
+              ? "Give this agent explicit channels in Context Drop before assigning it."
+              : "";
+        if (reason) box.append(help(reason));
+      }
+      if (partial)
         box.append(
           help(
             "Some places could not be loaded. Existing selections are preserved.",
@@ -291,6 +331,24 @@ export async function mountAccess(root, api, options = {}) {
               ? "Pause this server and clear all reply addresses?"
               : "";
         if (warning && !window.confirm(warning)) return;
+        if (!revoke && bot === "front") {
+          if (!front) {
+            feedback.textContent = "Choose an org default before saving.";
+            return;
+          }
+          if (
+            prior &&
+            prior.agent !== front.agent &&
+            !window.confirm(
+              "Move this grant from " +
+                prior.agent +
+                " to the new default, " +
+                front.name +
+                "?",
+            )
+          )
+            return;
+        }
         for (const control of scope.querySelectorAll("button,select,input"))
           control.disabled = true;
         feedback.textContent = "Saving…";
@@ -300,6 +358,9 @@ export async function mountAccess(root, api, options = {}) {
               guild: g.id,
               version: g.version,
               bot,
+              ...(bot === "front" && !revoke
+                ? { front_agent: front.agent }
+                : {}),
               channels: ch.join(",") || "none",
               users: us.join(",") || "none",
               action: revoke ? "revoke" : "save",
@@ -309,6 +370,7 @@ export async function mountAccess(root, api, options = {}) {
           await reload(
             revoke ? "Access removed." : "Access saved.",
             revoke ? "server" : bot,
+            revoke && base ? "" : g.id,
           );
         } catch (err) {
           feedback.textContent = err.message;
@@ -324,7 +386,7 @@ export async function mountAccess(root, api, options = {}) {
   await show(true);
 }
 
-const standalone = document.getElementById("dc-standalone");
+const standalone = globalThis.document?.getElementById("dc-standalone");
 if (standalone) {
   const org = new URLSearchParams(location.search).get("org") || "";
   document.getElementById("dc-back").href =
