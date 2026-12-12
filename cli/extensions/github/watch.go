@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,31 +17,22 @@ var errWatchEnded = errors.New("PR or repository no longer available")
 
 const watchTool = "github_watch_pr"
 
-type watchKey struct {
-	org, agent, repo string
-	pr               int
-}
+const watchStore = Name + "-watches"
 
 type prWatch struct {
-	watchKey
-	fingerprint, node string
-	since             time.Time
+	Agent, Repo, Ref, Node string
+	PR                     int
+	Since                  time.Time
 }
 
-// Reuse the caller's host fingerprint, never the worker credential or a name lookup.
-func (e *Ext) allowed(w *prWatch) bool {
-	machine, _, ok := pool.SplitID(w.agent)
-	if !ok || !pool.IsAgentMachine(machine) || w.fingerprint == "" {
-		return false
+type subscriptions struct{ Watches []prWatch }
+
+func (e *Ext) followUp(ctx context.Context, org string, w *prWatch, text string) error {
+	h, ok := e.host.(extension.FollowUps)
+	if !ok {
+		return errWatchEnded
 	}
-	for _, tool := range []string{watchTool, "github_read_pr"} {
-		scope, err := e.host.AgentRepoScope(w.org, machine, w.fingerprint, tool)
-		if err != nil || (!slices.Contains(scope, "*") && !slices.Contains(scope, w.repo)) {
-			return false
-		}
-	}
-	id, err := e.host.Address(w.org, w.agent)
-	return err == nil && id == w.agent
+	return h.FollowUp(ctx, extension.FollowUpRequest{Org: org, Ref: w.Ref, Resource: w.Repo, Action: "github_read_pr", Text: text})
 }
 
 // Read only structured status, never PR text or check output.
@@ -65,14 +55,14 @@ type watchStatus struct {
 	}
 }
 
-func (e *Ext) observe(ctx context.Context, w *prWatch) (watchStatus, error) {
+func (e *Ext) observe(ctx context.Context, org string, w *prWatch) (watchStatus, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if !e.allowed(w) {
+	if e.followUp(ctx, org, w, "") != nil {
 		return watchStatus{}, errWatchEnded
 	}
-	i, err := e.load(w.org)
-	if err != nil || (w.node != "" && !i.Since.Equal(w.since)) {
+	i, err := e.load(org)
+	if err != nil || (w.Node != "" && !i.Since.Equal(w.Since)) {
 		return watchStatus{}, errWatchEnded
 	}
 	var data struct {
@@ -81,7 +71,7 @@ func (e *Ext) observe(ctx context.Context, w *prWatch) (watchStatus, error) {
 			PullRequest   watchStatus
 		}
 	}
-	c, err := e.client(ctx, w.org, i)
+	c, err := e.client(ctx, org, i)
 	if err != nil {
 		return watchStatus{}, err
 	}
@@ -89,30 +79,33 @@ func (e *Ext) observe(ctx context.Context, w *prWatch) (watchStatus, error) {
 	if err != nil {
 		return watchStatus{}, err
 	}
-	if !slices.Contains(repos, w.repo) {
+	if !slices.Contains(repos, w.Repo) {
 		return watchStatus{}, errWatchEnded
 	}
-	owner, repo, _ := strings.Cut(w.repo, "/")
-	vars := object{"owner": owner, "repo": repo, "pr": w.pr}
+	owner, repo, _ := strings.Cut(w.Repo, "/")
+	vars := object{"owner": owner, "repo": repo, "pr": w.PR}
 	if err := c.graphql(ctx, watchQuery, vars, &data); err != nil {
 		return watchStatus{}, err
 	}
 	p := data.Repository.PullRequest
-	if !strings.EqualFold(data.Repository.NameWithOwner, w.repo) || p.State != "OPEN" || p.ID == "" || (w.node != "" && p.ID != w.node) {
+	if p.State != "OPEN" && !(w.Node != "" && p.State == "MERGED") {
+		return watchStatus{}, errWatchEnded
+	}
+	if !strings.EqualFold(data.Repository.NameWithOwner, w.Repo) || p.ID == "" || (w.Node != "" && p.ID != w.Node) {
 		return watchStatus{}, errWatchEnded
 	}
 	// The connection or either grant could have changed during GitHub I/O.
-	cur, err := e.load(w.org)
-	if err != nil || !cur.Since.Equal(i.Since) || !e.allowed(w) {
+	cur, err := e.load(org)
+	if err != nil || !cur.Since.Equal(i.Since) || e.followUp(ctx, org, w, "") != nil {
 		return watchStatus{}, errWatchEnded
 	}
-	w.node, w.since = p.ID, i.Since
+	w.Node, w.Since = p.ID, i.Since
 	return p, nil
 }
 
 func (e *Ext) subscribe(ctx context.Context, c extension.Caller, args json.RawMessage) (string, error) {
 	machine, _, ok := pool.SplitID(c.ReplyTo)
-	if !ok || c.Mod != "" || machine != c.Machine {
+	if c.FollowUpRef == "" || !ok || c.Mod != "" || machine != c.Machine {
 		return "", errors.New("only a persistent agent can watch a PR")
 	}
 	var in struct {
@@ -126,49 +119,32 @@ func (e *Ext) subscribe(ctx context.Context, c extension.Caller, args json.RawMe
 	if err != nil {
 		return "", err
 	}
-	key := watchKey{c.Org, c.ReplyTo, repo, in.PR}
-	w := &prWatch{watchKey: key, fingerprint: c.OriginHost}
-	if _, err := e.observe(ctx, w); err != nil {
+	w := prWatch{Agent: c.ReplyTo, Repo: repo, PR: in.PR, Ref: c.FollowUpRef}
+	if _, err := e.observe(ctx, c.Org, &w); err != nil {
 		return "", err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	count := 0
-	for k := range e.watches {
-		if k.org == c.Org {
-			count++
+	var st subscriptions
+	err = e.host.Update(ctx, watchStore, c.Org, &st, func() error {
+		for i, old := range st.Watches {
+			if old.Agent == w.Agent && old.Repo == repo && old.PR == in.PR {
+				st.Watches[i] = w
+				return nil
+			}
 		}
+		if len(st.Watches) >= 32 {
+			return errors.New("too many watched PRs")
+		}
+		st.Watches = append(st.Watches, w)
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
-	if count >= 32 && e.watches[key] == nil {
-		return "", errors.New("too many watched PRs")
-	}
-	if e.watches == nil {
-		e.watches = make(map[watchKey]*prWatch)
-	}
-	e.watches[key] = w
-	if e.wake != nil {
-		close(e.wake)
-		e.wake = nil
-	}
-	return fmt.Sprintf("Watching %s#%d for one alert (best effort, in memory only). This does not verify readiness.", repo, in.PR), nil
+	return fmt.Sprintf("Watching %s#%d for one alert (best effort). This does not verify readiness.", repo, in.PR), nil
 }
 
-// Sleep indefinitely when idle. Only this loop polls; never hold mu across I/O.
 func (e *Ext) Run(ctx context.Context) {
 	for ctx.Err() == nil {
-		e.mu.Lock()
-		if len(e.watches) == 0 {
-			e.wake = make(chan struct{})
-			wake := e.wake
-			e.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return
-			case <-wake:
-			}
-		} else {
-			e.mu.Unlock()
-		}
 		select {
 		case <-ctx.Done():
 			return
@@ -179,31 +155,57 @@ func (e *Ext) Run(ctx context.Context) {
 }
 
 func (e *Ext) scan(ctx context.Context) {
-	e.mu.Lock()
-	batch := maps.Clone(e.watches)
-	e.mu.Unlock()
-	for k, w := range batch {
-		if ctx.Err() != nil {
-			return
+	// Finish the store scan before doing I/O or locking a row for update.
+	batch := map[string]subscriptions{}
+	err := e.host.Each(watchStore, func(org string, data json.RawMessage) error {
+		var st subscriptions
+		if json.Unmarshal(data, &st) == nil && len(st.Watches) > 0 {
+			batch[org] = st
 		}
-		p, err := e.observe(ctx, w)
-		reason := p.issue()
-		if err == nil && reason == "" {
-			continue
-		}
-		e.mu.Lock()
-		current := e.watches[k] == w
-		if current {
-			delete(e.watches, k)
-		}
-		e.mu.Unlock()
-		if current && err == nil && ctx.Err() == nil {
-			text := fmt.Sprintf("GitHub %s#%d: %s. Recheck your previous ready report. This is not approval to merge or deploy.", k.repo, k.pr, reason)
-			delivery, cancel := context.WithTimeout(ctx, time.Minute)
-			e.host.Deliver(delivery, k.org, k.agent, text, Name)
-			cancel()
+		return nil
+	})
+	if err != nil {
+		return
+	}
+	for org, st := range batch {
+		for _, w := range st.Watches {
+			if ctx.Err() != nil {
+				return
+			}
+			e.poll(ctx, org, w)
 		}
 	}
+}
+
+func (e *Ext) poll(ctx context.Context, org string, w prWatch) {
+	p, err := e.observe(ctx, org, &w)
+	reason := p.issue()
+	if ctx.Err() != nil || (err == nil && reason == "" && p.State != "MERGED") {
+		return
+	}
+	// Consume only this subscription generation. A second replica or a
+	// refreshed subscription must not cause a second delivery.
+	var st subscriptions
+	claimed := false
+	if updateErr := e.host.Update(ctx, watchStore, org, &st, func() error {
+		for i, cur := range st.Watches {
+			if cur.Ref == w.Ref {
+				st.Watches = slices.Delete(st.Watches, i, i+1)
+				claimed = true
+				break
+			}
+		}
+		return nil
+	}); updateErr != nil || !claimed || err != nil {
+		return
+	}
+	text := fmt.Sprintf("GitHub %s#%d: %s. Recheck your previous ready report. This is not approval to merge or deploy.", w.Repo, w.PR, reason)
+	if p.State == "MERGED" {
+		text = fmt.Sprintf("GitHub %s#%d: merged.", w.Repo, w.PR)
+	}
+	delivery, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	_ = e.followUp(delivery, org, &w, text)
 }
 
 func (p watchStatus) issue() string {

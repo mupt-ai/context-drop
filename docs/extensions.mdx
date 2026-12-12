@@ -282,6 +282,20 @@ Every extension — compiled-in or remote — is described by a `Manifest` JSON 
 - **`needs`**: Host API permissions an org owner approves when installing a remote extension.
 - **`mod_types`**: optional TypeScript declarations (or helper module) exposed to mods via the Deno import map as `@contextdrop/ext/<name>`.
 
+## Following up with the requesting agent
+
+Set `follow_up_read` on a persistent tool to the name of a `safe` persistent read tool from the same extension. Both tools must agree on `requires_repos`. For repository tools the scope is the normalized `repo` argument; otherwise pass a concrete `resource` string. Remote extensions request the `follow_up` need, not general delivery access.
+
+On an authenticated persistent call, save `Caller.FollowUpRef` (signed HTTP: `caller.follow_up_ref`) with your trigger, not the caller or worker credentials. The host seals the org, extension, session, originating tool, read action and resource using the server token key. Keep that key and the store across restarts. A worker can rotate; a new agent with the same name cannot inherit the reference.
+
+Use `host.(extension.FollowUps)` with a checked type assertion or the SDK’s `HostClient.FollowUp`. For HTTP, POST to `/v1/ext-host/follow-up` with a current Host API token (use the install token for later work):
+
+```json
+{"org":"acme","ref":"…","action":"demo_read","resource":"item/1"}
+```
+
+Check before reading. Add `text` to repeat the check and notify only the original session. Stop on missing support, missing reference or any denial. Both calls check current tool and repository grants. The extension owns external access checks, trigger storage, scheduling and deduplication; the reference itself is reusable and never grants provider access.
+
 ## Declarative CLI commands
 
 Extensions declare their CLI surface in `manifest.commands`. The `cdrop` CLI has no compiled-in extension subcommands: when you run `cdrop <ext> <subcommand> ...` (or `cdrop extension run <ext> ...`), `cdrop` fetches the extension's manifest from the org server, parses flags and arguments from the manifest, sends `POST /v1/{org}/extensions/{name}/command`, and executes the ordered `steps` returned by the server:
@@ -348,6 +362,7 @@ Remote extensions call back into the org server under `/v1/ext-host/*` using `Au
 
 | Endpoint | Required `need` | Description |
 | --- | --- | --- |
+| `POST /v1/ext-host/follow-up` | `follow_up` | Check a scoped reference or notify its originating agent |
 | `POST /v1/ext-host/deliver` | `deliver` | Push a message (or watched message) into an agent session |
 | `POST /v1/ext-host/ask` | `ask` | Ask a copy of an agent a question without interrupting it |
 | `POST /v1/ext-host/address` | `address` | Resolve an agent address (such as `agent-ops`) to its full ID |

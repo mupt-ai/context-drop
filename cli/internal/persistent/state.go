@@ -366,18 +366,14 @@ func (e *Ext) agentPermits(ctx context.Context, org string, c persistent, tool s
 		if rt.Tool.Name != tool {
 			continue
 		}
-		if rt.Tool.RequiresRepos && len(c.Repos) == 0 {
-			return false
-		}
-		if slices.Contains(c.Denied, tool) {
-			return false
-		}
-		if rt.Tool.DefaultDenied && !slices.Contains(c.EnabledWrites, tool) {
-			return false
-		}
-		return true
+		return c.permitsExtension(rt.Tool)
 	}
 	return false
+}
+
+func (c persistent) permitsExtension(t extension.ToolSpec) bool {
+	return (!t.RequiresRepos || len(c.Repos) > 0) && !slices.Contains(c.Denied, t.Name) &&
+		(!t.DefaultDenied || slices.Contains(c.EnabledWrites, t.Name))
 }
 
 // tools are the core tools a persistent agent has: the ones not taken away, and those of a computer only with one.
@@ -477,4 +473,24 @@ func (m Model) complete(key string) (Model, error) {
 		return m, errors.New("name the model with --model")
 	}
 	return m, nil
+}
+
+// AuthorizeFollowUp requires the worker fingerprint at issue only. Later
+// calls authenticate the sealed instance ID, never the current worker.
+func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read extension.ToolSpec) bool {
+	machine, _, ok := pool.SplitID(id)
+	if !ok || !pool.IsAgentMachine(machine) {
+		return false
+	}
+	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	if err != nil || c.Session == "" || c.id(org) != id || (fingerprint != "" && !c.matchesHost(fingerprint)) {
+		return false
+	}
+	// Turn restrictions apply to the originating call, not unrelated later turns.
+	for _, t := range []extension.ToolSpec{tool, read} {
+		if !c.permitsExtension(t) || (fingerprint != "" && c.mayCallNow(t.Name, "") != "") {
+			return false
+		}
+	}
+	return repo == "" || slices.Contains(c.Repos, "*") || slices.Contains(c.Repos, repo)
 }

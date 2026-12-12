@@ -674,6 +674,17 @@ func (s *Server) callExtensionTool(ctx context.Context, org string, c extension.
 	if bt.Tool.Capability != "" && !c.May(bt.Tool.Capability) {
 		return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, bt.Tool.Capability)
 	}
+	c.FollowUpRef = ""
+	if bt.Tool.FollowUpRead != "" {
+		if c.Org != org {
+			return "", pool.Errorf("forbidden", "wrong follow-up org")
+		}
+		ref, err := (host{s: s, ext: bt.Extension}).bindFollowUp(c, bt, args)
+		if err != nil {
+			return "", err
+		}
+		c.FollowUpRef = ref
+	}
 	return bt.Binding.CallTool(ctx, c, toolName, args)
 }
 
