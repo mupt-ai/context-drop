@@ -11,8 +11,8 @@
 .site-nav a:not(.btn):hover { color: hsl(var(--foreground)); }
 .site img { display: block; flex-shrink: 0; }
 /* The GitHub link: its mark and, once GitHub answers, the repository's stars. */
-.btn.stars { gap: 8px; }
-.stars-n { color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.site-nav .stars { display: inline-flex; align-items: center; gap: 6px; }
+.stars-n { font-variant-numeric: tabular-nums; }
 
 /* ——— The headline band: chevrons drift along its top and bottom; the middle stays calm. ——— */
 .band { position: relative; overflow: hidden; border-bottom: 1px solid hsl(var(--border)); }
@@ -198,7 +198,6 @@ pre.snip-run { color: hsl(var(--foreground)); white-space: pre-wrap; overflow-wr
   .block { padding-top: 64px; padding-bottom: 64px; }
   .extend { grid-template-columns: minmax(0, 1fr); }
   .cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .site-nav a[href^="#"] { display: none; }
 }
 @media (max-width: 560px) {
   .site-top { height: 60px; }
