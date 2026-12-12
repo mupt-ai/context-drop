@@ -364,6 +364,52 @@ func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
 	}
 }
 
+// The test worker interprets "tell" and "post in" as tool calls. Both
+// messages travel through the host, including the editing session's reply.
+func TestTeamAgentCoordinatesASharedSession(t *testing.T) {
+	ctx := t.Context()
+	e, posts := mockDiscord(t)
+	agents := orgtest.NewAgents(t, postTool, "")
+	l := orgtest.NewLab(t, e, agents)
+	desk := machine()
+	c := l.Add(l.Invite(l.Ada), desk, "org")
+	installGuild(t, l, "test-code")
+	policy(t, l, "22", "server", channelID, "33", "save", 200)
+	var a persistent.Status
+	spec := persistent.Settings{
+		Name: "editor", Key: "sk-ant-right", Machines: []string{"desk"},
+		Allow: []string{postTool, "list_machines", "list_agents", "message_agent"},
+	}
+	if code := l.Ada.Call("POST", "agents?org=lab", true, spec, &a); code != 201 {
+		t.Fatal(code)
+	}
+	policy(t, l, "22", "agent:"+a.Agent, channelID, "33", "save", 200)
+
+	m := incoming("611", "")
+	m.Content = "<@11> tell desk/cc-00000001: Is the cut ready?"
+	e.deliver(ctx, m)
+	orgtest.WaitFor(t, "a question at the editing desk", func() bool { return desk.SentCount() > 0 })
+	heard := desk.Heard("cc-00000001", "Is the cut ready?")
+	if len(heard) != 1 || heard[0].ReplyTo != a.Agent {
+		t.Fatalf("unexpected handoff %+v", heard)
+	}
+	const result = "Cut-07.mp4 is ready"
+	text := "post in " + target(channelID, m.ID) + ": " + result
+	if _, err := c.Send(ctx, pool.SendRequest{
+		Agent: "cc-00000001", Target: pool.Selector{ID: heard[0].ReplyTo}, Text: text,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case p := <-posts:
+		if p.Reference.Channel != m.Channel || p.Reference.Message != m.ID || !p.Reference.Strict || !strings.Contains(p.Content, result) {
+			t.Fatalf("unexpected reply %+v", p)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("the reply did not return to the Discord request")
+	}
+}
+
 type failingRelease struct {
 	extension.Host
 }
