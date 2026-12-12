@@ -1,10 +1,10 @@
 const $ = (id) => document.getElementById(id);
 const img = $("world"),
+  courier = $("courier"),
   hour = $("hour"),
   scene = $("scene"),
   motion = $("motion");
-const mobile = matchMedia("(max-width:720px)"),
-  reduced = matchMedia("(prefers-reduced-motion:reduce)");
+const reduced = matchMedia("(prefers-reduced-motion:reduce)");
 const time = () =>
   hour.value === "local"
     ? new Date().getHours() + new Date().getMinutes() / 60
@@ -24,6 +24,9 @@ function lighting() {
     sun = smooth((6.8 - Math.abs(12 - h)) / 2.7);
   const warm = Math.max(0, 1 - Math.abs(5.9 - Math.abs(h - 12)) / 2.2);
   dark = 1 - sun;
+  document
+    .querySelector(".lightbar")
+    .classList.toggle("night", h < 6 || h >= 19);
   $("clock").textContent =
     hour.value === "local"
       ? new Date().toLocaleTimeString([], {
@@ -37,21 +40,18 @@ function lighting() {
   c.drawImage(img, 0, 0);
   const pixels = c.getImageData(0, 0, w, H),
     data = pixels.data;
-  const small = mobile.matches;
   for (let y = 0, k = 0; y < H; y++) {
     const v = y / H;
-    const top = small ? smooth(v / 0.18) : 1;
     for (let x = 0; x < w; x++, k += 4) {
       const u = x / w,
         r = data[k],
         g = data[k + 1],
         b = data[k + 2];
       const window =
-        u > 0.36 && v > 0.11 && v < 0.88 && r > 185 && g > 95 && b < 145
-          ? smooth((r - b - 70) / 90)
+        u > 0.39 && v > 0.11 && v < 0.88 && r > 185 && g > 95 && b < 145
+          ? smooth((r - b - 70) / 90) * smooth((v + 0.86 * u - 0.68) / 0.1)
           : 0;
       const light = sun + window * dark;
-      const shade = small ? top : 0.09 + 0.91 * smooth((u - 0.13) / 0.52);
       const sky = clamp((0.48 - v) * 3) * clamp((b - g + 25) / 55);
       const red =
         r * (0.18 + light * 0.87) + warm * sky * 53 + window * dark * 38;
@@ -61,9 +61,9 @@ function lighting() {
         dark * 12 +
         sun * sky * 20 -
         warm * sky * 13;
-      data[k] = 16 + (red - 16) * shade;
-      data[k + 1] = 25 + (green - 25) * shade;
-      data[k + 2] = 34 + (blue - 34) * shade;
+      data[k] = red;
+      data[k + 1] = green;
+      data[k + 2] = blue;
     }
   }
   c.putImageData(pixels, 0, 0);
@@ -136,10 +136,27 @@ function frame(t) {
     }
   }
   c.globalAlpha = 1;
+
+  // Walk the bridge in both directions, pausing at the two lanterns.
+  if (courier.naturalWidth) {
+    const beat = (t + 3.5) % 16;
+    const u = clamp(((beat % 8) - 0.5) / 6);
+    const x = 1366 + 292 * (beat < 8 ? u : 1 - u);
+    const y = 457 + 17 * Math.sin(Math.PI * u);
+    const pose = u === 0 || u === 1 ? 0 : Math.floor(t * 9) % 4;
+    c.save();
+    c.translate(Math.round(x), Math.round(y));
+    c.scale(beat < 8 ? 1 : -1, 1);
+    c.imageSmoothingEnabled = false;
+    c.drawImage(courier, 30 * pose, 0, 30, 32, -30, -58, 60, 64);
+    c.restore();
+  }
 }
+let elapsed = 0;
 function animate(now) {
   if (now - last > 32) {
-    frame(now * 0.001);
+    elapsed += (now - last) * 0.001;
+    frame(elapsed);
     last = now;
   }
   anim = requestAnimationFrame(animate);
@@ -150,19 +167,30 @@ function update() {
     "aria-label",
     paused ? "Play village motion" : "Pause village motion",
   );
-  motion.textContent = paused ? "▶" : "Ⅱ";
-  if (!paused && visible && !document.hidden)
+  motion.classList.toggle("paused", paused);
+  if (
+    !paused &&
+    visible &&
+    !document.hidden &&
+    !document.querySelector("dialog[open]")
+  ) {
+    last = performance.now();
     anim = requestAnimationFrame(animate);
+  } else if (paused || document.hidden) {
+    for (const note of notes) note.getAnimations().forEach((a) => a.cancel());
+  }
 }
 img
   .decode()
   .then(() => {
     lighting();
     frame(0);
+    if (!courier.complete) courier.onload = () => frame(elapsed);
     new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       update();
     }).observe(scene);
+    document.querySelector(".lightbar").hidden = false;
     motion.onclick = () => {
       paused = !paused;
       update();
@@ -172,7 +200,6 @@ img
       paused = reduced.matches;
       update();
     };
-    mobile.addEventListener("change", lighting);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) lighting();
       update();
@@ -184,3 +211,163 @@ img
   .catch(() => {
     document.querySelector(".lightbar").hidden = true;
   });
+
+// The examples are local. Switching channels never sends anything to Discord.
+const channels = document.querySelector(".channels");
+const choices = channels.querySelectorAll("button");
+const stops = document.querySelectorAll(".stop");
+const notes = document.querySelectorAll(".note");
+const firstRoute = {};
+for (const id of [
+  "source",
+  "message",
+  "agent",
+  "assignment",
+  "desk",
+  "work",
+  "sender",
+  "answer",
+]) {
+  firstRoute[id] = $(id).textContent;
+}
+const examples = {
+  edits: {
+    route: firstRoute,
+    details: [
+      "Maya mentions @Drop in #edits. The workspace owner has approved both Maya and this channel for the server and for Editor.",
+      "Editor is the team’s agent for #edits. It can send work to shared sessions on Edit PC. Reading transcripts and starting sessions each need separate permission.",
+      "A session shared by the editor checks the actual export on Edit PC. Drop reports the filename, duration and resolution in #edits. Anyone who can see the channel can read the reply.",
+    ],
+  },
+  builds: {
+    route: {
+      source: "#builds",
+      message: "“@Drop did the build pass?”",
+      agent: "Builder",
+      assignment: "Drop checks access and asks Builder.",
+      desk: "Studio Mac",
+      work: "A shared session checks the log.",
+      sender: "Drop in #builds",
+      answer: "All tests passed. The build is ready.",
+    },
+    details: [
+      "The same Discord bot can reach different agents. Here the workspace owner has approved the sender and #builds for Builder.",
+      "Builder handles mentions in #builds. It can ask a shared session on the studio computer to check the latest test results.",
+      "The session on Studio Mac checks the build log. Drop replies in #builds so the team can see the results together.",
+    ],
+  },
+  general: {
+    route: {
+      source: "#general",
+      message: firstRoute.message,
+      agent: "Blocked",
+      assignment: "The channel hasn’t been approved.",
+      desk: "No work",
+      work: "No computer gets the message.",
+      sender: "No reply",
+      answer: "This channel hasn’t been approved.",
+    },
+    details: [
+      "Maya can ask about the cut in #edits. Moving the same question to #general changes who can see the answer.",
+      "The workspace owner hasn’t approved #general. Installing the bot or requesting access doesn’t give a channel permission.",
+      "The request stops before it reaches an agent. To enable this example, the owner would need to approve Maya and #general for the server and assign them to an agent.",
+    ],
+  },
+};
+let current = examples.edits;
+function deliver() {
+  notes.forEach((note, i) => {
+    note.getAnimations().forEach((a) => a.cancel());
+    if (paused || (i && current === examples.general)) return;
+    note.animate(
+      [
+        { transform: "translateX(-17px)", opacity: 0 },
+        { opacity: 1, offset: 0.12 },
+        { opacity: 1, offset: 0.88 },
+        { transform: "translateX(17px)", opacity: 0 },
+      ],
+      { duration: 670, delay: i * 670, easing: "steps(24)" },
+    );
+  });
+}
+choices.forEach((button) => {
+  button.addEventListener("click", () => {
+    choices.forEach((b) => b.setAttribute("aria-pressed", b === button));
+    current = examples[button.dataset.channel];
+    $("journey").classList.toggle("blocked", current === examples.general);
+    $("journey").dataset.question = current.route.message;
+    for (const [id, value] of Object.entries(current.route))
+      $(id).textContent = value;
+    deliver();
+  });
+});
+$("journey").dataset.question = firstRoute.message;
+channels.hidden = false;
+new IntersectionObserver(
+  ([entry], observer) => {
+    if (entry.isIntersecting) {
+      deliver();
+      observer.disconnect();
+    }
+  },
+  { threshold: 0.4 },
+).observe($("journey"));
+
+const detail = $("detail");
+function explain(i) {
+  const place = stops[i].querySelector(".place");
+  $("detail-image").src = stops[i].querySelector("img").src;
+  $("detail-title").textContent = place.textContent;
+  $("detail-body").textContent = current.details[i];
+  const last = i === 2 || (i === 1 && current === examples.general);
+  $("next").textContent = last ? "Back to the map" : "Next stop →";
+  $("next").onclick = () => {
+    if (last) detail.close();
+    else explain(i + 1);
+  };
+  if (!detail.open) detail.showModal();
+  else $("detail-title").focus();
+  update();
+}
+stops.forEach((button, i) =>
+  button.addEventListener("click", () => explain(i)),
+);
+
+// Dialogs also open from a direct #story, #setup or #faq link.
+const tour = $("tour");
+const panels = [$("story"), $("setup"), $("faq")];
+function displayPanel() {
+  for (const panel of panels) {
+    if (location.hash === "#" + panel.id) {
+      if (!panel.open) panel.showModal();
+    } else if (panel.open) panel.close();
+  }
+  update();
+}
+for (const panel of [...panels, detail]) {
+  panel.addEventListener("close", () => {
+    if (panel === $("story")) tour.pause();
+    if (location.hash === "#" + panel.id) {
+      if (history.state?.panel === location.hash) history.back();
+      else history.replaceState(null, "", location.href.split("#")[0]);
+    }
+    update();
+  });
+}
+window.addEventListener("hashchange", displayPanel);
+displayPanel();
+// Open before native fragment navigation moves focus off the invoking link.
+for (const link of document.querySelectorAll(".portals a")) {
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+      return;
+    event.preventDefault();
+    history.pushState({ panel: link.hash }, "", link.hash);
+    displayPanel();
+    if (link.hash === "#story") {
+      tour.focus({ preventScroll: true });
+      // Native controls stay available if the browser blocks playback.
+      tour.play().catch(() => {});
+    }
+  });
+}

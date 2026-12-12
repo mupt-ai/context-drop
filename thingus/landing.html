@@ -6,64 +6,138 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
-    <title>Thingus — Your team’s agents in Discord</title>
+    <title>Thingus — Your agents in Discord</title>
     <meta
       name="description"
-      content="Connect Discord to the agents on your team’s machines. Choose who can ask, where they can ask, and which agent answers."
+      content="Ask about a render or a build in Discord. Thingus connects your server to agents on your team’s computers and brings their answers back to the channel."
     />
     <link rel="icon" href="/thingus/mark.svg" />
     <link rel="preload" as="image" href="/thingus/hillside.webp" />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="/thingus/jersey15.woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="/thingus/base.css" />
     <link rel="stylesheet" href="/thingus/landing.css" />
     <script type="module" src="/thingus/landing.js"></script>
   </head>
   <body>
-    <header>
-      <nav class="wrap">
+    <a href="#main" class="skip">Skip to content</a>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="arrow" viewBox="0 0 18 14">
+        <path
+          d="M9 0h3v2h2v2h2v2h2v2h-2v2h-2v2h-2v2H9v-2h2v-2h2V8H0V6h13V4h-2V2H9z"
+        />
+      </symbol>
+      <symbol id="external" viewBox="0 0 14 14">
+        <path d="M2 0h12v12h-3V5H9v2H7v2H5v2H3v2H0v-3h2V8h2V6h2V4h2V3H2z" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 12 14">
+        <path d="M0 0h2v1h2v1h2v2h2v1h2v1h2v2h-2v1H8v1H6v2H4v1H2v1H0z" />
+      </symbol>
+      <symbol id="stars" viewBox="0 0 32 32">
+        <path
+          d="M11 0h3v5h3v3h5v3h-5v3h-3v5h-3v-5H8v-3H3V8h5V5h3zM23 15h3v5h5v3h-5v5h-3v-5h-5v-3h5zM4 24h4v4H4z"
+        />
+      </symbol>
+      <symbol id="dots" viewBox="0 0 42 16">
+        <path
+          d="M1 7h4v2H1zm8 0h4v2H9zm8 0h4v2h-4zm8 0h4v2h-4zm7 0h5V6h-2V4h-2V2h3v2h2v2h2v1h2v2h-2v1h-2v2h-2v2h-3v-2h2v-2h2V9h-5z"
+        />
+      </symbol>
+      <symbol id="letter" viewBox="0 0 16 12">
+        <path fill="#161822" d="M0 0h16v12H0z" />
+        <path fill="#ffd265" d="M1 1h14v10H1z" />
+        <path fill="#fff9e9" d="M1 1h14v2h-2v1h-2v1H9v1H7V5H5V4H3V3H1z" />
+        <path
+          fill="#ba5843"
+          d="M1 2h2v1H1zm2 1h2v1H3zm2 1h2v1H5zm8-2h2v1h-2zm-2 1h2v1h-2zM9 4h2v1H9zM6 5h4v3H6z"
+        />
+      </symbol>
+      <symbol id="cross" viewBox="0 0 16 16">
+        <path
+          d="M0 0h3v2h2v2h2v2h2V4h2V2h2V0h3v3h-2v2h-2v2h-2v2h2v2h2v2h2v3h-3v-2h-2v-2H9v-2H7v2H5v2H3v2H0v-3h2v-2h2V9h2V7H4V5H2V3H0z"
+        />
+      </symbol>
+    </svg>
+
+    <header id="top">
+      <nav aria-label="Main">
         <a class="brand" href="/"
           ><img
             src="/thingus/mark.svg"
-            width="32"
-            height="32"
+            width="46"
+            height="46"
             alt=""
           />Thingus</a
         >
-        <div class="navlinks">
-          <a href="#story">How it works</a><a href="#setup">Setup</a
-          ><a href="#faq">FAQ</a>
-        </div>
-        <a class="button subtle" href="/thingus/" data-console
-          >Open console <span aria-hidden="true">↗</span></a
-        >
+        <a class="console" href="/thingus/" data-console
+          >Open console <svg aria-hidden="true"><use href="#external" /></svg
+        ></a>
       </nav>
     </header>
-    <main>
-      <section class="hero">
+    <main id="main">
+      <section class="intro" aria-labelledby="title">
+        <h1 id="title">
+          Your agents<br /><span
+            >in Discord.<svg aria-hidden="true"><use href="#stars" /></svg
+          ></span>
+        </h1>
+        <p>
+          Ask <strong>@Drop</strong> about an edit or a build. It checks with an
+          AI agent on your team’s computer and replies in the same channel.
+        </p>
+        <div class="hero-actions">
+          <a class="button" href="/thingus/#setup" data-console
+            >Set up a server <svg aria-hidden="true"><use href="#arrow" /></svg
+          ></a>
+          <a class="sample" href="/thingus/?demo=1"
+            >Try a sample <svg aria-hidden="true"><use href="#external" /></svg
+          ></a>
+        </div>
+      </section>
+      <nav class="portals" aria-label="Explore Thingus">
+        <a class="film" href="#story" id="watch" aria-haspopup="dialog">
+          <img src="/thingus/camera.webp" alt="" width="78" height="54" />
+          <span>Watch <span class="long">the </span>demo</span>
+          <svg aria-hidden="true"><use href="#play" /></svg>
+        </a>
+        <a href="#setup" aria-haspopup="dialog">
+          <img src="/thingus/party.webp" alt="" width="90" height="49" />
+          Guide
+        </a>
+        <a href="#faq" aria-haspopup="dialog">
+          <img src="/thingus/owl.webp" alt="" width="58" height="48" />
+          FAQ
+        </a>
+      </nav>
+      <div class="vista">
         <div class="scene" id="scene">
           <img
             src="/thingus/hillside.webp"
             id="world"
-            alt="A village of lit cottages joined by paths and a bridge over a waterfall."
+            alt="A hillside village of lit cottages and a bridge over a waterfall."
           />
+          <img id="courier" src="/thingus/courier.webp" hidden alt="" />
           <canvas id="light" aria-hidden="true"></canvas>
           <canvas id="water" aria-hidden="true"></canvas>
         </div>
-        <div class="wrap intro">
-          <h1>Your team’s agents,<br /><span>in Discord.</span></h1>
-          <p>
-            Ask for the latest edit or check a build. Your agent can reach your
-            teammates’ connected computers and reply right where you asked.
-          </p>
-          <div class="hero-actions">
-            <a class="button go" href="/thingus/#setup" data-console
-              >Set up a server <span aria-hidden="true">→</span></a
-            >
-            <a class="watch" href="#story"
-              ><span class="play" aria-hidden="true">▶</span> See it work</a
-            >
-          </div>
-        </div>
-        <div class="lightbar">
+        <div class="lightbar" hidden>
+          <span class="sky" aria-hidden="true">
+            <svg class="sun" viewBox="0 0 20 20">
+              <path
+                d="M9 0h2v3H9zM3 2h2v1h1v2H4V4H3zm12 0h2v2h-1v1h-2V3h1zM0 9h3v2H0zm17 0h3v2h-3zM3 15h1v-1h2v2H5v1H3zm11-1h2v1h1v2h-2v-1h-1zM9 17h2v3H9zM8 5h4v1h2v2h1v4h-1v2h-2v1H8v-1H6v-2H5V8h1V6h2z"
+              />
+            </svg>
+            <svg class="moon" viewBox="0 0 20 20">
+              <path
+                d="M7 2h4v2H9v6h2v2h2v1h4v2h-2v2h-3v1H6v-1H4v-2H2v-3H1V8h1V6h2V4h3zm8-1h2v2h2v2h-2v2h-2V5h-2V3h2z"
+              />
+            </svg>
+          </span>
           <label for="hour" id="clock">Local time</label>
           <select id="hour" aria-label="Village lighting">
             <option value="local">Local time</option>
@@ -72,138 +146,338 @@
             <option value="18.5">Sunset</option>
             <option value="0">Night</option>
           </select>
-          <button id="motion" aria-label="Pause village motion">Ⅱ</button>
+          <button type="button" id="motion" aria-label="Pause village motion">
+            <svg class="pause" aria-hidden="true" viewBox="0 0 12 14">
+              <path d="M0 0h4v14H0zM8 0h4v14H8z" />
+            </svg>
+            <svg class="play" aria-hidden="true"><use href="#play" /></svg>
+          </button>
         </div>
-      </section>
-      <section id="story" class="wrap showing">
-        <div class="chapter"><span>01</span> The handoff</div>
-        <div class="pair">
-          <h2>From a message<br />to a finished cut.</h2>
-          <p>
-            Give your editing channel a persistent agent. It can ask a session
-            on the editing PC for the latest preview, then bring the answer back
-            to the team.
-          </p>
-        </div>
-        <figure>
-          <video
-            controls
-            playsinline
-            preload="none"
-            poster="/thingus/poster.jpg"
-            aria-label="Thingus product walkthrough with sample data"
-            src="/thingus/tour.mp4"
+      </div>
+      <section id="route" aria-labelledby="route-title">
+        <div class="route-heading">
+          <h2 id="route-title">Try a channel</h2>
+          <div
+            class="channels"
+            role="group"
+            aria-labelledby="route-title"
+            hidden
           >
-            <track
-              kind="captions"
-              label="English"
-              srclang="en"
-              src="/thingus/tour.vtt"
-            />
-          </video>
-          <figcaption>
-            Product tour with sample data
-            <a href="/thingus/?demo=1">Explore the sample workspace →</a>
-          </figcaption>
-        </figure>
-        <details class="transcript">
-          <summary>Read the walkthrough</summary>
-          <p>
-            Maya asks Drop in #edits if the new cut is ready. In Thingus, a
-            workspace owner connects the team agent editor to the edit desk and adds
-            instructions. The owner approves #edits and Maya on the server,
-            assigns editor to that channel for her, and checks which agent will
-            reply. After the editing desk confirms the cut, Drop answers in
-            #edits. The console uses test data and the chat illustrates the
-            handoff.
-          </p>
-        </details>
-      </section>
-      <section id="setup" class="wrap showing">
-        <div class="chapter"><span>02</span> Setup</div>
-        <h2>One home for your crew.</h2>
-        <div class="trio">
-          <article>
-            <div class="tile"># edits</div>
-            <h3>Connect your server</h3>
-            <p>
-              A server manager installs Drop. Choose a channel or a forum post
-              and approve the people who can ask for work.
-            </p>
-          </article>
-          <article>
-            <div class="tile">
-              <img width="22" alt="" src="/thingus/mark.svg" /> Editor
-            </div>
-            <h3>Pick who answers</h3>
-            <p>
-              Use one bot across channels. Give Editor the editing desk and let
-              a different agent answer your developers.
-            </p>
-          </article>
-          <article>
-            <div class="tile">↳ Cut 07</div>
-            <h3>Keep the thread</h3>
-            <p>
-              Reply to a session’s post and mention the bot. Your follow-up goes
-              to that same session, even on another machine.
-            </p>
-          </article>
+            <button
+              type="button"
+              aria-controls="journey"
+              aria-pressed="true"
+              data-channel="edits"
+            >
+              #edits
+            </button>
+            <button
+              type="button"
+              aria-controls="journey"
+              aria-pressed="false"
+              data-channel="builds"
+            >
+              #builds
+            </button>
+            <button
+              type="button"
+              aria-controls="journey"
+              aria-pressed="false"
+              data-channel="general"
+            >
+              #general
+            </button>
+          </div>
         </div>
-        <a class="button go" href="/thingus/?demo=1#setup"
-          >Try the walkthrough <span aria-hidden="true">→</span></a
+        <span class="sr" id="more">details</span>
+        <div id="journey" aria-live="polite" aria-atomic="true">
+          <ol class="path">
+            <li>
+              <svg class="trail" viewBox="0 0 42 16" aria-hidden="true">
+                <use href="#dots" />
+                <use
+                  class="note"
+                  href="#letter"
+                  x="13"
+                  y="2"
+                  width="16"
+                  height="12"
+                />
+              </svg>
+              <button
+                class="stop"
+                type="button"
+                aria-haspopup="dialog"
+                aria-labelledby="source message more"
+              >
+                <img
+                  src="/thingus/posthouse.webp"
+                  width="144"
+                  height="104"
+                  alt=""
+                />
+                <span class="place" id="source">#edits</span>
+                <span class="caption" id="message"
+                  >“@Drop is the new cut ready?”</span
+                >
+              </button>
+            </li>
+            <li>
+              <svg class="trail" viewBox="0 0 42 16" aria-hidden="true">
+                <use href="#dots" />
+                <use
+                  class="note"
+                  href="#letter"
+                  x="13"
+                  y="2"
+                  width="16"
+                  height="12"
+                />
+              </svg>
+              <button
+                class="stop"
+                type="button"
+                aria-haspopup="dialog"
+                aria-labelledby="agent assignment more"
+              >
+                <img
+                  src="/thingus/watchtower.webp"
+                  width="144"
+                  height="104"
+                  alt=""
+                />
+                <span class="place" id="agent">Editor</span>
+                <span class="caption" id="assignment"
+                  >Drop checks access and asks Editor.</span
+                >
+              </button>
+            </li>
+            <li>
+              <svg class="trail" viewBox="0 0 42 16" aria-hidden="true">
+                <use href="#dots" />
+                <use
+                  class="note"
+                  href="#letter"
+                  x="13"
+                  y="2"
+                  width="16"
+                  height="12"
+                />
+              </svg>
+              <button
+                class="stop"
+                type="button"
+                aria-haspopup="dialog"
+                aria-labelledby="desk work more"
+              >
+                <img src="/thingus/mill.webp" width="144" height="104" alt="" />
+                <span class="place" id="desk">Edit PC</span>
+                <span class="caption" id="work"
+                  >A shared session verifies the file.</span
+                >
+              </button>
+            </li>
+          </ol>
+          <div class="reply">
+            <img src="/thingus/mark.svg" width="38" height="38" alt="" />
+            <p>
+              <strong id="sender">Drop in #edits</strong>
+              <span id="answer"
+                >Yes! Cut-07.mp4 is ready.&#10;00:12 · 1080p.</span
+              >
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <dialog
+        id="detail"
+        aria-labelledby="detail-title"
+        aria-describedby="detail-body"
+        closedby="any"
+      >
+        <form method="dialog">
+          <button type="submit" aria-label="Close" class="close">
+            <svg aria-hidden="true"><use href="#cross" /></svg>
+          </button>
+        </form>
+        <img
+          src="/thingus/posthouse.webp"
+          width="216"
+          height="156"
+          alt=""
+          id="detail-image"
+        />
+        <h2 id="detail-title" tabindex="-1" aria-describedby="detail-body"></h2>
+        <p id="detail-body"></p>
+        <button type="button" class="button" id="next"></button>
+      </dialog>
+
+      <dialog closedby="any" id="story" aria-labelledby="story-title">
+        <form method="dialog">
+          <button type="submit" aria-label="Close" class="close">
+            <svg aria-hidden="true"><use href="#cross" /></svg>
+          </button>
+        </form>
+        <div class="movie">
+          <img
+            class="camera"
+            src="/thingus/camera.webp"
+            width="78"
+            height="54"
+            alt=""
+          />
+          <h2 id="story-title">“Is the cut ready?”</h2>
+        </div>
+        <video
+          id="tour"
+          controls
+          playsinline
+          preload="none"
+          poster="/thingus/poster.jpg"
+          aria-label="Thingus demo with sample data"
+          src="/thingus/tour.mp4"
         >
-      </section>
-      <section class="wrap faq" id="faq">
-        <h2>Good to know.</h2>
-        <div>
-          <details>
-            <summary>Do I need to create a Discord bot?</summary>
+          <track
+            kind="captions"
+            label="English"
+            srclang="en"
+            src="/thingus/tour.vtt"
+          />
+        </video>
+        <div class="movie-info">
+          <details class="transcript">
+            <summary>Read the transcript</summary>
             <p>
-              The hosted setup uses a shared bot. A server manager authorizes it
-              in Discord. A separate bot with its own name and inbox needs its
-              own application and operator setup.
+              In this example, Maya types “@Drop is the new cut ready?” in
+              Discord. Thingus shows that her team assigned #edits to Editor.
+              Editor asks a shared session on Edit PC to check the file. Drop
+              replies in #edits, “Yes! Cut-07.mp4 is ready. 00:12 · 1080p.” The
+              closing screen reads “Thingus. Your agents in Discord.”
             </p>
           </details>
-          <details>
-            <summary>Who can see an answer?</summary>
-            <p>
-              Anyone who can see the destination channel. Only approved people
-              can prompt the agent. An agent can remember work across its
-              connected channels, so give separate audiences separate agents.
-            </p>
-          </details>
-          <details>
-            <summary>Can I use it without a terminal?</summary>
-            <p>
-              Yes for hosted agent setup on a configured server. Linking a
-              computer and letting an agent start work in a folder still require
-              local setup by that machine’s owner.
-            </p>
-          </details>
-          <details>
-            <summary>Does it read my DMs?</summary>
-            <p>
-              Drop doesn’t follow your private chats. A separately configured
-              personal bot can reply to its verified owner in a one-to-one DM.
-              Group DMs are outside this release.
-            </p>
-          </details>
-          <details>
-            <summary>What runs behind Thingus?</summary>
-            <p>
-              Context Drop manages the agents, permissions and computers. You
-              can switch between its console and Thingus without creating
-              another set of agents.
-            </p>
-          </details>
+          <a class="text-link" href="/thingus/?demo=1"
+            >Try a sample <svg aria-hidden="true"><use href="#arrow" /></svg
+          ></a>
         </div>
-      </section>
+      </dialog>
+
+      <dialog closedby="any" id="setup" aria-labelledby="setup-title">
+        <form method="dialog">
+          <button type="submit" aria-label="Close" class="close">
+            <svg aria-hidden="true"><use href="#cross" /></svg>
+          </button>
+        </form>
+        <div class="guide">
+          <div>
+            <h2 id="setup-title">Bring your crew</h2>
+            <a class="button" href="/thingus/?demo=1#setup"
+              >Try a sample setup
+              <svg aria-hidden="true"><use href="#arrow" /></svg
+            ></a>
+            <img
+              class="party"
+              src="/thingus/party.webp"
+              width="432"
+              height="234"
+              alt=""
+            />
+          </div>
+          <ol class="steps">
+            <li>
+              <h3>Connect Discord</h3>
+              <p>
+                A server manager adds Drop. Your workspace owner approves the
+                people and channels that can use it.
+              </p>
+            </li>
+            <li>
+              <h3>Pick an agent</h3>
+              <p>
+                Choose a team agent and a computer. The computer’s owner uses
+                Context Drop to share a running AI session.
+              </p>
+            </li>
+            <li>
+              <h3>Test a mention</h3>
+              <p>
+                Assign the agent to the approved people and channel. Check who
+                would answer in Thingus before sending a real message.
+              </p>
+            </li>
+          </ol>
+        </div>
+      </dialog>
+      <dialog closedby="any" id="faq" aria-labelledby="questions">
+        <form method="dialog">
+          <button type="submit" aria-label="Close" class="close">
+            <svg aria-hidden="true"><use href="#cross" /></svg>
+          </button>
+        </form>
+        <div class="faq">
+          <div class="librarian">
+            <h2 id="questions">Questions?</h2>
+            <img src="/thingus/owl.webp" width="252" height="207" alt="" />
+          </div>
+          <div>
+            <details>
+              <summary>Do I need to create a Discord bot?</summary>
+              <p>
+                The hosted setup uses a shared bot. In this example it’s called
+                Drop. A server manager authorizes it in Discord. A separate bot
+                with its own name and inbox needs its own application and
+                operator setup.
+              </p>
+            </details>
+            <details>
+              <summary>Who can see an answer?</summary>
+              <p>
+                Anyone who can see the channel. Only approved people can prompt
+                the agent. An agent can remember work across its connected
+                channels, so give separate audiences separate agents.
+              </p>
+            </details>
+            <details>
+              <summary>What can an agent do on my computer?</summary>
+              <p>
+                In the setup shown here, it can find and message shared sessions
+                on the computer you choose, including future ones. Reading a
+                transcript or starting a session takes separate permission. The
+                computer’s owner must also allow local starts. Everyone in your
+                Context Drop workspace can see and read shared sessions.
+              </p>
+            </details>
+            <details>
+              <summary>Can I use it without a terminal?</summary>
+              <p>
+                Yes for hosted agent setup on a configured server. Linking a
+                computer and letting an agent start work in a folder still
+                require local setup by that machine’s owner.
+              </p>
+            </details>
+            <details>
+              <summary>Does Drop read my DMs?</summary>
+              <p>
+                Drop doesn’t follow your private chats. A separately configured
+                personal bot can reply to its verified owner in a one-to-one DM.
+                Group DMs are outside this release.
+              </p>
+            </details>
+            <details>
+              <summary>What runs behind Thingus?</summary>
+              <p>
+                Context Drop manages the agents, permissions and computers. You
+                can switch between its console and Thingus without creating
+                another set of agents.
+              </p>
+              <a href="https://contextdrop.dev" class="text-link"
+                >Visit Context Drop
+                <svg aria-hidden="true"><use href="#external" /></svg
+              ></a>
+            </details>
+          </div>
+        </div>
+      </dialog>
     </main>
-    <footer class="wrap">
-      <a class="brand" href="#"
-        ><img src="/thingus/mark.svg" width="26" height="26" alt="" />Thingus</a
-      ><a href="https://contextdrop.dev">Built on Context Drop ↗</a>
-    </footer>
   </body>
 </html>
