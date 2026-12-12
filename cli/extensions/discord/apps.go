@@ -131,29 +131,53 @@ func (e *Ext) verify(ctx context.Context) error {
 }
 
 func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
-	// The host asks its first source to resolve bare channel names. Leave
-	// existing names to the next source when Discord is registered first.
-	if len(names) > 0 && !strings.HasPrefix(names[0], prefix) {
-		for _, src := range e.host.Sources(ctx, org, "") {
-			if src.Kind != Name {
-				return e.host.Places(ctx, src.Kind, org, names)
-			}
-		}
-	}
-	st, err := e.get(org)
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for _, name := range names {
+	// The host sends its first registered source the entire list. Resolve
+	// Discord entries locally and give only the remaining names to the
+	// previous default source, keeping the caller's order.
+	ids := make([]string, len(names))
+	var other []string
+	var st *state
+	for i, name := range names {
 		ch, ok := strings.CutPrefix(name, prefix)
+		if !ok {
+			other = append(other, name)
+			continue
+		}
+		if st == nil {
+			data, err := e.get(org)
+			if err != nil {
+				return nil, err
+			}
+			st = &data
+		}
 		g := st.channel(ch)
-		if !ok || g == nil || !g.enabled() || !e.ownsGuild(org, g.Guild) {
+		if g == nil || !g.enabled() || !e.ownsGuild(org, g.Guild) {
 			return nil, extension.Errorf("bad_request", "use an approved discord:CHANNEL_ID")
 		}
-		ids = append(ids, ch)
+		ids[i] = ch
 	}
-	return ids, nil
+	if len(other) == 0 {
+		return ids, nil
+	}
+	for _, src := range e.host.Sources(ctx, org, "") {
+		if src.Kind == Name {
+			continue
+		}
+		resolved, err := e.host.Places(ctx, src.Kind, org, other)
+		if err != nil {
+			return nil, err
+		}
+		if len(resolved) != len(other) {
+			return nil, extension.Errorf("bad_request", "could not resolve all channels on %s", src.Title)
+		}
+		for i, id := range ids {
+			if id == "" {
+				ids[i], resolved = resolved[0], resolved[1:]
+			}
+		}
+		return ids, nil
+	}
+	return nil, extension.Errorf("bad_request", "use an approved discord:CHANNEL_ID")
 }
 
 func invite(app string) string {
@@ -194,6 +218,13 @@ func (e *Ext) AddApp(ctx context.Context, org, by, agent, name string) (extensio
 	}
 	if full != agent || bot == nil {
 		return extension.App{}, extension.Errorf("forbidden", "no Discord application configured for this agent")
+	}
+	// An unlinked account can never prompt an owner-only agent. Reject a
+	// missing owner machine before persisting a bot with no linking action.
+	if owner == "" {
+		if err := e.checkOrgAudience(org, machine, "discord"); err != nil {
+			return extension.App{}, err
+		}
 	}
 	if err := bot.verify(ctx); err != nil {
 		return extension.App{}, err

@@ -46,14 +46,20 @@ func agentBot(t *testing.T, l orgtest.Lab, e *Ext, name, app string, personal bo
 		t.Fatalf("create: %d", code)
 	}
 	bot := &Ext{app: app, token: name, org: l.Name, agent: st.Agent, api: e.api, host: e.host}
-	if personal {
-		bot.ownerMachine = "desk"
-	}
 	// Simulate operator provisioning once the full session ID is known.
 	e.bots = append(e.bots, bot)
 	path := "agents/" + name + "/apps/discord?org=lab"
 	if personal && l.Ada.Call("POST", path, true, nil, nil) != 403 {
 		t.Fatal("org admin bound a member's personal bot")
+	}
+	if personal {
+		if got := owner.Call("POST", path, true, nil, nil); got != 400 {
+			t.Fatalf("missing owner machine: %d", got)
+		}
+		if s, err := e.get(l.Name); err != nil || s.bound(st.Agent) != nil {
+			t.Fatalf("invalid binding persisted: %v", err)
+		}
+		bot.ownerMachine = "desk"
 	}
 	if code := owner.Call("POST", path, true, nil, nil); code != 200 {
 		t.Fatalf("add bot: %d", code)
@@ -121,8 +127,12 @@ func TestTwoServersOneDedicatedSession(t *testing.T) {
 	if len(turns) != 2 || turns[0].Agent != turns[1].Agent || !strings.Contains(turns[0].Text, "server 22") || !strings.Contains(turns[1].Text, "server 77") {
 		t.Fatalf("unexpected agent turns: %d", len(turns))
 	}
-	orgtest.WaitFor(t, "reply address", func() bool { s, _ := e.get(l.Name); return len(s.guild("77").Routes) == 1 })
-	e.deliver(ctx, incoming("606", "101")) // org bot must not take a dedicated reply
+	orgtest.WaitFor(t, "reply address", func() bool {
+		s, _ := e.get(l.Name)
+		return len(s.guild("77").Routes) == 1 && len(s.guild("22").Routes) == 1
+	})
+	policy(t, l, "22", "12", channelID, "33", "", 200) // re-saving the grant preserves pending replies
+	e.deliver(ctx, incoming("606", "101"))             // org bot must not take a dedicated reply
 	reply := mention("12", "22", channelID, "607")
 	reply.Type = 19
 	reply.Reference = &reference{Guild: "22", Channel: channelID, Message: "101"}

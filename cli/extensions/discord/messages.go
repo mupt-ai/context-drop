@@ -151,8 +151,14 @@ func (e *Ext) sender(st *state, g *install, c extension.Caller, ch string) (*Ext
 			return nil, denied
 		}
 	}
-	if err := e.host.MayReach(c.Org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: ch}); err != nil {
-		return nil, extension.Errorf("forbidden", "%v", err)
+	// Settings supplied by the CLI can retain the qualified Discord
+	// target, while the console stores the resolved numeric ID.
+	reach := extension.Reach{Kind: Name, Tool: postTool, Channel: ch}
+	if err := e.host.MayReach(c.Org, machine, reach); err != nil {
+		reach.Channel = prefix + ch
+		if agent == "" || e.host.MayReach(c.Org, machine, reach) != nil {
+			return nil, extension.Errorf("forbidden", "%v", err)
+		}
 	}
 	return bot, nil
 }
@@ -288,19 +294,31 @@ func (e *Ext) deliverDM(ctx context.Context, m message) {
 	e.forward(ctx, e.org, e.agent, b.Owner, m)
 }
 
+// A channel wildcard also makes the host's user reach check succeed
+// for owner-only agents. Refuse ambiguous grants at setup and delivery.
+func (e *Ext) checkOrgAudience(org, machine, user string) error {
+	r := extension.Reach{Kind: Name, Tool: postTool}
+	if e.host.MayReach(org, machine, r) == nil {
+		return extension.Errorf("forbidden", "use explicit channels instead of all for Discord messaging")
+	}
+	r.User = user
+	if err := e.host.MayReach(org, machine, r); err != nil {
+		return extension.Errorf("forbidden", "enable message_discord and configure ownerMachine for an owner-only bot: %v", err)
+	}
+	return nil
+}
+
 func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) {
 	machine, _, ok := strings.Cut(agent, "/")
-	// Check the sender separately from the channel. A previous conversation
-	// in the channel must never turn into permission for a new person.
-	reach := extension.Reach{Kind: Name, Tool: postTool, User: m.Author.ID}
-	if owner != "" {
-		reach.UserMachine = e.ownerMachine
-	} else if e.host.AsApp(org, agent) && e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool}) == nil {
-		// A wildcard channel grant would make the user check below succeed
-		// even for an owner-only agent. Require an explicit audience.
+	if !ok {
 		return
 	}
-	if !ok || e.host.MayReach(org, machine, reach) != nil {
+	persistent := e.host.AsApp(org, agent)
+	if owner == "" && persistent {
+		if e.checkOrgAudience(org, machine, m.Author.ID) != nil {
+			return
+		}
+	} else if e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool, User: m.Author.ID, UserMachine: e.ownerMachine}) != nil {
 		return
 	}
 	text := strings.TrimSpace(strings.NewReplacer("<@"+e.app+">", "", "<@!"+e.app+">", "").Replace(m.Content))
@@ -308,7 +326,7 @@ func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) 
 		return
 	}
 	tool := "send"
-	if e.host.AsApp(org, agent) {
+	if persistent {
 		tool = postTool
 	}
 	location := "in server " + m.Guild

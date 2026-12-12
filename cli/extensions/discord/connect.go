@@ -233,6 +233,18 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 		if now == nil || !now.Since.Equal(g.Since) || now.Revision != g.Revision {
 			return changed
 		}
+		// A repeated save must not break pending native replies or
+		// invalidate a post that is still waiting on Discord.
+		if !revoke {
+			if app == "" && slices.Equal(now.Channels, channels) && slices.Equal(now.Users, users) {
+				return nil
+			}
+			if app != "" && slices.ContainsFunc(now.Grants, func(old grant) bool {
+				return old.App == p.App && old.Agent == p.Agent && slices.Equal(old.Channels, p.Channels) && slices.Equal(old.Users, p.Users)
+			}) {
+				return nil
+			}
+		}
 		now.Revision++
 		switch {
 		case app == "" && revoke:

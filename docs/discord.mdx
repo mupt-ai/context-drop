@@ -12,7 +12,7 @@ Maya asks “@Studio ask the build agent for a preview” in the creators' serve
 
 ## Connect each server
 
-1. As an org owner who can manage the Discord server, open **Connections → Discord → Connect Discord**. If Discord is missing, ask your [server operator](#configure-the-managed-server) to enable it.
+1. As an org owner who can manage the Discord server, open **Connections → Discord → Connect Discord**. If Discord is missing, ask your [server operator](#configure-the-server) to enable it.
 2. Approve your org’s bot. Repeat with **Add server** for every trusted server. Each starts with messaging off. Installing an agent bot in Discord alone grants no access.
 3. In Discord, enable **User Settings → Advanced → Developer Mode**. Copy the server ID, private text channel IDs and trusted human user IDs. Give the bots **View Channel**, **Send Messages** and **Read Message History** there. Restrict their visibility elsewhere.
 4. In **Connections → Discord**, enter the server ID and comma-separated channel and user IDs. Use `server` for the bot field and `save` for the action. This replaces that server's policy. Exact IDs only. Org machines and mods with the `discord` capability can now post via the org bot. Trusted users can reply to coding sessions. Fresh mentions still need a bot grant.
@@ -30,7 +30,7 @@ Optionally, an org front agent without a dedicated app can answer through the or
 
 ## Ask and reply
 
-- Mention one bot in a new text message. The agent gets the Discord author ID, server ID, text and reply target. It calls `message_discord(to, text)` with that target to make a native reply. Its normal tool and channel permissions still apply. Once reached in a granted channel it can answer there.
+- Mention one bot in a new text message. The agent gets the Discord author ID, server ID, text and reply target. It calls `message_discord(to, text)` with that target to make a native reply. Its normal tool and channel permissions still apply. Once reached in a granted channel it can answer there. To let it post first, include the channel in the agent’s own `--channels` list as well. Use `discord:CHANNEL_ID` alongside any existing channel names.
 - Coding sessions use their ordinary `send` tool with `discord:CHANNEL_ID`. Use `cdrop discord status` to see connected server IDs, bot grants and available targets. The org bot labels each post with its sender. Posts suppress pings and link previews.
 - Use Discord **Reply** on the agent's post and explicitly mention the same bot. A reply with the ping off may arrive without text. The original session gets it as a prompt, even on another machine. Its machine must accept org messages. Reply using the supplied `discord:CHANNEL_ID/MESSAGE_ID` target.
 - The server tracks the last 512 reply addresses per guild and up to 512 private addresses per personal bot for seven days. An expired, unknown or ended session never falls back to another agent. Bare terminal and mod posts have no return session.
@@ -57,7 +57,7 @@ The default upload limit is **25 MiB**. For a larger file, make a smaller previe
 ## Revoke access
 
 - In **Connections → Discord**, enter the server ID and bot ID (or `front`) and type `revoke` in the action field to remove one grant. Enter `none` for both lists when revoking. Use `server` with `revoke` to remove the entire server and release its claim.
-- Use `server`, `save` and `none` in both lists to pause the server. Replacing a server policy forgets its reply routes and drops grants that no longer fit. Restoring the policy does not restore dropped grants. Losing a personal bot's last grant clears its link and private reply addresses.
+- Use `server`, `save` and `none` in both lists to pause the server. Changing a server policy forgets its reply routes and drops grants that no longer fit. Restoring the policy does not restore dropped grants. Losing a personal bot's last grant clears its link and private reply addresses.
 - Remove a bot in **Messaging** to clear all of its grants, link and routes. Choose **Disconnect Discord** to clear every server and binding. Remove the apps separately in Discord. Uninstalling there alone leaves Context Drop's settings in place.
 
 ## Configure the server

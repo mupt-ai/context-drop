@@ -113,7 +113,7 @@ func (e *Ext) Manifest() extension.Manifest {
 		Capabilities: []extension.CapabilitySpec{{Name: Name, Description: "Send messages to approved Discord channels"}},
 		Summary:      &extension.SummaryDescriptor{Title: "Discord"},
 		Connect:      &extension.ConnectDescriptor{Kind: "oauth", CallbackPath: callback},
-		Needs:        []extension.Need{extension.NeedDeliver, extension.NeedState, extension.NeedRouting, extension.NeedAgentName},
+		Needs:        []extension.Need{extension.NeedDeliver, extension.NeedAddress, extension.NeedState, extension.NeedRouting, extension.NeedAgentName},
 	}
 }
 

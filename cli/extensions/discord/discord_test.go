@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,9 @@ func TestDriverAndManifest(t *testing.T) {
 		}
 	}
 	m := extension.ManifestOf(e)
+	if !slices.Contains(m.Needs, extension.NeedAddress) {
+		t.Fatal("missing host address capability")
+	}
 	if err := m.Validate(); err != nil {
 		t.Fatal(err)
 	}

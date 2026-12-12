@@ -185,11 +185,32 @@ func machine() *orgtest.FakeMachine {
 
 func TestWithAnotherMessagingSource(t *testing.T) {
 	e, _ := mockDiscord(t)
-	orgtest.NewOrg(t, e, &slack.Ext{})
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/conversations.list") {
+			t.Errorf("unexpected Slack request: %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"ok":true,"channels":[{"id":"C0000DEP","name":"design"}]}`)
+	}))
+	t.Cleanup(api.Close)
+	other := &slack.Ext{API: api.URL}
+	orgtest.NewOrg(t, e, other)
 	ctx := t.Context()
 	enable(t, e)
 	if _, err := e.host.Places(ctx, "", "acme", []string{"#team"}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "slack") {
 		t.Fatalf("default channel must resolve on Slack: %v", err)
+	}
+	if err := other.Connect(slack.Workspace{Org: "acme", TeamID: "T1", TeamName: "Acme", BotUserID: "U0000BOT"}, "fake-token"); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"#design", prefix + channelID}
+	want := []string{"C0000DEP", channelID}
+	for range 2 {
+		ids, err := e.host.Places(ctx, "", "acme", names)
+		if err != nil || !slices.Equal(ids, want) {
+			t.Errorf("mixed channels %v: got %v, %v; want %v", names, ids, err, want)
+		}
+		slices.Reverse(names)
+		slices.Reverse(want)
 	}
 }
 
@@ -226,6 +247,10 @@ func TestStandaloneCodingSessionAndCatalog(t *testing.T) {
 	}
 	if p := <-posts; p.Reference.Message != "" || !strings.Contains(p.Content, "preview?") {
 		t.Fatalf("unexpected post: %+v", p)
+	}
+	// A repeated save of the same policy must preserve this post's route.
+	if err := e.SetupForm(ctx, "acme", "owner", map[string]string{"guild": "22", "bot": "server", "channels": channelID, "users": "33", "action": "save"}); err != nil {
+		t.Fatal(err)
 	}
 	// A different replica can route the reply from the shared store.
 	other := &Ext{app: e.app, host: e.host}
@@ -264,6 +289,32 @@ func incoming(event, parent string) message {
 		m.Reference = &reference{Guild: m.Guild, Channel: m.Channel, Message: parent}
 	}
 	return m
+}
+
+func TestFirstPostToExplicitChannel(t *testing.T) {
+	for _, ch := range []string{prefix + channelID, channelID} {
+		t.Run(ch, func(t *testing.T) {
+			e, _ := mockDiscord(t)
+			agents := orgtest.NewAgents(t, postTool, "")
+			o := orgtest.NewOrg(t, e, agents)
+			enable(t, e)
+			c := o.Join(machine())
+			ctx := t.Context()
+			var st persistent.Status
+			if err := c.Post(ctx, "agents/create", persistent.Settings{Name: "studio", Key: "sk-ant-right", Channels: []string{ch}, Allow: []string{postTool}}, &st); err != nil {
+				t.Fatal(err)
+			}
+			orgtest.WaitFor(t, "agent", func() bool { return e.host.AsApp("acme", st.Agent) })
+			if err := e.SetupForm(ctx, "acme", "owner", map[string]string{"guild": "22", "bot": "front", "channels": channelID, "users": "33"}); err != nil {
+				t.Fatal(err)
+			}
+			caller := extension.NewCaller("acme", "agent-studio", "", nil)
+			caller.ReplyTo = st.Agent
+			if _, err := e.Send(ctx, caller, prefix+channelID, "hello", "studio", st.Agent); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
