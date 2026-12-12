@@ -1,4 +1,4 @@
-/* The home page (contextdrop.dev). It shares app.css's tokens, buttons, and commands. */
+/* The home page (cdrop.dev). It shares app.css's tokens, buttons, and commands. */
 
 .site { --gutter: max(24px, calc(50vw - 560px)); }
 .site-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 72px; padding: 0 var(--gutter); border-bottom: 1px solid hsl(var(--border)); }

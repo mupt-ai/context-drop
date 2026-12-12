@@ -20,4 +20,4 @@ A clear, concise description of the bug.
 - `cdrop --version`:
 - OS (macOS / Linux):
 - Agent harness(es) and multiplexer/app (Claude Code, Codex, Pi, OpenCode, Muse Code, Antigravity; tmux, herdr, Rex, desktop app, etc.):
-- Server (hosted `contextdrop.dev` or self-hosted):
+- Server (hosted `cdrop.dev` or self-hosted):

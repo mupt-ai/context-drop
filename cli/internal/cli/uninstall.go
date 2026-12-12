@@ -171,7 +171,7 @@ func newUninstallCommand() *cobra.Command {
 				fmt.Fprintln(out, "Your agents' config is as it was before Context Drop. Sessions that are running keep what they loaded until\nthey restart. `cdrop setup agents` puts it back.")
 				return nil
 			}
-			fmt.Fprintln(out, "Context Drop is off this machine. Agent sessions that are running keep what they loaded until they restart.\nTo install it again: curl -fsSL https://contextdrop.dev/install.sh | bash")
+			fmt.Fprintln(out, "Context Drop is off this machine. Agent sessions that are running keep what they loaded until they restart.\nTo install it again: curl -fsSL https://cdrop.dev/install.sh | bash")
 			return nil
 		},
 	}

@@ -17,7 +17,7 @@ import (
 )
 
 // DefaultServer is hosted Context Drop.
-const DefaultServer = "https://contextdrop.dev"
+const DefaultServer = "https://cdrop.dev"
 
 // Hosted reports whether server is hosted Context Drop, which answers at two names: contextdrop.dev,
 // and cdrop.dev after it. Both are the one server, so a command for either needs no --server, and a

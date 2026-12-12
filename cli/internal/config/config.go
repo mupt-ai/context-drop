@@ -293,7 +293,7 @@ type ServerConfig struct {
 	GitHubAPIURL       string
 	GoogleClientID     string
 	GoogleClientSecret string
-	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
+	// ConsoleURL is the origin people open the dashboard at, such as https://console.cdrop.dev.
 	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
 	ConsoleURL string
 	// OldConsoleURL is an origin the dashboard was at before ConsoleURL, for a server that changed its

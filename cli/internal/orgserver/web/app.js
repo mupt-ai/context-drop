@@ -102,7 +102,7 @@ function agentLogo(kind) {
 const agentChips = () => el("ul", { class: "agent-chips" }, Object.keys(KINDS).map((k) =>
   el("li", { class: "chip" }, icon(k, "agent-logo"), KINDS[k])));
 
-const DOCS = "https://docs.contextdrop.dev/";
+const DOCS = "https://docs.cdrop.dev/";
 const NEW_ORG = "+"; // the approval page's "New Org" choice; no org name starts with it
 
 const PAGES = { agents: "Agents", persistent: "Persistent Agents", messages: "Messages", machines: "Machines", people: "People", connections: "Connections", activity: "Activity", mods: "Mods", "org-settings": "Settings", settings: "Personal Settings" };

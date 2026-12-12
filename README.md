@@ -9,8 +9,8 @@
 
 <p align="center">
   <a href="https://github.com/mupt-ai/context-drop/releases/latest"><img src="https://img.shields.io/badge/Releases-Download-111111?style=for-the-badge" alt="Download a release"></a>
-  <a href="https://docs.contextdrop.dev/cli"><img src="https://img.shields.io/badge/Docs-CLI_reference-0f9d76?style=for-the-badge" alt="Read the CLI reference"></a>
-  <a href="https://docs.contextdrop.dev/mods"><img src="https://img.shields.io/badge/Docs-Mods-5b4fd6?style=for-the-badge" alt="Read the mods guide"></a>
+  <a href="https://docs.cdrop.dev/cli"><img src="https://img.shields.io/badge/Docs-CLI_reference-0f9d76?style=for-the-badge" alt="Read the CLI reference"></a>
+  <a href="https://docs.cdrop.dev/mods"><img src="https://img.shields.io/badge/Docs-Mods-5b4fd6?style=for-the-badge" alt="Read the mods guide"></a>
 </p>
 
 <p align="center">
@@ -21,11 +21,11 @@
 ## Get started
 
 ```sh
-curl -fsSL https://contextdrop.dev/install.sh | bash
+curl -fsSL https://cdrop.dev/install.sh | bash
 cdrop setup
 ```
 
-`setup` joins your org (your browser opens [console.contextdrop.dev](https://console.contextdrop.dev), or paste an invite), keeps a small daemon running, and gives each agent harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity) Context Drop's tools without approval prompts. It lists every file it would change first, and shares no agents until you add them with `cdrop share`. `cdrop setup --help` is written for agents; `--yes` never asks.
+`setup` joins your org (your browser opens [console.cdrop.dev](https://console.cdrop.dev), or paste an invite), keeps a small daemon running, and gives each agent harness you have (Claude Code, Codex, OpenCode, Pi, Muse Code, Antigravity) Context Drop's tools without approval prompts. It lists every file it would change first, and shares no agents until you add them with `cdrop share`. `cdrop setup --help` is written for agents; `--yes` never asks.
 
 ```sh
 cdrop list
@@ -86,7 +86,7 @@ cdrop deploy stuck.ts
 cdrop stuck --machine devbox
 ```
 
-See the [mods guide](https://docs.contextdrop.dev/mods) and [`cli/internal/modsserver/examples/`](cli/internal/modsserver/examples).
+See the [mods guide](https://docs.cdrop.dev/mods) and [`cli/internal/modsserver/examples/`](cli/internal/modsserver/examples).
 
 ## Extensions
 
@@ -100,12 +100,12 @@ cdrop linear install
 cdrop send linear:ENG-123 'Fixed in #412. OK to close?'
 ```
 
-A person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt. See the [Extensions](https://docs.contextdrop.dev/extensions), [Slack](https://docs.contextdrop.dev/slack), [Linear](https://docs.contextdrop.dev/linear), and [GitHub](https://docs.contextdrop.dev/github) guides.
+A person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt. See the [Extensions](https://docs.cdrop.dev/extensions), [Slack](https://docs.cdrop.dev/slack), [Linear](https://docs.cdrop.dev/linear), and [GitHub](https://docs.cdrop.dev/github) guides.
 
 ## More
 
-- [CLI reference](https://docs.contextdrop.dev/cli): every command, flag, and `~/.context-drop/config.toml` option.
-- [Server guide](https://docs.contextdrop.dev/server): host your own, including [inside a tailnet](https://docs.contextdrop.dev/server#on-a-tailnet).
+- [CLI reference](https://docs.cdrop.dev/cli): every command, flag, and `~/.context-drop/config.toml` option.
+- [Server guide](https://docs.cdrop.dev/server): host your own, including [inside a tailnet](https://docs.cdrop.dev/server#on-a-tailnet).
 - `cdrop uninstall` undoes `setup` and removes the binary.
 - Discovery is tested on macOS; on Linux only the unit tests run in CI.
 

@@ -153,7 +153,7 @@ func TestUpdateInAFolderItCannotWriteSaysHowToAsRoot(t *testing.T) {
 		t.Cleanup(func() { os.Chmod(dir, 0o755) })
 		selfExe = func() (string, error) { return legacy, nil }
 		_, _, err := executeRoot(t, "update", "--version", "v0.4.0")
-		want := "curl -fsSL https://contextdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DIR=" + dir + " CONTEXT_DROP_VERSION=v0.4.0 bash"
+		want := "curl -fsSL https://cdrop.dev/install.sh | sudo env CONTEXT_DROP_INSTALL_DIR=" + dir + " CONTEXT_DROP_VERSION=v0.4.0 bash"
 		if otherCdrop {
 			want = "sudo " + legacy + " update --version v0.4.0"
 		}

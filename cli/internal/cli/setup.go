@@ -83,7 +83,7 @@ func newSetupLauncherCommand() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !hasTerminal(cmd) {
-				return fmt.Errorf("setup launcher asks its questions at a terminal; without one, edit ~/.context-drop/config.toml (see https://docs.contextdrop.dev/cli)")
+				return fmt.Errorf("setup launcher asks its questions at a terminal; without one, edit ~/.context-drop/config.toml (see https://docs.cdrop.dev/cli)")
 			}
 			return runLauncherSetup(cmd)
 		},
