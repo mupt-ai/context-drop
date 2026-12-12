@@ -56,7 +56,7 @@ Squash requires an open, non-draft PR, complete passing head checks and commit s
 
 ### Call GitHub from a Mod
 
-Declare `can: ["github:read"]` for `list`, `read_pr`, `read_issue`, `read_file`, `list_runs`, and `read_job_log`, calling them with `cd.ext("github").call(method, input)`. Declare `github:write` for the write methods above. Declare both if needed. Each method takes the same input object as its tool.
+A mod [calls GitHub](/mods/extensions) through the extension. Declare `can: ["github:read"]` for `list`, `read_pr`, `read_issue`, `read_file`, `list_runs`, and `read_job_log`, calling them with `cd.ext("github").call(method, input)`. Declare `github:write` for the write methods above. Declare both if needed. Each method takes the same input object as its tool.
 
 An org owner approves the source of a write-capable Mod. Its methods can write even when the persistent agent's direct write chips are off. This lets a merge queue enforce its own caller and queue policy. The server enforces the originating persistent agent's current repository grant and the connected catalog on each call. A machine-initiated Mod can use the connected catalog. Each Mod in a nested write call needs `github:write`.
 
