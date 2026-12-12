@@ -15,7 +15,7 @@ import {
   identify,
   task,
 } from "./ui.js";
-import { client, inviteURL, explain } from "./model.js";
+import { client, inviteURL, explain, routeParts } from "./model.js";
 import { sample } from "./sample.js";
 import { mountAccess } from "./discord/manage.js";
 import { agents, create, detail, computers } from "./agents.js";
@@ -147,9 +147,7 @@ async function start() {
     );
   $("#actions").append(button("Refresh", () => render(), "refresh"));
   async function render() {
-    const [page = "home", id, bot] = (location.hash.slice(1) || "home").split(
-      "/",
-    );
+    const { page, id, bot } = routeParts(location.hash);
     const nav = ["new", "agent"].includes(page)
       ? "agents"
       : pages[page]
@@ -176,6 +174,7 @@ async function start() {
       const ctx = {
         root,
         api: call,
+        userID: me.user.id,
         catalog,
         owner,
         demo,

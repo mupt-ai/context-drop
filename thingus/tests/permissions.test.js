@@ -7,6 +7,8 @@ import {
   explain,
   inviteURL,
   machineLabel,
+  blockedComputer,
+  routeParts,
   grantLinks,
   visibleSessions,
 } from "../src/model.js";
@@ -266,4 +268,26 @@ test("show only shared main sessions on the requested computer", async () => {
   );
   assert.deepEqual(visibleSessions(state, "edit-pc"), [first]);
   assert.deepEqual(visibleSessions({ agents: null }, "other"), []);
+});
+
+test("owner-only computers require a personal agent with a matching owner", () => {
+  const desk = { accept: "mine", added_by_id: "maya" };
+  assert.equal(blockedComputer(desk, true, "maya"), false);
+  assert.equal(blockedComputer(desk, false, "maya"), true);
+  assert.equal(blockedComputer(desk, true, "ada"), true);
+  assert.equal(blockedComputer({ accept: "mine" }, true, undefined), true);
+  assert.equal(blockedComputer({ accept: "none" }, true, "maya"), true);
+  assert.equal(blockedComputer({ accept: "org" }, false, "maya"), false);
+});
+
+test("access links keep the full bot identity including slash-delimited session ID", () => {
+  for (const hash of [
+    "#access/22/agent%3Aagent-editor%2Fpi-55",
+    "#access/22/agent:agent-editor/pi-55",
+  ]) {
+    const { page, id, bot } = routeParts(hash);
+    assert.equal(page, "access");
+    assert.equal(id, "22");
+    assert.equal(decodeURIComponent(bot), "agent:agent-editor/pi-55");
+  }
 });

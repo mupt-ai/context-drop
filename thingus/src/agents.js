@@ -18,6 +18,7 @@ import {
 } from "./ui.js";
 import {
   agentSettings,
+  blockedComputer,
   grantLinks,
   inviteURL,
   machineLabel,
@@ -62,7 +63,7 @@ function agents({ catalog, root }) {
   if (!catalog.agents.length)
     root.append(p("No agents in this workspace yet."));
 }
-async function create({ catalog, api, root, native }) {
+async function create({ catalog, api, root, native, userID }) {
   root.append(
     h(
       "New agent",
@@ -121,10 +122,7 @@ async function create({ catalog, api, root, native }) {
     preview.replaceChildren();
     if (!match) return;
     preview.append(sessionList(match, state));
-    if (
-      match.accept === "none" ||
-      (match.accept === "mine" && audience.value === "org")
-    )
+    if (blockedComputer(match, audience.value === "owner", userID))
       preview.append(
         notice(
           "This machine’s message policy blocks this agent. Choose another computer or ask its owner.",
@@ -191,6 +189,15 @@ async function create({ catalog, api, root, native }) {
   const action = task("Create agent", async () => {
     if (!name.reportValidity() || !name.value.trim())
       throw Error("Give your agent a name.");
+    if (
+      mode.value === "coordinate" &&
+      blockedComputer(
+        state?.machines?.find((m) => m.name === machine.value),
+        audience.value === "owner",
+        userID,
+      )
+    )
+      throw Error("Choose a computer that accepts messages from this agent.");
     const a = await api(
       "agents",
       agentSettings(

@@ -165,3 +165,18 @@ export function grantLinks(view, agent, dedicated) {
     href: "#access/" + s.id + "/" + encodeURIComponent(target),
   }));
 }
+
+// The browser leaves escapes in location.hash. Split before decoding and
+// preserve the complete provider key even when a copied URL uses raw slashes.
+export function routeParts(hash) {
+  const [page, id, ...target] = (hash.slice(1) || "home").split("/");
+  return { page, id, bot: target.join("/") };
+}
+
+export function blockedComputer(machine, personal, userID) {
+  if (machine?.accept === "none") return true;
+  return (
+    machine?.accept === "mine" &&
+    (!personal || !userID || machine.added_by_id !== userID)
+  );
+}
