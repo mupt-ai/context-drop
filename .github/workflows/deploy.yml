@@ -66,6 +66,8 @@ jobs:
             -var "bucket=${{ vars.GCS_BUCKET || 'context-drop-prod' }}" \
             -var "base_url=${{ vars.BASE_URL || 'https://contextdrop.dev' }}" \
             -var "console_url=${{ vars.CONSOLE_URL || 'https://console.contextdrop.dev' }}" \
+            -var "old_console_url=${{ vars.OLD_CONSOLE_URL }}" \
+            -var "callback_url=${{ vars.CALLBACK_URL }}" \
             -var "image=$IMAGE" \
             -var "mods_image=$MODS_IMAGE" \
             -var "worker_image=$WORKER_IMAGE" \

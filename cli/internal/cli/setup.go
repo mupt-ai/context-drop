@@ -15,6 +15,7 @@ import (
 
 	"contextdrop.dev/context-drop/internal/agents"
 	"contextdrop.dev/context-drop/internal/config"
+	"contextdrop.dev/context-drop/internal/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -122,13 +123,13 @@ func newSetupPiCommand() *cobra.Command {
 }
 
 // mainServer is the hosted Context Drop server uploads default to.
-const mainServer = "https://contextdrop.dev"
+const mainServer = pool.DefaultServer
 
 // setupUploads uses the public main server without credentials. Private servers
 // can optionally use a shared upload token.
 func setupUploads(ui *tui, cfg *config.CLIConfig) error {
 	def := 0
-	if cfg.Endpoint != "" && cfg.Endpoint != mainServer {
+	if cfg.Endpoint != "" && !pool.Hosted(cfg.Endpoint) {
 		def = 1
 	}
 	choice, err := ui.choose("Which upload server?", "", []string{"The main server (" + mainServer + ")", "A server I run"}, def)
@@ -154,7 +155,7 @@ func setupUploads(ui *tui, cfg *config.CLIConfig) error {
 	}
 	previousEndpoint := cfg.Endpoint
 	cfg.Endpoint = endpoint
-	if endpoint == mainServer {
+	if pool.Hosted(endpoint) {
 		cfg.UploadToken = ""
 		return nil
 	}
@@ -169,7 +170,7 @@ func setupUploads(ui *tui, cfg *config.CLIConfig) error {
 		}
 	}
 
-	if endpoint != mainServer {
+	if !pool.Hosted(endpoint) {
 		generate, err := ui.confirm("Generate a token for this server?", "Choose No if you already have a token for it.", false)
 		if err != nil {
 			return err

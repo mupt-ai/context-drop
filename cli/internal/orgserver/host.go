@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -362,7 +363,7 @@ func (h host) Owner(name, key string) (string, bool, error) { return h.s.store.K
 func (h host) Once(name, id string) bool                    { return h.s.store.Once(name, id) }
 func (h host) Seal(plain string) (string, error)            { return h.s.store.Seal(plain) }
 func (h host) Unseal(sealed string) (string, error)         { return h.s.store.Unseal(sealed) }
-func (h host) PublicURL() string                            { return h.s.PublicURL }
+func (h host) PublicURL() string                            { return cmp.Or(h.s.CallbackURL, h.s.PublicURL) }
 func (h host) Log() *slog.Logger                            { return h.s.log }
 
 func (h host) HandOff(w http.ResponseWriter, r *http.Request) bool { return h.s.handOff(w, r) }

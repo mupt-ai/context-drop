@@ -333,7 +333,7 @@ func (s *Server) client(r *http.Request) string {
 // joinCommand is what a new machine runs to join: with an invite, or with none, by approval in the browser.
 func joinCommand(origin, invite string) string {
 	cmd := "cdrop join"
-	if origin != pool.DefaultServer {
+	if !pool.Hosted(origin) {
 		cmd += " --server " + origin
 	}
 	if invite != "" {

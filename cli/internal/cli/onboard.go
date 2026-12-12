@@ -662,7 +662,7 @@ func (p *setupPlan) command(join bool) string {
 	add(f.invite != "", "--invite", f.invite)
 	add(f.newOrg != "", "--new-org", f.newOrg)
 	add(f.org != "", "--org", f.org)
-	add(f.server != pool.DefaultServer && !f.agentsOnly, "--server", f.server)
+	add(!pool.Hosted(f.server) && !f.agentsOnly, "--server", f.server)
 	add(f.name != "", "--name", f.name)
 	add(f.share.all, "--share-all")
 	for _, d := range f.share.dirs {

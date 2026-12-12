@@ -269,6 +269,8 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, hops) }
 	s.PublicURL = cfg.BaseURL
 	s.ConsoleURL = cfg.ConsoleURL
+	s.OldConsoleURL = cfg.OldConsoleURL
+	s.CallbackURL = cfg.CallbackURL
 	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	if s.Logins, err = logins(cfg); err != nil {
 		return nil, nil, err

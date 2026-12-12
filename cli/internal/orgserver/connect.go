@@ -161,10 +161,17 @@ type connectGrant struct {
 	// browser is a hash of the cookie's nonce, or on a tailnet the device's node ID.
 	browser string
 	expires time.Time
+	// old says the owner clicked Connect on the host the dashboard used to be at (OldConsoleURL), where
+	// the cookie is and where the provider's answer is handed on to.
+	old bool
 }
 
 func (s *Server) sealConnect(g connectGrant) (string, error) {
-	sealed, err := s.store.Seal(strings.Join([]string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10), g.item}, "\n"))
+	fields := []string{connectKind, g.ext, g.org, g.user, g.browser, strconv.FormatInt(g.expires.Unix(), 10), g.item}
+	if g.old {
+		fields = append(fields, "old")
+	}
+	sealed, err := s.store.Seal(strings.Join(fields, "\n"))
 	if err != nil {
 		return "", err
 	}
@@ -186,14 +193,14 @@ func (s *Server) openConnect(state string) (connectGrant, bool) {
 		return connectGrant{}, false
 	}
 	p := strings.Split(raw, "\n")
-	if len(p) != 7 || p[0] != connectKind {
+	if (len(p) != 7 && len(p) != 8) || p[0] != connectKind {
 		return connectGrant{}, false
 	}
 	exp, err := strconv.ParseInt(p[5], 10, 64)
 	if err != nil {
 		return connectGrant{}, false
 	}
-	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0), item: p[6]}, true
+	return connectGrant{ext: p[1], org: p[2], user: p[3], browser: p[4], expires: time.Unix(exp, 0), item: p[6], old: len(p) == 8}, true
 }
 
 func (s *Server) connectCookie(r *http.Request, value string, age int) *http.Cookie {
@@ -272,6 +279,7 @@ func (s *Server) startConnect(w http.ResponseWriter, r *http.Request, c webCalle
 		nonce = secret()
 		g.browser = hash(nonce)
 	}
+	g.old = s.onOldConsole(r)
 	state, err := s.sealConnect(*g)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed", err.Error())
@@ -290,13 +298,19 @@ func (s *Server) sendToProvider(w http.ResponseWriter, r *http.Request, nonce, l
 }
 
 // handOff sends a provider's callback for a connection started in the dashboard on to the dashboard's
-// host, with its query (the code, the state, or the provider's error) as it came.
+// host, with its query (the code, the state, or the provider's error) as it came. A dashboard that
+// moved has two hosts, and the answer goes to the one the owner clicked Connect on.
 func (s *Server) handOff(w http.ResponseWriter, r *http.Request) bool {
-	if !strings.HasPrefix(r.URL.Query().Get("state"), connectState) {
+	state := r.URL.Query().Get("state")
+	if !strings.HasPrefix(state, connectState) {
 		return false
 	}
+	to := s.consoleOrigin(r)
+	if g, ok := s.openConnect(state); ok && g.old && s.OldConsoleURL != "" {
+		to = s.OldConsoleURL
+	}
 	webHeaders(w)
-	http.Redirect(w, r, s.consoleOrigin(r)+connectPath+"?"+r.URL.RawQuery, http.StatusFound)
+	http.Redirect(w, r, to+connectPath+"?"+r.URL.RawQuery, http.StatusFound)
 	return true
 }
 

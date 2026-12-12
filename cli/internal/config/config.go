@@ -296,6 +296,13 @@ type ServerConfig struct {
 	// ConsoleURL is the origin people open the dashboard at, such as https://console.contextdrop.dev.
 	// Empty serves it at the root of BaseURL. Set, BaseURL's host serves a home page and the API instead.
 	ConsoleURL string
+	// OldConsoleURL is an origin the dashboard was at before ConsoleURL, for a server that changed its
+	// name. It keeps serving the dashboard to whoever is signed in there; sign-in is at ConsoleURL.
+	OldConsoleURL string
+	// CallbackURL is the origin integrations were set up with, when it is not BaseURL: extensions give
+	// it for OAuth redirects and webhooks, so an app registered before BaseURL changed keeps working.
+	// Requests to it must reach this server.
+	CallbackURL string
 	// MessageDays is how many days the server keeps what agents said to each other, for the console's
 	// Messages page; 0 keeps none.
 	MessageDays int
@@ -352,6 +359,15 @@ func envOptionalBool(key string) *bool {
 	return &b
 }
 
+// originOf reads a setting that must be an origin: a scheme and a host, and nothing after them.
+func originOf(key, v string) (*url.URL, error) {
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || v != u.Scheme+"://"+u.Host {
+		return nil, fmt.Errorf("%s must be an origin like https://console.example.com, got %q", key, v)
+	}
+	return u, nil
+}
+
 func LoadServerConfig() (ServerConfig, error) {
 	cfg := ServerConfig{
 		Addr:        envString("CONTEXT_DROP_ADDR", ":8080"),
@@ -394,6 +410,8 @@ func LoadServerConfig() (ServerConfig, error) {
 		GoogleClientID:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_ID")),
 		GoogleClientSecret: strings.TrimSpace(os.Getenv("CONTEXT_DROP_GOOGLE_CLIENT_SECRET")),
 		ConsoleURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CONSOLE_URL")), "/"),
+		OldConsoleURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_OLD_CONSOLE_URL")), "/"),
+		CallbackURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("CONTEXT_DROP_CALLBACK_URL")), "/"),
 		TokenKey:           strings.TrimSpace(os.Getenv("CONTEXT_DROP_TOKEN_KEY")),
 
 		UploadsPerHour:     int(envInt64("CONTEXT_DROP_UPLOADS_PER_HOUR", 60)),
@@ -446,14 +464,32 @@ func LoadServerConfig() (ServerConfig, error) {
 			return cfg, fmt.Errorf("CONTEXT_DROP_PROXY_HOPS must be a whole number of proxies, got %q", v)
 		}
 	}
+	base, _ := url.Parse(cfg.BaseURL)
+	onBase := func(u *url.URL) bool { return base != nil && strings.EqualFold(u.Host, base.Host) }
+	var console *url.URL
 	if cfg.ConsoleURL != "" {
-		u, perr := url.Parse(cfg.ConsoleURL)
-		base, _ := url.Parse(cfg.BaseURL)
-		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
-			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be an origin like https://console.example.com, got %q", cfg.ConsoleURL)
+		if console, err = originOf("CONTEXT_DROP_CONSOLE_URL", cfg.ConsoleURL); err != nil {
+			return cfg, err
 		}
-		if base != nil && strings.EqualFold(u.Host, base.Host) {
+		if onBase(console) {
 			return cfg, fmt.Errorf("CONTEXT_DROP_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL")
+		}
+	}
+	if cfg.OldConsoleURL != "" {
+		old, err := originOf("CONTEXT_DROP_OLD_CONSOLE_URL", cfg.OldConsoleURL)
+		if err != nil {
+			return cfg, err
+		}
+		if console == nil {
+			return cfg, fmt.Errorf("CONTEXT_DROP_OLD_CONSOLE_URL needs CONTEXT_DROP_CONSOLE_URL, where the dashboard is now")
+		}
+		if onBase(old) || strings.EqualFold(old.Host, console.Host) {
+			return cfg, fmt.Errorf("CONTEXT_DROP_OLD_CONSOLE_URL must be on another host than CONTEXT_DROP_BASE_URL and CONTEXT_DROP_CONSOLE_URL")
+		}
+	}
+	if cfg.CallbackURL != "" {
+		if _, err := originOf("CONTEXT_DROP_CALLBACK_URL", cfg.CallbackURL); err != nil {
+			return cfg, err
 		}
 	}
 	cfg.DefaultTTL, err = envDuration("CONTEXT_DROP_DEFAULT_TTL", 24*time.Hour)

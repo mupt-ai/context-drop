@@ -152,13 +152,20 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	s.registerPhotos(mux)
 }
 
-// onConsole reports whether a request is for the dashboard's host: its own host when it has one, else
-// any host.
+// onConsole reports whether a request is for a host the dashboard is on: its own host when it has
+// one (and the one it had before, on a server that moved it), else any host.
 func (s *Server) onConsole(r *http.Request) bool {
-	if s.ConsoleURL == "" {
-		return true
-	}
-	u, err := url.Parse(s.ConsoleURL)
+	return s.ConsoleURL == "" || sameHost(r, s.ConsoleURL) || s.onOldConsole(r)
+}
+
+// onOldConsole reports whether a request is for the host the dashboard was on before it moved.
+func (s *Server) onOldConsole(r *http.Request) bool {
+	return s.ConsoleURL != "" && s.OldConsoleURL != "" && sameHost(r, s.OldConsoleURL)
+}
+
+// sameHost reports whether a request came to origin's host.
+func sameHost(r *http.Request, origin string) bool {
+	u, err := url.Parse(origin)
 	return err == nil && strings.EqualFold(r.Host, u.Host)
 }
 

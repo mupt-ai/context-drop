@@ -61,9 +61,15 @@ type Server struct {
 	Model *llm.Client
 	// PublicURL is the server's public origin, which extensions give out for OAuth and webhooks.
 	PublicURL string
+	// CallbackURL, when set, is the origin extensions give out for OAuth and webhooks in place of
+	// PublicURL: the one integrations were set up with, on a server whose public origin has changed since.
+	CallbackURL string
 	// ConsoleURL is the origin of the dashboard when it has a host of its own; PublicURL's host then
 	// serves the home page. Empty serves the dashboard at the root of every host.
 	ConsoleURL string
+	// OldConsoleURL is an origin the dashboard was at before ConsoleURL. Its host serves the dashboard
+	// too, so the sessions people have there go on, and sends anyone signing in to ConsoleURL.
+	OldConsoleURL string
 
 	// ID names this server among the servers sharing the database.
 	ID string

@@ -19,6 +19,14 @@ import (
 // DefaultServer is hosted Context Drop.
 const DefaultServer = "https://contextdrop.dev"
 
+// Hosted reports whether server is hosted Context Drop, which answers at two names: contextdrop.dev,
+// and cdrop.dev after it. Both are the one server, so a command for either needs no --server, and a
+// machine stays on the name it joined at.
+func Hosted(server string) bool {
+	server = strings.TrimRight(server, "/")
+	return server == "https://contextdrop.dev" || server == "https://cdrop.dev"
+}
+
 // Membership is this machine's place in an org, saved by `join`.
 type Membership struct {
 	Server     string `json:"server"`
