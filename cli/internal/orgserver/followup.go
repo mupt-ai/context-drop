@@ -56,12 +56,23 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Bindi
 		return false
 	}
 	reg := h.s.registry()
-	tool, ok := reg.FindTool(f.Org, f.Tool, extension.AudiencePersistent)
-	if !ok || tool.Binding != b || tool.Extension != h.ext || tool.Tool.FollowUpRead != f.Read || tool.Tool.RequiresRepos != f.Repos {
+	m := b.Manifest()
+	if m.Name != f.Extension {
 		return false
 	}
-	read, ok := reg.FindTool(f.Org, f.Read, extension.AudiencePersistent)
-	if !ok || read.Binding != b || !read.Tool.Safe || read.Tool.RequiresRepos != f.Repos {
+	var tool, read extension.ToolSpec
+	for _, t := range m.Tools {
+		if !t.HasAudience(extension.AudiencePersistent) {
+			continue
+		}
+		if t.Name == f.Tool {
+			tool = t
+		}
+		if t.Name == f.Read {
+			read = t
+		}
+	}
+	if tool.FollowUpRead != f.Read || !read.Safe || tool.RequiresRepos != f.Repos || read.RequiresRepos != f.Repos {
 		return false
 	}
 	install := ""
@@ -98,7 +109,7 @@ func (h host) allowedFollowUp(f *followUp, fingerprint string, b extension.Bindi
 	}
 	for _, e := range h.s.Extensions {
 		if a, ok := e.(followUpAuthorizer); ok {
-			return a.AuthorizeFollowUp(f.Org, f.Agent, fingerprint, repo, tool.Tool, read.Tool)
+			return a.AuthorizeFollowUp(f.Org, f.Agent, fingerprint, repo, tool, read)
 		}
 	}
 	return false
@@ -115,16 +126,19 @@ func (h host) redeem(ctx context.Context, in extension.FollowUpRequest, remote b
 		return pool.Errorf("forbidden", "invalid follow-up")
 	}
 	h.s.syncOrgExtensions(f.Org)
-	tool, ok := h.s.registry().FindTool(f.Org, f.Tool, "")
-	if !ok || tool.Binding.Remote() != remote || !h.allowedFollowUp(&f, "", tool.Binding) {
-		return pool.Errorf("forbidden", "follow-up no longer permitted")
-	}
-	if in.Text != "" {
-		if perr := h.Deliver(ctx, f.Org, f.Agent, in.Text, h.ext); perr != nil {
-			return perr
+	// Resolve the sealed owner, not the first extension with a matching tool name.
+	for _, b := range h.s.registry().All(f.Org) {
+		if b.Remote() != remote || b.Manifest().Name != f.Extension || !h.allowedFollowUp(&f, "", b) {
+			continue
 		}
+		if in.Text != "" {
+			if perr := h.Deliver(ctx, f.Org, f.Agent, in.Text, h.ext); perr != nil {
+				return perr
+			}
+		}
+		return nil
 	}
-	return nil
+	return pool.Errorf("forbidden", "follow-up no longer permitted")
 }
 
 func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g extension.HostGrant) {
