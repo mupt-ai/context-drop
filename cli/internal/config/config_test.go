@@ -317,6 +317,9 @@ func TestAServerThatMovedNamesWhereItWas(t *testing.T) {
 		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://new.example", "another host"},
 		{"CONTEXT_DROP_OLD_CONSOLE_URL", "console.old.example", "must be an origin"},
 		{"CONTEXT_DROP_CALLBACK_URL", "https://old.example/v1", "must be an origin"},
+		{"CONTEXT_DROP_CALLBACK_URL", "https://old.example#top", "must be an origin"},
+		{"CONTEXT_DROP_OLD_CONSOLE_URL", "https://ada@console.old.example", "must be an origin"},
+		{"CONTEXT_DROP_CONSOLE_URL", "https://console.new.example?x=1", "must be an origin"},
 		{"CONTEXT_DROP_CONSOLE_URL", "", "needs CONTEXT_DROP_CONSOLE_URL"},
 	} {
 		was := os.Getenv(c.key)
