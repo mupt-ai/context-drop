@@ -362,7 +362,7 @@ func envOptionalBool(key string) *bool {
 // originOf reads a setting that must be an origin: a scheme and a host, and nothing after them.
 func originOf(key, v string) (*url.URL, error) {
 	u, err := url.Parse(v)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || v != u.Scheme+"://"+u.Host {
 		return nil, fmt.Errorf("%s must be an origin like https://console.example.com, got %q", key, v)
 	}
 	return u, nil
