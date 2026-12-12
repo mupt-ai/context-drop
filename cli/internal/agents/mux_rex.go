@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -237,24 +238,10 @@ type rexPane struct {
 	Foreground int    `json:"foreground"`
 }
 
-// rexScanScript lists every block of every session with its processes, over the one connection
-// `rex do` opens. A session has to be attached before its blocks can be asked anything, and a
-// block with no process method (one that is not a terminal) is listed without PIDs.
-const rexScanScript = `local blocks = {}
-local sessions = rex.call("session.list", {})
-for _, s in ipairs(sessions and sessions.sessions or {}) do
-  if rex.call("session.attach", {session_id = s.session_id}) then
-    local list = rex.call("session.list_blocks", {session_id = s.session_id})
-    for _, b in ipairs(list and list.blocks or {}) do
-      local p = rex.call("block.method", {session_id = s.session_id, block_id = b.block_id, method = "process"}) or {}
-      blocks[#blocks + 1] = {
-        session_id = s.session_id, session = s.label, block_id = b.block_id, label = b.label, window_id = b.window_id,
-        child = p.child and p.child.pid, foreground = p.foreground and p.foreground.pid,
-      }
-    end
-  end
-end
-return {blocks = blocks}`
+// rexScanScript is the scan `rex do` runs: every block of every session, with its processes.
+//
+//go:embed mux_rex_scan.lua
+var rexScanScript string
 
 // rexScan reads every block in one rex command. Not ok means this Rex could not run the script, and
 // the blocks have to be read a command each (rexScanEach).
