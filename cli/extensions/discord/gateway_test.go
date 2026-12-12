@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
@@ -235,4 +236,33 @@ func TestDedicatedLeaseDuringReadFailure(t *testing.T) {
 	if got := bot.gatewayUntil(ctx, "first", until); !got.IsZero() {
 		t.Fatal("kept a revoked lease")
 	}
+}
+
+func TestGatewayExpiresDuringBlockedRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		stopped := make(chan time.Time, 1)
+		renew := func(until time.Time) time.Time {
+			if until.IsZero() {
+				return start.Add(gatewayTTL)
+			}
+			<-ctx.Done() // Simulate a lease store that has stopped responding.
+			return time.Time{}
+		}
+		go maintainGateway(ctx, renew, func(ctx context.Context) {
+			<-ctx.Done()
+			stopped <- time.Now()
+		})
+		time.Sleep(gatewayTTL + time.Second)
+		select {
+		case at := <-stopped:
+			if at.Sub(start) != gatewayTTL {
+				t.Fatalf("gateway stopped after %s", at.Sub(start))
+			}
+		default:
+			t.Fatal("listener still running after lease expiry")
+		}
+	})
 }

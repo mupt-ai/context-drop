@@ -83,46 +83,56 @@ func (e *Ext) gatewayUntil(ctx context.Context, owner string, until time.Time) t
 
 func (e *Ext) runGateway(ctx context.Context) {
 	owner := rand.Text()
-	tick := time.NewTicker(10 * time.Second)
+	maintainGateway(ctx, func(until time.Time) time.Time {
+		return e.gatewayUntil(ctx, owner, until)
+	}, e.listen)
+}
+
+// Let the timer cancel the listener directly. A slow lease store can block
+// renew beyond the deadline. It must not also block expiry of the old socket.
+func maintainGateway(ctx context.Context, renew func(time.Time) time.Time, listen func(context.Context)) {
+	tick := time.NewTicker(gatewayTTL / 3)
 	defer tick.Stop()
 	var stop context.CancelFunc
+	var deadline *time.Timer
 	var finished chan struct{}
 	var until time.Time
 	for {
-		until = e.gatewayUntil(ctx, owner, until)
-		live := time.Now().Before(until)
-		if !live && stop != nil {
+		until = renew(until)
+		live := time.Now().Before(until) && ctx.Err() == nil
+		if stop != nil && (!deadline.Stop() || !live) {
+			// An expired timer owns the old context even if renewal succeeded
+			// in the meantime. Never reuse that listener or its cancel func.
 			stop()
 			<-finished
 			stop, finished = nil, nil
 		}
-		if live && stop == nil {
-			var run context.Context
-			run, stop = context.WithCancel(ctx)
-			finished = make(chan struct{})
-			go func() {
-				defer close(finished)
-				e.listen(run)
-			}()
-		}
-		var expired <-chan time.Time
 		if live {
-			expired = time.After(time.Until(until))
+			if stop == nil {
+				var run context.Context
+				run, stop = context.WithCancel(ctx)
+				finished = make(chan struct{})
+				go func() {
+					defer close(finished)
+					listen(run)
+				}()
+			}
+			deadline = time.AfterFunc(time.Until(until), stop)
 		}
 		select {
 		case <-ctx.Done():
 			if stop != nil {
+				deadline.Stop()
 				stop()
 				<-finished
 			}
 			return
 		case <-finished:
-			// A fatal Discord configuration error needs operator intervention.
 			stop()
-			return
-		case <-expired:
-			stop()
-			<-finished
+			if deadline.Stop() {
+				// The listener stopped before expiry on a fatal configuration error.
+				return
+			}
 			stop, finished = nil, nil
 		case <-tick.C:
 		}
