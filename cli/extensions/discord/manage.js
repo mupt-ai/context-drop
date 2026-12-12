@@ -43,6 +43,25 @@ function checklist(title, name, set, allowed, format, empty) {
 // forum posts have the same name. Missing choices remain removable by ID.
 export const serverLabel = (server) => server.name + " · " + server.id;
 
+// A saved request disappears from the server's pending list. Keep its
+// display name through the next setup steps in this workspace tab. Only
+// approved IDs and fresh requests carry forward. Never authorize by name.
+export function personLabels() {
+  const servers = new Map();
+  return (server) => {
+    const previous = servers.get(server.id);
+    const names = new Map();
+    for (const id of server.users || []) {
+      if (previous?.has(id)) names.set(id, previous.get(id));
+    }
+    for (const r of server.requests || []) {
+      if (r.name) names.set(r.id, r.name);
+    }
+    servers.set(server.id, names);
+    return (id) => (names.has(id) ? names.get(id) + " · " + id : id);
+  };
+}
+
 export async function loadPlaces(api, guild) {
   const path = "discord/servers/" + encodeURIComponent(guild) + "/places";
   const results = await Promise.allSettled([
@@ -65,6 +84,7 @@ export async function mountAccess(root, api, options = {}) {
     api("discord/access"),
     api("agents").catch(() => null),
   ]);
+  const labels = options.labels || personLabels();
   const servers = view.servers || [];
   const agents = catalog?.agents || [];
   const scope = el("section", { class: "dc-manager" });
@@ -98,6 +118,7 @@ export async function mountAccess(root, api, options = {}) {
     try {
       await mountAccess(root, api, {
         ...options,
+        labels,
         server: guild,
         bot,
         message,
@@ -126,6 +147,7 @@ export async function mountAccess(root, api, options = {}) {
       users = g.users || [],
       grants = g.grants || [],
       requests = g.requests || [];
+    const person = labels(g);
     const bots = new Map([["server", "Server access"]]);
     const front = agents.find((a) => a.front && !a.personal);
     const usesDedicatedBot = (a) =>
@@ -212,10 +234,7 @@ export async function mountAccess(root, api, options = {}) {
         "person",
         uset,
         prior?.users,
-        (id) => {
-          const u = requests.find((r) => r.id === id);
-          return u ? u.name + " · " + id : id;
-        },
+        person,
         "No approved people yet.",
       );
       if (base) {
