@@ -373,8 +373,18 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		if err := json.Unmarshal([]byte(data), v); err != nil {
 			return err
 		}
+		keyed, _ := v.(extension.KeyedState)
+		var previous string
+		if keyed != nil {
+			previous = keyed.ExtensionKey()
+		}
 		if err := fn(); err != nil {
 			return err
+		}
+		if keyed != nil && keyed.ExtensionKey() != previous {
+			if err := changeExtensionKey(tx, name, org, previous, keyed.ExtensionKey()); err != nil {
+				return err
+			}
 		}
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -387,6 +397,31 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 		s.changed.Store(true)
 	}
 	return err
+}
+
+// changeExtensionKey holds the org state row lock. A failed write rolls
+// back both the key change and the extension state.
+func changeExtensionKey(tx *db.Tx, name, org, old, next string) error {
+	if next != "" {
+		res, err := tx.Exec(`INSERT INTO extension_keys VALUES (?, ?, ?)
+			ON CONFLICT (name, key) DO UPDATE SET org = excluded.org
+			WHERE extension_keys.org = excluded.org`, name, next, org)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return extension.ErrTaken
+		}
+	}
+	if old != "" {
+		_, err := tx.Exec(`DELETE FROM extension_keys WHERE name = ? AND key = ? AND org = ?`, name, old, org)
+		return err
+	}
+	return nil
 }
 
 // RevokeModCall records an ended mod call ID until its token expiry so its signed cdx_ token

@@ -98,7 +98,7 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 		t.Fatalf("callback: %s", end)
 	}
 	s := orgtest.Integration(t, l.Ada, "lab", Name)
-	if !s.Connected || !s.FrontPicker || len(s.Form) != 2 || !strings.Contains(s.Detail, "Studio (22)") {
+	if !s.Connected || !s.FrontPicker || len(s.Form) != 2 || !s.Form[0].Optional || !s.Form[1].Optional || !strings.Contains(s.Detail, "Studio (22)") {
 		t.Fatalf("install: %+v", s)
 	}
 	if err := e.FinishConnect(httptest.NewRequest("GET", callback, nil), "acme", "other", "test-code"); !errors.Is(err, extension.ErrTaken) {
@@ -113,6 +113,24 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 	}
 	if setup(l.Bob, channelID, "33") != 403 || setup(l.Ada, "999", "33") != 400 || setup(l.Ada, "45", "33") != 400 || setup(l.Ada, channelID, "*") != 400 || setup(l.Ada, channelID, "33, 34") != 200 {
 		t.Fatal("unexpected access validation")
+	}
+	for _, pause := range []struct{ channels, users string }{{channelID, " "}, {"", "33"}} {
+		if _, err := e.Send(t.Context(), c, prefix+channelID, "before pause", "agent", "desk/cc-00000001"); err != nil {
+			t.Fatal(err)
+		}
+		if setup(l.Ada, pause.channels, pause.users) != 200 {
+			t.Fatal("failed to clear access")
+		}
+		if _, err := e.Send(t.Context(), c, prefix+channelID, "paused", "agent", ""); err == nil {
+			t.Fatal("sent while paused")
+		}
+		st, err := e.get("lab")
+		if err != nil || st.enabled() || len(st.Routes) != 0 || !e.Summary(t.Context(), "lab").Connected {
+			t.Fatalf("pausing should preserve the install and clear routes: %+v %v", st, err)
+		}
+		if setup(l.Ada, channelID, "33") != 200 {
+			t.Fatal("failed to resume messaging")
+		}
 	}
 	if !e.ownsGuild("lab", "22") || e.ownsGuild("lab", "999") {
 		t.Fatal("used callback guild hint instead of the grant")

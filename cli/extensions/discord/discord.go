@@ -99,6 +99,9 @@ type install struct {
 	Routes          []route
 }
 
+func (st *install) ExtensionKey() string { return st.Guild }
+func (st *install) enabled() bool        { return len(st.Channels) > 0 && len(st.Users) > 0 }
+
 func (e *Ext) get(org string) (install, error) {
 	var st install
 	_, err := e.host.Get(Name, org, &st)
@@ -126,13 +129,14 @@ func (e *Ext) HandleCommand(_ context.Context, req extension.CommandRequest) (ex
 	text := "Connect Discord in the console under Connections."
 	if st.Guild != "" && e.ownsGuild(req.Org, st.Guild) {
 		text = "Discord server " + st.Guild
-		for _, channel := range st.Channels {
-			if e.host.MayReach(req.Org, req.Caller.Machine, extension.Reach{Kind: Name, Tool: postTool, Channel: channel}) == nil {
-				text += "\n" + prefix + channel
-			}
-		}
-		if len(st.Channels) == 0 {
+		if !st.enabled() {
 			text += "\nMessaging off. Set up Discord access in Connections."
+		} else {
+			for _, channel := range st.Channels {
+				if e.host.MayReach(req.Org, req.Caller.Machine, extension.Reach{Kind: Name, Tool: postTool, Channel: channel}) == nil {
+					text += "\n" + prefix + channel
+				}
+			}
 		}
 	}
 	return extension.CommandResponse{Steps: []extension.CommandStep{{Kind: extension.StepText, Text: text}}, Done: true}, nil

@@ -72,9 +72,6 @@ func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	if !id(g.ID) {
 		return errors.New("Discord did not confirm the server installation")
 	}
-	if err := e.host.Claim(Name, g.ID, org); err != nil {
-		return err
-	}
 	var st install
 	err := e.host.Update(r.Context(), Name, org, &st, func() error {
 		if st.Guild != "" {
@@ -84,12 +81,6 @@ func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 		return nil
 	})
 	if err != nil {
-		// A second callback for the same guild must not undo the first one's claim.
-		if current, readErr := e.get(org); readErr == nil && current.Guild != g.ID {
-			if releaseErr := e.host.Release(Name, g.ID, org); releaseErr != nil {
-				return errors.Join(err, releaseErr)
-			}
-		}
 		return err
 	}
 	e.host.Connection(r, org, by, "Discord", g.Name, true)
@@ -108,20 +99,23 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 		return s
 	}
 	s.Connected, s.Detail, s.Since, s.By = true, st.Name+" ("+st.Guild+")", st.Since, st.By
-	if len(st.Channels) == 0 {
+	if !st.enabled() {
 		s.Detail += " · messaging off until access is set"
 	}
 	s.FormTitle = "Discord access"
-	s.FormNote = "Enter comma-separated IDs from Discord Developer Mode. These users can prompt agents. Everyone in these channels can see their responses. Allow message_discord on the front agent."
+	s.FormNote = "Enter comma-separated IDs from Discord Developer Mode. Clear either list to pause messaging. These users can prompt agents. Everyone in these channels can see their responses. Allow message_discord on the front agent."
 	s.FormRefreshes = true
 	s.Form = []extension.Field{
-		{Name: "channels", Label: "Text channel IDs", Value: strings.Join(st.Channels, ", ")},
-		{Name: "users", Label: "Trusted user IDs", Value: strings.Join(st.Users, ", ")},
+		{Name: "channels", Label: "Text channel IDs", Optional: true, Value: strings.Join(st.Channels, ", ")},
+		{Name: "users", Label: "Trusted user IDs", Optional: true, Value: strings.Join(st.Users, ", ")},
 	}
 	return s
 }
 
 func parseIDs(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
 	ids := strings.Split(raw, ",")
 	for i, v := range ids {
 		ids[i] = strings.TrimSpace(v)
@@ -149,13 +143,35 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	if st.Guild == "" || !e.ownsGuild(org, st.Guild) {
 		return extension.Errorf("forbidden", "connect a Discord server first")
 	}
+	// Revocation must work even when Discord is unavailable.
+	if len(channels) > 0 && !slices.Equal(channels, st.Channels) {
+		if err := e.checkChannels(ctx, st.Guild, channels); err != nil {
+			return err
+		}
+	}
+	var cur install
+	err = e.host.Update(ctx, Name, org, &cur, func() error {
+		if !cur.Since.Equal(st.Since) || cur.Guild != st.Guild {
+			return extension.Errorf("refused", "the Discord connection changed, refresh and try again")
+		}
+		cur.Channels, cur.Users = channels, users
+		cur.Routes = slices.DeleteFunc(cur.Routes, func(r route) bool { return !cur.enabled() || !slices.Contains(channels, r.Channel) })
+		return nil
+	})
+	if err == nil {
+		e.host.Changed(nil, org, by, "Discord access")
+	}
+	return err
+}
+
+func (e *Ext) checkChannels(ctx context.Context, guild string, channels []string) error {
 	// Query the installed guild, never an arbitrary channel via the shared bot.
 	type channel struct {
 		ID   string
 		Type int
 	}
 	var list []channel
-	if err := e.request(ctx, http.MethodGet, "/guilds/"+st.Guild+"/channels", nil, &list); err != nil {
+	if err := e.request(ctx, http.MethodGet, "/guilds/"+guild+"/channels", nil, &list); err != nil {
 		return err
 	}
 	for _, ch := range channels {
@@ -165,31 +181,16 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 			return extension.Errorf("bad_request", "%s is not a text channel in the connected server", ch)
 		}
 	}
-	var cur install
-	err = e.host.Update(ctx, Name, org, &cur, func() error {
-		if !cur.Since.Equal(st.Since) || cur.Guild != st.Guild {
-			return extension.Errorf("refused", "the Discord connection changed, refresh and try again")
-		}
-		cur.Channels, cur.Users = channels, users
-		cur.Routes = slices.DeleteFunc(cur.Routes, func(r route) bool { return !slices.Contains(channels, r.Channel) })
-		return nil
-	})
-	if err == nil {
-		e.host.Changed(nil, org, by, "Discord access")
-	}
-	return err
+	return nil
 }
 
 func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
 	var st install
-	var guild string
+	var connected bool
 	err := e.host.Update(ctx, Name, org, &st, func() error {
-		guild = st.Guild
+		connected = st.Guild != ""
 		st = install{}
 		return nil
 	})
-	if err != nil || guild == "" {
-		return false, err
-	}
-	return true, e.host.Release(Name, guild, org)
+	return connected && err == nil, err
 }

@@ -1,0 +1,66 @@
+package orgserver
+
+import (
+	"errors"
+	"testing"
+
+	"contextdrop.dev/context-drop/extension"
+)
+
+type keyedInstall struct {
+	Workspace string
+	Value     any
+}
+
+func (v *keyedInstall) ExtensionKey() string { return v.Workspace }
+
+func TestExtensionStateAndKeyCommitTogether(t *testing.T) {
+	s := testStore(t)
+	update := func(org, key string, value any) error {
+		var v keyedInstall
+		return s.UpdateExtension(t.Context(), "example", org, &v, func() error {
+			v = keyedInstall{key, value}
+			return nil
+		})
+	}
+	check := func(org, key string) {
+		t.Helper()
+		var v keyedInstall
+		if _, err := s.GetExtension("example", org, &v); err != nil || v.Workspace != key {
+			t.Fatalf("state for %s: %+v, %v", org, v, err)
+		}
+		owner, ok, err := s.KeyOwner("example", key)
+		if err != nil || !ok || owner != org {
+			t.Fatalf("owner of %s: %q, %v", key, owner, err)
+		}
+	}
+	// Serialization fails after updating the key, forcing the transaction to roll back.
+	bad := make(chan int)
+	if err := update("first", "one", bad); err == nil {
+		t.Fatal("bad state committed")
+	}
+	if err := update("second", "one", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := update("first", "two", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := update("first", "one", nil); !errors.Is(err, extension.ErrTaken) {
+		t.Fatalf("claim conflict: %v", err)
+	}
+	if err := update("second", "", bad); err == nil {
+		t.Fatal("bad disconnect committed")
+	}
+	check("second", "one")
+	check("first", "two")
+	if err := update("second", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := update("first", "one", nil); err != nil {
+		t.Fatal(err)
+	}
+	check("first", "one")
+	if _, ok, err := s.KeyOwner("example", "two"); err != nil || ok {
+		t.Fatalf("old key retained: %v", err)
+	}
+}

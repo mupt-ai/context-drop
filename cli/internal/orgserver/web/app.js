@@ -2226,7 +2226,7 @@ function setupForm(i) {
     ] : [];
     return el("div", { class: "field left" }, el("span", { class: "conn-field-head" }, el("label", { for: id }, f.label), ...extra),
       el("input", { class: "input", id, name: f.name, type: f.secret ? "password" : "text", value: f.value || "", placeholder: f.hint || "",
-        autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: "" }));
+        autocomplete: "off", autocapitalize: "none", spellcheck: "false", ...(f.optional ? {} : { required: "" }) }));
   });
   const go = el("button", { type: "submit", class: "btn primary sm" }, "Set Up & Connect " + i.title);
   const error = el("div", { class: "notice error", role: "alert", hidden: "" });

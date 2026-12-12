@@ -387,6 +387,8 @@ type Field struct {
 	Hint  string `json:"hint,omitempty"`
 	// Secret fields are not shown as they are typed.
 	Secret bool `json:"secret,omitempty"`
+	// Optional lets a console setup form submit this field empty.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // Fact is one thing about a connection, under a label.
@@ -477,6 +479,14 @@ var ErrWritten = errors.New("another server wrote it")
 // ErrTaken means another org holds a key.
 var ErrTaken = errors.New("held by another org")
 
+// KeyedState opts a compiled-in extension's state into atomic workspace
+// ownership. Host.Update claims a new nonempty key and releases the previous
+// one in the same transaction as the state change. Another org's claim
+// returns ErrTaken. The extension can look the key up with Host.Owner.
+type KeyedState interface {
+	ExtensionKey() string
+}
+
 // Host is what the org server gives an in-process extension. Extensions keep no state in memory beyond
 // caches: several servers may share one database, so every read and change goes through the host.
 type Host interface {
@@ -564,6 +574,7 @@ type Host interface {
 	// Get reads the extension's state for one org into v; it reports false when there is none.
 	Get(name, org string, v any) (bool, error)
 	// Update reads an org's state into v, runs fn, and writes v back atomically.
+	// If v implements KeyedState, the same transaction updates its key.
 	Update(ctx context.Context, name, org string, v any, fn func() error) error
 	// Append adds an entry to the log the extension keeps for an org.
 	Append(name, org string, e Entry) error

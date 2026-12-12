@@ -95,6 +95,8 @@ func main() {
 
 At startup, `server.Main` calls `extension.BuildAll(ctx, buildCtx)` to instantiate every registered driver with config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
 
+A compiled-in extension with one unique workspace per org can implement `extension.KeyedState` on the state passed to `Host.Update`. Return the workspace ID from `ExtensionKey()`, or an empty string when disconnected. The host claims and releases keys in the same database transaction as the state change. Use `Host.Owner` for inbound routing. An existing claim by a different org returns `extension.ErrTaken`.
+
 ### Feature to Go interface mapping
 
 Each optional interface in `contextdrop.dev/context-drop/extension` maps to a manifest `Feature`:

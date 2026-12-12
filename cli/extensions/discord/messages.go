@@ -57,7 +57,7 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, repl
 	if err != nil {
 		return zero, extension.Errorf("unavailable", "cannot read Discord settings")
 	}
-	if !slices.Contains(st.Channels, channel) || !e.ownsGuild(c.Org, st.Guild) {
+	if !st.enabled() || !slices.Contains(st.Channels, channel) || !e.ownsGuild(c.Org, st.Guild) {
 		return zero, extension.Errorf("forbidden", "Discord channel is not enabled for this org")
 	}
 	machine := c.Machine
@@ -93,7 +93,7 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, repl
 	if replyTo != "" {
 		var cur install
 		err = e.host.Update(ctx, Name, c.Org, &cur, func() error {
-			if cur.Guild != st.Guild || !cur.Since.Equal(st.Since) || !slices.Contains(cur.Channels, channel) {
+			if !cur.enabled() || cur.Guild != st.Guild || !cur.Since.Equal(st.Since) || !slices.Contains(cur.Channels, channel) {
 				return extension.Errorf("refused", "Discord access changed")
 			}
 			cur.Routes = slices.DeleteFunc(cur.Routes, func(r route) bool { return time.Since(r.At) > routeTTL })
