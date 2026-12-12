@@ -211,6 +211,13 @@ pre.snip-run { color: hsl(var(--foreground)); white-space: pre-wrap; overflow-wr
   .extend article { padding: 24px 20px; }
   .cells { grid-template-columns: minmax(0, 1fr); }
 }
+/* A narrow phone's header has room for the wordmark and Sign In: the stars go first, then the mark. */
+@media (max-width: 400px) {
+  .site-nav .stars-n { display: none; }
+}
+@media (max-width: 350px) {
+  .site-nav .stars { display: none; }
+}
 /* The header's links are short text; a thumb gets the header's height to press. */
 @media (pointer: coarse) {
   .site-nav a:not(.btn) { padding: 12px 0; }
