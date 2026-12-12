@@ -16,6 +16,8 @@ import (
 	"contextdrop.dev/context-drop/internal/agents"
 )
 
+const wantBlockedNotice = "Codex agent mini/cx-12345678 is blocked waiting for approval or user input."
+
 type alertProvider struct {
 	scanProvider
 	messages []string
@@ -61,7 +63,7 @@ func TestBlockedStarterAlert(t *testing.T) {
 	}
 	check(agents.StatusWorking, 0)
 	check(agents.StatusBlocked, 1)
-	if !strings.HasPrefix(p.messages[0], "pi-87654321 ") || !strings.Contains(p.messages[0], "mini/cx-12345678 is blocked") {
+	if !strings.HasPrefix(p.messages[0], "pi-87654321 ") || !strings.HasSuffix(p.messages[0], wantBlockedNotice) {
 		t.Fatal(p.messages)
 	}
 	check(agents.StatusBlocked, 1)
@@ -100,7 +102,7 @@ func TestBlockedRemoteStarterAlert(t *testing.T) {
 	if len(requests) != 2 || len(p.messages) != 0 {
 		t.Fatalf("remote %d, local %v", len(requests), p.messages)
 	}
-	if req := <-requests; req.Target != (Selector{ID: target}) || req.Agent != "cx-12345678" || !strings.Contains(req.Text, "approval") {
+	if req := <-requests; req.Target != (Selector{ID: target}) || req.Agent != "cx-12345678" || req.Text != wantBlockedNotice {
 		t.Fatal(req)
 	}
 }

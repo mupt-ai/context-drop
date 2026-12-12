@@ -79,7 +79,7 @@ func (s *scan) notifyBlocked(ctx context.Context, client Client, log *slog.Logge
 }
 
 func (s *scan) alertStarter(ctx context.Context, client Client, child, starter string) error {
-	text := fmt.Sprintf("Codex agent %s/%s is blocked waiting for approval or user input. Ask the user to review the prompt in its terminal.", client.Machine, child)
+	text := fmt.Sprintf("Codex agent %s/%s is blocked waiting for approval or user input.", client.Machine, child)
 	if _, _, remote := SplitID(starter); remote {
 		out, err := client.Send(ctx, SendRequest{Target: Selector{ID: starter}, Agent: child, Text: text})
 		if err != nil {
