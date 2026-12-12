@@ -158,7 +158,7 @@ func (e *Ext) Manifest() extension.Manifest {
 				Audience: []extension.ToolAudience{extension.AudiencePersistent}, Method: "read_pr", Safe: true, Capability: "github:read", RequiresRepos: true,
 			},
 			{
-				Name: watchTool, Label: "Watch PRs", Description: "When reporting a PR ready, subscribe yourself to CI failure, conflict and behind-base alerts until it closes. Does not verify readiness.",
+				Name: watchTool, Label: "Watch PRs", Description: "When reporting a PR ready, watch once for a CI failure, conflict or behind-base status. Best effort, ends on server restart or grant loss. Does not verify readiness.",
 				InputSchema: schemaObj([]string{"repo", "pr"}, map[string]any{"repo": schemaStr("owner/repo"), "pr": schemaNum("PR number")}),
 				Audience:    []extension.ToolAudience{extension.AudiencePersistent}, RequiresRepos: true,
 			},

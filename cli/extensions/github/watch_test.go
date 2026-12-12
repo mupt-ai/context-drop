@@ -16,29 +16,24 @@ const subscriber = "agent-ops/pi-12345678"
 
 type watchHost struct {
 	memoryHost
-	deny     string
-	busy     bool
-	messages []string
+	deny            string
+	replacement     bool
+	calls, revokeAt int
+	messages        []string
 }
 
-func (h *watchHost) Each(_ string, f func(string, json.RawMessage) error) error {
-	b, err := json.Marshal(h.record)
-	if err != nil {
-		return err
+func (h *watchHost) Address(org, agent string) (string, *extension.Error) {
+	if h.replacement || agent != subscriber {
+		return "agent-ops/pi-99999999", nil
 	}
-	return f("acme", b)
+	return agent, nil
 }
 func (h *watchHost) AgentRepoScope(org, machine, host, tool string) ([]string, error) {
-	if org != "acme" || machine != "agent-ops" || host != "fingerprint" || tool != watchTool {
-		return nil, nil
+	h.calls++
+	if h.calls == h.revokeAt {
+		return []string{"*"}, fmt.Errorf("grant unavailable")
 	}
-	return []string{"octo/docs"}, nil
-}
-func (h *watchHost) SessionRepoScope(org, agent, tool string) ([]string, error) {
-	if h.busy {
-		return nil, fmt.Errorf("turn unavailable")
-	}
-	if org != "acme" || agent != subscriber || tool == h.deny {
+	if org != "acme" || machine != "agent-ops" || host != "fingerprint" || tool == h.deny {
 		return nil, nil
 	}
 	return []string{"octo/docs"}, nil
@@ -89,54 +84,56 @@ func TestWatchPR(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(h.record.Watches) != 1 {
+	if len(e.watches) != 1 {
 		t.Fatal("duplicate watch")
 	}
 	check := func(n int, reason string) {
 		t.Helper()
 		e.scan(ctx)
+		if n > 0 && len(e.watches) != 0 {
+			t.Fatal("watch not removed")
+		}
 		if len(h.messages) != n || n > 0 && (!strings.Contains(h.messages[n-1], reason) || strings.Contains(h.messages[n-1], "untrusted")) {
 			t.Fatalf("want %d %s, got %v", n, reason, h.messages)
 		}
 	}
 	check(0, "")
 	merge = "DIRTY"
-	h.busy = true
-	check(0, "")
-	h.busy = false
 	check(1, "merge conflict")
-	e = &Ext{host: h, base: srv.URL}
-	check(1, "merge conflict")
+	check(1, "")
+	merge = "CLEAN"
 	ci = "FAILURE"
+	mustSubscribe := func() {
+		t.Helper()
+		if err := subscribe(caller); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustSubscribe()
 	check(2, "CI failed")
-	check(2, "CI failed")
-	ci = "PENDING"
-	check(2, "")
-	ci = "FAILURE"
-	check(2, "")
 	merge = "BEHIND"
+	mustSubscribe()
 	check(3, "behind base")
-	state = "MERGED"
+	for _, deny := range []string{watchTool, "github_read_pr"} {
+		mustSubscribe()
+		h.deny = deny
+		check(3, "")
+		if subscribe(caller) == nil {
+			t.Fatal("revoked grant accepted")
+		}
+		h.deny = ""
+	}
+	mustSubscribe()
+	h.replacement = true
 	check(3, "")
-	if len(h.record.Watches) != 0 {
-		t.Fatal("watch survived merge")
-	}
-	state = "OPEN"
-	if err := subscribe(caller); err != nil {
-		t.Fatal(err)
-	}
-	h.deny = "github_read_pr"
+	h.replacement = false
+	mustSubscribe()
+	h.revokeAt = h.calls + 3 // first grant check after the GitHub response
 	check(3, "")
-	if len(h.record.Watches) != 0 {
-		t.Fatal("watch survived revocation")
-	}
-	h.deny = ""
-	if err := subscribe(caller); err != nil {
-		t.Fatal(err)
-	}
-	state = "missing"
-	check(3, "")
-	if len(h.record.Watches) != 0 {
-		t.Fatal("watch survived missing PR")
+	for _, end := range []string{"MERGED", "missing"} {
+		mustSubscribe()
+		state = end
+		check(3, "")
+		state = "OPEN"
 	}
 }
