@@ -66,7 +66,7 @@ export function guide(agent, expanded, join) {
     const steps = el("ol", { class: "setup-list" });
     const step = (...parts) => steps.append(el("li", {}, ...parts));
     body.append(
-      el("h3", {}, "On the computer with the project"),
+      el("h2", {}, "On the computer with the project"),
       target
         ? external(target, "Get Thingus Desktop")
         : p(

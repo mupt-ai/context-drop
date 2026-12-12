@@ -6,7 +6,7 @@ import {
   sessionScope,
   scopeChanges,
   client,
-  explain,
+  previewMention,
   inviteURL,
   machineLabel,
   blockedComputer,
@@ -152,7 +152,7 @@ test("a mention needs the right server, place, sender, identity, current agent a
     view = await api("discord/access"),
     catalog = await api("agents");
   const check = (g = "12", ch = "21", u = "14401", bot = "11") =>
-    explain(view, catalog, g, ch, u, bot);
+    previewMention(view, catalog, g, ch, u, bot).text;
   assert.equal(check(), "Assigned to editor");
   for (const args of [
     ["99"],
@@ -318,7 +318,7 @@ test("the route preview recognizes both stored and displayed wildcard channels",
   for (const ch of ["all", "*"]) {
     catalog.agents[0].channels = [ch];
     assert.match(
-      explain(view, catalog, "12", "21", "14401", "11"),
+      previewMention(view, catalog, "12", "21", "14401", "11").text,
       /explicit channels/,
     );
   }
@@ -377,7 +377,10 @@ test("a configured but unbound dedicated app never suggests a shared agent", asy
   const agent = catalog.agents[0];
   agent.sources = [{ kind: "discord", ready: true }];
   assert.deepEqual(grantLinks(view, agent, false), []);
-  assert.match(explain(view, catalog, "12", "21", "14401", "11"), /Bind/);
+  assert.match(
+    previewMention(view, catalog, "12", "21", "14401", "11").text,
+    /Bind/,
+  );
 });
 
 test("a reserved bot has one identity for owners and viewers", () => {
@@ -530,4 +533,72 @@ test("links open the actual org-default or named grant for each server", async (
   server.grants = [front];
   a.front = false;
   assert.deepEqual(routes(), [direct]);
+});
+
+test("mention previews point back to the rule in the selected server", async () => {
+  const api = sample();
+  await api("connections/discord/connect", {});
+  const view = await api("discord/access");
+  const [studio, second] = view.servers;
+  const catalog = await api("agents");
+  const [editor, builder] = catalog.agents;
+  const [first, next] = studio.grants;
+  const check = (g, id = "14401") =>
+    previewMention(view, catalog, g.id, "21", id, view.app);
+  assert.deepEqual(check(studio), {
+    text: "Assigned to editor",
+    target: first.bot,
+  });
+  assert.equal(check(second).target, "server");
+  second.users = ["14401", "14402"];
+  second.channels = ["21"];
+  assert.deepEqual(check(second), {
+    text: "No assigned agent",
+    target: "server",
+  });
+  second.grants = [{ ...next, channels: ["21"], users: ["14401"] }];
+  assert.deepEqual(check(second), {
+    text: "Assigned to builder",
+    target: next.bot,
+  });
+  assert.equal(check(second, "14402").target, next.bot);
+  assert.equal(check(second, "14403").target, "server");
+  builder.front = true;
+  second.grants[0].bot = "front";
+  assert.deepEqual(check(second), {
+    text: "Assigned to builder",
+    target: "front",
+  });
+  builder.front = false;
+  assert.match(check(second).text, /changed/);
+  assert.equal(check(studio).text, "Assigned to editor");
+  editor.sources = [{ kind: "discord", connected: false }];
+  assert.match(check(studio).text, /disconnected/);
+});
+
+test("a dedicated bot can share a place with Drop without sharing a grant", async () => {
+  const api = sample();
+  const view = await api("discord/access");
+  const catalog = await api("agents");
+  const [server] = view.servers;
+  const [a, b] = catalog.agents;
+  view.bots = [{ agent: b.agent, app: "29" }];
+  server.grants = [
+    server.grants[0],
+    { ...server.grants[0], bot: "29", app: "29", agent: b.agent },
+  ];
+  const check = (bot) =>
+    previewMention(view, catalog, "12", "21", "14401", bot);
+  assert.deepEqual(check("29"), { text: "Assigned to builder", target: "29" });
+  assert.deepEqual(check("11"), {
+    text: "Assigned to editor",
+    target: "agent:" + a.agent,
+  });
+  view.bots[0].personal = true;
+  assert.match(check("29").text, /link required/);
+  view.bots[0].linked = true;
+  assert.match(check("29").text, /verified owner/);
+  view.bots = [];
+  assert.match(check("29").text, /changed/);
+  assert.equal(check("11").text, "Assigned to editor");
 });

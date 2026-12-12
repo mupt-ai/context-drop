@@ -18,7 +18,8 @@ import {
 import {
   client,
   inviteURL,
-  explain,
+  assignment,
+  previewMention,
   nativeAgent,
   routeParts,
 } from "./model.js";
@@ -231,7 +232,8 @@ async function start() {
             );
             return;
           }
-          if (page === "check") return await check(ctx);
+          if (page === "check")
+            return await check(ctx, id, decodeURIComponent(bot || ""));
           root.append(
             h(
               "Servers & access",
@@ -240,21 +242,20 @@ async function start() {
             connect(ctx),
           );
           const manager = div("manager");
+          const test = link("#check", "Test a mention →");
           root.append(manager);
           await mountAccess(manager, call, {
             labels,
             server: id,
             bot: decodeURIComponent(bot || ""),
             onSelection(server, target) {
-              if (root.isConnected)
-                history.replaceState(
-                  null,
-                  "",
-                  "#access/" + server + "/" + encodeURIComponent(target),
-                );
+              if (!root.isConnected) return;
+              const path = "/" + server + "/" + encodeURIComponent(target);
+              history.replaceState(null, "", "#access" + path);
+              test.href = "#check" + path;
             },
           });
-          root.append(link("#check", "Test a mention →"));
+          root.append(test);
           return;
         default:
           return await overview(ctx, org);
@@ -304,13 +305,12 @@ function counts(view) {
   return {
     servers,
     grants: servers.flatMap((g) => g.grants || []),
-    requests: servers.flatMap((g) => g.requests || []),
   };
 }
 async function overview(ctx, org) {
   const { root, catalog, owner } = ctx;
   const view = await readView(ctx);
-  const { servers, grants, requests } = counts(view);
+  const { servers, grants } = counts(view);
   root.append(
     div(
       "banner",
@@ -323,14 +323,19 @@ async function overview(ctx, org) {
       link("#setup", "Quick setup →", "button go"),
     ),
   );
-  if (requests.length)
+  for (const server of servers) {
+    const n = server.requests?.length;
+    if (!n) continue;
+    const prefix = servers.length > 1 ? serverLabel(server) + " · " : "";
     root.append(
       link(
-        "#access",
-        `${requests.length} pending Discord ${requests.length === 1 ? "request" : "requests"} · Review access →`,
+        "#access/" + server.id + "/server",
+        prefix +
+          `${n} pending Discord ${n === 1 ? "request" : "requests"} · Review access →`,
         "callout",
       ),
     );
+  }
   if (owner && view) {
     const panel = div("list");
     root.append(section("Who answers in Discord", panel));
@@ -353,7 +358,7 @@ async function overview(ctx, org) {
       if (!root.isConnected) return;
       if (partial) routes.append(incompletePlaces());
       for (const t of g.grants) {
-        const a = catalog.agents.find((a) => a.agent === t.agent);
+        const { agent, issue } = assignment(view, catalog, t);
         routes.append(
           el(
             "a",
@@ -379,7 +384,7 @@ async function overview(ctx, org) {
               ),
             ),
             div("arrow", "→"),
-            a ? identify(a) : p("Check assignment"),
+            div("text", agent && identify(agent), issue && p(issue)),
           ),
         );
       }
@@ -450,11 +455,19 @@ async function setup(ctx) {
     ),
   );
   if (owner) {
+    const pending = servers.filter((s) => s.requests?.length);
     step(
       servers.some((s) => s.channels?.length && s.users?.length),
       "Approve people and places",
       "Ask each person to mention @Drop request access in your server. Check their Discord ID, select the channels or forum posts they need and save server access.",
-      link("#access", "Review requests →"),
+      link(
+        pending.length === 1
+          ? "#access/" + pending[0].id + "/server"
+          : pending.length
+            ? "#home"
+            : "#access",
+        "Review requests →",
+      ),
     );
     step(
       grants.length,
@@ -476,7 +489,7 @@ async function setup(ctx) {
     link("#machines", "Manage computers →"),
   );
 }
-async function check(ctx) {
+async function check(ctx, id, target) {
   const { root, catalog, api } = ctx;
   const view = await api("discord/access");
   root.append(
@@ -492,11 +505,32 @@ async function check(ctx) {
   const server = pick(view.servers.map((g) => [g.id, serverLabel(g)]));
   const form = div("form");
   root.append(label("Server", server), form);
-  async function draw() {
+  if (id) server.value = id;
+  let revision = 0;
+  async function draw(key) {
+    const current = ++revision;
     const g = view.servers.find((g) => g.id === server.value);
+    if (!g) {
+      form.replaceChildren(
+        notice(
+          "This server is no longer connected. Choose a server to continue.",
+        ),
+      );
+      return;
+    }
+    const saved = g.grants?.find((t) => t.bot === key);
+    if (key && key !== "server" && !saved) {
+      form.replaceChildren(
+        notice(
+          "This assignment is missing. Save access before testing this agent.",
+        ),
+        link("#check/" + g.id, "Test other mentions here →"),
+      );
+      return;
+    }
     form.replaceChildren(p("Finding channels…"));
     const { names: known, partial } = await loadPlaces(api, g.id);
-    if (g.id !== server.value) return;
+    if (current !== revision) return;
     const allowed = new Set([...(g.channels || []), ...known.keys()]);
     if (!allowed.size) {
       form.replaceChildren(
@@ -520,16 +554,37 @@ async function check(ctx) {
       ...(g.users || []).map((id) => [id, person(id)]),
       ["", "Someone else"],
     ]);
+    if (saved) {
+      bot.value = saved.app;
+      channel.value = saved.channels[0];
+      user.value = saved.users[0];
+      if (!bot.value || !channel.value || !user.value) {
+        form.replaceChildren(
+          notice(
+            "This assignment has changed. Check its people, channel and bot.",
+          ),
+          link(
+            "#access/" + g.id + "/" + encodeURIComponent(saved.bot),
+            "Review assignment →",
+          ),
+        );
+        return;
+      }
+    }
     const result = notice();
-    const update = () =>
-      (result.textContent = explain(
+    const edit = link("#access/" + g.id, "Edit these rules →");
+    const update = () => {
+      const preview = previewMention(
         view,
         catalog,
         g.id,
         channel.value,
         user.value,
         bot.value,
-      ));
+      );
+      result.textContent = preview.text;
+      edit.href = "#access/" + g.id + "/" + encodeURIComponent(preview.target);
+    };
     for (const input of [bot, user, channel]) input.onchange = update;
     form.replaceChildren(
       ...(partial ? [incompletePlaces()] : []),
@@ -540,7 +595,7 @@ async function check(ctx) {
         label("Discord user ID", user),
       ),
       result,
-      link("#access/" + g.id, "Edit these rules →"),
+      edit,
       section(
         "What about replies?",
         p(
@@ -550,8 +605,11 @@ async function check(ctx) {
     );
     update();
   }
-  server.onchange = draw;
-  await draw();
+  server.onchange = () => {
+    history.replaceState(null, "", "#check/" + server.value);
+    draw();
+  };
+  await draw(target);
 }
 start().catch((e) =>
   gate(

@@ -119,22 +119,21 @@ export function machineLabel(m, starts) {
   return m.folders.map((f) => (f === "/" ? "Any folder" : f)).join(" · ");
 }
 
-// A read-only explanation of grants. Only the extension can authorize delivery.
-export function explain(view, catalog, guild, channel, user, bot) {
-  const s = view.servers?.find((g) => g.id === guild);
-  if (!s?.channels?.includes(channel) || !s.users?.includes(user))
-    return "Outside the server policy";
-  const p = s.grants?.find(
-    (g) => g.app === bot && g.channels.includes(channel),
-  );
-  if (!p) return "No assigned agent";
-  if (!p.users.includes(user)) return "This person cannot prompt that agent";
-  const a = catalog.agents?.find((a) => a.agent === p.agent);
-  if (!a || (p.bot === "front" && !a.front))
+// Reuse one policy explanation on the map and in the mention preview.
+// The extension alone authorizes delivery.
+export function assignment(view, catalog, grant) {
+  const agent = catalog.agents?.find((a) => a.agent === grant.agent);
+  return { agent, issue: assignmentIssue(view, catalog, grant, agent) };
+}
+
+function assignmentIssue(view, catalog, grant, a) {
+  if (!a || (grant.bot === "front" && !a.front))
     return "Assignment changed. Ask an owner to review it.";
+  if (discordPosting(catalog, a) === "disconnected")
+    return "Discord disconnected";
   if (!a.tools?.includes("message_discord")) return "Discord Post is off";
   const bound = view.bots?.find((b) => b.agent === a.agent);
-  if ((bound && bound.app !== bot) || (bot !== view.app && !bound))
+  if ((bound && bound.app !== grant.app) || (grant.app !== view.app && !bound))
     return "Bot assignment changed. Review access.";
   if (a.channels?.some((ch) => ch === "*" || ch === "all"))
     return "Choose explicit channels in Context Drop first";
@@ -142,10 +141,25 @@ export function explain(view, catalog, guild, channel, user, bot) {
     return bound.linked
       ? "Only the verified owner may use this bot"
       : "Discord account link required";
-  if (!bound && discordIdentity(a) === "unbound")
+  if (!bound && discordIdentity(a) !== "shared")
     return "Bind the dedicated Discord bot first";
   if (a.people !== "org") return "This agent only accepts its owner";
-  return "Assigned to " + a.name;
+  return "";
+}
+
+export function previewMention(view, catalog, guild, channel, user, app) {
+  const server = view.servers?.find((g) => g.id === guild);
+  if (!server?.channels?.includes(channel) || !server.users?.includes(user))
+    return { text: "Outside the server policy", target: "server" };
+  const grant = server.grants?.find(
+    (g) => g.app === app && g.channels.includes(channel),
+  );
+  if (!grant) return { text: "No assigned agent", target: "server" };
+  const target = grant.bot;
+  if (!grant.users.includes(user))
+    return { text: "This person cannot prompt that agent", target };
+  const { agent, issue } = assignment(view, catalog, grant);
+  return { text: issue || "Assigned to " + agent.name, target };
 }
 
 // The machine chooser is a snapshot. A tool-only edit must omit the
