@@ -90,7 +90,7 @@ See the [mods guide](https://docs.contextdrop.dev/mods) and [`cli/internal/modss
 
 ## Extensions
 
-The core CLI (`cdrop`) and pure server (`context-drop-server`) know no extension by name. First-party Slack, Linear, and GitHub extensions live under `cli/extensions/` and are compiled into the managed server (`cmd/context-drop-managed`, `make build-managed`). Third-party extensions plug in either via a blank import in a custom Go build or as a remote HTTP service (`cdrop extension add <url>`).
+The core CLI (`cdrop`) and pure server (`context-drop-server`) know no extension by name. First-party Discord, Slack, Linear, and GitHub extensions live under `cli/extensions/` and are compiled into the managed server (`cmd/context-drop-managed`, `make build-managed`). Third-party extensions plug in either via a blank import in a custom Go build or as a remote HTTP service (`cdrop extension add <url>`).
 
 ```sh
 cdrop slack setup --name 'Acme Agents'
@@ -100,7 +100,7 @@ cdrop linear install
 cdrop send linear:ENG-123 'Fixed in #412. OK to close?'
 ```
 
-A person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt. See the [Extensions](https://docs.contextdrop.dev/extensions), [Slack](https://docs.contextdrop.dev/slack), [Linear](https://docs.contextdrop.dev/linear), and [GitHub](https://docs.contextdrop.dev/github) guides.
+A person's reply in an agent's thread, or a DM to the app, comes back to that agent as its next prompt. See the [Extensions](https://docs.contextdrop.dev/extensions), [Discord](https://docs.contextdrop.dev/discord), [Slack](https://docs.contextdrop.dev/slack), [Linear](https://docs.contextdrop.dev/linear), and [GitHub](https://docs.contextdrop.dev/github) guides.
 
 ## More
 
@@ -114,7 +114,7 @@ A person's reply in an agent's thread, or a DM to the app, comes back to that ag
 ```sh
 cd cli
 make build          # builds cdrop, context-drop-server, context-drop-managed, context-drop-mods
-make build-managed  # builds only the managed server (with Slack, Linear, GitHub compiled in)
+make build-managed  # builds only the managed server (with Discord, Slack, Linear, GitHub compiled in)
 make test           # go test ./...
 make race           # with the race detector
 ```
