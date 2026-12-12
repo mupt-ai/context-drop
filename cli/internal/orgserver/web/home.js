@@ -283,7 +283,7 @@ for (const button of document.querySelectorAll(".command")) {
     rex: { logo: "/logos/rex.png", kind: "agy", id: "ag-f6c1d29a", from: "ci", flags: named, where: "rex pane block:1", status: [["rex api", true], ["block:1 agy"], ["block:2 shell"]] },
     // Conductor opens its composer, and the agent starts once a person sends the first message there.
     conductor: { title: "Conductor", logo: "/logos/conductor.png", kind: "claude", id: "cc-9d2e41b7", from: "laptop", flags: "", opening: "opening conductor; send the first message there to start it", where: "conductor", via: "claude peer socket", cwd: "~/conductor/workspaces/api/denver", status: [["Conductor", true], ["api"], ["denver"]] },
-    t3: { title: "T3 Code", logo: "/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", flags: " --prompt 'Fix the API tests'", where: "t3 code", via: "codex queue", status: [["T3 Code", true], ["api"], ["codex"]] },
+    t3: { title: "T3 Code", logo: "/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", flags: " --prompt 'Fix the API tests'", where: "t3 code", via: "codex steer, else queue", status: [["T3 Code", true], ["api"], ["codex"]] },
   };
   // `run` counts the scenes begun, so a scene knows when another has replaced it. `auto` holds until a
   // person picks a tab; `waiting` is the tab to move on to once the window is back in view.
