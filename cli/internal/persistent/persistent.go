@@ -706,3 +706,20 @@ func firstOf(values ...string) string {
 	}
 	return ""
 }
+
+func (e *Ext) AgentIdentity(org, machine string) (string, string, error) {
+	if !pool.IsAgentMachine(machine) {
+		return "", "", nil
+	}
+	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	if err != nil {
+		return "", "", err
+	}
+	if c.Personal {
+		if c.Owner == "" {
+			return "", "", errors.New("personal agent has no owner")
+		}
+		return c.id(org), c.Owner, nil
+	}
+	return c.id(org), "", nil
+}

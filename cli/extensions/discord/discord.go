@@ -1,4 +1,4 @@
-// Package discord connects a Context Drop org to one Discord guild through a shared bot.
+// Package discord connects a Context Drop org to trusted servers and agent bots.
 package discord
 
 import (
@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/extension"
@@ -30,11 +32,27 @@ func Build(_ context.Context, cfg extension.BuildContext) (extension.Extension, 
 		api:     "https://discord.com/api/v10",
 		gateway: "wss://gateway.discord.gg",
 	}
-	if e.app == "" && e.secret == "" && e.token == "" {
+	config := strings.TrimSpace(cfg.Env("CONTEXT_DROP_DISCORD_BOTS"))
+	if e.app == "" && e.secret == "" && e.token == "" && config == "" {
 		return nil, nil
 	}
 	if !id(e.app) || e.secret == "" || e.token == "" || !cfg.HasTokenKey {
 		return nil, errors.New("Discord needs CONTEXT_DROP_DISCORD_CLIENT_ID, CONTEXT_DROP_DISCORD_CLIENT_SECRET, CONTEXT_DROP_DISCORD_BOT_TOKEN and a token sealing key")
+	}
+	if config != "" {
+		var specs []struct{ Org, Agent, App, Token string }
+		if json.Unmarshal([]byte(config), &specs) != nil || specs == nil {
+			return nil, errors.New("CONTEXT_DROP_DISCORD_BOTS must be a JSON array of bot configurations")
+		}
+		seen := map[string]bool{e.app: true}
+		for _, b := range specs {
+			machine, session, ok := strings.Cut(b.Agent, "/")
+			if b.Org == "" || !ok || machine == "" || session == "" || !id(b.App) || seen[b.App] || strings.TrimSpace(b.Token) == "" || e.bot(b.Org, b.Agent) != nil {
+				return nil, errors.New("each Discord bot needs a unique app, token, org and full agent ID")
+			}
+			seen[b.App] = true
+			e.bots = append(e.bots, &Ext{app: b.App, token: b.Token, org: b.Org, agent: b.Agent})
+		}
 	}
 	return e, nil
 }
@@ -43,6 +61,10 @@ type Ext struct {
 	host               extension.Host
 	app, secret, token string
 	api, gateway       string
+	org, agent         string // only set on a dedicated bot
+	bots               []*Ext
+	mu                 sync.Mutex
+	verified           bool
 }
 
 // Snowflakes travel as canonical decimal strings, including in JSON.
@@ -57,6 +79,9 @@ func (*Ext) Capabilities() []string  { return []string{Name} }
 
 func (e *Ext) Register(mux *http.ServeMux, h extension.Host) error {
 	e.host = h
+	for _, b := range e.bots {
+		b.host, b.api, b.gateway = h, e.api, e.gateway
+	}
 	mux.HandleFunc("GET "+callback, func(w http.ResponseWriter, r *http.Request) {
 		if !h.HandOff(w, r) {
 			http.Error(w, "Start the Discord connection in the console.", http.StatusBadRequest)
@@ -79,10 +104,10 @@ func (e *Ext) Manifest() extension.Manifest {
 		Tools: []extension.ToolSpec{{
 			Name: postTool, Label: "Post", Audience: []extension.ToolAudience{extension.AudiencePersistent},
 			DefaultDenied: true, Capability: Name,
-			Description: "Post as the org's Discord bot. To answer a person, copy the full discord:CHANNEL_ID/MESSAGE_ID target from their message into to. Only tool calls are visible in Discord. Send short text or an expiring upload link.",
+			Description: "Post as your configured Discord bot. To answer a person, copy the full discord:CHANNEL_ID/MESSAGE_ID target from their message into to. Only tool calls are visible in Discord. Send short text or an expiring upload link.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["to","text"],"properties":{"to":{"type":"string","description":"discord:CHANNEL_ID or discord:CHANNEL_ID/MESSAGE_ID"},"text":{"type":"string","description":"Discord Markdown, without pings"}},"additionalProperties":false}`),
 		}},
-		Commands:     []extension.CommandSpec{{Name: "status", Short: "Show the connected Discord server and available send targets"}},
+		Commands:     []extension.CommandSpec{{Name: "status", Short: "Show the connected Discord servers and available send targets"}},
 		Capabilities: []extension.CapabilitySpec{{Name: Name, Description: "Send messages to approved Discord channels"}},
 		Summary:      &extension.SummaryDescriptor{Title: "Discord"},
 		Connect:      &extension.ConnectDescriptor{Kind: "oauth", CallbackPath: callback},
@@ -90,20 +115,72 @@ func (e *Ext) Manifest() extension.Manifest {
 	}
 }
 
-// All servers share the install and reply addresses. Never store Discord tokens,
-// user messages or agent responses here.
+// State is shared by replicas. Never store tokens or message bodies here.
+type state struct {
+	Guilds []install
+	Bots   []binding
+}
+
 type install struct {
 	Guild, Name, By string
 	Since           time.Time
+	Revision        uint64
 	Channels, Users []string
+	Grants          []grant
 	Routes          []route
 }
 
-func (st *install) ExtensionKey() string { return st.Guild }
-func (st *install) enabled() bool        { return len(st.Channels) > 0 && len(st.Users) > 0 }
+type grant struct {
+	Agent, App      string
+	Channels, Users []string
+}
 
-func (e *Ext) get(org string) (install, error) {
-	var st install
+func (g *install) enabled() bool { return len(g.Channels) > 0 && len(g.Users) > 0 }
+
+func (g *install) permits(app, agent, channel, person string) bool {
+	for _, p := range g.Grants {
+		if p.Agent == agent && p.App == app && slices.Contains(p.Channels, channel) && (person == "" || slices.Contains(p.Users, person)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *state) ExtensionKeys() []string {
+	var keys []string
+	for _, g := range s.Guilds {
+		keys = append(keys, g.Guild)
+	}
+	for _, b := range s.Bots {
+		keys = append(keys, "app/"+b.App)
+	}
+	return keys
+}
+
+func (s *state) guild(id string) *install {
+	for i := range s.Guilds {
+		if s.Guilds[i].Guild == id {
+			return &s.Guilds[i]
+		}
+	}
+	return nil
+}
+
+func (s *state) channel(id string) *install {
+	var found *install
+	for i := range s.Guilds {
+		if slices.Contains(s.Guilds[i].Channels, id) {
+			if found != nil {
+				return nil
+			}
+			found = &s.Guilds[i]
+		}
+	}
+	return found
+}
+
+func (e *Ext) get(org string) (state, error) {
+	var st state
 	_, err := e.host.Get(Name, org, &st)
 	return st, err
 }
@@ -127,17 +204,27 @@ func (e *Ext) HandleCommand(_ context.Context, req extension.CommandRequest) (ex
 		return out, err
 	}
 	text := "Connect Discord in the console under Connections."
-	if st.Guild != "" && e.ownsGuild(req.Org, st.Guild) {
-		text = "Discord server " + st.Guild
-		if !st.enabled() {
-			text += "\nMessaging off. Set up Discord access in Connections."
-		} else {
-			for _, channel := range st.Channels {
-				if e.host.MayReach(req.Org, req.Caller.Machine, extension.Reach{Kind: Name, Tool: postTool, Channel: channel}) == nil {
-					text += "\n" + prefix + channel
-				}
+	var lines []string
+	for _, g := range st.Guilds {
+		if !e.ownsGuild(req.Org, g.Guild) {
+			continue
+		}
+		lines = append(lines, "Discord server "+g.Guild)
+		if !g.enabled() {
+			lines = append(lines, "Messaging off. Set up Discord access in Connections.")
+			continue
+		}
+		for _, p := range g.Grants {
+			lines = append(lines, "Bot "+p.App+" → "+p.Agent)
+		}
+		for _, channel := range g.Channels {
+			if _, err := e.sender(&st, &g, req.Caller, channel); err == nil {
+				lines = append(lines, prefix+channel)
 			}
 		}
+	}
+	if len(lines) > 0 {
+		text = strings.Join(lines, "\n")
 	}
 	return extension.CommandResponse{Steps: []extension.CommandStep{{Kind: extension.StepText, Text: text}}, Done: true}, nil
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -374,16 +375,25 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 			return err
 		}
 		keyed, _ := v.(extension.KeyedState)
-		var previous string
+		var previous []string
 		if keyed != nil {
-			previous = keyed.ExtensionKey()
+			previous = slices.Clone(keyed.ExtensionKeys())
 		}
 		if err := fn(); err != nil {
 			return err
 		}
-		if keyed != nil && keyed.ExtensionKey() != previous {
-			if err := changeExtensionKey(tx, name, org, previous, keyed.ExtensionKey()); err != nil {
-				return err
+		if keyed != nil {
+			next := keyed.ExtensionKeys()
+			// Lock changed keys in deterministic order, even for overlapping sets.
+			keys := append(slices.Clone(previous), next...)
+			slices.Sort(keys)
+			for _, key := range slices.Compact(keys) {
+				add := slices.Contains(next, key)
+				if key != "" && add != slices.Contains(previous, key) {
+					if err := changeExtensionKey(tx, name, org, key, add); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		raw, err := json.Marshal(v)
@@ -401,8 +411,8 @@ func (s *Store) UpdateExtension(ctx context.Context, name, org string, v any, fn
 
 // changeExtensionKey holds the org state row lock. A failed write rolls
 // back both the key change and the extension state.
-func changeExtensionKey(tx *db.Tx, name, org, old, next string) error {
-	if next != "" {
+func changeExtensionKey(tx *db.Tx, name, org, key string, add bool) error {
+	if add {
 		// Lock and confirm ownership in one statement. The WHERE clause
 		// prevents taking another org's key. RETURNING also confirms a
 		// pre-existing claim by this org without relying on affected counts.
@@ -410,19 +420,14 @@ func changeExtensionKey(tx *db.Tx, name, org, old, next string) error {
 		err := tx.QueryRow(`INSERT INTO extension_keys VALUES (?, ?, ?)
 			ON CONFLICT (name, key) DO UPDATE SET org = excluded.org
 			WHERE extension_keys.org = excluded.org
-			RETURNING org`, name, next, org).Scan(&claimed)
+			RETURNING org`, name, key, org).Scan(&claimed)
 		if db.NoRows(err) {
 			return extension.ErrTaken
 		}
-		if err != nil {
-			return err
-		}
-	}
-	if old != "" {
-		_, err := tx.Exec(`DELETE FROM extension_keys WHERE name = ? AND key = ? AND org = ?`, name, old, org)
 		return err
 	}
-	return nil
+	_, err := tx.Exec(`DELETE FROM extension_keys WHERE name = ? AND key = ? AND org = ?`, name, key, org)
+	return err
 }
 
 // RevokeModCall records an ended mod call ID until its token expiry so its signed cdx_ token

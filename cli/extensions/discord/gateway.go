@@ -26,7 +26,7 @@ func (e *Ext) renew(ctx context.Context, owner string) error {
 		Owner string
 		Until time.Time
 	}
-	return e.host.Update(ctx, Name, "", &lease, func() error {
+	return e.host.Update(ctx, Name+"/gateway/"+e.app, "", &lease, func() error {
 		if lease.Owner != owner && time.Now().Before(lease.Until) {
 			return errHeld
 		}
@@ -39,13 +39,29 @@ func (e *Ext) Run(ctx context.Context) {
 	if e.gateway == "" {
 		return
 	}
+	var wg sync.WaitGroup
+	for _, bot := range e.bots {
+		wg.Go(func() { bot.runGateway(ctx) })
+	}
+	e.runGateway(ctx)
+	wg.Wait()
+}
+
+func (e *Ext) runGateway(ctx context.Context) {
 	owner := rand.Text()
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	var stop context.CancelFunc
 	var finished chan struct{}
 	for {
-		err := e.renew(ctx, owner)
+		err := errHeld
+		if e.agent == "" {
+			err = e.renew(ctx, owner)
+		} else if st, readErr := e.get(e.org); readErr == nil {
+			if b := st.byApp(e.app); b != nil && b.Active && e.current(b) {
+				err = e.renew(ctx, owner)
+			}
+		}
 		if err != nil && !errors.Is(err, errHeld) && ctx.Err() == nil {
 			e.host.Log().Warn("Discord Gateway lease renewal failed")
 		}
@@ -178,8 +194,12 @@ func (e *Ext) connect(ctx context.Context, s *session, inbox chan<- message) err
 	if s.ID != "" {
 		err = send(6, map[string]any{"token": e.token, "session_id": s.ID, "seq": s.Seq})
 	} else {
+		intents := 1 << 9 // GUILD_MESSAGES
+		if e.agent != "" {
+			intents |= 1 << 12
+		} // DIRECT_MESSAGES
 		err = send(2, map[string]any{
-			"token": e.token, "intents": 1 << 9, // GUILD_MESSAGES only
+			"token": e.token, "intents": intents,
 			"properties": map[string]string{"os": runtime.GOOS, "browser": "cdrop", "device": "cdrop"},
 		})
 	}

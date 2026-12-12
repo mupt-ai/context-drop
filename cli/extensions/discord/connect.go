@@ -18,8 +18,7 @@ import (
 func (e *Ext) redirect() string { return strings.TrimRight(e.host.PublicURL(), "/") + callback }
 
 func (e *Ext) ConnectURL(org, state string) (string, bool) {
-	st, err := e.get(org)
-	if err != nil || st.Guild != "" || state == "" || e.host.PublicURL() == "" {
+	if state == "" || e.host.PublicURL() == "" {
 		return "", false
 	}
 	q := url.Values{
@@ -31,6 +30,10 @@ func (e *Ext) ConnectURL(org, state string) (string, bool) {
 
 // request keeps provider bodies (including OAuth tokens) out of errors and logs.
 func (e *Ext) request(ctx context.Context, method, path string, body io.Reader, out any) error {
+	return e.do(ctx, method, path, body, out, "Bot "+e.token)
+}
+
+func (e *Ext) do(ctx context.Context, method, path string, body io.Reader, out any, authorization string) error {
 	req, err := http.NewRequestWithContext(ctx, method, e.api+path, body)
 	if err != nil {
 		return err
@@ -39,7 +42,7 @@ func (e *Ext) request(ctx context.Context, method, path string, body io.Reader, 
 	if path == "/oauth2/token" {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	} else {
-		req.Header.Set("Authorization", "Bot "+e.token)
+		req.Header.Set("Authorization", authorization)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -62,22 +65,20 @@ func (e *Ext) request(ctx context.Context, method, path string, body io.Reader, 
 func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
 	// The console checked state, browser and owner. Only the guild in the code
 	// exchange proves the installation. The callback's guild_id is a hint.
-	form := url.Values{"client_id": {e.app}, "client_secret": {e.secret}, "code": {code},
-		"grant_type": {"authorization_code"}, "redirect_uri": {e.redirect()}}
 	var grant struct{ Guild struct{ ID, Name string } }
-	if err := e.request(r.Context(), http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()), &grant); err != nil {
+	if err := e.exchange(r.Context(), code, &grant); err != nil {
 		return err
 	}
 	g := grant.Guild
 	if !id(g.ID) {
 		return errors.New("Discord did not confirm the server installation")
 	}
-	var st install
+	var st state
 	err := e.host.Update(r.Context(), Name, org, &st, func() error {
-		if st.Guild != "" {
-			return errors.New("disconnect Discord before installing again")
+		if st.guild(g.ID) != nil {
+			return errors.New("this Discord server is already connected")
 		}
-		st = install{Guild: g.ID, Name: g.Name, By: by, Since: time.Now().UTC()}
+		st.Guilds = append(st.Guilds, install{Guild: g.ID, Name: g.Name, By: by, Since: time.Now().UTC()})
 		return nil
 	})
 	if err != nil {
@@ -94,20 +95,45 @@ func (e *Ext) Summary(_ context.Context, org string) extension.Summary {
 		s.Detail = "Could not read the Discord connection."
 		return s
 	}
-	if st.Guild == "" {
-		s.Connect = true
+	s.Connect = true
+	if len(st.Guilds) == 0 {
 		return s
 	}
-	s.Connected, s.Detail, s.Since, s.By = true, st.Name+" ("+st.Guild+")", st.Since, st.By
-	if !st.enabled() {
-		s.Detail += " · messaging off until access is set"
+	s.Connected, s.Since, s.By = true, st.Guilds[0].Since, st.Guilds[0].By
+	s.ConnectLabel, s.Setup, s.SetupNote = "Add server", "cdrop discord status", "Connect another trusted Discord server."
+	var details []string
+	for _, g := range st.Guilds {
+		line := g.Name + " (" + g.Guild + ")"
+		if !g.enabled() {
+			line += " · messaging off"
+		} else {
+			line += " · channels " + strings.Join(g.Channels, ", ") + fmt.Sprintf(" · %d trusted users", len(g.Users))
+			for _, p := range g.Grants {
+				line += " · " + p.Agent + " (" + p.App + ") in " + strings.Join(p.Channels, ", ")
+			}
+		}
+		details = append(details, line)
 	}
+	for _, b := range st.Bots {
+		if b.Active {
+			continue
+		}
+		next := "awaiting grant"
+		if b.Owner != "" && b.User == "" {
+			next = "awaiting owner link"
+		}
+		details = append(details, b.Name+" ("+b.App+") · "+next)
+	}
+	s.Detail = strings.Join(details, " | ")
 	s.FormTitle = "Discord access"
-	s.FormNote = "Enter comma-separated IDs from Discord Developer Mode. Clear either list to pause messaging. These users can prompt agents. Everyone in these channels can see their responses. Allow message_discord on the front agent."
+	s.FormNote = "Set both lists for a server first. Then repeat with a bot ID or front and a subset of those lists. Saving replaces that policy. Clear either list to pause the server. Revoke removes the named bot grant or, with no bot, the whole server."
 	s.FormRefreshes = true
 	s.Form = []extension.Field{
-		{Name: "channels", Label: "Text channel IDs", Optional: true, Value: strings.Join(st.Channels, ", ")},
-		{Name: "users", Label: "Trusted user IDs", Optional: true, Value: strings.Join(st.Users, ", ")},
+		{Name: "guild", Label: "Server ID"},
+		{Name: "bot", Label: "Dedicated bot ID or front (blank for server policy)", Optional: true},
+		{Name: "channels", Label: "Text channel IDs, comma-separated", Optional: true},
+		{Name: "users", Label: "Trusted user IDs, comma-separated", Optional: true},
+		{Name: "action", Label: "Type revoke to remove access", Optional: true},
 	}
 	return s
 }
@@ -140,22 +166,97 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 	if err != nil {
 		return err
 	}
-	if st.Guild == "" || !e.ownsGuild(org, st.Guild) {
-		return extension.Errorf("forbidden", "connect a Discord server first")
+	guild, app := values["guild"], values["bot"]
+	g := st.guild(guild)
+	if g == nil || !e.ownsGuild(org, guild) {
+		return extension.Errorf("forbidden", "choose an installed Discord server")
 	}
-	// Revocation must work even when Discord is unavailable.
-	if len(channels) > 0 && !slices.Equal(channels, st.Channels) {
-		if err := e.checkChannels(ctx, st.Guild, channels); err != nil {
-			return err
+	revoke := values["action"] == "revoke"
+	if values["action"] != "" && !revoke {
+		return extension.Errorf("bad_request", "use revoke or leave action blank")
+	}
+	front := app == "front"
+	if front {
+		app = e.app
+	} else if app != "" && (!id(app) || app == e.app) {
+		return extension.Errorf("bad_request", "choose a dedicated bot ID or front")
+	}
+	var p grant
+	var link string
+	switch {
+	case revoke:
+		// Revocation never depends on provider availability.
+		if app != "" && !slices.ContainsFunc(g.Grants, func(p grant) bool { return p.App == app }) {
+			return extension.Errorf("bad_request", "that bot has no grant on this server")
+		}
+	case app == "":
+		if len(users) > 0 && !subset(channels, g.Channels) {
+			if err := e.checkChannels(ctx, guild, channels); err != nil {
+				return err
+			}
+		} else if len(users) == 0 && !subset(channels, g.Channels) {
+			return extension.Errorf("bad_request", "set both lists to add channels")
+		}
+	default:
+		if len(channels) == 0 || len(users) == 0 || !subset(channels, g.Channels) || !subset(users, g.Users) {
+			return extension.Errorf("bad_request", "give the bot channels and users within the server policy")
+		}
+		p = grant{App: app, Channels: channels, Users: users}
+		if front {
+			p.Agent, _ = e.host.Front(org, extension.Sender{Channel: channels[0]})
+			if p.Agent == "" || e.bot(org, p.Agent) != nil || st.bound(p.Agent) != nil {
+				return extension.Errorf("bad_request", "choose an org front without a dedicated bot")
+			}
+		} else {
+			b := st.byApp(app)
+			if b == nil {
+				return extension.Errorf("bad_request", "add the agent bot in Messaging first")
+			}
+			bot := e.bot(org, b.Agent)
+			if bot == nil || bot.app != app || !bot.current(b) {
+				return extension.Errorf("refused", "agent bot unavailable or personal owner not linked")
+			}
+			if b.Owner != "" && !slices.Contains(users, b.User) {
+				return extension.Errorf("bad_request", "include the linked owner in this grant")
+			}
+			if err := bot.checkChannels(ctx, guild, channels); err != nil {
+				return err
+			}
+			p.Agent, link = b.Agent, b.Link
 		}
 	}
-	var cur install
+	var cur state
 	err = e.host.Update(ctx, Name, org, &cur, func() error {
-		if !cur.Since.Equal(st.Since) || cur.Guild != st.Guild {
-			return extension.Errorf("refused", "the Discord connection changed, refresh and try again")
+		now := cur.guild(guild)
+		changed := extension.Errorf("refused", "Discord access changed, refresh and try again")
+		if now == nil || !now.Since.Equal(g.Since) || now.Revision != g.Revision {
+			return changed
 		}
-		cur.Channels, cur.Users = channels, users
-		cur.Routes = slices.DeleteFunc(cur.Routes, func(r route) bool { return !cur.enabled() || !slices.Contains(channels, r.Channel) })
+		now.Revision++
+		switch {
+		case app == "" && revoke:
+			cur.Guilds = slices.DeleteFunc(cur.Guilds, func(v install) bool { return v.Guild == guild })
+		case app == "":
+			now.Channels, now.Users = channels, users
+			now.Grants = slices.DeleteFunc(now.Grants, func(p grant) bool { return !subset(p.Channels, channels) || !subset(p.Users, users) })
+			now.Routes = nil
+		default:
+			now.drop(app)
+			if !revoke {
+				if !subset(channels, now.Channels) || !subset(users, now.Users) {
+					return changed
+				}
+				if front {
+					if cur.bound(p.Agent) != nil {
+						return changed
+					}
+				} else if b := cur.byApp(app); b == nil || b.Link != link || b.Agent != p.Agent {
+					return changed
+				}
+				now.Grants = append(now.Grants, p)
+			}
+		}
+		cur.prune()
 		return nil
 	})
 	if err == nil {
@@ -185,12 +286,36 @@ func (e *Ext) checkChannels(ctx context.Context, guild string, channels []string
 }
 
 func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
-	var st install
+	var st state
 	var connected bool
 	err := e.host.Update(ctx, Name, org, &st, func() error {
-		connected = st.Guild != ""
-		st = install{}
+		connected = len(st.Guilds) > 0
+		st = state{}
 		return nil
 	})
 	return connected && err == nil, err
+}
+
+func subset(ids, allowed []string) bool {
+	for _, id := range ids {
+		if !slices.Contains(allowed, id) {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *install) drop(app string) {
+	for _, p := range g.Grants {
+		if p.App == app {
+			g.Routes = slices.DeleteFunc(g.Routes, func(r route) bool { return r.App == app && r.Agent == p.Agent })
+		}
+	}
+	g.Grants = slices.DeleteFunc(g.Grants, func(p grant) bool { return p.App == app })
+}
+
+func (e *Ext) exchange(ctx context.Context, code string, out any) error {
+	form := url.Values{"client_id": {e.app}, "client_secret": {e.secret}, "code": {code},
+		"grant_type": {"authorization_code"}, "redirect_uri": {e.redirect()}}
+	return e.request(ctx, http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()), out)
 }

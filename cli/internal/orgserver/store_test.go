@@ -12,7 +12,7 @@ type keyedInstall struct {
 	Value     any
 }
 
-func (v *keyedInstall) ExtensionKey() string { return v.Workspace }
+func (v *keyedInstall) ExtensionKeys() []string { return []string{v.Workspace} }
 
 func TestExtensionStateAndKeyCommitTogether(t *testing.T) {
 	s := testStore(t)

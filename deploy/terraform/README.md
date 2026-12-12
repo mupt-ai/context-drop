@@ -42,7 +42,8 @@ Make each one once. A secret that exists is given to the servers it is for; one 
 | `context-drop-slack-key` | orgs' own Slack apps, and sealed tokens |
 | `context-drop-openai-key` | Slack's auto mode and agents' names |
 | `context-drop-slack-client-id`, `-client-secret`, `-signing-secret` | the old shared Slack app, for orgs already on it; no org installs it new (each makes its own with `cdrop slack setup`, or the form in the console) |
-| `context-drop-discord-client-id`, `-client-secret`, `-bot-token` | [Discord](../../docs/discord.mdx) bot, with the token sealing key above |
+| `context-drop-discord-client-id`, `-client-secret`, `-bot-token` | [Discord](../../docs/discord.mdx) management bot, with the token sealing key above |
+| `context-drop-discord-bots` | Optional JSON list of dedicated agent apps, requires the Discord management bot above |
 | `context-drop-linear-client-id`, `-client-secret`, `-webhook-secret` | Linear |
 | `context-drop-github-client-id`, `-client-secret` | sign-in with GitHub |
 | `context-drop-google-client-id`, `-client-secret` | sign-in with Google |

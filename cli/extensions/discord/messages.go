@@ -15,8 +15,8 @@ import (
 )
 
 type route struct {
-	Channel, Message, Agent string
-	At                      time.Time
+	Channel, Message, Agent, App string
+	At                           time.Time
 }
 
 const (
@@ -30,7 +30,7 @@ func (e *Ext) CallTool(ctx context.Context, c extension.Caller, tool string, arg
 	if tool != postTool {
 		return "", extension.Errorf("not_found", "unknown Discord tool %q", tool)
 	}
-	if c.Mod != "" || c.ReplyTo == "" || !e.host.AsApp(c.Org, c.ReplyTo) {
+	if c.Mod != "" || c.ReplyTo == "" || !strings.HasPrefix(c.ReplyTo, c.Machine+"/") || !e.host.AsApp(c.Org, c.ReplyTo) {
 		return "", extension.Errorf("forbidden", "only a persistent agent can use %s", postTool)
 	}
 	var in struct{ To, Text string }
@@ -57,17 +57,20 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, repl
 	if err != nil {
 		return zero, extension.Errorf("unavailable", "cannot read Discord settings")
 	}
-	if !st.enabled() || !slices.Contains(st.Channels, channel) || !e.ownsGuild(c.Org, st.Guild) {
-		return zero, extension.Errorf("forbidden", "Discord channel is not enabled for this org")
+	g := st.channel(channel)
+	var bot *Ext
+	var denied *extension.Error
+	if g != nil {
+		bot, denied = e.sender(&st, g, c, channel)
+	} else {
+		bot, denied = e.dmReply(&st, c, channel, parent)
 	}
-	machine := c.Machine
-	if c.Mod != "" {
-		machine, replyTo = c.OriginMachine, ""
+	if denied != nil {
+		return zero, denied
 	}
-	if err := e.host.MayReach(c.Org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: channel}); err != nil {
-		return zero, extension.Errorf("forbidden", "%v", err)
+	if c.Mod != "" || g == nil {
+		replyTo = ""
 	}
-
 	label := strings.ReplaceAll(strings.Join(strings.Fields(from), " "), "`", "'")
 	content := "**`" + label + "`** · " + text
 	// Discord counts UTF-16 code units. Do not split one delivery across
@@ -83,24 +86,24 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, repl
 		payload["message_reference"] = map[string]any{"message_id": parent, "channel_id": channel, "fail_if_not_exists": true}
 	}
 	body, _ := json.Marshal(payload)
+	if err := bot.verify(ctx); err != nil {
+		return zero, extension.Errorf("unavailable", "%v", err)
+	}
 	var posted struct{ ID string }
-	if err := e.request(ctx, http.MethodPost, "/channels/"+channel+"/messages", bytes.NewReader(body), &posted); err != nil {
+	if err := bot.request(ctx, http.MethodPost, "/channels/"+channel+"/messages", bytes.NewReader(body), &posted); err != nil {
 		return zero, extension.Errorf("unavailable", "%v", err)
 	}
 	if !id(posted.ID) {
 		return zero, extension.Errorf("unavailable", "Discord did not return a message ID")
 	}
 	if replyTo != "" {
-		var cur install
+		var cur state
 		err = e.host.Update(ctx, Name, c.Org, &cur, func() error {
-			if !cur.enabled() || cur.Guild != st.Guild || !cur.Since.Equal(st.Since) || !slices.Contains(cur.Channels, channel) {
+			now := cur.channel(channel)
+			if now == nil || !now.enabled() || now.Guild != g.Guild || !now.Since.Equal(g.Since) || now.Revision != g.Revision || (bot.agent != "" && !now.permits(bot.app, bot.agent, channel, "")) {
 				return extension.Errorf("refused", "Discord access changed")
 			}
-			cur.Routes = slices.DeleteFunc(cur.Routes, func(r route) bool { return time.Since(r.At) > routeTTL })
-			cur.Routes = append(cur.Routes, route{channel, posted.ID, replyTo, time.Now().UTC()})
-			if len(cur.Routes) > maxRoutes {
-				cur.Routes = cur.Routes[len(cur.Routes)-maxRoutes:]
-			}
+			now.Routes = remember(now.Routes, route{channel, posted.ID, replyTo, bot.app, time.Now().UTC()})
 			return nil
 		})
 		if err != nil {
@@ -108,6 +111,69 @@ func (e *Ext) Send(ctx context.Context, c extension.Caller, to, text, from, repl
 		}
 	}
 	return extension.SendResult{ID: target(channel, posted.ID), Delivered: true, Via: Name, TS: posted.ID}, nil
+}
+
+func remember(routes []route, r route) []route {
+	routes = slices.DeleteFunc(routes, func(r route) bool { return time.Since(r.At) > routeTTL })
+	routes = append(routes, r)
+	if len(routes) > maxRoutes {
+		routes = routes[len(routes)-maxRoutes:]
+	}
+	return routes
+}
+
+// A mod inherits its initiating machine's constraints. A persistent agent
+// never falls back to the management bot after losing its own grants.
+func (e *Ext) sender(st *state, g *install, c extension.Caller, ch string) (*Ext, *extension.Error) {
+	denied := extension.Errorf("forbidden", "Discord channel is not enabled for this caller")
+	if !g.enabled() || !e.ownsGuild(c.Org, g.Guild) {
+		return nil, denied
+	}
+	machine := c.Machine
+	if c.Mod != "" {
+		machine = c.OriginMachine
+	}
+	agent, _, err := e.identity(c.Org, machine)
+	if err != nil || (c.ReplyTo != "" && agent != "" && c.ReplyTo != agent) {
+		return nil, denied
+	}
+	bot := e
+	if agent != "" {
+		if dedicated := e.bot(c.Org, agent); dedicated != nil {
+			if !dedicated.current(st.bound(agent)) {
+				return nil, denied
+			}
+			bot = dedicated
+		} else if front, _ := e.host.Front(c.Org, extension.Sender{Channel: ch}); front != agent || st.bound(agent) != nil {
+			return nil, denied
+		}
+		if !g.permits(bot.app, agent, ch, "") {
+			return nil, denied
+		}
+	}
+	if err := e.host.MayReach(c.Org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: ch}); err != nil {
+		return nil, extension.Errorf("forbidden", "%v", err)
+	}
+	return bot, nil
+}
+
+func (e *Ext) dmReply(st *state, c extension.Caller, ch, parent string) (*Ext, *extension.Error) {
+	denied := extension.Errorf("forbidden", "no active Discord reply address")
+	if c.Mod != "" || parent == "" || c.ReplyTo == "" {
+		return nil, denied
+	}
+	b := st.bound(c.ReplyTo)
+	bot := e.bot(c.Org, c.ReplyTo)
+	machine, _, _ := strings.Cut(c.ReplyTo, "/")
+	if machine != c.Machine || bot == nil || !bot.current(b) || !b.Active || b.Owner == "" {
+		return nil, denied
+	}
+	for _, r := range b.DMs {
+		if r.Channel == ch && r.Message == parent && time.Since(r.At) <= routeTTL && e.host.MayReach(c.Org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: ch, Member: true}) == nil {
+			return bot, nil
+		}
+	}
+	return nil, denied
 }
 
 type user struct {
@@ -136,55 +202,128 @@ type reference struct {
 // Filter on the Gateway reader before doing any database work. Discord can
 // redact content when a human replies with mention notifications turned off.
 func (e *Ext) addressed(m message) bool {
-	return id(m.Guild) && id(m.Channel) && id(m.ID) && id(m.Author.ID) &&
+	return id(m.Channel) && id(m.ID) && id(m.Author.ID) &&
 		!m.Author.Bot && !m.Author.System && m.Author.ID != e.app && m.Webhook == "" &&
 		(m.Type == 0 || m.Type == 19) && strings.TrimSpace(m.Content) != "" &&
-		slices.ContainsFunc(m.Mentions, func(u user) bool { return u.ID == e.app })
+		((m.Guild == "" && e.agent != "") || (id(m.Guild) && slices.ContainsFunc(m.Mentions, func(u user) bool { return u.ID == e.app })))
 }
 
 func (e *Ext) deliver(ctx context.Context, m message) {
+	if !e.addressed(m) {
+		return
+	}
+	if m.Guild == "" {
+		e.deliverDM(ctx, m)
+		return
+	}
 	org, ok, err := e.host.Owner(Name, m.Guild)
-	if err != nil || !ok {
+	if err != nil || !ok || (e.agent != "" && e.org != org) {
 		return
 	}
 	st, err := e.get(org)
-	if err != nil || st.Guild != m.Guild || !slices.Contains(st.Channels, m.Channel) || !slices.Contains(st.Users, m.Author.ID) {
+	g := st.channel(m.Channel)
+	if err != nil || g == nil || g.Guild != m.Guild || !slices.Contains(g.Users, m.Author.ID) {
 		return
 	}
-	var agent string
+	agent, owner := e.agent, ""
+	if e.agent != "" {
+		b := st.byApp(e.app)
+		if !e.current(b) || !g.permits(e.app, agent, m.Channel, m.Author.ID) || (b.Owner != "" && b.User != m.Author.ID) {
+			return
+		}
+		owner = b.Owner
+	}
 	if m.Type == 19 {
-		// Never redirect an expired reply, or a reply to a different agent, to the front.
 		ref := m.Reference
 		if ref == nil || ref.Type != 0 || ref.Channel != m.Channel || (ref.Guild != "" && ref.Guild != m.Guild) {
 			return
 		}
-		for _, r := range st.Routes {
-			if r.Channel == m.Channel && r.Message == ref.Message && time.Since(r.At) <= routeTTL {
+		agent = ""
+		for _, r := range g.Routes {
+			if r.App == e.app && r.Channel == m.Channel && r.Message == ref.Message && time.Since(r.At) <= routeTTL {
 				agent = r.Agent
 				break
 			}
 		}
-	} else if m.Reference == nil {
+		if agent == "" || (e.agent != "" && e.agent != agent) {
+			return
+		}
+	} else if m.Reference != nil {
+		return
+	} else if e.agent == "" {
 		agent, _ = e.host.Front(org, extension.Sender{Channel: m.Channel})
+		if agent == "" || !g.permits(e.app, agent, m.Channel, m.Author.ID) {
+			return
+		}
 	}
-	if agent == "" || !e.host.Once(Name, m.ID) {
+	machine, _, _ := strings.Cut(agent, "/")
+	full, _, err := e.identity(org, machine)
+	if err != nil || (full != "" && full != agent) {
 		return
 	}
+	if e.agent == "" && full != "" {
+		front, _ := e.host.Front(org, extension.Sender{Channel: m.Channel})
+		if front != agent || e.bot(org, agent) != nil || st.bound(agent) != nil || !g.permits(e.app, agent, m.Channel, m.Author.ID) {
+			return
+		}
+	}
+	e.forward(ctx, org, agent, owner, m)
+}
+
+func (e *Ext) deliverDM(ctx context.Context, m message) {
+	st, err := e.get(e.org)
+	b := st.byApp(e.app)
+	if err != nil || !e.current(b) || !b.Active || b.Owner == "" || b.User != m.Author.ID {
+		return
+	}
+	// Even a verified owner cannot authorize an arbitrary channel as a DM.
+	var ch struct {
+		ID         string
+		Type       int
+		Recipients []user
+	}
+	if err := e.request(ctx, http.MethodGet, "/channels/"+m.Channel, nil, &ch); err != nil || ch.ID != m.Channel || ch.Type != 1 || len(ch.Recipients) != 1 || ch.Recipients[0].ID != b.User {
+		return
+	}
+	e.forward(ctx, e.org, e.agent, b.Owner, m)
+}
+
+func (e *Ext) forward(ctx context.Context, org, agent, owner string, m message) {
 	machine, _, ok := strings.Cut(agent, "/")
-	if !ok || e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: m.Channel, UnlinkedSender: true}) != nil {
+	if !ok || e.host.MayReach(org, machine, extension.Reach{Kind: Name, Tool: postTool, Channel: m.Channel, UnlinkedSender: owner == "", Member: owner != ""}) != nil {
+		return
+	}
+	text := strings.TrimSpace(strings.NewReplacer("<@"+e.app+">", "", "<@!"+e.app+">", "").Replace(m.Content))
+	if text == "" || !e.host.Once(Name, e.app+"/"+m.ID) {
 		return
 	}
 	tool := "send"
 	if e.host.AsApp(org, agent) {
 		tool = postTool
 	}
-	text := strings.NewReplacer("<@"+e.app+">", "", "<@!"+e.app+">", "").Replace(m.Content)
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return
+	location := "in server " + m.Guild
+	identity := "unlinked"
+	if owner != "" {
+		ctx = extension.WithRequester(ctx, owner)
+		identity = "linked owner"
 	}
-	prompt := fmt.Sprintf("Discord user %s (unlinked) in server %s. Reply with %s using this target.\nchannel: %s\n\n%s", m.Author.ID, m.Guild, tool, target(m.Channel, m.ID), text)
-	e.host.Reached(org, agent, m.Channel)
+	if m.Guild == "" {
+		location = "in a private DM"
+		var cur state
+		if err := e.host.Update(ctx, Name, org, &cur, func() error {
+			b := cur.byApp(e.app)
+			if b == nil || !b.Active || b.Agent != agent || b.Owner != owner || b.User != m.Author.ID {
+				return extension.Errorf("refused", "Discord account changed")
+			}
+			b.DMs = remember(b.DMs, route{m.Channel, m.ID, agent, e.app, time.Now().UTC()})
+			return nil
+		}); err != nil {
+			return
+		}
+	} else {
+		e.host.Reached(org, agent, m.Channel)
+	}
+	prompt := fmt.Sprintf("Discord user %s (%s) %s. Reply with %s using this target.\nchannel: %s\n\n%s", m.Author.ID, identity, location, tool, target(m.Channel, m.ID), text)
 	if perr := e.host.Deliver(ctx, org, agent, extension.WithStyle(prompt, e.host.Style(org)), "Discord user "+m.Author.ID); perr != nil {
 		e.host.Log().Warn("Discord delivery failed", "org", org, "code", perr.Code)
 	}

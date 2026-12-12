@@ -119,6 +119,17 @@ type AgentIconer interface {
 	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
 }
 
+// AgentIdentities is an optional lookup on the local host and the provider
+// of persistent agents. An ordinary machine returns two empty strings. A
+// personal agent returns its current owner's org user ID alongside its full
+// session ID. A missing agent or departed owner is an error.
+type AgentIdentities interface {
+	AgentIdentity(org, machine string) (agent, personalOwner string, err error)
+}
+
+// ExplicitSource opts out of handling unqualified channel and app requests.
+type ExplicitSource interface{ ExplicitOnly() bool }
+
 // Source is an extension a persistent agent hears people through and answers them on. It
 // gives the agent an app of its own there, something people reach the one agent through apart from the
 // org's own app, and knows the places the agent can be given by the names people call them.
@@ -156,7 +167,13 @@ type AgentSource struct {
 
 // App is one app of an agent's own.
 type App struct {
-	Name string `json:"name"`
+	// ConnectItem offers an additional account link through ItemConnecter.
+	ConnectItem  string `json:"connect_item,omitempty"`
+	ConnectLabel string `json:"connect_label,omitempty"`
+	// InstallMore keeps the install link available for additional workspaces.
+	InstallMore bool   `json:"install_more,omitempty"`
+	RemovalNote string `json:"removal_note,omitempty"`
+	Name        string `json:"name"`
 	// Installed is set once the app is in the org's workspace. Until then InstallURL is where a person
 	// approves it; the link works for half an hour.
 	Installed  bool   `json:"installed"`
@@ -480,11 +497,11 @@ var ErrWritten = errors.New("another server wrote it")
 var ErrTaken = errors.New("held by another org")
 
 // KeyedState opts a compiled-in extension's state into atomic workspace
-// ownership. Host.Update claims a new nonempty key and releases the previous
-// one in the same transaction as the state change. Another org's claim
+// ownership. Host.Update claims added keys and releases removed keys
+// (ignoring empty keys) in the same transaction as the state change. Another org's claim
 // returns ErrTaken. The extension can look the key up with Host.Owner.
 type KeyedState interface {
-	ExtensionKey() string
+	ExtensionKeys() []string
 }
 
 // Host is what the org server gives an in-process extension. Extensions keep no state in memory beyond

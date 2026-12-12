@@ -24,6 +24,7 @@ import (
 const channelID = "123456789012345678"
 
 type post struct {
+	App       string `json:"-"`
 	Content   string
 	Reference struct {
 		Channel string `json:"channel_id"`
@@ -42,19 +43,48 @@ func mockDiscord(t *testing.T) (*Ext, <-chan post) {
 	var seq atomic.Int64
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/oauth2/token" {
-			if r.Method != "POST" || r.FormValue("code") != "test-code" || r.FormValue("client_id") != "11" || r.FormValue("client_secret") != "fake-secret" || !strings.HasSuffix(r.FormValue("redirect_uri"), callback) || r.Header.Get("Authorization") != "" {
+			if r.Method != "POST" || !slices.Contains([]string{"test-code", "second", "identity"}, r.FormValue("code")) || r.FormValue("client_id") != "11" || r.FormValue("client_secret") != "fake-secret" || !strings.HasSuffix(r.FormValue("redirect_uri"), callback) || r.Header.Get("Authorization") != "" {
 				t.Error("incorrect Discord code exchange")
+			}
+			if r.FormValue("code") == "second" {
+				fmt.Fprint(w, `{"guild":{"id":"77","name":"Developers"}}`)
+				return
+			}
+			if r.FormValue("code") == "identity" {
+				fmt.Fprint(w, `{"access_token":"personal-proof"}`)
+				return
 			}
 			fmt.Fprint(w, `{"guild":{"id":"22","name":"Studio"},"access_token":"discard-me"}`)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bot fake-token" {
+		app := "11"
+		switch r.Header.Get("Authorization") {
+		case "Bot fake-token":
+		case "Bot studio":
+			app = "12"
+		case "Bot bob":
+			app = "13"
+		case "Bearer personal-proof":
+			if r.URL.Path != "/users/@me" {
+				t.Error("unexpected identity request")
+			}
+			fmt.Fprint(w, `{"id":"33"}`)
+			return
+		default:
 			t.Error("missing bot authentication")
 		}
 		switch r.Method + " " + r.URL.Path {
+		case "GET /users/@me":
+			fmt.Fprintf(w, `{"id":"%s","bot":true}`, app)
+		case "GET /guilds/77/channels":
+			fmt.Fprint(w, `[{"id":"78","type":0}]`)
+		case "GET /channels/91":
+			fmt.Fprint(w, `{"id":"91","type":1,"recipients":[{"id":"33"}]}`)
+		case "GET /channels/92":
+			fmt.Fprint(w, `{"id":"92","type":3,"recipients":[{"id":"33"}]}`)
 		case "GET /guilds/22/channels":
 			fmt.Fprint(w, `[{"id":"`+channelID+`","type":0},{"id":"45","type":2},{"id":"46","type":0}]`)
-		case "POST /channels/" + channelID + "/messages":
+		case "POST /channels/" + channelID + "/messages", "POST /channels/78/messages", "POST /channels/91/messages":
 			var p post
 			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 				t.Error(err)
@@ -62,6 +92,7 @@ func mockDiscord(t *testing.T) (*Ext, <-chan post) {
 			if p.Mentions.Parse == nil || len(p.Mentions.Parse) != 0 || p.Mentions.Replied == nil || *p.Mentions.Replied {
 				t.Error("Discord pings not suppressed")
 			}
+			p.App = app
 			posts <- p
 			fmt.Fprintf(w, `{"id":"%d"}`, 100+seq.Add(1))
 		default:
@@ -78,7 +109,7 @@ func enable(t *testing.T, e *Ext) {
 	if err := e.FinishConnect(httptest.NewRequest("GET", callback, nil), "acme", "owner", "test-code"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.SetupForm(t.Context(), "acme", "owner", map[string]string{"channels": channelID, "users": "33"}); err != nil {
+	if err := e.SetupForm(t.Context(), "acme", "owner", map[string]string{"guild": "22", "channels": channelID, "users": "33"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -98,7 +129,7 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 		t.Fatalf("callback: %s", end)
 	}
 	s := orgtest.Integration(t, l.Ada, "lab", Name)
-	if !s.Connected || !s.FrontPicker || len(s.Form) != 2 || !s.Form[0].Optional || !s.Form[1].Optional || !strings.Contains(s.Detail, "Studio (22)") {
+	if !s.Connected || !s.FrontPicker || len(s.Form) != 5 || s.Form[0].Optional || !s.Form[1].Optional || !strings.Contains(s.Detail, "Studio (22)") {
 		t.Fatalf("install: %+v", s)
 	}
 	if err := e.FinishConnect(httptest.NewRequest("GET", callback, nil), "acme", "other", "test-code"); !errors.Is(err, extension.ErrTaken) {
@@ -109,7 +140,7 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 		t.Fatal("sent before granting access")
 	}
 	setup := func(b *orgtest.Browser, channels, users string) int {
-		return b.Call("POST", "connections/discord/setup?org=lab", true, map[string]any{"values": map[string]string{"channels": channels, "users": users}}, nil)
+		return b.Call("POST", "connections/discord/setup?org=lab", true, map[string]any{"values": map[string]string{"guild": "22", "channels": channels, "users": users}}, nil)
 	}
 	if setup(l.Bob, channelID, "33") != 403 || setup(l.Ada, "999", "33") != 400 || setup(l.Ada, "45", "33") != 400 || setup(l.Ada, channelID, "*") != 400 || setup(l.Ada, channelID, "33, 34") != 200 {
 		t.Fatal("unexpected access validation")
@@ -125,7 +156,7 @@ func TestConsoleInstallAndDisconnect(t *testing.T) {
 			t.Fatal("sent while paused")
 		}
 		st, err := e.get("lab")
-		if err != nil || st.enabled() || len(st.Routes) != 0 || !e.Summary(t.Context(), "lab").Connected {
+		if err != nil || st.Guilds[0].enabled() || len(st.Guilds[0].Routes) != 0 || !e.Summary(t.Context(), "lab").Connected {
 			t.Fatalf("pausing should preserve the install and clear routes: %+v %v", st, err)
 		}
 		if setup(l.Ada, channelID, "33") != 200 {
@@ -171,6 +202,12 @@ func TestCodingSessionAndCatalog(t *testing.T) {
 	enable(t, e)
 	if !visible() {
 		t.Fatal("missing Discord send wording")
+	}
+	if ids, err := e.host.Places(ctx, Name, "acme", []string{prefix + channelID}); err != nil || len(ids) != 1 || ids[0] != channelID {
+		t.Fatalf("explicit source: %v, %v", ids, err)
+	}
+	if _, err := e.host.Places(ctx, "", "acme", []string{"#team"}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "slack") {
+		t.Fatalf("default channel must resolve on Slack: %v", err)
 	}
 	var status extension.CommandResponse
 	if err := c.Post(ctx, "extensions/discord/command", map[string]any{"command": []string{"status"}}, &status); err != nil || !status.Done || !strings.Contains(status.Steps[0].Text, prefix+channelID) {
@@ -239,6 +276,9 @@ func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
 	if got, ok := agents.Front("acme", extension.Sender{Channel: channelID}); !ok || got != st.Agent {
 		t.Fatalf("front: %q %v", got, ok)
 	}
+	if err := e.SetupForm(ctx, "acme", "owner", map[string]string{"guild": "22", "bot": "front", "channels": channelID, "users": "33"}); err != nil {
+		t.Fatal(err)
+	}
 	e.deliver(ctx, incoming("401", ""))
 	select {
 	case p := <-posts:
@@ -250,7 +290,7 @@ func TestNumericChannelReachesOrgFrontAndAnswersInContext(t *testing.T) {
 	}
 	orgtest.WaitFor(t, "persistent agent reply address", func() bool {
 		s, _ := e.get("acme")
-		return len(s.Routes) == 1 && s.Routes[0].Agent == st.Agent
+		return len(s.Guilds[0].Routes) == 1 && s.Guilds[0].Routes[0].Agent == st.Agent
 	})
 	e.deliver(ctx, incoming("402", "999"))
 	e.deliver(ctx, incoming("403", "101"))

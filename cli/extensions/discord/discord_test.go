@@ -31,11 +31,21 @@ func TestDriverAndManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env["CONTEXT_DROP_DISCORD_BOTS"] = `[{"org":"acme","agent":"agent-test/pi-12345678","app":"12","token":"fake"}]`
+	if x, err := Build(t.Context(), cfg); err != nil || x.(*Ext).bot("acme", "agent-test/pi-12345678") == nil {
+		t.Fatal("invalid dedicated configuration", err)
+	}
+	for _, raw := range []string{"null", "fake", `[{"org":"acme","agent":"agent-test","app":"12","token":"fake"}]`, `[{"org":"acme","agent":"agent-test/pi-12345678","app":"11","token":"fake"}]`} {
+		env["CONTEXT_DROP_DISCORD_BOTS"] = raw
+		if _, err := Build(t.Context(), cfg); err == nil || strings.Contains(err.Error(), "fake") {
+			t.Fatal("invalid configuration accepted or exposed")
+		}
+	}
 	m := extension.ManifestOf(e)
 	if err := m.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, feature := range []extension.Feature{extension.FeatureSend, extension.FeatureTools, extension.FeatureCommands, extension.FeatureCapabilities, extension.FeatureBackground, extension.FeatureConnect, extension.FeatureSummary, extension.FeatureForm, extension.FeatureDisconnect} {
+	for _, feature := range []extension.Feature{extension.FeatureSend, extension.FeatureTools, extension.FeatureCommands, extension.FeatureCapabilities, extension.FeatureBackground, extension.FeatureConnect, extension.FeatureItemConnect, extension.FeatureSource, extension.FeatureSummary, extension.FeatureForm, extension.FeatureDisconnect} {
 		if !m.HasFeature(feature) {
 			t.Errorf("missing feature %q", feature)
 		}
@@ -104,14 +114,14 @@ func TestSendGuardsAndRouteExpiry(t *testing.T) {
 	if _, err := e.Send(ctx, mod, prefix+channelID, "hi", "alerts", "desk/cc-00000001"); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := e.get("acme"); len(st.Routes) != 0 {
+	if st, _ := e.get("acme"); len(st.Guilds[0].Routes) != 0 {
 		t.Fatal("mod registered a reply address")
 	}
 	desk := machine()
 	o.Join(desk)
-	var st install
+	var st state
 	if err := e.host.Update(ctx, Name, "acme", &st, func() error {
-		st.Routes = []route{{channelID, "901", "desk/cc-00000001", time.Now().Add(-2 * routeTTL)}}
+		st.Guilds[0].Routes = []route{{channelID, "901", "desk/cc-00000001", e.app, time.Now().Add(-2 * routeTTL)}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

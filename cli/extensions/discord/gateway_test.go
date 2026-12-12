@@ -136,3 +136,48 @@ func TestGatewayResumeAndInvalidSession(t *testing.T) {
 		t.Fatalf("invalid session retained: %+v %v", s, err)
 	}
 }
+
+// Exercise the dedicated Gateway with an actual personal binding and grants.
+// The manager and this bot may both hold a lease, but a second replica may not.
+func dispatchOwnerDM(t *testing.T, e, bot *Ext, dm message, posts <-chan post) {
+	t.Helper()
+	bot.gateway = gateway(t, func(ctx context.Context, c *websocket.Conn, auth packet) {
+		var d struct {
+			Token   string
+			Intents int
+		}
+		if auth.Op != 2 || json.Unmarshal(auth.Data, &d) != nil || d.Token != bot.token || d.Intents != 512+4096 {
+			t.Error("wrong dedicated identify")
+			return
+		}
+		ready := session{ID: "private", URL: bot.gateway, User: user{ID: bot.app, Bot: true}}
+		for i, v := range []any{ready, dm, dm} {
+			kind := "MESSAGE_CREATE"
+			if i == 0 {
+				kind = "READY"
+			}
+			if err := wsjson.Write(ctx, c, map[string]any{"op": 0, "t": kind, "s": i + 1, "d": v}); err != nil {
+				return
+			}
+		}
+		for {
+			var p packet
+			if wsjson.Read(ctx, c, &p) != nil {
+				return
+			}
+			if p.Op == 1 {
+				if wsjson.Write(ctx, c, map[string]int{"op": 11}) != nil {
+					return
+				}
+			}
+		}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); bot.runGateway(ctx) }()
+	defer func() { cancel(); <-done }()
+	checkPost(t, posts, bot.app, dm.ID, dm.Channel)
+	if !errors.Is(bot.renew(ctx, "another"), errHeld) || e.renew(ctx, "manager") != nil {
+		t.Fatal("leases not scoped to bot")
+	}
+}
