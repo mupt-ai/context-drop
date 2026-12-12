@@ -10,12 +10,19 @@ import (
 // ErrNoSelf means the calling process does not run under any live session.
 var ErrNoSelf = errors.New("not running inside a live agent session")
 
+type codexThreadKey struct{}
+
+// WithCodexThread supplies the calling thread from Codex's MCP request metadata.
+// Like CODEX_THREAD_ID in a shell, it only disambiguates live ancestor sessions.
+func WithCodexThread(ctx context.Context, thread string) context.Context {
+	return context.WithValue(ctx, codexThreadKey{}, thread)
+}
+
 // Self finds the live top-level session that process pid runs under: the
 // nearest ancestor process that is a session's process. A shell command an
 // agent runs is a descendant of the agent, so this identifies the agent that
-// called Context Drop without any flags. When that process serves several
-// sessions (a Codex app-server holding many threads), it is ambiguous and an
-// error says so; SelfCandidates lists them.
+// called Context Drop without any flags. If several sessions share a process,
+// use the calling thread when Codex provides it; otherwise report ambiguity.
 func Self(ctx context.Context, env *Env, idx Index, pid int) (Session, error) {
 	found, err := SelfCandidates(ctx, env, idx, pid)
 	switch {
@@ -53,8 +60,19 @@ func SelfCandidates(ctx context.Context, env *Env, idx Index, pid int) ([]Sessio
 	if err != nil {
 		return nil, err
 	}
+	thread, _ := ctx.Value(codexThreadKey{}).(string)
+	if thread == "" && env.Getenv != nil {
+		thread = env.Getenv("CODEX_THREAD_ID")
+	}
 	for seen := 0; pid > 1 && seen < 64; seen++ {
 		if found := byPID[pid]; len(found) > 0 {
+			if thread != "" && len(found) > 1 {
+				for _, s := range found {
+					if s.Agent == Codex && s.NativeID == thread {
+						return []Session{s}, nil
+					}
+				}
+			}
 			return found, nil
 		}
 		p, ok := procs[pid]
