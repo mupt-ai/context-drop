@@ -331,7 +331,11 @@ mark {
 .compose .writing {
   color: white;
 }
+html:has(dialog[open]) {
+  overflow: hidden;
+}
 dialog {
+  overscroll-behavior: contain;
   color: var(--paper);
   background: var(--ink);
   border: 1px solid var(--edge);
