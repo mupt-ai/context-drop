@@ -290,6 +290,20 @@ func TestADeletedOrgIsEndedOnceStripeHasCountedItsUsage(t *testing.T) {
 	if n := len(callsTo(r, "DELETE")); n != 0 {
 		t.Fatalf("ended before Stripe counted its usage: %d", n)
 	}
+	// The period turning meanwhile does not let it end early: the usage sent before is still waited for.
+	r.stripe.Edit("sub_1", func(m map[string]any) {
+		item := m["items"].(map[string]any)["data"].([]any)[0].(map[string]any)
+		item["current_period_start"] = r.clock.now().Add(time.Hour).Unix()
+		item["current_period_end"] = r.clock.now().AddDate(0, 1, 0).Unix()
+	})
+	cus, _ := r.s.customer(ctx, "acme")
+	if _, err := r.s.sync(ctx, "sub_1", cus, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.s.EndOrgs(ctx)
+	if n := len(callsTo(r, "DELETE")); n != 0 {
+		t.Fatalf("ended once the period turned, before Stripe counted its usage: %d", n)
+	}
 	// Once it has, Stripe failing leaves it for the next try.
 	r.stripe.Count()
 	r.stripe.Fail(1)

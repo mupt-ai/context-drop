@@ -36,6 +36,12 @@ const maxSeconds = 31 * 24 * 3600 * 1000
 // last 35 days.
 const reportAge = 34 * 24 * time.Hour
 
+// meterAge is how far back Stripe's meter takes events, and futureSkew how far ahead usage may be dated.
+const (
+	meterAge   = 35 * 24 * time.Hour
+	futureSkew = 5 * time.Minute
+)
+
 // goneFor is how long Context Drop must have said an org is gone, on two looks, before its
 // subscriptions are ended.
 const goneFor = time.Hour
@@ -87,7 +93,7 @@ var usageID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // same figures is taken once, and with others refused. Stripe is told later, by ReportUsage.
 func (s *Service) RecordUsage(ctx context.Context, org, id string, seconds int64, at time.Time) error {
 	now := s.now()
-	if !usageID.MatchString(id) || org == "" || seconds <= 0 || seconds > maxSeconds || at.After(now.Add(5*time.Minute)) || at.Before(now.Add(-reportAge)) {
+	if !usageID.MatchString(id) || org == "" || seconds <= 0 || seconds > maxSeconds || at.After(now.Add(futureSkew)) || at.Before(now.Add(-reportAge)) {
 		return ErrBadUsage
 	}
 	res, err := s.db.ExecContext(ctx, `INSERT INTO billing_usage (id, org, seconds, at, state) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
@@ -420,12 +426,17 @@ func (s *Service) EndOrgs(ctx context.Context) {
 // miss it.
 var errNotCounted = errors.New("Stripe has yet to count usage it took")
 
-// counted reports whether Stripe's meter has counted all the usage sent for x's period, so a last invoice
-// made now has it.
+// counted reports whether Stripe's meter has counted all the usage sent for x's customer that its meter
+// may still take, so a last invoice made now has it. The usage sent and Stripe's count are summed over
+// the same window: every moment Stripe still takes events for, through a little past now. The window
+// does not follow x's period, so usage sent before the period turned still has to be counted.
 func (s *Service) counted(ctx context.Context, x sub) (bool, error) {
+	now := s.now().Unix()
+	start := (now - int64(meterAge/time.Second)) / 60 * 60
+	end := (now+int64(futureSkew/time.Second))/60*60 + 60
 	var sent int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(seconds), 0) FROM billing_usage WHERE org = ? AND state = ? AND at >= ?`,
-		x.org, usageReported, x.periodStart).Scan(&sent); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(seconds), 0) FROM billing_usage WHERE org = ? AND state = ? AND at >= ? AND at < ?`,
+		x.org, usageReported, start, end).Scan(&sent); err != nil {
 		return false, err
 	}
 	if sent == 0 {
@@ -438,11 +449,7 @@ func (s *Service) counted(ctx context.Context, x sub) (bool, error) {
 	if len(live.Items.Data) != 1 || live.Items.Data[0].Price.Recurring == nil || live.Items.Data[0].Price.Recurring.Meter == "" {
 		return false, errors.New("the subscription is not on a meter")
 	}
-	q := url.Values{
-		"customer":   {x.customer},
-		"start_time": {strconv.FormatInt(x.periodStart/60*60, 10)},
-		"end_time":   {strconv.FormatInt((s.now().Unix()/60+2)*60, 10)},
-	}
+	q := url.Values{"customer": {x.customer}, "start_time": {strconv.FormatInt(start, 10)}, "end_time": {strconv.FormatInt(end, 10)}}
 	var sums struct {
 		Data []struct {
 			AggregatedValue float64 `json:"aggregated_value"`
