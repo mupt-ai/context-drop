@@ -599,7 +599,7 @@ function machinePhotoDialog(name) {
 
   draw();
   openDialog("Icon for " + name, "", controls, error,
-    el("div", { class: "actions" }, el("button", { type: "button", class: "btn ghost", onclick: () => $("dialog").close() }, "Done")));
+    el("div", { class: "actions" }, el("button", { type: "button", class: "btn outline", onclick: () => $("dialog").close() }, "Done")));
   // A saved pick redraws the machine's row, and the button that opened this with it: closing puts the
   // keyboard on the button that is there now.
   $("dialog").addEventListener("close", () => {

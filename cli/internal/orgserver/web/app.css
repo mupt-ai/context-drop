@@ -81,8 +81,6 @@ a { color: inherit; }
 .btn.primary:hover { background: hsl(var(--foreground) / 0.9); }
 .btn.outline { border-color: hsl(var(--input)); background: transparent; color: hsl(var(--foreground)); }
 .btn.outline:hover { border-color: hsl(var(--foreground) / 0.4); background: hsl(var(--accent)); }
-.btn.ghost { background: transparent; color: hsl(var(--foreground)); }
-.btn.ghost:hover { background: hsl(var(--accent)); }
 .btn.destructive { border-color: hsl(var(--destructive)); background: hsl(var(--destructive)); color: hsl(0 0% 98%); }
 .btn.destructive:hover { background: hsl(var(--destructive) / 0.9); }
 .btn:disabled { opacity: .5; pointer-events: none; }
