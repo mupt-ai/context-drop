@@ -38,63 +38,75 @@
     </svg>
 
     <header>
-      <nav aria-label="Main" class="portals">
+      <nav class="portals" aria-label="Main">
         <a class="brand" href="/"
-          ><img
-            src="/thingus/mark.svg"
-            width="38"
-            height="38"
-            alt=""
-          />Thingus</a
+          ><img alt="" width="36" height="36" src="/thingus/mark.svg" /><span
+            ><strong>thingus</strong><small>by context-drop</small></span
+          ></a
         >
-        <a href="#setup" aria-haspopup="dialog">Setup guide</a>
-        <a href="#faq" aria-haspopup="dialog">FAQ</a>
-        <a class="console" href="/thingus/" data-console
-          >Open console <span aria-hidden="true">↗</span></a
-        >
+        <a href="#setup" aria-haspopup="dialog">Guide</a
+        ><a href="#faq" aria-haspopup="dialog">FAQ</a>
+        <a class="console" href="/thingus/" data-console>Open console</a>
       </nav>
     </header>
     <main id="main">
       <section class="intro" aria-labelledby="title">
-        <h1 id="title">Ask once<br />in Discord.</h1>
-        <p>
-          Meet <strong>@Drop</strong>, your team’s persistent agent. It checks
-          with the agents on your teammates’ computers and brings the answer
-          back to the channel.
-        </p>
-        <div class="hero-actions">
+        <div>
+          <h1 id="title">Your team agent in <u>Discord</u>.</h1>
+          <p>
+            Mention @Drop in a channel. Your team’s persistent agent checks with
+            the agents on your teammates’ computers and replies where you asked.
+          </p>
+        </div>
+        <div class="actions">
           <a class="button" href="/thingus/#setup" data-console
-            >Set up a server <span aria-hidden="true">→</span></a
+            >Set up a server</a
           >
-          <a class="film" href="#story" id="watch" aria-haspopup="dialog"
-            ><svg aria-hidden="true"><use href="#play" /></svg> Watch 26s
-            demo</a
+          <a class="button outline" href="/thingus/?demo=1"
+            >Try a sample workspace</a
           >
         </div>
       </section>
       <section class="example" aria-label="Example Discord conversation">
-        <svg
-          aria-hidden="true"
-          class="waves"
-          viewBox="0 0 740 720"
-          preserveAspectRatio="xMidYMid slice"
-        >
-          <defs>
-            <pattern
-              id="lines"
-              width="12"
-              height="12"
-              patternUnits="userSpaceOnUse"
-              patternTransform="rotate(28)"
-            >
-              <path d="M0 0V12" stroke="#d0d3ff" stroke-width="3" />
-            </pattern>
-          </defs>
-          <path
-            fill="url(#lines)"
-            d="M-90 200Q150 -30 390 75T830 -30V-80H-90Z M-90 850V592Q200 795 370 663T830 550V850Z"
-          />
-        </svg>
+        <div class="sessions">
+          <h2>One question, two computers.</h2>
+          <p>
+            Jo wants to launch at five. Drop checks two shared sessions and
+            spots a mismatch.
+          </p>
+          <div class="computers">
+            <div>
+              <span>Maya’s Mac</span
+              ><code
+                ><img
+                  src="/thingus/claude.svg"
+                  width="16"
+                  height="16"
+                  alt=""
+                />Claude Code</code
+              ><strong>Exported cut 07</strong>
+            </div>
+            <div>
+              <span>Sam’s PC</span
+              ><code
+                ><img
+                  src="/thingus/codex.svg"
+                  width="16"
+                  height="16"
+                  alt=""
+                />Codex</code
+              ><strong>Found cut 06</strong>
+            </div>
+          </div>
+          <p>
+            After Sam swaps the file, Drop remembers what to check. Nobody has
+            to explain the issue again.
+          </p>
+          <a class="film" href="#story" id="watch" aria-haspopup="dialog"
+            ><svg aria-hidden="true"><use href="#play" /></svg>Watch the demo
+            <span>13s</span></a
+          >
+        </div>
         <div class="thread">
           <div class="room">
             <h2><span>#</span> launch</h2>
@@ -116,16 +128,6 @@
               </div>
               <div>
                 <b>Drop</b> <em>APP</em> <small>4:51 PM</small>
-                <div class="checks">
-                  <div>
-                    <strong>Maya’s Mac</strong> · Claude Code
-                    <span>Exported cut 07</span>
-                  </div>
-                  <div>
-                    <strong>Sam’s PC</strong> · Codex
-                    <span>Page plays cut 06</span>
-                  </div>
-                </div>
                 <p>
                   Hold off. Maya exported cut 07, but the launch page still
                   plays cut 06.
@@ -158,9 +160,8 @@
         </div>
       </section>
       <footer>
-        <span
-          >Powered by <a href="https://contextdrop.dev">Context Drop</a></span
-        ><a href="/thingus/?demo=1">Explore a sample workspace ↗</a>
+        <a href="https://contextdrop.dev">Powered by Context Drop</a
+        ><a href="/thingus/?demo=1#machines">See how computers connect ↗</a>
       </footer>
       <dialog
         class="player"
@@ -174,13 +175,6 @@
           </button>
         </form>
         <div class="movie">
-          <img
-            class="camera"
-            src="/thingus/camera.webp"
-            width="78"
-            height="54"
-            alt=""
-          />
           <h2 id="story-title">“Can we launch at 5?”</h2>
         </div>
         <video
@@ -228,7 +222,7 @@
         </form>
         <div class="guide">
           <div>
-            <h2 id="setup-title">Bring your crew</h2>
+            <h2 id="setup-title">Set up Thingus</h2>
             <a class="button" href="/thingus/?demo=1#setup"
               >Try a sample setup
               <svg aria-hidden="true"><use href="#arrow" /></svg
@@ -236,13 +230,6 @@
             <a class="howto" href="#walkthrough">
               <span aria-hidden="true">▶</span> Watch setup · 39s
             </a>
-            <img
-              class="party"
-              src="/thingus/party.webp"
-              width="432"
-              height="234"
-              alt=""
-            />
           </div>
           <ol class="steps">
             <li>
@@ -281,7 +268,6 @@
           </button>
         </form>
         <div class="movie">
-          <img src="/thingus/camera.webp" width="78" height="54" alt="" />
           <h2 id="walkthrough-title">Set up a team agent</h2>
         </div>
         <video
@@ -330,8 +316,7 @@
         </form>
         <div class="faq">
           <div class="librarian">
-            <h2 id="questions">Questions?</h2>
-            <img src="/thingus/owl.webp" width="252" height="207" alt="" />
+            <h2 id="questions">Frequently asked questions</h2>
           </div>
           <div>
             <details>
