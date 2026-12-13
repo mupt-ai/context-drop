@@ -424,11 +424,33 @@ func (g linkGrant) unavailable() string {
 	return "Dari can't serve this agent now (" + firstOf(g.Reason, "unavailable") + ")."
 }
 
+// signedOut is a reason Dari gives for a plan that must be signed in again: Dari stopped keeping it where it
+// was, or the provider ended the sign-in Dari kept.
+func signedOut(reason string) bool { return reason == "plan_moved" || reason == "credentials_missing" }
+
+// reconnect is why only reconnecting serves the grant again, as the console says beside Reconnect: "sign_in"
+// where Dari says a plan the grant shares must be signed in again, "no_plan" where the connection shares no plan
+// now, and empty otherwise. A plan or the person at a limit, or the plans' computer being offline, is neither.
+func (g linkGrant) reconnect() string {
+	if g.State == "unavailable" && g.Reason == "model_not_granted" {
+		return "no_plan"
+	}
+	if g.State == "unavailable" && signedOut(g.Reason) {
+		return "sign_in"
+	}
+	for _, p := range g.Plans {
+		if p.NeedsReconnect || signedOut(p.Reason) {
+			return "sign_in"
+		}
+	}
+	return ""
+}
+
 // planTitles names the plans that need signing in again.
 func (g linkGrant) planTitles() string {
 	var names []string
 	for _, p := range g.Plans {
-		if (p.NeedsReconnect || p.Reason == "plan_moved" || p.Reason == "credentials_missing") && p.Title != "" && !slices.Contains(names, p.Title) {
+		if (p.NeedsReconnect || signedOut(p.Reason)) && p.Title != "" && !slices.Contains(names, p.Title) {
 			names = append(names, p.Title)
 		}
 	}

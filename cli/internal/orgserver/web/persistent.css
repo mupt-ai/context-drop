@@ -58,8 +58,12 @@
 /* A link out of the console, in a card's head or a row: the page it opens, and the arrow that says it leaves. */
 .pa-card-head .link, .pa-row .link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
 .pa-card-head .link .icon, .pa-row .link .icon { width: 13px; height: 13px; color: hsl(var(--faint)); }
-.pa-ok { display: inline-flex; align-items: center; gap: 6px; color: hsl(var(--muted-foreground)); }
-.pa-ok .icon { width: 14px; height: 14px; color: hsl(var(--brand)); }
+/* A Dari Link connection's state, by its label: mint while it serves, amber once a plan's sign-in ended. */
+.pa-link-state { margin-left: 4px; }
+.pa-link-state .dot { background: hsl(var(--brand)); }
+.pa-link-state.ended { color: hsl(var(--warning)); }
+.pa-link-state.ended .dot { background: hsl(var(--warning)); }
+.pa-value:has(> .link + .btn) { gap: 16px; }
 .pa-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); }
 .pa-card > .entries { border-top: 1px solid hsl(var(--border)); }
 .pa-card .entry::before { box-shadow: 0 0 0 3px hsl(var(--card)); }

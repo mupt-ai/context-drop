@@ -347,12 +347,13 @@
     const model = () => (chosen().link || listed() ? picked : other.value.trim());
     const mark = () => el("span", { class: "pa-mark" }, icon("check"));
     // Connected with Dari, the agent thinks with Dari's router or a model of the plans it shares, as Dari
-    // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't.
+    // says its connection serves them now: linkChoices once Dari has said, or linkWhy why it couldn't. linkEnded is
+    // why only Reconnect serves it again, as Dari says: a plan's sign-in ended ("sign_in") or it shares no plan ("no_plan").
     const connected = start.linked && start.provider === "dari-link";
-    let linkChoices = null, linkWhy = "";
+    let linkChoices = null, linkWhy = "", linkEnded = "";
     if (connected) {
       api("GET", inOrg("agents/" + encodeURIComponent(start.name) + "/link-models"))
-        .then((res) => { linkChoices = res.models; }, (err) => { linkWhy = err.message; })
+        .then((res) => { linkChoices = res.models; linkEnded = res.reconnect || ""; }, (err) => { linkWhy = err.message; })
         .then(() => draw());
     }
     function draw() {
@@ -366,12 +367,14 @@
       } else if (p.link) {
         // Dari Link takes no key and no model: the person approves at Dari, and the router picks.
         if (start.linked && start.provider === "dari-link") {
-          // Reconnect signs a plan in again, as when Dari says its sign-in ended; Dari ends the old connection.
-          const again = el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect");
-          out.push(row("Shared Plans", el("span", { class: "pa-linked" },
-            el("span", { class: "pa-ok" }, icon("check"), "Connected"),
-            el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again),
-          "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), linkError);
+          // The connection's state sits by the label. Reconnect is there only once Dari says nothing else serves it:
+          // it signs the plans in again, and Dari ends the old connection.
+          const again = linkEnded ? el("button", { type: "button", class: "btn outline sm", onclick: () => opening(again, () => connectLink(start.name, linkError)) }, "Reconnect") : null;
+          const state = el("span", { class: "status pa-link-state" + (linkEnded ? " ended" : "") }, el("span", { class: "dot" }), linkEnded === "no_plan" ? "Shares No Plan" : linkEnded ? "Sign-In Ended" : "Connected");
+          out.push(el("div", { class: "pa-row" },
+            el("span", { class: "pa-label" }, "Shared Plans",
+              help("Shared Plans", "You choose at Dari which plans it shares, and disconnect it there. A plan Dari keeps answers while your computer is off."), state),
+            el("div", { class: "pa-value" }, el("a", { class: "link", href: DARI_MANAGE, target: "_blank", rel: "noopener" }, "Manage", icon("out")), again)), linkError);
           // Why the last message got no answer, such as the computer with the plans being offline.
           if (start.failed) out.push(el("div", { class: "notice warning pa-note", role: "status" }, start.failed));
           if (linkChoices && linkChoices.length) {
